@@ -3,6 +3,7 @@
   "module": "src/server.ts",
   "type": "module",
   "private": true,
+  "workspaces": ["frontend"],
   "scripts": {
     "dev:backend": "bun --watch src/server.ts",
     "dev:frontend": "cd frontend && bun run dev",
