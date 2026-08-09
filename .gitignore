@@ -21,5 +21,9 @@ build/
 .env.*
 !.env.example
 
+# Data directory (runtime storage)
+data/
+!data/.gitkeep
+
 # macOS
 .DS_Store

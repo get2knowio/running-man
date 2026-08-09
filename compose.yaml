@@ -1,0 +1,32 @@
+services:
+  running-man:
+    image: running-man:latest
+    build: .
+    ports:
+      # Forward-auth headers are trusted only behind a proxy. Bind locally by
+      # default so the app cannot be reached directly from the network.
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-3000}:3000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - running-man-data:/app/data
+    environment:
+      - GITHUB_TOKEN
+      - GITHUB_CLIENT_ID
+      - GITHUB_CLIENT_SECRET
+      - APP_URL
+      - FORWARD_AUTH_ENABLED
+      - FORWARD_AUTH_HEADER
+      - PORT=3000
+      - DATA_DIR=/app/data
+      - DOCKER_SOCKET=/var/run/docker.sock
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  running-man-data:
