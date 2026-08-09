@@ -1,16 +1,11 @@
-# Development image: backend and frontend dependencies are installed separately
-# so bind-mounted source directories do not hide them.
+# Development image
 FROM oven/bun:1-alpine AS development
 WORKDIR /app
 
 COPY package.json bun.lock* ./
+COPY frontend/package.json ./frontend/package.json
 RUN bun install --frozen-lockfile
 
-WORKDIR /app/frontend
-COPY frontend/package.json frontend/bun.lock* ./
-RUN bun install --frozen-lockfile
-
-WORKDIR /app
 COPY src/ ./src/
 COPY package.json ./
 COPY frontend/ ./frontend/
@@ -22,16 +17,18 @@ CMD ["sh", "-c", "bun run dev:backend & (cd frontend && bun run dev -- --host 0.
 
 # Stage 1: Build frontend
 FROM oven/bun:1-alpine AS frontend-builder
-WORKDIR /app/frontend
-COPY frontend/package.json frontend/bun.lock* ./
+WORKDIR /app
+COPY package.json bun.lock* ./
+COPY frontend/package.json ./frontend/package.json
 RUN bun install --frozen-lockfile
-COPY frontend/ .
-RUN bun run build
+COPY frontend/ ./frontend/
+RUN cd frontend && bun run build
 
 # Stage 2: Install backend production dependencies
 FROM oven/bun:1-alpine AS backend-deps
 WORKDIR /app
 COPY package.json bun.lock* ./
+COPY frontend/package.json ./frontend/package.json
 RUN bun install --frozen-lockfile --production
 
 # Stage 3: Final image
