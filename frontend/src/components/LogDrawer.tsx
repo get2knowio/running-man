@@ -46,14 +46,16 @@ export default function LogDrawer({ poolId, slot, onClose }: LogDrawerProps) {
   }, [lines])
 
   return (
-    <div className="fixed inset-y-0 right-0 w-2/3 max-w-3xl bg-gray-900 text-gray-100 shadow-2xl flex flex-col z-50">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-700">
-        <h2 className="text-sm font-semibold">Runner #{slot} Logs</h2>
-        <button onClick={onClose} className="text-gray-400 hover:text-white text-xl leading-none">&times;</button>
+    <>
+      <button className="log-backdrop" onClick={onClose} aria-label="Close logs" />
+      <aside className="log-drawer" aria-label={`Runner ${slot} logs`}>
+      <div className="log-head">
+        <h2>runner-{String(slot).padStart(2, '0')} / live output</h2>
+        <button onClick={onClose} className="icon-button" aria-label="Close logs">&times;</button>
       </div>
-      <div className="flex-1 overflow-y-auto p-4 font-mono text-xs">
-        {error && <p className="text-red-400 mb-2">{error}</p>}
-        {lines.length === 0 && !error && <p className="text-gray-500">Waiting for logs...</p>}
+      <div className="log-content" aria-live="polite">
+        {error && <p className="text-red-400">{error}</p>}
+        {lines.length === 0 && !error && <p className="log-muted">Waiting for output…</p>}
         {lines.map((l, i) => (
           <div key={i} className={l.stream === 'stderr' ? 'text-red-300' : 'text-gray-100'}>
             {l.line}
@@ -61,6 +63,7 @@ export default function LogDrawer({ poolId, slot, onClose }: LogDrawerProps) {
         ))}
         <div ref={bottomRef} />
       </div>
-    </div>
+      </aside>
+    </>
   )
 }

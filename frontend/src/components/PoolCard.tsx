@@ -82,51 +82,48 @@ export default function PoolCard({ pool, onDelete }: PoolCardProps) {
   const isLocal = !pool.docker_host
 
   return (
-    <div className="bg-white rounded-xl shadow border border-gray-200 p-5 space-y-4">
+    <article className="pool-card">
       {/* Header */}
-      <div className="flex items-start justify-between">
+      <div className="pool-head">
         <div>
-          <h2 className="text-lg font-semibold text-gray-900">{pool.name}</h2>
-          <div className="flex items-center gap-2 mt-1 text-sm text-gray-600">
-            <span className={`px-2 py-0.5 text-xs rounded-full font-medium ${pool.target_type === 'org' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>
+          <h2 className="pool-title">{pool.name}</h2>
+          <div className="pool-meta">
+            <span className="chip">
               {pool.target_type}
             </span>
             <span>{pool.target}</span>
-            {!isLocal && <span className="px-2 py-0.5 text-xs rounded-full bg-orange-100 text-orange-700">remote docker</span>}
+            <span className="chip">{isLocal ? 'local host' : 'remote host'}</span>
           </div>
         </div>
-        <div className="text-right text-sm">
+        <div className="live-summary" aria-live="polite">
+          <span className="live-dot" />
           {summary ? (
-            <span className="text-green-700 font-medium">{summary.online}/{summary.total} online{summary.busy > 0 ? `, ${summary.busy} busy` : ''}</span>
+            <span>{summary.online}/{summary.total} online{summary.busy > 0 ? ` · ${summary.busy} busy` : ''}</span>
           ) : (
-            <span className="text-gray-400">Loading...</span>
+            <span>Connecting…</span>
           )}
         </div>
       </div>
 
       {/* Error banners */}
-      {statusError && <p className="text-xs text-red-600 bg-red-50 rounded p-2">{statusError}</p>}
+      {statusError && <p className="message message-error">{statusError}</p>}
       {status && !status.docker_host_reachable && (
-        <p className="text-xs text-orange-600 bg-orange-50 rounded p-2">⚠ Docker host unreachable</p>
+        <p className="message message-warning">Docker host unreachable. Runner status may be stale.</p>
       )}
-      {actionMsg && <p className="text-xs text-blue-700 bg-blue-50 rounded p-2">{actionMsg}</p>}
+      {actionMsg && <p className="message message-info">{actionMsg}</p>}
 
       {/* Runner table */}
       {status && status.runners.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+        <div className="runner-wrap">
+          <table className="runner-table">
             <thead>
-              <tr className="text-left text-xs text-gray-500">
-                <th className="py-1 px-3">Slot</th>
-                <th className="py-1 px-3">Container</th>
-                <th className="py-1 px-3">Docker</th>
-                <th className="py-1 px-3">GitHub</th>
-                <th className="py-1 px-3"></th>
+              <tr>
+                <th>Slot</th><th>Container</th><th>Docker</th><th>GitHub</th><th><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
               {status.runners.map(r => (
-                <RunnerRow key={r.slot} runner={r} poolId={pool.id} onViewLogs={setLogSlot} />
+                <RunnerRow key={r.slot} runner={r} onViewLogs={setLogSlot} />
               ))}
             </tbody>
           </table>
@@ -134,61 +131,61 @@ export default function PoolCard({ pool, onDelete }: PoolCardProps) {
       )}
 
       {/* Actions */}
-      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100">
-        <div className="flex items-center gap-1">
+      <div className="pool-actions">
+        <div className="scale-control" aria-label="Desired runner count">
           <button
             onClick={() => scale(count - 1)}
             disabled={count <= 1 || scaling}
-            className="px-2 py-1 text-sm bg-gray-100 hover:bg-gray-200 disabled:opacity-40 rounded"
+            aria-label="Decrease runner count"
           >−</button>
-          <span className="text-sm px-2">{count}</span>
+          <span aria-live="polite">{count}</span>
           <button
             onClick={() => scale(count + 1)}
             disabled={count >= 20 || scaling}
-            className="px-2 py-1 text-sm bg-gray-100 hover:bg-gray-200 disabled:opacity-40 rounded"
+            aria-label="Increase runner count"
           >+</button>
         </div>
 
         <button
           onClick={launch}
           disabled={launching}
-          className="px-3 py-1 text-sm bg-green-600 hover:bg-green-700 disabled:bg-green-400 text-white rounded transition-colors"
+          className="button button-primary"
         >
-          {launching ? 'Launching...' : '▶ Launch'}
+          {launching ? 'Launching…' : 'Launch pool'}
         </button>
         <button
           onClick={() => setShowDrainDialog(true)}
-          className="px-3 py-1 text-sm bg-yellow-500 hover:bg-yellow-600 text-white rounded transition-colors"
+          className="button button-warning"
         >
-          ⏸ Drain
+          Drain
         </button>
         <button
           onClick={() => setShowDeprovisionDialog(true)}
-          className="px-3 py-1 text-sm bg-red-600 hover:bg-red-700 text-white rounded transition-colors"
+          className="button button-danger"
         >
-          🗑 Deprovision
+          Deprovision
         </button>
       </div>
 
       {/* Drain dialog */}
       {showDrainDialog && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-40">
-          <div className="bg-white rounded-xl p-6 max-w-sm w-full shadow-xl space-y-4">
-            <h3 className="font-semibold text-gray-900">Drain Pool</h3>
-            <p className="text-sm text-gray-600">Idle runners will stop immediately. Busy runners will be waited on.</p>
-            <label className="block text-sm">
-              <span className="text-gray-700">Wait up to <strong>{drainTimeout}</strong> minutes for busy runners</span>
+        <div className="modal-backdrop" role="presentation">
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="drain-title">
+            <h3 id="drain-title">Drain {pool.name}?</h3>
+            <p>Idle runners stop immediately. Active jobs get time to finish before shutdown.</p>
+            <label className="field">
+              <span>Wait time in minutes</span>
               <input
                 type="number"
                 value={drainTimeout}
                 onChange={e => setDrainTimeout(Number(e.target.value))}
                 min={1} max={120}
-                className="mt-1 block w-full border border-gray-300 rounded px-2 py-1 text-sm"
+                className="input"
               />
             </label>
-            <div className="flex gap-2 justify-end">
-              <button onClick={() => setShowDrainDialog(false)} className="px-3 py-1 text-sm bg-gray-100 hover:bg-gray-200 rounded">Cancel</button>
-              <button onClick={drain} className="px-3 py-1 text-sm bg-yellow-500 hover:bg-yellow-600 text-white rounded">Drain</button>
+            <div className="modal-actions">
+              <button onClick={() => setShowDrainDialog(false)} className="button button-secondary">Cancel</button>
+              <button onClick={drain} className="button button-warning">Drain pool</button>
             </div>
           </div>
         </div>
@@ -196,13 +193,13 @@ export default function PoolCard({ pool, onDelete }: PoolCardProps) {
 
       {/* Deprovision dialog */}
       {showDeprovisionDialog && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-40">
-          <div className="bg-white rounded-xl p-6 max-w-sm w-full shadow-xl space-y-4">
-            <h3 className="font-semibold text-gray-900">Deprovision Pool?</h3>
-            <p className="text-sm text-gray-600">This will stop all containers, delete GitHub runner registrations, and remove containers. The pool definition will be deleted.</p>
-            <div className="flex gap-2 justify-end">
-              <button onClick={() => setShowDeprovisionDialog(false)} className="px-3 py-1 text-sm bg-gray-100 hover:bg-gray-200 rounded">Cancel</button>
-              <button onClick={deprovision} className="px-3 py-1 text-sm bg-red-600 hover:bg-red-700 text-white rounded">Deprovision</button>
+        <div className="modal-backdrop" role="presentation">
+          <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="deprovision-title">
+            <h3 id="deprovision-title">Deprovision {pool.name}?</h3>
+            <p>This permanently removes every container, GitHub runner registration, and the saved pool definition.</p>
+            <div className="modal-actions">
+              <button onClick={() => setShowDeprovisionDialog(false)} className="button button-secondary">Keep pool</button>
+              <button onClick={deprovision} className="button button-danger">Deprovision</button>
             </div>
           </div>
         </div>
@@ -212,6 +209,6 @@ export default function PoolCard({ pool, onDelete }: PoolCardProps) {
       {logSlot !== null && (
         <LogDrawer poolId={pool.id} slot={logSlot} onClose={() => setLogSlot(null)} />
       )}
-    </div>
+    </article>
   )
 }

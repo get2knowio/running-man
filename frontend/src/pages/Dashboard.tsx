@@ -1,20 +1,17 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { usePools } from '../hooks/usePools'
 import PoolCard from '../components/PoolCard'
 
 export default function Dashboard() {
-  const navigate = useNavigate()
   const { pools, loading, error, deletePool } = usePools()
   const [user, setUser] = useState<{ userId: string; displayName: string } | null>(null)
 
   useEffect(() => {
-    fetch('/auth/me', { credentials: 'include' })
-      .then(r => r.json())
+    fetch('/auth/me', { credentials: 'include' }).then(r => r.json())
       .then((d: { authenticated: boolean; userId?: string; displayName?: string }) => {
         if (d.authenticated && d.userId) setUser({ userId: d.userId, displayName: d.displayName ?? d.userId })
-      })
-      .catch(() => {})
+      }).catch(() => {})
   }, [])
 
   function logout() {
@@ -22,39 +19,44 @@ export default function Dashboard() {
       .finally(() => { window.location.href = '/login' })
   }
 
-  return (
-    <div className="min-h-screen bg-gray-50">
-      <nav className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
-        <h1 className="text-xl font-bold text-gray-900">🏃 Running Man</h1>
-        <div className="flex items-center gap-3">
-          <span className="text-sm text-gray-600">{user && `@${user.userId}`}</span>
-          <button
-            onClick={() => navigate('/pools/new')}
-            className="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-md transition-colors"
-          >
-            + New Pool
-          </button>
-          <button onClick={logout} className="text-sm text-gray-500 hover:text-gray-700">Sign out</button>
-        </div>
-      </nav>
+  const desiredRunners = pools.reduce((sum, pool) => sum + pool.desired_count, 0)
 
-      <main className="max-w-5xl mx-auto p-6 space-y-4">
-        {loading && (
-          <div className="text-center py-12 text-gray-400">Loading pools...</div>
-        )}
-        {error && (
-          <div className="text-center py-12 text-red-600">{error}</div>
-        )}
-        {!loading && pools.length === 0 && (
-          <div className="text-center py-16 space-y-4">
-            <p className="text-5xl">🏃</p>
-            <h2 className="text-xl font-semibold text-gray-700">No pools yet</h2>
-            <p className="text-gray-500">Click <strong>+ New Pool</strong> to define your first runner pool.</p>
+  return (
+    <div className="app-shell">
+      <a className="skip-link" href="#main">Skip to runner pools</a>
+      <header className="topbar">
+        <Link className="brand" to="/" aria-label="Running Man dashboard"><span className="brand-mark">RM</span><span>running-man</span></Link>
+        <nav className="nav-actions" aria-label="Account and pool actions">
+          <span className="nav-user">{user?.displayName ?? 'Operator'}</span>
+          <Link to="/settings" className="button button-ghost" aria-label="Settings">Settings</Link>
+          <button onClick={logout} className="button button-ghost" aria-label="Sign out">Sign out</button>
+          <Link to="/pools/new" className="button button-primary">New pool <span aria-hidden="true">+</span></Link>
+        </nav>
+      </header>
+
+      <main id="main" className="page">
+        <section className="dashboard-hero" aria-labelledby="dashboard-title">
+          <div>
+            <p className="eyebrow">Fleet control / live</p>
+            <h1 id="dashboard-title" className="page-title">Runner pools,<br />under control.</h1>
+            <p className="page-lede">Provision, scale, and inspect every self-hosted GitHub Actions runner from one quiet control surface.</p>
           </div>
+          <div className="metric-rail" aria-label="Fleet summary">
+            <div className="metric"><span className="metric-value">{pools.length}</span><span className="metric-label">Active pools</span></div>
+            <div className="metric"><span className="metric-value">{desiredRunners}</span><span className="metric-label">Desired runners</span></div>
+          </div>
+        </section>
+
+        {loading && <div className="loading-state"><p>Establishing fleet connection…</p></div>}
+        {error && <div className="message message-error" role="alert">Couldn’t load runner pools: {error}</div>}
+        {!loading && !error && pools.length === 0 && (
+          <section className="empty-state">
+            <div><div className="empty-icon">01</div><h2>Your first pool starts here.</h2><p>Connect a GitHub organization or repository, choose a Docker host, and bring your first runners online.</p><Link to="/pools/new" className="button button-primary">Create a runner pool</Link></div>
+          </section>
         )}
-        {pools.map(pool => (
-          <PoolCard key={pool.id} pool={pool} onDelete={() => deletePool(pool.id)} />
-        ))}
+        <section className="stack" aria-label="Runner pools">
+          {pools.map(pool => <PoolCard key={pool.id} pool={pool} onDelete={() => deletePool(pool.id)} />)}
+        </section>
       </main>
     </div>
   )

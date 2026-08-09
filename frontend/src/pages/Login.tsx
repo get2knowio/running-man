@@ -4,50 +4,34 @@ import { useNavigate } from 'react-router-dom'
 export default function Login() {
   const navigate = useNavigate()
   const [checking, setChecking] = useState(true)
-  const [error] = useState<string | null>(null)
 
   useEffect(() => {
-    fetch('/auth/me', { credentials: 'include' })
-      .then(r => r.json())
-      .then((data: { authenticated: boolean }) => {
-        if (data.authenticated) navigate('/', { replace: true })
-        else setChecking(false)
-      })
+    fetch('/auth/me', { credentials: 'include' }).then(r => r.json())
+      .then((data: { authenticated: boolean }) => data.authenticated ? navigate('/', { replace: true }) : setChecking(false))
       .catch(() => setChecking(false))
   }, [navigate])
 
-  if (checking) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <p className="text-gray-500">Checking authentication...</p>
-      </div>
-    )
-  }
+  if (checking) return <div className="login-page"><div className="loading-state"><p>Checking authentication…</p></div></div>
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50">
-      <div className="max-w-sm w-full space-y-6 p-8 bg-white rounded-xl shadow-md">
-        <div className="text-center">
-          <h1 className="text-3xl font-bold text-gray-900">🏃 Running Man</h1>
-          <p className="mt-2 text-sm text-gray-600">GitHub Actions Runner Manager</p>
+    <main className="login-page">
+      <section className="login-story" aria-label="Running Man">
+        <div className="brand"><span className="brand-mark">RM</span><span>running-man</span></div>
+        <h1>Keep CI<br /><span>moving.</span></h1>
+        <p className="login-caption">Self-hosted runner orchestration / your infrastructure</p>
+      </section>
+      <section className="login-panel">
+        <div className="login-card">
+          <p className="eyebrow">Operator access</p>
+          <h2>Welcome back.</h2>
+          <p>Authenticate with GitHub to provision runners and manage your fleet.</p>
+          <a href="/auth/login" className="button login-button" aria-label="Continue with GitHub">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.1c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3Z"/></svg>
+            Continue with GitHub
+          </a>
+          <p className="login-note">Using forward auth? You may be signed in automatically after your proxy verifies this request.</p>
         </div>
-
-        {error && <p className="text-sm text-red-600 text-center">{error}</p>}
-
-        <a
-          href="/auth/login"
-          className="flex items-center justify-center gap-3 w-full py-2 px-4 bg-gray-900 hover:bg-gray-800 text-white font-medium rounded-md transition-colors"
-        >
-          <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
-          </svg>
-          Sign in with GitHub
-        </a>
-
-        <p className="text-xs text-center text-gray-400">
-          If your home lab uses forward auth (Authelia, Authentik, etc.), you may be redirected here automatically after proxy authentication.
-        </p>
-      </div>
-    </div>
+      </section>
+    </main>
   )
 }
