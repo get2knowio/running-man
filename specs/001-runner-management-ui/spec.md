@@ -97,7 +97,9 @@ A home lab operator wants to run running-man itself as a Docker container on the
 
 **Why this priority**: If the app cannot be easily self-hosted, none of the other features are accessible.
 
-**Independent Test**: Can be tested on a clean Linux VM with only Docker installed: clone repo, copy `.env.example` to `.env`, set `GITHUB_TOKEN`, run `docker compose up -d`, and reach the UI in a browser.
+**Independent Test**: Can be tested on a clean Linux VM with only Docker installed:
+clone repo, copy `.env.example` to `.env`, set `APP_URL`, `APP_SECRET`, and forward
+auth, run `docker compose up -d`, then create and install the GitHub App from Settings.
 
 **Acceptance Scenarios**:
 
@@ -140,7 +142,13 @@ A home lab operator wants to run running-man itself as a Docker container on the
 - **FR-016**: The system MUST provide a multi-architecture container image supporting at minimum `linux/amd64` and `linux/arm64`.
 - **FR-017**: The system MUST stream runner container logs to the UI on demand.
 - **FR-018**: The system MUST surface a clear, pool-scoped error when a remote Docker host is unreachable rather than degrading the entire dashboard.
-- **FR-019**: The system MUST protect all UI routes and API endpoints with a shared-secret bearer token configured via the `AUTH_SECRET` environment variable; unauthenticated requests MUST be redirected to a login page.
+- **FR-019**: The system MUST protect all UI routes and API endpoints with trusted
+  forward authentication; direct requests without the proxy-injected identity
+  header MUST be rejected.
+- **FR-020**: The system MUST create and install a GitHub App through GitHub's
+  manifest flow without requiring a pre-created OAuth App or GitHub PAT.
+- **FR-021**: The system MUST persist the GitHub App private key encrypted at
+  rest and use short-lived installation tokens for all GitHub runner operations.
 
 ### Key Entities
 
@@ -164,11 +172,13 @@ A home lab operator wants to run running-man itself as a Docker container on the
 
 ## Assumptions
 
-- The operator has a GitHub Personal Access Token (PAT) with `manage_runners:org` scope for org pools and repo admin rights for repo pools.
+- The operator can create and install a GitHub App on each target account or
+  organization.
 - The Docker socket (local or remote) is accessible to running-man; for remote hosts, the operator is responsible for network reachability and TLS certificate provisioning.
 - For remote Docker host pools, the `runner_workdir` path must already exist on the remote machine before provisioning; running-man will not create it remotely.
 - Runner containers use an image compatible with `ghcr.io/actions/actions-runner` and the earlybird-runner entrypoint pattern (environment variables for config, registration token via file mount). The default image is `ghcr.io/actions/actions-runner:latest`; operators may pin a specific version per pool.
-- A single GitHub PAT is configured globally for running-man; per-pool PATs are out of scope for v1.
+- One GitHub App installation authorizes the pools it manages; PATs and OAuth App
+  credentials are not used.
 - The initial target environment is a home lab or small team — multi-user access control and audit logging are out of scope for v1.
 - Mobile browser support is not required; the UI targets desktop browsers.
 - Running-man does not build runner images — it pulls pre-built images from a registry.
@@ -177,7 +187,9 @@ A home lab operator wants to run running-man itself as a Docker container on the
 
 ### Session 2026-08-09
 
-- Q: How is the running-man web UI protected from unauthorized access? → A: Single shared-secret bearer token set via `AUTH_SECRET` env var; all UI and API routes reject unauthenticated requests and redirect to a login page.
+- Q: How is the running-man web UI protected from unauthorized access? → A:
+  trusted forward auth injects the operator identity; direct UI and API requests
+  without that identity are rejected.
 - Q: What is the maximum number of runners per pool? → A: Hard limit of 20 runners per pool, enforced by both UI and API.
 - Q: What is the default drain timeout before a forced stop? → A: 30 minutes (matching GitHub's default job timeout), configurable per drain operation in the UI.
 - Q: Should runner status refresh use server-sent events or polling? → A: Server-Sent Events (SSE) for low-overhead, proxy-friendly real-time push from server to browser.

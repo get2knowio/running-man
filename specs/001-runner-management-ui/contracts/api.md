@@ -2,8 +2,9 @@
 
 **Base URL**: `http://{host}:3000`
 
-**Authentication**: All endpoints require `Authorization: Bearer {AUTH_SECRET}` header.
-Unauthenticated requests receive `HTTP 401` with body `{"error":"Unauthorized"}`.
+**Authentication**: `/health` is public. All other application routes require a
+trusted forward-auth identity header. Direct unauthenticated requests receive
+`HTTP 401`.
 
 **Content-Type**: `application/json` for all REST endpoints unless noted.
 
@@ -19,6 +20,18 @@ No authentication required. Used by Docker `HEALTHCHECK`.
 ```json
 { "status": "ok", "version": "1.0.0" }
 ```
+
+---
+
+## GitHub App setup
+
+The following browser routes are protected by forward auth and drive the GitHub
+App Manifest flow:
+
+- `GET /github-app/new` creates an App manifest or opens installation for the
+  existing App.
+- `GET /github-app/created` receives GitHub's manifest conversion callback.
+- `GET /github-app/installed` verifies and saves the selected installation.
 
 ---
 
@@ -293,17 +306,21 @@ data: {"slot":1,"error":"Container rm-abc12345-1 not found"}
 
 ### `GET /api/settings`
 
-Returns application metadata and GitHub token information for display on the Settings page.
+Returns application metadata and GitHub App installation information for display on the Settings page.
 
 **Response 200**:
 ```json
 {
   "version": "1.0.0",
-  "github_token_set": true,
-  "github_token_scopes": ["manage_runners:org", "repo"]
+  "github_app_created": true,
+  "github_app_installed": true,
+  "github_app_owner": "example-org",
+  "auth_mode": "forward",
+  "user": { "userId": "proxy-user", "displayName": "proxy-user" }
 }
 ```
 
 - `version`: running-man application version from package metadata
-- `github_token_set`: `true` if `GITHUB_TOKEN` env var is configured (token value is never returned)
-- `github_token_scopes`: array of OAuth scopes on the token, or `null` if the scope check fails
+- `github_app_created`: the GitHub App manifest has been created for this deployment
+- `github_app_installed`: the App has been installed and can mint runner-operation tokens
+- `github_app_owner`: account or organization selected during installation, or `null`

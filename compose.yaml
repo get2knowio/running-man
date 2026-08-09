@@ -10,10 +10,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - running-man-data:/app/data
     environment:
-      - GITHUB_TOKEN
-      - GITHUB_CLIENT_ID
-      - GITHUB_CLIENT_SECRET
       - APP_URL
+      - APP_SECRET
+      - GITHUB_APP_PUBLIC
       - FORWARD_AUTH_ENABLED
       - FORWARD_AUTH_HEADER
       - PORT=3000

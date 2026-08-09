@@ -44,6 +44,19 @@ function migrate(db: Database) {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )
   `);
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS github_app (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      app_id TEXT NOT NULL,
+      slug TEXT NOT NULL,
+      private_key TEXT NOT NULL,
+      installation_id INTEGER,
+      installation_owner TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+  `);
 }
 
 export interface PoolRow {

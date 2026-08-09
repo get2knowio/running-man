@@ -1,14 +1,9 @@
 import { Hono } from "hono";
 import { getPool, updatePool } from "../db/pools";
 import { provisionPool, scalePool, drainPool, deprovisionPool } from "../runner/provisioner";
-import type { SessionData } from "../middleware/auth";
+import { getGitHubToken } from "../github/credentials";
 
 export const runnersRouter = new Hono();
-
-function githubToken(c: { get(key: string): unknown }): string | null {
-  const session = c.get("session") as SessionData | undefined;
-  return session?.githubToken ?? process.env.GITHUB_TOKEN ?? null;
-}
 
 // POST /api/pools/:id/start
 runnersRouter.post("/:id/start", async (c) => {
@@ -16,7 +11,7 @@ runnersRouter.post("/:id/start", async (c) => {
   if (!pool) return c.json({ error: "Pool not found" }, 404);
 
   try {
-    const result = await provisionPool(pool, githubToken(c));
+    const result = await provisionPool(pool, await getGitHubToken());
     return c.json(result, 202);
   } catch (err) {
     return c.json(
@@ -40,7 +35,7 @@ runnersRouter.post("/:id/scale", async (c) => {
   }
 
   try {
-    const result = await scalePool(pool, desired_count, githubToken(c));
+    const result = await scalePool(pool, desired_count, await getGitHubToken());
     updatePool(id, { desired_count });
     return c.json(result, 202);
   } catch (err) {
@@ -63,7 +58,7 @@ runnersRouter.post("/:id/drain", async (c) => {
     const result = await drainPool(pool, {
       timeoutMinutes: body.timeout_minutes ?? 30,
       force: body.force ?? false,
-      githubToken: githubToken(c),
+      githubToken: await getGitHubToken(),
     });
     return c.json(result, 202);
   } catch (err) {
@@ -85,7 +80,7 @@ runnersRouter.post("/:id/deprovision", async (c) => {
   try {
     const result = await deprovisionPool(pool, {
       force: body.force ?? false,
-      githubToken: githubToken(c),
+      githubToken: await getGitHubToken(),
     });
     return c.json(result, 202);
   } catch (err) {

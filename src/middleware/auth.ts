@@ -4,9 +4,8 @@ import { getDb } from "../db/schema";
 import { randomUUID } from "crypto";
 
 export interface SessionData {
-  userId: string;       // GitHub login or forward-auth username
+  userId: string;
   displayName: string;
-  githubToken: string | null; // OAuth token (null if forward-auth or static PAT mode)
   createdAt: number;
 }
 
@@ -67,26 +66,15 @@ export function pruneExpiredSessions() {
 
 // ── Auth mode detection ───────────────────────────────────────────────────────
 
-export function getAuthMode(): "forward" | "oauth" | "none" {
-  if (isForwardAuthConfigured()) {
+export function getAuthMode(): "forward" | "none" {
+  if (isForwardAuthEnabled()) {
     return "forward";
-  }
-  if (
-    process.env.GITHUB_CLIENT_ID &&
-    process.env.GITHUB_CLIENT_SECRET &&
-    process.env.APP_URL
-  ) {
-    return "oauth";
   }
   return "none";
 }
 
 export function isForwardAuthEnabled(): boolean {
   return process.env.FORWARD_AUTH_ENABLED === "true";
-}
-
-function isForwardAuthConfigured(): boolean {
-  return isForwardAuthEnabled() && !!process.env.GITHUB_TOKEN;
 }
 
 /**
@@ -97,7 +85,7 @@ function isForwardAuthConfigured(): boolean {
  * the proxy terminates the client connection.
  */
 export function useForwardAuthSession(c: Context): SessionData | null {
-  if (!isForwardAuthConfigured()) return null;
+  if (!isForwardAuthEnabled()) return null;
 
   const fwdHeader = process.env.FORWARD_AUTH_HEADER ?? "Remote-User";
   const fwdUser = c.req.header(fwdHeader);
@@ -113,7 +101,6 @@ export function useForwardAuthSession(c: Context): SessionData | null {
   const forwardSession = {
     userId: fwdUser,
     displayName: fwdUser,
-    githubToken: null,
     createdAt: Date.now(),
   };
   const newId = createSession(forwardSession);

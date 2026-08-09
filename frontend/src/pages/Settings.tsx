@@ -2,7 +2,12 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { apiFetch } from '../api/client'
 
-interface SettingsData { version: string; github_token_set: boolean; github_token_scopes: string[] | null }
+interface SettingsData {
+  version: string
+  github_app_created: boolean
+  github_app_installed: boolean
+  github_app_owner: string | null
+}
 
 export default function Settings() {
   const [settings, setSettings] = useState<SettingsData | null>(null)
@@ -19,8 +24,9 @@ export default function Settings() {
           {!settings && !error && <div className="form-section">Loading configuration…</div>}
           {settings && <div className="form-section field-grid">
             <div className="field"><span>Application version</span><div className="input mono">{settings.version}</div></div>
-            <div className="field"><span>GitHub token</span><div><span className={`status ${settings.github_token_set ? 'status-success' : 'status-danger'}`}>{settings.github_token_set ? 'Configured' : 'Not set'}</span></div></div>
-            <div className="field field-wide"><span>Granted scopes</span><div className="input mono">{settings.github_token_scopes?.join(', ') || 'No scopes reported'}</div></div>
+            <div className="field"><span>GitHub App</span><div><span className={`status ${settings.github_app_installed ? 'status-success' : 'status-danger'}`}>{settings.github_app_installed ? 'Installed' : 'Not installed'}</span></div></div>
+            <div className="field field-wide"><span>GitHub organization or account</span><div className="input mono">{settings.github_app_owner ?? 'No GitHub App installation connected'}</div></div>
+            {!settings.github_app_installed && <div className="field field-wide"><span>GitHub connection</span><div><a href="/github-app/new" className="button button-primary">{settings.github_app_created ? 'Install GitHub App' : 'Create and install GitHub App'}</a></div></div>}
           </div>}
         </section>
         <aside className="form-aside"><h2>Environment managed</h2><p>Secrets and connection settings are configured at deploy time. Update your environment file, then restart the service to apply changes.</p></aside>

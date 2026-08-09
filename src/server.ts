@@ -8,6 +8,7 @@ import { statusRouter } from "./routes/status";
 import { logsRouter } from "./routes/logs";
 import { settingsRouter } from "./routes/settings";
 import { authRouter } from "./routes/auth";
+import { githubAppRouter } from "./routes/github-app";
 
 const app = new Hono();
 
@@ -21,6 +22,8 @@ app.get("/health", (c) =>
 
 // Auth routes — no session auth required (they handle auth themselves)
 app.route("/auth", authRouter);
+app.use("/github-app/*", authMiddleware);
+app.route("/github-app", githubAppRouter);
 
 // All /api routes require session auth
 const api = new Hono();
