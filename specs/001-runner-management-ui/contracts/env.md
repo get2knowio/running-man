@@ -1,71 +1,58 @@
 # Environment Variable Contract
 
-All configuration is via environment variables. Copy `.env.example` to `.env` and set values before running `docker compose up -d`.
+Copy `.env.example` to `.env` and set the values before starting the service.
 
-## Authentication Modes
-
-Running Man supports two authentication modes. Configure one:
-
-| Mode | Required Variables | Use Case |
-|------|-------------------|----------|
-| **GitHub OAuth** | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `APP_URL` | Interactive login via GitHub; no static PAT needed |
-| **Forward Auth** | `FORWARD_AUTH_ENABLED=true`, `GITHUB_TOKEN` | A trusted home-lab proxy handles auth and passes the user header |
-
-If neither complete configuration is present, the application is in setup-required
-mode: `/health` remains public, but APIs return `401 Unauthorized` and the login
-endpoint explains how to configure authentication. Forward auth takes precedence
-when it is fully configured.
-
-## GitHub API Token
+## Required configuration
 
 | Variable | Description |
 |---|---|
-| `GITHUB_TOKEN` | GitHub PAT with `manage_runners:org` and/or `repo` admin scope. **Required** with Forward Auth. **Optional** with GitHub OAuth (the user's OAuth token is used). |
+| `APP_URL` | Browser-visible public URL, used for GitHub App manifest callbacks. |
+| `APP_SECRET` | Stable random secret used to encrypt the generated GitHub App private key in SQLite. Generate with `openssl rand -base64 32`. |
+| `FORWARD_AUTH_ENABLED` | Must be exactly `true`. A trusted proxy authenticates the operator and supplies their identity header. |
 
-## GitHub OAuth (optional)
+`APP_SECRET` must remain stable. Changing it makes previously stored GitHub App
+credentials unreadable, requiring the operator to create and install a new App.
 
-| Variable | Description | Example |
-|---|---|---|
-| `GITHUB_CLIENT_ID` | GitHub OAuth App client ID | `Ov23liXXXXXXXXXX` |
-| `GITHUB_CLIENT_SECRET` | GitHub OAuth App client secret | `abc123...` |
-| `APP_URL` | Public base URL (used to construct OAuth callback URL) | `https://runners.example.com` |
+## GitHub App setup
 
-To create an OAuth App: GitHub → Settings → Developer settings → OAuth Apps → New OAuth App.  
-Callback URL: `https://{your-domain}/auth/callback`  
-Required scopes granted via OAuth: `read:org`, `read:user`, `manage_runners:org`, `repo`
+No GitHub PAT, OAuth App client ID, or OAuth App client secret is configured.
+After the proxy authenticates the operator, open **Settings** and select
+**Create and install GitHub App**. Running Man uses GitHub's manifest flow to:
 
-## Forward Auth (optional)
+1. Create a GitHub App for this Running Man deployment.
+2. Store its private key encrypted in the application database.
+3. Install it on the selected account or organization.
+4. Mint short-lived installation tokens for all runner API operations.
 
 | Variable | Default | Description |
 |---|---|---|
-| `FORWARD_AUTH_ENABLED` | `false` | Set to `true` to enable forward auth mode |
-| `FORWARD_AUTH_HEADER` | `Remote-User` | HTTP header name the proxy sets with the authenticated username |
+| `GITHUB_APP_PUBLIC` | `false` | Set `true` to permit installation on organizations beyond the App creator's personal account. |
+
+The manifest requests only `metadata: read` and `actions: write`, which GitHub
+uses for self-hosted runner registration, status, and removal.
+
+## Forward auth
+
+| Variable | Default | Description |
+|---|---|---|
+| `FORWARD_AUTH_HEADER` | `Remote-User` | HTTP header name injected by the trusted proxy. |
 
 `FORWARD_AUTH_ENABLED` must be exactly `true`; any other value leaves forward
-authentication disabled and the header is ignored. This is a network trust
-boundary: do not expose running-man directly while forward auth is enabled.
-Place it behind the trusted proxy, firewall direct access to the app, and configure
-the proxy to strip the selected header from every client request before injecting
-it only after successful authentication. The application cannot distinguish a
-proxy-injected header from a client-supplied one.
+authentication disabled and the header is ignored. Do not expose Running Man
+directly while it is enabled. Bind it locally and configure the proxy to strip
+the identity header from client requests before injecting it after authentication.
 
-Common header names by proxy:
-- **Authelia**: `Remote-User`
+Common headers:
+- **Hola / Authelia**: `Remote-User`
 - **Authentik**: `X-authentik-username`
 - **oauth2-proxy**: `X-Auth-Request-User`
-- **Traefik ForwardAuth**: `Remote-User` (via Authelia/Authentik middleware)
 
 ## Server
 
 | Variable | Default | Description |
 |---|---|---|
-| `PORT` | `3000` | HTTP port the server listens on |
-| `BIND_ADDRESS` | `127.0.0.1` (Compose) | Host interface used for Compose port publishing. Keep local-only when using forward auth. |
-| `DATA_DIR` | `/app/data` | Directory where `running-man.db` is stored. Must be backed by a Docker volume for persistence. |
-| `DOCKER_SOCKET` | `/var/run/docker.sock` | Path to local Docker socket inside the container |
-| `LOG_LEVEL` | `info` | Log verbosity: `debug`, `info`, `warn`, `error` |
-
-## Notes
-
-- TLS certificate paths (for remote Docker hosts) are configured per-pool via the API/UI, not via environment variables.
-- For remote Docker host pools, TLS file paths refer to locations **inside the running-man container**. Mount them via an additional `volumes:` entry in `compose.yaml`.
+| `PORT` | `3000` | HTTP port the server listens on. |
+| `BIND_ADDRESS` | `127.0.0.1` | Compose host interface for port publishing. |
+| `DATA_DIR` | `/app/data` | Persistent directory containing `running-man.db`. |
+| `DOCKER_SOCKET` | `/var/run/docker.sock` | Local Docker socket inside the container. |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |

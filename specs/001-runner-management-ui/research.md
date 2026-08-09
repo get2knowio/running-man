@@ -104,20 +104,22 @@
 
 ---
 
-## Decision 7: Authentication — Shared-Secret Bearer Token
+## Decision 7: Authentication and GitHub authorization — Forward Auth + GitHub App
 
-**Decision**: Single `AUTH_SECRET` env var; Hono middleware validates `Authorization: Bearer <token>` on all API routes; UI stores token in `sessionStorage` after login
+**Decision**: A trusted proxy authenticates the operator and injects a configured
+identity header. GitHub API access uses a GitHub App created through the Manifest
+flow, not a PAT or OAuth App.
 
-**Rationale**: Home lab single-operator use case. No user database, no sessions, no OAuth complexity. The login page accepts the secret and stores it client-side. The Hono middleware rejects any request without the correct header with HTTP 401. `sessionStorage` (not `localStorage`) means the token is cleared when the browser tab is closed.
+**Rationale**: This matches home-lab reverse-proxy deployments such as Hola while
+avoiding pre-created GitHub client credentials. The manifest flow creates an App
+for the deployment, stores its private key encrypted in SQLite, and exchanges it
+for short-lived installation tokens when managing runners.
 
 **Security properties**:
-- Token never logged server-side
-- HTTPS recommended (operator responsibility, typically handled by home lab reverse proxy like Traefik/Nginx)
-- No brute-force protection needed at this scale (home lab, not internet-exposed)
-
-**Alternatives considered**:
-- HTTP Basic Auth: Browser-native but poor UX (browser dialogs), no way to "log out".
-- Cookie-based session: Requires CSRF protection, session storage — unnecessary complexity.
+- The proxy strips the identity header before injecting it after authentication.
+- GitHub App private keys are encrypted with `APP_SECRET`; rotating that secret
+  requires creating and installing a new App.
+- Installation tokens are short-lived and held only in memory.
 
 ---
 
@@ -167,8 +169,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - running-man-data:/app/data
     environment:
-      GITHUB_TOKEN: ${GITHUB_TOKEN}
-      AUTH_SECRET: ${AUTH_SECRET}
+      APP_URL: ${APP_URL}
+      APP_SECRET: ${APP_SECRET}
+      FORWARD_AUTH_ENABLED: ${FORWARD_AUTH_ENABLED}
       DATA_DIR: /app/data
     restart: unless-stopped
     healthcheck:

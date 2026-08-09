@@ -39,7 +39,8 @@ running-man is a full-stack web application that provisions, monitors, scales, a
 - Zero external service dependencies (no Redis, Postgres, message broker)
 - Multi-arch image: `linux/amd64` + `linux/arm64`
 - Single `docker compose up -d` install
-- All routes protected by bearer token (`AUTH_SECRET` env var)
+- All application routes protected by trusted forward auth; GitHub access uses
+  a dynamically created GitHub App installation
 - Max 20 runners per pool (hard limit, enforced API + UI)
 - `runner_workdir` on remote hosts is operator-managed (running-man does not create it)
 
@@ -122,4 +123,3 @@ compose.dev.yaml            # Dev override: hot reload, volume mounts
 ## Complexity Tracking
 
 No constitution violations. No justified complexity exceptions required.
-

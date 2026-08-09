@@ -11,16 +11,11 @@ export interface GitHubRunner {
 
 /**
  * Returns an Octokit instance.
- * Priority: provided token (from OAuth session) → GITHUB_TOKEN env var.
+ * The caller supplies a short-lived GitHub App installation token.
  */
 export function getOctokit(token?: string | null): Octokit {
-  const resolvedToken = token ?? process.env.GITHUB_TOKEN;
-  if (!resolvedToken) {
-    throw new Error(
-      "No GitHub token available. Configure GITHUB_TOKEN or log in via GitHub OAuth."
-    );
-  }
-  return new Octokit({ auth: resolvedToken });
+  if (!token) throw new Error("No GitHub App installation token is available.");
+  return new Octokit({ auth: token });
 }
 
 function parseRepoTarget(target: string): { owner: string; repo: string } {
@@ -92,22 +87,5 @@ export async function deleteRunner(
       "DELETE /repos/{owner}/{repo}/actions/runners/{runner_id}",
       { owner, repo, runner_id: runnerId }
     );
-  }
-}
-
-/** Get OAuth scopes for the given token (for settings page). */
-export async function getTokenScopes(
-  token?: string | null
-): Promise<string[] | null> {
-  try {
-    const octokit = getOctokit(token);
-    const response = await octokit.request("GET /");
-    const scopesHeader = (response.headers as Record<string, string>)[
-      "x-oauth-scopes"
-    ];
-    if (!scopesHeader) return null;
-    return scopesHeader.split(", ").map((s: string) => s.trim());
-  } catch {
-    return null;
   }
 }

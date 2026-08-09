@@ -5,7 +5,6 @@
     "": {
       "name": "running-man",
       "dependencies": {
-        "@hono/oauth-providers": "^0.8.7",
         "@octokit/rest": "^22.0.1",
         "dockerode": "^5.0.1",
         "hono": "^4.13.1",

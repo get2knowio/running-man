@@ -3,14 +3,9 @@ import { streamSSE } from "hono/streaming";
 import { getPool } from "../db/pools";
 import { getPoolStatus } from "../runner/status-helper";
 import { sseAuthMiddleware } from "../middleware/auth";
-import type { SessionData } from "../middleware/auth";
+import { getGitHubToken } from "../github/credentials";
 
 export const statusRouter = new Hono();
-
-function githubToken(c: { get(key: string): unknown }): string | null {
-  const session = c.get("session") as SessionData | undefined;
-  return session?.githubToken ?? process.env.GITHUB_TOKEN ?? null;
-}
 
 // GET /api/pools/:id/runners — one-shot snapshot
 statusRouter.get("/:id/runners", async (c) => {
@@ -19,7 +14,7 @@ statusRouter.get("/:id/runners", async (c) => {
   const pool = getPool(id);
   if (!pool) return c.json({ error: "Pool not found" }, 404);
 
-  const status = await getPoolStatus(pool, githubToken(c));
+  const status = await getPoolStatus(pool, await getGitHubToken());
   return c.json(status);
 });
 
@@ -30,15 +25,13 @@ statusRouter.get("/:id/status", sseAuthMiddleware, async (c) => {
   const pool = getPool(id);
   if (!pool) return c.json({ error: "Pool not found" }, 404);
 
-  const token = githubToken(c);
-
   return streamSSE(c, async (stream) => {
     let closed = false;
     stream.onAbort(() => { closed = true; });
 
     while (!closed) {
       try {
-        const status = await getPoolStatus(pool, token);
+        const status = await getPoolStatus(pool, await getGitHubToken());
         await stream.writeSSE({ event: "status", data: JSON.stringify(status) });
       } catch (err) {
         await stream.writeSSE({
