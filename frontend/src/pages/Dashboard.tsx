@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { usePools } from '../hooks/usePools'
 import PoolCard from '../components/PoolCard'
 import { apiFetch } from '../api/client'
+import { PoolStatusProvider } from '../context/PoolStatusContext'
 
 export default function Dashboard() {
   const { pools, loading, error, deletePool } = usePools()
@@ -64,9 +65,11 @@ export default function Dashboard() {
             <div><div className="empty-icon">01</div><h2>Your first pool starts here.</h2><p>Connect a GitHub organization or repository, choose a Docker host, and bring your first runners online.</p>{githubAppInstalled ? <Link to="/pools/new" className="button button-primary">Create a runner pool</Link> : <Link to="/settings" className="button button-primary">Set up GitHub App first</Link>}</div>
           </section>
         )}
-        <section className="stack" aria-label="Runner pools">
-          {pools.map(pool => <PoolCard key={pool.id} pool={pool} onDelete={() => deletePool(pool.id)} />)}
-        </section>
+        <PoolStatusProvider>
+          <section className="stack" aria-label="Runner pools">
+            {pools.map(pool => <PoolCard key={pool.id} pool={pool} onDelete={() => deletePool(pool.id)} />)}
+          </section>
+        </PoolStatusProvider>
       </main>
     </div>
   )

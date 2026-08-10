@@ -292,26 +292,53 @@ Snapshot of all runner instances for a pool (one-time, not streaming).
 
 ## Server-Sent Events
 
-### `GET /api/pools/:id/status` (SSE)
+### `GET /api/status` (SSE)
 
-Streams `PoolStatus` updates for a single pool. Pushes an event every ~5 seconds.
+Streams `PoolStatus` updates for **every pool the caller can see**, multiplexed
+over a single connection. The dashboard opens exactly one `EventSource`
+regardless of how many pools exist — the browser's 6-connections-per-origin
+limit no longer scales with pool count (#4), and every open connection
+(across pools and browser tabs) reads from a shared per-pool poller on the
+server rather than driving its own independent GitHub poll loop (#3). A
+shared poller starts polling a pool on the first subscriber anywhere in the
+process and stops 10-15 seconds after the last one disconnects; new
+subscribers (including a client that just reconnected) receive the latest
+cached snapshot immediately instead of waiting out a full poll cycle.
+
+Frames for different pools are interleaved on the same stream; each `status`
+event's payload identifies its pool via `pool_id`. The stream also resyncs
+its pool subscription list on the same cadence as polling, so pools created
+or deleted after the connection opened are picked up without reconnecting.
 
 **Headers required**: `Authorization: Bearer {token}`, `Accept: text/event-stream`
 
 **Event stream format**:
 ```
 event: status
-data: {"pool_id":"uuid","pool_name":"My Org Pool","desired_count":3,"runners":[...],"total":3,"online":3,"offline":0,"busy":1,"docker_host_reachable":true,"github_reachable":true,"error":null,"polled_at":"2026-08-09T17:14:00Z"}
+data: {"pool_id":"uuid-1","pool_name":"My Org Pool","desired_count":3,"runners":[...],"summary":{"total":3,"online":3,"offline":0,"busy":1},"docker_host_reachable":true,"github_reachable":true,"error":null,"polled_at":"2026-08-09T17:14:00Z"}
 
 event: status
-data: { ... next update ... }
+data: {"pool_id":"uuid-2", ... a different pool's update ... }
+
+event: ping
+data: "1755000000000"
 ```
 
-**Error event** (pool-scoped, does not close stream):
-```
-event: error
-data: {"pool_id":"uuid","error":"Docker host unreachable: connect ECONNREFUSED tcp://192.168.1.50:2376"}
-```
+Pool-scoped problems (unreachable Docker host, GitHub API errors) travel as
+`error` / `docker_host_reachable` / `github_reachable` fields **on the
+`status` payload** rather than as a separate SSE event — one bad pool never
+tears down the stream for the others. `ping` events carry no payload of
+interest; they exist to resync subscriptions and keep otherwise-idle
+connections (e.g. a dashboard with zero pools) alive. Clients should treat a
+pool as stale and show a visible error if no `status` event naming that
+`pool_id` has arrived within a reasonable window (e.g. 20-30s) — this covers
+both a dropped connection and (in principle) a pool whose poller stopped
+producing updates.
+
+> `GET /api/pools/:id/status` (a per-pool SSE stream) was removed in favor of
+> this endpoint. It ran an independent poll loop per connection, so N open
+> tabs multiplied GitHub API calls by N against a 5,000/hr installation-token
+> budget shared with runner provisioning.
 
 ---
 
