@@ -1,8 +1,7 @@
 {
     "name": "running-man",
-    "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+    "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
     "features": {
-        "ghcr.io/devcontainers/features/python:1": {},
         "ghcr.io/devcontainers/features/node:1": {
             "version": "22"
         },
@@ -19,8 +18,13 @@
         // install/omit: claudeCode, geminiCli, codex, copilot, openCode, codeRabbit, beads, specifyCli
         "ghcr.io/get2knowio/devcontainer-features/modern-cli-tools:2": {},
         // install/omit: bat, ripgrep, fd, fzf, eza, zoxide, neovim, tmux, lazygit, astGrep, jujutsu, zellij, starship
-        "ghcr.io/get2knowio/devcontainer-features/python-tools:2": {},
-        // install/omit: uv, poetry, ruff, mypy
+        "ghcr.io/get2knowio/devcontainer-features/node-dev-tools:2": {
+            // Bun is this project's runtime, test runner, and package manager — it is
+            // not optional here, so name it explicitly rather than relying on the
+            // feature's install-everything default.
+            "install": "typescript,bundlers,linters,watchers,bun"
+        },
+        // install/omit: typescript, bundlers, linters, watchers, bun
         "ghcr.io/get2knowio/devcontainer-features/github-actions-tools:2": {}
         // install/omit: act, actionlint
     },
@@ -32,7 +36,14 @@
         // to the inode, so the first atomic rewrite orphans the container's view
         // and silently discards writes. Relocating into the directory mount avoids
         // that entirely and shares auth across every devcontainer on the host.
-        "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
+        "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+        // Spec Kit's agent-context hook (.specify/extensions/agent-context) needs a
+        // python3 that can import PyYAML. This project has no Python of its own, and
+        // a bare `python3` on PATH cannot pip-install into an externally-managed
+        // environment. The uv tool venv that `specify` itself lives in already ships
+        // PyYAML, so point the hook at that interpreter. If it is ever missing, the
+        // script falls through to python3/python and then skips cleanly.
+        "SPECKIT_PYTHON": "${containerEnv:HOME}/.local/share/uv/tools/specify-cli/bin/python3"
     },
     "mounts": [
         // Shared Claude Code + gh CLI credentials from the host, so auth survives
@@ -49,5 +60,5 @@
             }
         }
     },
-    "postCreateCommand": "python3 --version && poetry --version && node --version"
+    "postCreateCommand": "node --version && tsc --version && bun --version"
 }
