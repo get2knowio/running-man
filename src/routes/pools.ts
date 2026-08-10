@@ -8,6 +8,7 @@ import {
 } from "../db/pools";
 import { pingDockerHost } from "../docker/client";
 import { getDockerClient } from "../docker/client";
+import { getGitHubAppStatus } from "../github/credentials";
 
 export const poolsRouter = new Hono();
 
@@ -19,6 +20,17 @@ poolsRouter.get("/", (c) => {
 
 // POST /api/pools
 poolsRouter.post("/", async (c) => {
+  if (!getGitHubAppStatus().installed) {
+    return c.json(
+      {
+        error: "Install the GitHub App in Settings before creating a runner pool.",
+        code: "GITHUB_APP_NOT_INSTALLED",
+        settingsUrl: "/settings",
+      },
+      409
+    );
+  }
+
   const body = await c.req.json();
 
   const desiredCount = body.desired_count ?? 1;
