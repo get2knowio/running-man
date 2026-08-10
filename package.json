@@ -8,7 +8,8 @@
     "dev:backend": "bun --watch src/server.ts",
     "dev:frontend": "cd frontend && bun run dev",
     "build": "cd frontend && bun run build && cd .. && bun tsc --noEmit",
-    "start": "bun src/server.ts"
+    "start": "bun src/server.ts",
+    "test": "bun test"
   },
   "devDependencies": {
     "@types/bun": "latest",

@@ -1,18 +1,43 @@
 import { Database } from "bun:sqlite";
 import { join } from "path";
 
-const DATA_DIR = process.env.DATA_DIR ?? join(import.meta.dir, "../../data");
-const DB_PATH = join(DATA_DIR, "running-man.db");
+/**
+ * Resolved lazily (not at module load) so tests can set `DATABASE_PATH=:memory:`
+ * at any point before the first `getDb()` call and have it take effect,
+ * regardless of import order. Production behavior (DATA_DIR-based path) is
+ * unchanged when the override isn't set.
+ */
+function resolveDbPath(): string {
+  if (process.env.DATABASE_PATH === ":memory:") return ":memory:";
+  const dataDir = process.env.DATA_DIR ?? join(import.meta.dir, "../../data");
+  return join(dataDir, "running-man.db");
+}
 
 let _db: Database | null = null;
 
 export function getDb(): Database {
   if (_db) return _db;
-  _db = new Database(DB_PATH, { create: true });
+  _db = new Database(resolveDbPath(), { create: true });
   _db.run("PRAGMA journal_mode=WAL");
   _db.run("PRAGMA foreign_keys=ON");
   migrate(_db);
   return _db;
+}
+
+/**
+ * Clears the cached singleton so the next `getDb()` call opens a fresh
+ * database. Intended for tests — call this (with `DATABASE_PATH=:memory:`
+ * set) between test files/cases to start from a clean schema.
+ */
+export function resetDb(): void {
+  if (_db) {
+    try {
+      _db.close();
+    } catch {
+      // Already closed or unusable — fine to drop the reference either way.
+    }
+  }
+  _db = null;
 }
 
 function migrate(db: Database) {
