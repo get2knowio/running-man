@@ -60,15 +60,34 @@ export async function getPoolStatus(pool: PoolRow, githubToken?: string | null):
 
     for (const c of containers) {
       const slot = parseInt(c.Labels["running-man.slot"] ?? "0", 10);
-      if (slot > 0) {
-        containersBySlot.set(slot, {
-          id: c.Id,
-          name: c.Names[0]?.replace(/^\//, "") ?? "",
-          status: c.State,
-          started_at: c.Status.includes("Up") ? new Date().toISOString() : null,
-        });
-      }
+      if (slot < 1) continue;
+      // Prefer a running duplicate if an older deployment left one behind,
+      // matching the provisioner's slot resolution.
+      const existing = containersBySlot.get(slot);
+      if (existing && c.State !== "running") continue;
+
+      containersBySlot.set(slot, {
+        id: c.Id,
+        name: c.Names[0]?.replace(/^\//, "") ?? "",
+        status: c.State,
+        started_at: null,
+      });
     }
+
+    // listContainers does not report start times; inspect only the running
+    // containers so the dashboard shows a real timestamp instead of "now".
+    await Promise.all(
+      [...containersBySlot.values()]
+        .filter((entry) => entry.status === "running")
+        .map(async (entry) => {
+          try {
+            const info = await docker.getContainer(entry.id).inspect();
+            entry.started_at = info.State?.StartedAt ?? null;
+          } catch {
+            // Leave started_at null if the container vanished mid-poll.
+          }
+        })
+    );
   } catch (err) {
     error = `Docker host unreachable: ${err instanceof Error ? err.message : String(err)}`;
   }

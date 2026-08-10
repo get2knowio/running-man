@@ -23,7 +23,6 @@ export function getDockerClient(pool: Pick<PoolRow, "docker_host" | "docker_tls_
   const url = new URL(pool.docker_host);
   const host = url.hostname;
   const port = parseInt(url.port || "2376", 10);
-  const protocol = url.protocol.replace(":", "") as "tcp" | "https";
 
   const hasTls =
     pool.docker_tls_ca_path &&

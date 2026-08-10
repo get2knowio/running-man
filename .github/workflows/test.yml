@@ -24,6 +24,9 @@ jobs:
       - name: Build backend
         run: bun tsc --noEmit
 
+      - name: Run backend tests
+        run: bun test
+
       - name: Build frontend
         run: cd frontend && bun run build
 

@@ -14,7 +14,9 @@ statusRouter.get("/:id/runners", async (c) => {
   const pool = getPool(id);
   if (!pool) return c.json({ error: "Pool not found" }, 404);
 
-  const status = await getPoolStatus(pool, await getGitHubToken());
+  // A missing/broken GitHub App must surface as a pool-scoped error, not a 500.
+  const githubToken = await getGitHubToken().catch(() => null);
+  const status = await getPoolStatus(pool, githubToken);
   return c.json(status);
 });
 
@@ -27,26 +29,32 @@ statusRouter.get("/:id/status", sseAuthMiddleware, async (c) => {
 
   return streamSSE(c, async (stream) => {
     let closed = false;
-    stream.onAbort(() => { closed = true; });
+    // Registered once: Hono keeps abort subscribers in an unbounded array, so
+    // subscribing inside the loop would grow it for the life of the stream.
+    let wake: (() => void) | null = null;
+    stream.onAbort(() => {
+      closed = true;
+      wake?.();
+    });
 
     while (!closed) {
+      const githubToken = await getGitHubToken().catch(() => null);
+      const status = await getPoolStatus(pool, githubToken);
       try {
-        const status = await getPoolStatus(pool, await getGitHubToken());
+        // getPoolStatus never throws: unreachable Docker/GitHub arrive as
+        // pool-scoped flags on the payload, which keeps the stream open.
         await stream.writeSSE({ event: "status", data: JSON.stringify(status) });
-      } catch (err) {
-        await stream.writeSSE({
-          event: "error",
-          data: JSON.stringify({
-            pool_id: pool.id,
-            error: err instanceof Error ? err.message : String(err),
-          }),
-        });
+      } catch {
+        // Client went away between polls.
+        break;
       }
+      if (closed) break;
 
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, 5000);
-        stream.onAbort(() => { clearTimeout(timer); resolve(); });
+        wake = () => { clearTimeout(timer); resolve(); };
       });
+      wake = null;
     }
   });
 });

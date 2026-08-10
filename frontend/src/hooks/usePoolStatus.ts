@@ -33,34 +33,39 @@ export function usePoolStatus(poolId: string) {
 
   useEffect(() => {
     const url = `/api/pools/${poolId}/status`
+    let cancelled = false
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
 
     function connect() {
+      if (cancelled) return
       const es = new EventSource(url, { withCredentials: true })
       esRef.current = es
 
       es.addEventListener('status', (e) => {
         try {
-          setStatus(JSON.parse(e.data))
-          setError(null)
+          const parsed = JSON.parse(e.data) as PoolStatus
+          setStatus(parsed)
+          // Pool-scoped problems (unreachable Docker host, GitHub API) travel on
+          // the payload so one bad host never tears down the dashboard.
+          setError(parsed.error ?? null)
         } catch { /* ignore */ }
       })
 
-      es.addEventListener('error', (e) => {
-        if ((e as MessageEvent).data) {
-          try {
-            setError(JSON.parse((e as MessageEvent).data).error)
-          } catch { /* ignore */ }
-        }
-      })
-
       es.onerror = () => {
-        es.close()
-        setTimeout(connect, 5000)
+        // A server-sent `event: error` also fires this handler, so only treat a
+        // genuinely dropped connection as a reason to reconnect.
+        if (es.readyState !== EventSource.CLOSED) return
+        if (cancelled) return
+        retryTimer = setTimeout(connect, 5000)
       }
     }
 
     connect()
-    return () => { esRef.current?.close() }
+    return () => {
+      cancelled = true
+      if (retryTimer) clearTimeout(retryTimer)
+      esRef.current?.close()
+    }
   }, [poolId])
 
   return { status, error }
