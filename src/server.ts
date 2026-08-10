@@ -5,6 +5,7 @@ import { authMiddleware, pruneExpiredSessions } from "./middleware/auth";
 import { poolsRouter } from "./routes/pools";
 import { runnersRouter } from "./routes/runners";
 import { statusRouter } from "./routes/status";
+import { statusStreamRouter } from "./routes/status-stream";
 import { logsRouter } from "./routes/logs";
 import { settingsRouter } from "./routes/settings";
 import { authRouter } from "./routes/auth";
@@ -32,6 +33,7 @@ api.use("*", authMiddleware);
 api.route("/pools", poolsRouter);
 api.route("/pools", runnersRouter);
 api.route("/pools", statusRouter);
+api.route("/status", statusStreamRouter);
 api.route("/pools", logsRouter);
 api.route("/settings", settingsRouter);
 

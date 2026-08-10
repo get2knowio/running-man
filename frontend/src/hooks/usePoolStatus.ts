@@ -1,72 +1,49 @@
-import { useState, useEffect, useRef } from 'react'
+import { useEffect, useState } from 'react'
+import { usePoolStatusStream, type PoolStatus } from '../context/poolStatusStore'
 
-export interface RunnerInstance {
-  slot: number
-  container_name: string
-  container_id: string | null
-  container_status: string
-  github_runner_id: number | null
-  github_runner_name: string | null
-  github_status: string | null
-  github_busy: boolean
-  github_labels: string[]
-  container_started_at: string | null
-  last_seen_at: string | null
-}
+export type { RunnerInstance, PoolStatus } from '../context/poolStatusStore'
 
-export interface PoolStatus {
-  pool_id: string
-  pool_name: string
-  desired_count: number
-  runners: RunnerInstance[]
-  summary: { total: number; online: number; offline: number; busy: number }
-  docker_host_reachable: boolean
-  github_reachable: boolean
-  error: string | null
-  polled_at: string
-}
+/**
+ * Freshness window for a single pool's status before the card shows a stale
+ * warning instead of sitting blank. Comfortably above the worst case for a
+ * brand-new pool to appear on the stream (server resync interval + one poll
+ * cycle, ~12-24s) — a stale timeout too close to that cadence flags healthy
+ * connections as broken (see PR description: try-hola/hola hit this with too
+ * tight a heartbeat timeout and had to widen it).
+ */
+export const POOL_STATUS_STALE_TIMEOUT_MS = 30_000
 
+/**
+ * Per-pool view onto the single shared `/api/status` stream (see
+ * PoolStatusContext). Keeps the same `{ status, error }` shape the previous
+ * per-pool-EventSource implementation returned, so `PoolCard` didn't need to
+ * change.
+ */
 export function usePoolStatus(poolId: string) {
-  const [status, setStatus] = useState<PoolStatus | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const esRef = useRef<EventSource | null>(null)
+  const { entries, connectionError } = usePoolStatusStream()
+  const entry = entries.get(poolId)
+  const [stale, setStale] = useState(false)
 
   useEffect(() => {
-    const url = `/api/pools/${poolId}/status`
-    let cancelled = false
-    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    setStale(false)
+    const lastEventAt = entry?.lastEventAt ?? null
+    // No event yet for this pool: give it a full window from now (e.g. it was
+    // just created) rather than flagging it stale on the very first render.
+    const remaining = lastEventAt
+      ? Math.max(POOL_STATUS_STALE_TIMEOUT_MS - (Date.now() - lastEventAt), 0)
+      : POOL_STATUS_STALE_TIMEOUT_MS
+    const timer = setTimeout(() => setStale(true), remaining)
+    return () => clearTimeout(timer)
+  }, [entry?.lastEventAt])
 
-    function connect() {
-      if (cancelled) return
-      const es = new EventSource(url, { withCredentials: true })
-      esRef.current = es
+  const status: PoolStatus | null = entry?.status ?? null
 
-      es.addEventListener('status', (e) => {
-        try {
-          const parsed = JSON.parse(e.data) as PoolStatus
-          setStatus(parsed)
-          // Pool-scoped problems (unreachable Docker host, GitHub API) travel on
-          // the payload so one bad host never tears down the dashboard.
-          setError(parsed.error ?? null)
-        } catch { /* ignore */ }
-      })
-
-      es.onerror = () => {
-        // A server-sent `event: error` also fires this handler, so only treat a
-        // genuinely dropped connection as a reason to reconnect.
-        if (es.readyState !== EventSource.CLOSED) return
-        if (cancelled) return
-        retryTimer = setTimeout(connect, 5000)
-      }
-    }
-
-    connect()
-    return () => {
-      cancelled = true
-      if (retryTimer) clearTimeout(retryTimer)
-      esRef.current?.close()
-    }
-  }, [poolId])
+  let error: string | null = status?.error ?? null
+  if (connectionError) {
+    error = connectionError
+  } else if (stale) {
+    error = 'No status update received recently. This pool may be showing stale data.'
+  }
 
   return { status, error }
 }
