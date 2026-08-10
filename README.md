@@ -42,7 +42,7 @@ the network while forward auth is enabled.
 ## Development
 
 This repo ships a [dev container](https://containers.dev/) based on the
-[`python-agentic`](https://github.com/get2knowio/devcontainer-templates/tree/main/src/python-agentic)
+[`node-agentic`](https://github.com/get2knowio/devcontainer-templates/tree/main/src/node-agentic)
 template from `get2knowio/devcontainer-templates`.
 
 Open the folder in VS Code and choose **Dev Containers: Reopen in Container**, or use the
@@ -54,10 +54,10 @@ devcontainer up --workspace-folder .
 
 ### What's included
 
-- Python + Node.js 22, Docker-in-Docker, AWS CLI, GitHub CLI, jq
+- Node.js 22 + **Bun**, Docker-in-Docker, AWS CLI, GitHub CLI, jq
 - AI CLIs: **Claude Code** and **Spec Kit** (`specify`)
 - Modern CLI tools (bat, ripgrep, fd, fzf, eza, zoxide, neovim, tmux, lazygit, …)
-- Python tooling: uv, Poetry, ruff, mypy
+- Node tooling: TypeScript, Vite, esbuild, Prettier, ESLint, Biome
 - GitHub Actions tooling: act, actionlint
 
 The `ai-clis` feature is pinned to `claudeCode,specifyCli` to keep container builds fast.
