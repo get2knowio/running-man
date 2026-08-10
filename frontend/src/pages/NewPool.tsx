@@ -1,10 +1,13 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { usePools, type CreatePoolInput } from '../hooks/usePools'
+import { apiFetch } from '../api/client'
 
 export default function NewPool() {
   const navigate = useNavigate()
   const { createPool } = usePools()
+  const [checkingGitHubApp, setCheckingGitHubApp] = useState(true)
+  const [githubAppInstalled, setGitHubAppInstalled] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dockerMode, setDockerMode] = useState<'local' | 'remote'>('local')
@@ -17,8 +20,19 @@ export default function NewPool() {
   })
   function update(field: string, value: unknown) { setForm(prev => ({ ...prev, [field]: value })) }
 
+  useEffect(() => {
+    apiFetch<{ github_app_installed: boolean }>('/api/settings')
+      .then(settings => setGitHubAppInstalled(settings.github_app_installed))
+      .catch(() => setError('Unable to verify the GitHub App connection.'))
+      .finally(() => setCheckingGitHubApp(false))
+  }, [])
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault(); setSubmitting(true); setError(null)
+    if (!githubAppInstalled) {
+      navigate('/settings')
+      return
+    }
     const input: CreatePoolInput = { ...form, runner_url: form.runner_url || `https://github.com/${form.target}`,
       docker_host: dockerMode === 'remote' ? form.docker_host : null,
       docker_tls_ca_path: dockerMode === 'remote' ? form.docker_tls_ca_path : null,
@@ -44,7 +58,12 @@ export default function NewPool() {
       <p className="eyebrow">Provision / new pool</p><h1 className="page-title">Add capacity.</h1>
       <p className="page-lede">Define where your runners register and where their containers run. You can scale the pool after creation.</p>
 
-      <form onSubmit={handleSubmit} className="form-layout">
+      {!checkingGitHubApp && !githubAppInstalled && <section className="form-card">
+        <p className="message message-error" role="alert">{error ?? 'Install the GitHub App before creating a runner pool.'}</p>
+        <Link to="/settings" className="button button-primary">Set up GitHub App</Link>
+      </section>}
+
+      {githubAppInstalled && <form onSubmit={handleSubmit} className="form-layout">
         <div className="form-card">
           {error && <p className="message message-error" role="alert">{error}</p>}
           <section className="form-section"><h2 className="section-title">01 / GitHub target</h2><div className="field-grid">
@@ -81,6 +100,7 @@ export default function NewPool() {
         </div>
         <aside className="form-aside"><p className="eyebrow">Launch sequence</p><h2>What happens next</h2><ol><li>The pool definition is saved.</li><li>Registration tokens are minted securely.</li><li>Runner containers launch on your selected host.</li><li>Live status appears on the fleet dashboard.</li></ol><p>Creating a pool does not interrupt any existing runners.</p></aside>
       </form>
+      }
     </main>
   </div>
 }

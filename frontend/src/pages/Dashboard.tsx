@@ -2,16 +2,24 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { usePools } from '../hooks/usePools'
 import PoolCard from '../components/PoolCard'
+import { apiFetch } from '../api/client'
 
 export default function Dashboard() {
   const { pools, loading, error, deletePool } = usePools()
   const [user, setUser] = useState<{ userId: string; displayName: string } | null>(null)
+  const [githubAppInstalled, setGitHubAppInstalled] = useState(false)
 
   useEffect(() => {
     fetch('/auth/me', { credentials: 'include' }).then(r => r.json())
       .then((d: { authenticated: boolean; userId?: string; displayName?: string }) => {
         if (d.authenticated && d.userId) setUser({ userId: d.userId, displayName: d.displayName ?? d.userId })
       }).catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    apiFetch<{ github_app_installed: boolean }>('/api/settings')
+      .then(settings => setGitHubAppInstalled(settings.github_app_installed))
+      .catch(() => {})
   }, [])
 
   function logout() {
@@ -30,7 +38,9 @@ export default function Dashboard() {
           <span className="nav-user">{user?.displayName ?? 'Operator'}</span>
           <Link to="/settings" className="button button-ghost" aria-label="Settings">Settings</Link>
           <button onClick={logout} className="button button-ghost" aria-label="Sign out">Sign out</button>
-          <Link to="/pools/new" className="button button-primary">New pool <span aria-hidden="true">+</span></Link>
+          {githubAppInstalled
+            ? <Link to="/pools/new" className="button button-primary">New pool <span aria-hidden="true">+</span></Link>
+            : <Link to="/settings" className="button button-primary">Set up GitHub App</Link>}
         </nav>
       </header>
 
@@ -51,7 +61,7 @@ export default function Dashboard() {
         {error && <div className="message message-error" role="alert">Couldn’t load runner pools: {error}</div>}
         {!loading && !error && pools.length === 0 && (
           <section className="empty-state">
-            <div><div className="empty-icon">01</div><h2>Your first pool starts here.</h2><p>Connect a GitHub organization or repository, choose a Docker host, and bring your first runners online.</p><Link to="/pools/new" className="button button-primary">Create a runner pool</Link></div>
+            <div><div className="empty-icon">01</div><h2>Your first pool starts here.</h2><p>Connect a GitHub organization or repository, choose a Docker host, and bring your first runners online.</p>{githubAppInstalled ? <Link to="/pools/new" className="button button-primary">Create a runner pool</Link> : <Link to="/settings" className="button button-primary">Set up GitHub App first</Link>}</div>
           </section>
         )}
         <section className="stack" aria-label="Runner pools">

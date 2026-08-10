@@ -72,6 +72,8 @@ List all pool definitions.
 ### `POST /api/pools`
 
 Create a new pool definition. Does **not** provision containers (use `/start`).
+Returns `409 Conflict` with `code: "GITHUB_APP_NOT_INSTALLED"` until the GitHub
+App has been installed from Settings.
 
 **Request body**:
 ```json
