@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { PoolRow } from "../db/schema";
-import type { PoolStatus, RunnerInstance } from "./status-helper";
 
 // ── Fake Dockerode-shaped client ────────────────────────────────────────────
 //
@@ -122,12 +121,15 @@ mock.module("../github/client", () => ({
   deleteRunner: (...args: unknown[]) => (deleteRunnerImpl as (...a: unknown[]) => Promise<void>)(...args),
 }));
 
-let getPoolStatusImpl: (pool: PoolRow, token?: string | null) => Promise<PoolStatus> = async (pool) =>
-  makePoolStatus(pool, []);
-
-mock.module("./status-helper", () => ({
-  getPoolStatus: (...args: [PoolRow, (string | null | undefined)?]) => getPoolStatusImpl(...args),
-}));
+// Deliberately NOT mocking "./status-helper": it's an internal module (not
+// an I/O boundary), and src/routes/runners.test.ts needs the REAL
+// status-helper running against its own Docker/GitHub mocks. Bun's
+// mock.module patches the module registry for the whole `bun test` process,
+// not per file, so a stub registered here would leak into that file
+// whenever this one happens to load first. Drain/deprovision scenarios
+// below instead shape the fake Docker container list and the mocked
+// `listRunnersImpl` response so the real status-helper produces the desired
+// PoolStatus.
 
 // Regression guard for the old bug where the token was written to a local
 // file and unlinked right after `container.start()`. Nothing in the current
@@ -179,39 +181,24 @@ function makePool(overrides: Partial<PoolRow> = {}): PoolRow {
   };
 }
 
-function makeRunnerInstance(overrides: Partial<RunnerInstance> = {}): RunnerInstance {
+/** A Docker container already registered as slot `slot` of `pool`, as the real status-helper expects to find it via label filtering. */
+function makeManagedContainer(pool: PoolRow, slot: number, state: "running" | "exited" = "running"): FakeExistingContainer {
   return {
-    slot: 1,
-    container_name: "rm-11112222-1",
-    container_id: "existing-container-1",
-    container_status: "running",
-    github_runner_id: 1,
-    github_runner_name: "running-man-1",
-    github_status: "online",
-    github_busy: false,
-    github_labels: [],
-    container_started_at: "2026-01-01T00:00:00Z",
-    last_seen_at: "2026-01-01T00:00:00Z",
-    ...overrides,
+    Id: `container-slot-${slot}`,
+    Names: [`/rm-managed-${slot}`],
+    State: state,
+    Labels: { "running-man.pool_id": pool.id, "running-man.slot": String(slot) },
   };
 }
 
-function makePoolStatus(pool: PoolRow, runners: RunnerInstance[]): PoolStatus {
+/** A GitHub Actions runner registration matching slot `slot` of `pool` by name, as status-helper joins on. */
+function makeGithubRunner(pool: PoolRow, slot: number, busy: boolean) {
   return {
-    pool_id: pool.id,
-    pool_name: pool.name,
-    desired_count: pool.desired_count,
-    runners,
-    summary: {
-      total: runners.length,
-      online: runners.filter((r) => r.github_status === "online").length,
-      offline: runners.filter((r) => r.github_status !== "online").length,
-      busy: runners.filter((r) => r.github_busy).length,
-    },
-    docker_host_reachable: true,
-    github_reachable: true,
-    error: null,
-    polled_at: "2026-01-01T00:00:00Z",
+    id: slot,
+    name: `${pool.runner_name_prefix}-${slot}`,
+    status: "online",
+    busy,
+    labels: [] as Array<{ id: number; name: string; type: string }>,
   };
 }
 
@@ -220,7 +207,6 @@ beforeEach(() => {
   mintRegistrationTokenImpl = async () => "fake-registration-token";
   listRunnersImpl = async () => [];
   deleteRunnerImpl = async () => {};
-  getPoolStatusImpl = async (pool) => makePoolStatus(pool, []);
   fsUnlinkCalls.length = 0;
 });
 
@@ -305,12 +291,10 @@ describe("ensureImage", () => {
 
 describe("drainPool", () => {
   test("resolves promptly with stopped_immediately/waiting_for_busy while a busy runner is still pending", async () => {
-    const fake = createFakeDocker();
-    currentDocker = fake.docker;
     const pool = makePool({ desired_count: 1 });
-
-    const busyRunner = makeRunnerInstance({ slot: 1, container_id: "c1", github_busy: true });
-    getPoolStatusImpl = async () => makePoolStatus(pool, [busyRunner]);
+    const fake = createFakeDocker({ existingContainers: [makeManagedContainer(pool, 1, "running")] });
+    currentDocker = fake.docker;
+    listRunnersImpl = async () => [makeGithubRunner(pool, 1, true)];
 
     const start = Date.now();
     const result = await drainPool(pool, { timeoutMinutes: 30, force: false, githubToken: "gh-token" });
@@ -326,29 +310,25 @@ describe("drainPool", () => {
   });
 
   test("stops idle runners immediately without waiting", async () => {
-    const fake = createFakeDocker();
-    currentDocker = fake.docker;
     const pool = makePool({ desired_count: 1 });
-
-    const idleRunner = makeRunnerInstance({ slot: 1, container_id: "c1", github_busy: false });
-    getPoolStatusImpl = async () => makePoolStatus(pool, [idleRunner]);
+    const fake = createFakeDocker({ existingContainers: [makeManagedContainer(pool, 1, "running")] });
+    currentDocker = fake.docker;
+    listRunnersImpl = async () => [makeGithubRunner(pool, 1, false)];
 
     const result = await drainPool(pool, { timeoutMinutes: 30, force: false, githubToken: "gh-token" });
 
     expect(result.stopped_immediately).toBe(1);
     expect(result.waiting_for_busy).toBe(0);
-    expect(fake.stoppedIds).toEqual(["c1"]);
+    expect(fake.stoppedIds).toEqual(["container-slot-1"]);
   });
 });
 
 describe("deprovisionPool", () => {
   test("defaults timeoutMinutes to 30 when a busy runner requires waiting", async () => {
-    const fake = createFakeDocker();
-    currentDocker = fake.docker;
     const pool = makePool({ desired_count: 1 });
-
-    const busyRunner = makeRunnerInstance({ slot: 1, container_id: "c1", github_busy: true });
-    getPoolStatusImpl = async () => makePoolStatus(pool, [busyRunner]);
+    const fake = createFakeDocker({ existingContainers: [makeManagedContainer(pool, 1, "running")] });
+    currentDocker = fake.docker;
+    listRunnersImpl = async () => [makeGithubRunner(pool, 1, true)];
 
     const result = await deprovisionPool(pool, { force: false });
 
@@ -356,12 +336,10 @@ describe("deprovisionPool", () => {
   });
 
   test("honors an explicit timeoutMinutes param instead of the default", async () => {
-    const fake = createFakeDocker();
-    currentDocker = fake.docker;
     const pool = makePool({ desired_count: 1 });
-
-    const busyRunner = makeRunnerInstance({ slot: 1, container_id: "c1", github_busy: true });
-    getPoolStatusImpl = async () => makePoolStatus(pool, [busyRunner]);
+    const fake = createFakeDocker({ existingContainers: [makeManagedContainer(pool, 1, "running")] });
+    currentDocker = fake.docker;
+    listRunnersImpl = async () => [makeGithubRunner(pool, 1, true)];
 
     const result = await deprovisionPool(pool, { force: false, timeoutMinutes: 7 });
 
