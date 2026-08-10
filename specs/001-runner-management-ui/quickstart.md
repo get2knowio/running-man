@@ -34,6 +34,35 @@ Create a pool in the browser after GitHub App installation completes, then selec
 **Launch**. The dashboard should show the new runners online within 90 seconds.
 Runner status updates arrive automatically through SSE.
 
+## Verifying runner registration
+
+The dashboard showing runners "online" confirms Running Man reached the
+container and the GitHub API, but it does not by itself prove the runner
+registration token was delivered correctly — check both ends directly.
+
+**Token landed in the container.** Exec into a runner container and confirm
+the token file exists and is non-empty:
+
+```bash
+docker exec <runner-container-name> sh -c 'wc -c < /run/secrets/github_runner_token'
+```
+
+A `0` here (file present but empty) is exactly the failure mode from #6: the
+token was bind-mounted from a path that resolved on the wrong filesystem, so
+Docker silently mounted an empty file instead of erroring.
+
+**Runner registered with GitHub.** Open the target org or repo's
+**Settings → Actions → Runners** page in GitHub and confirm the new runner
+shows as **Idle**. Treat this as the source of truth over the running-man
+dashboard — the dashboard reflects what Running Man's poller believes, which
+is a different signal from what GitHub itself has recorded, and the two
+could in principle disagree.
+
+This check is manual-only for now: the #6 token-delivery bug was invisible
+to both `tsc --noEmit` and mocked unit tests, since the failure was in how
+the Docker daemon resolves a bind-mount path on the host filesystem — only
+an end-to-end run against a real Docker host exercises that.
+
 ## Persistence
 
 Restart Running Man after creating a pool:
