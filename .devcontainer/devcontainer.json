@@ -1,6 +1,9 @@
 {
     "name": "running-man",
-    "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+    // Pinned, not the floating `:ubuntu` tag. That tag now resolves to 26.04
+    // (resolute), for which Microsoft publishes no moby-engine/moby-cli, so the
+    // docker-in-docker feature aborts during install.
+    "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
     "features": {
         "ghcr.io/devcontainers/features/node:1": {
             "version": "22"
