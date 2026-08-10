@@ -7,7 +7,7 @@ import type { Pool } from '../hooks/usePools'
 
 interface PoolCardProps {
   pool: Pool
-  onDelete: () => void
+  onDelete: () => Promise<void>
 }
 
 export default function PoolCard({ pool, onDelete }: PoolCardProps) {
@@ -71,8 +71,9 @@ export default function PoolCard({ pool, onDelete }: PoolCardProps) {
         method: 'POST',
       })
       setActionMsg(result.message)
-      await apiFetch(`/api/pools/${pool.id}`, { method: 'DELETE' }).catch(() => {})
-      onDelete()
+      // onDelete removes the pool definition; deleting here as well would 404
+      // on the second call and leave the card on screen.
+      await onDelete()
     } catch (err) {
       setActionMsg(`Deprovision error: ${err instanceof Error ? err.message : String(err)}`)
     }

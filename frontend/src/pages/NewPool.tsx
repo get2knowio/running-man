@@ -11,6 +11,8 @@ export default function NewPool() {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dockerMode, setDockerMode] = useState<'local' | 'remote'>('local')
+  const [testing, setTesting] = useState(false)
+  const [connection, setConnection] = useState<{ reachable: boolean; docker_version?: string; error?: string } | null>(null)
   const [form, setForm] = useState({
     name: '', target_type: 'org' as 'org' | 'repo', target: '', runner_url: '', desired_count: 1,
     runner_name_prefix: 'running-man', runner_labels: 'self-hosted', runner_group: '',
@@ -26,6 +28,30 @@ export default function NewPool() {
       .catch(() => setError('Unable to verify the GitHub App connection.'))
       .finally(() => setCheckingGitHubApp(false))
   }, [])
+
+  // FR-013: verify Docker host reachability before the pool is saved.
+  async function testConnection() {
+    setTesting(true); setConnection(null)
+    try {
+      const result = await apiFetch<{ reachable: boolean; docker_version?: string; error?: string }>(
+        '/api/pools/test-connection',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            docker_host: dockerMode === 'remote' ? form.docker_host : null,
+            docker_tls_ca_path: dockerMode === 'remote' ? form.docker_tls_ca_path : null,
+            docker_tls_cert_path: dockerMode === 'remote' ? form.docker_tls_cert_path : null,
+            docker_tls_key_path: dockerMode === 'remote' ? form.docker_tls_key_path : null,
+          }),
+        }
+      )
+      setConnection(result)
+    } catch (err) {
+      setConnection({ reachable: false, error: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setTesting(false)
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault(); setSubmitting(true); setError(null)
@@ -95,6 +121,18 @@ export default function NewPool() {
               {textField('TLS certificate path', 'docker_tls_cert_path', { placeholder: '/certs/cert.pem' })}
               {textField('TLS key path', 'docker_tls_key_path', { placeholder: '/certs/key.pem', wide: true })}
             </>}
+            <div className="field field-wide">
+              <button type="button" onClick={testConnection} disabled={testing} className="button button-secondary">
+                {testing ? 'Testing connection…' : 'Test connection'}
+              </button>
+              {connection && (
+                <p className={`message ${connection.reachable ? 'message-info' : 'message-error'}`} role="status">
+                  {connection.reachable
+                    ? `Reachable — Docker ${connection.docker_version}`
+                    : `Unreachable: ${connection.error}`}
+                </p>
+              )}
+            </div>
           </div></section>
           <footer className="form-footer"><button type="button" onClick={() => navigate('/')} className="button button-secondary">Cancel</button><button type="submit" disabled={submitting} className="button button-primary">{submitting ? 'Creating pool…' : 'Create pool'}</button></footer>
         </div>

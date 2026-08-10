@@ -25,6 +25,9 @@ jobs:
       - name: Build backend
         run: bun tsc --noEmit
 
+      - name: Run backend tests
+        run: bun test
+
       - name: Build frontend
         run: cd frontend && bun run build
 
@@ -40,6 +43,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -67,6 +73,8 @@ jobs:
         with:
           context: .
           push: true
+          # FR-016 / SC-008: the image must run on amd64 and arm64 hosts.
+          platforms: linux/amd64,linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

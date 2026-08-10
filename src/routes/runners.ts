@@ -74,12 +74,13 @@ runnersRouter.post("/:id/deprovision", async (c) => {
   const pool = getPool(c.req.param("id"));
   if (!pool) return c.json({ error: "Pool not found" }, 404);
 
-  let body: { force?: boolean } = {};
+  let body: { force?: boolean; timeout_minutes?: number } = {};
   try { body = await c.req.json(); } catch { /* no body */ }
 
   try {
     const result = await deprovisionPool(pool, {
       force: body.force ?? false,
+      timeoutMinutes: body.timeout_minutes ?? 30,
       githubToken: await getGitHubToken(),
     });
     return c.json(result, 202);

@@ -129,9 +129,28 @@ Delete pool definition. Requires pool to have no running containers (use `/depro
 
 ---
 
+### `POST /api/pools/test-connection`
+
+Test Docker host connectivity **before** a pool is saved (FR-013). Takes the
+connection fields directly rather than a pool id.
+
+**Request body** (all optional; omit `docker_host` to test the local socket):
+```json
+{
+  "docker_host": "tcp://build-server.internal:2376",
+  "docker_tls_ca_path": null,
+  "docker_tls_cert_path": null,
+  "docker_tls_key_path": null
+}
+```
+
+Same response shape as the pool-scoped test below.
+
+---
+
 ### `POST /api/pools/:id/test-connection`
 
-Test Docker host connectivity for the pool's configured host.
+Test Docker host connectivity for a saved pool's configured host.
 
 **Response 200**:
 ```json
@@ -202,10 +221,14 @@ Gracefully stop all idle containers. Busy containers are skipped until they fini
 
 Full teardown: delete GitHub runner registrations and remove containers.
 
-**Request body** (optional):
+**Request body** (all optional):
 ```json
-{ "force": false }
+{ "force": false, "timeout_minutes": 30 }
 ```
+
+- `timeout_minutes`: default 30. Busy runners are waited on for this long before
+  being force-stopped.
+- `force`: if `true`, tear down immediately regardless of busy state.
 
 **Response 202**:
 ```json
@@ -213,6 +236,17 @@ Full teardown: delete GitHub runner registrations and remove containers.
   "deregistered": 3,
   "containers_removed": 3,
   "message": "Pool deprovisioned. Pool definition retained."
+}
+```
+
+When runners are still busy the request returns immediately and the remaining
+teardown continues in the background:
+
+```json
+{
+  "deregistered": 0,
+  "containers_removed": 0,
+  "message": "Deprovision started: waiting for 1 busy runner(s) to finish (timeout: 30 min). Pool definition retained."
 }
 ```
 

@@ -49,6 +49,29 @@ export function createPool(input: CreatePoolInput): PoolRow {
   return getPool(id)!;
 }
 
+/**
+ * Columns a client is allowed to update. The update statement interpolates
+ * column names, so every key must come from this list — never from request
+ * input — to keep arbitrary SQL out of the SET clause.
+ */
+const UPDATABLE_COLUMNS = [
+  "name",
+  "target_type",
+  "target",
+  "runner_url",
+  "runner_name_prefix",
+  "runner_labels",
+  "runner_group",
+  "runner_image",
+  "desired_count",
+  "runner_workdir",
+  "disable_update",
+  "docker_host",
+  "docker_tls_ca_path",
+  "docker_tls_cert_path",
+  "docker_tls_key_path",
+] as const satisfies readonly (keyof UpdatePoolInput)[];
+
 export function updatePool(id: string, input: UpdatePoolInput): PoolRow | null {
   const db = getDb();
   const fields: string[] = [];
@@ -59,7 +82,8 @@ export function updatePool(id: string, input: UpdatePoolInput): PoolRow | null {
     mapped.disable_update = input.disable_update ? 1 : 0;
   }
 
-  for (const [key, val] of Object.entries(mapped)) {
+  for (const key of UPDATABLE_COLUMNS) {
+    const val = mapped[key];
     if (val !== undefined) {
       fields.push(`${key} = ?`);
       values.push(val);
