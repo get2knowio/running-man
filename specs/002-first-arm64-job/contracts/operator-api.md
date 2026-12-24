@@ -17,7 +17,7 @@ All routes here require an authenticated operator ([env.md](./env.md): forward-a
 | `POST /api/runners` | **Start one runner** | `201 {runner}` (state `requested`) | `409 runner_active`, `409 host_not_paired`, `409 host_not_in_contact`, `409 repo_not_selected`, `502 github_unavailable` |
 | `GET /api/runners/:id` | Full record incl. verification and events | `200` | `404` |
 | `POST /api/runners/:id/stop` `{confirmBusy?: boolean}` | Stop a runner | `202` | `409 confirm_required` when busy without `confirmBusy: true`; `409 already_ended` |
-| `POST /api/runners/:id/cleanup` | Retry cleanup of an ended runner | `202` | `409 not_ended` |
+| `POST /api/runners/:id/cleanup` | Retry cleanup of an ended runner | `202` | `409 not_ended`; `409 host_not_paired` when the container's Mac has been unpaired (the registration is still retried) |
 | `GET /api/runners/:id/evidence` | Redacted evidence JSON | `200` | `404` |
 
 Removed in this release (FR-039): every `/api/pools/*` route, per-pool status and log streaming.

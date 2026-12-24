@@ -1,0 +1,48 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import type { RunnerRecord as Record_, RunnerView } from '../../../shared/snapshot'
+import { apiFetch } from '../api/client'
+import { AppStateContext } from '../context/appStateStore'
+import { runnerView, snapshot } from '../test/fixtures'
+import RunnerRecord from './RunnerRecord'
+
+vi.mock('../api/client', async (original) => ({ ...(await original<typeof import('../api/client')>()), apiFetch: vi.fn() }))
+
+beforeEach(() => { vi.mocked(apiFetch).mockReset() })
+afterEach(cleanup)
+
+/** The record of an older runner, while another one is active. */
+function show(older: Partial<RunnerView>) {
+  const runner = runnerView({ id: 'rnr_old', state: 'finished', endedAt: 2, containerRemoved: true, registrationRetired: true, ...older })
+  const record: Record_ = { runner, githubRunnerId: 1, verification: null, events: [] }
+  vi.mocked(apiFetch).mockImplementation(async () => record)
+  render(
+    <MemoryRouter initialEntries={['/runners/rnr_old']}>
+      <AppStateContext.Provider value={{ snapshot: snapshot({ activeRunner: runnerView(), recentRunners: [runner] }), connectionError: null, apply: () => {} }}>
+        <Routes><Route path="/runners/:id" element={<RunnerRecord />} /></Routes>
+      </AppStateContext.Provider>
+    </MemoryRouter>
+  )
+  return screen.findByText(runner.name)
+}
+
+describe('RunnerRecord', () => {
+  it('retries the cleanup of a runner that is no longer the latest', async () => {
+    await show({ containerRemoved: false })
+    expect(screen.getByRole('alert')).toHaveTextContent('container on the Mac')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry cleanup' }))
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/runners/rnr_old/cleanup', { method: 'POST' }))
+  })
+
+  it('says when the container was never confirmed gone', async () => {
+    await show({ state: 'failed', containerRemoved: null })
+    expect(screen.getByText(/has not confirmed that the container is gone/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry cleanup' })).toBeInTheDocument()
+  })
+
+  it('offers no retry when everything is gone', async () => {
+    await show({})
+    expect(screen.queryByRole('button', { name: 'Retry cleanup' })).not.toBeInTheDocument()
+  })
+})

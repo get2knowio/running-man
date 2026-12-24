@@ -1,0 +1,46 @@
+# Running Man behind Caddy. Caddy terminates TLS and signs the operator in; the
+# app publishes no port and has no access to any container engine.
+# Procedure: docs/deploy/standalone.md
+services:
+  app:
+    image: ${RUNNING_MAN_IMAGE:-running-man:latest}
+    build: ..
+    expose:
+      - "3000"
+    volumes:
+      - running-man-data:/app/data
+    environment:
+      APP_URL: https://${SITE_HOST:?set SITE_HOST in deploy/.env}
+      APP_SECRET: ${APP_SECRET:?set APP_SECRET in deploy/.env}
+      FORWARD_AUTH_ENABLED: "true"
+      FORWARD_AUTH_HEADER: Remote-User
+      FORWARD_AUTH_SECRET: ${FORWARD_AUTH_SECRET:?set FORWARD_AUTH_SECRET in deploy/.env}
+      FORWARD_AUTH_SECRET_HEADER: X-Forward-Auth-Secret
+      # Optional; empty means APP_URL.
+      WORKER_URL: ${WORKER_URL:-}
+      GITHUB_APP_PUBLIC: ${GITHUB_APP_PUBLIC:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    restart: unless-stopped
+
+  proxy:
+    image: caddy:2
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_HOST: ${SITE_HOST:?set SITE_HOST in deploy/.env}
+      OPERATOR_USER: ${OPERATOR_USER:?set OPERATOR_USER in deploy/.env}
+      OPERATOR_PASSWORD_HASH: ${OPERATOR_PASSWORD_HASH:?set OPERATOR_PASSWORD_HASH in deploy/.env}
+      FORWARD_AUTH_SECRET: ${FORWARD_AUTH_SECRET:?set FORWARD_AUTH_SECRET in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  running-man-data:
+  caddy-data:
+  caddy-config:

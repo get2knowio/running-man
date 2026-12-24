@@ -5,13 +5,17 @@ services:
       target: development
     volumes:
       - ./src:/app/src
+      - ./shared:/app/shared
       - ./frontend/src:/app/frontend/src
       - running-man-dev-data:/app/data
     ports:
-      - "3000:3000"
-      - "5173:5173"
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:5173:5173"
     environment:
       - NODE_ENV=development
+      - APP_URL=http://localhost:5173
+      # Local development only; never reuse this value for a real deployment.
+      - APP_SECRET=development-only-secret
 
 volumes:
   running-man-dev-data:

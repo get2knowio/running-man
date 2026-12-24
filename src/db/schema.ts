@@ -1,77 +1,30 @@
 import { Database } from "bun:sqlite";
-import { join } from "path";
+import { mkdirSync } from "fs";
+import { dirname, join } from "path";
 
-/**
- * Resolved lazily (not at module load) so tests can set `DATABASE_PATH=:memory:`
- * at any point before the first `getDb()` call and have it take effect,
- * regardless of import order. Production behavior (DATA_DIR-based path) is
- * unchanged when the override isn't set.
- */
-function resolveDbPath(): string {
-  if (process.env.DATABASE_PATH === ":memory:") return ":memory:";
-  const dataDir = process.env.DATA_DIR ?? join(import.meta.dir, "../../data");
+export function databasePath(dataDir: string): string {
   return join(dataDir, "running-man.db");
 }
 
-let _db: Database | null = null;
-
-export function getDb(): Database {
-  if (_db) return _db;
-  _db = new Database(resolveDbPath(), { create: true });
-  _db.run("PRAGMA journal_mode=WAL");
-  _db.run("PRAGMA foreign_keys=ON");
-  migrate(_db);
-  return _db;
+/** Opens (creating if needed) and migrates a database. `":memory:"` for tests. */
+export function openDatabase(path: string): Database {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const db = new Database(path, { create: true });
+  db.run("PRAGMA journal_mode=WAL");
+  db.run("PRAGMA foreign_keys=ON");
+  migrate(db);
+  return db;
 }
 
-/**
- * Clears the cached singleton so the next `getDb()` call opens a fresh
- * database. Intended for tests — call this (with `DATABASE_PATH=:memory:`
- * set) between test files/cases to start from a clean schema.
- */
-export function resetDb(): void {
-  if (_db) {
-    try {
-      _db.close();
-    } catch {
-      // Already closed or unusable — fine to drop the reference either way.
-    }
-  }
-  _db = null;
-}
-
-function migrate(db: Database) {
-  db.run(`
-    CREATE TABLE IF NOT EXISTS pools (
+// Append only: migration N takes a database from user_version N-1 to N.
+const MIGRATIONS: ReadonlyArray<readonly string[]> = [
+  // 1: the tables of earlier releases, which never set user_version.
+  [
+    `CREATE TABLE IF NOT EXISTS pools (
       id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      target_type TEXT NOT NULL CHECK(target_type IN ('org','repo')),
-      target TEXT NOT NULL,
-      runner_url TEXT NOT NULL,
-      runner_name_prefix TEXT NOT NULL DEFAULT 'running-man',
-      runner_labels TEXT NOT NULL DEFAULT 'self-hosted',
-      runner_group TEXT NOT NULL DEFAULT '',
-      runner_image TEXT NOT NULL DEFAULT 'ghcr.io/actions/actions-runner:latest',
-      desired_count INTEGER NOT NULL DEFAULT 1 CHECK(desired_count BETWEEN 1 AND 20),
-      runner_workdir TEXT NOT NULL,
-      disable_update INTEGER NOT NULL DEFAULT 0,
-
-      -- Docker host connection. NULL = local Unix socket.
-      -- TCP example: "tcp://build-server.internal:2376"
-      docker_host TEXT,
-      -- Paths to TLS files on the running-man host (only used when docker_host is set).
-      -- Leave all three NULL to connect without TLS (e.g. plain tcp:// on a trusted LAN).
-      docker_tls_ca_path TEXT,
-      docker_tls_cert_path TEXT,
-      docker_tls_key_path TEXT,
-
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )
-  `);
-
-  db.run(`
-    CREATE TABLE IF NOT EXISTS github_app (
+      name TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS github_app (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       app_id TEXT NOT NULL,
       slug TEXT NOT NULL,
@@ -80,29 +33,116 @@ function migrate(db: Database) {
       installation_owner TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
-    )
-  `);
-}
+    )`,
+    `CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      data TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    )`,
+  ],
+  // 2: pools are retired; one repository, one paired host, one-job runners.
+  [
+    `DROP TABLE IF EXISTS pools`,
+    `CREATE TABLE settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      repo_id INTEGER,
+      repo_full_name TEXT,
+      repo_selected_at INTEGER,
+      repo_selected_by TEXT,
+      deployment_label TEXT NOT NULL DEFAULT 'running-man-mac',
+      runner_image TEXT NOT NULL DEFAULT 'ghcr.io/actions/actions-runner:latest'
+    )`,
+    `INSERT INTO settings (id) VALUES (1)`,
+    `CREATE TABLE hosts (
+      id TEXT PRIMARY KEY,
+      display_name TEXT NOT NULL,
+      hardware_id_hash TEXT NOT NULL,
+      model TEXT NOT NULL,
+      chip TEXT NOT NULL,
+      os_version TEXT NOT NULL,
+      hw_arch TEXT NOT NULL,
+      worker_version TEXT NOT NULL,
+      token_hash TEXT,
+      paired_at INTEGER NOT NULL,
+      paired_by TEXT NOT NULL,
+      revoked_at INTEGER,
+      last_seen_at INTEGER
+    )`,
+    `CREATE UNIQUE INDEX hosts_one_active ON hosts ((revoked_at IS NULL)) WHERE revoked_at IS NULL`,
+    `CREATE TABLE pairing_codes (
+      id TEXT PRIMARY KEY,
+      code_hash TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL,
+      created_by TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      used_at INTEGER,
+      host_id TEXT
+    )`,
+    `CREATE TABLE runners (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      host_id TEXT NOT NULL REFERENCES hosts(id),
+      repo_id INTEGER NOT NULL,
+      repo_full_name TEXT NOT NULL,
+      labels TEXT NOT NULL,
+      runner_os TEXT NOT NULL,
+      runner_arch TEXT NOT NULL,
+      execution_method TEXT NOT NULL,
+      image_ref TEXT NOT NULL,
+      image_id TEXT,
+      image_digest TEXT,
+      state TEXT NOT NULL CHECK (state IN ('requested','verifying','starting','waiting','busy','finished','failed')),
+      state_reason TEXT,
+      contact_lost INTEGER NOT NULL DEFAULT 0,
+      launch_id TEXT NOT NULL,
+      launch_issued_at INTEGER NOT NULL,
+      launch_expires_at INTEGER NOT NULL,
+      launch_claimed_at INTEGER,
+      verification TEXT,
+      github_runner_id INTEGER,
+      job_run_id INTEGER,
+      job_id INTEGER,
+      job_url TEXT,
+      job_conclusion TEXT,
+      stop_requested_at INTEGER,
+      stop_requested_by TEXT,
+      container_removed INTEGER,
+      registration_retired INTEGER,
+      created_at INTEGER NOT NULL,
+      created_by TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      ended_at INTEGER
+    )`,
+    `CREATE UNIQUE INDEX runners_one_active ON runners ((state NOT IN ('finished','failed')))
+      WHERE state NOT IN ('finished','failed')`,
+    `CREATE TABLE runner_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      runner_id TEXT NOT NULL REFERENCES runners(id),
+      at INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '{}'
+    )`,
+    `CREATE INDEX runner_events_by_runner ON runner_events (runner_id, id)`,
+    `CREATE TABLE security_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      at INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      host_id TEXT,
+      runner_id TEXT,
+      detail TEXT NOT NULL DEFAULT '{}'
+    )`,
+  ],
+];
 
-export interface PoolRow {
-  id: string;
-  name: string;
-  target_type: "org" | "repo";
-  target: string;
-  runner_url: string;
-  runner_name_prefix: string;
-  runner_labels: string;
-  runner_group: string;
-  runner_image: string;
-  desired_count: number;
-  runner_workdir: string;
-  disable_update: 0 | 1;
-  /** NULL = local Unix socket. "tcp://host:port" for remote. */
-  docker_host: string | null;
-  /** Paths to TLS files on the running-man host. All three must be set together, or all null. */
-  docker_tls_ca_path: string | null;
-  docker_tls_cert_path: string | null;
-  docker_tls_key_path: string | null;
-  created_at: string;
-  updated_at: string;
+export const SCHEMA_VERSION = MIGRATIONS.length;
+
+export function migrate(db: Database): void {
+  const current = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
+  for (let version = current; version < MIGRATIONS.length; version++) {
+    db.transaction(() => {
+      for (const statement of MIGRATIONS[version]!) db.run(statement);
+      db.run(`PRAGMA user_version = ${version + 1}`);
+    })();
+  }
 }

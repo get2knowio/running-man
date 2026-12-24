@@ -1,75 +1,60 @@
-import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { usePools } from '../hooks/usePools'
-import PoolCard from '../components/PoolCard'
-import { apiFetch } from '../api/client'
-import { PoolStatusProvider } from '../context/PoolStatusContext'
+import ConnectionCard from '../components/ConnectionCard'
+import { formatTime } from '../components/format'
+import HostCard from '../components/HostCard'
+import RunnerCard from '../components/RunnerCard'
+import { displayState } from '../components/runnerState'
+import StatusBadge from '../components/StatusBadge'
+import Topbar from '../components/Topbar'
+import { useAppState } from '../context/appStateStore'
 
 export default function Dashboard() {
-  const { pools, loading, error, deletePool } = usePools()
-  const [user, setUser] = useState<{ userId: string; displayName: string } | null>(null)
-  const [githubAppInstalled, setGitHubAppInstalled] = useState(false)
-
-  useEffect(() => {
-    fetch('/auth/me', { credentials: 'include' }).then(r => r.json())
-      .then((d: { authenticated: boolean; userId?: string; displayName?: string }) => {
-        if (d.authenticated && d.userId) setUser({ userId: d.userId, displayName: d.displayName ?? d.userId })
-      }).catch(() => {})
-  }, [])
-
-  useEffect(() => {
-    apiFetch<{ github_app_installed: boolean }>('/api/settings')
-      .then(settings => setGitHubAppInstalled(settings.github_app_installed))
-      .catch(() => {})
-  }, [])
-
-  function logout() {
-    fetch('/auth/logout', { method: 'POST', credentials: 'include' })
-      .finally(() => { window.location.href = '/login' })
-  }
-
-  const desiredRunners = pools.reduce((sum, pool) => sum + pool.desired_count, 0)
+  const { snapshot, connectionError } = useAppState()
 
   return (
     <div className="app-shell">
-      <a className="skip-link" href="#main">Skip to runner pools</a>
-      <header className="topbar">
-        <Link className="brand" to="/" aria-label="Running Man dashboard"><span className="brand-mark">RM</span><span>running-man</span></Link>
-        <nav className="nav-actions" aria-label="Account and pool actions">
-          <span className="nav-user">{user?.displayName ?? 'Operator'}</span>
-          <Link to="/settings" className="button button-ghost" aria-label="Settings">Settings</Link>
-          <button onClick={logout} className="button button-ghost" aria-label="Sign out">Sign out</button>
-          {githubAppInstalled
-            ? <Link to="/pools/new" className="button button-primary">New pool <span aria-hidden="true">+</span></Link>
-            : <Link to="/settings" className="button button-primary">Set up GitHub App</Link>}
-        </nav>
-      </header>
-
+      <a className="skip-link" href="#main">Skip to the runner</a>
+      <Topbar />
       <main id="main" className="page">
         <section className="dashboard-hero" aria-labelledby="dashboard-title">
           <div>
-            <p className="eyebrow">Fleet control / live</p>
-            <h1 id="dashboard-title" className="page-title">Runner pools,<br />under control.</h1>
-            <p className="page-lede">Provision, scale, and inspect every self-hosted GitHub Actions runner from one quiet control surface.</p>
-          </div>
-          <div className="metric-rail" aria-label="Fleet summary">
-            <div className="metric"><span className="metric-value">{pools.length}</span><span className="metric-label">Active pools</span></div>
-            <div className="metric"><span className="metric-value">{desiredRunners}</span><span className="metric-label">Desired runners</span></div>
+            <p className="eyebrow">Native linux/arm64 / live</p>
+            <h1 id="dashboard-title" className="page-title">One runner,<br />on your Mac.</h1>
+            <p className="page-lede">Start a disposable GitHub Actions runner on your paired Apple Silicon Mac, verified native before GitHub ever sees it.</p>
           </div>
         </section>
 
-        {loading && <div className="loading-state"><p>Establishing fleet connection…</p></div>}
-        {error && <div className="message message-error" role="alert">Couldn’t load runner pools: {error}</div>}
-        {!loading && !error && pools.length === 0 && (
-          <section className="empty-state">
-            <div><div className="empty-icon">01</div><h2>Your first pool starts here.</h2><p>Connect a GitHub organization or repository, choose a Docker host, and bring your first runners online.</p>{githubAppInstalled ? <Link to="/pools/new" className="button button-primary">Create a runner pool</Link> : <Link to="/settings" className="button button-primary">Set up GitHub App first</Link>}</div>
-          </section>
+        {connectionError && <p className="message message-warning message-flush" role="alert">{connectionError}</p>}
+        {!snapshot && <div className="loading-state"><p>Connecting…</p></div>}
+        {snapshot && (
+          <div className="stack">
+            <RunnerCard />
+            <div className="card-grid">
+              <ConnectionCard />
+              <HostCard />
+            </div>
+            {snapshot.recentRunners.length > 0 && (
+              <section className="card" aria-labelledby="history-title">
+                <div className="card-head"><h2 id="history-title" className="card-title">Recent runners</h2></div>
+                <div className="runner-wrap">
+                  <table className="runner-table">
+                    <thead><tr><th>Name</th><th>State</th><th>Started</th><th>Reason</th></tr></thead>
+                    <tbody>
+                      {snapshot.recentRunners.map((runner) => (
+                        <tr key={runner.id}>
+                          <td className="mono"><Link to={`/runners/${runner.id}`}>{runner.name}</Link></td>
+                          <td><StatusBadge state={displayState(runner)} /></td>
+                          <td>{formatTime(runner.createdAt)}</td>
+                          <td>{runner.stateReason ?? '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+          </div>
         )}
-        <PoolStatusProvider>
-          <section className="stack" aria-label="Runner pools">
-            {pools.map(pool => <PoolCard key={pool.id} pool={pool} onDelete={() => deletePool(pool.id)} />)}
-          </section>
-        </PoolStatusProvider>
       </main>
     </div>
   )

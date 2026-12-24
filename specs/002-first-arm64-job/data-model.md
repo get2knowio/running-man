@@ -115,7 +115,7 @@ requested ──worker picked up──▶ verifying ──claim ok──▶ star
 | `busy` → `finished` | worker reports container exit | then cleanup |
 | any → `failed` | start error, container lost, host lost, stop of a busy runner, GitHub error | cleanup still attempted |
 
-Terminal states: `finished`, `failed`. After either, cleanup sets `container_removed` and `registration_retired`; if either is false the dashboard offers **Retry cleanup** (FR-028). A runner that reached `busy` and whose container exited is `finished` regardless of the job's own conclusion, which is recorded separately in `job_conclusion`.
+Terminal states: `finished`, `failed`. After either, cleanup sets `container_removed` and `registration_retired`; if either is false the dashboard offers **Retry cleanup** (FR-028). A runner that reached `busy` and whose container exited is `finished` regardless of the job's own conclusion, which is recorded separately in `job_conclusion`; if the container was killed (non-zero exit) before the job had a conclusion, it is `failed` with `container_lost`.
 
 ## Derived view: dashboard snapshot
 

@@ -18,7 +18,7 @@ export default function Login() {
       <section className="login-story" aria-label="Running Man">
         <div className="brand"><span className="brand-mark">RM</span><span>running-man</span></div>
         <h1>Keep CI<br /><span>moving.</span></h1>
-        <p className="login-caption">Self-hosted runner orchestration / your infrastructure</p>
+        <p className="login-caption">Native ARM64 runners from your own Mac</p>
       </section>
       <section className="login-panel">
         <div className="login-card">
@@ -29,11 +29,12 @@ export default function Login() {
             separate sign-in here.
           </p>
           <ul className="login-note">
-            <li>Reach this app through your proxy (Authelia, Authentik, oauth2-proxy, Hola…).</li>
+            <li>Reach this app through your proxy (Caddy, Authelia, Authentik, oauth2-proxy…).</li>
             <li>
               Set <code>FORWARD_AUTH_ENABLED=true</code> and, if your proxy uses a different
               header, <code>FORWARD_AUTH_HEADER</code>.
             </li>
+            <li>If <code>FORWARD_AUTH_SECRET</code> is set, the proxy must send that value too.</li>
             <li>Restart running-man, then reload this page.</li>
           </ul>
           <button type="button" className="button login-button" onClick={() => window.location.reload()}>

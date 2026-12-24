@@ -3,22 +3,24 @@
   "module": "src/server.ts",
   "type": "module",
   "private": true,
-  "workspaces": ["frontend"],
+  "workspaces": [
+    "frontend"
+  ],
   "scripts": {
     "dev:backend": "bun --watch src/server.ts",
     "dev:frontend": "cd frontend && bun run dev",
     "build": "cd frontend && bun run build && cd .. && bun tsc --noEmit",
     "start": "bun src/server.ts",
-    "test": "bun test"
+    "test": "bun test",
+    "build:worker": "bun build --compile --target=bun-darwin-arm64 worker/main.ts --outfile dist/running-man-worker"
   },
   "devDependencies": {
     "@types/bun": "latest",
-    "@types/dockerode": "^4.0.1",
     "typescript": "^5"
   },
   "dependencies": {
     "@octokit/rest": "^22.0.1",
-    "dockerode": "^5.0.1",
     "hono": "^4.13.1"
-  }
+  },
+  "version": "0.2.0"
 }

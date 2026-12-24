@@ -1,7 +1,15 @@
-import type { Context, Next } from "hono";
-import { getCookie, setCookie, deleteCookie } from "hono/cookie";
-import { getDb } from "../db/schema";
+/**
+ * Operator authentication: the identity header injected by the deployment's
+ * proxy, optionally proven by a shared secret (research.md R3). Mounted on the
+ * operator app only, never on /worker/v1.
+ */
+import type { Database } from "bun:sqlite";
+import type { Context, MiddlewareHandler } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { randomUUID } from "crypto";
+import { systemClock, type Clock } from "../clock";
+import type { Config } from "../config";
+import { constantTimeEqual } from "../secrets";
 
 export interface SessionData {
   userId: string;
@@ -9,179 +17,97 @@ export interface SessionData {
   createdAt: number;
 }
 
+export type OperatorEnv = { Variables: { session: SessionData } };
+
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const COOKIE_NAME = "rm_session";
-const secureCookie = process.env.APP_URL?.startsWith("https://") ?? false;
+export const SESSION_COOKIE = "rm_session";
 
-// ── Session store (SQLite) ────────────────────────────────────────────────────
+export type OperatorAuth = ReturnType<typeof createOperatorAuth>;
 
-function ensureSessionTable() {
-  getDb().run(`
-    CREATE TABLE IF NOT EXISTS sessions (
-      id TEXT PRIMARY KEY,
-      data TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL
-    )
-  `);
-}
+export function createOperatorAuth({ config, db, clock = systemClock }: { config: Config; db: Database; clock?: Clock }) {
+  const secureCookie = config.appUrl.startsWith("https://");
 
-export function createSession(data: SessionData): string {
-  ensureSessionTable();
-  const db = getDb();
-  const id = randomUUID();
-  const now = Date.now();
-  db.run(
-    "INSERT INTO sessions (id, data, created_at, expires_at) VALUES (?, ?, ?, ?)",
-    [id, JSON.stringify(data), now, now + SESSION_TTL_MS]
-  );
-  return id;
-}
-
-export function getSession(id: string): SessionData | null {
-  ensureSessionTable();
-  const db = getDb();
-  const row = db
-    .query<{ data: string; expires_at: number }, [string]>(
-      "SELECT data, expires_at FROM sessions WHERE id = ?"
-    )
-    .get(id);
-  if (!row || row.expires_at < Date.now()) {
-    if (row) db.run("DELETE FROM sessions WHERE id = ?", [id]);
-    return null;
-  }
-  return JSON.parse(row.data) as SessionData;
-}
-
-export function destroySession(id: string) {
-  ensureSessionTable();
-  getDb().run("DELETE FROM sessions WHERE id = ?", [id]);
-}
-
-/** Purge expired sessions (call periodically). */
-export function pruneExpiredSessions() {
-  ensureSessionTable();
-  getDb().run("DELETE FROM sessions WHERE expires_at < ?", [Date.now()]);
-}
-
-// ── Auth mode detection ───────────────────────────────────────────────────────
-
-export function getAuthMode(): "forward" | "none" {
-  if (isForwardAuthEnabled()) {
-    return "forward";
-  }
-  return "none";
-}
-
-export function isForwardAuthEnabled(): boolean {
-  return process.env.FORWARD_AUTH_ENABLED === "true";
-}
-
-/**
- * Loads a trusted forward-auth identity and creates a session when needed.
- *
- * The proxy must strip this header from client requests and be the only path to
- * the application. Source verification cannot be performed by the app because
- * the proxy terminates the client connection.
- */
-export function useForwardAuthSession(c: Context): SessionData | null {
-  if (!isForwardAuthEnabled()) return null;
-
-  const fwdHeader = process.env.FORWARD_AUTH_HEADER ?? "Remote-User";
-  const fwdUser = c.req.header(fwdHeader);
-  if (!fwdUser) return null;
-
-  const sessionId = getCookie(c, COOKIE_NAME);
-  const session = sessionId ? getSession(sessionId) : null;
-  if (session?.userId === fwdUser) {
-    c.set("session", session);
-    return session;
+  function createSession(data: SessionData): string {
+    const id = randomUUID();
+    const now = clock.now();
+    db.run("INSERT INTO sessions (id, data, created_at, expires_at) VALUES (?, ?, ?, ?)", [
+      id,
+      JSON.stringify(data),
+      now,
+      now + SESSION_TTL_MS,
+    ]);
+    return id;
   }
 
-  const forwardSession = {
-    userId: fwdUser,
-    displayName: fwdUser,
-    createdAt: Date.now(),
-  };
-  const newId = createSession(forwardSession);
-  setCookie(c, COOKIE_NAME, newId, {
-    httpOnly: true,
-    sameSite: "Lax",
-    secure: secureCookie,
-    maxAge: SESSION_TTL_MS / 1000,
-    path: "/",
-  });
-  c.set("session", forwardSession);
-  return forwardSession;
-}
+  function getSession(id: string): SessionData | null {
+    const row = db
+      .query<{ data: string; expires_at: number }, [string]>("SELECT data, expires_at FROM sessions WHERE id = ?")
+      .get(id);
+    if (!row || row.expires_at < clock.now()) {
+      if (row) db.run("DELETE FROM sessions WHERE id = ?", [id]);
+      return null;
+    }
+    return JSON.parse(row.data) as SessionData;
+  }
 
-// ── Middleware ────────────────────────────────────────────────────────────────
+  /** The proxy-asserted identity on this request, or null. */
+  function forwardedUser(c: Context): string | null {
+    const { header, secret, secretHeader } = config.forwardAuth;
+    if (secret !== null) {
+      const presented = c.req.header(secretHeader);
+      if (!presented || !constantTimeEqual(presented, secret)) return null;
+    }
+    return c.req.header(header) || null;
+  }
 
-/**
- * Main auth middleware. Priority:
- * 1. Forward auth header (only when FORWARD_AUTH_ENABLED is exactly "true")
- * 2. Session cookie (from previous OAuth or forward-auth login)
- * 3. 401 / redirect to /login
- */
-export async function authMiddleware(c: Context, next: Next) {
-  if (getAuthMode() === "none") {
-    deleteCookie(c, COOKIE_NAME, { path: "/" });
+  /** The signed-in operator, creating the session cookie from a proxy identity. */
+  function authenticate(c: Context): SessionData | null {
+    if (!config.forwardAuth.enabled) return null;
+
+    const sessionId = getCookie(c, SESSION_COOKIE);
+    const session = sessionId ? getSession(sessionId) : null;
+    const user = forwardedUser(c);
+
+    if (user === null) return session;
+    if (session?.userId === user) return session;
+
+    const fresh = { userId: user, displayName: user, createdAt: clock.now() };
+    setCookie(c, SESSION_COOKIE, createSession(fresh), {
+      httpOnly: true,
+      sameSite: "Lax",
+      secure: secureCookie,
+      maxAge: SESSION_TTL_MS / 1000,
+      path: "/",
+    });
+    return fresh;
+  }
+
+  const middleware: MiddlewareHandler<OperatorEnv> = async (c, next) => {
+    const session = authenticate(c);
+    if (session) {
+      c.set("session", session);
+      return next();
+    }
+    deleteCookie(c, SESSION_COOKIE, { path: "/" });
     if (c.req.path.startsWith("/api/")) {
       return c.json({ error: "Unauthorized", loginUrl: "/login" }, 401);
     }
     return c.redirect("/login");
-  }
+  };
 
-  if (useForwardAuthSession(c)) {
-    await next();
-    return;
-  }
+  return {
+    enabled: config.forwardAuth.enabled,
+    authenticate,
+    middleware,
 
-  // ── Session cookie ────────────────────────────────────────────────────────
-  const sessionId = getCookie(c, COOKIE_NAME);
-  if (sessionId) {
-    const session = getSession(sessionId);
-    if (session) {
-      c.set("session", session);
-      await next();
-      return;
-    }
-    // Expired — clear cookie
-    deleteCookie(c, COOKIE_NAME, { path: "/" });
-  }
+    signOut(c: Context): void {
+      const sessionId = getCookie(c, SESSION_COOKIE);
+      if (sessionId) db.run("DELETE FROM sessions WHERE id = ?", [sessionId]);
+      deleteCookie(c, SESSION_COOKIE, { path: "/" });
+    },
 
-  // ── No valid auth — return 401 for API routes ────────────────────────────
-  const isApi = c.req.path.startsWith("/api/");
-  if (isApi) {
-    return c.json({ error: "Unauthorized", loginUrl: "/login" }, 401);
-  }
-
-  // For non-API routes, redirect to login
-  return c.redirect("/login");
-}
-
-/** Lightweight session check for SSE (cookies work natively with EventSource). */
-export async function sseAuthMiddleware(c: Context, next: Next) {
-  // SSE requests send cookies automatically — reuse the same session check
-  await authMiddleware(c, next);
-}
-
-/** Set session cookie after successful auth. */
-export function setSessionCookie(c: Context, data: SessionData) {
-  const id = createSession(data);
-  setCookie(c, COOKIE_NAME, id, {
-    httpOnly: true,
-    sameSite: "Lax",
-    secure: secureCookie,
-    maxAge: SESSION_TTL_MS / 1000,
-    path: "/",
-  });
-  return id;
-}
-
-/** Clear session cookie and destroy server-side session. */
-export function clearSessionCookie(c: Context) {
-  const sessionId = getCookie(c, COOKIE_NAME);
-  if (sessionId) destroySession(sessionId);
-  deleteCookie(c, COOKIE_NAME, { path: "/" });
+    pruneExpiredSessions(): void {
+      db.run("DELETE FROM sessions WHERE expires_at < ?", [clock.now()]);
+    },
+  };
 }

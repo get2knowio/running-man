@@ -1,91 +1,230 @@
-import { Octokit } from "@octokit/rest";
-import type { PoolRow } from "../db/schema";
-
-export interface GitHubRunner {
-  id: number;
-  name: string;
-  status: string;
-  busy: boolean;
-  labels: Array<{ id: number; name: string; type: string }>;
-}
-
 /**
- * Returns an Octokit instance.
- * The caller supplies a short-lived GitHub App installation token.
+ * Everything the server asks of GitHub, repository-scoped only. The Octokit
+ * implementation is below; tests use the in-memory fake in fake.ts.
  */
-export function getOctokit(token?: string | null): Octokit {
-  if (!token) throw new Error("No GitHub App installation token is available.");
-  return new Octokit({ auth: token });
+import { Octokit } from "@octokit/rest";
+import { GITHUB_TIMEOUT_MS, type CredentialStore } from "./credentials";
+
+export interface RepoInfo {
+  id: number;
+  fullName: string;
+  private: boolean;
 }
 
-function parseRepoTarget(target: string): { owner: string; repo: string } {
-  const idx = target.indexOf("/");
-  if (idx === -1)
-    throw new Error(`Invalid repo target "${target}". Expected "owner/repo".`);
-  return { owner: target.slice(0, idx), repo: target.slice(idx + 1) };
+export interface AccessResult {
+  ok: boolean;
+  missing: string[];
 }
 
-export async function mintRegistrationToken(
-  pool: PoolRow,
-  token?: string | null
-): Promise<string> {
-  const octokit = getOctokit(token);
+export interface JitRegistration {
+  /** The launch secret. Returned to the claiming worker and nowhere else. */
+  jitConfig: string;
+  runnerId: number;
+}
 
-  if (pool.target_type === "org") {
-    const { data } = await octokit.request(
-      "POST /orgs/{org}/actions/runners/registration-token",
-      { org: pool.target }
-    );
-    return data.token;
-  } else {
-    const { owner, repo } = parseRepoTarget(pool.target);
-    const { data } = await octokit.request(
-      "POST /repos/{owner}/{repo}/actions/runners/registration-token",
-      { owner, repo }
-    );
-    return data.token;
+export interface RunnerStatus {
+  id: number;
+  status: "online" | "offline";
+  busy: boolean;
+}
+
+export interface JobMatch {
+  runId: number;
+  jobId: number;
+  url: string;
+  conclusion: string | null;
+}
+
+export interface GitHubPort {
+  listPrivateRepos(): Promise<RepoInfo[]>;
+  /** A repository the connection can access, or null. */
+  getRepo(repoId: number): Promise<RepoInfo | null>;
+  checkRunnerAccess(repoFullName: string): Promise<AccessResult>;
+  /** Creates the registration immediately: call only after verification passed. */
+  generateJitConfig(repoFullName: string, runner: { name: string; labels: string[] }): Promise<JitRegistration>;
+  getRunner(repoFullName: string, runnerId: number): Promise<RunnerStatus | null>;
+  /** A runner that is already gone counts as success. */
+  deleteRunner(repoFullName: string, runnerId: number): Promise<void>;
+  /** The registration with exactly this name, or null. */
+  findRunnerId(repoFullName: string, runnerName: string): Promise<number | null>;
+  findJobForRunner(repoFullName: string, runnerName: string, knownRunId?: number | null): Promise<JobMatch | null>;
+}
+
+export const MISSING_ADMINISTRATION = "Repository permission “Administration: read and write”";
+export const MISSING_ACTIONS = "Repository permission “Actions: read”";
+export const MISSING_REPOSITORY = "Access to the repository for the GitHub App installation";
+
+/** The repository's default runner group. */
+export const DEFAULT_RUNNER_GROUP_ID = 1;
+export const JIT_WORK_FOLDER = "_work";
+
+export const isHttpStatus = (error: unknown, ...statuses: number[]) =>
+  typeof error === "object" && error !== null && statuses.includes((error as { status?: number }).status ?? 0);
+
+/** GitHub no longer issues tokens for the installation: uninstalled, suspended or deleted. */
+class InstallationRevokedError extends Error {}
+
+function split(fullName: string): { owner: string; repo: string } {
+  const [owner, repo, ...rest] = fullName.split("/");
+  if (!owner || !repo || rest.length) throw new Error(`Invalid repository name "${fullName}".`);
+  return { owner, repo };
+}
+
+export function createOctokitGitHub(
+  credentials: Pick<CredentialStore, "installationToken" | "forgetToken">,
+  options: { fetch?: typeof fetch; timeoutMs?: number } = {}
+): GitHubPort {
+  const { fetch: fetchImpl = fetch, timeoutMs = GITHUB_TIMEOUT_MS } = options;
+  const request = {
+    fetch: (url: string, init?: RequestInit) => fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }),
+  };
+
+  async function client() {
+    const { token, permissions } = await credentials.installationToken().catch((error) => {
+      if (isHttpStatus(error, 401, 403, 404)) throw new InstallationRevokedError(error.message);
+      throw error;
+    });
+    const octokit = new Octokit({
+      auth: token,
+      request,
+      // Expected 404s are handled by the callers; keep them out of the log.
+      log: { debug() {}, info() {}, warn: console.warn, error() {} },
+    });
+    return { octokit, permissions };
   }
-}
 
-export async function listRunners(
-  pool: PoolRow,
-  token?: string | null
-): Promise<GitHubRunner[]> {
-  const octokit = getOctokit(token);
-
-  if (pool.target_type === "org") {
-    const { data } = await octokit.request(
-      "GET /orgs/{org}/actions/runners",
-      { org: pool.target, per_page: 100 }
-    );
-    return data.runners as GitHubRunner[];
-  } else {
-    const { owner, repo } = parseRepoTarget(pool.target);
-    const { data } = await octokit.request(
-      "GET /repos/{owner}/{repo}/actions/runners",
-      { owner, repo, per_page: 100 }
-    );
-    return data.runners as GitHubRunner[];
+  /** `read`, or `revoked` once the installation is gone. */
+  async function unlessRevoked<T>(revoked: T, read: () => Promise<T>): Promise<T> {
+    try {
+      return await read().catch((error) => {
+        // A cached token outlives its installation: ask for a new one.
+        if (!isHttpStatus(error, 401)) throw error;
+        credentials.forgetToken();
+        return read();
+      });
+    } catch (error) {
+      if (error instanceof InstallationRevokedError) return revoked;
+      throw error;
+    }
   }
-}
 
-export async function deleteRunner(
-  pool: PoolRow,
-  runnerId: number,
-  token?: string | null
-): Promise<void> {
-  const octokit = getOctokit(token);
-
-  if (pool.target_type === "org") {
-    await octokit.request(
-      "DELETE /orgs/{org}/actions/runners/{runner_id}",
-      { org: pool.target, runner_id: runnerId }
-    );
-  } else {
-    const { owner, repo } = parseRepoTarget(pool.target);
-    await octokit.request(
-      "DELETE /repos/{owner}/{repo}/actions/runners/{runner_id}",
-      { owner, repo, runner_id: runnerId }
-    );
+  async function listRepos(): Promise<RepoInfo[]> {
+    const { octokit } = await client();
+    const repos: RepoInfo[] = [];
+    for (let page = 1; page <= 20; page++) {
+      const { data } = await octokit.request("GET /installation/repositories", { per_page: 100, page });
+      repos.push(...data.repositories.map((r) => ({ id: Number(r.id), fullName: r.full_name, private: r.private })));
+      if (data.repositories.length < 100) break;
+    }
+    return repos;
   }
+
+  async function jobsOfRun(octokit: Octokit, repoFullName: string, runId: number, runnerName: string): Promise<JobMatch | null> {
+    const { data } = await octokit.request("GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", {
+      ...split(repoFullName),
+      run_id: runId,
+      per_page: 100,
+    });
+    const job = data.jobs.find((candidate) => candidate.runner_name === runnerName);
+    return job ? { runId, jobId: Number(job.id), url: job.html_url ?? "", conclusion: job.conclusion ?? null } : null;
+  }
+
+  return {
+    listPrivateRepos: async () => (await listRepos()).filter((repo) => repo.private),
+
+    getRepo: (repoId) => unlessRevoked(null, async () => (await listRepos()).find((repo) => repo.id === repoId) ?? null),
+
+    checkRunnerAccess: (repoFullName) =>
+      unlessRevoked({ ok: false, missing: [MISSING_REPOSITORY] }, async () => {
+        // Permissions may have been approved since the cached token was issued.
+        let { octokit, permissions } = await client();
+        if (permissions.administration !== undefined && permissions.administration !== "write") {
+          credentials.forgetToken();
+          ({ octokit, permissions } = await client());
+        }
+        const missing: string[] = [];
+        const probe = async (route: "GET /repos/{owner}/{repo}/actions/runners" | "GET /repos/{owner}/{repo}/actions/runs", label: string) => {
+          try {
+            await octokit.request(route, { ...split(repoFullName), per_page: 1 });
+          } catch (error) {
+            if (!isHttpStatus(error, 403, 404)) throw error;
+            missing.push(label);
+          }
+        };
+        await probe("GET /repos/{owner}/{repo}/actions/runners", MISSING_ADMINISTRATION);
+        // Listing only proves read access; registering needs write.
+        if (!missing.length && permissions.administration !== undefined && permissions.administration !== "write") {
+          missing.push(MISSING_ADMINISTRATION);
+        }
+        await probe("GET /repos/{owner}/{repo}/actions/runs", MISSING_ACTIONS);
+        return { ok: missing.length === 0, missing };
+      }),
+
+    async generateJitConfig(repoFullName, runner) {
+      const { octokit } = await client();
+      const { data } = await octokit.request("POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig", {
+        ...split(repoFullName),
+        name: runner.name,
+        labels: runner.labels,
+        runner_group_id: DEFAULT_RUNNER_GROUP_ID,
+        work_folder: JIT_WORK_FOLDER,
+      });
+      return { jitConfig: data.encoded_jit_config, runnerId: Number(data.runner.id) };
+    },
+
+    async getRunner(repoFullName, runnerId) {
+      const { octokit } = await client();
+      try {
+        const { data } = await octokit.request("GET /repos/{owner}/{repo}/actions/runners/{runner_id}", {
+          ...split(repoFullName),
+          runner_id: runnerId,
+        });
+        return { id: Number(data.id), status: data.status === "online" ? "online" : "offline", busy: data.busy };
+      } catch (error) {
+        if (isHttpStatus(error, 404)) return null;
+        throw error;
+      }
+    },
+
+    async deleteRunner(repoFullName, runnerId) {
+      const { octokit } = await client();
+      try {
+        await octokit.request("DELETE /repos/{owner}/{repo}/actions/runners/{runner_id}", {
+          ...split(repoFullName),
+          runner_id: runnerId,
+        });
+      } catch (error) {
+        if (!isHttpStatus(error, 404)) throw error;
+      }
+    },
+
+    async findRunnerId(repoFullName, runnerName) {
+      const { octokit } = await client();
+      const { data } = await octokit.request("GET /repos/{owner}/{repo}/actions/runners", {
+        ...split(repoFullName),
+        name: runnerName,
+        per_page: 100,
+      });
+      const found = data.runners.find((runner) => runner.name === runnerName);
+      return found ? Number(found.id) : null;
+    },
+
+    async findJobForRunner(repoFullName, runnerName, knownRunId) {
+      const { octokit } = await client();
+      if (knownRunId) return jobsOfRun(octokit, repoFullName, knownRunId, runnerName);
+      // A short job may already be complete, so look at recent runs too.
+      for (const status of ["in_progress", "completed"] as const) {
+        const { data } = await octokit.request("GET /repos/{owner}/{repo}/actions/runs", {
+          ...split(repoFullName),
+          status,
+          per_page: status === "in_progress" ? 30 : 10,
+        });
+        for (const run of data.workflow_runs) {
+          const match = await jobsOfRun(octokit, repoFullName, Number(run.id), runnerName);
+          if (match) return match;
+        }
+      }
+      return null;
+    },
+  };
 }

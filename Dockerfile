@@ -7,7 +7,8 @@ COPY frontend/package.json ./frontend/package.json
 RUN bun install --frozen-lockfile
 
 COPY src/ ./src/
-COPY package.json ./
+COPY shared/ ./shared/
+COPY package.json tsconfig.json ./
 COPY frontend/ ./frontend/
 RUN mkdir -p /app/data
 
@@ -22,6 +23,8 @@ COPY package.json bun.lock* ./
 COPY frontend/package.json ./frontend/package.json
 RUN bun install --frozen-lockfile
 COPY frontend/ ./frontend/
+# The frontend imports the snapshot types from shared/.
+COPY shared/ ./shared/
 RUN cd frontend && bun run build
 
 # Stage 2: Install backend production dependencies
@@ -40,6 +43,7 @@ COPY --from=backend-deps /app/node_modules ./node_modules
 
 # Copy source
 COPY src/ ./src/
+COPY shared/ ./shared/
 COPY package.json ./
 
 # Copy frontend build output

@@ -1,0 +1,225 @@
+/** The runner state machine (data-model.md). All transitions are guarded updates. */
+import type { Database, SQLQueryBindings } from "bun:sqlite";
+import type { RunnerState } from "../../shared/snapshot";
+import type { Verdict, Facts } from "../../shared/verification";
+import { appendRunnerEvent, type RunnerEventType } from "./events";
+
+export type { RunnerState };
+
+export const ACTIVE_STATES: readonly RunnerState[] = ["requested", "verifying", "starting", "waiting", "busy"];
+export const isTerminal = (state: RunnerState) => state === "finished" || state === "failed";
+
+export const LAUNCH_TTL_MS = 2 * 60 * 1000;
+
+export interface Verification {
+  facts: Facts;
+  verdict: Verdict;
+}
+
+export interface Runner {
+  id: string;
+  name: string;
+  hostId: string;
+  repoId: number;
+  repoFullName: string;
+  labels: string[];
+  runnerOs: string;
+  runnerArch: string;
+  executionMethod: string;
+  imageRef: string;
+  imageId: string | null;
+  imageDigest: string | null;
+  state: RunnerState;
+  stateReason: string | null;
+  contactLost: boolean;
+  launchId: string;
+  launchIssuedAt: number;
+  launchExpiresAt: number;
+  launchClaimedAt: number | null;
+  verification: Verification | null;
+  githubRunnerId: number | null;
+  jobRunId: number | null;
+  jobId: number | null;
+  jobUrl: string | null;
+  jobConclusion: string | null;
+  stopRequestedAt: number | null;
+  stopRequestedBy: string | null;
+  containerRemoved: boolean | null;
+  registrationRetired: boolean | null;
+  createdAt: number;
+  createdBy: string;
+  updatedAt: number;
+  endedAt: number | null;
+}
+
+/** Property name -> column, for the fields that change after creation. */
+const PATCHABLE = {
+  imageId: "image_id",
+  imageDigest: "image_digest",
+  state: "state",
+  stateReason: "state_reason",
+  contactLost: "contact_lost",
+  launchClaimedAt: "launch_claimed_at",
+  verification: "verification",
+  githubRunnerId: "github_runner_id",
+  jobRunId: "job_run_id",
+  jobId: "job_id",
+  jobUrl: "job_url",
+  jobConclusion: "job_conclusion",
+  stopRequestedAt: "stop_requested_at",
+  stopRequestedBy: "stop_requested_by",
+  containerRemoved: "container_removed",
+  registrationRetired: "registration_retired",
+  endedAt: "ended_at",
+} as const;
+
+export type RunnerPatch = Partial<Pick<Runner, keyof typeof PATCHABLE>>;
+
+function toColumnValue(value: unknown): SQLQueryBindings {
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (typeof value === "object" && value !== null) return JSON.stringify(value);
+  return (value ?? null) as SQLQueryBindings;
+}
+
+const flag = (value: number | null) => (value === null ? null : value === 1);
+
+function toRunner(row: any): Runner {
+  return {
+    id: row.id,
+    name: row.name,
+    hostId: row.host_id,
+    repoId: row.repo_id,
+    repoFullName: row.repo_full_name,
+    labels: JSON.parse(row.labels),
+    runnerOs: row.runner_os,
+    runnerArch: row.runner_arch,
+    executionMethod: row.execution_method,
+    imageRef: row.image_ref,
+    imageId: row.image_id,
+    imageDigest: row.image_digest,
+    state: row.state,
+    stateReason: row.state_reason,
+    contactLost: row.contact_lost === 1,
+    launchId: row.launch_id,
+    launchIssuedAt: row.launch_issued_at,
+    launchExpiresAt: row.launch_expires_at,
+    launchClaimedAt: row.launch_claimed_at,
+    verification: row.verification ? JSON.parse(row.verification) : null,
+    githubRunnerId: row.github_runner_id,
+    jobRunId: row.job_run_id,
+    jobId: row.job_id,
+    jobUrl: row.job_url,
+    jobConclusion: row.job_conclusion,
+    stopRequestedAt: row.stop_requested_at,
+    stopRequestedBy: row.stop_requested_by,
+    containerRemoved: flag(row.container_removed),
+    registrationRetired: flag(row.registration_retired),
+    createdAt: row.created_at,
+    createdBy: row.created_by,
+    updatedAt: row.updated_at,
+    endedAt: row.ended_at,
+  };
+}
+
+export interface NewRunner {
+  id: string;
+  name: string;
+  hostId: string;
+  repoId: number;
+  repoFullName: string;
+  labels: string[];
+  imageRef: string;
+  launchId: string;
+  createdBy: string;
+}
+
+/** Inserts a `requested` runner with its launch ticket. Throws if one is already active. */
+export function createRunner(db: Database, runner: NewRunner, now: number): Runner {
+  db.transaction(() => {
+    db.run(
+      `INSERT INTO runners (id, name, host_id, repo_id, repo_full_name, labels, runner_os, runner_arch, execution_method,
+        image_ref, state, launch_id, launch_issued_at, launch_expires_at, created_at, created_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'linux', 'arm64', 'docker-container', ?, 'requested', ?, ?, ?, ?, ?, ?)`,
+      [
+        runner.id,
+        runner.name,
+        runner.hostId,
+        runner.repoId,
+        runner.repoFullName,
+        JSON.stringify(runner.labels),
+        runner.imageRef,
+        runner.launchId,
+        now,
+        now + LAUNCH_TTL_MS,
+        now,
+        runner.createdBy,
+        now,
+      ]
+    );
+    appendRunnerEvent(db, runner.id, "requested", now, { by: runner.createdBy });
+  })();
+  return getRunner(db, runner.id)!;
+}
+
+export function getRunner(db: Database, id: string): Runner | null {
+  const row = db.query("SELECT * FROM runners WHERE id = ?").get(id);
+  return row ? toRunner(row) : null;
+}
+
+export function getActiveRunner(db: Database): Runner | null {
+  const row = db.query("SELECT * FROM runners WHERE state NOT IN ('finished','failed')").get();
+  return row ? toRunner(row) : null;
+}
+
+export function listEndedRunners(db: Database, limit = 20): Runner[] {
+  return db
+    .query("SELECT * FROM runners WHERE state IN ('finished','failed') ORDER BY created_at DESC, rowid DESC LIMIT ?")
+    .all(limit)
+    .map(toRunner);
+}
+
+export function updateRunner(db: Database, id: string, patch: RunnerPatch, now: number, from?: readonly RunnerState[]): boolean {
+  const entries = Object.entries(patch) as Array<[keyof typeof PATCHABLE, unknown]>;
+  const assignments = [...entries.map(([key]) => `${PATCHABLE[key]} = ?`), "updated_at = ?"];
+  const guard = from ? ` AND state IN (${from.map(() => "?").join(",")})` : "";
+  return (
+    db.run(`UPDATE runners SET ${assignments.join(", ")} WHERE id = ?${guard}`, [
+      ...entries.map(([, value]) => toColumnValue(value)),
+      now,
+      id,
+      ...(from ?? []),
+    ]).changes === 1
+  );
+}
+
+/**
+ * Moves a runner to `to` only if it is currently in one of `from`, recording the
+ * event in the same transaction. Returns false (and records nothing) otherwise.
+ */
+export function transition(
+  db: Database,
+  id: string,
+  from: readonly RunnerState[],
+  to: RunnerState,
+  now: number,
+  options: { patch?: RunnerPatch; event?: RunnerEventType; detail?: Record<string, unknown> } = {}
+): boolean {
+  return db.transaction(() => {
+    const patch: RunnerPatch = { ...options.patch, state: to, ...(isTerminal(to) ? { endedAt: now, contactLost: false } : {}) };
+    if (!updateRunner(db, id, patch, now, from)) return false;
+    if (options.event) appendRunnerEvent(db, id, options.event, now, options.detail ?? {});
+    return true;
+  })();
+}
+
+/** Consumes the launch ticket exactly once (atomic compare-and-set). */
+export function claimLaunchTicket(db: Database, id: string, launchId: string, now: number): boolean {
+  return (
+    db.run(
+      `UPDATE runners SET launch_claimed_at = ?, updated_at = ?
+       WHERE id = ? AND launch_id = ? AND launch_claimed_at IS NULL AND ? < launch_expires_at
+         AND state IN ('requested','verifying')`,
+      [now, now, id, launchId, now]
+    ).changes === 1
+  );
+}

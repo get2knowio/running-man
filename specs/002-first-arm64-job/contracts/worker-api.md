@@ -13,11 +13,11 @@ Body: `{ code, host: { displayName, hardwareIdHash, model, chip, osVersion, hwAr
 
 ## `POST /worker/v1/poll`
 
-Long poll, held up to 25 s. Body: `{ workerVersion, active?: { runnerId, container: "running" | "absent" } }`. Updates `last_seen_at`.
+Long poll, held up to 25 s. Body: `{ workerVersion, active?: { runnerId, container: "running" | "absent" } }`. Updates `last_seen_at`. A new poll ends the one still held with `none`, so a command never goes to a connection the Mac has given up on.
 
 - `200 { command: "none" }`
 - `200 { command: "start", runner: { id, name, launchId, launchExpiresAt, imageRef, labels } }` — moves the runner to `verifying`. Delivered once.
-- `200 { command: "stop", runnerId }` — remove the container now.
+- `200 { command: "stop", runnerId }` — remove the container now. Sent again after 10 s if the runner has still not ended; repeating it is harmless.
 - `200 { command: "cleanup", runnerId }` — re-run container cleanup and report.
 
 ## `POST /worker/v1/runners/:id/claim`

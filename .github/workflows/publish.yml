@@ -34,6 +34,9 @@ jobs:
       - name: Lint frontend
         run: cd frontend && bun run lint
 
+      - name: Run frontend tests
+        run: cd frontend && bun run test
+
   publish:
     needs: test
     runs-on: ubuntu-latest
@@ -79,3 +82,27 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  worker:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build worker
+        run: bun run build:worker
+
+      - name: Upload release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/running-man-worker --clobber --repo "$GITHUB_REPOSITORY"

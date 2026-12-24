@@ -1,0 +1,21 @@
+# Copy to .github/workflows/ on the default branch of the trusted repository.
+# Change "running-man-mac" if you set a different deployment label.
+name: Running Man ARM64 proof
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  proof:
+    runs-on: [self-hosted, linux, ARM64, running-man-mac]
+    timeout-minutes: 5
+    steps:
+      - name: Assert native Linux ARM64
+        run: |
+          echo "$RUNNER_NAME $RUNNER_OS $RUNNER_ARCH"
+          echo "$(uname -s) $(uname -m)"
+          test "$RUNNER_OS" = "Linux"
+          test "$RUNNER_ARCH" = "ARM64"
+          test "$(uname -m)" = "aarch64"

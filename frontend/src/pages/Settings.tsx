@@ -1,36 +1,139 @@
-import { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
-import { apiFetch } from '../api/client'
+import { useEffect, useState, type FormEvent } from 'react'
+import type { Snapshot } from '../../../shared/snapshot'
+import { apiFetch, errorText } from '../api/client'
+import Topbar from '../components/Topbar'
+import TrustedNotice from '../components/TrustedNotice'
+import { useAppState } from '../context/appStateStore'
 
-interface SettingsData {
-  version: string
-  github_app_created: boolean
-  github_app_installed: boolean
-  github_app_owner: string | null
+interface Repo {
+  id: number
+  fullName: string
+}
+
+function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: (snapshot: Snapshot) => void }) {
+  const [repos, setRepos] = useState<Repo[] | null>(null)
+  const [choice, setChoice] = useState<number | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    apiFetch<Repo[]>('/api/github/repos').then(setRepos).catch((e) => setError(errorText(e)))
+  }, [])
+
+  // The saved repository may have left the list; the select then shows the first one, so submit that.
+  const wanted = repos?.find((repo) => repo.id === (choice ?? snapshot.repo?.id))
+  const selected = (wanted ?? repos?.[0])?.id ?? null
+  const locked = snapshot.activeRunner !== null
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    setError(null)
+    try {
+      onSaved(await apiFetch<Snapshot>('/api/github/repo', { method: 'PUT', body: JSON.stringify({ repoId: selected }) }))
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }
+
+  return (
+    <form className="form-section" onSubmit={save}>
+      <h2 className="section-title">Repository</h2>
+      {error && <p className="message message-error message-flush" role="alert">{error}</p>}
+      <TrustedNotice />
+      <label className="field">
+        <span>Private repository</span>
+        <select className="input" value={selected ?? ''} disabled={!repos?.length || locked} onChange={(e) => setChoice(Number(e.target.value))}>
+          {repos?.map((repo) => <option key={repo.id} value={repo.id}>{repo.fullName}</option>)}
+        </select>
+        <small>
+          {locked
+            ? 'Cannot change while a runner is active.'
+            : repos && repos.length === 0
+              ? 'The GitHub App installation cannot access any private repository.'
+              : 'Only private repositories are listed. Public repositories are declined.'}
+        </small>
+      </label>
+      <div><button type="submit" className="button button-primary" disabled={selected === null || locked}>Use this repository</button></div>
+    </form>
+  )
+}
+
+function RunnerSettings({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: (snapshot: Snapshot) => void }) {
+  const [label, setLabel] = useState(snapshot.settings.deploymentLabel)
+  const [image, setImage] = useState(snapshot.settings.runnerImage)
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const locked = snapshot.activeRunner !== null
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    setMessage(null)
+    try {
+      onSaved(await apiFetch<Snapshot>('/api/settings', { method: 'PUT', body: JSON.stringify({ deploymentLabel: label, runnerImage: image }) }))
+      setMessage({ ok: true, text: 'Saved.' })
+    } catch (e) {
+      setMessage({ ok: false, text: errorText(e) })
+    }
+  }
+
+  return (
+    <form className="form-section" onSubmit={save}>
+      <h2 className="section-title">Runner</h2>
+      {message && <p className={`message message-flush ${message.ok ? 'message-info' : 'message-error'}`} role="alert">{message.text}</p>}
+      <label className="field">
+        <span>Deployment label</span>
+        <input className="input mono" value={label} disabled={locked} onChange={(e) => setLabel(e.target.value)} />
+        <small>Added to self-hosted, linux and ARM64.</small>
+      </label>
+      <label className="field">
+        <span>Runner image</span>
+        <input className="input mono" value={image} disabled={locked} onChange={(e) => setImage(e.target.value)} />
+        <small>Verified on the Mac as linux/arm64 before every start.</small>
+      </label>
+      <div><button type="submit" className="button button-primary" disabled={locked}>Save</button></div>
+    </form>
+  )
 }
 
 export default function Settings() {
-  const [settings, setSettings] = useState<SettingsData | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => { apiFetch<SettingsData>('/api/settings').then(setSettings).catch(e => setError(e instanceof Error ? e.message : 'Unable to load settings')) }, [])
+  const { snapshot, apply } = useAppState()
+  const github = snapshot?.github
 
-  return <div className="app-shell">
-    <header className="topbar"><Link className="brand" to="/"><span className="brand-mark">RM</span><span>running-man</span></Link><Link to="/" className="button button-ghost">Back to fleet</Link></header>
-    <main className="form-page">
-      <p className="eyebrow">System / settings</p><h1 className="page-title">System status.</h1><p className="page-lede">Read-only configuration details supplied by your running-man environment.</p>
-      <div className="form-layout">
-        <section className="form-card" aria-label="System settings">
-          {error && <p className="message message-error" role="alert">{error}</p>}
-          {!settings && !error && <div className="form-section">Loading configuration…</div>}
-          {settings && <div className="form-section field-grid">
-            <div className="field"><span>Application version</span><div className="input mono">{settings.version}</div></div>
-            <div className="field"><span>GitHub App</span><div><span className={`status ${settings.github_app_installed ? 'status-success' : 'status-danger'}`}>{settings.github_app_installed ? 'Installed' : 'Not installed'}</span></div></div>
-            <div className="field field-wide"><span>GitHub organization or account</span><div className="input mono">{settings.github_app_owner ?? 'No GitHub App installation connected'}</div></div>
-            {!settings.github_app_installed && <div className="field field-wide"><span>GitHub connection</span><div><a href="/github-app/new" className="button button-primary">{settings.github_app_created ? 'Install GitHub App' : 'Create and install GitHub App'}</a></div></div>}
-          </div>}
-        </section>
-        <aside className="form-aside"><h2>Environment managed</h2><p>Secrets and connection settings are configured at deploy time. Update your environment file, then restart the service to apply changes.</p></aside>
-      </div>
-    </main>
-  </div>
+  return (
+    <div className="app-shell">
+      <Topbar />
+      <main className="form-page">
+        <p className="eyebrow">System / settings</p>
+        <h1 className="page-title">Settings.</h1>
+        <p className="page-lede">Connect GitHub once, choose one private repository, and set what the runner looks like.</p>
+        <div className="form-layout">
+          <div className="form-card">
+            {!snapshot && <div className="form-section">Loading…</div>}
+            {snapshot && github && (
+              <>
+                <section className="form-section" aria-label="GitHub App">
+                  <h2 className="section-title">GitHub App</h2>
+                  <p>
+                    {github.connected ? `Installed on ${github.owner ?? 'your account'}.` : 'Not installed.'}
+                  </p>
+                  {github.connected ? (
+                    <a href="/github-app/new?recreate=1" className="button button-secondary">Re-create GitHub App</a>
+                  ) : (
+                    <a href="/github-app/new" className="button button-primary">
+                      {github.appCreated ? 'Install GitHub App' : 'Create and install GitHub App'}
+                    </a>
+                  )}
+                </section>
+                {github.connected && <RepositoryPicker snapshot={snapshot} onSaved={apply} />}
+                <RunnerSettings snapshot={snapshot} onSaved={apply} />
+              </>
+            )}
+          </div>
+          <aside className="form-aside">
+            <h2>Credentials stay here</h2>
+            <p>The App's private key is encrypted on this server. The Mac only ever receives a single-use configuration for one runner.</p>
+            <p>An App created by an earlier version of Running Man lacks runner permissions: re-create it.</p>
+          </aside>
+        </div>
+      </main>
+    </div>
+  )
 }

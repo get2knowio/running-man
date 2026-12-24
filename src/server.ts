@@ -1,63 +1,83 @@
+/**
+ * One Hono app with two separate halves: the operator app (behind the proxy's
+ * sign-in) and the worker app (authenticated by host token only).
+ */
 import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
 import { join } from "path";
-import { authMiddleware, pruneExpiredSessions } from "./middleware/auth";
-import { poolsRouter } from "./routes/pools";
-import { runnersRouter } from "./routes/runners";
-import { statusRouter } from "./routes/status";
-import { statusStreamRouter } from "./routes/status-stream";
-import { logsRouter } from "./routes/logs";
-import { settingsRouter } from "./routes/settings";
-import { authRouter } from "./routes/auth";
-import { githubAppRouter } from "./routes/github-app";
+import { VERSION } from "../shared/version";
+import { systemClock } from "./clock";
+import { loadConfig, type Env } from "./config";
+import { createCore, type CoreDeps } from "./core/context";
+import { createLogger } from "./core/log";
+import { createReconciler } from "./core/reconciler";
+import { databasePath, openDatabase } from "./db/schema";
+import { createOctokitGitHub } from "./github/client";
+import { createCredentialStore } from "./github/credentials";
+import { createOperatorAuth } from "./middleware/auth";
+import { createApiRouter } from "./routes/api";
+import { createAuthRouter } from "./routes/auth";
+import { createGitHubAppRouter } from "./routes/github-app";
+import { createWorkerRouter } from "./routes/worker";
 
-const app = new Hono();
+export interface AppDeps extends CoreDeps {
+  pollHoldMs?: number;
+  pingMs?: number;
+  frontendDist?: string;
+  /** For the unauthenticated App manifest conversion call. */
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+}
 
-// Health check — no auth required
-app.get("/health", (c) =>
-  c.json({
-    status: "ok",
-    version: process.env.npm_package_version ?? "dev",
-  })
-);
+export function createApp(deps: AppDeps) {
+  const core = createCore(deps);
+  const auth = createOperatorAuth(core);
+  const app = new Hono();
 
-// Auth routes — no session auth required (they handle auth themselves)
-app.route("/auth", authRouter);
-app.use("/github-app/*", authMiddleware);
-app.route("/github-app", githubAppRouter);
+  app.get("/health", (c) => c.json({ status: "ok", version: VERSION }));
 
-// All /api routes require session auth
-const api = new Hono();
-api.use("*", authMiddleware);
+  // Worker app: no operator middleware, ever.
+  app.route("/worker/v1", createWorkerRouter(core, { pollHoldMs: deps.pollHoldMs }));
+  app.all("/worker/*", (c) => c.json({ error: "not_found" }, 404));
 
-api.route("/pools", poolsRouter);
-api.route("/pools", runnersRouter);
-api.route("/pools", statusRouter);
-api.route("/status", statusStreamRouter);
-api.route("/pools", logsRouter);
-api.route("/settings", settingsRouter);
+  // Operator app. /auth handles authentication itself.
+  app.route("/auth", createAuthRouter(auth));
+  app.use("/github-app/*", auth.middleware);
+  app.route("/github-app", createGitHubAppRouter(core, deps.fetch));
+  app.route("/api", createApiRouter(core, auth, { pingMs: deps.pingMs }));
+  app.all("/api/*", (c) => c.json({ error: "not_found" }, 404));
 
-app.route("/api", api);
+  // Frontend build, with an SPA fallback for client-side routes.
+  const dist = deps.frontendDist ?? join(import.meta.dir, "../frontend/dist");
+  app.use("/*", serveStatic({ root: dist }));
+  app.get("/*", async (c) => c.html(await Bun.file(join(dist, "index.html")).text()));
 
-// Serve frontend static files in production
-const FRONTEND_DIST = join(import.meta.dir, "../frontend/dist");
+  return { app, core, auth, reconciler: createReconciler(core) };
+}
 
-app.use("/*", serveStatic({ root: FRONTEND_DIST }));
+/** Longer than a held long poll and the SSE ping interval. */
+const IDLE_TIMEOUT_SECONDS = 120;
 
-// SPA fallback: serve index.html for all unmatched routes (including /login)
-app.get("/*", async (c) => {
-  const html = await Bun.file(join(FRONTEND_DIST, "index.html")).text();
-  return c.html(html);
-});
+export function start(env: Env = process.env) {
+  const config = loadConfig(env);
+  const log = createLogger(config.logLevel);
+  const db = openDatabase(databasePath(config.dataDir));
+  const credentials = createCredentialStore({ db, appSecret: config.appSecret });
+  const { app, auth, reconciler } = createApp({
+    config,
+    db,
+    clock: systemClock,
+    credentials,
+    github: createOctokitGitHub(credentials),
+    log,
+  });
 
-const PORT = parseInt(process.env.PORT ?? "3000", 10);
+  reconciler.start();
+  auth.pruneExpiredSessions();
+  setInterval(() => auth.pruneExpiredSessions(), 60 * 60 * 1000);
 
-// Prune expired sessions every hour
-setInterval(pruneExpiredSessions, 60 * 60 * 1000);
+  const server = Bun.serve({ port: config.port, fetch: app.fetch, idleTimeout: IDLE_TIMEOUT_SECONDS });
+  log.info("started", { port: server.port, version: VERSION });
+  return server;
+}
 
-export default {
-  port: PORT,
-  fetch: app.fetch,
-};
-
-console.log(`🏃 Running Man started on port ${PORT}`);
+if (import.meta.main) start();

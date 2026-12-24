@@ -7,17 +7,18 @@ services:
       # default so the app cannot be reached directly from the network.
       - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-3000}:3000"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
       - running-man-data:/app/data
     environment:
       - APP_URL
       - APP_SECRET
+      - WORKER_URL
       - GITHUB_APP_PUBLIC
       - FORWARD_AUTH_ENABLED
       - FORWARD_AUTH_HEADER
+      - FORWARD_AUTH_SECRET
+      - FORWARD_AUTH_SECRET_HEADER
       - PORT=3000
       - DATA_DIR=/app/data
-      - DOCKER_SOCKET=/var/run/docker.sock
       - LOG_LEVEL=${LOG_LEVEL:-info}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]

@@ -1,0 +1,65 @@
+/** `~/.config/running-man/worker.json`, readable only by its owner. */
+import { Database } from "bun:sqlite";
+import { chmod, mkdir, readFile, rm, writeFile } from "fs/promises";
+import { join } from "path";
+
+export interface WorkerState {
+  url: string;
+  hostId: string;
+  token: string;
+  caCertPath?: string;
+}
+
+export interface LastContact {
+  at: number;
+  ok: boolean;
+  message: string;
+}
+
+const directory = (home: string) => join(home, ".config", "running-man");
+export const statePath = (home: string) => join(directory(home), "worker.json");
+const contactPath = (home: string) => join(directory(home), "last-contact.json");
+
+async function readJson<T>(path: string): Promise<T | null> {
+  try {
+    return JSON.parse(await readFile(path, "utf8")) as T;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error(`Could not read ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function writePrivate(home: string, path: string, value: unknown): Promise<void> {
+  await mkdir(directory(home), { recursive: true, mode: 0o700 });
+  await writeFile(path, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
+  // `mode` only applies when the file is created.
+  await chmod(path, 0o600);
+}
+
+export const loadState = (home: string) => readJson<WorkerState>(statePath(home));
+export const saveState = (home: string, state: WorkerState) => writePrivate(home, statePath(home), state);
+export const loadLastContact = (home: string) => readJson<LastContact>(contactPath(home));
+export const saveLastContact = (home: string, contact: LastContact) => writePrivate(home, contactPath(home), contact);
+
+/**
+ * Held for as long as `run` lasts, because a second one would remove the first
+ * one's container as a leftover. SQLite's file lock ends with the process, so
+ * a crash leaves nothing stale. Null when it is already held.
+ */
+export async function acquireRunLock(home: string): Promise<{ release(): void } | null> {
+  await mkdir(directory(home), { recursive: true, mode: 0o700 });
+  const db = new Database(join(directory(home), "run.lock"));
+  try {
+    db.run("BEGIN EXCLUSIVE");
+  } catch (error) {
+    db.close();
+    if ((error as { code?: string }).code === "SQLITE_BUSY") return null;
+    throw error;
+  }
+  return { release: () => db.close() };
+}
+
+export async function deleteState(home: string): Promise<void> {
+  await rm(statePath(home), { force: true });
+  await rm(contactPath(home), { force: true });
+}

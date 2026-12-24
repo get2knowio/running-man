@@ -35,3 +35,6 @@ jobs:
 
       - name: Run frontend tests
         run: cd frontend && bun run test
+
+      - name: Build worker
+        run: bun run build:worker

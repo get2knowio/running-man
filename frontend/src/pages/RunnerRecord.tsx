@@ -1,0 +1,131 @@
+import { useEffect, useState } from 'react'
+import { useParams } from 'react-router-dom'
+import type { RunnerRecord as Record_ } from '../../../shared/snapshot'
+import { CHECK_TITLES } from '../../../shared/verification'
+import { apiFetch, errorText } from '../api/client'
+import { formatTime } from '../components/format'
+import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed, displayState } from '../components/runnerState'
+import StatusBadge from '../components/StatusBadge'
+import Topbar from '../components/Topbar'
+import { useAppState } from '../context/appStateStore'
+
+const CHECK_BADGES = { pass: 'status-success', fail: 'status-danger', skipped: 'status-muted' } as const
+
+export default function RunnerRecord() {
+  const { id = '' } = useParams()
+  const { snapshot } = useAppState()
+  const [record, setRecord] = useState<Record_ | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [retries, setRetries] = useState(0)
+
+  // Refetch whenever the stream reports a change to this runner.
+  const live = [snapshot?.activeRunner, ...(snapshot?.recentRunners ?? [])].find((runner) => runner?.id === id)
+  const version = live?.updatedAt
+
+  useEffect(() => {
+    let cancelled = false
+    apiFetch<Record_>(`/api/runners/${id}`)
+      .then((value) => { if (!cancelled) setRecord(value) })
+      .catch((e) => { if (!cancelled) setError(errorText(e)) })
+    return () => { cancelled = true }
+  }, [id, version, retries])
+
+  const runner = record?.runner
+  const left = runner ? cleanupLeft(runner) : []
+  const unconfirmed = runner !== undefined && containerUnconfirmed(runner)
+
+  async function retryCleanup() {
+    setError(null)
+    try {
+      await apiFetch(`/api/runners/${id}/cleanup`, { method: 'POST' })
+    } catch (e) {
+      setError(errorText(e))
+    }
+    // An older runner is no longer in the stream, so ask again. A refused retry may still have done a part.
+    setRetries((count) => count + 1)
+  }
+
+  return (
+    <div className="app-shell">
+      <Topbar />
+      <main className="page">
+        <p className="eyebrow">Runner record</p>
+        {error && <p className="message message-error message-flush" role="alert">{error}</p>}
+        {!record && !error && <p>Loading…</p>}
+        {record && runner && (
+          <div className="stack">
+            <section className="card">
+              <div className="card-head">
+                <h1 className="card-title">{runner.name}</h1>
+                <StatusBadge state={displayState(runner)} />
+              </div>
+              <div className="card-body">
+                {runner.stateReason && <p className="message message-info message-flush">{runner.stateReason}</p>}
+                {left.length > 0 && (
+                  <p className="message message-error message-flush" role="alert">Cleanup did not finish. Still there: {left.join(' and ')}.</p>
+                )}
+                {unconfirmed && <p className="message message-info message-flush">{CONTAINER_UNCONFIRMED}</p>}
+                <dl className="facts">
+                  <div><dt>Host</dt><dd>{runner.hostName}</dd></div>
+                  <div><dt>Operating system</dt><dd>{runner.runnerOs}</dd></div>
+                  <div><dt>Architecture</dt><dd>{runner.runnerArch}</dd></div>
+                  <div><dt>Execution method</dt><dd>{runner.executionMethod}</dd></div>
+                  <div><dt>Image</dt><dd>{runner.imageRef}</dd></div>
+                  <div><dt>Image id</dt><dd>{runner.imageId ?? 'not measured'}</dd></div>
+                  <div><dt>GitHub runner id</dt><dd>{record.githubRunnerId ?? 'none'}</dd></div>
+                  <div><dt>Job</dt><dd>{runner.job ? `run ${runner.job.runId} · ${runner.job.conclusion ?? 'conclusion unknown'}` : 'unknown'}</dd></div>
+                </dl>
+              </div>
+              <div className="card-actions">
+                {(left.length > 0 || unconfirmed) && (
+                  <button type="button" className="button button-warning" onClick={retryCleanup}>Retry cleanup</button>
+                )}
+                <a className="button button-secondary" href={`/api/runners/${runner.id}/evidence`} download>Download redacted evidence</a>
+              </div>
+            </section>
+
+            <section className="card" aria-labelledby="checks-title">
+              <div className="card-head"><h2 id="checks-title" className="card-title">Verification</h2></div>
+              {record.verification ? (
+                <div className="runner-wrap">
+                  <table className="runner-table">
+                    <thead><tr><th>Check</th><th>Result</th><th>Observed</th></tr></thead>
+                    <tbody>
+                      {record.verification.verdict.checks.map((check) => (
+                        <tr key={check.check}>
+                          <td>{CHECK_TITLES[check.check]}</td>
+                          <td><span className={`status ${CHECK_BADGES[check.status]}`}>{check.code ?? check.status}</span></td>
+                          <td className="mono">{check.observed}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="card-body"><p>No checks were reported for this runner.</p></div>
+              )}
+            </section>
+
+            <section className="card" aria-labelledby="timeline-title">
+              <div className="card-head"><h2 id="timeline-title" className="card-title">Timeline</h2></div>
+              <div className="runner-wrap">
+                <table className="runner-table">
+                  <thead><tr><th>Time</th><th>Event</th><th>Detail</th></tr></thead>
+                  <tbody>
+                    {record.events.map((event) => (
+                      <tr key={event.id}>
+                        <td>{formatTime(event.at)}</td>
+                        <td>{event.type.replaceAll('_', ' ')}</td>
+                        <td className="mono">{Object.keys(event.detail).length ? JSON.stringify(event.detail) : ''}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        )}
+      </main>
+    </div>
+  )
+}

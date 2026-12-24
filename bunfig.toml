@@ -1,2 +1,4 @@
 [test]
-root = "src"
+root = "."
+# The frontend has its own runner (Vitest).
+pathIgnorePatterns = ["frontend/**"]

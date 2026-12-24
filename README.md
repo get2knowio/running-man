@@ -1,65 +1,54 @@
 # running-man
 
-Run and manage GitHub Actions self-hosted runner containers from a browser.
-Running Man uses a trusted forward-auth proxy for operator access and GitHub App
-Manifest flow for runner permissions. It does not require a GitHub PAT or
-pre-created OAuth App.
+Start a disposable, native **linux/arm64** GitHub Actions runner on your own
+Apple Silicon Mac from a web dashboard, for one trusted private repository.
 
-## Deploy
+## How it fits together
 
-```sh
-cp .env.example .env
-# Set the required values described below.
-docker compose up -d
-```
+- **Server** (one Docker container): the dashboard; holds the GitHub App credential and decides. It has no access to any container engine.
+- **Mac worker** (one executable): makes outbound HTTPS calls to the server, measures that the Mac and image are natively ARM64, and runs the container with the Mac's own Docker.
+- A runner is registered with GitHub only after those measurements pass, takes one job, and is removed. Nothing restarts it.
+- This release is deliberately small: one operator, one repository, one Mac, one runner at a time.
+- It is for **trusted workflows only**: a container is not a hardened sandbox.
 
-Open `APP_URL` through your forward-auth proxy. On first use, open **Settings**
-and choose **Create and install GitHub App**. GitHub creates an App for this
-deployment and returns the browser to install it on the account or organization
-that owns the runner pools. The generated private key is encrypted in the
-Running Man SQLite volume, and the server exchanges it for short-lived
-installation tokens as needed.
+## Get started
+
+1. [Install the server](docs/deploy/standalone.md) with Docker Compose.
+   Optional: [notes for deploying on Hola](docs/deploy/hola.md). Running Man does not require it.
+2. [Set up the Mac worker](docs/mac-worker.md).
+3. Add the [proof workflow](docs/proof-workflow/running-man-arm64.yml) to your repository, and try the [negative test](docs/negative-test.md).
+
+Live validation on real hardware is [still pending](specs/002-first-arm64-job/evidence/README.md).
 
 ## Environment variables
 
-| Variable | Required | Default | Description |
-|---|---|---|---|
-| `APP_URL` | Yes | — | Browser-visible URL for GitHub App manifest callbacks, for example `https://runners.example.com`. |
-| `APP_SECRET` | Yes | — | Stable random secret used to encrypt GitHub App credentials at rest. Generate with `openssl rand -base64 32`. Changing it requires creating and installing a new GitHub App. |
-| `FORWARD_AUTH_ENABLED` | Yes | `false` | Must be `true` to trust the identity injected by the reverse proxy. |
-| `FORWARD_AUTH_HEADER` | No | `Remote-User` | Proxy-injected operator identity header. Hola and Authelia commonly use this default; Authentik commonly uses `X-authentik-username`. |
-| `GITHUB_APP_PUBLIC` | No | `false` | Set to `true` before App creation when it must be installed on organizations beyond the App creator's account. |
-| `PORT` | No | `3000` | HTTP port listened to inside the container. |
-| `BIND_ADDRESS` | No | `127.0.0.1` | Host interface used by Compose port publishing. Keep this local-only when using forward auth. |
-| `DATA_DIR` | No | `/app/data` | Directory containing the persistent `running-man.db` database. |
-| `DOCKER_SOCKET` | No | `/var/run/docker.sock` | Docker socket path inside the container for local pools. |
-| `LOG_LEVEL` | No | `info` | Log level: `debug`, `info`, `warn`, or `error`. |
+| Variable | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `APP_URL` | Yes | — | Browser-visible `https://` URL of the dashboard (GitHub App callbacks). |
+| `APP_SECRET` | Yes | — | Stable random secret that encrypts the GitHub App private key at rest. |
+| `WORKER_URL` | No | `APP_URL` | URL the Mac uses to reach the server; embedded in pairing tokens. Must be `https://` (loopback `http://` allowed for development). |
+| `FORWARD_AUTH_ENABLED` | Yes | `false` | Must be `true` to trust the proxy-injected operator identity. Otherwise every operator route is refused. |
+| `FORWARD_AUTH_HEADER` | No | `Remote-User` | Header carrying the operator identity. |
+| `FORWARD_AUTH_SECRET` | No | unset | When set, operator requests must also carry this value, or the identity header is ignored. |
+| `FORWARD_AUTH_SECRET_HEADER` | No | `X-Forward-Auth-Secret` | Header carrying the shared secret. |
+| `GITHUB_APP_PUBLIC` | No | `false` | Set `true` before creating the App if it must be installable beyond its owner. |
+| `PORT` | No | `3000` | Listen port. |
+| `DATA_DIR` | No | `/app/data` | Directory holding the SQLite database. |
+| `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn` or `error`. |
 
-The proxy must strip `FORWARD_AUTH_HEADER` from all client requests and inject it
-only after successful authentication. Do not expose the application directly to
-the network while forward auth is enabled.
+Your proxy must authenticate the operator for everything except `/worker/v1/` and
+`/health`, strip client-supplied identity headers, and be the only path to the app.
 
 ## Development
 
-This repo ships a [dev container](https://containers.dev/) based on the
-[`node-agentic`](https://github.com/get2knowio/devcontainer-templates/tree/main/src/node-agentic)
-template from `get2knowio/devcontainer-templates`.
-
-Open the folder in VS Code and choose **Dev Containers: Reopen in Container**, or use the
-[Dev Container CLI](https://github.com/devcontainers/cli):
-
 ```sh
-devcontainer up --workspace-folder .
+bun install
+bun tsc --noEmit && bun test                      # server, worker, shared, integration
+cd frontend && bun run build && bun run lint && bun run test
+bun run build:worker                              # dist/running-man-worker (darwin-arm64)
 ```
 
-### What's included
+A [dev container](https://containers.dev/) is included.
 
-- Node.js 22 + **Bun**, Docker-in-Docker, AWS CLI, GitHub CLI, jq
-- AI CLIs: **Claude Code** and **Spec Kit** (`specify`)
-- Modern CLI tools (bat, ripgrep, fd, fzf, eza, zoxide, neovim, tmux, lazygit, …)
-- Node tooling: TypeScript, Vite, esbuild, Prettier, ESLint, Biome
-- GitHub Actions tooling: act, actionlint
-
-The `ai-clis` feature is pinned to `claudeCode,specifyCli` to keep container builds fast.
-To add others (Gemini CLI, Codex, Copilot, OpenCode, CodeRabbit, Beads), append them to the
-`install` list in `.devcontainer/devcontainer.json`.
+Layout: `src/` server, `worker/` Mac program, `shared/` rules both sides agree on,
+`frontend/` dashboard, `specs/` design documents.
