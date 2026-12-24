@@ -16,6 +16,18 @@ Running Man is being revived to give a trusted repository native Linux ARM64 bui
 
 The earlier Running Man implementation and its spec (`specs/001-runner-management-ui`) are **references, not prerequisites**. They assumed the server launches runner containers on its own machine through a mounted container-engine socket. This feature changes that shape: the server on Hola holds credentials and decides, and the paired Mac runs its own local container engine and executes. Any earlier component may be kept, adapted or replaced, but each such decision must be justified against the outcome below.
 
+## Clarifications
+
+### Session 2026-12-24
+
+Answered unattended (speckit-next auto-accept): the recommended option was taken for each question. The first answer records a decision the user stated directly.
+
+- Q: In what form does Running Man ship for Hola? → A: As a Dockerized application deployable to Hola — a single app container packaged the way Hola's app catalog packages apps, with no companion container-engine service (user decision, 2026-12-24).
+- Q: In what form does the Mac side run in this release? → A: As one small worker program the operator installs and starts by hand in a terminal on the Mac; it runs in the foreground until stopped. Running as a background service, starting at login and surviving sleep are deferred to MVP 03.
+- Q: What happens to the earlier pool features (create pool, scale, remote engine hosts, server-launched containers) in the shipped app? → A: They are retired from this release rather than kept alongside the new flow. The dashboard offers only: GitHub connection, Mac pairing, Start one runner, and the runner's status and record. Existing pool data is not migrated.
+- Q: How does the operator choose "exactly one repository" when the GitHub connection can see several? → A: After connecting GitHub, the operator picks one private repository from those the connection can access; the choice is stored as the single target and can be changed only while no runner is waiting or busy.
+- Q: How long are the pairing step and a launch configuration valid? → A: A pairing code is valid for 10 minutes and one use; a launch configuration must be claimed within 2 minutes of being issued and is valid for one claim.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Run one real job on the Mac from a click on Hola (Priority: P1)
@@ -133,26 +145,26 @@ An operator who has never deployed Running Man follows a written Hola installati
 
 **Access and deployment**
 
-- **FR-001**: The dashboard and the key server MUST run on Hola. The key server is the only component that holds long-lived GitHub credentials.
+- **FR-001**: The dashboard and the key server MUST run on Hola, shipped as a Dockerized application deployable to Hola as a single app container with no companion container-engine service. The key server is the only component that holds long-lived GitHub credentials.
 - **FR-002**: Only an operator authenticated through Hola's actual sign-in mechanism MUST be able to view the dashboard, configure the GitHub connection, pair or unpair a worker, or start or stop a runner.
 - **FR-003**: The Hola deployment contract (how apps are packaged, exposed and persisted on Hola) and authentication contract (how Hola conveys the authenticated operator to an app) MUST be confirmed against the real Hola platform before a packaging approach is chosen, and the confirmed facts MUST be recorded with the feature's design documents.
 - **FR-004**: The project MUST provide a repeatable Hola installation procedure that, when re-applied, preserves the GitHub connection and the Mac pairing.
-- **FR-005**: The project MUST provide a short Mac setup procedure covering prerequisites, installing the worker, pairing, and confirming readiness.
+- **FR-005**: The project MUST provide a short Mac setup procedure covering prerequisites, installing the worker, pairing, and confirming readiness. In this release the worker is one program the operator starts by hand in a terminal and that runs in the foreground until stopped.
 - **FR-006**: The Hola app MUST NOT have access to any container-engine control channel, and the system MUST NOT require or expose a network-reachable container-engine API, a shared home directory, or a container-engine socket inside the Hola app or inside any job container.
 - **FR-007**: The Hola server MUST work regardless of its own CPU architecture; no behavior may depend on the server and the Mac sharing an architecture.
 
 **GitHub connection**
 
-- **FR-008**: An authenticated operator MUST be able to connect exactly one private repository, once, and have that connection persist across restarts.
+- **FR-008**: An authenticated operator MUST be able to connect GitHub once and select exactly one private repository, from those the connection can access, as the single target; the connection and the selection MUST persist across restarts. The selected repository MAY be changed only while no runner is waiting or busy.
 - **FR-009**: The system MUST verify that the connection can register and remove runners for the selected repository and MUST show what is missing if it cannot.
 - **FR-010**: Long-lived GitHub credentials MUST be stored protected at rest on Hola and MUST never be sent to the Mac, to a job container, to the browser, or to logs.
 - **FR-011**: The dashboard MUST state that this pilot is limited to trusted workflows and MUST decline to connect a public repository.
 
 **Pairing and launch authorization**
 
-- **FR-012**: An authenticated operator MUST be able to pair one Mac through a pairing step that is initiated from the dashboard, is single-use, and expires if not completed promptly.
+- **FR-012**: An authenticated operator MUST be able to pair one Mac through a pairing step that is initiated from the dashboard, is single-use, and expires 10 minutes after it is started if not completed.
 - **FR-013**: After pairing, every exchange between the Mac and Hola MUST be authenticated as that specific Mac and encrypted in transit.
-- **FR-014**: The system MUST issue, per runner start, a launch configuration that is single-use, short-lived, scoped to the selected repository, and claimable only by the paired Mac.
+- **FR-014**: The system MUST issue, per runner start, a launch configuration that is single-use, expires 2 minutes after it is issued if unclaimed, is scoped to the selected repository, and is claimable only by the paired Mac.
 - **FR-015**: The system MUST refuse a second claim of the same launch configuration, a claim after expiry, and any claim from a party other than the paired Mac, and MUST record each refusal.
 - **FR-016**: An authenticated operator MUST be able to unpair the Mac, after which it can no longer claim launch configurations.
 - **FR-017**: This release MUST support exactly one paired Mac and MUST explain this when a second pairing is attempted.
@@ -189,6 +201,7 @@ An operator who has never deployed Running Man follows a written Hola installati
 **Reuse**
 
 - **FR-038**: Every decision to keep, adapt or replace a component of the earlier Running Man implementation MUST be recorded with its justification against this feature's outcome. Components that conflict with FR-006 or FR-031 (notably server-side launching of containers through a mounted engine socket) MUST NOT be carried forward as the execution path.
+- **FR-039**: The earlier pool features (creating pools, scaling, remote engine hosts, server-launched containers) MUST be retired from the shipped app in this release. The dashboard MUST offer only the GitHub connection, Mac pairing, Start one runner, and the runner's status and record. Existing pool data is not migrated.
 
 ### Key Entities
 
@@ -225,12 +238,11 @@ An operator who has never deployed Running Man follows a written Hola installati
 - **Hola's sign-in is the operator sign-in**: Running Man does not add its own login. The exact mechanism (and whether the earlier implementation's trusted-identity-header approach matches it) is to be confirmed under FR-003 during planning; the README's existing claim about Hola's default is treated as unverified until then.
 - **Mac can reach Hola; Hola need not reach the Mac**: The paired Mac initiates contact with Hola over the home network or Hola's existing access path. No inbound exposure of the Mac is assumed.
 - **A local Linux-container engine is already installed on the Mac** and is the operator's responsibility; the Mac setup procedure verifies it but does not choose or install it.
-- **Mac worker runs while the operator is logged in and the Mac is awake**: starting at login, surviving sleep, and recovery are MVP 03.
+- **Mac worker runs in the foreground while the operator is logged in and the Mac is awake**: running as a service, starting at login, surviving sleep, and recovery are MVP 03.
 - **Runner image**: a default runner image with a linux/arm64 variant is provided or recommended by the project; the operator may select another, subject to the same verification. Custom image building is out of scope.
 - **Trusted workflows only**: the connected repository is private and its contributors are trusted, so stronger isolation than a disposable container is not required in this pilot.
 - **Repository-level registration**: the runner is registered to the single connected repository, not to an organization or runner group.
 - **GitHub-hosted (github.com) repositories** are the target; GitHub Enterprise Server is not considered.
-- **Short validity windows** for pairing and launch configurations are on the order of minutes; exact durations are a planning decision.
 - **Runner history** is kept on Hola for at least the life of this MVP so later usage reporting has data; retention policy is deferred.
 - **Earlier spec superseded where in conflict**: where `specs/001-runner-management-ui` conflicts with this spec (pools, scaling, org-level targets, server-local execution), this spec governs for the revived product.
 
