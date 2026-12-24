@@ -1,20 +1,32 @@
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan
-at specs/001-runner-management-ui/plan.md
+at specs/002-first-arm64-job/plan.md
 <!-- SPECKIT END -->
 
 <!-- Everything below is hand-maintained. Do not move it inside the SPECKIT
      markers above: `speckit.agent-context.update` regenerates that block and
      will silently discard anything added there. -->
 
-Key design artifacts:
-- Spec: `specs/001-runner-management-ui/spec.md`
-- Research decisions: `specs/001-runner-management-ui/research.md`
-- Data model: `specs/001-runner-management-ui/data-model.md`
-- API contract: `specs/001-runner-management-ui/contracts/api.md`
-- Env vars: `specs/001-runner-management-ui/contracts/env.md`
-- Validation guide: `specs/001-runner-management-ui/quickstart.md`
+Key design artifacts (current feature, `specs/002-first-arm64-job/`):
+- Spec: `specs/002-first-arm64-job/spec.md`
+- Research decisions: `specs/002-first-arm64-job/research.md`
+- Data model: `specs/002-first-arm64-job/data-model.md`
+- Operator API: `specs/002-first-arm64-job/contracts/operator-api.md`
+- Worker API: `specs/002-first-arm64-job/contracts/worker-api.md`
+- Worker CLI: `specs/002-first-arm64-job/contracts/worker-cli.md`
+- Env vars: `specs/002-first-arm64-job/contracts/env.md`
+- Validation guide: `specs/002-first-arm64-job/quickstart.md`
+
+Hard rules:
+- Running Man has no built-in dependency on Hola. It is a standalone Dockerized
+  app; Hola is one optional deployment target, handled by configuration and docs.
+- The server never talks to a container engine. Only the Mac worker runs Docker.
+- Long-lived GitHub credentials stay on the server. The JIT runner config is
+  never stored, logged, or put on a command line.
+- Architecture is established by measurement, never from labels or names.
+- Deferred work becomes GitHub issues, never inline TODOs.
+- `specs/001-runner-management-ui/` is historical reference only.
 
 Spec prompt queue (used by `/speckit-next`):
 - Notion database "Spec Prompts": https://app.notion.com/p/f3a39e966f39462795d2569434bc02d4
