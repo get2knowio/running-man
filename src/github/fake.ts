@@ -25,6 +25,9 @@ export class FakeGitHub implements GitHubPort {
   /** Every JIT registration request, in order. */
   jitCalls: Array<{ repoFullName: string; name: string; labels: string[] }> = [];
   deleteCalls: number[] = [];
+  listCalls = 0;
+  /** Runs just before a registration is withdrawn, to script a job arriving at that moment. */
+  beforeRetire: ((runner: FakeRunner) => void) | null = null;
   /** Method names that should currently fail. */
   failing = new Set<keyof GitHubPort>();
   private nextRunnerId = 100;
@@ -77,6 +80,34 @@ export class FakeGitHub implements GitHubPort {
   async findJobForRunner(_repoFullName: string, runnerName: string) {
     this.guard("findJobForRunner");
     return this.jobs.get(runnerName) ?? null;
+  }
+
+  async listRunners(repoFullName: string) {
+    this.listCalls++;
+    this.guard("listRunners");
+    return [...this.runners.values()]
+      .filter((runner) => runner.repoFullName === repoFullName)
+      .map(({ id, name, status, busy }) => ({ id, name, status, busy }));
+  }
+
+  async retireIdleRunner(_repoFullName: string, runnerId: number): Promise<"retired" | "busy"> {
+    this.guard("retireIdleRunner");
+    const runner = this.runners.get(runnerId);
+    if (runner) this.beforeRetire?.(runner);
+    // As GitHub is assumed to: a runner executing a job cannot be removed.
+    if (this.runners.get(runnerId)?.busy) return "busy";
+    this.runners.delete(runnerId);
+    return "retired";
+  }
+
+  async findJobsForRunners(_repoFullName: string, runnerNames: string[]) {
+    this.guard("findJobsForRunners");
+    const found = new Map<string, JobMatch>();
+    for (const name of runnerNames) {
+      const job = this.jobs.get(name);
+      if (job) found.set(name, job);
+    }
+    return found;
   }
 
   // ── Test controls ──────────────────────────────────────────────────────────

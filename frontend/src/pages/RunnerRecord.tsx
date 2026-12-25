@@ -4,7 +4,8 @@ import type { RunnerRecord as Record_ } from '../../../shared/snapshot'
 import { CHECK_TITLES } from '../../../shared/verification'
 import { apiFetch, errorText } from '../api/client'
 import { formatTime } from '../components/format'
-import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed, displayState } from '../components/runnerState'
+import JobResult from '../components/JobResult'
+import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed, OUTCOMES } from '../components/runnerState'
 import StatusBadge from '../components/StatusBadge'
 import Topbar from '../components/Topbar'
 import { useAppState } from '../context/appStateStore'
@@ -19,7 +20,7 @@ export default function RunnerRecord() {
   const [retries, setRetries] = useState(0)
 
   // Refetch whenever the stream reports a change to this runner.
-  const live = [snapshot?.activeRunner, ...(snapshot?.recentRunners ?? [])].find((runner) => runner?.id === id)
+  const live = [...(snapshot?.runners ?? []), ...(snapshot?.recentRunners ?? [])].find((runner) => runner.id === id)
   const version = live?.updatedAt
 
   useEffect(() => {
@@ -57,10 +58,14 @@ export default function RunnerRecord() {
             <section className="card">
               <div className="card-head">
                 <h1 className="card-title">{runner.name}</h1>
-                <StatusBadge state={displayState(runner)} />
+                <StatusBadge state={runner.display} />
               </div>
               <div className="card-body">
                 {runner.stateReason && <p className="message message-info message-flush">{runner.stateReason}</p>}
+                {runner.whatToDo && <p className="message message-info message-flush">{runner.whatToDo}</p>}
+                {runner.contactLost && (
+                  <p className="message message-warning message-flush">Contact with the Mac is lost; this may be out of date.</p>
+                )}
                 {left.length > 0 && (
                   <p className="message message-error message-flush" role="alert">Cleanup did not finish. Still there: {left.join(' and ')}.</p>
                 )}
@@ -73,7 +78,12 @@ export default function RunnerRecord() {
                   <div><dt>Image</dt><dd>{runner.imageRef}</dd></div>
                   <div><dt>Image id</dt><dd>{runner.imageId ?? 'not measured'}</dd></div>
                   <div><dt>GitHub runner id</dt><dd>{record.githubRunnerId ?? 'none'}</dd></div>
-                  <div><dt>Job</dt><dd>{runner.job ? `run ${runner.job.runId} · ${runner.job.conclusion ?? 'conclusion unknown'}` : 'unknown'}</dd></div>
+                  <div><dt>Last state change</dt><dd>{formatTime(runner.stateChangedAt)}</dd></div>
+                  <div><dt>Started by</dt><dd>{runner.startCause}</dd></div>
+                  {runner.retireReason && <div><dt>Retiring because</dt><dd>{runner.retireReason.replaceAll('_', ' ')}</dd></div>}
+                  <div><dt>Runner outcome</dt><dd>{runner.outcome ? OUTCOMES[runner.outcome] : 'not ended'}</dd></div>
+                  <div><dt>Runner exit code</dt><dd>{runner.processExitCode ?? 'unknown'}</dd></div>
+                  <div><dt>Job result</dt><dd><JobResult job={runner.job} /></dd></div>
                 </dl>
               </div>
               <div className="card-actions">

@@ -3,7 +3,8 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { openDatabase, SCHEMA_VERSION } from "./schema";
+import { getCapacity } from "./capacity";
+import { migrate, openDatabase, SCHEMA_VERSION } from "./schema";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -21,7 +22,7 @@ const tables = (db: Database) =>
 
 const version = (db: Database) => db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
 
-const EXPECTED = ["github_app", "hosts", "pairing_codes", "runner_events", "runners", "security_events", "sessions", "settings"];
+const EXPECTED = ["capacity", "capacity_events", "github_app", "hosts", "pairing_codes", "runner_events", "runners", "security_events", "sessions", "settings"];
 
 describe("migrations", () => {
   test("create the current schema on a fresh database", () => {
@@ -59,7 +60,7 @@ describe("migrations", () => {
     again.close();
   });
 
-  test("allows one un-revoked host and one non-terminal runner", () => {
+  test("allows one un-revoked host and several non-terminal runners", () => {
     const db = openDatabase(":memory:");
     const host = (id: string, revoked: number | null) =>
       db.run(
@@ -82,6 +83,43 @@ describe("migrations", () => {
     runner("r1", "finished");
     runner("r2", "failed");
     runner("r3", "waiting");
-    expect(() => runner("r4", "requested")).toThrow();
+    runner("r4", "requested");
+    expect(db.query("SELECT COUNT(*) AS n FROM runners WHERE state = 'requested'").get()).toEqual({ n: 1 });
+  });
+
+  test("upgrade a paired 002 database: a capacity row, not enabled, and no runner changes state", () => {
+    const db = new Database(":memory:");
+    migrate(db, 2);
+    const host = (id: string, revoked: number | null) =>
+      db.run(
+        `INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, paired_at, paired_by, revoked_at)
+         VALUES (?, 'm', 'h', 'm', 'c', 'o', 'arm64', '1', 1, 'op', ?)`,
+        [id, revoked]
+      );
+    host("old", 5);
+    host("now", null);
+    db.run(
+      `INSERT INTO runners (id, name, host_id, repo_id, repo_full_name, labels, runner_os, runner_arch, execution_method,
+        image_ref, state, launch_id, launch_issued_at, launch_expires_at, created_at, created_by, updated_at)
+       VALUES ('r', 'r', 'now', 1, 'o/r', '[]', 'linux', 'arm64', 'docker-container', 'img', 'busy', 'l', 1, 2, 1, 'op', 77)`
+    );
+    migrate(db);
+    expect(db.query("SELECT host_id, enabled, target FROM capacity").all()).toEqual([{ host_id: "now", enabled: 0, target: 1 }]);
+    expect(getCapacity(db, "now")).toMatchObject({ everEnabled: false, drainRequestedAt: null });
+    expect(db.query("SELECT state, start_cause, state_changed_at FROM runners").get()).toEqual({
+      state: "busy",
+      start_cause: "operator",
+      state_changed_at: 77,
+    });
+  });
+
+  test("refuses a capacity outside 1 to 8", () => {
+    const db = openDatabase(":memory:");
+    db.run(
+      `INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, paired_at, paired_by)
+       VALUES ('h', 'm', 'h', 'm', 'c', 'o', 'arm64', '1', 1, 'op')`
+    );
+    for (const target of [0, 9]) expect(() => db.run("INSERT INTO capacity (host_id, target) VALUES ('h', ?)", [target])).toThrow();
+    db.run("INSERT INTO capacity (host_id, target) VALUES ('h', 8)");
   });
 });

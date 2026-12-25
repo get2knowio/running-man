@@ -24,6 +24,11 @@ export class FakeMac implements CommandRunner {
 
   calls: Array<{ argv: string[]; env?: Record<string, string> }> = [];
   containers = new Map<string, { id: string; name: string; runnerId: string; exit: (code: number) => void }>();
+  networks = new Set<string>();
+  /** Runner ids whose container shows a job process in `docker top`. */
+  jobRunning = new Set<string>();
+  /** Replaces the output of `docker top`, as recorded from a real engine. */
+  topOutput: string | null = null;
   /** `docker rm -f` leaves the container in place. */
   stuck = false;
   /** Make the next `docker run` of a runner fail like the daemon would. */
@@ -35,12 +40,17 @@ export class FakeMac implements CommandRunner {
   }
 
   get runnerRun() {
-    return this.calls.find((c) => c.argv[1] === "run" && c.argv.includes("--name"));
+    return this.runnerRuns[0];
   }
 
-  /** The runner process ends by itself (`--rm` removes the container). */
-  exitRunner(code = 0) {
+  get runnerRuns() {
+    return this.calls.filter((c) => c.argv[1] === "run" && c.argv.includes("--name"));
+  }
+
+  /** The runner process ends by itself (`--rm` removes the container). One by name, or all. */
+  exitRunner(code = 0, only?: string) {
     for (const [name, container] of this.containers) {
+      if (only && name !== only) continue;
       this.containers.delete(name);
       container.exit(code);
     }
@@ -126,6 +136,25 @@ export class FakeMac implements CommandRunner {
       this.containers.delete(found.name);
       found.exit(137);
       return ok(`${target}\n`);
+    }
+    if (command === "network") {
+      const [, action] = args;
+      const name = args[args.length - 1]!;
+      if (action === "create") {
+        this.networks.add(name);
+        return ok(`${name}\n`);
+      }
+      if (action === "rm") return this.networks.delete(name) ? ok(`${name}\n`) : failed(`Error: No such network: ${name}`);
+      if (action === "ls") return ok([...this.networks].map((n) => `${n}\n`).join(""));
+    }
+    if (command === "top") {
+      const target = args[1]!;
+      const found = [...this.containers.values()].find((c) => c.name === target || c.id === target);
+      if (!found) return failed(`Error response from daemon: No such container: ${target}`);
+      if (this.topOutput !== null) return ok(this.topOutput);
+      const rows = ["UID   PID   PPID  C  STIME  TTY  TIME      CMD", "1001  501   480   0  10:00  ?    00:00:01  /home/runner/bin/Runner.Listener run"];
+      if (this.jobRunning.has(found.runnerId)) rows.push("1001  622   501   3  10:01  ?    00:00:05  /home/runner/bin/Runner.Worker spawnclient 88 91");
+      return ok(rows.join("\n") + "\n");
     }
     return failed(`unexpected docker command ${command}`);
   }

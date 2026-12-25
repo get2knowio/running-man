@@ -1,13 +1,19 @@
-import type { BadgeState } from './runnerState'
+import type { PoolStatus, RunnerDisplay } from '../../../shared/snapshot'
 
-const BADGES: Record<BadgeState, string> = {
+const BADGES: Record<RunnerDisplay | PoolStatus, string> = {
   starting: 'status-warning',
-  waiting: 'status-success',
+  idle: 'status-success',
   busy: 'status-success',
-  finished: 'status-muted',
+  draining: 'status-warning',
+  offline: 'status-danger',
+  failing: 'status-danger',
   failed: 'status-danger',
+  finished: 'status-muted',
+  drained: 'status-muted',
+  stopped: 'status-muted',
 }
 
-export default function StatusBadge({ state }: { state: BadgeState }) {
-  return <span className={`status ${BADGES[state]}`}>{state}</span>
+/** The words come from the server's snapshot; only the colour is chosen here. */
+export default function StatusBadge({ state }: { state: RunnerDisplay | PoolStatus }) {
+  return <span className={`status ${BADGES[state]}`}>{state === 'stopped' ? 'not started' : state}</span>
 }

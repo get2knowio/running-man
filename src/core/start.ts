@@ -1,65 +1,23 @@
-/** Operator use-cases: start one runner, stop it, retry its cleanup. */
+/**
+ * Creating one runner for the pool, and the operator's per-runner actions:
+ * stop it, retry its cleanup. No route creates a runner (FR-010).
+ */
 import { buildLabels, generateRunnerName } from "../../shared/labels";
+import type { StartCause } from "../../shared/snapshot";
 import { appendRunnerEvent } from "../db/events";
-import { getPairedHost, isInContact } from "../db/hosts";
-import { createRunner, getActiveRunner, getRunner, isTerminal, transition, updateRunner, type Runner } from "../db/runners";
-import { getSettings, setRepo } from "../db/settings";
-import { MISSING_REPOSITORY } from "../github/client";
+import { getPairedHost, type Host } from "../db/hosts";
+import { createRunner, getRunner, isTerminal, transition, updateRunner, type Runner } from "../db/runners";
+import { getSettings } from "../db/settings";
 import { randomId, randomSecret } from "../secrets";
-import { AppError, githubUnavailable, type Core } from "./context";
-import { failUnlaunched, logState, retireRegistration } from "./lifecycle";
+import { POOL } from "./backoff";
+import { AppError, type Core } from "./context";
+import { failUnlaunched, logState, requestCleanup, retireRegistration } from "./lifecycle";
 import { errorMessage } from "./log";
 
-const runnerActive = () =>
-  new AppError(409, "runner_active", "A runner is already active. This release runs one runner at a time.");
-
-/** Issues a 2-minute launch ticket. Makes no GitHub registration call. */
-export async function startRunner(core: Core, operator: string): Promise<Runner> {
-  const { repo } = getSettings(core.db);
-  if (!repo || !core.credentials.status().installed) {
-    throw new AppError(409, "repo_not_selected", "Connect GitHub and select a private repository first.");
-  }
-  const notPaired = () => new AppError(409, "host_not_paired", "Pair a Mac first.");
-  const host = getPairedHost(core.db);
-  if (!host) throw notPaired();
-  if (!isInContact(host, core.clock.now())) {
-    throw new AppError(409, "host_not_in_contact", "The paired Mac is not in contact. Start `running-man-worker run` on it.");
-  }
-  if (getActiveRunner(core.db)) throw runnerActive();
-
-  let current;
-  try {
-    current = await core.github.getRepo(repo.id);
-    if (!current) {
-      core.access.record(repo.id, { ok: false, missing: [MISSING_REPOSITORY] });
-      throw new AppError(422, "runner_access_missing", "The GitHub connection can no longer access the repository.", {
-        missing: [MISSING_REPOSITORY],
-      });
-    }
-    if (!current.private) {
-      throw new AppError(422, "repo_not_private", "The repository is no longer private. Running Man only serves private repositories.");
-    }
-    const access = await core.github.checkRunnerAccess(current.fullName);
-    core.access.record(repo.id, access);
-    if (!access.ok) {
-      throw new AppError(422, "runner_access_missing", `The GitHub connection is missing: ${access.missing.join(", ")}.`, {
-        missing: access.missing,
-      });
-    }
-  } catch (error) {
-    if (error instanceof AppError) throw error;
-    throw githubUnavailable(core, error);
-  }
-
-  // The checks above yielded to other requests, so look again.
-  if (getActiveRunner(core.db)) throw runnerActive();
-  if (getPairedHost(core.db)?.id !== host.id) throw notPaired();
-  const { repo: selected, deploymentLabel, runnerImage } = getSettings(core.db);
-  if (selected?.id !== repo.id) {
-    throw new AppError(409, "repo_not_selected", "The selected repository has just changed. Start the runner again.");
-  }
-  // Renamed since it was selected; the old name may belong to another repository by now.
-  if (current.fullName !== selected.fullName) setRepo(core.db, current, operator, core.clock.now());
+/** Issues a 2-minute launch ticket. Makes no GitHub call. Only the control step calls this. */
+export function launchRunner(core: Core, host: Host, cause: StartCause): Runner {
+  const { repo, deploymentLabel, runnerImage } = getSettings(core.db);
+  if (!repo) throw new Error("No repository is selected.");
   const runner = createRunner(
     core.db,
     {
@@ -67,14 +25,16 @@ export async function startRunner(core: Core, operator: string): Promise<Runner>
       name: generateRunnerName(host.displayName),
       hostId: host.id,
       repoId: repo.id,
-      repoFullName: current.fullName,
+      repoFullName: repo.fullName,
       labels: buildLabels(deploymentLabel),
       imageRef: runnerImage,
       launchId: randomSecret(18),
-      createdBy: operator,
+      createdBy: POOL,
+      startCause: cause,
     },
     core.clock.now()
   );
+  core.log.info("runner_launch", { runnerId: runner.id, cause });
   logState(core, runner.id);
   core.bus.publish();
   return runner;
@@ -107,10 +67,11 @@ export async function stopRunner(core: Core, runnerId: string, confirmBusy: bool
   updateRunner(core.db, runnerId, { stopRequestedAt: now, stopRequestedBy: operator }, now);
   appendRunnerEvent(core.db, runnerId, "stop_requested", now, { by: operator });
   core.log.info("stop_requested", { runnerId });
-  core.commands.stopsDelivered.delete(runnerId);
+  core.sent.delete(`stop:${runnerId}`);
 
   if (runner.state === "requested" || runner.state === "verifying") {
     failUnlaunched(core, runnerId, "stopped_before_start: Stopped by the operator before the runner came online.");
+    core.kick();
     return;
   }
   core.bus.publish();
@@ -131,7 +92,7 @@ export async function retryCleanup(core: Core, runnerId: string): Promise<void> 
         `The pairing that ran this container has been removed. Check on that Mac: \`docker rm -f ${runner.name}\`.`
       );
     }
-    core.commands.cleanups.add(runnerId);
+    requestCleanup(core, runnerId);
   }
   core.bus.publish();
 }

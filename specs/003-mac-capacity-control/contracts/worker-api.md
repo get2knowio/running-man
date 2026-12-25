@@ -35,7 +35,7 @@ The body limit stays 16 KiB.
 
 One command per response, as in 002. New command:
 
-- `200 { "command": "retire", "runnerId": "…" }` — the server has already withdrawn this runner's registration from GitHub. Remove its container **unless a job is executing in it**. Sent again after 10 s while the runner has not ended; repeating it is harmless.
+- `200 { "command": "retire", "runnerId": "…" }` — the server has already withdrawn this runner's registration from GitHub. Remove its container **unless a job is executing in it**. Sent again after 10 s while the runner has not ended; repeating it is harmless. A worker that reports no `maxRunners` (002) does not know `retire` and is sent `stop` instead; GitHub has already let the registration go, so no new job can be on it.
 
 Existing commands are unchanged in shape: `none`, `start`, `stop`, `cleanup`. What changes is where they come from: each is derived from saved runner state on every poll rather than from an in-memory queue, so a server restart loses none of them ([research.md](../research.md) R7).
 

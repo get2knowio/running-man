@@ -1,10 +1,11 @@
 /** Cached answer to "can the connection manage runners for the selected repository?" (FR-009). */
-import { getSettings } from "../db/settings";
-import type { AccessResult } from "../github/client";
+import { getSettings, renameRepo } from "../db/settings";
+import { MISSING_REPOSITORY, type AccessResult } from "../github/client";
 import type { Bus, CoreDeps } from "./context";
 import { errorMessage } from "./log";
 
 const STALE_AFTER_MS = 60_000;
+export const MUST_BE_PRIVATE = "A private repository (the connected one is no longer private)";
 
 export interface AccessMonitor {
   current(): { accessOk: boolean | null; missing: string[] };
@@ -36,7 +37,16 @@ export function createAccessMonitor(deps: CoreDeps, bus: Bus): AccessMonitor {
       if (!repo) return;
       if (last?.repoId === repo.id && deps.clock.now() - last.at < STALE_AFTER_MS) return;
       try {
-        record(repo.id, await deps.github.checkRunnerAccess(repo.fullName));
+        // The pool starts runners without asking again, so look at the repository itself here too.
+        const current = await deps.github.getRepo(repo.id);
+        if (!current) return record(repo.id, { ok: false, missing: [MISSING_REPOSITORY] });
+        if (!current.private) return record(repo.id, { ok: false, missing: [MUST_BE_PRIVATE] });
+        // Renamed since it was selected; the old name may belong to another repository by now.
+        if (current.fullName !== repo.fullName) {
+          renameRepo(deps.db, current);
+          bus.publish();
+        }
+        record(repo.id, await deps.github.checkRunnerAccess(current.fullName));
       } catch (error) {
         deps.log.warn("access_check_failed", { error: errorMessage(error) });
       }

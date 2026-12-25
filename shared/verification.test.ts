@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { evaluate, parseFacts, type Facts, type RefusalCode } from "./verification";
+import { evaluate, evaluateEngine, parseFacts, type Facts, type RefusalCode } from "./verification";
 import { nativeFacts } from "./verification.fixtures";
 
 type Change = (facts: Facts) => void;
@@ -109,5 +109,33 @@ describe("parseFacts", () => {
 
   test("round-trips real facts", () => {
     expect(parseFacts(JSON.parse(JSON.stringify(nativeFacts())))).toEqual(nativeFacts());
+  });
+});
+
+describe("evaluateEngine", () => {
+  const good = nativeFacts().engine;
+
+  test("passes a local native ARM64 engine", () => {
+    expect(evaluateEngine(good, [])).toMatchObject({ pass: true, code: null });
+  });
+
+  test("applies the same two rules as a full verification", () => {
+    for (const engine of [
+      { ...good, architecture: "amd64" },
+      { ...good, endpoint: "tcp://10.0.0.1:2375" },
+      { ...good, architecture: null },
+    ]) {
+      const verdict = evaluateEngine(engine, []);
+      const full = evaluate({ ...nativeFacts(), engine });
+      expect(verdict.pass).toBe(false);
+      expect(full.reasons.map((r) => r.code)).toContain(verdict.code!);
+    }
+  });
+
+  test("an engine that did not answer is not available", () => {
+    expect(evaluateEngine({ ...good, architecture: null }, [{ check: "engine_architecture", message: "daemon not running" }])).toMatchObject({
+      pass: false,
+      code: "check_incomplete",
+    });
   });
 });

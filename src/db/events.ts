@@ -16,7 +16,12 @@ export type RunnerEventType =
   | "stop_requested"
   | "failed"
   | "contact_lost"
-  | "contact_restored";
+  | "contact_restored"
+  | "retire_requested"
+  | "retire_yielded_to_job"
+  | "retired"
+  | "declined"
+  | "cleanup_requested";
 
 export type SecurityEventKind =
   | "claim_unpaired"
@@ -67,7 +72,8 @@ function guard(value: unknown): unknown {
   return value;
 }
 
-const serialize = (detail: Record<string, unknown>) => JSON.stringify(guard(detail));
+/** Event details as stored: scrubbed, and refusing secret-like field names. */
+export const serialize = (detail: Record<string, unknown>) => JSON.stringify(guard(detail));
 
 export function appendRunnerEvent(
   db: Database,

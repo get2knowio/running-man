@@ -4,13 +4,14 @@ import { streamSSE } from "hono/streaming";
 import { encodePairingToken } from "../../shared/protocol";
 import type { PairingOffer } from "../../shared/snapshot";
 import { AppError, githubUnavailable, type Core } from "../core/context";
-import { buildRunnerRecord, buildSnapshot, runnerView } from "../core/snapshot";
-import { retryCleanup, startRunner, stopRunner } from "../core/start";
-import { buildEvidence } from "../core/evidence";
-import { getPairedHost, revokeHost } from "../db/hosts";
+import { buildRunnerRecord, buildSnapshot } from "../core/snapshot";
+import { retryCleanup, stopRunner } from "../core/start";
+import { setDesired } from "../core/capacity";
+import { buildEvidence, buildPoolEvidence } from "../core/evidence";
+import { getPairedHost, isInContact, revokeHost } from "../db/hosts";
 import { createPairingCode } from "../db/pairing";
 import { getRunner } from "../db/runners";
-import { assertNoActiveRunner, setRepo, updateRunnerSettings } from "../db/settings";
+import { assertPoolDrained, setRepo, updateRunnerSettings } from "../db/settings";
 import { MISSING_REPOSITORY } from "../github/client";
 import type { OperatorAuth, OperatorEnv } from "../middleware/auth";
 import { errorHandler } from "./errors";
@@ -107,7 +108,7 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     const { repoId } = await jsonBody(c.req.raw);
     if (!Number.isSafeInteger(repoId)) throw new AppError(400, "invalid_request", "repoId must be a number.");
     requireConnection();
-    assertNoActiveRunner(core.db);
+    assertPoolDrained(core.db);
 
     let repo;
     let access;
@@ -161,7 +162,8 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   api.delete("/host", (c) => {
     const host = getPairedHost(core.db);
     if (host) {
-      assertNoActiveRunner(core.db);
+      // A Mac that is not heard from can never confirm its containers gone.
+      assertPoolDrained(core.db, { ignoreUnconfirmed: !isInContact(host, core.clock.now()) });
       revokeHost(core.db, host.id, core.clock.now());
       core.log.info("host_unpaired", { hostId: host.id });
       core.bus.publish();
@@ -169,9 +171,23 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     return c.json(snapshot(c.get("session").userId));
   });
 
-  api.post("/runners", async (c) => {
-    const runner = await startRunner(core, c.get("session").userId);
-    return c.json({ runner: runnerView(core, runner) }, 201);
+  api.put("/capacity", async (c) => {
+    const operator = c.get("session").userId;
+    const changed = setDesired(core, operator, await jsonBody(c.req.raw));
+    await core.access.refreshIfStale();
+    // Taken before the control step runs: the response never holds a new runner.
+    const body = snapshot(operator);
+    if (changed) core.kick();
+    return c.json(body);
+  });
+
+  api.get("/capacity/evidence", (c) => {
+    const host = getPairedHost(core.db);
+    if (!host) throw new AppError(409, "host_not_paired", "Pair a Mac first.");
+    const since = Number(c.req.query("since") ?? 0);
+    if (!Number.isSafeInteger(since) || since < 0) throw new AppError(400, "invalid_request", "since must be a time in milliseconds.");
+    c.header("Content-Disposition", 'attachment; filename="pool-evidence.json"');
+    return c.json(buildPoolEvidence(core, host, since));
   });
 
   const record = (id: string) => {

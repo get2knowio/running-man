@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "fs";
 import { join } from "path";
-import { createHarness, record, selectRepo, type Harness } from "../tests/support";
+import { createHarness, record, selectRepo, setCapacity, startOne, view, type Harness } from "../tests/support";
 import { cli, pairingToken } from "./harness";
 import { EXIT, main } from "./main";
 import { loadLastContact, loadState } from "./state";
@@ -27,11 +27,7 @@ async function running(mac = new FakeMac()) {
   return { h, c, mac, events, done, finish };
 }
 
-async function start(h: Harness): Promise<string> {
-  const res = await h.operator("POST", "/api/runners", {});
-  expect(res.status).toBe(201);
-  return (await h.json(res)).runner.id;
-}
+const start = async (h: Harness): Promise<string> => startOne(h).id;
 
 const runner = async (h: Harness, id: string) => (await record(h, id)).runner;
 
@@ -53,6 +49,8 @@ describe("run", () => {
       "linux/arm64",
       "--label",
       `running-man.runner=${id}`,
+      "--network",
+      `rm-${id}`,
       "-e",
       "ACTIONS_RUNNER_INPUT_JITCONFIG",
       "sha256:" + "a".repeat(64),
@@ -273,6 +271,175 @@ describe("run", () => {
     await until(async () => (await contact()) > 0);
     const first = await contact();
     await until(async () => (await contact()) > first);
+    await finish();
+  });
+});
+
+/** A running worker whose pool is driven from the dashboard's routes. */
+async function pool(limit: number, mac = new FakeMac()) {
+  const context = await running(mac);
+  const { h, c } = context;
+  expect(await main(["limit", String(limit)], c.io)).toBe(EXIT.ok);
+  await until(async () => (await view(h)).capacity!.localMax === limit);
+  return context;
+}
+
+const present = (mac: FakeMac) => [...mac.containers.values()].map((container) => container.runnerId).sort();
+
+async function pooled(limit: number, mac = new FakeMac()) {
+  const context = await pool(limit, mac);
+  const { h } = context;
+  expect((await setCapacity(h, { enabled: true, target: limit })).status).toBe(200);
+  await until(async () => {
+    await h.reconciler.tick();
+    return mac.containers.size === limit;
+  });
+  const runners = (await view(h)).runners;
+  return { ...context, runners };
+}
+
+describe("run with several runners", () => {
+  test("keeps each on its own network, with its own registration and nothing shared", async () => {
+    const { h, mac, c, events, finish } = await pooled(2);
+    const launches = mac.runnerRuns;
+    expect(launches).toHaveLength(2);
+    for (const launch of launches) {
+      const name = launch.argv[4]!;
+      const id = launch.argv[8]!.split("=")[1]!;
+      expect(launch.argv).toEqual([
+        "docker", "run", "--rm", "--name", name, "--platform", "linux/arm64", "--label", `running-man.runner=${id}`,
+        "--network", `rm-${id}`, "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64), "/home/runner/run.sh",
+      ]);
+      expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });
+      expect(mac.dockerCalls).toContainEqual(["docker", "network", "create", "--label", `running-man.runner=${id}`, `rm-${id}`]);
+    }
+    expect(new Set(launches.map((l) => l.argv[10])).size).toBe(2);
+    for (const argv of mac.dockerCalls) {
+      for (const flag of ["--privileged", "--volume", "--mount", "-v"]) expect(argv).not.toContain(flag);
+      expect(argv.join(" ")).not.toContain("docker.sock");
+      expect(argv.join(" ")).not.toContain("fake-jit-config");
+    }
+    expect(c.output()).not.toContain("fake-jit-config");
+    expect(events.map((e) => e.body).join("\n")).not.toContain("fake-jit-config");
+    expect(await finish()).toBe(EXIT.ok);
+    // Shutdown removes and reports both.
+    expect(mac.containers.size).toBe(0);
+    expect(mac.networks.size).toBe(0);
+    expect((await view(h)).recentRunners.map((r) => r.containerRemoved)).toEqual([true, true]);
+  });
+
+  /**
+   * The server sends no start beyond the reported limit, so these drive runners of
+   * a pool that was never started: the worker's own refusal is the second guard.
+   */
+  async function twoUp() {
+    const context = await pool(2);
+    startOne(context.h);
+    startOne(context.h);
+    await until(() => context.mac.containers.size === 2);
+    return context;
+  }
+
+  async function declined(context: Awaited<ReturnType<typeof twoUp>>) {
+    const { h, events } = context;
+    const next = startOne(h).id;
+    await until(async () => (await runner(h, next)).state === "failed");
+    expect((await runner(h, next)).stateReason).toStartWith("local_limit");
+    expect(events.filter((e) => e.path.endsWith(`/runners/${next}/claim`))).toHaveLength(0);
+    expect(h.github.jitCalls).toHaveLength(2);
+    expect(context.mac.runnerRuns).toHaveLength(2);
+    expect(context.mac.containers.size).toBe(2);
+  }
+
+  test("declines a start beyond the limit without claiming it", async () => {
+    const context = await twoUp();
+    await declined(context);
+    await context.finish();
+  });
+
+  test("a lowered limit removes nothing by itself and stops further starts", async () => {
+    const context = await twoUp();
+    await main(["limit", "1"], context.c.io);
+    await until(async () => (await view(context.h)).capacity!.localMax === 1);
+    await declined(context);
+    await context.finish();
+  });
+
+  test("retires an idle runner, but never one with a job process", async () => {
+    const { h, mac, c, finish, runners } = await pooled(2);
+    for (const r of runners) h.github.goOnline(r.name);
+    await h.reconciler.tick();
+    const busy = runners[0]!;
+    // A job reached this one, and GitHub let the registration go anyway.
+    mac.jobRunning.add(busy.id);
+    await setCapacity(h, { enabled: false });
+    await until(async () => {
+      await h.reconciler.tick();
+      return mac.containers.size === 1 && (await runner(h, busy.id)).state === "busy";
+    });
+    expect(present(mac)).toEqual([busy.id]);
+    expect(c.output()).toContain("a job is running");
+    expect(mac.dockerCalls.filter((call) => call[1] === "rm" && call.includes(busy.name))).toHaveLength(0);
+    mac.jobRunning.clear();
+    mac.exitRunner(0, busy.name);
+    await until(async () => {
+      h.clock.advance(100);
+      await h.reconciler.tick();
+      return (await view(h)).capacity!.status === "drained";
+    });
+    expect(mac.networks.size).toBe(0);
+    await finish();
+  });
+
+  test.each([
+    ["the engine cannot say", null],
+    ["the output is unreadable", "something unexpected\n"],
+  ])("keeps the container when %s", async (_name, output) => {
+    const mac = new FakeMac();
+    if (output === null) mac.failures.set("docker top", "Error response from daemon: busy");
+    else mac.topOutput = output;
+    const { h, c, finish, runners } = await pooled(1, mac);
+    h.github.goOnline(runners[0]!.name);
+    await h.reconciler.tick();
+    await setCapacity(h, { enabled: false });
+    await until(async () => {
+      await h.reconciler.tick();
+      return (await runner(h, runners[0]!.id)).state === "busy";
+    });
+    expect(mac.containers.size).toBe(1);
+    expect(c.output()).toContain("cannot tell whether a job is running");
+    await finish();
+  });
+
+  test("sends what the engine lists, not what it remembers, and says when it cannot list", async () => {
+    const { events, mac, finish } = await pooled(1);
+    const last = () => JSON.parse(events.filter((e) => e.path.endsWith("/poll")).at(-1)!.body);
+    const id = present(mac)[0]!;
+    await until(() => last().runners.some((r: any) => r.runnerId === id && r.container === "running"));
+    expect(last()).toMatchObject({ maxRunners: 1, inventoryOk: true });
+    mac.failures.set("docker ps", "Cannot connect to the Docker daemon");
+    await until(() => last().inventoryOk === false);
+    mac.failures.clear();
+    await finish();
+  });
+
+  test("measures the engine at most once every 30 seconds", async () => {
+    const { events, mac, finish } = await running();
+    const polls = () => events.filter((e) => e.path.endsWith("/poll")).map((e) => JSON.parse(e.body));
+    await until(() => polls().length >= 5);
+    expect(polls().filter((p) => p.engine)).toHaveLength(1);
+    expect(polls()[0].engine).toMatchObject({ facts: { osType: "linux" }, errors: [] });
+    expect(mac.dockerCalls.filter((call) => call[1] === "info")).toHaveLength(1);
+    await finish();
+  });
+
+  test("removes leftover labelled networks at start-up", async () => {
+    const mac = new FakeMac();
+    mac.networks.add("rm-rnr_old");
+    mac.networks.add("someone-elses");
+    const { finish } = await running(mac);
+    await until(() => !mac.networks.has("rm-rnr_old"));
+    expect(mac.networks.has("someone-elses")).toBe(true);
     await finish();
   });
 });

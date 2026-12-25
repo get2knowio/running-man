@@ -1,14 +1,15 @@
 # running-man
 
-Start a disposable, native **linux/arm64** GitHub Actions runner on your own
+Keep disposable, native **linux/arm64** GitHub Actions runners ready on your own
 Apple Silicon Mac from a web dashboard, for one trusted private repository.
 
 ## How it fits together
 
 - **Server** (one Docker container): the dashboard; holds the GitHub App credential and decides. It has no access to any container engine.
 - **Mac worker** (one executable): makes outbound HTTPS calls to the server, measures that the Mac and image are natively ARM64, and runs the container with the Mac's own Docker.
-- A runner is registered with GitHub only after those measurements pass, takes one job, and is removed. Nothing restarts it.
-- This release is deliberately small: one operator, one repository, one Mac, one runner at a time.
+- A runner is registered with GitHub only after those measurements pass, takes one job, and is removed. While the pool is started, a new one takes its place.
+- You choose how many runners to keep, up to a limit set on the Mac, and can **Drain** and **Resume** ([capacity](docs/capacity.md)).
+- This release is deliberately small: one operator, one repository, one Mac.
 - It is for **trusted workflows only**: a container is not a hardened sandbox.
 
 ## Get started
@@ -17,6 +18,7 @@ Apple Silicon Mac from a web dashboard, for one trusted private repository.
    Optional: [notes for deploying on Hola](docs/deploy/hola.md). Running Man does not require it.
 2. [Set up the Mac worker](docs/mac-worker.md).
 3. Add the [proof workflow](docs/proof-workflow/running-man-arm64.yml) to your repository, and try the [negative test](docs/negative-test.md).
+4. To run more than one at once, raise the Mac's limit and follow the [two-slot test](docs/two-slot-test.md).
 
 Live validation on real hardware is [still pending](specs/002-first-arm64-job/evidence/README.md).
 

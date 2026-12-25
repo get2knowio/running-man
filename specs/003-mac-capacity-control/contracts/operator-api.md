@@ -33,7 +33,7 @@ Extends [002's operator API](../../002-first-arm64-job/contracts/operator-api.md
 | Method & path | Change |
 | --- | --- |
 | `GET /api/state`, `GET /api/events` | Snapshot shape per [data-model.md](../data-model.md): `capacity`, `runners[]`, extended `host`; `activeRunner` removed |
-| `PUT /api/github/repo`, `PUT /api/settings`, `DELETE /api/host` | `409 runner_active` is joined by `409 capacity_enabled` ("Drain the pool first"). Both must be clear: pool not enabled **and** no runner occupying a slot (FR-035) |
+| `PUT /api/github/repo`, `PUT /api/settings`, `DELETE /api/host` | `409 runner_active` is joined by `409 capacity_enabled` ("Drain the pool first"). Both must be clear: pool not enabled **and** no runner occupying a slot (FR-035). One exception, for `DELETE /api/host` only: while the Mac is **out of contact**, ended runners whose container is unconfirmed do not block it, because a lost Mac could otherwise never be replaced |
 | `POST /api/pairing` (indirect) | Pairing a Mac also creates its `capacity` row: not enabled, target 1 |
 | `GET /api/runners/:id` | Record gains start cause, retirement, process exit code, and `job: { known: false }` instead of `null` |
 | `POST /api/runners/:id/cleanup` | Same contract; the request is now saved with the runner and survives a server restart |

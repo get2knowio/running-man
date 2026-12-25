@@ -10,6 +10,13 @@ interface Repo {
   fullName: string
 }
 
+/** Why the repository, label and image cannot change now, or null. */
+function lockedReason({ capacity, runners }: Snapshot): string | null {
+  if (capacity?.enabled) return 'Drain the pool first, then change this.'
+  if (runners.length > 0) return 'Wait until every runner has been removed. The dashboard shows what is still awaited.'
+  return null
+}
+
 function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: (snapshot: Snapshot) => void }) {
   const [repos, setRepos] = useState<Repo[] | null>(null)
   const [choice, setChoice] = useState<number | null>(null)
@@ -23,7 +30,8 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
   // The saved repository may have left the list; the select then shows the first one, so submit that.
   const wanted = repos?.find((repo) => repo.id === (choice ?? snapshot.repo?.id))
   const selected = (wanted ?? repos?.[0])?.id ?? null
-  const locked = snapshot.activeRunner !== null
+  const reason = lockedReason(snapshot)
+  const locked = reason !== null
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -49,8 +57,8 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
           {repos?.map((repo) => <option key={repo.id} value={repo.id}>{repo.fullName}</option>)}
         </select>
         <small>
-          {locked
-            ? 'Cannot change while a runner is active.'
+          {reason !== null
+            ? reason
             : repos && repos.length === 0
               ? 'The GitHub App installation cannot access any private repository.'
               : 'Only private repositories are listed. Public repositories are declined.'}
@@ -65,7 +73,8 @@ function RunnerSettings({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: (s
   const [label, setLabel] = useState(snapshot.settings.deploymentLabel)
   const [image, setImage] = useState(snapshot.settings.runnerImage)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
-  const locked = snapshot.activeRunner !== null
+  const reason = lockedReason(snapshot)
+  const locked = reason !== null
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -81,6 +90,7 @@ function RunnerSettings({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: (s
   return (
     <form className="form-section" onSubmit={save}>
       <h2 className="section-title">Runner</h2>
+      {reason && <p className="message message-info message-flush">{reason}</p>}
       {message && <p className={`message message-flush ${message.ok ? 'message-info' : 'message-error'}`} role="alert">{message.text}</p>}
       <label className="field">
         <span>Deployment label</span>

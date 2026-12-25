@@ -16,7 +16,7 @@ Running Man has tagged `0.1.x` releases and no `1.0`, which is why it is pre-1.0
 
 ## Security model
 
-Running Man has two parts: a **server** (one container: dashboard, API, SQLite database) that holds the GitHub credential and decides, and a **Mac worker** (one command-line program) that pairs with the server and runs a single disposable GitHub Actions runner container with the Mac's own Docker. This release is a pilot for **trusted workflows in one private repository**.
+Running Man has two parts: a **server** (one container: dashboard, API, SQLite database) that holds the GitHub credential and decides, and a **Mac worker** (one command-line program) that pairs with the server and runs disposable GitHub Actions runner containers, one job each, with the Mac's own Docker. This release is a pilot for **trusted workflows in one private repository**.
 
 ### What Running Man trusts
 
@@ -33,6 +33,8 @@ Running Man has two parts: a **server** (one container: dashboard, API, SQLite d
 - **Runner launches, from anything that is not the paired Mac.** The worker channel (`/worker/v1/`) is authenticated by the app with a per-host bearer token issued at pairing. Pairing codes are single-use and expire after 10 minutes; a launch ticket is single-use, expires after 2 minutes, and can only be claimed by the paired host. Refused attempts are recorded.
 - **Operator actions, from the worker channel.** Operator identity headers are never honoured on `/worker/v1/`, and the worker token grants nothing on operator routes.
 - **The "native ARM64" claim, from misconfiguration.** Architecture is measured on the Mac (host, engine, image, runner binary) and re-evaluated by the server. A start that fails verification makes no GitHub registration call.
+- **Concurrent runners, from each other, to the extent a container allows.** Each runner has its own container and its own private network; they share no mounts.
+- **The Mac owner's share, from the server.** The number of runners at once is limited by a setting on the Mac that no server or dashboard action can change, and the worker enforces it itself. It limits the count only, not CPU, memory or disk, and it does not protect against a tampered worker.
 - **The server host, from runner workloads.** The server has no access to any container engine, on its own host or on the Mac.
 - **The Mac's files and Docker, from the job container, to the extent a container allows.** The job container gets no bind mounts, no Docker socket, no `--privileged`, and neither the host token nor the server URL.
 
@@ -57,7 +59,7 @@ Running Man has two parts: a **server** (one container: dashboard, API, SQLite d
 | One-job runner configuration | One HTTPS response, then the runner container's environment | Never stored, logged, or placed on a command line by Running Man |
 | Operator session cookie | Browser | `HttpOnly`, `SameSite=Lax`; created only from a proxy-authenticated request |
 
-The redacted evidence export omits tokens and masks the repository name and host identifier. It keeps the runner name, which contains a short form of the Mac's hostname.
+The redacted evidence exports (one runner, or the pool) omit tokens and masks the repository name and host identifier. It keeps the runner name, which contains a short form of the Mac's hostname.
 
 ### How to verify a release
 

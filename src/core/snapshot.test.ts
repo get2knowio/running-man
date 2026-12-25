@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { claim, launch, ready, startAndDeliver } from "../../tests/support";
+import { claim, createHarness, launch, ready, startAndDeliver } from "../../tests/support";
 import { createBus } from "./context";
 import { buildSnapshot } from "./snapshot";
 
@@ -13,13 +13,39 @@ describe("snapshot", () => {
       github: { connected: true, accessOk: true, missing: [] },
       repo: { id: 1, fullName: "octo/private-repo" },
       host: { displayName: "Build Mac", inContact: true },
-      activeRunner: { state: "starting", runnerOs: "linux", runnerArch: "arm64", executionMethod: "docker-container" },
+      runners: [{ state: "starting", runnerOs: "linux", runnerArch: "arm64", executionMethod: "docker-container" }],
       recentRunners: [],
     });
     const text = JSON.stringify(snapshot);
     for (const secret of [token, "fake-jit-config", "PRIVATE KEY", "test-secret", "c".repeat(64), "launchId", "tokenHash"]) {
       expect(text).not.toContain(secret);
     }
+  });
+
+  test("has no capacity and no runners without a paired Mac", () => {
+    expect(buildSnapshot(createHarness().core, "a")).toMatchObject({ host: null, capacity: null, runners: [] });
+  });
+
+  test("shows a silent Mac as offline, with nothing reported removed", async () => {
+    const { h, token } = await ready();
+    await launch(h, token);
+    h.clock.advance(61_000);
+    await h.reconciler.tick();
+    const snapshot = buildSnapshot(h.core, "a");
+    expect(snapshot.capacity!.status).toBe("offline");
+    expect(snapshot.runners[0]).toMatchObject({ display: "offline", containerRemoved: null, outcome: null, job: { known: false } });
+  });
+
+  test("takes the architecture from a measurement, never from a label or name", async () => {
+    const { h, token } = await ready();
+    h.db.run("UPDATE hosts SET display_name = 'arm64 mac', hw_arch = 'x86_64'");
+    expect(buildSnapshot(h.core, "a").host!.architecture).toMatchObject({ value: "x86_64", source: "pairing" });
+    const runner = await launch(h, token);
+    expect(buildSnapshot(h.core, "a").host!.architecture).toMatchObject({
+      value: "arm64",
+      source: "runner_verification",
+      runnerId: runner.id,
+    });
   });
 
   test("keeps at most 20 ended runners", async () => {

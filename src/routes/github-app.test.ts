@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { APP_URL, createHarness, launch, ready, TEST_PRIVATE_KEY } from "../../tests/support";
+import { APP_URL, createHarness, launch, ready, TEST_PRIVATE_KEY, startOne } from "../../tests/support";
 import { appManifest } from "./github-app";
 
 const asOperator = { "Remote-User": "alice" };
@@ -90,7 +90,7 @@ describe("GitHub App manifest flow", () => {
       },
     });
     const state = stateCookie(await h.app.request("/github-app/new?recreate=1", { headers: asOperator }));
-    duringConversion = async () => void (await h.operator("POST", "/api/runners", {}));
+    duringConversion = async () => void startOne(h);
     const res = await h.app.request(`/github-app/created?code=c&state=${state}`, {
       headers: { ...asOperator, Cookie: `rm_github_app_state=${state}` },
     });

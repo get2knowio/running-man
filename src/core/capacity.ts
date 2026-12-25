@@ -1,0 +1,235 @@
+/**
+ * The operator's desired state, and the control step that closes the gap
+ * between it and what exists (research R1, R4-R6). The decision itself is
+ * `planCapacity`; everything here is its I/O.
+ */
+import { effectiveCapacity, isSlotCount, planCapacity, type PlanRunner } from "../../shared/capacity";
+import { isValidImageRef } from "../../shared/labels";
+import type { RetireReason, StartCause } from "../../shared/snapshot";
+import { evaluateEngine, type EngineVerdict } from "../../shared/verification";
+import {
+  appendCapacityEvent,
+  getCapacity,
+  lowerTarget,
+  MAC_LIMIT,
+  setDesiredCapacity,
+  setDrainedConfirmed,
+  type Capacity,
+} from "../db/capacity";
+import { appendRunnerEvent, listRunnerEvents } from "../db/events";
+import { getPairedHost, isInContact, type Host } from "../db/hosts";
+import { getRunner, isTerminal, listHostRunners, listSlotRunners, updateRunner, type Runner } from "../db/runners";
+import { getSettings } from "../db/settings";
+import type { ListedRunner } from "../github/client";
+import { POOL } from "./backoff";
+import { AppError, type Core } from "./context";
+import { cancelUnlaunched, retireRegistration, yieldToJob } from "./lifecycle";
+import { errorMessage } from "./log";
+import { launchRunner } from "./start";
+
+/** A listing of the repository's runners and when it was asked for; null when it could not be had. */
+export type Listing = { at: number; runners: ListedRunner[] } | null;
+
+export const engineVerdict = (host: Host): EngineVerdict | null =>
+  host.engine ? evaluateEngine(host.engine.facts, host.engine.errors) : null;
+
+/** `PUT /api/capacity`: states what should be true. Starts nothing itself. */
+export function setDesired(core: Core, operator: string, body: Record<string, unknown>): boolean {
+  const { enabled, target } = body;
+  if (
+    (enabled === undefined && target === undefined) ||
+    (enabled !== undefined && typeof enabled !== "boolean") ||
+    (target !== undefined && typeof target !== "number")
+  ) {
+    throw new AppError(400, "invalid_request", "Send `enabled` (true or false), `target` (a number), or both.");
+  }
+  if (target !== undefined && !isSlotCount(target)) {
+    throw new AppError(422, "invalid_target", "The capacity is a whole number from 1 to 8. To run nothing, Drain.");
+  }
+  const host = getPairedHost(core.db);
+  if (!host) throw new AppError(409, "host_not_paired", "Pair a Mac first.");
+  const max = host.maxRunners ?? 1;
+  if (target !== undefined && target > max) {
+    throw new AppError(
+      422,
+      "above_local_maximum",
+      `This Mac allows at most ${max}. That limit is set on the Mac, with \`running-man-worker limit <n>\`.`,
+      { max }
+    );
+  }
+  if (enabled === true) {
+    const { repo, runnerImage } = getSettings(core.db);
+    if (!repo || !core.credentials.status().installed || !isValidImageRef(runnerImage)) {
+      throw new AppError(409, "repo_not_selected", "Connect GitHub and select a private repository first.");
+    }
+  }
+  const occupied = listSlotRunners(core.db, host.id).length;
+  const changed = setDesiredCapacity(core.db, host.id, { enabled, target }, operator, core.clock.now(), occupied);
+  if (changed) {
+    const now = getCapacity(core.db, host.id);
+    core.log.info("desired_state_changed", { hostId: host.id, enabled: now.enabled, target: now.target });
+    core.bus.publish();
+  }
+  return changed;
+}
+
+/** Stores a lowered limit's effect on the target. Called where a report is stored. */
+export function applyLocalMaximum(core: Core, host: Host, reported: number | null): boolean {
+  const now = core.clock.now();
+  if (reported !== host.maxRunners) {
+    appendCapacityEvent(core.db, host.id, "limit_reported", now, { from: host.maxRunners, to: reported });
+    core.log.info("limit_reported", { hostId: host.id, from: host.maxRunners, to: reported });
+  }
+  const lowered = lowerTarget(core.db, host.id, reported ?? 1, now);
+  if (lowered) core.log.warn("limit_lowered_target", { hostId: host.id, target: reported ?? 1 });
+  return lowered;
+}
+
+/** Why the next launch in an enabled pool is a replacement rather than a first fill. */
+function startCause(runners: Runner[], capacity: Capacity): StartCause {
+  const since = runners.filter((r) => r.createdBy === POOL);
+  const ended = since.filter((r) => r.endedAt !== null && r.endedAt >= capacity.updatedAt && r.retireRequestedAt === null);
+  const replaced = since.filter((r) => r.startCause === "replacement" && r.createdAt >= capacity.updatedAt);
+  return ended.length > replaced.length ? "replacement" : "fill";
+}
+
+const toPlanRunner = (core: Core, runner: Runner): PlanRunner => ({
+  id: runner.id,
+  state: runner.state,
+  containerRemoved: runner.containerRemoved,
+  createdAt: runner.createdAt,
+  leaving:
+    runner.retireRequestedAt !== null ||
+    runner.stopRequestedAt !== null ||
+    listRunnerEvents(core.db, runner.id).some((event) => event.type === "container_exited"),
+});
+
+/** Takes the runner's listener away from GitHub. Never the container: the Mac decides that. */
+async function withdraw(core: Core, runnerId: string): Promise<void> {
+  const runner = getRunner(core.db, runnerId)!;
+  // Without an id the claim is still under way, and withdraws the registration itself.
+  if (isTerminal(runner.state) || runner.registrationRetired === true || runner.githubRunnerId === null) return;
+  let result;
+  try {
+    result = await core.github.retireIdleRunner(runner.repoFullName, runner.githubRunnerId);
+  } catch (error) {
+    // Not knowing permits nothing; asked again at the next tick.
+    core.log.warn("retirement", { runnerId, outcome: "unknown", error: errorMessage(error) });
+    return;
+  }
+  const after = getRunner(core.db, runnerId)!;
+  if (isTerminal(after.state) || after.retireRequestedAt === null) return;
+  if (result === "busy") return yieldToJob(core, runnerId, "github");
+  const now = core.clock.now();
+  updateRunner(core.db, runnerId, { registrationRetired: true }, now);
+  appendRunnerEvent(core.db, runnerId, "cleanup_registration", now, { retired: true });
+  core.log.info("retirement", { runnerId, outcome: "withdrawn" });
+  core.bus.publish();
+}
+
+async function retire(core: Core, runnerId: string, reason: RetireReason): Promise<void> {
+  const runner = getRunner(core.db, runnerId)!;
+  if (runner.state === "requested" || runner.state === "verifying") {
+    cancelUnlaunched(core, runnerId, reason);
+    return;
+  }
+  if (runner.state !== "starting" && runner.state !== "waiting") return;
+  const now = core.clock.now();
+  updateRunner(core.db, runnerId, { retireRequestedAt: now, retireReason: reason }, now);
+  appendRunnerEvent(core.db, runnerId, "retire_requested", now, { reason });
+  core.log.info("retirement", { runnerId, reason, outcome: "requested" });
+  core.bus.publish();
+  await withdraw(core, runnerId);
+}
+
+/**
+ * "Drained" is a confirmation, never an absence of news (research R6): GitHub
+ * and a report from the Mac, made afterwards, must both say nothing is left.
+ */
+async function confirmDrain(core: Core, host: Host, listing: Listing): Promise<void> {
+  const capacity = getCapacity(core.db, host.id);
+  if (capacity.enabled || capacity.drainRequestedAt === null) return;
+
+  const fresh = listing && listing.at >= capacity.drainRequestedAt ? listing.runners : null;
+  if (fresh) {
+    // A registration whose removal failed, and that GitHub no longer lists, is gone.
+    for (const runner of listHostRunners(core.db, host.id)) {
+      if (!isTerminal(runner.state) || runner.registrationRetired === true) continue;
+      if (fresh.some((r) => r.id === runner.githubRunnerId || r.name === runner.name)) await retireRegistration(core, runner.id);
+      else updateRunner(core.db, runner.id, { registrationRetired: true }, core.clock.now());
+    }
+  }
+
+  // Everything below is read after the last await.
+  const now = core.clock.now();
+  const current = getCapacity(core.db, host.id);
+  const reported = getPairedHost(core.db);
+  if (current.enabled || current.drainRequestedAt === null || reported?.id !== host.id) return;
+  const runners = listHostRunners(core.db, host.id);
+  const allEnded = runners.every((r) => isTerminal(r.state));
+  const allCleaned = runners.every((r) => r.registrationRetired === true && r.containerRemoved === true);
+  const lastEnded = Math.max(current.drainRequestedAt, ...runners.map((r) => r.endedAt ?? 0));
+  const inventory = reported.inventory;
+  const macSaysEmpty =
+    inventory?.ok === true &&
+    (reported.inventoryReportedAt ?? 0) > lastEnded &&
+    inventory.runners.every((entry) => entry.container !== "running");
+
+  if (current.drainedConfirmedAt !== null) {
+    if (!allEnded || !allCleaned || !macSaysEmpty) {
+      setDrainedConfirmed(core.db, host.id, null);
+      core.log.warn("drain_unconfirmed", { hostId: host.id });
+      core.bus.publish();
+    }
+    return;
+  }
+  const githubSaysEmpty =
+    fresh !== null && !fresh.some((listed) => runners.some((r) => r.githubRunnerId === listed.id || r.name === listed.name));
+  if (!allEnded || !allCleaned || !macSaysEmpty || !githubSaysEmpty || !isInContact(reported, now)) return;
+  setDrainedConfirmed(core.db, host.id, now);
+  appendCapacityEvent(core.db, host.id, "drained", now);
+  core.log.info("drain_confirmed", { hostId: host.id });
+  core.bus.publish();
+}
+
+/** One pass: lower, launch, retire, confirm. Safe to run at any time. */
+export async function runCapacityStep(core: Core, listing: Listing = null): Promise<void> {
+  const host = getPairedHost(core.db);
+  if (!host) return;
+  lowerTarget(core.db, host.id, host.maxRunners ?? 1, core.clock.now());
+
+  // Ask about the repository only when something could be launched.
+  const before = getCapacity(core.db, host.id);
+  const wanted = effectiveCapacity(before.enabled, before.target, host.maxRunners);
+  if (isInContact(host, core.clock.now()) && listSlotRunners(core.db, host.id).length < wanted) {
+    await core.access.refreshIfStale();
+  }
+
+  // No await between deciding and launching.
+  const current = getPairedHost(core.db);
+  if (current?.id !== host.id) return;
+  const capacity = getCapacity(core.db, host.id);
+  const plan = planCapacity({
+    enabled: capacity.enabled,
+    drainRequested: capacity.drainRequestedAt !== null,
+    target: capacity.target,
+    localMax: current.maxRunners,
+    hostInContact: isInContact(current, core.clock.now()),
+    engineOk: engineVerdict(current)?.pass ?? null,
+    accessOk: core.access.current().accessOk,
+    nextLaunchAt: capacity.nextLaunchAt,
+    now: core.clock.now(),
+    runners: listSlotRunners(core.db, host.id).map((runner) => toPlanRunner(core, runner)),
+  });
+  for (let i = 0; i < plan.launch; i++) {
+    launchRunner(core, current, startCause(listHostRunners(core.db, host.id), capacity));
+  }
+
+  const reason: RetireReason = !capacity.enabled ? "drain" : capacity.updatedBy === MAC_LIMIT ? "local_limit" : "capacity_reduced";
+  // Withdrawals that did not get an answer are asked again.
+  const pending = listSlotRunners(core.db, host.id).filter((r) => !isTerminal(r.state) && r.retireRequestedAt !== null);
+  for (const runner of pending) await withdraw(core, runner.id);
+  for (const id of plan.retire) await retire(core, id, reason);
+
+  await confirmDrain(core, host, listing);
+}

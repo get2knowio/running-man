@@ -10,7 +10,13 @@ export interface Settings {
 
 export class RunnerActiveError extends Error {
   constructor() {
-    super("A runner is active. Stop it or wait for it to finish first.");
+    super("Runners are still active, or their containers are not confirmed removed. Wait for them, or use Retry cleanup.");
+  }
+}
+
+export class CapacityEnabledError extends Error {
+  constructor() {
+    super("Drain the pool first.");
   }
 }
 
@@ -36,14 +42,31 @@ export function getSettings(db: Database): Settings {
   };
 }
 
-/** Settings may change only while no runner is non-terminal. */
-export function assertNoActiveRunner(db: Database): void {
+/**
+ * Settings and the pairing may change only while the pool is not enabled and no
+ * runner occupies a slot (FR-035). `ignoreUnconfirmed` is for unpairing a Mac
+ * that is out of contact: it can never confirm its containers gone.
+ */
+export function assertPoolDrained(db: Database, options: { ignoreUnconfirmed?: boolean } = {}): void {
+  if (db.query("SELECT 1 FROM capacity c JOIN hosts h ON h.id = c.host_id WHERE h.revoked_at IS NULL AND c.enabled = 1").get()) {
+    throw new CapacityEnabledError();
+  }
   if (db.query("SELECT 1 FROM runners WHERE state NOT IN ('finished','failed')").get()) throw new RunnerActiveError();
+  if (options.ignoreUnconfirmed) return;
+  const unconfirmed = db.query(
+    `SELECT 1 FROM runners r JOIN hosts h ON h.id = r.host_id WHERE h.revoked_at IS NULL AND r.container_removed IS NOT 1`
+  );
+  if (unconfirmed.get()) throw new RunnerActiveError();
+}
+
+/** The same repository under its new name; allowed whatever the pool is doing. */
+export function renameRepo(db: Database, repo: { id: number; fullName: string }): void {
+  db.run("UPDATE settings SET repo_full_name = ? WHERE id = 1 AND repo_id = ?", [repo.fullName, repo.id]);
 }
 
 export function setRepo(db: Database, repo: { id: number; fullName: string }, operator: string, now: number): void {
   db.transaction(() => {
-    assertNoActiveRunner(db);
+    assertPoolDrained(db);
     db.run("UPDATE settings SET repo_id = ?, repo_full_name = ?, repo_selected_at = ?, repo_selected_by = ? WHERE id = 1", [
       repo.id,
       repo.fullName,
@@ -65,7 +88,7 @@ export function updateRunnerSettings(db: Database, change: { deploymentLabel?: u
     throw new InvalidSettingError("invalid_image", "That is not a valid container image reference.");
   }
   db.transaction(() => {
-    assertNoActiveRunner(db);
+    assertPoolDrained(db);
     if (deploymentLabel !== undefined) db.run("UPDATE settings SET deployment_label = ? WHERE id = 1", [deploymentLabel]);
     if (runnerImage !== undefined) db.run("UPDATE settings SET runner_image = ? WHERE id = 1", [runnerImage]);
   })();

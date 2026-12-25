@@ -142,6 +142,9 @@ describe("pairing", () => {
     expect((await h.operator("DELETE", "/api/host")).status).toBe(409);
     await report(h, token, runner.id, { type: "container_exited", exitCode: 1 });
     expect((await record(h, runner.id)).runner.state).toBe("failed");
+    // Ended, but its container is not confirmed gone.
+    expect((await h.operator("DELETE", "/api/host")).status).toBe(409);
+    await report(h, token, runner.id, { type: "cleanup", containerRemoved: true });
     expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
   });
 

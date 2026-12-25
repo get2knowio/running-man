@@ -4,7 +4,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { randomBytes } from "crypto";
 import { githubUnavailable, type Core } from "../core/context";
 import { errorMessage } from "../core/log";
-import { assertNoActiveRunner } from "../db/settings";
+import { assertPoolDrained } from "../db/settings";
 import { GITHUB_TIMEOUT_MS } from "../github/credentials";
 import { constantTimeEqual } from "../secrets";
 import { errorHandler } from "./errors";
@@ -82,7 +82,7 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
       }
       return c.redirect(installUrl(slug, setState(c)));
     }
-    if (recreate) assertNoActiveRunner(core.db);
+    if (recreate) assertPoolDrained(core.db);
     const state = setState(c);
     return c.html(
       manifestForm(
@@ -97,7 +97,7 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
     if (!validState(c)) return c.json({ error: "invalid_state", message: "GitHub App setup state did not match." }, 400);
     const code = c.req.query("code");
     if (!code) return c.json({ error: "missing_code", message: "GitHub did not return an App manifest code." }, 400);
-    assertNoActiveRunner(core.db);
+    assertPoolDrained(core.db);
 
     let response: Response;
     let app: { id?: number; slug?: string; pem?: string };
@@ -116,7 +116,7 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
     }
 
     // A runner may have started meanwhile; only the current App can retire it.
-    assertNoActiveRunner(core.db);
+    assertPoolDrained(core.db);
     credentials.saveApp(String(app.id), app.slug, app.pem);
     core.access.invalidate();
     core.bus.publish();

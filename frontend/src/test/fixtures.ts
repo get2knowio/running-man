@@ -1,4 +1,24 @@
-import type { RunnerView, Snapshot } from '../../../shared/snapshot'
+import type { CapacityView, RunnerView, Snapshot } from '../../../shared/snapshot'
+
+export function capacityView(overrides: Partial<CapacityView> = {}): CapacityView {
+  return {
+    status: 'stopped',
+    sentence: 'Not started.',
+    enabled: false,
+    everEnabled: false,
+    target: 1,
+    effective: 0,
+    localMax: 1,
+    occupied: 0,
+    actual: { starting: 0, idle: 0, busy: 0 },
+    waitingFor: [],
+    hold: null,
+    drainRequestedAt: null,
+    drainedConfirmedAt: null,
+    recentChanges: [],
+    ...overrides,
+  }
+}
 
 export function runnerView(overrides: Partial<RunnerView> = {}): RunnerView {
   return {
@@ -23,7 +43,15 @@ export function runnerView(overrides: Partial<RunnerView> = {}): RunnerView {
     stopRequestedAt: null,
     containerRemoved: null,
     registrationRetired: null,
-    job: null,
+    display: 'idle',
+    stateChangedAt: 1,
+    startCause: 'fill',
+    retireRequestedAt: null,
+    retireReason: null,
+    processExitCode: null,
+    outcome: null,
+    whatToDo: null,
+    job: { known: false },
     ...overrides,
   }
 }
@@ -45,8 +73,13 @@ export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
       pairedAt: 1,
       lastSeenAt: 1,
       inContact: true,
+      maxRunners: 1,
+      maxRunnersKnown: true,
+      architecture: { value: 'arm64', source: 'pairing', verifiedAt: 1 },
+      engine: { available: true, observed: 'local, linux/aarch64', reason: null, reportedAt: 1 },
     },
-    activeRunner: null,
+    capacity: capacityView(),
+    runners: [],
     recentRunners: [],
     ...overrides,
   }

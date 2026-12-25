@@ -39,8 +39,13 @@ export interface Core extends CoreDeps {
   /** Fired whenever something the dashboard or a waiting worker cares about changes. */
   bus: Bus;
   access: AccessMonitor;
-  /** Commands for the worker. In memory: re-sent or retried after a restart. `stopsDelivered`: runner id -> when. */
-  commands: { stopsDelivered: Map<string, number>; cleanups: Set<string> };
+  /**
+   * Only a resend throttle for commands to the worker (`command:runnerId` -> when).
+   * What the worker should do is derived from saved columns on every poll.
+   */
+  sent: Map<string, number>;
+  /** Runs the reconciler now rather than at its next tick. Set by the reconciler. */
+  kick: () => void;
 }
 
 export function createCore(deps: CoreDeps): Core {
@@ -49,7 +54,8 @@ export function createCore(deps: CoreDeps): Core {
     ...deps,
     bus,
     access: createAccessMonitor(deps, bus),
-    commands: { stopsDelivered: new Map(), cleanups: new Set() },
+    sent: new Map(),
+    kick: () => {},
   };
 }
 

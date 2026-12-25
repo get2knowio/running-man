@@ -79,7 +79,7 @@ export async function describeHost(runner: CommandRunner): Promise<HostDescripti
   };
 }
 
-async function measureEngine(docker: Docker, env: MeasureOptions["env"], errors: Errors): Promise<Facts["engine"]> {
+export async function measureEngine(docker: Docker, env: MeasureOptions["env"], errors: Errors): Promise<Facts["engine"]> {
   const engine: Facts["engine"] = {
     contextName: null,
     endpoint: null,

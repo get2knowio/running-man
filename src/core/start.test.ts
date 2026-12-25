@@ -1,19 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
   claim,
-  createHarness,
   launch,
   pairHost,
   poll,
   ready,
   record,
   report,
-  selectRepo,
   startAndDeliver,
-  type Harness,
+  startOne,
 } from "../../tests/support";
-
-const start = (h: Harness) => h.operator("POST", "/api/runners", {});
 
 async function refusedWith(response: Response | Promise<Response>, status: number, error: string) {
   const res = await response;
@@ -21,93 +17,46 @@ async function refusedWith(response: Response | Promise<Response>, status: numbe
   expect(await res.json()).toMatchObject({ error });
 }
 
-describe("start", () => {
-  test("requires a repository, a paired host and contact", async () => {
-    const h = createHarness();
-    await refusedWith(start(h), 409, "repo_not_selected");
-    await selectRepo(h);
-    await refusedWith(start(h), 409, "host_not_paired");
-    await pairHost(h);
-    h.clock.advance(61_000);
-    await refusedWith(start(h), 409, "host_not_in_contact");
-    expect(h.github.jitCalls).toHaveLength(0);
-  });
-
-  test("points at the connection when access has been lost", async () => {
-    const { h } = await ready();
-    h.github.access = { ok: false, missing: ["x"] };
-    await refusedWith(start(h), 422, "runner_access_missing");
-    h.github.access = { ok: true, missing: [] };
-    h.github.repos[0]!.private = false;
-    await refusedWith(start(h), 422, "repo_not_private");
-    h.github.repos = [];
-    await refusedWith(start(h), 422, "runner_access_missing");
-    h.github.failing.add("getRepo");
-    await refusedWith(start(h), 502, "github_unavailable");
-  });
-
+describe("launch", () => {
   test("issues a 2-minute ticket without any GitHub registration", async () => {
     const { h } = await ready();
-    const res = await start(h);
-    expect(res.status).toBe(201);
-    const { runner } = await h.json(res);
+    const runner = startOne(h);
     expect(runner).toMatchObject({
       state: "requested",
       labels: ["self-hosted", "linux", "ARM64", "running-man-mac"],
       imageRef: "ghcr.io/actions/actions-runner:latest",
-      hostName: "Build Mac",
+      createdBy: "capacity",
+      startCause: "operator",
     });
+    expect(runner.launchExpiresAt).toBe(h.clock.time + 120_000);
     expect(runner.name).toMatch(/^rm-build-mac-[a-z0-9]{6}$/);
-    expect(runner.launchId).toBeUndefined();
     expect(h.github.jitCalls).toHaveLength(0);
+    const view = (await record(h, runner.id)).runner;
+    expect(view.hostName).toBe("Build Mac");
+    expect(view.launchId).toBeUndefined();
   });
 
-  test("declines a second runner", async () => {
+  test("no route creates a runner", async () => {
     const { h } = await ready();
-    await start(h);
-    await refusedWith(start(h), 409, "runner_active");
-    const [a, b] = await Promise.all([start(h), start(h)]);
-    expect([a.status, b.status]).toEqual([409, 409]);
-  });
-
-  test("uses the Mac and settings as they are once GitHub has answered", async () => {
-    const { h } = await ready();
-    const check = h.github.checkRunnerAccess.bind(h.github);
-    h.github.checkRunnerAccess = async (repo) => {
-      await h.operator("PUT", "/api/settings", { deploymentLabel: "changed", runnerImage: "example/runner:2" });
-      return check(repo);
-    };
-    const { runner } = await h.json(start(h));
-    expect(runner).toMatchObject({ labels: ["self-hosted", "linux", "ARM64", "changed"], imageRef: "example/runner:2" });
-    await h.operator("POST", `/api/runners/${runner.id}/stop`, {});
-
-    h.github.checkRunnerAccess = async (repo) => {
-      await h.operator("DELETE", "/api/host");
-      return check(repo);
-    };
-    await refusedWith(start(h), 409, "host_not_paired");
+    expect((await h.operator("POST", "/api/runners", {})).status).toBe(404);
   });
 
   test("follows a renamed repository instead of whatever now has its old name", async () => {
     const { h, token } = await ready();
     h.github.repos[0]!.fullName = "octo/renamed";
     h.github.repos.push({ id: 3, fullName: "octo/private-repo", private: false });
+    // The pool looks at the repository again once its last answer is a minute old.
+    h.clock.advance(61_000);
     const runner = await launch(h, token);
     expect(h.github.jitCalls).toMatchObject([{ repoFullName: "octo/renamed", name: runner.name }]);
     expect((await h.json(h.operator("GET", "/api/state"))).repo).toEqual({ id: 1, fullName: "octo/renamed" });
-  });
-
-  test("two simultaneous clicks create one runner", async () => {
-    const { h } = await ready();
-    const results = await Promise.all([start(h), start(h)]);
-    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
   });
 });
 
 describe("stop", () => {
   test("ends a runner that was never launched, with no GitHub call", async () => {
     const { h } = await ready();
-    const { runner } = await h.json(start(h));
+    const runner = startOne(h);
     expect((await h.operator("POST", `/api/runners/${runner.id}/stop`, {})).status).toBe(202);
     const after = (await record(h, runner.id)).runner;
     expect(after).toMatchObject({ state: "failed", containerRemoved: true, registrationRetired: true });
@@ -210,7 +159,10 @@ describe("retry cleanup", () => {
     h.github.failing.add("deleteRunner");
     await report(h, token, runner.id, { type: "container_exited", exitCode: 1 });
     h.github.failing.clear();
-    await h.operator("DELETE", "/api/host", {});
+    await report(h, token, runner.id, { type: "cleanup", containerRemoved: false });
+    // Only a Mac that is out of contact can be unpaired with a container unconfirmed.
+    h.clock.advance(61_000);
+    expect((await h.operator("DELETE", "/api/host", {})).status).toBe(200);
     const again = await pairHost(h);
     const res = await h.operator("POST", `/api/runners/${runner.id}/cleanup`, {});
     expect(res.status).toBe(409);

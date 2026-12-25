@@ -10,6 +10,11 @@ export const RUNNER_LABEL_KEY = "running-man.runner";
 /** The environment variable the Actions runner reads its just-in-time config from. */
 export const JIT_CONFIG_ENV = "ACTIONS_RUNNER_INPUT_JITCONFIG";
 export const RUNNER_ENTRY_SCRIPT = "/home/runner/run.sh";
+/** The process the Actions runner starts for each job. */
+export const JOB_PROCESS = "Runner.Worker";
+
+/** One private network per runner, so job containers cannot reach each other. */
+export const networkName = (runnerId: string) => `rm-${runnerId}`;
 
 const PROBE_SCRIPT = [
   `p=${RUNNER_BINARY_PATH}`,
@@ -45,6 +50,8 @@ export function createDocker(runner: CommandRunner) {
           PLATFORM,
           "--label",
           `${RUNNER_LABEL_KEY}=${launch.runnerId}`,
+          "--network",
+          networkName(launch.runnerId),
           "-e",
           JIT_CONFIG_ENV,
           launch.imageId,
@@ -65,6 +72,13 @@ export function createDocker(runner: CommandRunner) {
       ]),
 
     remove: (nameOrId: string) => docker(["rm", "-f", nameOrId]),
+
+    networkCreate: (runnerId: string) =>
+      docker(["network", "create", "--label", `${RUNNER_LABEL_KEY}=${runnerId}`, networkName(runnerId)]),
+    networkRemove: (runnerId: string) => docker(["network", "rm", networkName(runnerId)]),
+    networks: () => docker(["network", "ls", "--filter", `label=${RUNNER_LABEL_KEY}`, "--format", "{{.Name}}"]),
+
+    top: (nameOrId: string) => docker(["top", nameOrId]),
   };
 }
 
@@ -76,4 +90,12 @@ export function parseContainerList(stdout: string): Array<{ containerId: string;
     .map((line) => line.trim().split(/\s+/))
     .filter((parts) => parts[0])
     .map(([containerId, runnerId]) => ({ containerId: containerId!, runnerId: runnerId ?? "" }));
+}
+
+/** Whether `docker top` shows a job executing; "unknown" when its output cannot be read. */
+export function jobProcess(result: CommandResult): "running" | "none" | "unknown" {
+  if (result.exitCode !== 0) return "unknown";
+  const [header, ...rows] = result.stdout.split("\n").filter((line) => line.trim());
+  if (!header || !/\bPID\b/.test(header) || !/\b(CMD|COMMAND)\b/.test(header) || rows.length === 0) return "unknown";
+  return rows.some((row) => row.includes(JOB_PROCESS)) ? "running" : "none";
 }

@@ -3,16 +3,18 @@ import { Hono } from "hono";
 import {
   MAX_WORKER_BODY_BYTES,
   type HostDescription,
+  parsePollRequest,
   type PairResponse,
-  type PollRequest,
+  type ParsedPoll,
   type PollResponse,
   type RunnerEventReport,
 } from "../../shared/protocol";
+import { applyLocalMaximum, engineVerdict } from "../core/capacity";
 import { claimLaunch } from "../core/claim";
 import { AppError, securityEvent, type Core } from "../core/context";
 import { nextCommand } from "../core/dispatch";
 import { applyWorkerReport } from "../core/lifecycle";
-import { createHost, getPairedHost, touchHost } from "../db/hosts";
+import { createHost, getHost, getPairedHost, recordHostReport, touchHost, type Host } from "../db/hosts";
 import { findPairingCode, redeemPairingCode, setPairingCodeHost } from "../db/pairing";
 import { getRunner } from "../db/runners";
 import { getSettings } from "../db/settings";
@@ -79,14 +81,14 @@ function runnerReport(body: Record<string, unknown>): RunnerEventReport {
         return { type: "cleanup", containerRemoved: body.containerRemoved, detail: text(body.detail, 500) ?? undefined };
       }
       break;
+    case "declined":
+      if (body.reason === "local_limit") return { type: "declined", reason: "local_limit" };
+      break;
+    case "retire_declined":
+      if (body.reason === "job_running" || body.reason === "cannot_tell") return { type: "retire_declined", reason: body.reason };
+      break;
   }
   throw invalid("Unknown or incomplete event.");
-}
-
-function activeContainer(input: unknown): PollRequest["active"] {
-  const value = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
-  if (typeof value.runnerId !== "string" || (value.container !== "running" && value.container !== "absent")) return undefined;
-  return { runnerId: value.runnerId, container: value.container };
 }
 
 export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } = {}): Hono<WorkerEnv> {
@@ -144,11 +146,32 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
     return c.json(response, 201);
   });
 
+  /** Stores what the Mac said, and wakes whoever cares about what changed. */
+  function storeReport(before: Host, report: ParsedPoll) {
+    if (report.maxRunnersInvalid) core.log.warn("invalid_local_maximum", { hostId: before.id });
+    // The limit and its effect on the target are stored together.
+    const lowered = core.db.transaction(() => {
+      recordHostReport(core.db, before.id, report, core.clock.now());
+      return applyLocalMaximum(core, before, report.maxRunners);
+    })();
+    const after = getHost(core.db, before.id)!;
+    const changed =
+      lowered ||
+      before.maxRunners !== after.maxRunners ||
+      engineVerdict(before)?.pass !== engineVerdict(after)?.pass ||
+      JSON.stringify(before.inventory) !== JSON.stringify(after.inventory);
+    if (changed) {
+      core.bus.publish();
+      core.kick();
+    }
+  }
+
   router.post("/poll", authenticated, async (c) => {
     const host = c.get("host");
     const body = await workerBody(c.req.raw);
-    if (typeof body.workerVersion === "string") touchHost(core.db, host.id, core.clock.now(), body.workerVersion.slice(0, 50));
-    const active = activeContainer(body.active);
+    const report = parsePollRequest(body);
+    if (report.workerVersion !== null) touchHost(core.db, host.id, core.clock.now(), report.workerVersion);
+    storeReport(getHost(core.db, host.id)!, report);
     const signal = c.req.raw.signal;
 
     let wake = () => {};
@@ -178,7 +201,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
         changed = false;
         // Unpairing while the request is held ends it.
         if (getPairedHost(core.db)?.id !== host.id) break;
-        const command = nextCommand(core, host, active);
+        const command = nextCommand(core, host, report.inventory.runners);
         if (command.command !== "none") return c.json(command);
         if (expired || holdMs === 0) break;
         if (!changed) await new Promise<void>((resolve) => (wake = resolve));

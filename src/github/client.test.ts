@@ -128,4 +128,46 @@ describe("Octokit GitHubPort", () => {
     await expect(github.getRunner("o/r", 1)).rejects.toThrow();
     await expect(github.checkRunnerAccess("o/r")).rejects.toThrow();
   });
+
+  test("lists every page of runners", async () => {
+    let page = 0;
+    const { github, calls } = setup(() => {
+      page++;
+      const count = page === 1 ? 100 : 3;
+      const runners = Array.from({ length: count }, (_, i) => ({ id: page * 1000 + i, name: `rm-${page}-${i}`, status: "online", busy: i === 0 }));
+      return Response.json({ total_count: 103, runners });
+    });
+    const listed = await github.listRunners("o/r");
+    expect(listed).toHaveLength(103);
+    expect(listed[0]).toEqual({ id: 1000, name: "rm-1-0", status: "online", busy: true });
+    expect(calls).toHaveLength(2);
+  });
+
+  test("withdraws an idle runner, and only reads a refusal as busy", async () => {
+    const respond = (status: number) =>
+      setup(() => (status === 204 ? new Response(null, { status }) : Response.json({ message: "no" }, { status }))).github;
+    expect(await respond(204).retireIdleRunner("o/r", 1)).toBe("retired");
+    expect(await respond(404).retireIdleRunner("o/r", 1)).toBe("retired");
+    expect(await respond(422).retireIdleRunner("o/r", 1)).toBe("busy");
+    await expect(respond(500).retireIdleRunner("o/r", 1)).rejects.toThrow();
+    await expect(respond(403).retireIdleRunner("o/r", 1)).rejects.toThrow();
+  });
+
+  test("finds the jobs of several runners in one scan", async () => {
+    const { github, calls } = setup((call) => {
+      if (call.path.endsWith("/jobs")) {
+        return Response.json({
+          jobs: ["rm-a", "rm-b"].map((runner_name, i) => ({ id: 20 + i, runner_name, html_url: "u", conclusion: null })),
+        });
+      }
+      return Response.json({ total_count: 1, workflow_runs: [{ id: 11 }] });
+    });
+    const found = await github.findJobsForRunners("o/r", ["rm-a", "rm-b"]);
+    expect(Object.fromEntries(found)).toEqual({
+      "rm-a": { runId: 11, jobId: 20, url: "u", conclusion: null },
+      "rm-b": { runId: 11, jobId: 21, url: "u", conclusion: null },
+    });
+    // One listing of runs and one of the run's jobs answers for both.
+    expect(calls).toHaveLength(2);
+  });
 });

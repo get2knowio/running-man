@@ -77,12 +77,15 @@ export async function claimLaunch(
   }
   updateRunner(core.db, runnerId, { githubRunnerId: registration.runnerId }, core.clock.now());
 
-  // The runner may have been stopped or failed while GitHub was answering.
+  // The runner may have been stopped, retired or failed while GitHub was answering.
   const after = getRunner(core.db, runnerId)!;
-  if (isTerminal(after.state) || after.stopRequestedAt !== null) {
+  if (isTerminal(after.state) || after.stopRequestedAt !== null || after.retireRequestedAt !== null) {
     updateRunner(core.db, runnerId, { registrationRetired: false, containerRemoved: true }, core.clock.now());
     if (isTerminal(after.state)) await retireRegistration(core, runnerId);
-    else await endRunner(core, runnerId, "failed", "stopped_before_start: Stopped by the operator before the runner came online.");
+    else if (after.stopRequestedAt !== null) {
+      await endRunner(core, runnerId, "failed", "stopped_before_start: Stopped by the operator before the runner came online.");
+    } else await endRunner(core, runnerId, "finished", "retired_before_start: Withdrawn before it came online.");
+    core.kick();
     throw refuse(410, "launch_expired", "claim_expired", "The launch was cancelled.");
   }
 

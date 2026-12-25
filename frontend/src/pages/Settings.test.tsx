@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { apiFetch } from '../api/client'
-import { snapshot } from '../test/fixtures'
+import { capacityView, runnerView, snapshot } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import Settings from './Settings'
 
@@ -36,5 +36,16 @@ describe('Settings', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
     save()
     await saved(2)
+  })
+
+  it.each([
+    ['the pool is started', { capacity: capacityView({ enabled: true }) }, /drain the pool first/i],
+    ['runners are still being removed', { runners: [runnerView()] }, /until every runner has been removed/i],
+  ])('refuses changes while %s and says what to do', async (_name, overrides, text) => {
+    vi.mocked(apiFetch).mockImplementation(async () => [{ id: 1, fullName: 'octo/private-repo' }])
+    render(<WithState initial={snapshot(overrides)}><Settings /></WithState>)
+    await screen.findByRole('option', { name: 'octo/private-repo' })
+    expect(screen.getAllByText(text).length).toBeGreaterThan(0)
+    for (const name of ['Use this repository', 'Save']) expect(screen.getByRole('button', { name })).toBeDisabled()
   })
 })

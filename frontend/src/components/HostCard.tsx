@@ -12,7 +12,11 @@ export default function HostCard() {
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<string | null>(null)
   if (!snapshot) return null
-  const { host, activeRunner } = snapshot
+  const { host, capacity, runners } = snapshot
+  // A silent Mac may be unpaired although it never confirmed its containers gone.
+  const drainFirst = Boolean(
+    host && (capacity?.enabled || runners.some((runner) => runner.endedAt === null) || (runners.length > 0 && host.inContact)),
+  )
   // A redeemed command must not reappear if the Mac is later unpaired.
   if (host && offer) setOffer(null)
 
@@ -58,13 +62,33 @@ export default function HostCard() {
             <div><dt>macOS</dt><dd>{host.osVersion}</dd></div>
             <div><dt>Worker</dt><dd>{host.workerVersion}</dd></div>
             <div><dt>Last contact</dt><dd>{host.lastSeenAt ? formatTime(host.lastSeenAt) : 'never'}</dd></div>
+            <div>
+              <dt>Architecture</dt>
+              <dd>
+                {host.architecture.value}
+                {host.architecture.source === 'runner_verification'
+                  ? ` · verified by a runner, ${formatTime(host.architecture.verifiedAt)}`
+                  : ` · measured at pairing, ${formatTime(host.architecture.verifiedAt)}; no runner has verified it yet`}
+              </dd>
+            </div>
+            <div>
+              <dt>Container engine</dt>
+              <dd>
+                {host.engine.available === null ? 'not reported' : host.engine.available ? 'available' : 'unavailable'}
+                {host.engine.observed && ` · ${host.engine.observed}`}
+                {host.engine.reason && ` · ${host.engine.reason}`}
+                {host.engine.reportedAt !== null && ` · as of ${formatTime(host.engine.reportedAt)}`}
+              </dd>
+            </div>
+            <div><dt>Local maximum</dt><dd>{host.maxRunners}{host.maxRunnersKnown ? '' : ' (not reported)'}</dd></div>
           </dl>
         )}
         {host && !host.inContact && <p>Start <code>running-man-worker run</code> on the Mac.</p>}
+        {drainFirst && <p id="unpair-blocked">Drain the pool first to unpair this Mac.</p>}
       </div>
       <div className="card-actions">
         {host ? (
-          <button type="button" className="button button-danger" disabled={activeRunner !== null} onClick={() => setConfirming(true)}>
+          <button type="button" className="button button-danger" disabled={drainFirst} aria-describedby={drainFirst ? 'unpair-blocked' : undefined} onClick={() => setConfirming(true)}>
             Unpair
           </button>
         ) : (

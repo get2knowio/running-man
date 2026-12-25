@@ -34,4 +34,13 @@ When the run is made: save the pool evidence export as `two-slot.json`, replace 
 
 ## Automated test run
 
-Not yet recorded: this feature has not been implemented. The implementation's final task records the commands and counts here.
+2026-12-25, Linux, no GitHub and no Mac. This is not live evidence.
+
+| Command | Result |
+| --- | --- |
+| `bun install --frozen-lockfile` | no changes |
+| `bun tsc --noEmit` | clean |
+| `bun test` | 436 pass, 0 fail, 47 files |
+| `bun run build:worker` | built `dist/running-man-worker` (darwin-arm64, cross-compiled, not run on a Mac) |
+| `cd frontend && bun run build && bun run lint` | clean |
+| `cd frontend && bun run test` | 43 pass, 0 fail, 6 files |

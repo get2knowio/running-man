@@ -8,7 +8,9 @@ import { VERSION } from "../shared/version";
 import { CHECK_TITLES, evaluate } from "../shared/verification";
 import { createWorkerClient, WorkerApiError, type FetchLike } from "./client";
 import { bunCommandRunner, type CommandRunner } from "./exec";
+import { createDocker, parseContainerList } from "./docker";
 import { collectFacts, describeHost } from "./facts";
+import { limitPath, readLimit, writeLimit } from "./limits";
 import { runLoop } from "./loop";
 import { acquireRunLock, deleteState, loadLastContact, loadState, saveLastContact, saveState, statePath } from "./state";
 
@@ -32,6 +34,7 @@ const USAGE = `Usage:
   running-man-worker check [--image <ref>] [--json]
   running-man-worker run
   running-man-worker status
+  running-man-worker limit [<1-8>]
   running-man-worker unpair
   running-man-worker --version`;
 
@@ -117,6 +120,7 @@ async function run(io: Io): Promise<number> {
       log: io.out,
       signal: io.signal,
       delayMs: io.delayMs,
+      limit: () => readLimit(io.home),
       // Only `status` reads this; failing to write it must not end the run.
       onContact: (ok, text) => saveLastContact(io.home, { at: Date.now(), ok, message: text }).catch(() => {}),
     });
@@ -130,10 +134,34 @@ async function run(io: Io): Promise<number> {
   }
 }
 
+async function limit(io: Io, value: string | undefined): Promise<number> {
+  if (value !== undefined) {
+    if (!/^[1-8]$/.test(value)) {
+      io.err("The limit is a whole number from 1 to 8. Nothing was changed.");
+      return EXIT.refused;
+    }
+    await writeLimit(io.home, Number(value));
+    io.out(`This Mac now allows at most ${value} runner(s) at once.`);
+    return EXIT.ok;
+  }
+  const current = await readLimit(io.home);
+  if (current.warning) io.err(current.warning);
+  io.out(`This Mac allows at most ${current.maxRunners} runner(s) at once.`);
+  io.out(`Stored in: ${limitPath(io.home)}`);
+  return EXIT.ok;
+}
+
+async function localState(io: Io): Promise<void> {
+  io.out(`Local maximum: ${(await readLimit(io.home)).maxRunners}`);
+  const listed = await createDocker(io.runner).list();
+  io.out(`Runner containers: ${listed.exitCode === 0 ? parseContainerList(listed.stdout).length : "unknown (the engine did not answer)"}`);
+}
+
 async function status(io: Io): Promise<number> {
   const state = await loadState(io.home);
   if (!state) {
     io.out("Not paired.");
+    await localState(io);
     return EXIT.ok;
   }
   io.out(`Paired as ${state.hostId}`);
@@ -145,6 +173,7 @@ async function status(io: Io): Promise<number> {
       ? `Last contact: ${new Date(contact.at).toISOString()} (${contact.ok ? "ok" : "failed"}: ${contact.message})`
       : "Last contact: never (`run` has not connected yet)"
   );
+  await localState(io);
   return EXIT.ok;
 }
 
@@ -187,6 +216,9 @@ export async function main(argv: string[], io: Io): Promise<number> {
       return run(io);
     case "status":
       return status(io);
+    case "limit":
+      if (positionals.length > 2) break;
+      return limit(io, argument);
     case "unpair":
       await deleteState(io.home);
       io.out("Local pairing removed. Also remove the Mac in the dashboard to revoke it on the server.");

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { decodePairingToken, encodePairingToken, isSecureServerUrl, PAIRING_TOKEN_PREFIX } from "./protocol";
+import { decodePairingToken, encodePairingToken, isSecureServerUrl, PAIRING_TOKEN_PREFIX, parsePollRequest } from "./protocol";
 
 describe("pairing token", () => {
   test("round-trips url and code", () => {
@@ -29,5 +29,45 @@ describe("isSecureServerUrl", () => {
     expect(isSecureServerUrl("https://user:pw@rm.example.com", false)).toBe(false);
     expect(isSecureServerUrl("ftp://localhost", true)).toBe(false);
     expect(isSecureServerUrl("nonsense", true)).toBe(false);
+  });
+});
+
+describe("parsePollRequest", () => {
+  const entry = (runnerId: string, container = "running") => ({ runnerId, container });
+
+  test("reads a current worker's report", () => {
+    const parsed = parsePollRequest({
+      workerVersion: "0.3.0",
+      maxRunners: 3,
+      inventoryOk: true,
+      runners: [entry("rnr_a"), entry("rnr_b", "absent")],
+      engine: { measuredAgoMs: 5, facts: { architecture: "arm64", osType: "linux" }, errors: [] },
+    });
+    expect(parsed).toMatchObject({ maxRunners: 3, maxRunnersInvalid: false, inventory: { ok: true } });
+    expect(parsed.inventory.runners).toHaveLength(2);
+    expect(parsed.engine).toMatchObject({ measuredAgoMs: 5, facts: { architecture: "arm64" }, errors: [] });
+  });
+
+  test("turns a 002 `active` into a one-entry inventory that confirms nothing", () => {
+    expect(parsePollRequest({ workerVersion: "0.2.0", active: entry("rnr_a") })).toMatchObject({
+      maxRunners: null,
+      maxRunnersInvalid: false,
+      inventory: { ok: false, runners: [entry("rnr_a")] },
+      engine: null,
+    });
+  });
+
+  test.each([[0], [9], [2.5], ["3"], [null]])("reads a local maximum of %p as not reported", (maxRunners) => {
+    expect(parsePollRequest({ maxRunners })).toMatchObject({ maxRunners: null, maxRunnersInvalid: true });
+  });
+
+  test("an inventory that was cut short or garbled confirms nothing", () => {
+    const many = Array.from({ length: 33 }, (_, i) => entry(`rnr_${i}`));
+    expect(parsePollRequest({ inventoryOk: true, runners: many }).inventory).toMatchObject({ ok: false, runners: { length: 32 } });
+    expect(parsePollRequest({ inventoryOk: true, runners: [entry("rnr_a"), { nonsense: 1 }] }).inventory).toEqual({
+      ok: false,
+      runners: [entry("rnr_a") as { runnerId: string; container: "running" }],
+    });
+    expect(parsePollRequest({ runners: [] }).inventory.ok).toBe(false);
   });
 });
