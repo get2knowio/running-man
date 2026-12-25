@@ -9,8 +9,8 @@ export interface Settings {
 }
 
 export class RunnerActiveError extends Error {
-  constructor() {
-    super("Runners are still active, or their containers are not confirmed removed. Wait for them, or use Retry cleanup.");
+  constructor(message = "Runners are still active, or their containers are not confirmed removed. Wait for them, or use Retry cleanup.") {
+    super(message);
   }
 }
 
@@ -42,21 +42,47 @@ export function getSettings(db: Database): Settings {
   };
 }
 
-/**
- * Settings and the pairing may change only while the pool is not enabled and no
- * runner occupies a slot (FR-035). `ignoreUnconfirmed` is for unpairing a Mac
- * that is out of contact: it can never confirm its containers gone.
- */
-export function assertPoolDrained(db: Database, options: { ignoreUnconfirmed?: boolean } = {}): void {
+/** Not enabled and no runner that has not ended. */
+export function assertNoRunners(db: Database, message?: string): void {
   if (db.query("SELECT 1 FROM capacity c JOIN hosts h ON h.id = c.host_id WHERE h.revoked_at IS NULL AND c.enabled = 1").get()) {
     throw new CapacityEnabledError();
   }
-  if (db.query("SELECT 1 FROM runners WHERE state NOT IN ('finished','failed')").get()) throw new RunnerActiveError();
-  if (options.ignoreUnconfirmed) return;
+  if (db.query("SELECT 1 FROM runners WHERE state NOT IN ('finished','failed')").get()) throw new RunnerActiveError(message);
+}
+
+/** Settings may change only while the pool is not enabled and no runner occupies a slot (FR-035). */
+export function assertPoolDrained(db: Database): void {
+  assertNoRunners(db);
   const unconfirmed = db.query(
     `SELECT 1 FROM runners r JOIN hosts h ON h.id = r.host_id WHERE h.revoked_at IS NULL AND r.container_removed IS NOT 1`
   );
   if (unconfirmed.get()) throw new RunnerActiveError();
+}
+
+/**
+ * Unpairing also gives up on the host's registrations: no control step looks at
+ * an unpaired host. So each must be confirmed removed, or a container that is
+ * still up on that Mac could go on taking jobs. A Mac out of contact can never
+ * confirm its containers gone, so those alone do not hold it.
+ */
+export function assertUnpairable(db: Database, inContact: boolean): void {
+  if (inContact) assertPoolDrained(db);
+  else {
+    assertNoRunners(
+      db,
+      "The Mac is not in contact, so it cannot end its runners. Stop each of them: it is given up a few minutes later."
+    );
+  }
+  const registered = db
+    .query<{ name: string }, []>(
+      `SELECT r.name FROM runners r JOIN hosts h ON h.id = r.host_id WHERE h.revoked_at IS NULL AND r.registration_retired IS NOT 1`
+    )
+    .get();
+  if (registered) {
+    throw new RunnerActiveError(
+      `GitHub has not confirmed that the registration of ${registered.name} is removed. Use Retry cleanup on that runner once GitHub can be reached.`
+    );
+  }
 }
 
 /** The same repository under its new name; allowed whatever the pool is doing. */

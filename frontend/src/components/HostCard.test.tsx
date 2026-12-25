@@ -65,6 +65,16 @@ describe('HostCard', () => {
     expect(screen.getByRole('button', { name: 'Unpair' })).toBeEnabled()
   })
 
+  it('says how to give up the runners of a Mac that is lost', () => {
+    const host = { ...snapshot().host!, inContact: false }
+    show(snapshot({ host, capacity: capacityView({ enabled: false }), runners: [runnerView()] }))
+    expect(screen.getByRole('button', { name: 'Unpair' })).toHaveAccessibleDescription(/stop each of its runners/i)
+    cleanup()
+    // While the pool is started, a drain still comes first.
+    show(snapshot({ host, capacity: capacityView({ enabled: true }), runners: [runnerView()] }))
+    expect(screen.getByRole('button', { name: 'Unpair' })).toHaveAccessibleDescription(/drain the pool first/i)
+  })
+
   it('shows where the architecture was measured, the engine and the local maximum', () => {
     const host = snapshot().host!
     show(snapshot())

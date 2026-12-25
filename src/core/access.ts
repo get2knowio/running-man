@@ -5,6 +5,8 @@ import type { Bus, CoreDeps } from "./context";
 import { errorMessage } from "./log";
 
 const STALE_AFTER_MS = 60_000;
+/** How long an answer stands while GitHub cannot be asked again. */
+export const UNKNOWN_AFTER_MS = 5 * 60_000;
 export const MUST_BE_PRIVATE = "A private repository (the connected one is no longer private)";
 
 export interface AccessMonitor {
@@ -49,6 +51,11 @@ export function createAccessMonitor(deps: CoreDeps, bus: Bus): AccessMonitor {
         record(repo.id, await deps.github.checkRunnerAccess(current.fullName));
       } catch (error) {
         deps.log.warn("access_check_failed", { error: errorMessage(error) });
+        // The repository may have turned public since: an old yes must not start runners.
+        if (last?.result.ok && deps.clock.now() - last.at >= UNKNOWN_AFTER_MS) {
+          last = null;
+          bus.publish();
+        }
       }
     },
     invalidate() {

@@ -11,7 +11,7 @@ import { buildEvidence, buildPoolEvidence } from "../core/evidence";
 import { getPairedHost, isInContact, revokeHost } from "../db/hosts";
 import { createPairingCode } from "../db/pairing";
 import { getRunner } from "../db/runners";
-import { assertPoolDrained, setRepo, updateRunnerSettings } from "../db/settings";
+import { assertPoolDrained, assertUnpairable, setRepo, updateRunnerSettings } from "../db/settings";
 import { MISSING_REPOSITORY } from "../github/client";
 import type { OperatorAuth, OperatorEnv } from "../middleware/auth";
 import { errorHandler } from "./errors";
@@ -162,8 +162,7 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   api.delete("/host", (c) => {
     const host = getPairedHost(core.db);
     if (host) {
-      // A Mac that is not heard from can never confirm its containers gone.
-      assertPoolDrained(core.db, { ignoreUnconfirmed: !isInContact(host, core.clock.now()) });
+      assertUnpairable(core.db, isInContact(host, core.clock.now()));
       revokeHost(core.db, host.id, core.clock.now());
       core.log.info("host_unpaired", { hostId: host.id });
       core.bus.publish();
@@ -174,8 +173,8 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   api.put("/capacity", async (c) => {
     const operator = c.get("session").userId;
     const changed = setDesired(core, operator, await jsonBody(c.req.raw));
-    await core.access.refreshIfStale();
     // Taken before the control step runs: the response never holds a new runner.
+    // That step also asks about access: a Drain must not wait for GitHub to answer.
     const body = snapshot(operator);
     if (changed) core.kick();
     return c.json(body);

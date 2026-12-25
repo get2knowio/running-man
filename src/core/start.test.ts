@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { revokeHost } from "../db/hosts";
 import {
   claim,
   launch,
@@ -154,15 +155,14 @@ describe("retry cleanup", () => {
   });
 
   test("says so when the pairing that ran the container is gone, and still retires the registration", async () => {
-    const { h, token } = await ready();
+    const { h, token, hostId } = await ready();
     const runner = await launch(h, token);
     h.github.failing.add("deleteRunner");
     await report(h, token, runner.id, { type: "container_exited", exitCode: 1 });
     h.github.failing.clear();
     await report(h, token, runner.id, { type: "cleanup", containerRemoved: false });
-    // Only a Mac that is out of contact can be unpaired with a container unconfirmed.
-    h.clock.advance(61_000);
-    expect((await h.operator("DELETE", "/api/host", {})).status).toBe(200);
+    // Not possible through the dashboard any more, but 002 left databases like this.
+    revokeHost(h.db, hostId, h.clock.now());
     const again = await pairHost(h);
     const res = await h.operator("POST", `/api/runners/${runner.id}/cleanup`, {});
     expect(res.status).toBe(409);

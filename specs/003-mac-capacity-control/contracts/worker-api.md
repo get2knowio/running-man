@@ -45,14 +45,21 @@ Order when several apply: `stop` → `retire` → `cleanup` → `start`. Removin
 
 ## `POST /worker/v1/runners/:id/events` — new bodies
 
-- `{ "type": "declined", "reason": "local_limit" }` — the Mac will not start this runner because it is at its local maximum. Sent **instead of** `claim`. Accepted only while the runner is `requested` or `verifying`; the runner fails with `local_limit` and **no GitHub call is made**.
+- `{ "type": "declined", "reason": "local_limit" }` — the Mac will not start this runner because it is at its local maximum. Sent **instead of** `claim`. Accepted only while the runner is `requested` or `verifying`; the runner fails with `local_limit` and **no GitHub call is made**. The Mac counts when it receives `start` and again just before `claim`; it also declines when its engine cannot list the containers already there.
 - `{ "type": "retire_declined", "reason": "job_running" | "cannot_tell" }` — answer to `retire`: a job is executing in the container, or the Mac could not determine that none is. The server treats the runner as busy and lets it finish (FR-022).
 
 Existing bodies are unchanged. `container_exited.exitCode` is now also stored on the runner as its process outcome.
 
 ## `POST /worker/v1/runners/:id/claim`
 
-Unchanged, per runner. Additionally refused with `410 launch_expired` when the runner was retired between `start` and `claim` (as it already is when stopped).
+Per runner, as in 002, with one check added between verification and registration: the server asks GitHub about the repository itself (one `getRepo` per claim), because the pool launches on an access check that can be minutes old. No registration is requested, and the runner ends `failed` with nothing to clean up, on:
+
+- `409 repo_not_private` — the repository is no longer private.
+- `409 runner_access_missing` — the App can no longer see it.
+- `409 repo_renamed` — it has a new name; the next runner uses it. The old name may belong to another repository.
+- `502 github_unavailable` — GitHub did not answer.
+
+Additionally refused with `410 launch_expired` when the runner was retired between `start` and `claim` (as it already is when stopped).
 
 ## Ordering guarantees (additions to 002's three)
 

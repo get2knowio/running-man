@@ -17,6 +17,7 @@ export default function HostCard() {
   const drainFirst = Boolean(
     host && (capacity?.enabled || runners.some((runner) => runner.endedAt === null) || (runners.length > 0 && host.inContact)),
   )
+  const macLost = Boolean(host && !host.inContact && !capacity?.enabled)
   // A redeemed command must not reappear if the Mac is later unpaired.
   if (host && offer) setOffer(null)
 
@@ -84,7 +85,13 @@ export default function HostCard() {
           </dl>
         )}
         {host && !host.inContact && <p>Start <code>running-man-worker run</code> on the Mac.</p>}
-        {drainFirst && <p id="unpair-blocked">Drain the pool first to unpair this Mac.</p>}
+        {drainFirst && (
+          <p id="unpair-blocked">
+            {macLost
+              ? 'If this Mac is not coming back, stop each of its runners. A few minutes later they are given up and it can be unpaired.'
+              : 'Drain the pool first to unpair this Mac.'}
+          </p>
+        )}
       </div>
       <div className="card-actions">
         {host ? (

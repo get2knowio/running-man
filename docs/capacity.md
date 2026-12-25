@@ -69,6 +69,13 @@ returns it reports what is really there. If a slot stays held, use
 Drain first. These, and unpairing, are refused while the pool is started or any
 runner is left.
 
+A Mac that is not coming back can never confirm a drain. To unpair it, **Drain**,
+then **Stop** each runner that is still listed. A runner stopped while the Mac is
+out of contact is given up a few minutes later, and then **Unpair** is available.
+GitHub must also have confirmed that each runner's registration is removed; if it
+could not be reached, use **Retry cleanup** on that runner first. What may stay on
+that Mac is a container that can take no new job.
+
 ## Updating from one runner per click
 
 Updating the server starts nothing by itself. Update the worker too: an older

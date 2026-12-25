@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { bringUp, createHarness, enable, pollMac, ready, report, setCapacity, view, type Harness } from "../../tests/support";
 import { listCapacityEvents } from "../db/capacity";
-import { listHostRunners } from "../db/runners";
+import { getRunner, listHostRunners, updateRunner } from "../db/runners";
+import { runCapacityStep } from "./capacity";
 
 /** A pool of one idle runner, drained as far as the retire command. */
 async function draining() {
@@ -118,6 +119,39 @@ describe("drain", () => {
     await emptyPoll(h, token);
     expect((await capacity(h)).status).toBe("drained");
     expect(h.github.runners.size).toBe(0);
+  });
+
+  test("asks again about a registration GitHub still lists although it was recorded as removed", async () => {
+    const { h, token } = await ready();
+    await enable(h, token);
+    const [runner] = await bringUp(h, token);
+    // What a 404 looks like while the App has no access to the repository.
+    const real = h.github.retireIdleRunner.bind(h.github);
+    h.github.retireIdleRunner = async () => "retired";
+    await setCapacity(h, { enabled: false });
+    await h.reconciler.tick();
+    h.github.retireIdleRunner = real;
+    await removed(h, token, runner!.id);
+    await emptyPoll(h, token);
+    expect(h.github.runners.size).toBe(0);
+    await emptyPoll(h, token);
+    expect((await capacity(h)).status).toBe("drained");
+  });
+
+  test("takes nothing from a listing older than what it is asked about", async () => {
+    const { h, token } = await ready();
+    await enable(h, token);
+    const [runner] = await bringUp(h, token);
+    await setCapacity(h, { enabled: false });
+    const at = h.clock.now();
+    h.clock.advance(1000);
+    h.github.failing.add("deleteRunner");
+    await removed(h, token, runner!.id);
+    updateRunner(h.db, runner!.id, { registrationRetired: false }, h.clock.now());
+    await runCapacityStep(h.core, { at, runners: [] });
+    expect(getRunner(h.db, runner!.id)!.registrationRetired).toBe(false);
+    await runCapacityStep(h.core, { at: h.clock.now(), runners: [] });
+    expect(getRunner(h.db, runner!.id)!.registrationRetired).toBe(true);
   });
 
   test("survives a restart, and resume brings the capacity back", async () => {

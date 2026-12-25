@@ -72,6 +72,9 @@ export type WorkerErrorCode =
   | "launch_expired"
   | "wrong_host"
   | "unknown_runner"
+  | "repo_not_private"
+  | "repo_renamed"
+  | "runner_access_missing"
   | "github_unavailable";
 
 export interface HostDescription {

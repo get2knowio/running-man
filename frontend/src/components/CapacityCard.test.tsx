@@ -96,6 +96,27 @@ describe('CapacityCard', () => {
     expect(screen.queryByRole('button', { name: 'Drain' })).not.toBeInTheDocument()
   })
 
+  it('lists the recent changes, newest first, with who or what caused them', () => {
+    show(
+      snapshot({
+        capacity: capacityView({
+          enabled: true,
+          recentChanges: [
+            { id: 1, at: 1000, type: 'started', by: 'alice', detail: { target: 2 } },
+            { id: 2, at: 2000, type: 'limit_lowered_target', by: 'mac-limit', detail: { from: 2, to: 1, limit: 1 } },
+            { id: 3, at: 3000, type: 'launch_backoff', by: null, detail: { failures: 1, nextAt: 4000, reason: 'start_failed: no space left' } },
+          ],
+        }),
+      }),
+    )
+    const items = within(screen.getByRole('list', { name: 'Recent changes' })).getAllByRole('listitem').map((li) => li.textContent)
+    expect(items).toHaveLength(3)
+    expect(items[0]).toContain('A runner failed to start: start_failed: no space left')
+    expect(items[1]).toContain("The Mac's limit lowered the capacity from 2 to 1")
+    expect(items[1]).not.toContain('mac-limit')
+    expect(items[2]).toContain('Started with 2, by alice')
+  })
+
   it.each([
     [{ repo: null }, /select a repository/i],
     [{ github: { ...snapshot().github, connected: false } }, /connect github/i],

@@ -16,6 +16,9 @@ export type ReasonCode =
   | "retired_before_job"
   | "retired_before_start"
   | "github_unavailable"
+  | "repo_not_private"
+  | "repo_unavailable"
+  | "repo_renamed"
   | "local_limit"
   | "engine_unavailable";
 
@@ -45,6 +48,9 @@ export const WHAT_TO_DO: Record<ReasonCode, string> = {
   retired_before_job: NOTHING,
   retired_before_start: NOTHING,
   github_unavailable: "Check the GitHub connection in Settings; GitHub may be temporarily unavailable.",
+  repo_not_private: "Make the repository private again in GitHub, or Drain and connect another private repository.",
+  repo_unavailable: "Give the GitHub App access to the repository again, or Drain and connect another one.",
+  repo_renamed: "Nothing to do. The next attempt uses the new name.",
   local_limit: "The Mac declined because of its local maximum. Raise it on the Mac with `running-man-worker limit <n>`, or lower the capacity.",
   engine_unavailable: "Start the container engine on the Mac.",
 };

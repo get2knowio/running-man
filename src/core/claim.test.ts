@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { claim, ready, record, startAndDeliver, type Harness } from "../../tests/support";
+import { claim, enable, pollMac, ready, record, setCapacity, startAndDeliver, view, type Harness } from "../../tests/support";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { listSecurityEvents } from "../db/events";
 
@@ -133,6 +133,96 @@ describe("claim", () => {
     expect(ended.stateReason).toStartWith("github_unavailable");
     // No configuration was handed out, so there is no container to confirm gone.
     expect(ended.containerRemoved).toBe(true);
+  });
+
+  describe("looks at the repository again", () => {
+    test("and registers nothing once it is public, which then holds the pool", async () => {
+      const { h, token } = await ready();
+      await enable(h, token);
+      const { runner } = await pollMac(h, token);
+      let asked = 0;
+      const getRepo = h.github.getRepo.bind(h.github);
+      h.github.getRepo = (id) => (asked++, getRepo(id));
+      // Within the minute for which the pool relies on its last answer.
+      h.github.repos[0]!.private = false;
+      const res = await claim(h, token, runner);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ error: "repo_not_private" });
+      expect(asked).toBe(1);
+      expect(h.github.jitCalls).toHaveLength(0);
+      const { runner: ended } = await record(h, runner.id);
+      expect(ended).toMatchObject({ state: "failed", containerRemoved: true, registrationRetired: true });
+      expect(ended.stateReason).toStartWith("repo_not_private:");
+      expect(ended.whatToDo).toBeTruthy();
+      h.clock.advance(15_000);
+      await pollMac(h, token);
+      await h.reconciler.tick();
+      expect((await view(h)).runners).toEqual([]);
+      expect((await view(h)).github.accessOk).toBe(false);
+    });
+
+    test("and asks once per launch when all is well", async () => {
+      const { h, token, runner } = await started();
+      let asked = 0;
+      const getRepo = h.github.getRepo.bind(h.github);
+      h.github.getRepo = (id) => (asked++, getRepo(id));
+      expect((await claim(h, token, runner)).status).toBe(200);
+      expect(asked).toBe(1);
+    });
+
+    test("and never registers with another repository that took the old name", async () => {
+      const { h, token } = await ready();
+      await enable(h, token);
+      const { runner } = await pollMac(h, token);
+      h.github.repos[0]!.fullName = "octo/renamed";
+      h.github.repos.push({ id: 3, fullName: "octo/private-repo", private: true });
+      const res = await claim(h, token, runner);
+      expect(await res.json()).toMatchObject({ error: "repo_renamed" });
+      expect(h.github.jitCalls).toHaveLength(0);
+      h.clock.advance(10_000);
+      await pollMac(h, token);
+      await h.reconciler.tick();
+      const next = await pollMac(h, token);
+      expect((await claim(h, token, next.runner)).status).toBe(200);
+      expect(h.github.jitCalls.map((call) => call.repoFullName)).toEqual(["octo/renamed"]);
+    });
+
+    test("and registers nothing when it is out of reach or GitHub does not answer", async () => {
+      const gone = await started();
+      gone.h.github.repos = [];
+      expect(await (await claim(gone.h, gone.token, gone.runner)).json()).toMatchObject({ error: "runner_access_missing" });
+      const silent = await started();
+      silent.h.github.failing.add("getRepo");
+      expect((await claim(silent.h, silent.token, silent.runner)).status).toBe(502);
+      for (const { h, runner } of [gone, silent]) {
+        expect(h.github.jitCalls).toHaveLength(0);
+        expect((await record(h, runner.id)).runner).toMatchObject({ state: "failed", containerRemoved: true, registrationRetired: true });
+      }
+    });
+
+    test.each([
+      ["stopped", "failed", "stopped_before_start"],
+      ["drained", "finished", "retired_before_start"],
+    ])("and registers nothing for a runner %s meanwhile", async (how, state, reason) => {
+      const { h, token } = await ready();
+      await enable(h, token);
+      const { runner } = await pollMac(h, token);
+      const getRepo = h.github.getRepo.bind(h.github);
+      h.github.getRepo = async (id) => {
+        h.github.getRepo = getRepo;
+        if (how === "stopped") await h.operator("POST", `/api/runners/${runner.id}/stop`, {});
+        else {
+          await setCapacity(h, { enabled: false });
+          await h.reconciler.tick();
+        }
+        return getRepo(id);
+      };
+      expect((await claim(h, token, runner)).status).toBe(410);
+      expect(h.github.jitCalls).toHaveLength(0);
+      const { runner: ended } = await record(h, runner.id);
+      expect(ended).toMatchObject({ state, containerRemoved: true, registrationRetired: true });
+      expect(ended.stateReason).toStartWith(reason);
+    });
   });
 
   test("retires a registration whose answer never arrived", async () => {

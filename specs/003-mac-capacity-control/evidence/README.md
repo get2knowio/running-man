@@ -40,7 +40,7 @@ When the run is made: save the pool evidence export as `two-slot.json`, replace 
 | --- | --- |
 | `bun install --frozen-lockfile` | no changes |
 | `bun tsc --noEmit` | clean |
-| `bun test` | 436 pass, 0 fail, 47 files |
+| `bun test` | 466 pass, 0 fail, 48 files |
 | `bun run build:worker` | built `dist/running-man-worker` (darwin-arm64, cross-compiled, not run on a Mac) |
 | `cd frontend && bun run build && bun run lint` | clean |
-| `cd frontend && bun run test` | 43 pass, 0 fail, 6 files |
+| `cd frontend && bun run test` | 45 pass, 0 fail, 6 files |

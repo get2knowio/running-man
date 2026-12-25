@@ -7,6 +7,7 @@ import { listCapacityEvents, MAC_LIMIT } from "../db/capacity";
 import { listRunnerEvents, scrubText } from "../db/events";
 import { getHost, type Host } from "../db/hosts";
 import { getRunner, listHostRunners, type Runner } from "../db/runners";
+import { getSettings } from "../db/settings";
 import { POOL } from "./backoff";
 import type { Core } from "./context";
 
@@ -114,11 +115,14 @@ function peakConcurrent(core: Core, runners: Runner[]): number {
 
 /** The redacted record of the pool since `since` (data-model.md "Redacted pool evidence"). */
 export function buildPoolEvidence(core: Core, host: Host, since: number) {
-  const runners = listHostRunners(core.db, host.id).filter((r) => r.createdAt >= since);
+  const all = listHostRunners(core.db, host.id);
+  const runners = all.filter((r) => r.createdAt >= since);
   const events = listCapacityEvents(core.db, host.id, { since });
+  const { repo } = getSettings(core.db);
   const scrub = scrubber(
     [host.pairedBy, ...events.map((e) => e.by), ...runners.flatMap((r) => [r.createdBy, r.stopRequestedBy])],
-    runners.map((r) => r.repoFullName),
+    // An event can quote a runner older than `since`.
+    [...all.map((r) => r.repoFullName), ...(repo ? [repo.fullName] : [])],
     false
   );
   return scrub({

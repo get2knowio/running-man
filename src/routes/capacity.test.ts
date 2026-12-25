@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createHarness, enable, pairHost, pollMac, ready, report, selectRepo, setCapacity, bringUp, view } from "../../tests/support";
+import { nativeFacts } from "../../shared/verification.fixtures";
+import { claim, createHarness, enable, pairHost, pollMac, ready, report, selectRepo, setCapacity, bringUp, view } from "../../tests/support";
 import { listCapacityEvents } from "../db/capacity";
 
 async function refusedWith(response: Response | Promise<Response>, status: number, body: object) {
@@ -61,6 +62,21 @@ describe("PUT /api/capacity", () => {
     expect((await view(h)).runners).toHaveLength(1);
   });
 
+  test("answers without waiting for GitHub", async () => {
+    const { h, token } = await ready();
+    await enable(h, token);
+    h.clock.advance(61_000);
+    await pollMac(h, token);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const getRepo = h.github.getRepo.bind(h.github);
+    h.github.getRepo = async (id) => (await held, getRepo(id));
+    const answer = await Promise.race([setCapacity(h, { enabled: false }), Bun.sleep(500)]);
+    release();
+    expect(answer).toBeInstanceOf(Response);
+    expect((await h.json(answer as Response)).capacity).toMatchObject({ enabled: false, status: "draining" });
+  });
+
   test("repeating it changes, records and starts nothing", async () => {
     const { h, token, hostId } = await ready();
     await enable(h, token);
@@ -97,6 +113,39 @@ describe("changing settings or the pairing", () => {
     for (const res of attempts()) await refusedWith(res, 409, { error: "runner_active" });
     await report(h, token, runner!.id, { type: "cleanup", containerRemoved: true });
     for (const res of attempts()) expect((await res).status).toBe(200);
+  });
+
+  test("unpairing waits for every registration to be confirmed removed", async () => {
+    const { h, token } = await ready();
+    await enable(h, token);
+    const [runner] = await bringUp(h, token);
+    h.github.failing.add("deleteRunner");
+    await report(h, token, runner!.id, { type: "container_exited", exitCode: 1 });
+    await report(h, token, runner!.id, { type: "cleanup", containerRemoved: true });
+    await setCapacity(h, { enabled: false });
+    await refusedWith(h.operator("DELETE", "/api/host"), 409, {
+      error: "runner_active",
+      message: expect.stringContaining(`registration of ${runner!.name}`),
+    });
+    // A Mac that has gone silent changes nothing about GitHub.
+    h.clock.advance(61_000);
+    await refusedWith(h.operator("DELETE", "/api/host"), 409, { error: "runner_active" });
+    h.github.failing.clear();
+    await h.reconciler.tick();
+    expect(h.github.runners.size).toBe(0);
+    expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
+  });
+
+  test("a lost Mac with nothing left in GitHub can be unpaired, but only while it is silent", async () => {
+    const { h, token } = await ready();
+    await enable(h, token);
+    const [runner] = await bringUp(h, token);
+    await report(h, token, runner!.id, { type: "container_exited", exitCode: 1 });
+    await setCapacity(h, { enabled: false });
+    expect(h.github.runners.size).toBe(0);
+    await refusedWith(h.operator("DELETE", "/api/host"), 409, { error: "runner_active" });
+    h.clock.advance(61_000);
+    expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
   });
 
   test("a newly paired Mac inherits nothing", async () => {
@@ -142,5 +191,21 @@ describe("GET /api/capacity/evidence", () => {
     }
     const later = await h.json(h.operator("GET", `/api/capacity/evidence?since=${h.clock.time + 1}`));
     expect(later).toMatchObject({ peakConcurrent: 0, runners: [], capacityEvents: [] });
+  });
+
+  test("masks the repository in a failure of a runner that is older than the export", async () => {
+    const { h, token } = await ready();
+    await h.operator("PUT", "/api/settings", { runnerImage: "ghcr.io/octo/private-repo/runner:1" });
+    await enable(h, token);
+    const { runner } = await pollMac(h, token);
+    h.clock.advance(1000);
+    const since = h.clock.time;
+    const facts = nativeFacts(runner.imageRef);
+    facts.image = { ...facts.image, present: false, pullError: "no matching manifest" };
+    await claim(h, token, runner, facts);
+    const text = await (await h.operator("GET", `/api/capacity/evidence?since=${since}`)).text();
+    expect(JSON.parse(text)).toMatchObject({ runners: [], capacityEvents: [{ type: "launch_backoff" }] });
+    expect(text).toContain("ghcr.io/<owner>/<repo>/runner:1");
+    expect(text).not.toContain("octo/private-repo");
   });
 });

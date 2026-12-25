@@ -11,6 +11,8 @@ export const POOL = "capacity";
 /** A launch failure is a runner that ended `failed` without ever having become available. */
 export function noteRunnerEnded(core: Core, runner: Runner): void {
   if (runner.createdBy !== POOL || runner.state !== "failed" || runner.stateReason?.startsWith("stopped_")) return;
+  // A job it took says so too, when it came and went between two ticks.
+  if (runner.jobId !== null) return;
   if (listRunnerEvents(core.db, runner.id).some((event) => event.type === "online" || event.type === "busy")) return;
   const now = core.clock.now();
   const failures = getCapacity(core.db, runner.hostId).launchFailures + 1;

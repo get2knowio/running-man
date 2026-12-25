@@ -12,7 +12,7 @@ import type { ListedRunner } from "../github/client";
 import { noteRunnerAvailable } from "./backoff";
 import { runCapacityStep, type Listing } from "./capacity";
 import type { Core } from "./context";
-import { endRunner, failUnlaunched, finalizeExit, logState, recordJob, requestCleanup, yieldToJob } from "./lifecycle";
+import { correlateJob, endRunner, failUnlaunched, finalizeExit, logState, recordJob, requestCleanup, yieldToJob } from "./lifecycle";
 import { errorMessage } from "./log";
 
 export const TICK_MS = 5_000;
@@ -20,7 +20,10 @@ export const CONTAINER_START_TIMEOUT_MS = 2 * 60 * 1000;
 export const OFFLINE_GRACE_MS = 2 * 60 * 1000;
 /** How long after a runner ends we still look for its job and the job's conclusion. */
 export const CONCLUSION_WINDOW_MS = 5 * 60 * 1000;
+/** The least time between two searches of a repository, however many runners are looked for. */
 const CORRELATE_EVERY_MS = 15_000;
+/** The Mac never reported a container, so there is no job to find: a pool that keeps failing must not keep searching GitHub. */
+const NEVER_STARTED = /^(start_failed|container_start_timeout):/;
 
 export function createReconciler(core: Core) {
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -29,6 +32,7 @@ export function createReconciler(core: Core) {
   let lastInContact: boolean | null = null;
   const offlineSince = new Map<string, number>();
   const correlatedAt = new Map<string, number>();
+  const searchedAt = new Map<string, number>();
 
   function trackContact(): boolean {
     const host = getPairedHost(core.db);
@@ -52,8 +56,14 @@ export function createReconciler(core: Core) {
   /** One scan for every runner whose job, or its conclusion, is still unknown. */
   async function correlate(runners: Runner[]) {
     const now = core.clock.now();
-    const due = runners.filter((r) => now - (correlatedAt.get(r.id) ?? -Infinity) >= CORRELATE_EVERY_MS);
-    for (const [repo, group] of Map.groupBy(due, (r) => r.repoFullName)) {
+    // The longer ago a runner ended, the less likely its job still turns up. One
+    // search can cost dozens of calls, and a pool that keeps failing always has one.
+    const due = (r: Runner) =>
+      now - (correlatedAt.get(r.id) ?? -Infinity) >= Math.max(CORRELATE_EVERY_MS, r.endedAt === null ? 0 : (now - r.endedAt) / 2);
+    for (const id of correlatedAt.keys()) if (!runners.some((r) => r.id === id)) correlatedAt.delete(id);
+    for (const [repo, group] of Map.groupBy(runners, (r) => r.repoFullName)) {
+      if (!group.some(due) || now - (searchedAt.get(repo) ?? -Infinity) < CORRELATE_EVERY_MS) continue;
+      searchedAt.set(repo, now);
       for (const runner of group) correlatedAt.set(runner.id, now);
       try {
         const jobs = await core.github.findJobsForRunners(
@@ -69,6 +79,17 @@ export function createReconciler(core: Core) {
         core.log.warn("job_correlation_failed", { error: errorMessage(error) });
       }
     }
+  }
+
+  /** The Mac listed its containers since this runner last changed state, and has nothing of it. */
+  function goneFromMac(runner: Runner): boolean {
+    const host = getPairedHost(core.db);
+    return (
+      host?.id === runner.hostId &&
+      host.inventory?.ok === true &&
+      (host.inventoryReportedAt ?? 0) > runner.stateChangedAt &&
+      !host.inventory.runners.some((entry) => entry.runnerId === runner.id)
+    );
   }
 
   async function reconcile(runner: Runner, inContact: boolean, status: ListedRunner | null | undefined) {
@@ -116,6 +137,15 @@ export function createReconciler(core: Core) {
     // say about it. Only the Mac can say that the container is gone.
     if (runner.registrationRetired === true) {
       if (stoppedLongAgo()) return hostLost();
+      // Kept for a job by the Mac, so no command asks about it any more. Should its
+      // worker have died with it, the Mac's own list is the only sign that it went.
+      if (inContact && containerStarted && runner.retireRequestedAt === null && goneFromMac(runner)) {
+        const { jobConclusion } = await correlateJob(core, runner.id);
+        requestCleanup(core, runner.id);
+        return jobConclusion !== null
+          ? endRunner(core, runner.id, "finished", null)
+          : endRunner(core, runner.id, "failed", "container_lost: The Mac no longer has the container and did not report how it ended.");
+      }
       return;
     }
 
@@ -195,7 +225,8 @@ export function createReconciler(core: Core) {
     await correlate([
       ...listActiveRunners(core.db).filter((r) => r.state === "busy" && r.jobId === null),
       ...listEndedSince(core.db, core.clock.now() - CONCLUSION_WINDOW_MS).filter(
-        (r) => r.githubRunnerId !== null && (r.jobId === null || r.jobConclusion === null)
+        (r) =>
+          r.githubRunnerId !== null && !NEVER_STARTED.test(r.stateReason ?? "") && (r.jobId === null || r.jobConclusion === null)
       ),
     ]);
 

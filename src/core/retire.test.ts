@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { bringUp, claim, enable, pollMac, ready, record, report, setCapacity, type Harness } from "../../tests/support";
 import { getCapacity } from "../db/capacity";
 import { listActiveRunners, listHostRunners } from "../db/runners";
+import { setDesired } from "./capacity";
 
 const state = async (h: Harness, id: string) => (await record(h, id)).runner;
 const eventTypes = async (h: Harness, id: string) => (await record(h, id)).events.map((e: any) => e.type);
@@ -64,6 +65,46 @@ describe("retirement", () => {
     h.clock.advance(10_000);
     expect(await pollMac(h, token, 1, [runner.id])).toEqual({ command: "none" });
     await report(h, token, runner.id, { type: "container_exited", exitCode: 0 });
+  });
+
+  test("a runner the Mac kept ends once the Mac no longer lists its container", async () => {
+    const { h, token, runner } = await idle();
+    await drain(h);
+    await report(h, token, runner.id, { type: "retire_declined", reason: "job_running" });
+    h.clock.advance(1000);
+    await pollMac(h, token, 1, [runner.id]);
+    await h.reconciler.tick();
+    expect((await state(h, runner.id)).state).toBe("busy");
+
+    // Not being able to list, or still winding the launch down, is not the container being gone.
+    for (const extra of [{ inventoryOk: false }, { runners: [{ runnerId: runner.id, container: "absent" }] }]) {
+      h.clock.advance(1000);
+      await pollMac(h, token, 1, [], extra);
+      await h.reconciler.tick();
+      expect((await state(h, runner.id)).state).toBe("busy");
+    }
+
+    // The Mac was restarted: the container went, and nobody was left to report it.
+    h.clock.advance(1000);
+    await pollMac(h, token, 1, []);
+    await h.reconciler.tick();
+    const after = await state(h, runner.id);
+    expect(after.state).toBe("failed");
+    expect(after.stateReason).toStartWith("container_lost");
+    expect(await pollMac(h, token, 1, [])).toEqual({ command: "cleanup", runnerId: runner.id });
+  });
+
+  test("a resume while runners are being withdrawn keeps the ones not reached yet", async () => {
+    const { h, up, hostId } = await idle(3);
+    h.github.beforeRetire = () => {
+      h.github.beforeRetire = null;
+      setDesired(h.core, "alice", { enabled: true });
+    };
+    await drain(h);
+    await h.reconciler.tick();
+    const states = await Promise.all(up.map((r) => state(h, r.id)));
+    expect(states.map((r) => r.retireRequestedAt !== null)).toEqual([false, false, true]);
+    expect(getCapacity(h.db, hostId).enabled).toBe(true);
   });
 
   test("removes nothing while GitHub cannot say, and tries again", async () => {

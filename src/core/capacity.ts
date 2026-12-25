@@ -23,9 +23,12 @@ import { getSettings } from "../db/settings";
 import type { ListedRunner } from "../github/client";
 import { POOL } from "./backoff";
 import { AppError, type Core } from "./context";
-import { cancelUnlaunched, retireRegistration, yieldToJob } from "./lifecycle";
+import { cancelUnlaunched, requestCleanup, retireRegistration, yieldToJob } from "./lifecycle";
 import { errorMessage } from "./log";
 import { launchRunner } from "./start";
+
+/** How long the Mac's own cleanup report may take before the server asks for it. */
+export const CLEANUP_OVERDUE_MS = 60_000;
 
 /** A listing of the repository's runners and when it was asked for; null when it could not be had. */
 export type Listing = { at: number; runners: ListedRunner[] } | null;
@@ -143,6 +146,17 @@ async function retire(core: Core, runnerId: string, reason: RetireReason): Promi
 }
 
 /**
+ * An ended runner holds its slot until the Mac answers for its container. Asks
+ * when that answer never came; one that says "failed" is left to the operator.
+ */
+function askAboutUnconfirmed(core: Core, host: Host): void {
+  for (const runner of listSlotRunners(core.db, host.id)) {
+    if (!isTerminal(runner.state) || runner.containerRemoved !== null || runner.cleanupRequestedAt !== null) continue;
+    if (core.clock.now() - runner.stateChangedAt >= CLEANUP_OVERDUE_MS) requestCleanup(core, runner.id);
+  }
+}
+
+/**
  * "Drained" is a confirmation, never an absence of news (research R6): GitHub
  * and a report from the Mac, made afterwards, must both say nothing is left.
  */
@@ -151,12 +165,18 @@ async function confirmDrain(core: Core, host: Host, listing: Listing): Promise<v
   if (capacity.enabled || capacity.drainRequestedAt === null) return;
 
   const fresh = listing && listing.at >= capacity.drainRequestedAt ? listing.runners : null;
-  if (fresh) {
-    // A registration whose removal failed, and that GitHub no longer lists, is gone.
+  if (listing && fresh) {
     for (const runner of listHostRunners(core.db, host.id)) {
-      if (!isTerminal(runner.state) || runner.registrationRetired === true) continue;
-      if (fresh.some((r) => r.id === runner.githubRunnerId || r.name === runner.name)) await retireRegistration(core, runner.id);
-      else updateRunner(core.db, runner.id, { registrationRetired: true }, core.clock.now());
+      // What changed since the listing was asked for, the next one tells.
+      if (!isTerminal(runner.state) || runner.updatedAt > listing.at) continue;
+      if (fresh.some((r) => r.id === runner.githubRunnerId || r.name === runner.name)) {
+        // Recorded as removed, but GitHub still has it: ask again.
+        if (runner.registrationRetired === true) updateRunner(core.db, runner.id, { registrationRetired: false }, core.clock.now());
+        await retireRegistration(core, runner.id);
+      } else if (runner.registrationRetired !== true) {
+        // Its removal failed, and GitHub no longer lists it: it is gone.
+        updateRunner(core.db, runner.id, { registrationRetired: true }, core.clock.now());
+      }
     }
   }
 
@@ -197,6 +217,7 @@ export async function runCapacityStep(core: Core, listing: Listing = null): Prom
   const host = getPairedHost(core.db);
   if (!host) return;
   lowerTarget(core.db, host.id, host.maxRunners ?? 1, core.clock.now());
+  askAboutUnconfirmed(core, host);
 
   // Ask about the repository only when something could be launched.
   const before = getCapacity(core.db, host.id);
@@ -229,7 +250,12 @@ export async function runCapacityStep(core: Core, listing: Listing = null): Prom
   // Withdrawals that did not get an answer are asked again.
   const pending = listSlotRunners(core.db, host.id).filter((r) => !isTerminal(r.state) && r.retireRequestedAt !== null);
   for (const runner of pending) await withdraw(core, runner.id);
-  for (const id of plan.retire) await retire(core, id, reason);
+  for (const id of plan.retire) {
+    // Each withdrawal waits for GitHub. A Resume or another capacity since then has its own pass coming.
+    const { enabled, target } = getCapacity(core.db, host.id);
+    if (enabled !== capacity.enabled || target !== capacity.target) break;
+    await retire(core, id, reason);
+  }
 
   await confirmDrain(core, host, listing);
 }

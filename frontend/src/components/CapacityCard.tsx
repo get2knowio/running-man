@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
-import type { Snapshot } from '../../../shared/snapshot'
+import type { CapacityEvent, Snapshot } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
+import { formatTime } from './format'
 import StatusBadge from './StatusBadge'
 
 /** Why Start is unavailable, or null. A Mac out of contact is not a reason: the wish is saved. */
@@ -9,6 +10,22 @@ function blockedReason({ repo, github }: Snapshot): string | null {
   if (!github.connected || !repo) return 'Connect GitHub and select a repository first.'
   return null
 }
+
+const CHANGES: Record<CapacityEvent['type'], (detail: Record<string, unknown>) => string> = {
+  started: ({ target }) => `Started with ${target}`,
+  resumed: ({ target }) => `Resumed with ${target}`,
+  drain_requested: () => 'Drain requested',
+  drained: () => 'Drain confirmed',
+  target_changed: ({ from, to }) => `Capacity changed from ${from} to ${to}`,
+  limit_reported: ({ to }) => (to === null ? 'The Mac no longer reports a local maximum' : `The Mac reported a local maximum of ${to}`),
+  limit_lowered_target: ({ from, to }) => `The Mac's limit lowered the capacity from ${from} to ${to}`,
+  launch_backoff: ({ reason }) => `A runner failed to start: ${reason ?? 'no reason recorded'}`,
+  launch_recovered: () => 'Runners are starting again',
+}
+
+/** What changed, and which operator changed it. The Mac's own limit is named in the sentence. */
+const describeChange = ({ type, by, detail }: CapacityEvent) =>
+  `${CHANGES[type](detail)}${by && type !== 'limit_lowered_target' ? `, by ${by}` : ''}`
 
 export default function CapacityCard() {
   const { snapshot, apply } = useAppState()
@@ -95,6 +112,16 @@ export default function CapacityCard() {
           <button type="submit" className="button button-secondary" disabled={sending || target === capacity.target}>Set capacity</button>
         </form>
         {!capacity.enabled && blocked && <p id="start-blocked">{blocked}</p>}
+        {capacity.recentChanges.length > 0 && (
+          <>
+            <p id="recent-changes">Recent changes</p>
+            <ul aria-labelledby="recent-changes">
+              {capacity.recentChanges.toReversed().map((change) => (
+                <li key={change.id}>{formatTime(change.at)}: {describeChange(change)}</li>
+              ))}
+            </ul>
+          </>
+        )}
       </div>
       <div className="card-actions">
         {capacity.enabled ? (

@@ -167,6 +167,8 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
   const retiring = runner.retireRequestedAt !== null;
 
   if (tookJob) {
+    // It came online, took its job and ended without a tick in between.
+    if (runner.state === "starting") noteRunnerAvailable(core, runner.hostId);
     if (retiring) yieldToJob(core, runnerId, "github");
     if (stopped && runner.jobConclusion !== "success") {
       return endRunner(core, runnerId, "failed", "stopped_while_busy: Stopped by the operator while a job was running.");

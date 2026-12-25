@@ -68,6 +68,28 @@ describe("filling and replacing", () => {
     expect((await view(h)).capacity!.hold!.reason).toContain(first!.name);
   });
 
+  test("asks the Mac about a container whose cleanup was never reported, and leaves a failed one to the operator", async () => {
+    const { h, token } = await ready();
+    await enable(h, token);
+    const [first] = await bringUp(h, token);
+    h.github.takeJob(first!.name);
+    // The worker was killed between its two reports.
+    await report(h, token, first!.id, { type: "container_exited", exitCode: 0 });
+    await h.reconciler.tick();
+    expect(await pollMac(h, token)).toEqual({ command: "none" });
+    h.clock.advance(60_000);
+    await h.reconciler.tick();
+    expect(await pollMac(h, token)).toEqual({ command: "cleanup", runnerId: first!.id });
+    await report(h, token, first!.id, { type: "cleanup", containerRemoved: false, detail: "stuck" });
+    h.clock.advance(60_000);
+    await pollMac(h, token);
+    await h.reconciler.tick();
+    expect(await pollMac(h, token)).toEqual({ command: "none" });
+    await report(h, token, first!.id, { type: "cleanup", containerRemoved: true });
+    await h.reconciler.tick();
+    expect(listActiveRunners(h.db)).toMatchObject([{ startCause: "replacement" }]);
+  });
+
   test.each([
     ["the Mac is out of contact", (h: Harness) => h.clock.advance(61_000), "back in contact"],
     [
@@ -96,6 +118,40 @@ describe("filling and replacing", () => {
     await h.reconciler.tick();
     expect(listActiveRunners(h.db)).toHaveLength(0);
     expect((await view(h)).capacity!.hold!.reason).toContain(words);
+  });
+
+  test("launches nothing on an old answer about the repository when GitHub cannot be asked again", async () => {
+    const { h, token } = await ready();
+    await enable(h, token);
+    const [first] = await bringUp(h, token);
+    // Nothing asks about the repository while the pool is full.
+    h.clock.advance(3 * 3600_000);
+    h.github.repos[0]!.private = false;
+    h.github.failing.add("getRepo");
+    await report(h, token, first!.id, { type: "container_exited", exitCode: 137 });
+    await report(h, token, first!.id, { type: "cleanup", containerRemoved: true });
+    await pollMac(h, token);
+    await h.reconciler.tick();
+    expect(listActiveRunners(h.db)).toHaveLength(0);
+    const snapshot = await view(h);
+    expect(snapshot.github.accessOk).toBeNull();
+    expect(snapshot.capacity!.hold!.reason).toContain("GitHub connection");
+
+    h.github.repos[0]!.private = true;
+    h.github.failing.clear();
+    await h.reconciler.tick();
+    expect(listActiveRunners(h.db)).toHaveLength(1);
+  });
+
+  test("a short GitHub failure does not hold launches", async () => {
+    const { h, token } = await ready();
+    await pollMac(h, token);
+    h.clock.advance(61_000);
+    await pollMac(h, token);
+    h.github.failing.add("getRepo");
+    await setCapacity(h, { enabled: true });
+    await h.reconciler.tick();
+    expect(listActiveRunners(h.db)).toHaveLength(1);
   });
 
   test("launches nothing while the Mac's engine is unavailable", async () => {
@@ -136,6 +192,27 @@ describe("filling and replacing", () => {
     await bringUp(h, token);
     expect(getCapacity(h.db, hostId)).toMatchObject({ launchFailures: 0, nextLaunchAt: null });
     expect(listCapacityEvents(h.db, hostId).at(-1)!.type).toBe("launch_recovered");
+  });
+
+  test.each([
+    ["finished", 0],
+    ["was killed", 137],
+  ])("a job that came and %s between two ticks is not a runner that failed to start", async (_name, exitCode) => {
+    const { h, token, hostId } = await ready();
+    await enable(h, token);
+    const refused = await pollMac(h, token);
+    await claim(h, token, refused.runner, nativeFacts("another-image"));
+    expect(getCapacity(h.db, hostId).launchFailures).toBe(1);
+    h.clock.advance(10_000);
+    await pollMac(h, token);
+    await h.reconciler.tick();
+    const { runner } = await pollMac(h, token);
+    await claim(h, token, runner);
+    await report(h, token, runner.id, { type: "container_started", containerId: "x" });
+    h.github.takeJob(runner.name);
+    if (exitCode === 0) h.github.completeJob(runner.name);
+    await report(h, token, runner.id, { type: "container_exited", exitCode });
+    expect(getCapacity(h.db, hostId)).toMatchObject({ launchFailures: 0, nextLaunchAt: null });
   });
 
   test("the back-off survives a restart, and only a real change clears it", async () => {

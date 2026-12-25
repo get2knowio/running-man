@@ -137,6 +137,12 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const facts = await collectFacts(deps.runner, { imageRef: start.imageRef, env: deps.env, processArch: deps.processArch });
     for (const reason of evaluate(facts).reasons) say(`  refused (${reason.code}): ${reason.message}`);
     if (self.stopRequested) return say("Stopped before launch.");
+    // Looked at again: a first image pull takes minutes, in which the owner can lower
+    // the limit, and a count the engine did not give is not a count below it.
+    if (evaluate(facts).pass) {
+      const [limit, present] = [await maxRunners(), await occupying()];
+      if (present === null || present.size > limit) return decline(start, limit, present === null);
+    }
 
     // Claim even after a local refusal: the server decides and records the reason.
     let claimed;
@@ -150,7 +156,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const imageId = facts.image.id;
     if (!imageId || claimed.imageId !== imageId || !evaluate(facts).pass) {
       await report(start.id, { type: "start_failed", reason: "the claim did not match what this Mac verified" });
-      return;
+      return cleanUp(start.id, start.name, self);
     }
 
     const network = self.stopRequested ? null : await docker.networkCreate(start.id);
@@ -198,10 +204,21 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     await cleanUp(start.id, start.name, self);
   }
 
-  /** Runner ids that count towards the limit: containers present, and launches that may still make one. */
-  async function occupying(): Promise<Set<string>> {
+  /** Before `claim`, so GitHub is never asked for a registration. */
+  async function decline(start: StartRunner, limit: number, uncounted = false): Promise<void> {
+    const why = uncounted ? "the containers already here cannot be counted" : `this Mac allows at most ${limit} runner(s) at once`;
+    log(`${start.name}: Declined: ${why}.`);
+    await report(start.id, { type: "declined", reason: "local_limit" });
+  }
+
+  /**
+   * Runner ids that count towards the limit: containers present, and launches that
+   * may still make one. Null when the engine cannot list its containers.
+   */
+  async function occupying(): Promise<Set<string> | null> {
     const listed = await docker.list();
-    const ids = new Set(listed.exitCode === 0 ? parseContainerList(listed.stdout).map((c) => c.runnerId || c.containerId) : []);
+    if (listed.exitCode !== 0) return null;
+    const ids = new Set(parseContainerList(listed.stdout).map((c) => c.runnerId || c.containerId));
     for (const current of launches.values()) if (!current.released) ids.add(current.runnerId);
     return ids;
   }
@@ -215,12 +232,8 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     if (launches.has(start.id)) return;
     const limit = await maxRunners();
     const present = await occupying();
-    if (!present.has(start.id) && present.size >= limit) {
-      // Before `claim`, so GitHub is never asked for a registration.
-      log(`${start.name}: Declined: this Mac allows at most ${limit} runner(s) at once.`);
-      await report(start.id, { type: "declined", reason: "local_limit" });
-      return;
-    }
+    // An engine that is down is for the checks to report; they come before the second look.
+    if (present && !present.has(start.id) && present.size >= limit) return decline(start, limit);
     const self: Launch = {
       runnerId: start.id,
       name: start.name,

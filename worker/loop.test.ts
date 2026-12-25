@@ -105,6 +105,21 @@ describe("run", () => {
     await finish();
   });
 
+  test("confirms that nothing is left when the claim does not match what it verified", async () => {
+    const { h, mac, finish } = await running();
+    h.app.request = ((original) => async (...args: Parameters<typeof original>) => {
+      const res = await original(...args);
+      if (!String(args[0]).endsWith("/claim") || res.status !== 200) return res;
+      return Response.json({ ...((await res.json()) as object), imageId: "sha256:" + "f".repeat(64) });
+    })(h.app.request.bind(h.app));
+    const id = await start(h);
+    // Unconfirmed, it would hold its slot.
+    await until(async () => (await runner(h, id)).containerRemoved === true);
+    expect((await runner(h, id)).stateReason).toContain("the claim did not match");
+    expect(mac.runnerRun).toBeUndefined();
+    await finish();
+  });
+
   test("handles stop", async () => {
     const { h, mac, finish } = await running();
     const id = await start(h);
@@ -362,6 +377,50 @@ describe("run with several runners", () => {
     await main(["limit", "1"], context.c.io);
     await until(async () => (await view(context.h)).capacity!.localMax === 1);
     await declined(context);
+    await context.finish();
+  });
+
+  test("a limit lowered while a start is being checked still holds", async () => {
+    const context = await pool(2);
+    const { h, mac, events } = context;
+    startOne(h);
+    await until(() => mac.containers.size === 1);
+    // The checks of the second one take as long as an image pull.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let checking = false;
+    const run = mac.run.bind(mac);
+    mac.run = async (argv, options) => {
+      if (argv[1] === "run" && argv.includes("--entrypoint")) {
+        checking = true;
+        await held;
+      }
+      return run(argv, options);
+    };
+    const next = startOne(h).id;
+    await until(() => checking);
+    expect(await main(["limit", "1"], context.c.io)).toBe(EXIT.ok);
+    release();
+    await until(async () => (await runner(h, next)).state === "failed");
+    expect((await runner(h, next)).stateReason).toStartWith("local_limit");
+    expect(events.filter((e) => e.path.endsWith(`/runners/${next}/claim`))).toHaveLength(0);
+    expect(h.github.jitCalls).toHaveLength(1);
+    expect(mac.containers.size).toBe(1);
+    await context.finish();
+  });
+
+  test("starts nothing while the containers already there cannot be counted", async () => {
+    const context = await pool(1);
+    const { h, mac, c } = context;
+    // Another runner's container that this process knows nothing about.
+    mac.containers.set("left", { id: "c99", name: "left", runnerId: "rnr_left", exit: () => {} });
+    mac.failures.set("docker ps", "Error response from daemon: timed out");
+    const next = startOne(h).id;
+    await until(async () => (await runner(h, next)).state === "failed");
+    mac.failures.clear();
+    expect(c.output()).toContain("cannot be counted");
+    expect(h.github.jitCalls).toHaveLength(0);
+    expect(mac.runnerRuns).toHaveLength(0);
     await context.finish();
   });
 
