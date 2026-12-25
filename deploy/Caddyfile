@@ -1,3 +1,16 @@
+{
+	# Keep the shared secret out of every log line. Caddy logs the request it
+	# sent upstream, headers included, when a response is cut short.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Forward-Auth-Secret delete
+			}
+		}
+	}
+}
+
 {$SITE_HOST} {
 	# For a private CA instead of a public certificate, uncomment the next line
 	# and give the Mac worker the root certificate with --ca-cert.
@@ -21,6 +34,8 @@
 		reverse_proxy app:3000 {
 			header_up Remote-User {http.auth.user.id}
 			header_up X-Forward-Auth-Secret {$FORWARD_AUTH_SECRET}
+			# The app has no use for the operator's password.
+			header_up -Authorization
 			# The live dashboard is a server-sent event stream.
 			flush_interval -1
 		}

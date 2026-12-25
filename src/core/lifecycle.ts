@@ -1,9 +1,15 @@
 /** How a runner ends: registration retirement, job correlation and worker reports. */
 import type { RunnerEventReport } from "../../shared/protocol";
-import { appendRunnerEvent, scrubText } from "../db/events";
+import { appendRunnerEvent, listRunnerEvents, scrubText } from "../db/events";
 import { ACTIVE_STATES, getRunner, isTerminal, transition, updateRunner, type Runner, type RunnerPatch } from "../db/runners";
 import type { Core } from "./context";
 import { errorMessage } from "./log";
+
+/**
+ * How long after a clean exit GitHub may still be catching up: the job not yet
+ * listed, the registration not yet removed. Until then the exit is not judged.
+ */
+export const EXIT_SETTLE_MS = 30_000;
 
 /** Cleanup flags of a runner that never had a container or a registration. */
 export const NEVER_LAUNCHED: RunnerPatch = { containerRemoved: true, registrationRetired: true };
@@ -128,6 +134,12 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
     return runner.state === "waiting"
       ? endRunner(core, runnerId, "finished", "stopped_before_job: Stopped by the operator before a job arrived.")
       : endRunner(core, runnerId, "failed", "stopped_before_start: Stopped by the operator before the runner came online.");
+  }
+  // A one-job runner exits cleanly only after its job. GitHub can take a moment
+  // to show that, so the reconciler asks again before this is called a failure.
+  if (exitCode === 0) {
+    const exited = listRunnerEvents(core.db, runnerId).find((event) => event.type === "container_exited");
+    if (exited && core.clock.now() - exited.at < EXIT_SETTLE_MS) return;
   }
   return endRunner(core, runnerId, "failed", `exited_before_job: The runner exited (code ${exitCode}) before taking a job.`);
 }

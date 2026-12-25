@@ -82,7 +82,9 @@ Any authenticating reverse proxy works (Authelia, Authentik, oauth2-proxy,
 It must also allow responses to stream (`/api/events`) and hold requests for at
 least 30 seconds (the Mac's long poll). If the proxy can add a secret header,
 set `FORWARD_AUTH_SECRET` (and `FORWARD_AUTH_SECRET_HEADER`): the app then
-ignores the identity header without it.
+ignores the identity header without it. Keep that header out of the proxy's
+logs: `deploy/Caddyfile` does this with a log filter. If the secret has ever
+appeared in a log, change it in `.env` and restart both containers.
 
 The repository root has a plain `compose.yaml` and `.env.example` for this case:
 it publishes the app on `127.0.0.1:3000` for a proxy on the same host.

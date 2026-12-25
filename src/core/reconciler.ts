@@ -14,8 +14,9 @@ import { errorMessage } from "./log";
 export const TICK_MS = 5_000;
 export const CONTAINER_START_TIMEOUT_MS = 2 * 60 * 1000;
 export const OFFLINE_GRACE_MS = 2 * 60 * 1000;
-/** How long after a run ends we still look for the job's conclusion. */
-const CONCLUSION_WINDOW_MS = 5 * 60 * 1000;
+/** How long after a runner ends we still look for its job and the job's conclusion. */
+export const CONCLUSION_WINDOW_MS = 5 * 60 * 1000;
+const RECENTLY_ENDED = 5;
 const CORRELATE_EVERY_MS = 15_000;
 
 export function createReconciler(core: Core) {
@@ -125,9 +126,10 @@ export function createReconciler(core: Core) {
       const runner = getActiveRunner(core.db);
       if (runner) await reconcile(runner, inContact);
 
-      const [latest] = listEndedRunners(core.db, 1);
-      if (latest?.jobRunId && latest.jobConclusion === null && core.clock.now() - latest.endedAt! < CONCLUSION_WINDOW_MS) {
-        await correlateThrottled(latest.id);
+      // GitHub can list a job, or its conclusion, some time after the runner has gone.
+      for (const ended of listEndedRunners(core.db, RECENTLY_ENDED)) {
+        if (ended.githubRunnerId === null || core.clock.now() - ended.endedAt! >= CONCLUSION_WINDOW_MS) continue;
+        if (ended.jobId === null || ended.jobConclusion === null) await correlateThrottled(ended.id);
       }
     } catch (error) {
       core.log.error("reconcile_failed", { error: errorMessage(error) });
