@@ -25,7 +25,8 @@ export function appManifest(baseUrl: string, isPublic: boolean) {
     public: isPublic,
     default_permissions: APP_PERMISSIONS,
     default_events: [],
-    hook_attributes: { url: `${baseUrl}/github-app/webhook`, active: false },
+    // No hook_attributes: Running Man receives no webhooks, and GitHub rejects a
+    // manifest whose webhook URL is a localhost address even when it is inactive.
   };
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { APP_URL, createHarness, launch, ready, TEST_PRIVATE_KEY } from "../../tests/support";
+import { appManifest } from "./github-app";
 
 const asOperator = { "Remote-User": "alice" };
 
@@ -18,6 +19,15 @@ describe("GitHub App manifest flow", () => {
     const manifest = manifestOf(await res.text());
     expect(manifest.default_permissions).toEqual({ administration: "write", actions: "read", metadata: "read" });
     expect(manifest.redirect_url).toBe(`${APP_URL}/github-app/created`);
+  });
+
+  test("declares no webhook, so a localhost APP_URL is accepted by GitHub", () => {
+    for (const url of ["http://localhost:3000", "https://runners.example.com"]) {
+      const manifest = appManifest(url, false) as Record<string, unknown>;
+      expect(manifest).not.toHaveProperty("hook_attributes");
+      expect(manifest.default_events).toEqual([]);
+      expect(JSON.stringify(manifest)).not.toContain("webhook");
+    }
   });
 
   test.each([["/github-app/new"], ["/github-app/created?code=x&state=y"], ["/github-app/installed?installation_id=1&state=y"]])(
