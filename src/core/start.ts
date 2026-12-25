@@ -11,7 +11,7 @@ import { getSettings } from "../db/settings";
 import { randomId, randomSecret } from "../secrets";
 import { POOL } from "./backoff";
 import { AppError, type Core } from "./context";
-import { failUnlaunched, logState, requestCleanup, retireRegistration } from "./lifecycle";
+import { failUnlaunched, logState, repoName, requestCleanup, retireRegistration } from "./lifecycle";
 import { errorMessage } from "./log";
 
 /** Issues a 2-minute launch ticket. Makes no GitHub call. Only the control step calls this. */
@@ -47,7 +47,7 @@ export async function stopRunner(core: Core, runnerId: string, confirmBusy: bool
   // A job may have arrived since the last reconciler tick.
   if (!confirmBusy && (runner.state === "starting" || runner.state === "waiting") && runner.githubRunnerId !== null) {
     try {
-      const status = await core.github.getRunner(runner.repoFullName, runner.githubRunnerId);
+      const status = await core.github.getRunner(repoName(core, runner), runner.githubRunnerId);
       if (status?.busy) {
         transition(core.db, runnerId, ["starting", "waiting"], "busy", core.clock.now(), { event: "busy" });
         core.bus.publish();

@@ -123,6 +123,13 @@
 
 ---
 
+## Phase 10: Decisions made on review
+
+- [X] T047 [US1] Withdraw idle runners when the repository stops being private or accessible, and let running jobs finish: `src/core/access.ts` (`refusal`, `watch`), `shared/capacity.ts`, `src/core/capacity.ts`, `src/core/claim.ts`, status `needs_action` in `shared/display.ts`, `src/core/snapshot.ts` and the dashboard; rate limits not taken for lost access in `src/github/client.ts`; tests in `src/core/trust.test.ts` (FR-042)
+- [X] T048 State the rule for unpairing a lost Mac as decided in `spec.md` FR-035 and `contracts/operator-api.md`; confirm in `src/routes/capacity.test.ts` and `src/routes/pairing.test.ts` that each of its conditions is tested (FR-035)
+
+---
+
 ## Dependencies
 
 - Phase 1 → Phase 2 → everything else.
@@ -132,7 +139,7 @@
 - US3 (T029–T032) needs US2's retirement (T025, T026).
 - US4 (T033–T037): T033 can start after Phase 2; T034–T037 after US3, because the status tables cover draining and drained.
 - US6 (T038–T042): T039–T041 can start any time after US1; T038 after US3; T042 last.
-- Polish after all stories.
+- Polish after all stories; Phase 10 after Polish.
 
 ## Parallel examples
 

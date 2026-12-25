@@ -40,13 +40,13 @@ export interface RunnerView {
 
 export type RunnerDisplay = "starting" | "idle" | "busy" | "draining" | "offline" | "failed" | "finished";
 export type StartCause = "operator" | "fill" | "replacement";
-export type RetireReason = "capacity_reduced" | "drain" | "local_limit";
+export type RetireReason = "capacity_reduced" | "drain" | "local_limit" | "repository_untrusted" | "repository_renamed";
 export type RunnerOutcome = "finished_after_job" | "retired" | "stopped" | "failed";
 export type JobResult =
   | { known: false }
   | { known: true; runId: number; jobId: number | null; url: string | null; conclusion: string | null };
 
-export type PoolStatus = "offline" | "draining" | "drained" | "stopped" | "failing" | "busy" | "starting" | "idle";
+export type PoolStatus = "offline" | "draining" | "drained" | "stopped" | "needs_action" | "failing" | "busy" | "starting" | "idle";
 
 export type CapacityEventType =
   | "started"
@@ -57,7 +57,9 @@ export type CapacityEventType =
   | "limit_reported"
   | "limit_lowered_target"
   | "launch_backoff"
-  | "launch_recovered";
+  | "launch_recovered"
+  | "access_lost"
+  | "access_restored";
 
 export interface CapacityEvent {
   id: number;

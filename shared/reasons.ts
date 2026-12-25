@@ -19,6 +19,7 @@ export type ReasonCode =
   | "repo_not_private"
   | "repo_unavailable"
   | "repo_renamed"
+  | "runner_access_missing"
   | "local_limit"
   | "engine_unavailable";
 
@@ -50,6 +51,7 @@ export const WHAT_TO_DO: Record<ReasonCode, string> = {
   github_unavailable: "Check the GitHub connection in Settings; GitHub may be temporarily unavailable.",
   repo_not_private: "Make the repository private again in GitHub, or Drain and connect another private repository.",
   repo_unavailable: "Give the GitHub App access to the repository again, or Drain and connect another one.",
+  runner_access_missing: "Approve the GitHub App's permissions for the repository again (Settings lists them), or Drain and connect another one.",
   repo_renamed: "Nothing to do. The next attempt uses the new name.",
   local_limit: "The Mac declined because of its local maximum. Raise it on the Mac with `running-man-worker limit <n>`, or lower the capacity.",
   engine_unavailable: "Start the container engine on the Mac.",

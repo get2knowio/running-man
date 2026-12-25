@@ -9,6 +9,7 @@ import type { RetireReason, StartCause } from "../../shared/snapshot";
 import { evaluateEngine, type EngineVerdict } from "../../shared/verification";
 import {
   appendCapacityEvent,
+  getAccessLoss,
   getCapacity,
   lowerTarget,
   MAC_LIMIT,
@@ -22,13 +23,15 @@ import { getRunner, isTerminal, listHostRunners, listSlotRunners, updateRunner, 
 import { getSettings } from "../db/settings";
 import type { ListedRunner } from "../github/client";
 import { POOL } from "./backoff";
-import { AppError, type Core } from "./context";
-import { cancelUnlaunched, requestCleanup, retireRegistration, yieldToJob } from "./lifecycle";
+import { AppError, securityEvent, type Core } from "./context";
+import { cancelUnlaunched, repoName, requestCleanup, retireRegistration, yieldToJob } from "./lifecycle";
 import { errorMessage } from "./log";
 import { launchRunner } from "./start";
 
 /** How long the Mac's own cleanup report may take before the server asks for it. */
 export const CLEANUP_OVERDUE_MS = 60_000;
+/** The least time between two attempts at a withdrawal that GitHub, having revoked access, may go on refusing. */
+export const WITHDRAW_RETRY_MS = 15_000;
 
 /** A listing of the repository's runners and when it was asked for; null when it could not be had. */
 export type Listing = { at: number; runners: ListedRunner[] } | null;
@@ -105,6 +108,7 @@ const toPlanRunner = (core: Core, runner: Runner): PlanRunner => ({
     runner.retireRequestedAt !== null ||
     runner.stopRequestedAt !== null ||
     listRunnerEvents(core.db, runner.id).some((event) => event.type === "container_exited"),
+  renamed: repoName(core, runner) !== runner.repoFullName,
 });
 
 /** Takes the runner's listener away from GitHub. Never the container: the Mac decides that. */
@@ -112,11 +116,15 @@ async function withdraw(core: Core, runnerId: string): Promise<void> {
   const runner = getRunner(core.db, runnerId)!;
   // Without an id the claim is still under way, and withdraws the registration itself.
   if (isTerminal(runner.state) || runner.registrationRetired === true || runner.githubRunnerId === null) return;
+  const key = `withdraw:${runnerId}`;
+  const failedAt = core.sent.get(key);
+  if (failedAt !== undefined && core.clock.now() - failedAt < WITHDRAW_RETRY_MS) return;
   let result;
   try {
-    result = await core.github.retireIdleRunner(runner.repoFullName, runner.githubRunnerId);
+    result = await core.github.retireIdleRunner(repoName(core, runner), runner.githubRunnerId);
   } catch (error) {
-    // Not knowing permits nothing; asked again at the next tick.
+    // Not knowing permits nothing; asked again at the next tick, or later when it may never be allowed.
+    if (core.access.refusal()) core.sent.set(key, core.clock.now());
     core.log.warn("retirement", { runnerId, outcome: "unknown", error: errorMessage(error) });
     return;
   }
@@ -212,6 +220,25 @@ async function confirmDrain(core: Core, host: Host, listing: Listing): Promise<v
   core.bus.publish();
 }
 
+/** Writes down that the repository stopped being one to serve, or is one again. Once per change. */
+function noteAccess(core: Core, host: Host): void {
+  const { accessOk } = core.access.current();
+  const refusal = core.access.refusal();
+  const recorded = getAccessLoss(core.db, host.id);
+  const now = core.clock.now();
+  if (refusal && refusal !== recorded) {
+    const unfinished = listSlotRunners(core.db, host.id).filter((r) => !isTerminal(r.state));
+    if (!getCapacity(core.db, host.id).enabled && !unfinished.length) return;
+    const busy = unfinished.filter((r) => r.state === "busy").length;
+    appendCapacityEvent(core.db, host.id, "access_lost", now, { reason: refusal, withdrawing: unfinished.length - busy, busy });
+    securityEvent(core, "repository_untrusted", { hostId: host.id, detail: { error: refusal } });
+  } else if (accessOk === true && recorded !== null) {
+    appendCapacityEvent(core.db, host.id, "access_restored", now);
+    core.log.info("access_restored", { hostId: host.id });
+  } else return;
+  core.bus.publish();
+}
+
 /** One pass: lower, launch, retire, confirm. Safe to run at any time. */
 export async function runCapacityStep(core: Core, listing: Listing = null): Promise<void> {
   const host = getPairedHost(core.db);
@@ -219,16 +246,20 @@ export async function runCapacityStep(core: Core, listing: Listing = null): Prom
   lowerTarget(core.db, host.id, host.maxRunners ?? 1, core.clock.now());
   askAboutUnconfirmed(core, host);
 
-  // Ask about the repository only when something could be launched.
   const before = getCapacity(core.db, host.id);
   const wanted = effectiveCapacity(before.enabled, before.target, host.maxRunners);
-  if (isInContact(host, core.clock.now()) && listSlotRunners(core.db, host.id).length < wanted) {
-    await core.access.refreshIfStale();
+  const slots = listSlotRunners(core.db, host.id);
+  // Ask about the repository when something could be launched, and keep asking while a
+  // runner could take a job from it. A drain withdraws them whatever the answer.
+  if (isInContact(host, core.clock.now()) && slots.length < wanted) await core.access.refreshIfStale();
+  else if ((before.enabled || before.drainRequestedAt === null) && slots.some((r) => !isTerminal(r.state))) {
+    await core.access.watch();
   }
 
   // No await between deciding and launching.
   const current = getPairedHost(core.db);
   if (current?.id !== host.id) return;
+  noteAccess(core, host);
   const capacity = getCapacity(core.db, host.id);
   const plan = planCapacity({
     enabled: capacity.enabled,
@@ -246,15 +277,24 @@ export async function runCapacityStep(core: Core, listing: Listing = null): Prom
     launchRunner(core, current, startCause(listHostRunners(core.db, host.id), capacity));
   }
 
-  const reason: RetireReason = !capacity.enabled ? "drain" : capacity.updatedBy === MAC_LIMIT ? "local_limit" : "capacity_reduced";
+  const untrusted = core.access.refusal() !== null;
+  const draining = !capacity.enabled && capacity.drainRequestedAt !== null;
+  const reasonFor = (runner: Runner): RetireReason => {
+    if (draining) return "drain";
+    if (untrusted) return "repository_untrusted";
+    if (repoName(core, runner) !== runner.repoFullName) return "repository_renamed";
+    return capacity.updatedBy === MAC_LIMIT ? "local_limit" : "capacity_reduced";
+  };
   // Withdrawals that did not get an answer are asked again.
   const pending = listSlotRunners(core.db, host.id).filter((r) => !isTerminal(r.state) && r.retireRequestedAt !== null);
   for (const runner of pending) await withdraw(core, runner.id);
   for (const id of plan.retire) {
     // Each withdrawal waits for GitHub. A Resume or another capacity since then has its own pass coming.
     const { enabled, target } = getCapacity(core.db, host.id);
-    if (enabled !== capacity.enabled || target !== capacity.target) break;
-    await retire(core, id, reason);
+    const changed = enabled !== capacity.enabled || target !== capacity.target;
+    // What the operator asks for does not make an untrusted repository one to serve.
+    if (untrusted ? core.access.refusal() === null : changed) break;
+    await retire(core, id, reasonFor(getRunner(core.db, id)!));
   }
 
   await confirmDrain(core, host, listing);

@@ -4,6 +4,7 @@ import type { RetireReason } from "../../shared/snapshot";
 import type { JobMatch } from "../github/client";
 import { appendRunnerEvent, listRunnerEvents, scrubText } from "../db/events";
 import { ACTIVE_STATES, getRunner, isTerminal, transition, updateRunner, type Runner, type RunnerPatch } from "../db/runners";
+import { getSettings } from "../db/settings";
 import { noteRunnerAvailable, noteRunnerEnded } from "./backoff";
 import type { Core } from "./context";
 import { errorMessage } from "./log";
@@ -16,6 +17,15 @@ export const EXIT_SETTLE_MS = 30_000;
 
 /** Cleanup flags of a runner that never had a container or a registration. */
 export const NEVER_LAUNCHED: RunnerPatch = { containerRemoved: true, registrationRetired: true };
+
+/**
+ * What to call the runner's repository when asking GitHub. After a rename the
+ * name it was launched under may belong to another repository.
+ */
+export function repoName(core: Core, runner: Pick<Runner, "repoId" | "repoFullName">): string {
+  const { repo } = getSettings(core.db);
+  return repo?.id === runner.repoId ? repo.fullName : runner.repoFullName;
+}
 
 export function logState(core: Core, runnerId: string): void {
   const runner = getRunner(core.db, runnerId);
@@ -89,9 +99,9 @@ export async function retireRegistration(core: Core, runnerId: string): Promise<
     let githubRunnerId = runner.githubRunnerId;
     // GitHub may have registered a claimed runner although its answer never arrived.
     if (githubRunnerId === null && runner.launchClaimedAt !== null) {
-      githubRunnerId = await core.github.findRunnerId(runner.repoFullName, runner.name);
+      githubRunnerId = await core.github.findRunnerId(repoName(core, runner), runner.name);
     }
-    if (githubRunnerId !== null) await core.github.deleteRunner(runner.repoFullName, githubRunnerId);
+    if (githubRunnerId !== null) await core.github.deleteRunner(repoName(core, runner), githubRunnerId);
   } catch (error) {
     retired = false;
     detail.error = errorMessage(error);
@@ -117,6 +127,7 @@ export async function endRunner(core: Core, runnerId: string, state: "finished" 
   if (!ended) return;
   core.sent.delete(`stop:${runnerId}`);
   core.sent.delete(`retire:${runnerId}`);
+  core.sent.delete(`withdraw:${runnerId}`);
   noteRunnerEnded(core, getRunner(core.db, runnerId)!);
   logState(core, runnerId);
   core.bus.publish();
@@ -135,7 +146,7 @@ export function recordJob(core: Core, runnerId: string, job: JobMatch): void {
 export async function correlateJob(core: Core, runnerId: string): Promise<Runner> {
   const runner = getRunner(core.db, runnerId)!;
   try {
-    const job = await core.github.findJobForRunner(runner.repoFullName, runner.name, runner.jobRunId);
+    const job = await core.github.findJobForRunner(repoName(core, runner), runner.name, runner.jobRunId);
     if (job) recordJob(core, runnerId, job);
   } catch (error) {
     core.log.warn("job_correlation_failed", { runnerId, error: errorMessage(error) });
@@ -156,7 +167,7 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
   let removedByGitHub = false;
   if (runner.githubRunnerId !== null && runner.registrationRetired !== true) {
     try {
-      removedByGitHub = (await core.github.getRunner(runner.repoFullName, runner.githubRunnerId)) === null;
+      removedByGitHub = (await core.github.getRunner(repoName(core, runner), runner.githubRunnerId)) === null;
     } catch (error) {
       core.log.warn("runner_lookup_failed", { runnerId, error: errorMessage(error) });
     }

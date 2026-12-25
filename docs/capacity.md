@@ -43,6 +43,7 @@ It is a limit on the number of runners, not on CPU, memory or disk.
 | starting | Fewer runners are ready than wanted. A reason is shown when nothing can be started. |
 | idle | The wanted number of runners are ready. |
 | busy | At least one runner is running a job. |
+| needs action | GitHub says the repository may no longer be served. See below. |
 | failing | Runners could not be started. The reason and the time of the next attempt are shown. The delay grows from 10 seconds to 5 minutes; changing the capacity, Drain or Resume clears it. |
 | draining | Drain was asked for. The list says what is still awaited. |
 | drained | GitHub and the Mac have both confirmed that nothing is left. |
@@ -63,6 +64,29 @@ the pool is never shown as drained, no runner is reported as removed, and a
 runner whose container was never confirmed gone keeps its slot. When the Mac
 returns it reports what is really there. If a slot stays held, use
 **Retry cleanup**, or run `docker rm -f <runner name>` on the Mac.
+
+## When the repository is no longer private or reachable
+
+Running Man checks about once a minute that the repository is still private and
+that the GitHub App may still manage its runners. When GitHub says no:
+
+- idle runners, and runners still starting, are withdrawn;
+- a job that is already running finishes;
+- nothing is replaced, and the pool shows **needs action** with the reason.
+
+Make the repository private again, or give the GitHub App its access back.
+Runners then start again by themselves within about a minute, at the capacity
+you had. To use another repository instead, **Drain** first. If you do not want
+runners to come back, **Drain** as well.
+
+Two limits to know. A runner can still take a job in the minute before the change
+is noticed, and that job runs to its end; **Stop** ends it. And when the App has
+lost its permissions, GitHub may refuse to remove a runner: the dashboard then
+names it, and **Stop** removes it from the Mac.
+
+If GitHub does not answer at all, idle runners stay. Not knowing is not a no.
+After 5 minutes without an answer nothing new is started. A renamed repository
+needs no action: idle runners are replaced under its new name.
 
 ## Changing the repository, label or image
 

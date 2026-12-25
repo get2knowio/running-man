@@ -35,6 +35,8 @@ export interface PlanRunner {
   createdAt: number;
   /** Already on its way out: being retired or stopped, or its container has exited. */
   leaving: boolean;
+  /** Launched under a name the repository no longer has. */
+  renamed: boolean;
 }
 
 export interface PlanInput {
@@ -81,18 +83,24 @@ export function planCapacity(input: PlanInput): Plan {
   const effective = effectiveCapacity(input.enabled, input.target, input.localMax);
 
   let retire: string[] = [];
-  if (input.enabled || input.drainRequested) {
+  // GitHub has said that the repository may no longer be served, which is not the same as not knowing.
+  const untrusted = input.accessOk === false;
+  if (input.enabled || input.drainRequested || untrusted) {
     // Containers of ended runners are not counted here: they must not cost a working runner.
     const staying = input.runners.filter((runner) => !isEnded(runner.state) && !runner.leaving);
-    const excess = staying.length - effective;
+    const outdated = staying.filter((runner) => runner.renamed && RETIRE_RANK[runner.state] !== undefined);
+    const excess = staying.length - outdated.length - (untrusted ? 0 : effective);
+    retire = outdated.map((runner) => runner.id);
     if (excess > 0) {
       // Runners come oldest first; reversed, a tie in creation time still goes to the newer.
-      retire = staying
-        .reverse()
-        .filter((runner) => RETIRE_RANK[runner.state] !== undefined)
-        .sort((a, b) => RETIRE_RANK[a.state]! - RETIRE_RANK[b.state]! || b.createdAt - a.createdAt)
-        .slice(0, excess)
-        .map((runner) => runner.id);
+      retire.push(
+        ...staying
+          .reverse()
+          .filter((runner) => RETIRE_RANK[runner.state] !== undefined && !outdated.includes(runner))
+          .sort((a, b) => RETIRE_RANK[a.state]! - RETIRE_RANK[b.state]! || b.createdAt - a.createdAt)
+          .slice(0, excess)
+          .map((runner) => runner.id)
+      );
     }
   }
 

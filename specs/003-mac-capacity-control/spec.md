@@ -28,7 +28,7 @@ The word "pool" in this spec is new design on the 002 architecture (server decid
 
 ### Session 2026-12-25
 
-Answered unattended: the user was not available interactively, so for every question the recommended, most defensible option was chosen and accepted automatically. The first two entries record decisions the user has already stated and that take precedence over the source prompt's wording.
+Answered unattended: the user was not available interactively, so for every question the recommended, most defensible option was chosen and accepted automatically. The first two entries record decisions the user has already stated and that take precedence over the source prompt's wording; the last two record decisions the user made afterwards, on review.
 
 - Q: What is Running Man's relationship to Hola in this feature? → A: None built in, as in 002. "On Hola" in the prompt is read as "on the Running Man server/dashboard"; the reference installation is ordinary container tooling behind an authenticating reverse proxy, and Hola remains an optional deployment recipe (user decision, carried from 2026-12-24).
 - Q: Does "runner pool" bring back the earlier pool features? → A: No. The earlier pool, scaling and remote-engine implementation was removed in 002 and stays removed. "Pool" here means the runners the one paired Mac keeps ready, designed afresh on the 002 architecture (user decision).
@@ -37,6 +37,8 @@ Answered unattended: the user was not available interactively, so for every ques
 - Q: Can capacity be set to zero, and what does Resume restore? → A: Capacity is a number from 1 up to the local maximum. Zero is reached only through **Drain**, so there is always a non-zero capacity for **Resume** to restore. Changing the capacity while drained changes what Resume will restore and starts nothing (auto-accepted).
 - Q: Are Start, Resume and a capacity change accepted while the Mac is not in contact? → A: Yes. They record what the operator wants; the dashboard says the Mac is offline and that nothing will start until it is back. Drain is always accepted. No action is ever reported as having taken effect on the Mac until the Mac confirms it (auto-accepted).
 - Q: What if replacement runners keep failing to start (for example the image is not ARM64, or the container engine is stopped)? → A: Running Man keeps trying, waiting longer after each consecutive failure (up to 5 minutes between attempts), and shows the reason and when it will try next. A runner that comes online, or an operator change to the desired state, resets the wait. It never gives up silently and never retries in a tight loop (auto-accepted).
+- Q: What happens to runners that are already idle when the trusted repository stops being private, or the GitHub connection loses access to it? → A: User decision: when the trusted repository stops being private or accessible, idle runners are withdrawn automatically; a running job is allowed to finish. What was asked for (started, capacity) stays saved, and runners start again by themselves once a check passes, as already happens after a claim is refused for the same reason. A check GitHub does not answer withdraws nothing (user decision; FR-042).
+- Q: When may a Mac that is not coming back be unpaired? → A: User decision: while the Mac is out of contact it may be unpaired once the pool is not started, no runner is unfinished and every GitHub registration is recorded as removed. Only a container that the unreachable Mac never confirmed removed is disregarded (user decision; FR-035).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -56,6 +58,7 @@ The operator opens the dashboard, sees the connected repository and the paired M
 4. **Given** replacement runners fail several times in a row, **When** the operator looks at the dashboard, **Then** they see the reason for the latest failure and when the next attempt will be made, and attempts are spaced further apart rather than repeating immediately.
 5. **Given** the pool is started and the server restarts, **When** it is running again, **Then** the desired capacity is unchanged, runners that were idle or busy are shown in their true state, and no extra runner is started.
 6. **Given** every runner the pool starts, **When** its record is inspected, **Then** it shows that the native-ARM64 checks were measured and passed for that runner specifically, not inherited from an earlier one.
+7. **Given** a started pool with one idle and one busy runner, **When** the repository is made public, **Then** within about a minute, and with no dashboard open, the idle runner is withdrawn, the busy runner finishes its job and its result is recorded, neither is replaced, and the pool shows that it needs action, why, and what to do; **When** the repository is private again, **Then** runners start again without an operator action in Running Man.
 
 ---
 
@@ -169,7 +172,11 @@ Someone with a suitable Mac follows a written procedure — two slots, three que
 - **An older worker that does not report a local maximum**: treated as allowing one runner.
 - **Replacement fails every time** (wrong image, engine down, GitHub access lost): attempts are spaced out up to five minutes apart; the dashboard shows the latest reason and the next attempt time.
 - **The operator stops one runner by hand**: it is cleaned up as in 002 (with the busy warning), and because the pool is started it is replaced. To have fewer runners, lower the capacity or drain.
-- **The operator wants to change the repository, the deployment label, the runner image, or unpair the Mac**: allowed only once the pool is drained and confirmed empty; the dashboard explains that draining comes first.
+- **The operator wants to change the repository, the deployment label, the runner image, or unpair the Mac**: allowed only once the pool is drained and confirmed empty; the dashboard explains that draining comes first. The one exception is unpairing a Mac that is out of contact, next.
+- **The Mac is lost and will never confirm that its containers are gone**: it can still be unpaired once the pool is not started, no runner is unfinished and every GitHub registration is recorded as removed. The operator drains and stops the runners still listed; each is given up after 2 minutes without contact. A container that can take no new job may be left on that Mac.
+- **The repository is made public, or the GitHub connection loses access to it, while runners are idle**: they are withdrawn, registration first; a job already running finishes. Until the change is noticed, up to about a minute, an idle runner can still take a job, and that job is then allowed to finish. If GitHub refuses the withdrawal because access is gone, the runner stays listed as still being withdrawn, the dashboard says so, and the operator can **Stop** it.
+- **GitHub cannot be reached, or answers only that it is asked too often**: this is not an answer about the repository. No idle runner is withdrawn because of it; after 5 minutes without an answer nothing new is started either.
+- **The repository is renamed**: it is still the trusted repository. Idle runners launched under the old name are replaced by ones under the new name; the pool needs no action.
 - **GitHub is unreachable**: desired state is still accepted and saved; runner states that depend on GitHub are shown as last known; a drain is not shown as complete until GitHub can confirm.
 - **Cleanup of an ended runner is unconfirmed or partly failed**: that runner keeps holding its slot (so the Mac is never over-committed) and is shown as needing cleanup, with the retry offered in 002.
 - **Upgrade from 002 while a runner is waiting or busy**: that runner continues and is cleaned up normally; the pool is not started by the upgrade, so nothing replaces it until the operator clicks **Start**.
@@ -227,13 +234,13 @@ Someone with a suitable Mac follows a written procedure — two slots, three que
 **What the dashboard shows**
 
 - **FR-028**: The dashboard MUST show, for the paired Mac: its name; the time of last contact; its architecture as established by measurement and when that was last verified; whether its container engine is available, as measured on the Mac, and when; the connected repository; the desired capacity; the actual capacity broken down into starting, idle and busy; and the local maximum.
-- **FR-029**: The dashboard MUST show the pool's condition in plain language as exactly one of: not started, starting, idle, busy, draining, drained, offline, or failing to start — with offline taking precedence whenever the Mac is not in contact.
+- **FR-029**: The dashboard MUST show the pool's condition in plain language as exactly one of: not started, starting, idle, busy, draining, drained, offline, failing to start, or needs action (FR-042) — with offline taking precedence whenever the Mac is not in contact.
 - **FR-030**: For each runner the dashboard MUST show its name, its state in plain language (starting, idle, busy, draining, offline, failed or finished), the time of its last state change, and — when it failed or could not be cleaned up — a reason that states what went wrong, what was observed, and what the operator can do.
 - **FR-031**: The dashboard MUST present how the runner itself ended (finished after a job, retired, stopped by the operator, or failed) separately from the conclusion of the GitHub job it handled. When the job is known it MUST link to the run and show its conclusion; when it is not known it MUST say "unknown" and MUST NOT infer a job result from how the runner ended.
 - **FR-032**: The dashboard MUST update without a manual reload, and after a reload MUST show the saved desired state and the current known state.
 - **FR-033**: The dashboard MUST keep showing recently ended runners, with the information in FR-030 and FR-031, so the operator can see what happened to earlier jobs.
 - **FR-034**: An authenticated operator MUST still be able to stop an individual runner as in 002 (a busy runner only after an explicit warning and confirmation). While the pool is started, a stopped runner is replaced under FR-018.
-- **FR-035**: Changing the repository, the deployment label or the runner image, and unpairing the Mac, MUST be possible only while the pool is drained and confirmed empty; otherwise the dashboard MUST explain that the pool has to be drained first.
+- **FR-035**: Changing the repository, the deployment label or the runner image, and unpairing the Mac, MUST be possible only while the pool is drained and confirmed empty; otherwise the dashboard MUST explain that the pool has to be drained first. Unpairing a Mac that is **out of contact** MUST be possible when the pool is not started, no runner is unfinished and every GitHub registration of its runners is recorded as removed: only a container that the Mac has not confirmed removed is disregarded, because a lost Mac can never confirm it.
 
 **Isolation**
 
@@ -249,6 +256,10 @@ Someone with a suitable Mac follows a written procedure — two slots, three que
 - **FR-039**: The project MUST include a written two-slot acceptance procedure covering: three queued jobs with at most two concurrent runners; the third job on a fresh runner; a drain during a long job; both slots reaching zero; a new job waiting until Resume; and a stopped or disconnected worker never shown as confirmed stopped. Redacted evidence of a live run MUST be saved with the feature, or each step MUST be explicitly marked as pending rather than implied to have passed.
 - **FR-040**: This feature supersedes the one-runner-at-a-time rules of 002: its single **Start one runner** action (002 FR-023), its ban on automatic replacement and on a second runner (002 FR-029), its "no replacement occurred" outcome (002 SC-009), and the part of 002 FR-039 that limits the dashboard to that action. Upgrading an existing installation MUST preserve the GitHub connection, the Mac pairing and the runner history; MUST leave the pool not started, so that nothing starts until the operator clicks **Start**; and MUST let a runner that was active during the upgrade finish and be cleaned up normally.
 - **FR-041**: Work this feature defers MUST be recorded as tracked issues in the project's repository rather than as notes in the code.
+
+**When the repository can no longer be trusted**
+
+- **FR-042**: While any runner is unfinished, the system MUST check at least about once a minute, whether or not a dashboard is open, that the connected repository is still private and that the GitHub connection can still manage its runners. When GitHub answers that it is not, the system MUST withdraw every runner that has not taken a job, by the retirement rules of FR-021 and FR-022; MUST let a running job finish; MUST NOT register or start any runner; MUST show that the pool needs action, with the reason and what to do; MUST keep the desired state; and MUST record the change under FR-038. Runners MUST start again by themselves only once a check passes. A check that gets no answer MUST NOT withdraw anything.
 
 ### Key Entities
 
@@ -284,6 +295,7 @@ Someone with a suitable Mac follows a written procedure — two slots, three que
 - **SC-013**: An inspection of two job containers running at the same time finds no shared files, no network reachability from one to the other, and no pairing credential, long-lived GitHub credential or container-engine control channel in either.
 - **SC-014**: After the one-time setup from 002, the operator performs Start, a capacity change, Drain and Resume entirely from the dashboard, with no terminal use and no edit to any workflow file.
 - **SC-015**: Redacted evidence for each step of the two-slot test is saved with the feature, or each step is explicitly marked "live validation pending".
+- **SC-016**: After the repository is made public with GitHub reachable, no idle runner of the pool is left registered 90 seconds later, with no dashboard open, and no running job was interrupted.
 
 ## Assumptions
 

@@ -110,6 +110,28 @@ describe("Octokit GitHubPort", () => {
     expect(await github.checkRunnerAccess("o/r")).toEqual({ ok: false, missing: [MISSING_REPOSITORY] });
   });
 
+  test("does not take a rate limit for missing access, nor a partial list for a missing repository", async () => {
+    const limits: Array<Record<string, string>> = [{ "x-ratelimit-remaining": "0" }, { "retry-after": "60" }];
+    for (const headers of limits) {
+      const limited = setup(() => Response.json({ message: "Forbidden" }, { status: 403, headers }));
+      await expect(limited.github.checkRunnerAccess("o/r")).rejects.toThrow();
+      const noToken = createOctokitGitHub({
+        installationToken: async () => {
+          throw Object.assign(new Error("no token"), { status: 403, response: { headers } });
+        },
+        forgetToken: () => {},
+      });
+      await expect(noToken.getRepo(1)).rejects.toThrow("no token");
+    }
+    const secondary = setup(() => Response.json({ message: "You have exceeded a secondary rate limit" }, { status: 403 }));
+    await expect(secondary.github.checkRunnerAccess("o/r")).rejects.toThrow();
+
+    const page = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, full_name: `o/r${i}`, private: true }));
+    const huge = setup(() => Response.json({ repositories: page }));
+    await expect(huge.github.getRepo(5000)).rejects.toThrow("more repositories");
+    expect(await huge.github.getRepo(5)).toMatchObject({ id: 5 });
+  });
+
   test("finds a registration by its exact name", async () => {
     const { github } = setup(() =>
       Response.json({ total_count: 2, runners: [{ id: 1, name: "rm-x-2" }, { id: 2, name: "rm-x" }] })

@@ -22,6 +22,8 @@ export interface PoolStatusInput {
   lastFailureReason: string | null;
   waitingFor: string[];
   holdSentence: string | null;
+  /** What the operator has to put right before anything can start again. */
+  needsAction: string | null;
   now: number;
 }
 
@@ -43,6 +45,7 @@ export function poolStatus(pool: PoolStatusInput): { status: PoolStatus; sentenc
     }
     return { status: "stopped", sentence: "Not started." };
   }
+  if (pool.needsAction !== null) return { status: "needs_action", sentence: `Needs action — ${pool.needsAction}` };
   if (pool.nextLaunchAt !== null && pool.now < pool.nextLaunchAt) {
     return {
       status: "failing",

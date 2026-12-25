@@ -12,7 +12,7 @@ import type { ListedRunner } from "../github/client";
 import { noteRunnerAvailable } from "./backoff";
 import { runCapacityStep, type Listing } from "./capacity";
 import type { Core } from "./context";
-import { correlateJob, endRunner, failUnlaunched, finalizeExit, logState, recordJob, requestCleanup, yieldToJob } from "./lifecycle";
+import { correlateJob, endRunner, failUnlaunched, finalizeExit, logState, recordJob, repoName, requestCleanup, yieldToJob } from "./lifecycle";
 import { errorMessage } from "./log";
 
 export const TICK_MS = 5_000;
@@ -61,7 +61,7 @@ export function createReconciler(core: Core) {
     const due = (r: Runner) =>
       now - (correlatedAt.get(r.id) ?? -Infinity) >= Math.max(CORRELATE_EVERY_MS, r.endedAt === null ? 0 : (now - r.endedAt) / 2);
     for (const id of correlatedAt.keys()) if (!runners.some((r) => r.id === id)) correlatedAt.delete(id);
-    for (const [repo, group] of Map.groupBy(runners, (r) => r.repoFullName)) {
+    for (const [repo, group] of Map.groupBy(runners, (r) => repoName(core, r))) {
       if (!group.some(due) || now - (searchedAt.get(repo) ?? -Infinity) < CORRELATE_EVERY_MS) continue;
       searchedAt.set(repo, now);
       for (const runner of group) correlatedAt.set(runner.id, now);
@@ -209,12 +209,11 @@ export function createReconciler(core: Core) {
 
     const listings = new Map<string, Listing>();
     for (const runner of active) {
-      if (runner.githubRunnerId !== null && !listings.has(runner.repoFullName)) {
-        listings.set(runner.repoFullName, await list(runner.repoFullName));
-      }
+      const repo = repoName(core, runner);
+      if (runner.githubRunnerId !== null && !listings.has(repo)) listings.set(repo, await list(repo));
     }
     for (const runner of active) {
-      const listing = listings.get(runner.repoFullName);
+      const listing = listings.get(repoName(core, runner));
       const status = listing ? (listing.runners.find((r) => r.id === runner.githubRunnerId) ?? null) : undefined;
       const current = getRunner(core.db, runner.id)!;
       // Registered after the listing was asked for: it says nothing about this one.

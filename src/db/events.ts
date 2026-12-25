@@ -31,7 +31,8 @@ export type SecurityEventKind =
   | "pair_invalid"
   | "pair_expired"
   | "pair_reused"
-  | "worker_bad_token";
+  | "worker_bad_token"
+  | "repository_untrusted";
 
 export interface RunnerEvent {
   id: number;

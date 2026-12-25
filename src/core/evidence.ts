@@ -47,7 +47,13 @@ export function buildEvidence(core: Core, runnerId: string, includeRepo: boolean
   const runner = getRunner(core.db, runnerId)!;
   const host = getHost(core.db, runner.hostId);
   const events = listRunnerEvents(core.db, runnerId);
-  const scrub = scrubber([runner.createdBy, runner.stopRequestedBy, host?.pairedBy], [runner.repoFullName], includeRepo);
+  const { repo } = getSettings(core.db);
+  const scrub = scrubber(
+    [runner.createdBy, runner.stopRequestedBy, host?.pairedBy],
+    // The repository may have been renamed since.
+    [runner.repoFullName, ...(repo ? [repo.fullName] : [])],
+    includeRepo
+  );
 
   return scrub({
     generatedAt: new Date(core.clock.now()).toISOString(),

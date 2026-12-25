@@ -70,9 +70,18 @@ export const MISSING_REPOSITORY = "Access to the repository for the GitHub App i
 /** The repository's default runner group. */
 export const DEFAULT_RUNNER_GROUP_ID = 1;
 export const JIT_WORK_FOLDER = "_work";
+const MAX_REPO_PAGES = 20;
 
 export const isHttpStatus = (error: unknown, ...statuses: number[]) =>
   typeof error === "object" && error !== null && statuses.includes((error as { status?: number }).status ?? 0);
+
+/** GitHub answers 403 when it is asked too often as well. That says nothing about access. */
+function isRateLimited(error: unknown): boolean {
+  if (!isHttpStatus(error, 403)) return false;
+  const { message, response } = error as { message?: string; response?: { headers?: Record<string, unknown> } };
+  const headers = response?.headers ?? {};
+  return headers["retry-after"] !== undefined || String(headers["x-ratelimit-remaining"]) === "0" || /rate limit/i.test(message ?? "");
+}
 
 /** GitHub no longer issues tokens for the installation: uninstalled, suspended or deleted. */
 class InstallationRevokedError extends Error {}
@@ -94,7 +103,7 @@ export function createOctokitGitHub(
 
   async function client() {
     const { token, permissions } = await credentials.installationToken().catch((error) => {
-      if (isHttpStatus(error, 401, 403, 404)) throw new InstallationRevokedError(error.message);
+      if (isHttpStatus(error, 401, 403, 404) && !isRateLimited(error)) throw new InstallationRevokedError(error.message);
       throw error;
     });
     const octokit = new Octokit({
@@ -124,7 +133,7 @@ export function createOctokitGitHub(
   async function listRepos(): Promise<RepoInfo[]> {
     const { octokit } = await client();
     const repos: RepoInfo[] = [];
-    for (let page = 1; page <= 20; page++) {
+    for (let page = 1; page <= MAX_REPO_PAGES; page++) {
       const { data } = await octokit.request("GET /installation/repositories", { per_page: 100, page });
       repos.push(...data.repositories.map((r) => ({ id: Number(r.id), fullName: r.full_name, private: r.private })));
       if (data.repositories.length < 100) break;
@@ -164,7 +173,14 @@ export function createOctokitGitHub(
   return {
     listPrivateRepos: async () => (await listRepos()).filter((repo) => repo.private),
 
-    getRepo: (repoId) => unlessRevoked(null, async () => (await listRepos()).find((repo) => repo.id === repoId) ?? null),
+    getRepo: (repoId) =>
+      unlessRevoked(null, async () => {
+        const repos = await listRepos();
+        const found = repos.find((repo) => repo.id === repoId);
+        // Missing from a partial list is not the same as out of reach.
+        if (!found && repos.length >= MAX_REPO_PAGES * 100) throw new Error("The installation has more repositories than can be listed.");
+        return found ?? null;
+      }),
 
     checkRunnerAccess: (repoFullName) =>
       unlessRevoked({ ok: false, missing: [MISSING_REPOSITORY] }, async () => {
@@ -179,7 +195,7 @@ export function createOctokitGitHub(
           try {
             await octokit.request(route, { ...split(repoFullName), per_page: 1 });
           } catch (error) {
-            if (!isHttpStatus(error, 403, 404)) throw error;
+            if (!isHttpStatus(error, 403, 404) || isRateLimited(error)) throw error;
             missing.push(label);
           }
         };

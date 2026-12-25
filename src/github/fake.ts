@@ -26,6 +26,9 @@ export class FakeGitHub implements GitHubPort {
   jitCalls: Array<{ repoFullName: string; name: string; labels: string[] }> = [];
   deleteCalls: number[] = [];
   listCalls = 0;
+  repoCalls = 0;
+  /** Every attempt to withdraw a registration, in order. */
+  retireCalls: Array<{ repoFullName: string; runnerId: number }> = [];
   /** Runs just before a registration is withdrawn, to script a job arriving at that moment. */
   beforeRetire: ((runner: FakeRunner) => void) | null = null;
   /** Method names that should currently fail. */
@@ -42,6 +45,7 @@ export class FakeGitHub implements GitHubPort {
   }
 
   async getRepo(repoId: number) {
+    this.repoCalls++;
     this.guard("getRepo");
     return this.repos.find((repo) => repo.id === repoId) ?? null;
   }
@@ -90,7 +94,8 @@ export class FakeGitHub implements GitHubPort {
       .map(({ id, name, status, busy }) => ({ id, name, status, busy }));
   }
 
-  async retireIdleRunner(_repoFullName: string, runnerId: number): Promise<"retired" | "busy"> {
+  async retireIdleRunner(repoFullName: string, runnerId: number): Promise<"retired" | "busy"> {
+    this.retireCalls.push({ repoFullName, runnerId });
     this.guard("retireIdleRunner");
     const runner = this.runners.get(runnerId);
     if (runner) this.beforeRetire?.(runner);
@@ -116,6 +121,13 @@ export class FakeGitHub implements GitHubPort {
     const runner = [...this.runners.values()].find((candidate) => candidate.name === name);
     if (!runner) throw new Error(`No fake runner named ${name}`);
     return runner;
+  }
+
+  /** GitHub keeps the registrations; only the name changes. */
+  renameRepo(repoId: number, fullName: string) {
+    const repo = this.repos.find((candidate) => candidate.id === repoId)!;
+    for (const runner of this.runners.values()) if (runner.repoFullName === repo.fullName) runner.repoFullName = fullName;
+    repo.fullName = fullName;
   }
 
   goOnline(name: string) {

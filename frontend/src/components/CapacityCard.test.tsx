@@ -52,6 +52,30 @@ describe('CapacityCard', () => {
     expect(screen.getByText('Nothing will start until the Mac is back in contact.')).toBeInTheDocument()
   })
 
+  it('says what to do when the repository may no longer be served', () => {
+    const reason = 'The repository is no longer private. Make the repository private again.'
+    show(
+      snapshot({
+        capacity: capacityView({
+          enabled: true,
+          everEnabled: true,
+          status: 'needs_action',
+          sentence: `Needs action — ${reason}`,
+          hold: { reason },
+          recentChanges: [
+            { id: 1, at: 1000, type: 'access_lost', by: null, detail: { reason: 'repo_not_private', withdrawing: 2, busy: 0 } },
+            { id: 2, at: 2000, type: 'access_restored', by: null, detail: {} },
+          ],
+        }),
+      }),
+    )
+    expect(screen.getByText('needs action')).toBeInTheDocument()
+    expect(screen.getAllByText(/Make the repository private again/)).toHaveLength(1)
+    const items = within(screen.getByRole('list', { name: 'Recent changes' })).getAllByRole('listitem').map((li) => li.textContent)
+    expect(items[0]).toContain('The repository can be served again')
+    expect(items[1]).toContain('no longer private; 2 idle or starting runners being withdrawn')
+  })
+
   it('offers 1 up to the local maximum and sends the chosen target', async () => {
     vi.mocked(apiFetch).mockResolvedValue(snapshot())
     show(snapshot({ capacity: capacityView({ localMax: 3 }) }))

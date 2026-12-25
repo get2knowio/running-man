@@ -148,6 +148,24 @@ describe("changing settings or the pairing", () => {
     expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
   });
 
+  test("silence excuses only the container: a started pool still blocks unpairing, and settings still wait for the Mac", async () => {
+    const { h, token } = await ready();
+    await enable(h, token);
+    const [runner] = await bringUp(h, token);
+    await report(h, token, runner!.id, { type: "container_exited", exitCode: 1 });
+    expect(h.github.runners.size).toBe(0);
+    h.clock.advance(61_000);
+    await refusedWith(h.operator("DELETE", "/api/host"), 409, { error: "capacity_enabled" });
+    await setCapacity(h, { enabled: false });
+    for (const res of [
+      h.operator("PUT", "/api/settings", { deploymentLabel: "other" }),
+      h.operator("PUT", "/api/github/repo", { repoId: 1 }),
+    ]) {
+      await refusedWith(res, 409, { error: "runner_active" });
+    }
+    expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
+  });
+
   test("a newly paired Mac inherits nothing", async () => {
     const { h, token } = await ready();
     await pollMac(h, token, 3);

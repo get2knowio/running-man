@@ -124,7 +124,7 @@ describe("filling and replacing", () => {
     const { h, token } = await ready();
     await enable(h, token);
     const [first] = await bringUp(h, token);
-    // Nothing asks about the repository while the pool is full.
+    // No pass runs in all this time, so nothing asks about the repository.
     h.clock.advance(3 * 3600_000);
     h.github.repos[0]!.private = false;
     h.github.failing.add("getRepo");

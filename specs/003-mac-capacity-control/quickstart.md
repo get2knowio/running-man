@@ -62,6 +62,7 @@ If a step fails because the Mac behaves differently from what [research.md](./re
 - With capacity 2 running, on the Mac `running-man-worker limit 1`: within 30 s the dashboard shows capacity 1 and a "lowered by the Mac's limit" entry; raise the limit back to 2 — capacity stays 1.
 - Changing the runner image is refused while the pool is started (`409 capacity_enabled`). Drain, set it to an amd64-only image (for example `amd64/ubuntu:24.04`), Resume: runners fail with the image reason, GitHub never lists one, and the dashboard shows "failing to start" with the next attempt time growing to at most 5 minutes. Drain, restore the image, Resume: one runner comes up and the warning clears.
 - Quit the container engine on the Mac while the pool is started: the dashboard shows the engine as unavailable and holds new starts for that reason.
+- With a throw-away private repository connected, one runner busy and one idle, and no dashboard open, make the repository public. Within 90 s the idle runner is gone from GitHub; the job finishes; nothing replaces either; the dashboard then shows **needs action** with the reason. Make the repository private again: within about a minute runners start by themselves.
 
 ## Status
 

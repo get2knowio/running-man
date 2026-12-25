@@ -11,6 +11,12 @@ function blockedReason({ repo, github }: Snapshot): string | null {
   return null
 }
 
+const ACCESS_LOST: Record<string, string> = {
+  repo_not_private: 'The repository is no longer private',
+  repo_unavailable: 'The repository can no longer be reached',
+  runner_access_missing: 'The GitHub App may no longer manage runners',
+}
+
 const CHANGES: Record<CapacityEvent['type'], (detail: Record<string, unknown>) => string> = {
   started: ({ target }) => `Started with ${target}`,
   resumed: ({ target }) => `Resumed with ${target}`,
@@ -21,6 +27,9 @@ const CHANGES: Record<CapacityEvent['type'], (detail: Record<string, unknown>) =
   limit_lowered_target: ({ from, to }) => `The Mac's limit lowered the capacity from ${from} to ${to}`,
   launch_backoff: ({ reason }) => `A runner failed to start: ${reason ?? 'no reason recorded'}`,
   launch_recovered: () => 'Runners are starting again',
+  access_lost: ({ reason, withdrawing }) =>
+    `${ACCESS_LOST[String(reason)] ?? 'The repository can no longer be served'}; ${withdrawing} idle or starting ${withdrawing === 1 ? 'runner' : 'runners'} being withdrawn`,
+  access_restored: () => 'The repository can be served again',
 }
 
 /** What changed, and which operator changed it. The Mac's own limit is named in the sentence. */

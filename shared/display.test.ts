@@ -16,6 +16,7 @@ const pool = (extra: Partial<PoolStatusInput> = {}): PoolStatusInput => ({
   lastFailureReason: null,
   waitingFor: [],
   holdSentence: null,
+  needsAction: null,
   now: 1000,
   ...extra,
 });
@@ -28,6 +29,8 @@ describe("poolStatus", () => {
     ["draining", { enabled: false, everEnabled: false, occupied: 1 }, "Draining"],
     ["stopped", { enabled: false, everEnabled: false, occupied: 0 }, "Not started."],
     ["failing", { nextLaunchAt: 2000, lastFailureReason: "start_failed: no space.", actual: { starting: 0, idle: 0, busy: 1 } }, "no space."],
+    ["needs_action", { needsAction: "Make it private.", nextLaunchAt: 2000, actual: { starting: 0, idle: 0, busy: 1 } }, "Make it private."],
+    ["draining", { enabled: false, drainRequestedAt: 1, needsAction: "Make it private." }, "Draining"],
     ["busy", { actual: { starting: 0, idle: 1, busy: 1 } }, "1 of 2"],
     ["starting", { actual: { starting: 1, idle: 1, busy: 0 } }, "1 of 2 ready"],
     ["idle", { nextLaunchAt: 500 }, "2 ready"],

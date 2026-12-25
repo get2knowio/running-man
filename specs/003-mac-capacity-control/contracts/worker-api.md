@@ -55,11 +55,11 @@ Existing bodies are unchanged. `container_exited.exitCode` is now also stored on
 Per runner, as in 002, with one check added between verification and registration: the server asks GitHub about the repository itself (one `getRepo` per claim), because the pool launches on an access check that can be minutes old. No registration is requested, and the runner ends `failed` with nothing to clean up, on:
 
 - `409 repo_not_private` — the repository is no longer private.
-- `409 runner_access_missing` — the App can no longer see it.
+- `409 runner_access_missing` — the App can no longer see it, or the server's last check already found the repository not to be served.
 - `409 repo_renamed` — it has a new name; the next runner uses it. The old name may belong to another repository.
 - `502 github_unavailable` — GitHub did not answer.
 
-Additionally refused with `410 launch_expired` when the runner was retired between `start` and `claim` (as it already is when stopped).
+Additionally refused with `410 launch_expired` when the runner was retired between `start` and `claim`, which includes withdrawal because the repository may no longer be served (FR-042) (as it already is when stopped).
 
 ## Ordering guarantees (additions to 002's three)
 

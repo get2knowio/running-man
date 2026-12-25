@@ -31,6 +31,13 @@ async function repositoryRefusal(core: Core, runner: Runner): Promise<{ code: st
     renameRepo(core.db, repo);
     return { code: "repo_renamed", reason: "repo_renamed: The repository was renamed. The next runner uses its new name." };
   }
+  // Known since the launch, and the control step has not withdrawn this runner yet.
+  if (core.access.refusal() !== null) {
+    return {
+      code: "runner_access_missing",
+      reason: "runner_access_missing: The last check found that the GitHub connection may not run runners for the repository.",
+    };
+  }
   return null;
 }
 

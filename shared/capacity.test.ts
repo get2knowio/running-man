@@ -8,6 +8,7 @@ const runner = (id: string, state: RunnerState, createdAt = 0, extra: Partial<Pl
   createdAt,
   containerRemoved: null,
   leaving: false,
+  renamed: false,
   ...extra,
 });
 
@@ -82,6 +83,20 @@ describe("planCapacity", () => {
     const runners = [runner("a", "waiting"), runner("b", "busy")];
     expect(planCapacity(input({ enabled: false, drainRequested: true, runners })).retire).toEqual(["a"]);
     expect(planCapacity(input({ enabled: false, runners })).retire).toEqual([]);
+  });
+
+  test("a repository GitHub has refused keeps nothing but running jobs; not knowing withdraws nothing", () => {
+    const runners = [runner("a", "waiting"), runner("b", "busy"), runner("c", "starting"), runner("d", "waiting", 0, { leaving: true })];
+    expect(planCapacity(input({ accessOk: false, runners }))).toMatchObject({ launch: 0, retire: ["c", "a"], hold: "access_unavailable" });
+    expect(planCapacity(input({ accessOk: null, runners })).retire).toEqual([]);
+    // Even one left over from before the pool was ever started.
+    expect(planCapacity(input({ enabled: false, accessOk: false, runners })).retire).toEqual(["c", "a"]);
+  });
+
+  test("a runner launched under the repository's old name is replaced, whatever the capacity", () => {
+    const runners = [runner("old", "waiting", 0, { renamed: true }), runner("busy", "busy", 1, { renamed: true }), runner("new", "waiting", 2)];
+    expect(planCapacity(input({ runners }))).toMatchObject({ launch: 0, retire: ["old"] });
+    expect(planCapacity(input({ target: 1, runners })).retire).toEqual(["old", "new"]);
   });
 
   test("a local maximum below the target lowers it", () => {

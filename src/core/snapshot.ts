@@ -1,12 +1,13 @@
 import { effectiveCapacity, holdReason, type HoldCode } from "../../shared/capacity";
 import { jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
-import { whatToDo } from "../../shared/reasons";
+import { WHAT_TO_DO, whatToDo } from "../../shared/reasons";
 import type { CapacityView, HostView, RunnerRecord, RunnerView, Snapshot } from "../../shared/snapshot";
 import { getCapacity, listCapacityEvents } from "../db/capacity";
 import { listRunnerEvents } from "../db/events";
 import { getHost, getPairedHost, isInContact, type Host } from "../db/hosts";
 import { getRunner, isTerminal, listEndedRunners, listHostRunners, listSlotRunners, type Runner } from "../db/runners";
 import { getSettings } from "../db/settings";
+import type { AccessRefusal } from "./access";
 import { engineVerdict } from "./capacity";
 import type { Core } from "./context";
 
@@ -116,9 +117,33 @@ function waitingFor(core: Core, host: Host, slots: Runner[]): string[] {
 const HOLDS: Record<HoldCode, string> = {
   host_offline: "Nothing will start until the Mac is back in contact.",
   engine_unavailable: "The container engine on the Mac is not available (engine_unavailable).",
-  access_unavailable: "The GitHub connection cannot manage runners for the repository, or has not been checked yet.",
+  access_unavailable: "The GitHub connection has not yet been confirmed to be able to manage runners for the repository.",
   backoff: "Waiting before the next attempt.",
 };
+
+const REFUSALS: Record<AccessRefusal, string> = {
+  repo_not_private: "The repository behind the GitHub connection is no longer private, so no runner is kept ready for it.",
+  repo_unavailable: "The GitHub connection can no longer reach the repository, so no runner is kept ready for it.",
+  runner_access_missing: "The GitHub connection may no longer manage runners for the repository, so no runner is kept ready for it.",
+};
+
+const plural = (n: number) => `${n} runner${n === 1 ? "" : "s"}`;
+
+/** What happened to the repository, what to do, and what is still running there (FR-042). */
+function needsAction(refusal: AccessRefusal, slots: Runner[]): string {
+  const parts = [REFUSALS[refusal], WHAT_TO_DO[refusal]];
+  const busy = slots.filter((r) => r.state === "busy").length;
+  if (busy) parts.push(`${plural(busy)} may finish the job already running.`);
+  // Until GitHub has let the registration go, a job can still arrive.
+  const exposed = slots.filter((r) => (r.state === "starting" || r.state === "waiting") && r.registrationRetired !== true);
+  if (exposed.length) {
+    parts.push(
+      `Still being withdrawn, and able to take a job until GitHub confirms it: ${exposed.map((r) => r.name).join(", ")}. Stop them if this does not change.`
+    );
+  }
+  parts.push("Runners start again by themselves once a check passes.");
+  return parts.join(" ");
+}
 
 function capacityView(core: Core): CapacityView | null {
   const host = getPairedHost(core.db);
@@ -131,8 +156,11 @@ function capacityView(core: Core): CapacityView | null {
   const actual = { starting: count("requested", "verifying", "starting"), idle: count("waiting"), busy: count("busy") };
   const effective = effectiveCapacity(capacity.enabled, capacity.target, host.maxRunners);
 
+  const refusal = core.access.refusal();
+  const action = refusal && needsAction(refusal, slots);
   let hold: CapacityView["hold"] = null;
-  if (capacity.enabled) {
+  if (capacity.enabled && action) hold = { reason: action };
+  else if (capacity.enabled) {
     const code = holdReason({
       hostInContact: inContact,
       engineOk: engineVerdict(host)?.pass ?? null,
@@ -168,6 +196,7 @@ function capacityView(core: Core): CapacityView | null {
     lastFailureReason: capacity.lastFailureReason,
     waitingFor: waiting,
     holdSentence: hold?.reason ?? null,
+    needsAction: action,
     now,
   });
   return {

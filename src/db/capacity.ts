@@ -65,6 +65,16 @@ export function listCapacityEvents(db: Database, hostId: string, options: { sinc
     .map((row) => ({ id: row.id, at: row.at, type: row.type, by: row.by, detail: JSON.parse(row.detail) }));
 }
 
+/** The code of the last recorded loss of the repository, or null when none stands. */
+export function getAccessLoss(db: Database, hostId: string): string | null {
+  const row = db
+    .query<{ type: string; detail: string }, [string]>(
+      "SELECT type, detail FROM capacity_events WHERE host_id = ? AND type IN ('access_lost', 'access_restored') ORDER BY id DESC LIMIT 1"
+    )
+    .get(hostId);
+  return row?.type === "access_lost" ? JSON.parse(row.detail).reason : null;
+}
+
 /**
  * Writes what should be true. Writing what is already true changes nothing and
  * records nothing. Returns whether anything changed.
