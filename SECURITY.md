@@ -1,0 +1,67 @@
+# Security
+
+## Reporting a problem
+
+Please do not put the details of a vulnerability in a public issue. Open an issue that says only that you have a security report and how to reach you, or contact the maintainer through their GitHub profile, and the details can then be shared privately. GitHub private vulnerability reporting is not enabled on this repository at the time of writing.
+
+The maintainer, [@pofallon](https://github.com/pofallon), acknowledges every report within 7 days. Once a report is confirmed, we share a plan for the fix; we do not promise a fix date. We follow a 90-day coordinated-disclosure window.
+
+## Supported versions
+
+**Status: pre-1.0.** The latest release and `main` are supported. Older releases get no backports.
+
+Security fixes ship in a new release on the latest supported line. We do not backport them unless a table here says so.
+
+Running Man has tagged `0.1.x` releases and no `1.0`, which is why it is pre-1.0 rather than pre-release. The `0.2` line replaces the `0.1` design (server-launched runner pools through a Docker socket) with the one described below; `0.1.x` will not receive fixes once `0.2.0` is released.
+
+## Security model
+
+Running Man has two parts: a **server** (one container: dashboard, API, SQLite database) that holds the GitHub credential and decides, and a **Mac worker** (one command-line program) that pairs with the server and runs a single disposable GitHub Actions runner container with the Mac's own Docker. This release is a pilot for **trusted workflows in one private repository**.
+
+### What Running Man trusts
+
+- **The operator.** Anyone the deployment authenticates as an operator has full control. There is one role.
+- **The reverse proxy in front of the server.** Running Man has no login of its own. It trusts an identity header (`FORWARD_AUTH_HEADER`) injected by an authenticating proxy, and refuses every operator route unless `FORWARD_AUTH_ENABLED=true`. The proxy must terminate TLS, strip client-supplied copies of that header, and be the only network path to the app. If the app is reachable directly, anyone can forge the header. Setting `FORWARD_AUTH_SECRET` narrows this: operator requests must then also carry a shared secret that only the proxy knows.
+- **The server host and its data directory.** Whoever can read `DATA_DIR` and `APP_SECRET` can recover the GitHub App private key.
+- **The paired Mac and its user account.** The worker runs as that user, drives that user's Docker, and stores its host token in that user's home directory.
+- **GitHub**, and the **runner image** the operator selects. The image's contents run on the Mac.
+- **The workflows in the connected repository and everyone who can push to it.** A job is arbitrary code.
+
+### What it protects, and from whom
+
+- **The long-lived GitHub credential, from the Mac, the job and the browser.** The GitHub App private key stays on the server, encrypted at rest. The Mac only ever receives a single-use, one-job runner configuration.
+- **Runner launches, from anything that is not the paired Mac.** The worker channel (`/worker/v1/`) is authenticated by the app with a per-host bearer token issued at pairing. Pairing codes are single-use and expire after 10 minutes; a launch ticket is single-use, expires after 2 minutes, and can only be claimed by the paired host. Refused attempts are recorded.
+- **Operator actions, from the worker channel.** Operator identity headers are never honoured on `/worker/v1/`, and the worker token grants nothing on operator routes.
+- **The "native ARM64" claim, from misconfiguration.** Architecture is measured on the Mac (host, engine, image, runner binary) and re-evaluated by the server. A start that fails verification makes no GitHub registration call.
+- **The server host, from runner workloads.** The server has no access to any container engine, on its own host or on the Mac.
+- **The Mac's files and Docker, from the job container, to the extent a container allows.** The job container gets no bind mounts, no Docker socket, no `--privileged`, and neither the host token nor the server URL.
+
+### What it does not protect against
+
+- **Untrusted workflows.** Isolation is an ordinary container on the Mac's Docker engine. Do not connect a repository whose contributors you do not trust; public repositories are refused.
+- **A malicious or compromised Mac user, or a tampered worker.** The server re-evaluates the facts the worker reports, but it cannot verify that they were measured honestly. A local Docker socket that forwards to a remote engine also looks local.
+- **The job reading its own runner credential.** While the runner runs, its one-job configuration is in the container's environment, visible to the job and to `docker inspect` on the Mac. It is useless after that job.
+- **A direct network path to the server that bypasses the proxy**, unless `FORWARD_AUTH_SECRET` is set.
+- **Denial of service.** The pairing endpoint is reachable without sign-in and has one global rate limit, so flooding it can block pairing.
+- **Supply-chain compromise of the runner image or of dependencies.** Images are not pinned by digest by default.
+
+### Where secrets and credentials live
+
+| Secret | Where | Protection |
+| --- | --- | --- |
+| GitHub App private key | Server, SQLite under `DATA_DIR` | AES-256-GCM, key derived from `APP_SECRET` |
+| `APP_SECRET`, `FORWARD_AUTH_SECRET` | Server environment | Supplied by the operator; never stored by the app |
+| GitHub installation tokens | Server memory | Short-lived; never written to disk |
+| Host token | Mac, `~/.config/running-man/worker.json` (mode `0600`) | Plain file; the server stores only its SHA-256 hash |
+| Pairing codes | Server, hashed | Single use, 10 minutes |
+| One-job runner configuration | One HTTPS response, then the runner container's environment | Never stored, logged, or placed on a command line by Running Man |
+| Operator session cookie | Browser | `HttpOnly`, `SameSite=Lax`; created only from a proxy-authenticated request |
+
+The redacted evidence export omits tokens and masks the repository name and host identifier. It keeps the runner name, which contains a short form of the Mac's hostname.
+
+### How to verify a release
+
+Releases publish a container image to `ghcr.io/get2knowio/running-man` and attach the worker binary to the GitHub release. **Neither is signed, and no checksums or build provenance are published yet.** What you can do today:
+
+- Pull the image by digest rather than by tag, and record the digest you deployed.
+- Build the worker from source at the release tag (`bun run build:worker`) instead of downloading it.
