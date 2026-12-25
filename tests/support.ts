@@ -1,0 +1,148 @@
+/** A real server app over an in-memory database, a fake GitHub and a manual clock. */
+import { generateKeyPairSync } from "crypto";
+import { loadConfig, type Env } from "../src/config";
+import { createLogger } from "../src/core/log";
+import { openDatabase } from "../src/db/schema";
+import { createCredentialStore } from "../src/github/credentials";
+import { FakeGitHub } from "../src/github/fake";
+import { createApp, type AppDeps } from "../src/server";
+import { nativeFacts } from "../shared/verification.fixtures";
+
+export const APP_URL = "https://rm.example.com";
+
+export class FakeClock {
+  time = 1_700_000_000_000;
+  now = () => this.time;
+  advance(ms: number) {
+    this.time += ms;
+  }
+}
+
+export interface HarnessOptions {
+  env?: Env;
+  db?: AppDeps["db"];
+  github?: FakeGitHub;
+  clock?: FakeClock;
+  connected?: boolean;
+  pollHoldMs?: number;
+  pingMs?: number;
+  fetch?: AppDeps["fetch"];
+}
+
+export const { privateKey: TEST_PRIVATE_KEY } = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  publicKeyEncoding: { type: "spki", format: "pem" },
+});
+
+export function createHarness(options: HarnessOptions = {}) {
+  const config = loadConfig({ APP_URL, APP_SECRET: "test-secret", FORWARD_AUTH_ENABLED: "true", ...options.env });
+  const db = options.db ?? openDatabase(":memory:");
+  const clock = options.clock ?? new FakeClock();
+  const github = options.github ?? new FakeGitHub();
+  const logs: string[] = [];
+  const credentials = createCredentialStore({
+    db,
+    appSecret: config.appSecret,
+    clock,
+    fetch: async () => Response.json({ account: { login: "octo" } }),
+  });
+  if (options.connected !== false) {
+    credentials.saveApp("42", "running-man-test", TEST_PRIVATE_KEY);
+    credentials.saveInstallation(7, "octo");
+  }
+  const server = createApp({
+    config,
+    db,
+    clock,
+    github,
+    credentials,
+    log: createLogger("debug", (line) => logs.push(line)),
+    pollHoldMs: options.pollHoldMs ?? 0,
+    pingMs: options.pingMs,
+    frontendDist: "/nonexistent",
+    fetch: options.fetch,
+  });
+  const { app } = server;
+
+  async function operator(method: string, path: string, body?: unknown, user = "alice"): Promise<Response> {
+    return app.request(path, {
+      method,
+      headers: { "Remote-User": user, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+
+  function worker(path: string, body: unknown, token?: string, headers: Record<string, string> = {}): Promise<Response> {
+    return Promise.resolve(
+      app.request(`/worker/v1${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      })
+    );
+  }
+
+  const json = async (response: Response | Promise<Response>): Promise<any> => (await response).json();
+
+  return { ...server, config, db, clock, github, credentials, logs, operator, worker, json };
+}
+
+export type Harness = ReturnType<typeof createHarness>;
+
+export const hostDescription = {
+  displayName: "Build Mac",
+  hardwareIdHash: "c".repeat(64),
+  model: "Mac14,12",
+  chip: "Apple M2",
+  osVersion: "15.1",
+  hwArch: "arm64",
+  workerVersion: "0.2.0",
+};
+
+export async function selectRepo(h: Harness, repoId = 1) {
+  const res = await h.operator("PUT", "/api/github/repo", { repoId });
+  if (res.status !== 200) throw new Error(`select repo failed: ${res.status}`);
+}
+
+export async function pairHost(h: Harness): Promise<{ hostId: string; token: string }> {
+  const offer = await h.json(h.operator("POST", "/api/pairing", {}));
+  const { code } = JSON.parse(Buffer.from(offer.token.split(".")[1], "base64url").toString());
+  return h.json(h.worker("/pair", { code, host: hostDescription }));
+}
+
+export async function ready(options: HarnessOptions = {}) {
+  const h = createHarness(options);
+  await selectRepo(h);
+  const host = await pairHost(h);
+  return { h, ...host };
+}
+
+export const poll = (h: Harness, token: string, active?: { runnerId: string; container: "running" | "absent" }) =>
+  h.json(h.worker("/poll", { workerVersion: "0.2.0", active }, token));
+
+/** Start a runner and deliver it to the worker. */
+export async function startAndDeliver(h: Harness, token: string) {
+  const res = await h.operator("POST", "/api/runners", {});
+  if (res.status !== 201) throw new Error(`start failed: ${res.status} ${await res.text()}`);
+  const command = await poll(h, token);
+  if (command.command !== "start") throw new Error(`expected start, got ${command.command}`);
+  return command.runner as { id: string; name: string; launchId: string; imageRef: string; labels: string[] };
+}
+
+export const claim = (h: Harness, token: string, runner: { id: string; launchId: string; imageRef: string }, facts = nativeFacts(runner.imageRef)) =>
+  h.worker(`/runners/${runner.id}/claim`, { launchId: runner.launchId, verification: facts }, token);
+
+export const report = (h: Harness, token: string, runnerId: string, event: unknown) =>
+  h.worker(`/runners/${runnerId}/events`, event, token);
+
+/** Start, claim and report the container as started. */
+export async function launch(h: Harness, token: string) {
+  const runner = await startAndDeliver(h, token);
+  const res = await claim(h, token, runner);
+  if (res.status !== 200) throw new Error(`claim failed: ${res.status}`);
+  await report(h, token, runner.id, { type: "container_started", containerId: "abc123" });
+  return runner;
+}
+
+export const record = (h: Harness, runnerId: string) => h.json(h.operator("GET", `/api/runners/${runnerId}`));

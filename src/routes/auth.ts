@@ -1,37 +1,22 @@
 import { Hono } from "hono";
-import { getCookie } from "hono/cookie";
-import {
-  clearSessionCookie,
-  getAuthMode,
-  getSession,
-  useForwardAuthSession,
-} from "../middleware/auth";
-import { getGitHubAppStatus } from "../github/credentials";
+import type { OperatorAuth } from "../middleware/auth";
 
-export const authRouter = new Hono();
+export function createAuthRouter(auth: OperatorAuth): Hono {
+  const router = new Hono();
 
-// GET /auth/me — used by the SPA to discover the proxy-authenticated operator.
-authRouter.get("/me", (c) => {
-  if (getAuthMode() === "none") {
-    return c.json({ authenticated: false, setupRequired: true });
-  }
-
-  const session = useForwardAuthSession(c) ?? (() => {
-    const id = getCookie(c, "rm_session");
-    return id ? getSession(id) : null;
-  })();
-  if (!session) return c.json({ authenticated: false, setupRequired: false });
-
-  return c.json({
-    authenticated: true,
-    userId: session.userId,
-    displayName: session.displayName,
-    hasGithubToken: getGitHubAppStatus().installed,
+  // GET /auth/me — used by the SPA to discover the proxy-authenticated operator.
+  router.get("/me", (c) => {
+    if (!auth.enabled) return c.json({ authenticated: false, setupRequired: true });
+    const session = auth.authenticate(c);
+    if (!session) return c.json({ authenticated: false, setupRequired: false });
+    return c.json({ authenticated: true, userId: session.userId, displayName: session.displayName });
   });
-});
 
-// POST /auth/logout — clears the local session. Forward auth will establish it again.
-authRouter.post("/logout", (c) => {
-  clearSessionCookie(c);
-  return c.redirect("/");
-});
+  // POST /auth/logout — clears the local session. Forward auth will establish it again.
+  router.post("/logout", (c) => {
+    auth.signOut(c);
+    return c.redirect("/");
+  });
+
+  return router;
+}

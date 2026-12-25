@@ -1,0 +1,286 @@
+import { describe, expect, test } from "bun:test";
+import { claim, createHarness, launch, poll, ready, record, report, startAndDeliver, type Harness } from "../../tests/support";
+
+const state = async (h: Harness, id: string) => (await record(h, id)).runner;
+
+/** Time passes while the worker keeps polling. */
+async function elapse(h: Harness, token: string, ms: number) {
+  for (let passed = 0; passed < ms; passed += 30_000) {
+    h.clock.advance(Math.min(30_000, ms - passed));
+    await poll(h, token, undefined);
+    await h.reconciler.tick();
+  }
+}
+
+describe("reconciler", () => {
+  test("advances starting -> waiting -> busy and records the job", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    await h.reconciler.tick();
+    expect((await state(h, runner.id)).state).toBe("starting");
+
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+    expect((await state(h, runner.id)).state).toBe("waiting");
+
+    h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    const busy = await state(h, runner.id);
+    expect(busy.state).toBe("busy");
+    expect(busy.job).toMatchObject({ runId: 11, jobId: 22 });
+
+    h.github.completeJob(runner.name, "failure");
+    await report(h, token, runner.id, { type: "container_exited", exitCode: 0 });
+    const done = await state(h, runner.id);
+    // The job's own result is recorded apart from the runner's.
+    expect(done).toMatchObject({ state: "finished", stateReason: null, registrationRetired: true });
+    expect(done.job.conclusion).toBe("failure");
+    const events = (await record(h, runner.id)).events.map((e: any) => e.type);
+    for (const type of ["online", "busy", "job_matched", "container_exited", "cleanup_registration"]) expect(events).toContain(type);
+  });
+
+  test("goes straight to busy when the job arrives between ticks", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    expect((await state(h, runner.id)).state).toBe("busy");
+  });
+
+  test("counts a job that started and ended between ticks", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+    h.github.takeJob(runner.name);
+    h.github.completeJob(runner.name);
+    await report(h, token, runner.id, { type: "container_exited", exitCode: 0 });
+    expect((await state(h, runner.id)).state).toBe("finished");
+  });
+
+  test("fails a runner that exits before taking a job", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+    await report(h, token, runner.id, { type: "container_exited", exitCode: 3 });
+    const after = await state(h, runner.id);
+    expect(after.state).toBe("failed");
+    expect(after.stateReason).toStartWith("exited_before_job: The runner exited (code 3)");
+    expect(h.github.runners.size).toBe(0);
+  });
+
+  test("fails a runner the worker could not start", async () => {
+    const { h, token } = await ready();
+    const runner = await startAndDeliver(h, token);
+    await claim(h, token, runner);
+    await report(h, token, runner.id, { type: "start_failed", reason: "docker: no space left" });
+    expect((await state(h, runner.id)).stateReason).toBe("start_failed: docker: no space left");
+    expect(h.github.runners.size).toBe(0);
+  });
+
+  test("expires an unclaimed ticket without calling GitHub", async () => {
+    const { h, token } = await ready();
+    const runner = await startAndDeliver(h, token);
+    await elapse(h, token, 2 * 60 * 1000);
+    expect((await state(h, runner.id)).stateReason).toStartWith("launch_expired");
+    expect(h.github.jitCalls).toHaveLength(0);
+  });
+
+  test("retires the registration when the container never starts", async () => {
+    const { h, token } = await ready();
+    const runner = await startAndDeliver(h, token);
+    await claim(h, token, runner);
+    await elapse(h, token, 2 * 60 * 1000);
+    const after = await state(h, runner.id);
+    expect(after.stateReason).toStartWith("container_start_timeout");
+    expect(after.registrationRetired).toBe(true);
+    expect(h.github.runners.size).toBe(0);
+  });
+
+  test("fails a runner whose registration stays gone or offline", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+    h.github.runners.clear();
+    await h.reconciler.tick();
+    await elapse(h, token, 90_000);
+    expect((await state(h, runner.id)).state).toBe("waiting");
+    await elapse(h, token, 60_000);
+    expect((await state(h, runner.id)).stateReason).toStartWith("runner_lost");
+  });
+
+  test("does not fail a runner just because GitHub cannot be asked", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+    h.github.failing.add("getRunner");
+    await elapse(h, token, 10 * 60 * 1000);
+    expect((await state(h, runner.id)).state).toBe("waiting");
+  });
+
+  test("ends a stopped runner when neither the Mac nor GitHub can be asked", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+    for (const method of ["getRunner", "deleteRunner"] as const) h.github.failing.add(method);
+    h.clock.advance(10 * 60 * 1000);
+    await h.reconciler.tick();
+    // Without a stop the job may well still be running.
+    expect((await state(h, runner.id)).state).toBe("waiting");
+
+    await h.operator("POST", `/api/runners/${runner.id}/stop`, {});
+    await h.reconciler.tick();
+    expect((await state(h, runner.id)).state).toBe("waiting");
+    h.clock.advance(2 * 60 * 1000);
+    await h.reconciler.tick();
+    const after = await state(h, runner.id);
+    expect(after).toMatchObject({ state: "failed", registrationRetired: false, containerRemoved: null });
+    expect(after.stateReason).toStartWith("host_lost");
+    expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
+  });
+
+  test("flags lost contact, then fails host_lost and asks for cleanup on return", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+
+    h.clock.advance(61_000);
+    await h.reconciler.tick();
+    expect(await state(h, runner.id)).toMatchObject({ state: "waiting", contactLost: true });
+
+    h.github.runners.forEach((r) => (r.status = "offline"));
+    await h.reconciler.tick();
+    h.clock.advance(2 * 60 * 1000);
+    await h.reconciler.tick();
+    const after = await state(h, runner.id);
+    expect(after.stateReason).toStartWith("host_lost");
+    expect(after).toMatchObject({ registrationRetired: true, containerRemoved: null });
+
+    // The Mac comes back with the container still running.
+    expect(await poll(h, token, { runnerId: runner.id, container: "running" })).toEqual({ command: "stop", runnerId: runner.id });
+    expect(await poll(h, token)).toEqual({ command: "cleanup", runnerId: runner.id });
+  });
+
+  test("resumes from database state after a restart", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+
+    const restarted = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
+    h.github.takeJob(runner.name);
+    await poll(restarted, token);
+    await restarted.reconciler.tick();
+    expect((await state(restarted, runner.id)).state).toBe("busy");
+    expect((await restarted.operator("POST", "/api/runners", {})).status).toBe(409);
+  });
+
+  test("finishes a run whose exit was recorded just before a restart", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    h.db.run("INSERT INTO runner_events (runner_id, at, type, detail) VALUES (?, ?, 'container_exited', ?)", [
+      runner.id,
+      h.clock.now(),
+      '{"exitCode":0}',
+    ]);
+    const restarted = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
+    await restarted.reconciler.tick();
+    expect((await state(restarted, runner.id)).state).toBe("finished");
+  });
+
+  test("fills in the job conclusion that arrives after the runner exits", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    await report(h, token, runner.id, { type: "container_exited", exitCode: 0 });
+    expect((await state(h, runner.id)).job.conclusion).toBeNull();
+    h.github.jobs.set(runner.name, { ...h.github.jobs.get(runner.name)!, conclusion: "success" });
+    h.clock.advance(20_000);
+    await h.reconciler.tick();
+    expect((await state(h, runner.id)).job.conclusion).toBe("success");
+  });
+
+  test("links a job that GitHub lists only after the runner has finished", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+    // GitHub has removed the runner, but does not list its job yet.
+    h.github.runners.clear();
+    await report(h, token, runner.id, { type: "container_exited", exitCode: 0 });
+    const ended = await state(h, runner.id);
+    expect(ended.state).toBe("finished");
+    expect(ended.job).toBeNull();
+
+    h.clock.advance(60_000);
+    await h.reconciler.tick();
+    expect((await state(h, runner.id)).job).toBeNull();
+
+    h.github.jobs.set(runner.name, { runId: 11, jobId: 22, url: "https://github.test/job", conclusion: "success" });
+    h.clock.advance(60_000);
+    await h.reconciler.tick();
+    expect((await state(h, runner.id)).job).toMatchObject({ runId: 11, jobId: 22, conclusion: "success" });
+  });
+
+  test("waits for GitHub to catch up before judging a clean exit", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+    // The job ran, but GitHub still lists the runner and no job.
+    await report(h, token, runner.id, { type: "container_exited", exitCode: 0 });
+    expect((await state(h, runner.id)).state).toBe("waiting");
+
+    h.clock.advance(10_000);
+    h.github.takeJob(runner.name);
+    h.github.completeJob(runner.name);
+    await h.reconciler.tick();
+    const done = await state(h, runner.id);
+    expect(done).toMatchObject({ state: "finished", stateReason: null });
+    expect(done.job.conclusion).toBe("success");
+  });
+
+  test("fails a clean exit that GitHub never matches to a job", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+    await report(h, token, runner.id, { type: "container_exited", exitCode: 0 });
+    h.clock.advance(31_000);
+    await h.reconciler.tick();
+    const after = await state(h, runner.id);
+    expect(after.state).toBe("failed");
+    expect(after.stateReason).toStartWith("exited_before_job");
+    expect(h.github.runners.size).toBe(0);
+  });
+
+  test("fails a busy runner whose container was killed", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    await report(h, token, runner.id, { type: "container_exited", exitCode: 137 });
+    const after = await state(h, runner.id);
+    expect(after.state).toBe("failed");
+    expect(after.stateReason).toStartWith("container_lost");
+  });
+
+  test("sends no stop for a container that has already exited", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    h.github.completeJob(runner.name);
+    await report(h, token, runner.id, { type: "container_exited", exitCode: 0 });
+    // The poll was sent before the exit.
+    expect(await poll(h, token, { runnerId: runner.id, container: "running" })).toEqual({ command: "none" });
+  });
+});

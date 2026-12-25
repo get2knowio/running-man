@@ -2,19 +2,22 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import './index.css'
+import SignedIn from './components/SignedIn'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
-import NewPool from './pages/NewPool'
 import Settings from './pages/Settings'
+import RunnerRecord from './pages/RunnerRecord'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<Login />} />
-        <Route path="/" element={<Dashboard />} />
-        <Route path="/pools/new" element={<NewPool />} />
-        <Route path="/settings" element={<Settings />} />
+        <Route element={<SignedIn />}>
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/settings" element={<Settings />} />
+          <Route path="/runners/:id" element={<RunnerRecord />} />
+        </Route>
       </Routes>
     </BrowserRouter>
   </StrictMode>

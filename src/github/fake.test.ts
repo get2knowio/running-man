@@ -1,0 +1,31 @@
+import { describe, expect, test } from "bun:test";
+import { FakeGitHub } from "./fake";
+
+describe("FakeGitHub", () => {
+  test("lists only private repositories", async () => {
+    const github = new FakeGitHub();
+    expect((await github.listPrivateRepos()).map((r) => r.id)).toEqual([1]);
+    expect((await github.getRepo(2))!.private).toBe(false);
+    expect(await github.getRepo(3)).toBeNull();
+  });
+
+  test("registers, reports and deletes runners, counting every registration", async () => {
+    const github = new FakeGitHub();
+    const { runnerId } = await github.generateJitConfig("octo/private-repo", { name: "rm-a", labels: [] });
+    expect(github.jitCalls).toHaveLength(1);
+    expect(await github.getRunner("octo/private-repo", runnerId)).toMatchObject({ status: "offline", busy: false });
+    github.takeJob("rm-a");
+    expect(await github.getRunner("octo/private-repo", runnerId)).toMatchObject({ status: "online", busy: true });
+    expect((await github.findJobForRunner("octo/private-repo", "rm-a"))!.jobId).toBe(22);
+    await github.deleteRunner("octo/private-repo", runnerId);
+    await github.deleteRunner("octo/private-repo", runnerId);
+    expect(await github.getRunner("octo/private-repo", runnerId)).toBeNull();
+  });
+
+  test("can be made to fail and to lack access", async () => {
+    const github = new FakeGitHub();
+    github.failing.add("generateJitConfig");
+    expect(github.generateJitConfig("octo/private-repo", { name: "rm-b", labels: [] })).rejects.toThrow("failed");
+    expect((await github.checkRunnerAccess("octo/unknown")).ok).toBe(false);
+  });
+});

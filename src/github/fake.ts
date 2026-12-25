@@ -1,0 +1,105 @@
+/** In-memory `GitHubPort` for tests. */
+import {
+  MISSING_REPOSITORY,
+  type AccessResult,
+  type GitHubPort,
+  type JobMatch,
+  type RepoInfo,
+  type RunnerStatus,
+} from "./client";
+
+export interface FakeRunner extends RunnerStatus {
+  name: string;
+  labels: string[];
+  repoFullName: string;
+}
+
+export class FakeGitHub implements GitHubPort {
+  repos: RepoInfo[] = [
+    { id: 1, fullName: "octo/private-repo", private: true },
+    { id: 2, fullName: "octo/public-repo", private: false },
+  ];
+  access: AccessResult = { ok: true, missing: [] };
+  runners = new Map<number, FakeRunner>();
+  jobs = new Map<string, JobMatch>();
+  /** Every JIT registration request, in order. */
+  jitCalls: Array<{ repoFullName: string; name: string; labels: string[] }> = [];
+  deleteCalls: number[] = [];
+  /** Method names that should currently fail. */
+  failing = new Set<keyof GitHubPort>();
+  private nextRunnerId = 100;
+
+  private guard(method: keyof GitHubPort) {
+    if (this.failing.has(method)) throw Object.assign(new Error(`GitHub ${method} failed`), { status: 500 });
+  }
+
+  async listPrivateRepos() {
+    this.guard("listPrivateRepos");
+    return this.repos.filter((repo) => repo.private);
+  }
+
+  async getRepo(repoId: number) {
+    this.guard("getRepo");
+    return this.repos.find((repo) => repo.id === repoId) ?? null;
+  }
+
+  async checkRunnerAccess(repoFullName: string) {
+    this.guard("checkRunnerAccess");
+    if (!this.repos.some((repo) => repo.fullName === repoFullName)) return { ok: false, missing: [MISSING_REPOSITORY] };
+    return this.access;
+  }
+
+  async generateJitConfig(repoFullName: string, runner: { name: string; labels: string[] }) {
+    this.jitCalls.push({ repoFullName, ...runner });
+    this.guard("generateJitConfig");
+    const runnerId = this.nextRunnerId++;
+    this.runners.set(runnerId, { id: runnerId, repoFullName, ...runner, status: "offline", busy: false });
+    return { jitConfig: `fake-jit-config-for-${runner.name}`, runnerId };
+  }
+
+  async getRunner(_repoFullName: string, runnerId: number) {
+    this.guard("getRunner");
+    const runner = this.runners.get(runnerId);
+    return runner ? { id: runner.id, status: runner.status, busy: runner.busy } : null;
+  }
+
+  async deleteRunner(_repoFullName: string, runnerId: number) {
+    this.deleteCalls.push(runnerId);
+    this.guard("deleteRunner");
+    this.runners.delete(runnerId);
+  }
+
+  async findRunnerId(_repoFullName: string, runnerName: string) {
+    this.guard("findRunnerId");
+    return [...this.runners.values()].find((runner) => runner.name === runnerName)?.id ?? null;
+  }
+
+  async findJobForRunner(_repoFullName: string, runnerName: string) {
+    this.guard("findJobForRunner");
+    return this.jobs.get(runnerName) ?? null;
+  }
+
+  // ── Test controls ──────────────────────────────────────────────────────────
+
+  private named(name: string): FakeRunner {
+    const runner = [...this.runners.values()].find((candidate) => candidate.name === name);
+    if (!runner) throw new Error(`No fake runner named ${name}`);
+    return runner;
+  }
+
+  goOnline(name: string) {
+    Object.assign(this.named(name), { status: "online", busy: false });
+  }
+
+  takeJob(name: string, job: JobMatch = { runId: 11, jobId: 22, url: "https://github.com/octo/private-repo/actions/runs/11/job/22", conclusion: null }) {
+    Object.assign(this.named(name), { status: "online", busy: true });
+    this.jobs.set(name, job);
+  }
+
+  /** An ephemeral runner finishes its job and GitHub removes it. */
+  completeJob(name: string, conclusion = "success") {
+    const job = this.jobs.get(name);
+    if (job) this.jobs.set(name, { ...job, conclusion });
+    this.runners.delete(this.named(name).id);
+  }
+}

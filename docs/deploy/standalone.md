@@ -1,0 +1,110 @@
+# Install Running Man with Docker Compose
+
+This is the reference installation: the Running Man container behind
+[Caddy](https://caddyserver.com/), on any Linux host, `amd64` or `arm64`. It
+needs nothing else. The server never gets access to a container engine.
+
+## Prerequisites
+
+- A host with Docker Engine and the Compose plugin.
+- A DNS name for the dashboard that resolves to that host, from your browser and
+  from the Mac. Ports 80 and 443 free.
+- A certificate both of them trust: a publicly reachable name gets one from
+  Caddy automatically; otherwise see [Private certificate authority](#private-certificate-authority).
+
+## Install
+
+```sh
+git clone https://github.com/get2knowio/running-man.git
+cd running-man
+docker run --rm -it caddy:2 caddy hash-password   # prints the hash of your operator password
+```
+
+Create `deploy/.env` (keep it private, `chmod 600 deploy/.env`):
+
+```sh
+SITE_HOST=runners.example.com
+# openssl rand -base64 32   (keep it: it encrypts the GitHub App private key)
+APP_SECRET=...
+# openssl rand -hex 32      (shared between the proxy and the app)
+FORWARD_AUTH_SECRET=...
+OPERATOR_USER=admin
+# Single quotes matter: the hash contains "$".
+OPERATOR_PASSWORD_HASH='$2a$14$...'
+```
+
+```sh
+docker compose -f deploy/compose.yaml up -d --build
+curl https://runners.example.com/health     # {"status":"ok",...}
+```
+
+Open `https://runners.example.com`, sign in, and:
+
+1. **Settings → Create and install GitHub App**, install it on the private
+   repository, and select that repository. The dashboard should show
+   *connected, runner access OK*.
+2. Set up the Mac: [Mac worker](../mac-worker.md).
+
+To use a published image instead of building, set
+`RUNNING_MAN_IMAGE=ghcr.io/get2knowio/running-man:<version>` in `deploy/.env` and
+run `up -d` without `--build`.
+
+## Upgrade or re-apply
+
+```sh
+git pull
+docker compose -f deploy/compose.yaml up -d --build
+```
+
+The GitHub connection and the Mac pairing live in the `running-man-data` volume
+and survive this. Keep the same `APP_SECRET`, and back up the volume together
+with it. `docker compose down -v` deletes them.
+
+**Upgrading from the pool-based releases:** pools are removed and their data is
+not migrated. Remove any leftover pool runner containers yourself. The old
+GitHub App lacks the permissions this release needs: use **Settings →
+Re-create GitHub App**, and remove the Docker socket mount from your own Compose
+file.
+
+## Using a different proxy
+
+Any authenticating reverse proxy works (Authelia, Authentik, oauth2-proxy,
+`forward_auth`, ...). It must:
+
+1. Terminate TLS.
+2. Authenticate the operator for everything **except** `/worker/v1/` and
+   `/health`, and inject `FORWARD_AUTH_HEADER`, stripping any client-supplied
+   copy.
+3. Route `/worker/v1/` to the app without operator authentication and without
+   adding the identity header.
+4. Be the only network path to the app.
+
+It must also allow responses to stream (`/api/events`) and hold requests for at
+least 30 seconds (the Mac's long poll). If the proxy can add a secret header,
+set `FORWARD_AUTH_SECRET` (and `FORWARD_AUTH_SECRET_HEADER`): the app then
+ignores the identity header without it. Keep that header out of the proxy's
+logs: `deploy/Caddyfile` does this with a log filter. If the secret has ever
+appeared in a log, change it in `.env` and restart both containers.
+
+The repository root has a plain `compose.yaml` and `.env.example` for this case:
+it publishes the app on `127.0.0.1:3000` for a proxy on the same host.
+
+All variables are listed in the [README](../../README.md#environment-variables).
+
+## Private certificate authority
+
+Uncomment `tls internal` in `deploy/Caddyfile`, apply, then copy Caddy's root
+certificate to the Mac:
+
+```sh
+docker compose -f deploy/compose.yaml cp proxy:/data/caddy/pki/authorities/local/root.crt ./running-man-ca.crt
+```
+
+Pair the Mac with the extra flag (the path is remembered):
+
+```sh
+running-man-worker pair '<token from the dashboard>' --ca-cert ./running-man-ca.crt
+```
+
+Your browser needs to trust the same certificate. The worker refuses plain
+`http://` except to loopback for local development.

@@ -1,3 +1,14 @@
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
 export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {}
@@ -18,9 +29,12 @@ export async function apiFetch<T = unknown>(
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(body.error ?? `HTTP ${res.status}`);
+    const code = body.error ?? `HTTP ${res.status}`;
+    throw new ApiError(res.status, code, body.message ?? code);
   }
 
-  if (res.status === 204) return undefined as T;
-  return res.json();
+  const text = res.status === 204 ? "" : await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
+
+export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))

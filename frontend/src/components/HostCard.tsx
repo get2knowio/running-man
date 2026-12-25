@@ -1,0 +1,87 @@
+import { useState } from 'react'
+import type { PairingOffer, Snapshot } from '../../../shared/snapshot'
+import { apiFetch, errorText } from '../api/client'
+import { useAppState } from '../context/appStateStore'
+import ConfirmDialog from './ConfirmDialog'
+import { formatTime } from './format'
+import PairDialog from './PairDialog'
+
+export default function HostCard() {
+  const { snapshot, apply } = useAppState()
+  const [offer, setOffer] = useState<PairingOffer | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (!snapshot) return null
+  const { host, activeRunner } = snapshot
+  // A redeemed command must not reappear if the Mac is later unpaired.
+  if (host && offer) setOffer(null)
+
+  async function pair() {
+    setError(null)
+    try {
+      setOffer(await apiFetch<PairingOffer>('/api/pairing', { method: 'POST' }))
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }
+
+  async function unpair() {
+    setConfirming(false)
+    setError(null)
+    try {
+      apply(await apiFetch<Snapshot>('/api/host', { method: 'DELETE' }))
+      setOffer(null)
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }
+
+  return (
+    <section className="card" aria-labelledby="host-title">
+      <div className="card-head">
+        <div>
+          <p className="eyebrow">Mac</p>
+          <h2 id="host-title" className="card-title">{host ? host.displayName : 'No Mac paired'}</h2>
+        </div>
+        {host && (
+          <span className={`status ${host.inContact ? 'status-success' : 'status-danger'}`}>
+            {host.inContact ? 'in contact' : 'not in contact'}
+          </span>
+        )}
+      </div>
+      <div className="card-body">
+        {error && <p className="message message-error message-flush" role="alert">{error}</p>}
+        {!host && <p>Pair one Apple Silicon Mac. Only it can launch runners.</p>}
+        {host && (
+          <dl className="facts">
+            <div><dt>Hardware</dt><dd>{host.chip} · {host.model} · {host.hwArch}</dd></div>
+            <div><dt>macOS</dt><dd>{host.osVersion}</dd></div>
+            <div><dt>Worker</dt><dd>{host.workerVersion}</dd></div>
+            <div><dt>Last contact</dt><dd>{host.lastSeenAt ? formatTime(host.lastSeenAt) : 'never'}</dd></div>
+          </dl>
+        )}
+        {host && !host.inContact && <p>Start <code>running-man-worker run</code> on the Mac.</p>}
+      </div>
+      <div className="card-actions">
+        {host ? (
+          <button type="button" className="button button-danger" disabled={activeRunner !== null} onClick={() => setConfirming(true)}>
+            Unpair
+          </button>
+        ) : (
+          <button type="button" className="button button-primary" onClick={pair}>Pair a Mac</button>
+        )}
+      </div>
+      {/* The dialog closes itself once the Mac appears. */}
+      {offer && !host && <PairDialog offer={offer} onClose={() => setOffer(null)} />}
+      {confirming && host && (
+        <ConfirmDialog
+          title="Unpair this Mac?"
+          body="It will no longer be able to launch runners. Pairing again needs a new code."
+          confirmLabel="Unpair"
+          onCancel={() => setConfirming(false)}
+          onConfirm={unpair}
+        />
+      )}
+    </section>
+  )
+}
