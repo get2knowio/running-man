@@ -24,8 +24,10 @@ describe('Settings', () => {
   it('saves the repository it shows when the saved one is no longer accessible', async () => {
     await show([{ id: 2, fullName: 'octo/other' }])
     expect(screen.getByRole('combobox')).toHaveValue('2')
+    expect(screen.queryByText('Saved.')).toBeNull()
     save()
     await saved(2)
+    expect(await screen.findByText('Saved.')).toBeInTheDocument()
   })
 
   it('starts from the saved repository and saves another choice', async () => {

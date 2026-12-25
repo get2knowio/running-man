@@ -14,6 +14,7 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
   const [repos, setRepos] = useState<Repo[] | null>(null)
   const [choice, setChoice] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState(false)
 
   useEffect(() => {
     apiFetch<Repo[]>('/api/github/repos').then(setRepos).catch((e) => setError(errorText(e)))
@@ -27,8 +28,10 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
   async function save(event: FormEvent) {
     event.preventDefault()
     setError(null)
+    setSaved(false)
     try {
       onSaved(await apiFetch<Snapshot>('/api/github/repo', { method: 'PUT', body: JSON.stringify({ repoId: selected }) }))
+      setSaved(true)
     } catch (e) {
       setError(errorText(e))
     }
@@ -38,6 +41,7 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
     <form className="form-section" onSubmit={save}>
       <h2 className="section-title">Repository</h2>
       {error && <p className="message message-error message-flush" role="alert">{error}</p>}
+      {saved && <p className="message message-info message-flush" role="alert">Saved.</p>}
       <TrustedNotice />
       <label className="field">
         <span>Private repository</span>
