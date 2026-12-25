@@ -5,6 +5,7 @@ const BADGES: Record<RunnerDisplay | PoolStatus, string> = {
   idle: 'status-success',
   busy: 'status-success',
   draining: 'status-warning',
+  reconciling: 'status-warning',
   offline: 'status-danger',
   failing: 'status-danger',
   needs_action: 'status-danger',

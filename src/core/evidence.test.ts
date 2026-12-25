@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { holdsSecret } from "../../shared/scrub";
 import { launch, ready, report } from "../../tests/support";
 
 async function completedRun() {
@@ -61,5 +62,25 @@ describe("evidence export", () => {
     const { h, runner } = await completedRun();
     const text = await (await h.operator("GET", `/api/runners/${runner.id}/evidence?includeRepo=1`)).text();
     expect(text).toContain("octo/private-repo");
+  });
+});
+
+describe("qualification export", () => {
+  test("holds no secret, identity or repository name, and passes the scan", async () => {
+    const { h, token } = await completedRun();
+    await h.operator("POST", "/api/host/revoke", { confirm: true }, "bob");
+    const res = await h.operator("GET", "/api/evidence/qualification?since=0");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-disposition")).toContain("attachment");
+    const text = await res.text();
+    for (const secret of [token, "fake-jit-config", "alice", "bob", "octo/private-repo", "c".repeat(64)]) {
+      expect(text).not.toContain(secret);
+    }
+    const evidence = JSON.parse(text);
+    expect(evidence).toMatchObject({ serverVersion: expect.any(String), hosts: [{ revoked: "revoked" }] });
+    expect(evidence.hosts[0].runners[0].job.url).toBe("https://github.com/<owner>/<repo>/actions/runs/11");
+    expect(evidence.hosts[0].reconciliations.length).toBeGreaterThan(0);
+    for (const line of text.split("\n")) expect(holdsSecret(line)).toBe(false);
+    expect((await h.operator("GET", "/api/evidence/qualification?since=nope")).status).toBe(400);
   });
 });

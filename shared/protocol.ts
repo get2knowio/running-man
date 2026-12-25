@@ -8,6 +8,8 @@ import { parseFacts, type Facts, type Reason } from "./verification";
 export const PAIRING_TOKEN_PREFIX = "rmpair1.";
 export const WORKER_VERSION_HEADER = "X-Running-Man-Worker";
 export const MAX_WORKER_BODY_BYTES = 16 * 1024;
+/** A reconciliation carries an inventory and a backlog of outcomes, and no secret. */
+export const MAX_RECONCILE_BODY_BYTES = 64 * 1024;
 
 export interface PairingTokenPayload {
   url: string;
@@ -75,7 +77,10 @@ export type WorkerErrorCode =
   | "repo_not_private"
   | "repo_renamed"
   | "runner_access_missing"
-  | "github_unavailable";
+  | "github_unavailable"
+  | "reconcile_required"
+  | "superseded"
+  | "unknown_reconciliation";
 
 export interface HostDescription {
   displayName: string;
@@ -112,6 +117,8 @@ export interface EngineReport {
 
 export interface PollRequest {
   workerVersion: string;
+  /** New for every worker process: the server reconciles with each one before it starts anything. */
+  sessionId?: string;
   /** The Mac owner's local maximum. */
   maxRunners?: number;
   /** Whether listing the runner containers succeeded. */
@@ -127,12 +134,16 @@ export const MAX_INVENTORY = 32;
 
 export interface ParsedPoll {
   workerVersion: string | null;
+  sessionId: string | null;
   /** null when not reported, or reported as something else than 1-8. */
   maxRunners: number | null;
   maxRunnersInvalid: boolean;
   inventory: { ok: boolean; runners: InventoryEntry[] };
   engine: EngineReport | null;
 }
+
+export const sessionId = (value: unknown): string | null =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{16,80}$/.test(value) ? value : null;
 
 function inventoryEntry(input: unknown): InventoryEntry | null {
   const value = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
@@ -164,6 +175,7 @@ export function parsePollRequest(body: Record<string, unknown>): ParsedPoll {
   }
   return {
     workerVersion: typeof body.workerVersion === "string" ? body.workerVersion.slice(0, 50) : null,
+    sessionId: sessionId(body.sessionId),
     maxRunners,
     maxRunnersInvalid: body.maxRunners !== undefined && maxRunners === null,
     inventory,
@@ -186,9 +198,14 @@ export type PollResponse =
   | { command: "stop"; runnerId: string }
   /** The registration is withdrawn: remove the container unless a job is executing in it. */
   | { command: "retire"; runnerId: string }
-  | { command: "cleanup"; runnerId: string };
+  | { command: "cleanup"; runnerId: string }
+  /** Say what is really on this Mac before anything else happens. */
+  | { command: "resync" }
+  /** Run every native-ARM64 check for this image and post what was measured. */
+  | { command: "check"; imageRef: string };
 
 export interface ClaimRequest {
+  sessionId: string;
   launchId: string;
   verification: Facts;
 }
@@ -207,9 +224,180 @@ export interface VerificationFailedResponse {
 
 export type RunnerEventReport =
   | { type: "container_started"; containerId: string }
-  | { type: "container_exited"; exitCode: number }
+  /** `null`: the container was gone when looked for, so how it ended is unknown. */
+  | { type: "container_exited"; exitCode: number | null }
+  /** The worker re-attached to a kept container after restarting. */
+  | { type: "adopted"; containerId: string }
   | { type: "cleanup"; containerRemoved: boolean; detail?: string }
   | { type: "start_failed"; reason: string }
   /** Sent instead of `claim`: the Mac is at its local maximum. */
   | { type: "declined"; reason: "local_limit" }
   | { type: "retire_declined"; reason: "job_running" | "cannot_tell" };
+
+/** The body of an events call, or of one journal entry; null when it is not one. */
+export function parseRunnerEvent(input: unknown): RunnerEventReport | null {
+  const body = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+  const text = (value: unknown, max: number) => (typeof value === "string" && value ? value.slice(0, max) : null);
+  switch (body.type) {
+    case "container_started":
+    case "adopted": {
+      const containerId = text(body.containerId, 100);
+      return containerId ? { type: body.type, containerId } : null;
+    }
+    case "container_exited":
+      return body.exitCode === null || Number.isSafeInteger(body.exitCode)
+        ? { type: "container_exited", exitCode: body.exitCode as number | null }
+        : null;
+    case "start_failed": {
+      const reason = text(body.reason, 500);
+      return reason ? { type: "start_failed", reason } : null;
+    }
+    case "cleanup":
+      return typeof body.containerRemoved === "boolean"
+        ? { type: "cleanup", containerRemoved: body.containerRemoved, detail: text(body.detail, 500) ?? undefined }
+        : null;
+    case "declined":
+      return body.reason === "local_limit" ? { type: "declined", reason: "local_limit" } : null;
+    case "retire_declined":
+      return body.reason === "job_running" || body.reason === "cannot_tell" ? { type: "retire_declined", reason: body.reason } : null;
+    default:
+      return null;
+  }
+}
+
+// ── Reconciliation and checks ────────────────────────────────────────────────
+
+export const RECONCILE_CAUSES = ["start", "wake", "contact_restored", "engine_restored", "engine_stopped", "server_requested"] as const;
+export type ReconcileCause = (typeof RECONCILE_CAUSES)[number];
+
+export const MAX_RECONCILE_ITEMS = 64;
+export const MAX_JOURNAL = 200;
+
+/** Something on the Mac that carries the `running-man.runner` label, as measured. */
+export interface ContainerItem {
+  runnerId: string;
+  containerId: string;
+  state: "running" | "exited";
+  exitCode?: number | null;
+  hostLabel: string | null;
+}
+
+export interface NetworkItem {
+  runnerId: string;
+  networkId: string;
+}
+
+export interface JournalEntry {
+  runnerId: string;
+  event: RunnerEventReport;
+  /** The Mac's time of the fact. */
+  at: number;
+}
+
+export interface ReconcileRequest {
+  workerVersion: string;
+  sessionId: string;
+  cause: ReconcileCause;
+  gapMs: number;
+  maxRunners: number;
+  host: Facts["host"];
+  engine: { facts: Facts["engine"]; errors: Facts["errors"] };
+  /** Whether listing containers and networks succeeded. */
+  inventoryOk: boolean;
+  containers: ContainerItem[];
+  networks: NetworkItem[];
+  /** Launches between `start` and a running container. */
+  launching: string[];
+  journal: JournalEntry[];
+}
+
+export interface ReconcileResponse {
+  reconciliationId: string;
+  state: "in_progress" | "waiting_for_github";
+  decisions: Array<{ runnerId: string; action: "keep" | "remove" | "leave"; reason: string }>;
+  cancelled: string[];
+  journalAccepted: number;
+}
+
+export interface ReconcileResult {
+  removed: Array<{ runnerId: string; removed: boolean; detail?: string }>;
+  inventoryOk: boolean;
+  containers: ContainerItem[];
+  networks: NetworkItem[];
+}
+
+export interface ChecksRequest {
+  imageRef: string;
+  verification: Facts;
+  trigger: "requested" | "image_changed";
+}
+
+const record = (input: unknown) => (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+const id = (value: unknown) => (typeof value === "string" && value !== "" && value.length <= 100 ? value : null);
+
+function items<T>(input: unknown, parse: (entry: Record<string, unknown>) => T | null): T[] | null {
+  if (!Array.isArray(input) || input.length > MAX_RECONCILE_ITEMS) return null;
+  const parsed = input.map((entry) => parse(record(entry)));
+  return parsed.some((entry) => entry === null) ? null : (parsed as T[]);
+}
+
+function containerItem(entry: Record<string, unknown>): ContainerItem | null {
+  const [runnerId, containerId] = [id(entry.runnerId), id(entry.containerId)];
+  if (!runnerId || !containerId || (entry.state !== "running" && entry.state !== "exited")) return null;
+  return {
+    runnerId,
+    containerId,
+    state: entry.state,
+    ...(Number.isSafeInteger(entry.exitCode) ? { exitCode: entry.exitCode as number } : {}),
+    hostLabel: id(entry.hostLabel),
+  };
+}
+
+function networkItem(entry: Record<string, unknown>): NetworkItem | null {
+  const [runnerId, networkId] = [id(entry.runnerId), id(entry.networkId)];
+  return runnerId && networkId ? { runnerId, networkId } : null;
+}
+
+/** Null when anything about it is wrong: half an inventory must not be acted on. */
+export function parseReconcileRequest(body: Record<string, unknown>): ReconcileRequest | null {
+  const session = sessionId(body.sessionId);
+  const cause = RECONCILE_CAUSES.find((candidate) => candidate === body.cause);
+  const containers = items(body.containers, containerItem);
+  const networks = items(body.networks, networkItem);
+  const { launching, journal } = body;
+  if (!session || !cause || !containers || !networks || typeof body.workerVersion !== "string") return null;
+  if (!Array.isArray(launching) || launching.length > MAX_RECONCILE_ITEMS || !launching.every((entry) => id(entry))) return null;
+  if (!Array.isArray(journal) || journal.length > MAX_JOURNAL) return null;
+  const engine = record(body.engine);
+  const facts = parseFacts({ host: body.host, engine: engine.facts, errors: engine.errors });
+  const gap = body.gapMs;
+  return {
+    workerVersion: body.workerVersion.slice(0, 50),
+    sessionId: session,
+    cause,
+    gapMs: typeof gap === "number" && Number.isFinite(gap) && gap > 0 ? Math.round(gap) : 0,
+    maxRunners: isSlotCount(body.maxRunners) ? body.maxRunners : 1,
+    host: facts.host,
+    engine: { facts: facts.engine, errors: facts.errors },
+    inventoryOk: body.inventoryOk === true,
+    containers,
+    networks,
+    launching: launching as string[],
+    journal: journal.flatMap((entry) => {
+      const { runnerId, event, at } = record(entry);
+      const report = parseRunnerEvent(event);
+      return id(runnerId) && report ? [{ runnerId: runnerId as string, event: report, at: Number.isFinite(at) ? (at as number) : 0 }] : [];
+    }),
+  };
+}
+
+export function parseReconcileResult(body: Record<string, unknown>): ReconcileResult | null {
+  const containers = items(body.containers, containerItem);
+  const networks = items(body.networks, networkItem);
+  const removed = items(body.removed, (entry) => {
+    const runnerId = id(entry.runnerId);
+    if (!runnerId || typeof entry.removed !== "boolean") return null;
+    return { runnerId, removed: entry.removed, ...(typeof entry.detail === "string" ? { detail: entry.detail.slice(0, 300) } : {}) };
+  });
+  return containers && networks && removed ? { removed, inventoryOk: body.inventoryOk === true, containers, networks } : null;
+}

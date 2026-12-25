@@ -1,0 +1,149 @@
+# Operator guide
+
+From a clean machine to a working installation, and back to nothing. You need one
+Apple Silicon Mac and one private GitHub repository you administer. A second
+machine, a public address and a cloud service are not needed, and neither is any
+particular hosting platform.
+
+> The installation described here has **not yet been qualified** on real
+> hardware: see the [qualification report](../specs/004-sleep-recovery-qualification/evidence/qualification-report.md).
+
+## 1. Install the server
+
+Follow [Install with Docker Compose](./deploy/standalone.md). To run the server on
+the Mac itself, follow its [single-machine](./deploy/standalone.md#single-machine-server-and-worker-on-the-same-mac)
+chapter. An optional recipe for one hosting platform is in
+[deploy/hola.md](./deploy/hola.md); nothing here depends on it.
+
+## 2. Connect GitHub
+
+In the dashboard: **Settings → Create and install GitHub App**, install it on the
+private repository, and select that repository. GitHub should show exactly these
+repository permissions:
+
+| Permission | Level | Why |
+| --- | --- | --- |
+| Administration | Read and write | GitHub offers no narrower permission for registering, listing and removing self-hosted runners. |
+| Actions | Read | To find which job a runner took and how it ended. Nothing is ever started, cancelled or re-run. |
+| Metadata | Read | Required of every App; used to check that the repository is still private. |
+
+The App's private key stays on the server.
+
+## 3. Pair the Mac
+
+Install the worker and pair it: [Mac worker](./mac-worker.md), steps 1 to 3. The
+server and the worker should be the same version; the dashboard shows both.
+
+## 4. Start the worker after login
+
+```sh
+running-man-worker service install
+```
+
+The worker then starts at each login and after a crash, with no terminal. It
+needs you to be logged in and the container engine to be running; set the engine
+to start at login too. Details: [Mac worker](./mac-worker.md#run-as-a-login-service).
+
+## 5. Prove it
+
+Add [running-man-arm64.yml](./proof-workflow/running-man-arm64.yml) to
+`.github/workflows/` on the repository's default branch, choose **Start** in the
+dashboard, and run the workflow in GitHub. It passes only on native linux/arm64.
+Then try the [negative test](./negative-test.md). For a real build, add
+[running-man-build.yml](./proof-workflow/running-man-build.yml) with its sample.
+
+## 6. Capacity and draining
+
+[Running capacity](./capacity.md): **Start**, the number of runners, the Mac's own
+limit, **Drain** and **Resume**.
+
+## 7. Sleep, and what it does to a job
+
+Running Man does **not** change the Mac's sleep or power behaviour. It does not
+keep the Mac awake, not even while a job runs.
+
+While the Mac sleeps, nothing on it runs. A job pauses, and GitHub hears nothing
+from its runner. After a short sleep the job may carry on; after a long one
+GitHub gives the job up, and Running Man shows it as **job interrupted**. It is
+never run again for you. If a job must finish, keep the Mac awake yourself (for
+example with `caffeinate -is` in a terminal, or your energy settings).
+
+Everything else about interruptions: [Recovery](./recovery.md).
+
+## 8. Unpair or revoke
+
+| | Unpair | Revoke |
+| --- | --- | --- |
+| When | Planned: moving on, or retiring the Mac | The Mac is lost, or you no longer trust it |
+| Allowed | When the pool is not started and nothing is left | Always |
+| Effect | The credential ends | The credential ends at once, the pool stops, idle runners are withdrawn |
+| A running job | There is none | Is interrupted |
+| Containers on the Mac | Already removed | Stay until removed on the Mac |
+
+To unpair: **Drain**, choose **Unpair**, then run `running-man-worker unpair` on
+the Mac. After revoking, run on the Mac, if you still have it:
+
+```sh
+running-man-worker service uninstall
+running-man-worker cleanup
+running-man-worker unpair
+```
+
+## 9. Removing a leftover by hand
+
+Running Man removes only what it has a record of. It recognises its own like this:
+
+- **In GitHub** — a runner named `rm-<mac>-<random>` whose name or id is on this
+  server's records.
+- **On the Mac** — containers and networks labelled `running-man.runner`.
+
+Something that looks like its own but has no record is listed on the dashboard
+under **Not ours — not touched** and left alone. To remove one yourself:
+
+- **Dashboard:** on a runner, **Stop**, or **Retry cleanup** if it is held.
+- **GitHub:** *Settings → Actions → Runners* on the repository, then remove the
+  disconnected (offline) runner. GitHub refuses while it is running a job.
+- **Mac:** `running-man-worker cleanup` lists every labelled item and asks before
+  removing them. Or one at a time:
+
+  ```sh
+  docker ps -a --filter label=running-man.runner
+  docker rm -f <container id>
+  docker network ls --filter label=running-man.runner
+  docker network rm <network id>
+  ```
+
+## 10. Upgrade
+
+Upgrade the server and the worker to the same release, server first.
+
+1. **Drain** and wait for **drained**.
+2. Server: [upgrade or re-apply](./deploy/standalone.md#upgrade-or-re-apply).
+3. Mac: replace the `running-man-worker` binary, then
+   `running-man-worker service install` again.
+4. **Resume**.
+
+A worker older than 0.4.0 is given nothing to start by a newer server, and the
+dashboard says it must be updated. Its token moves from the file into the
+Keychain the first time the new worker runs.
+
+## 11. Remove everything
+
+In this order:
+
+1. Dashboard: **Drain**, wait for **drained**, then **Unpair**.
+2. Mac:
+
+   ```sh
+   running-man-worker service uninstall   # the LaunchAgent and its logs
+   running-man-worker cleanup             # anything left in Docker
+   running-man-worker unpair              # local state and the Keychain item
+   sudo rm /usr/local/bin/running-man-worker
+   rm -rf ~/.config/running-man ~/Library/Logs/running-man
+   security find-generic-password -s io.get2know.running-man.worker   # should find nothing
+   ```
+
+3. GitHub: check *Settings → Actions → Runners* lists no Running Man runner. Then
+   uninstall the App from the repository and delete it (*Settings → Developer
+   settings → GitHub Apps*). Remove the workflows you added.
+4. Server host: [remove the server](./deploy/standalone.md#remove).

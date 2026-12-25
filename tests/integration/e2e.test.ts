@@ -6,6 +6,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { launchGate } from "../../src/core/reconcile";
+import { getPairedHost } from "../../src/db/hosts";
 import { main, EXIT, type Io } from "../../worker/main";
 import { FakeMac, until } from "../../worker/testing";
 import { createHarness, record, setCapacity, view, type Harness } from "../support";
@@ -64,6 +66,12 @@ async function deployment(mac = new FakeMac()) {
     seen.add(id);
     return id;
   };
+  /** Until the Mac has reconciled and passed the preflight, nothing is launched. */
+  const ready = () =>
+    until(async () => {
+      const host = getPairedHost(harness.db);
+      return host !== null && launchGate(harness.core, host) === null;
+    });
   /** The dashboard's Start; harmless to repeat. */
   const start = async () => {
     // The pool starts nothing for a Mac it has not heard from.
@@ -82,7 +90,7 @@ async function deployment(mac = new FakeMac()) {
     });
   const cleaned = (id: string) => until(async () => (await runner(id)).containerRemoved === true);
 
-  return { h: harness, mac, out, start, startPool, nextRunner, runner, reaches, cleaned };
+  return { h: harness, mac, out, ready, start, startPool, nextRunner, runner, reaches, cleaned };
 }
 
 type Deployment = Awaited<ReturnType<typeof deployment>>;
@@ -131,27 +139,21 @@ describe("end to end", () => {
     expect(d.h.github.jitCalls).toHaveLength(2);
   });
 
-  test("(b) an amd64-only image is refused with the image reason and zero registrations", async () => {
+  test("(b) an amd64-only image holds the pool with the image reason and zero registrations", async () => {
     const mac = new FakeMac();
     mac.images["amd64/ubuntu:24.04"] = { local: null, remote: ["amd64"] };
     const d = await deployment(mac);
     await d.h.operator("PUT", "/api/settings", { runnerImage: "amd64/ubuntu:24.04" });
-    const id = await d.startPool();
-    await d.reaches(id, "failed");
-    const full = await record(d.h, id);
-    expect(full.runner.stateReason).toStartWith("image_missing_arm64");
-    expect(full.githubRunnerId).toBeNull();
+    expect((await d.start()).status).toBe(200);
+    // The preflight refuses it before anything is launched (004 FR-038).
+    await until(async () => {
+      await d.h.reconciler.tick();
+      return (await view(d.h)).capacity!.hold?.code === "image_missing_arm64";
+    });
+    expect((await view(d.h)).capacity).toMatchObject({ status: "needs_action", occupied: 0, hold: { kind: "image" } });
+    expect(d.h.db.query("SELECT * FROM runners").all()).toEqual([]);
     expect(d.h.github.jitCalls).toHaveLength(0);
     expect(mac.runnerRun).toBeUndefined();
-
-    // Tried again only once the delay has passed, and refused again.
-    await d.h.reconciler.tick();
-    expect((await view(d.h)).capacity).toMatchObject({ status: "failing", occupied: 0 });
-    d.h.clock.advance(10_000);
-    await until(async () => (await view(d.h)).host!.inContact);
-    const retry = await d.nextRunner();
-    await d.reaches(retry, "failed");
-    expect(d.h.github.jitCalls).toHaveLength(0);
   });
 
   test("(c) repeating Start does not create a second runner", async () => {
@@ -196,6 +198,9 @@ describe("end to end", () => {
     const d = await deployment();
     // The engine report between starts is not a launch check; compare what a launch measures.
     const launchChecks = () => measurements(d.mac).filter((c) => c === "docker image inspect" || c === "docker run --rm");
+    // The preflight made when the worker started is not part of a launch.
+    await d.ready();
+    d.mac.calls.length = 0;
     const first = await d.startPool();
     await until(() => d.mac.containers.size === 1);
     const firstChecks = launchChecks();

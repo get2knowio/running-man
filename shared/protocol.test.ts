@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { decodePairingToken, encodePairingToken, isSecureServerUrl, PAIRING_TOKEN_PREFIX, parsePollRequest } from "./protocol";
+import { decodePairingToken, encodePairingToken, isSecureServerUrl, PAIRING_TOKEN_PREFIX, parsePollRequest , parseReconcileRequest, parseReconcileResult, parseRunnerEvent } from "./protocol";
 
 describe("pairing token", () => {
   test("round-trips url and code", () => {
@@ -69,5 +69,56 @@ describe("parsePollRequest", () => {
       runners: [entry("rnr_a") as { runnerId: string; container: "running" }],
     });
     expect(parsePollRequest({ runners: [] }).inventory.ok).toBe(false);
+  });
+});
+
+describe("recovery bodies", () => {
+  const request = {
+    workerVersion: "0.4.0",
+    sessionId: "s".repeat(22),
+    cause: "wake",
+    gapMs: 1800,
+    maxRunners: 2,
+    host: { hwOptionalArm64: "1" },
+    engine: { facts: { osType: "linux" }, errors: [] },
+    inventoryOk: true,
+    containers: [{ runnerId: "rnr_a", containerId: "c1", state: "running", hostLabel: "host_1" }],
+    networks: [{ runnerId: "rnr_a", networkId: "n1" }],
+    launching: ["rnr_b"],
+    journal: [{ runnerId: "rnr_a", event: { type: "container_exited", exitCode: null }, at: 5 }],
+  };
+
+  test("reads a reconcile request", () => {
+    expect(parseReconcileRequest(request)).toMatchObject({
+      cause: "wake",
+      containers: request.containers,
+      networks: request.networks,
+      launching: ["rnr_b"],
+      journal: request.journal,
+    });
+  });
+
+  test.each([
+    ["no session", { sessionId: undefined }],
+    ["an unknown cause", { cause: "reboot" }],
+    ["a garbled container", { containers: [{ runnerId: "rnr_a" }] }],
+    ["too many containers", { containers: Array(65).fill(request.containers[0]) }],
+    ["too many journal entries", { journal: Array(201).fill(request.journal[0]) }],
+    ["no launching list", { launching: undefined }],
+  ])("refuses a request with %s", (_name, change) => {
+    expect(parseReconcileRequest({ ...request, ...change })).toBeNull();
+  });
+
+  test("reads a result, and refuses half of one", () => {
+    const result = { removed: [{ runnerId: "rnr_a", removed: false, detail: "stuck" }], inventoryOk: true, containers: [], networks: [] };
+    expect(parseReconcileResult(result)).toEqual(result);
+    expect(parseReconcileResult({ ...result, removed: [{ runnerId: "rnr_a" }] })).toBeNull();
+  });
+
+  test("reads the events a worker may send", () => {
+    expect(parseRunnerEvent({ type: "adopted", containerId: "c1" })).toEqual({ type: "adopted", containerId: "c1" });
+    expect(parseRunnerEvent({ type: "container_exited", exitCode: null })).toEqual({ type: "container_exited", exitCode: null });
+    expect(parseRunnerEvent({ type: "container_exited" })).toBeNull();
+    expect(parseRunnerEvent({ type: "rerun" })).toBeNull();
   });
 });

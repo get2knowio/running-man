@@ -22,6 +22,8 @@ export function cli(h: Harness, mac = new FakeMac()) {
     fetch,
     signal: stop.signal,
     delayMs: 5,
+    clocks: mac.clocks,
+    wakeEveryMs: 5,
   };
   const output = () => [...out, ...err].join("\n");
   return { io, mac, out, err, stop, output };

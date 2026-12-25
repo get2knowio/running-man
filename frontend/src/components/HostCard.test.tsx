@@ -96,3 +96,32 @@ describe('HostCard', () => {
     expect(screen.getByText('1 (not reported)')).toBeInTheDocument()
   })
 })
+
+describe('HostCard revocation and checks', () => {
+  it('revokes only once the word is typed, and offers it whatever state the Mac is in', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(snapshot({ host: null }))
+    show(snapshot({ host: { ...snapshot().host!, inContact: false }, runners: [runnerView({ state: 'busy' })] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+    const dialog = screen.getByRole('alertdialog')
+    expect(dialog).toHaveTextContent('A job is running on rm-build-mac-abc123')
+    const confirm = within(dialog).getByRole('button', { name: 'Revoke' })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'REVOKE' } })
+    fireEvent.click(confirm)
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'No Mac paired' })).toBeInTheDocument())
+    expect(apiFetch).toHaveBeenCalledWith('/api/host/revoke', { method: 'POST', body: JSON.stringify({ confirm: true, confirmBusy: true }) })
+  })
+
+  it('warns about a version mismatch and shows the last check', () => {
+    show(snapshot({
+      versions: { server: '0.4.0', worker: '0.3.0', match: false, workerSupported: false },
+      host: {
+        ...snapshot().host!,
+        lastCheck: { pass: false, imageRef: 'img:1', imageId: null, at: 1, reasons: ['The image is not ARM64.'], stale: true },
+      },
+    }))
+    expect(screen.getByText(/too old to be given anything to start/)).toBeInTheDocument()
+    expect(screen.getByText(/failed · img:1/)).toHaveTextContent('from before the Mac last came back')
+    expect(screen.getByText('The image is not ARM64.')).toBeInTheDocument()
+  })
+})

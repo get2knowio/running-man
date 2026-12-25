@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { bringUp, claim, enable, launch, pollMac, ready, report, setCapacity, startAndDeliver, view } from "../../tests/support";
+import { bringUp, checkImage, claim, enable, launch, pollMac, ready, reconcileMac, report, setCapacity, startAndDeliver, view } from "../../tests/support";
+import { nativeFacts } from "../../shared/verification.fixtures";
+import { getSettings } from "../db/settings";
 import { listHostRunners } from "../db/runners";
 import { createLogger } from "./log";
 
@@ -77,5 +79,40 @@ describe("logging", () => {
     for (const secret of [token, "bad-token-value", "fake-jit-config", "PRIVATE KEY", runner.launchId, second.launchId]) {
       expect(text).not.toContain(secret);
     }
+  });
+
+  test("covers recovery: contact, reconciliation, checks, withdrawal, holds and revocation, with no credential", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    h.clock.advance(11 * 60_000);
+    await h.reconciler.tick();
+    await reconcileMac(h, token);
+    await pollMac(h, token);
+    await enable(h, token);
+    await bringUp(h, token);
+    h.clock.advance(11 * 60_000);
+    await h.reconciler.tick();
+    const amd64 = nativeFacts(getSettings(h.db).runnerImage);
+    amd64.image.architecture = "amd64";
+    await checkImage(h, token, getSettings(h.db).runnerImage, amd64);
+    await h.operator("POST", "/api/host/revoke", { confirm: true, confirmBusy: true });
+
+    const messages = new Set(h.logs.map((line) => JSON.parse(line).message));
+    for (const message of [
+      "host_contact_lost",
+      "reconcile_started",
+      "reconcile_completed",
+      "preflight",
+      "hold_set",
+      "job_interrupted",
+      "host_revoked",
+      "offline_withdrawal",
+    ]) {
+      expect(messages).toContain(message);
+    }
+    const text = h.logs.join("\n");
+    for (const secret of [token, "fake-jit-config", runner.launchId, "rmpair1."]) expect(text).not.toContain(secret);
   });
 });

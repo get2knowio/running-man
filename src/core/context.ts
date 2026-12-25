@@ -3,7 +3,7 @@ import type { Database } from "bun:sqlite";
 import type { Clock } from "../clock";
 import type { Config } from "../config";
 import type { CredentialStore } from "../github/credentials";
-import type { GitHubPort } from "../github/client";
+import type { GitHubPort, ListedRunner } from "../github/client";
 import { createAccessMonitor, type AccessMonitor } from "./access";
 import { errorMessage, type Logger } from "./log";
 import { appendSecurityEvent, type SecurityEventKind } from "../db/events";
@@ -44,6 +44,8 @@ export interface Core extends CoreDeps {
    * What the worker should do is derived from saved columns on every poll.
    */
   sent: Map<string, number>;
+  /** The latest listing of the repository's runners, for the counts and what is not ours. */
+  listing: { at: number; repoFullName: string; runners: ListedRunner[] } | null;
   /** Runs the reconciler now rather than at its next tick. Set by the reconciler. */
   kick: () => void;
 }
@@ -55,6 +57,7 @@ export function createCore(deps: CoreDeps): Core {
     bus,
     access: createAccessMonitor(deps, bus),
     sent: new Map(),
+    listing: null,
     kick: () => {},
   };
 }

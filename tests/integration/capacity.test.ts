@@ -291,7 +291,7 @@ describe("drain and resume", () => {
     await d.take(long!);
     await setCapacity(d.h, { enabled: false });
     d.restartServer();
-    await d.settle(() => d.mac.containers.size === 1);
+    await d.settle(async () => d.mac.containers.size === 1 && (await d.pool()).status !== "reconciling");
     expect((await d.pool()).status).toBe("draining");
     d.restartServer();
     await d.finishJob(long!);

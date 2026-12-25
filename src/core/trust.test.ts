@@ -1,6 +1,8 @@
 /** What happens to runners when the repository stops being one to serve (FR-042). No dashboard is connected here. */
 import { describe, expect, test } from "bun:test";
 import {
+  reconcileMac,
+  SESSION,
   bringUp,
   claim,
   createHarness,
@@ -39,7 +41,8 @@ async function elapse(h: Harness, token: string, ms: number, maxRunners = 2, run
   for (let passed = 0; passed < ms; passed += 5000) {
     h.clock.advance(5000);
     await h.worker("/poll", {
-      workerVersion: "0.3.0",
+      workerVersion: "0.4.0",
+      sessionId: SESSION,
       maxRunners,
       inventoryOk: true,
       runners: running.map((runnerId) => ({ runnerId, container: "running" })),
@@ -246,6 +249,8 @@ describe("a repository that may no longer be served", () => {
     const restarted = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
     await restarted.reconciler.tick();
     expect(h.github.runners.size).toBe(0);
+    // The Mac reconciles with the new server process, as a worker does when asked.
+    await reconcileMac(restarted, token, { maxRunners: 2, running: ids });
     await elapse(restarted, token, 65_000, 2, ids);
     expect(pool(restarted).status).toBe("needs_action");
     expect(count(eventTypes(h, hostId), "access_lost")).toBe(1);

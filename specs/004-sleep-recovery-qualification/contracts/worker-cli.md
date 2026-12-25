@@ -7,11 +7,11 @@ Extends [002's worker CLI](../../002-first-arm64-job/contracts/worker-cli.md) an
 | Command | Behaviour | Exit code |
 | --- | --- | --- |
 | `service install` | Write the per-user LaunchAgent (`~/Library/LaunchAgents/io.get2know.running-man.worker.plist`) pointing at this executable's absolute path and `run`, and load it. Refuses if the Mac is not paired, or if `docker` cannot be found (its directory is written into the agent's `PATH`). Needs no administrator rights. Running it again replaces the agent. | 0 · 2 refused · 1 error |
-| `service uninstall` | Stop the service (as `service stop`), unload and delete the agent, delete `service.json`. Leaves the pairing, the log and the Keychain item. | 0 |
+| `service uninstall` | Stop the service (as `service stop`), unload and delete the agent, delete `service.json`. Also deletes the log folder. Leaves the pairing and the Keychain item. | 0 |
 | `service start` / `service stop` | Start or stop the loaded agent. `stop` sends the same signal as Ctrl-C: active runner containers are removed and reported first. | 0 · 2 not installed |
 | `service status` | Print: installed or not, running or not and since when, the last exit reason if it stopped on purpose, last contact with the server, the log path. | 0 |
 | `service logs [-n <lines>]` | Print the end of the worker's log (default 100 lines). | 0 |
-| `cleanup [--yes]` | List every container and network on this Mac carrying the `running-man.runner` label (id, name, state, runner id) and remove them after a typed confirmation, or at once with `--yes`. Works unpaired, revoked and offline. Refuses while `run` is active on this Mac. Never touches anything without that label. | 0 · 2 refused · 1 something could not be removed |
+| `cleanup [--yes]` | List every container and network on this Mac carrying the `running-man.runner` label (id, state, runner id) and remove them after a typed confirmation, or at once with `--yes`. Works unpaired, revoked and offline. Refuses while `run` is active on this Mac. Never touches anything without that label. | 0 · 2 refused · 1 something could not be removed |
 
 ## Changed commands
 

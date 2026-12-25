@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bringUp, createHarness, enable, pollMac, ready, report, setCapacity, view, type Harness } from "../../tests/support";
+import { bringUp, createHarness, enable, pollMac, ready, report, SESSION, setCapacity, view, type Harness } from "../../tests/support";
 import { listCapacityEvents } from "../db/capacity";
 import { getRunner, listHostRunners, updateRunner } from "../db/runners";
 import { runCapacityStep } from "./capacity";
@@ -81,7 +81,7 @@ describe("drain", () => {
     const { h, token, runner } = await draining();
     await removed(h, token, runner.id);
     h.clock.advance(1000);
-    await h.json(h.worker("/poll", { workerVersion: "0.3.0", maxRunners: 1, inventoryOk: false, runners: [] }, token));
+    await h.json(h.worker("/poll", { workerVersion: "0.4.0", sessionId: SESSION, maxRunners: 1, inventoryOk: false, runners: [] }, token));
     await h.reconciler.tick();
     expect((await capacity(h)).status).toBe("draining");
     expect((await capacity(h)).waitingFor).toContain("the Mac to be able to list its containers");

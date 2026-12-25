@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { migrate } from "../../src/db/schema";
 import { hashSecret } from "../../src/secrets";
-import { claim, createHarness, pollMac, record, report, setCapacity, view } from "../support";
+import { createHarness, pollMac, reconcileMac, record, report, setCapacity, view } from "../support";
 
 const TOKEN = "token-issued-by-002";
 const ID = "rnr_from002";
@@ -52,14 +52,18 @@ async function finishAndExpectNoReplacement(h: Upgraded) {
 }
 
 describe("upgrading from 002", () => {
-  test("a start not yet delivered still runs its one job, and nothing replaces it", async () => {
+  // 004 replaces 002 here (research R16): a launch nobody claimed is cancelled once the Mac has said what it has.
+  test("a start not yet delivered is cancelled by the first reconciliation, and nothing replaces it", async () => {
     const { h } = upgraded("requested");
     await h.reconciler.tick();
-    const { runner } = await pollMac(h, TOKEN);
-    expect(runner.id).toBe(ID);
-    expect((await claim(h, TOKEN, runner)).status).toBe(200);
-    await report(h, TOKEN, ID, { type: "container_started", containerId: "c1" });
-    await finishAndExpectNoReplacement(h);
+    expect(await pollMac(h, TOKEN)).toEqual({ command: "none" });
+    await h.reconciler.tick();
+    expect((await record(h, ID)).runner).toMatchObject({ state: "failed", containerRemoved: true, registrationRetired: true });
+    expect((await record(h, ID)).runner.stateReason).toStartWith("launch_abandoned");
+    expect(h.github.jitCalls).toHaveLength(0);
+    const after = await view(h);
+    expect(after.runners).toEqual([]);
+    expect(after.capacity).toMatchObject({ enabled: false, everEnabled: false, target: 1, status: "stopped" });
   });
 
   test("an idle runner is left alone, takes its job, and nothing replaces it", async () => {
@@ -80,11 +84,15 @@ describe("upgrading from 002", () => {
     expect((await view(h)).runners.map((r) => r.id)).toEqual([ID]);
   });
 
-  test("a container whose removal 002 never confirmed is asked about", async () => {
-    const { h } = upgraded("failed", { ended_at: 1_700_000_000_000, registration_retired: 1, launch_claimed_at: 1 });
-    h.clock.advance(60_000);
-    await pollMac(h, TOKEN);
-    await h.reconciler.tick();
-    expect(await pollMac(h, TOKEN)).toEqual({ command: "cleanup", runnerId: ID });
+  test("a container whose removal 002 never confirmed is settled by what the Mac lists", async () => {
+    const columns = { ended_at: 1_700_000_000_000, registration_retired: 1, launch_claimed_at: 1 };
+    const gone = upgraded("failed", columns).h;
+    await pollMac(gone, TOKEN);
+    expect((await record(gone, ID)).runner.containerRemoved).toBe(true);
+
+    const present = upgraded("failed", columns).h;
+    const exchange = await reconcileMac(present, TOKEN, { running: [ID] });
+    expect(exchange.decisions).toMatchObject([{ runnerId: ID, action: "remove" }]);
+    expect((await record(present, ID)).runner.containerRemoved).toBe(true);
   });
 });

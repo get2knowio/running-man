@@ -33,10 +33,14 @@ export class FakeGitHub implements GitHubPort {
   beforeRetire: ((runner: FakeRunner) => void) | null = null;
   /** Method names that should currently fail. */
   failing = new Set<keyof GitHubPort>();
+  /** Every call fails, as when the server cannot reach GitHub at all. */
+  unreachable = false;
+  /** Runs after a registration exists and before its configuration is returned. */
+  duringJit: (() => void | Promise<void>) | null = null;
   private nextRunnerId = 100;
 
   private guard(method: keyof GitHubPort) {
-    if (this.failing.has(method)) throw Object.assign(new Error(`GitHub ${method} failed`), { status: 500 });
+    if (this.unreachable || this.failing.has(method)) throw Object.assign(new Error(`GitHub ${method} failed`), { status: 500 });
   }
 
   async listPrivateRepos() {
@@ -61,6 +65,7 @@ export class FakeGitHub implements GitHubPort {
     this.guard("generateJitConfig");
     const runnerId = this.nextRunnerId++;
     this.runners.set(runnerId, { id: runnerId, repoFullName, ...runner, status: "offline", busy: false });
+    await this.duringJit?.();
     return { jitConfig: `fake-jit-config-for-${runner.name}`, runnerId };
   }
 
@@ -121,6 +126,12 @@ export class FakeGitHub implements GitHubPort {
     const runner = [...this.runners.values()].find((candidate) => candidate.name === name);
     if (!runner) throw new Error(`No fake runner named ${name}`);
     return runner;
+  }
+
+  /** A registration Running Man did not make, whatever it is called. */
+  addForeign(name: string, repoFullName = "octo/private-repo", id = this.nextRunnerId++) {
+    this.runners.set(id, { id, name, repoFullName, labels: [], status: "online", busy: false });
+    return id;
   }
 
   /** GitHub keeps the registrations; only the name changes. */

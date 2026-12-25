@@ -3,6 +3,10 @@ import { VERSION } from "../shared/version";
 import {
   isSecureServerUrl,
   WORKER_VERSION_HEADER,
+  type ChecksRequest,
+  type ReconcileRequest,
+  type ReconcileResponse,
+  type ReconcileResult,
   type ClaimRequest,
   type ClaimResponse,
   type PairRequest,
@@ -71,6 +75,10 @@ export function createWorkerClient(options: ClientOptions) {
   return {
     pair: (request: PairRequest) => post<PairResponse>("/pair", request),
     poll: (request: PollRequest, signal?: AbortSignal) => post<PollResponse>("/poll", request, signal),
+    reconcile: (request: ReconcileRequest, signal?: AbortSignal) => post<ReconcileResponse>("/reconcile", request, signal),
+    reconcileResult: (id: string, result: ReconcileResult) =>
+      post<void>(`/reconcile/${encodeURIComponent(id)}/result`, result),
+    checks: (request: ChecksRequest) => post<void>("/checks", request),
     claim: (runnerId: string, request: ClaimRequest) =>
       post<ClaimResponse>(`/runners/${encodeURIComponent(runnerId)}/claim`, request),
     report: (runnerId: string, report: RunnerEventReport) =>

@@ -16,7 +16,8 @@ describe("poll reports", () => {
       engineReportedAt: h.clock.time - 1000,
     });
     await pollMac(h, token, 3);
-    expect(listCapacityEvents(h.db, hostId).filter((e) => e.type === "limit_reported")).toHaveLength(1);
+    // One from the handshake at pairing, and one for the change.
+    expect(listCapacityEvents(h.db, hostId).filter((e) => e.type === "limit_reported").map((e) => e.detail.to)).toEqual([1, 3]);
   });
 
   test("publishes only when something changed", async () => {

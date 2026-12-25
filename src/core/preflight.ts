@@ -1,0 +1,41 @@
+/** The early native-ARM64 check: measured on the Mac, judged here (research R10). Never a substitute for a launch's own. */
+import { CHECK_RESEND_MS, classify } from "../../shared/recovery";
+import type { ChecksRequest } from "../../shared/protocol";
+import { evaluate, parseFacts } from "../../shared/verification";
+import { appendHostEvent } from "../db/host-events";
+import { storeCheck, requestCheck, type Host } from "../db/hosts";
+import { getSettings } from "../db/settings";
+import { AppError, type Core } from "./context";
+import { applyVerdict } from "./hold";
+
+export function recordCheck(core: Core, host: Host, body: Record<string, unknown>): void {
+  const { imageRef, trigger } = body as Partial<ChecksRequest>;
+  if (typeof imageRef !== "string" || (trigger !== "requested" && trigger !== "image_changed")) {
+    throw new AppError(400, "invalid_request", "Send `imageRef`, `verification` and `trigger`.");
+  }
+  const now = core.clock.now();
+  // Measured for an image that is no longer the configured one: ask again.
+  if (imageRef !== getSettings(core.db).runnerImage) return requestCheck(core.db, host.id, now);
+
+  const facts = parseFacts(body.verification);
+  if (facts.image.ref !== imageRef) facts.errors.push({ check: "image", message: "measured another image" });
+  const verdict = evaluate(facts);
+  const before = host.lastCheck?.imageRef === imageRef ? host.lastCheck.facts.image.id : null;
+  // A failure that may pass by itself is asked about again.
+  const again = !verdict.pass && classify(verdict.reasons[0]!.code) === "transient" ? now + CHECK_RESEND_MS : null;
+  storeCheck(core.db, host.id, { imageRef, facts, trigger }, now, again);
+  core.sent.delete(`check:${host.id}`);
+
+  if (before && facts.image.id && before !== facts.image.id) {
+    appendHostEvent(core.db, host.id, "image_changed", now, { from: before, to: facts.image.id });
+  }
+  appendHostEvent(core.db, host.id, verdict.pass ? "check_passed" : "check_failed", now, {
+    imageRef,
+    imageId: facts.image.id,
+    ...(verdict.pass ? {} : { code: verdict.reasons[0]!.code, observed: verdict.reasons[0]!.observed }),
+  });
+  core.log[verdict.pass ? "info" : "warn"]("preflight", { hostId: host.id, pass: verdict.pass, code: verdict.reasons[0]?.code });
+  applyVerdict(core, host, verdict, facts.image.id);
+  core.bus.publish();
+  core.kick();
+}

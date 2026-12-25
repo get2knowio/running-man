@@ -107,3 +107,18 @@ describe("runners", () => {
     expect(getRunner(db, "r1")).toMatchObject({ containerRemoved: false, registrationRetired: true, contactLost: true });
   });
 });
+
+describe("recovery columns", () => {
+  test("start empty and round-trip", () => {
+    const runner = make("r1");
+    expect(runner).toMatchObject({ jobInterruptedAt: null, interruptionCause: null, jobMayBeInterrupted: false, adoptedAt: null, lastConfirmedAt: null });
+    updateRunner(db, "r1", { jobInterruptedAt: 5, interruptionCause: "mac_sleep", jobMayBeInterrupted: true, adoptedAt: 6, lastConfirmedAt: 7 }, 8);
+    expect(getRunner(db, "r1")).toMatchObject({
+      jobInterruptedAt: 5,
+      interruptionCause: "mac_sleep",
+      jobMayBeInterrupted: true,
+      adoptedAt: 6,
+      lastConfirmedAt: 7,
+    });
+  });
+});

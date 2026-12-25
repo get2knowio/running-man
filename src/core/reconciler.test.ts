@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { listActiveRunners } from "../db/runners";
-import { bringUp, claim, createHarness, enable, launch, poll, ready, record, report, startAndDeliver, type Harness } from "../../tests/support";
+import { bringUp, claim, createHarness, enable, launch, poll, ready, record, reconcileMac, report, startAndDeliver, type Harness } from "../../tests/support";
 
 const state = async (h: Harness, id: string) => (await record(h, id)).runner;
 
@@ -164,7 +164,7 @@ describe("reconciler", () => {
     const runner = await launch(h, token);
     h.github.goOnline(runner.name);
     await h.reconciler.tick();
-    for (const method of ["getRunner", "listRunners", "deleteRunner"] as const) h.github.failing.add(method);
+    for (const method of ["getRunner", "listRunners", "deleteRunner", "retireIdleRunner"] as const) h.github.failing.add(method);
     h.clock.advance(10 * 60 * 1000);
     await h.reconciler.tick();
     // Without a stop the job may well still be running.
@@ -189,7 +189,7 @@ describe("reconciler", () => {
     expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
   });
 
-  test("flags lost contact, then fails host_lost and asks for cleanup on return", async () => {
+  test("flags lost contact, withdraws an idle runner after ten minutes, and has it removed on return", async () => {
     const { h, token } = await ready();
     const runner = await launch(h, token);
     h.github.goOnline(runner.name);
@@ -199,17 +199,21 @@ describe("reconciler", () => {
     await h.reconciler.tick();
     expect(await state(h, runner.id)).toMatchObject({ state: "waiting", contactLost: true });
 
+    // Silence and an offline runner are what a sleeping Mac looks like.
     h.github.runners.forEach((r) => (r.status = "offline"));
+    h.clock.advance(5 * 60 * 1000);
     await h.reconciler.tick();
-    h.clock.advance(2 * 60 * 1000);
+    expect((await state(h, runner.id)).state).toBe("waiting");
+    h.clock.advance(5 * 60 * 1000);
     await h.reconciler.tick();
     const after = await state(h, runner.id);
-    expect(after.stateReason).toStartWith("host_lost");
-    expect(after).toMatchObject({ registrationRetired: true, containerRemoved: null });
+    expect(after.stateReason).toStartWith("withdrawn_while_offline");
+    expect(after).toMatchObject({ state: "failed", registrationRetired: true, containerRemoved: null });
 
-    // The Mac comes back with the container still running.
-    expect(await poll(h, token, { runnerId: runner.id, container: "running" })).toEqual({ command: "stop", runnerId: runner.id });
-    expect(await poll(h, token)).toEqual({ command: "cleanup", runnerId: runner.id });
+    // The Mac comes back with the container still running: it is told to remove it.
+    const exchange = await reconcileMac(h, token, { running: [runner.id] });
+    expect(exchange.decisions).toMatchObject([{ runnerId: runner.id, action: "remove" }]);
+    expect((await state(h, runner.id)).containerRemoved).toBe(true);
   });
 
   test("resumes from database state after a restart", async () => {
@@ -220,7 +224,8 @@ describe("reconciler", () => {
 
     const restarted = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
     h.github.takeJob(runner.name);
-    await poll(restarted, token);
+    // The restarted server asks the Mac what it has, and the Mac still has it.
+    await poll(restarted, token, { runnerId: runner.id, container: "running" });
     await restarted.reconciler.tick();
     expect((await state(restarted, runner.id)).state).toBe("busy");
     expect(listActiveRunners(restarted.db)).toHaveLength(1);
@@ -367,5 +372,37 @@ describe("reconciler", () => {
     await report(h, token, runner.id, { type: "container_exited", exitCode: 0 });
     // The poll was sent before the exit.
     expect(await poll(h, token, { runnerId: runner.id, container: "running" })).toEqual({ command: "none" });
+  });
+});
+
+describe("out of contact", () => {
+  const away = async (h: Harness, ms: number) => {
+    h.clock.advance(ms);
+    await h.reconciler.tick();
+  };
+
+  test("withdraws an idle runner at ten minutes and not before, whatever restarted in between", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+    await away(h, 9 * 60_000);
+    expect((await state(h, runner.id)).state).toBe("waiting");
+    // The ten minutes are counted from the database, not from this process.
+    const restarted = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
+    await away(restarted, 60_000);
+    expect((await state(restarted, runner.id)).stateReason).toStartWith("withdrawn_while_offline");
+  });
+
+  test("never withdraws a busy runner on silence", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    h.github.runners.forEach((r) => (r.status = "offline"));
+    for (let i = 0; i < 60; i++) await away(h, 60_000);
+    expect(await state(h, runner.id)).toMatchObject({ state: "busy", interruption: null });
+    expect(h.github.runners.size).toBe(1);
+    expect(h.github.retireCalls).toHaveLength(0);
   });
 });

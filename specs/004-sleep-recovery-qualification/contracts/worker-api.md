@@ -1,6 +1,6 @@
 # Contract: Worker API — changes for recovery
 
-Extends [002's worker API](../../002-first-arm64-job/contracts/worker-api.md) and [003's changes](../../003-mac-capacity-control/contracts/worker-api.md). Path prefix (`/worker/v1`), bearer authentication, `pair`, `claim` and the events endpoint are unchanged unless listed. JSON in, JSON out; body limit 16 KiB. Nothing here ever carries a launch configuration.
+Extends [002's worker API](../../002-first-arm64-job/contracts/worker-api.md) and [003's changes](../../003-mac-capacity-control/contracts/worker-api.md). Path prefix (`/worker/v1`), bearer authentication, `pair`, `claim` and the events endpoint are unchanged unless listed. JSON in, JSON out; body limit 16 KiB, except `reconcile` and its `result`, which allow 64 KiB (the journal holds up to 200 entries). Nothing here ever carries a launch configuration.
 
 ## Authentication after revocation
 
@@ -77,6 +77,8 @@ Response `200`:
 
 - One decision per runner id found in `containers` or `networks`, by the table in [ownership.md](./ownership.md). `keep` → leave it running and watch it; `remove` → remove that runner's containers and networks, found by label; `leave` → do nothing.
 - `cancelled` → launches the worker must abandon if it still holds their `start`.
+- A worker older than 0.4.0 is never given `start`, but is still given `stop`, `retire` and `cleanup`.
+- `state` is `waiting_for_engine` when `inventoryOk` was `false`: the server concluded nothing from absences and waits for the Mac to list its containers.
 - `state` is `waiting_for_github` when GitHub could not be listed: decisions that need GitHub are `keep` for now and the worker should expect another `resync`.
 - Errors: `400 invalid_request`; `401`; `413 body_too_large`.
 

@@ -16,14 +16,17 @@ describe("pair, status, unpair", () => {
     const state = (await loadState(c.io.home))!;
     expect(state).toMatchObject({ url: "https://rm.example.com" });
     expect(statSync(statePath(c.io.home)).mode & 0o777).toBe(0o600);
-    expect(c.output()).not.toContain(state.token);
+    expect(state).toMatchObject({ tokenStore: "keychain" });
+    expect(state.token).toBeUndefined();
+    const token = [...c.mac.keychain.values()].at(-1)!;
+    expect(c.output()).not.toContain(token);
     expect(JSON.stringify(h.db.query("SELECT * FROM hosts").all())).not.toContain(FAKE_UUID);
     const snapshot = await h.json(h.operator("GET", "/api/state"));
     expect(snapshot.host).toMatchObject({ id: state.hostId, displayName: "Build-Mac.local", chip: "Apple M2", workerVersion: VERSION });
 
     expect(await main(["status"], c.io)).toBe(EXIT.ok);
     expect(c.output()).toContain("https://rm.example.com");
-    expect(c.output()).not.toContain(state.token);
+    expect(c.output()).not.toContain(token);
 
     expect(await main(["pair", "rmpair1.abc"], c.io)).toBe(EXIT.refused);
     expect(c.output()).toContain("unpair");

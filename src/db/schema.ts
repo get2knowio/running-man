@@ -175,6 +175,58 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
     // Not enabled: an upgrade starts nothing.
     `INSERT INTO capacity (host_id) SELECT id FROM hosts WHERE revoked_at IS NULL`,
   ],
+  // 4: reconciliation after interruptions, interrupted jobs, holds and revocation.
+  [
+    `ALTER TABLE hosts ADD COLUMN reconcile_state TEXT NOT NULL DEFAULT 'required'`,
+    `ALTER TABLE hosts ADD COLUMN reconcile_session TEXT`,
+    `ALTER TABLE hosts ADD COLUMN reconciled_at INTEGER`,
+    `ALTER TABLE hosts ADD COLUMN contact_lost_at INTEGER`,
+    `ALTER TABLE hosts ADD COLUMN last_check TEXT`,
+    `ALTER TABLE hosts ADD COLUMN last_check_at INTEGER`,
+    `ALTER TABLE hosts ADD COLUMN check_requested_at INTEGER`,
+    `ALTER TABLE hosts ADD COLUMN host_facts TEXT`,
+    `ALTER TABLE hosts ADD COLUMN host_facts_at INTEGER`,
+    `ALTER TABLE hosts ADD COLUMN revoke_reason TEXT`,
+    `ALTER TABLE hosts ADD COLUMN revoked_token_hash TEXT`,
+    `ALTER TABLE runners ADD COLUMN job_interrupted_at INTEGER`,
+    `ALTER TABLE runners ADD COLUMN interruption_cause TEXT`,
+    `ALTER TABLE runners ADD COLUMN job_may_be_interrupted INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE runners ADD COLUMN adopted_at INTEGER`,
+    `ALTER TABLE runners ADD COLUMN last_confirmed_at INTEGER`,
+    `ALTER TABLE capacity ADD COLUMN hold_kind TEXT`,
+    `ALTER TABLE capacity ADD COLUMN hold_code TEXT`,
+    `ALTER TABLE capacity ADD COLUMN hold_detail TEXT`,
+    `ALTER TABLE capacity ADD COLUMN hold_since INTEGER`,
+    `ALTER TABLE capacity ADD COLUMN hold_image_id TEXT`,
+    `ALTER TABLE capacity ADD COLUMN last_failure_code TEXT`,
+    `ALTER TABLE capacity ADD COLUMN same_code_failures INTEGER NOT NULL DEFAULT 0`,
+    // The kind of the hold just cleared, while its one retry is out.
+    `ALTER TABLE capacity ADD COLUMN retry_of TEXT`,
+    `CREATE TABLE host_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      host_id TEXT NOT NULL REFERENCES hosts(id),
+      at INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '{}'
+    )`,
+    `CREATE INDEX host_events_by_host ON host_events (host_id, id)`,
+    `CREATE TABLE reconciliations (
+      id TEXT PRIMARY KEY,
+      host_id TEXT NOT NULL REFERENCES hosts(id),
+      session_id TEXT NOT NULL,
+      cause TEXT NOT NULL,
+      started_at INTEGER NOT NULL,
+      completed_at INTEGER,
+      state TEXT NOT NULL CHECK (state IN ('in_progress','waiting_for_github','complete','superseded')),
+      github_listed INTEGER NOT NULL,
+      inventory_ok INTEGER NOT NULL,
+      decisions TEXT NOT NULL DEFAULT '[]',
+      unrecognised TEXT NOT NULL DEFAULT '{"containers":[],"registrations":[]}'
+    )`,
+    `CREATE INDEX reconciliations_by_host ON reconciliations (host_id, started_at)`,
+    // Nothing starts after the upgrade until an updated worker has said what it has.
+    `UPDATE hosts SET reconcile_state = 'required' WHERE revoked_at IS NULL`,
+  ],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

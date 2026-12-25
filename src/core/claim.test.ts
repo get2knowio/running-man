@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { claim, enable, pollMac, ready, record, setCapacity, startAndDeliver, view, type Harness } from "../../tests/support";
+import { claim, enable, pollMac, ready, record, SESSION, setCapacity, startAndDeliver, view, type Harness } from "../../tests/support";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { listSecurityEvents } from "../db/events";
 
@@ -59,7 +59,7 @@ describe("claim", () => {
     const { h, token, runner } = await started();
     const res = await h.worker(
       `/runners/${runner.id}/claim`,
-      { launchId: runner.launchId, verification: { pass: true, verdict: { pass: true } } },
+      { sessionId: SESSION, launchId: runner.launchId, verification: { pass: true, verdict: { pass: true } } },
       token
     );
     expect(res.status).toBe(422);

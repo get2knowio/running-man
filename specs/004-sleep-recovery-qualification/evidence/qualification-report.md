@@ -70,27 +70,27 @@ All of Q-01 to Q-27 are required for the summary to read "qualified".
 
 ## 4. Simulated checks
 
-Filled in by the implementation's final gate (commands and counts in [README.md](./README.md)). Until the feature is implemented these have not run either.
+Filled in by the implementation's final gate (commands and counts in [README.md](./README.md)). `PASSED` here means the automated test passed against stand-ins; it says nothing about any live row.
 
 | Id | Scenario | Automated test | Kind | Status | Spec |
 | --- | --- | --- | --- | --- | --- |
-| S-01 | Reconciliation decisions obey the ownership rule for all inputs | `shared/reconcile.test.ts` | simulated | **PENDING** (not implemented) | FR-012, FR-013, FR-015 |
-| S-02 | No start and no claim before reconciliation completes (server start, new session, lost contact) | `src/core/reconcile.test.ts`, `src/routes/worker-reconcile.test.ts` | simulated | **PENDING** (not implemented) | FR-009, FR-014, FR-019 |
-| S-03 | Idle runners withdrawn at 10 min offline; busy runners never on silence | `src/core/reconciler.test.ts` | simulated | **PENDING** (not implemented) | FR-022, FR-023 |
-| S-04 | Interrupted job marked for each cause; a failed job is not interrupted; no rerun capability exists | `src/core/interrupted.test.ts`, `src/github/client.test.ts` | simulated | **PENDING** (not implemented) | FR-024…FR-027 |
-| S-05 | Sleep/wake with idle and with busy runners; counts equal afterwards | `tests/integration/recovery.test.ts` | simulated | **PENDING** (not implemented) | FR-055 |
-| S-06 | Engine restart; server restart during a job; worker restart with adoption | `tests/integration/recovery.test.ts` | simulated | **PENDING** (not implemented) | FR-055 |
-| S-07 | Drain while offline is carried out before any launch | `tests/integration/recovery.test.ts` | simulated | **PENDING** (not implemented) | FR-017 |
-| S-08 | Look-alike registration and container untouched through every sequence | `tests/integration/recovery.test.ts` | simulated | **PENDING** (not implemented) | FR-013 |
-| S-09 | Revoke in every state and during a claim; revoked token refused on every endpoint | `src/core/revoke.test.ts`, `tests/integration/security.test.ts` | simulated | **PENDING** (not implemented) | FR-028…FR-030 |
-| S-10 | Replayed pairing, claim and reconcile result; cross-channel credentials refused | `tests/integration/security.test.ts` | simulated | **PENDING** (not implemented) | FR-032, FR-033 |
-| S-11 | No credential in logs, snapshot, journal, service log or exports | `src/core/logging.test.ts`, `worker/journal.test.ts`, `scripts/scan-evidence.test.ts` | simulated | **PENDING** (not implemented) | FR-034 |
-| S-12 | Holds: 3 identical, 10 mixed, immediate; Retry now; survives restart | `shared/capacity.test.ts`, `src/core/hold.test.ts` | simulated | **PENDING** (not implemented) | FR-038…FR-041 |
-| S-13 | Re-check at reconnect; preflight; image-change detection | `src/core/preflight.test.ts`, `worker/loop.test.ts` | simulated | **PENDING** (not implemented) | FR-036, FR-037 |
-| S-14 | Worker back-off bounds, sleep detection, journal survives restart | `worker/backoff.test.ts`, `worker/journal.test.ts`, `worker/loop.test.ts` | simulated | **PENDING** (not implemented) | FR-005…FR-007 |
-| S-15 | Login service files and commands; Keychain storage with no token in any argv; migration; no silent fallback | `worker/service.test.ts`, `worker/keychain.test.ts` | simulated | **PENDING** (not implemented) | FR-042…FR-045 |
-| S-16 | Desired versus confirmed, counts, contact episodes, version mismatch | `shared/display.test.ts`, `src/core/snapshot.test.ts` | simulated | **PENDING** (not implemented) | FR-010, FR-011, FR-047, FR-051 |
-| S-17 | Repeated control requests during recovery | `tests/integration/recovery.test.ts` | simulated | **PENDING** (not implemented) | FR-055 |
+| S-01 | Reconciliation decisions obey the ownership rule for all inputs | `shared/reconcile.test.ts` | simulated | **PASSED** 2026-12-25 | FR-012, FR-013, FR-015 |
+| S-02 | No start and no claim before reconciliation completes (server start, new session, lost contact) | `src/core/reconcile.test.ts`, `src/routes/worker-reconcile.test.ts` | simulated | **PASSED** 2026-12-25 | FR-009, FR-014, FR-019 |
+| S-03 | Idle runners withdrawn at 10 min offline; busy runners never on silence | `src/core/reconciler.test.ts` | simulated | **PASSED** 2026-12-25 | FR-022, FR-023 |
+| S-04 | Interrupted job marked for each cause; a failed job is not interrupted; no rerun capability exists | `src/core/interrupted.test.ts`, `src/github/client.test.ts`, `tests/integration/recovery.test.ts` | simulated | **PASSED** 2026-12-25 | FR-024…FR-027 |
+| S-05 | Sleep/wake with idle and with busy runners; counts equal afterwards | `tests/integration/recovery.test.ts` | simulated | **PASSED** 2026-12-25 | FR-055 |
+| S-06 | Engine restart; server restart during a job; worker restart with adoption | `tests/integration/recovery.test.ts` | simulated | **PASSED** 2026-12-25 | FR-055 |
+| S-07 | Drain while offline is carried out before any launch | `tests/integration/recovery.test.ts` | simulated | **PASSED** 2026-12-25 | FR-017 |
+| S-08 | Look-alike registration and container untouched through every sequence | `tests/integration/recovery.test.ts` | simulated | **PASSED** 2026-12-25 | FR-013 |
+| S-09 | Revoke in every state and during a claim; revoked token refused on every endpoint | `src/core/revoke.test.ts`, `tests/integration/security.test.ts` | simulated | **PASSED** 2026-12-25 | FR-028…FR-030 |
+| S-10 | Replayed pairing, claim and reconcile result; cross-channel credentials refused | `tests/integration/security.test.ts` | simulated | **PASSED** 2026-12-25 | FR-032, FR-033 |
+| S-11 | No credential in logs, snapshot, journal, service log or exports | `src/core/logging.test.ts`, `worker/journal.test.ts`, `scripts/scan-evidence.test.ts` | simulated | **PASSED** 2026-12-25 | FR-034 |
+| S-12 | Holds: 3 identical, 10 mixed, immediate; Retry now; survives restart | `shared/recovery.test.ts`, `src/core/hold.test.ts` | simulated | **PASSED** 2026-12-25 | FR-038…FR-041 |
+| S-13 | Re-check at reconnect; preflight; image-change detection | `src/routes/worker-checks.test.ts`, `worker/loop-recovery.test.ts`, `tests/integration/recovery.test.ts` | simulated | **PASSED** 2026-12-25 | FR-036, FR-037 |
+| S-14 | Worker back-off bounds, sleep detection, journal survives restart | `worker/backoff.test.ts`, `worker/wake.test.ts`, `worker/journal.test.ts`, `worker/loop-recovery.test.ts` | simulated | **PASSED** 2026-12-25 | FR-005…FR-007 |
+| S-15 | Login service files and commands; Keychain storage with no token in any argv; migration; no silent fallback | `worker/service.test.ts`, `worker/keychain.test.ts`, `worker/main.test.ts` | simulated | **PASSED** 2026-12-25 | FR-042…FR-045 |
+| S-16 | Desired versus confirmed, counts, contact episodes, version mismatch | `shared/display.test.ts`, `src/core/snapshot.test.ts` | simulated | **PASSED** 2026-12-25 | FR-010, FR-011, FR-047, FR-051 |
+| S-17 | Repeated control requests during recovery | `tests/integration/recovery.test.ts` | simulated | **PASSED** 2026-12-25 | FR-055 |
 
 ## 5. Blocked checks
 
@@ -114,6 +114,7 @@ From [research.md](../research.md). Record what was actually observed.
 | Killing the worker leaves its runner containers running; `docker wait` then returns the exit code | R7 | **PENDING** |
 | The LaunchAgent starts at login, sees Docker and its `PATH`, restarts after a crash, survives sleep | R11 | **PENDING** |
 | `security -i` stores the token from standard input; the agent reads it without a prompt after login | R12 | **PENDING** |
+| A launch's `docker run` returns when its container disappears (engine restart) | R7 | **PENDING** |
 | The GitHub App manifest flow works with a `https://localhost` dashboard; the worker trusts Caddy's internal root via `--ca-cert` | R14 | **PENDING** |
 | `actions/setup-go` works in the stock ARM64 runner image | R15 | **PENDING** |
 

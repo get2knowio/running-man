@@ -193,3 +193,15 @@ describe("Octokit GitHubPort", () => {
     expect(calls).toHaveLength(2);
   });
 });
+
+describe("no rerun capability", () => {
+  test("the only requests that change anything are a registration and its removal", async () => {
+    const source = await Bun.file(new URL("./client.ts", import.meta.url)).text();
+    const routes = [...source.matchAll(/"(GET|POST|PUT|PATCH|DELETE) (\/[^"]*)"/g)].map(([, method, path]) => `${method} ${path}`);
+    expect(routes.length).toBeGreaterThan(5);
+    expect([...new Set(routes.filter((route) => !route.startsWith("GET ")))].sort()).toEqual([
+      "DELETE /repos/{owner}/{repo}/actions/runners/{runner_id}",
+      "POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig",
+    ]);
+  });
+});

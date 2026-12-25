@@ -316,3 +316,13 @@ export function evaluateEngine(engine: Facts["engine"], errors: Facts["errors"])
   const architecture = results.find((c) => c.check === "engine_architecture")!;
   return { pass: true, code: null, observed: `local, ${architecture.observed}`, message: "The container engine is available." };
 }
+
+/** The host and worker checks alone, for what the Mac reports when it reconciles. */
+export function evaluateHost(host: Facts["host"], errors: Facts["errors"]): EngineVerdict {
+  const facts = { ...parseFacts({}), host, errors };
+  const results = evaluate(facts).checks.filter((c) => c.check === "host" || c.check === "worker");
+  const failed = results.find((c) => c.status !== "pass");
+  if (failed) return { pass: false, code: failed.code, observed: failed.observed, message: failed.message };
+  const machine = results.find((c) => c.check === "host")!;
+  return { pass: true, code: null, observed: machine.observed, message: "This Mac runs natively on Apple Silicon." };
+}

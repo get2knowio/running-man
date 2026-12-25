@@ -9,6 +9,8 @@ export interface CommandResult {
 export interface RunOptions {
   /** Added to the child's environment only: the way secrets reach a process. */
   env?: Record<string, string>;
+  /** Written to the child's standard input: how a secret reaches a program that would otherwise need it on its command line. */
+  stdin?: string;
 }
 
 export interface CommandRunner {
@@ -33,7 +35,7 @@ export const bunCommandRunner: CommandRunner = {
     try {
       const child = Bun.spawn(argv, {
         env: { ...process.env, ...options.env },
-        stdin: "ignore",
+        stdin: options.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
         stdout: "pipe",
         stderr: "pipe",
       });

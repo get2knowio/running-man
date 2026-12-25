@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { jobResult, poolStatus, runnerDisplay, runnerOutcome, type DisplayRunner, type PoolStatusInput } from "./display";
+import { jobResult, poolStatus, runnerDisplay, runnerOutcome, type DisplayRunner, type PoolStatusInput, agreement, countsView, episodeSentence } from "./display";
 
 const pool = (extra: Partial<PoolStatusInput> = {}): PoolStatusInput => ({
   inContact: true,
@@ -94,5 +94,72 @@ describe("runnerDisplay", () => {
       url: "u",
       conclusion: null,
     });
+  });
+});
+
+describe("recovery words", () => {
+  const pool: PoolStatusInput = {
+    inContact: true,
+    lastSeenAt: 0,
+    enabled: true,
+    everEnabled: true,
+    drainRequestedAt: null,
+    drainedConfirmedAt: null,
+    target: 2,
+    effective: 2,
+    occupied: 2,
+    actual: { starting: 0, idle: 2, busy: 0 },
+    nextLaunchAt: null,
+    lastFailureReason: null,
+    waitingFor: [],
+    holdSentence: null,
+    needsAction: null,
+    now: 0,
+  };
+
+  test("offline outranks reconciling, which outranks everything else", () => {
+    expect(poolStatus({ ...pool, inContact: false, reconciling: "Checking." }).status).toBe("offline");
+    expect(poolStatus({ ...pool, reconciling: "Checking.", needsAction: "x" }).status).toBe("reconciling");
+    expect(poolStatus({ ...pool, enabled: false, drainedConfirmedAt: 1, reconciling: "Checking." }).status).toBe("reconciling");
+  });
+
+  test("says when idle runners are withdrawn", () => {
+    expect(poolStatus({ ...pool, inContact: false, withdrawal: { at: 0, done: false } }).sentence).toContain("will be withdrawn");
+    expect(poolStatus({ ...pool, inContact: false, withdrawal: { at: 0, done: true } }).sentence).toContain("were withdrawn");
+  });
+
+  const match = { inContact: true, reconciled: true, desiredChangedAt: 10, inventoryAt: 20, containers: 2, wanted: 2 };
+
+  test.each([
+    [{}, "confirmed"],
+    [{ inContact: false }, "unconfirmed"],
+    [{ reconciled: false }, "unconfirmed"],
+    [{ inventoryAt: 10 }, "pending"],
+    [{ containers: 1 }, "pending"],
+    [{ containers: null }, "pending"],
+  ] as const)("agreement %o is %s", (change, expected) => expect(agreement({ ...match, ...change })).toBe(expected));
+
+  test("a missing or stale count is null and never substituted", () => {
+    const base = { active: 2, changedAt: 10, now: 30 };
+    const github = { owned: 2, unrecognised: 1, at: 20 };
+    const mac = { containers: 2, at: 20, ok: true };
+    expect(countsView({ ...base, github, mac }).agree).toBe(true);
+    expect(countsView({ ...base, github, mac: { ...mac, containers: 1 } }).agree).toBe(false);
+    expect(countsView({ ...base, github: null, mac })).toMatchObject({ github: null, agree: null });
+    expect(countsView({ ...base, github: { ...github, at: 5 }, mac })).toMatchObject({ github: null, agree: null });
+    expect(countsView({ ...base, github, mac: { ...mac, ok: false } })).toMatchObject({ mac: null, agree: null });
+  });
+
+  test("tells a contact episode", () => {
+    const episode = {
+      lostAt: 0,
+      restoredAt: 1_800_000,
+      offlineMs: 1_800_000,
+      cause: "wake" as const,
+      causeSource: "mac" as const,
+      reconciliation: { kept: 1, ended: 1, interrupted: 0, removed: 1, withdrawn: 0, cancelled: 0, left: 0 },
+    };
+    expect(episodeSentence(episode)).toContain("about 30 min: the Mac reported it was asleep; kept 1, removed 1 leftover.");
+    expect(episodeSentence({ ...episode, restoredAt: null })).toContain("not back yet");
   });
 });

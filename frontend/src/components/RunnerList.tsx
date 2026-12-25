@@ -5,6 +5,7 @@ import { ApiError, apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
 import ConfirmDialog from './ConfirmDialog'
 import { formatTime } from './format'
+import Interruption from './Interruption'
 import JobResult from './JobResult'
 import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed, OUTCOMES } from './runnerState'
 import StatusBadge from './StatusBadge'
@@ -63,6 +64,10 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
                     <td><JobResult job={runner.job} /></td>
                     <td>
                       {runner.contactLost && <div>Contact with the Mac is lost; this may be out of date.</div>}
+                      {runner.lastConfirmedAt !== null && runner.endedAt === null && runner.contactLost && (
+                        <div>Last known {runner.display}, at {formatTime(runner.lastConfirmedAt)}.</div>
+                      )}
+                      <Interruption interruption={runner.interruption} />
                       {runner.stateReason && <div>{runner.stateReason}</div>}
                       {runner.whatToDo && <div>{runner.whatToDo}</div>}
                       {left.length > 0 && <div>Cleanup did not finish. Still there: {left.join(' and ')}.</div>}

@@ -155,3 +155,24 @@ describe('CapacityCard', () => {
     expect(screen.getByText('Pair a Mac first.')).toBeInTheDocument()
   })
 })
+
+describe('CapacityCard holds', () => {
+  it('shows the cause, the recovery action and Retry now, and desired beside confirmed', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(snapshot({ capacity: capacityView() }))
+    render(
+      <WithState initial={snapshot({
+        capacity: capacityView({
+          status: 'needs_action', enabled: true, agreement: 'unconfirmed',
+          hold: { reason: 'The image is not ARM64.', kind: 'image', code: 'image_not_arm64', detail: 'linux/amd64', since: 1, action: 'Choose an ARM64 image.' },
+        }),
+      })}>
+        <CapacityCard />
+      </WithState>,
+    )
+    expect(screen.getByText('Choose an ARM64 image.')).toBeInTheDocument()
+    expect(screen.getByText('Observed: linux/amd64')).toBeInTheDocument()
+    expect(screen.getByText(/unconfirmed/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry now' }))
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/capacity/retry', { method: 'POST' }))
+  })
+})

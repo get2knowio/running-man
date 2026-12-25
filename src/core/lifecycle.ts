@@ -1,12 +1,15 @@
 /** How a runner ends: registration retirement, job correlation and worker reports. */
 import type { RunnerEventReport } from "../../shared/protocol";
-import type { RetireReason } from "../../shared/snapshot";
+import type { InterruptionCause, RetireReason } from "../../shared/snapshot";
 import type { JobMatch } from "../github/client";
 import { appendRunnerEvent, listRunnerEvents, scrubText } from "../db/events";
 import { ACTIVE_STATES, getRunner, isTerminal, transition, updateRunner, type Runner, type RunnerPatch } from "../db/runners";
 import { getSettings } from "../db/settings";
+import { getHost } from "../db/hosts";
+import { evaluateEngine } from "../../shared/verification";
 import { noteRunnerAvailable, noteRunnerEnded } from "./backoff";
 import type { Core } from "./context";
+import { markInterrupted } from "./interrupted";
 import { errorMessage } from "./log";
 
 /**
@@ -154,8 +157,17 @@ export async function correlateJob(core: Core, runnerId: string): Promise<Runner
   return getRunner(core.db, runnerId)!;
 }
 
-/** The container exited: decide finished or failed, and retire the registration. */
-export async function finalizeExit(core: Core, runnerId: string, exitCode: number): Promise<void> {
+/** What took a container away, as far as the Mac's latest engine report tells. */
+function lossCause(core: Core, hostId: string): InterruptionCause {
+  const engine = getHost(core.db, hostId)?.engine;
+  return engine && !evaluateEngine(engine.facts, engine.errors).pass ? "engine_stopped" : "container_lost";
+}
+
+/**
+ * The container exited: decide finished or failed, and retire the registration.
+ * A `null` code means it was gone when looked for.
+ */
+export async function finalizeExit(core: Core, runnerId: string, exitCode: number | null, cause?: InterruptionCause): Promise<void> {
   let runner = getRunner(core.db, runnerId);
   if (!runner || isTerminal(runner.state)) return;
 
@@ -182,11 +194,16 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
     if (runner.state === "starting") noteRunnerAvailable(core, runner.hostId);
     if (retiring) yieldToJob(core, runnerId, "github");
     if (stopped && runner.jobConclusion !== "success") {
+      await markInterrupted(core, runnerId, "operator_stop");
       return endRunner(core, runnerId, "failed", "stopped_while_busy: Stopped by the operator while a job was running.");
     }
     // The runner itself exits 0 after its job; anything else means it was killed.
-    if (exitCode !== 0 && runner.jobConclusion === null) {
-      return endRunner(core, runnerId, "failed", `container_lost: The container ended (code ${exitCode}) while a job was running.`);
+    if (exitCode !== 0 && runner.jobConclusion !== "success") {
+      await markInterrupted(core, runnerId, cause ?? lossCause(core, runner.hostId));
+      if (getRunner(core.db, runnerId)!.jobConclusion === null) {
+        const code = exitCode === null ? "exit code unknown" : `code ${exitCode}`;
+        return endRunner(core, runnerId, "failed", `container_lost: The container ended (${code}) while a job was running.`);
+      }
     }
     return endRunner(core, runnerId, "finished", null);
   }
@@ -210,11 +227,17 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
     const exited = listRunnerEvents(core.db, runnerId).find((event) => event.type === "container_exited");
     if (exited && core.clock.now() - exited.at < EXIT_SETTLE_MS) return;
   }
-  return endRunner(core, runnerId, "failed", `exited_before_job: The runner exited (code ${exitCode}) before taking a job.`);
+  const code = exitCode === null ? "exit code unknown" : `code ${exitCode}`;
+  return endRunner(core, runnerId, "failed", `exited_before_job: The runner exited (${code}) before taking a job.`);
 }
 
 /** Applies a report from the paired Mac about one of its runners. */
-export async function applyWorkerReport(core: Core, runnerId: string, report: RunnerEventReport): Promise<void> {
+export async function applyWorkerReport(
+  core: Core,
+  runnerId: string,
+  report: RunnerEventReport,
+  cause?: InterruptionCause
+): Promise<void> {
   const runner = getRunner(core.db, runnerId)!;
   const now = core.clock.now();
   // Container reports only make sense once the launch has been claimed.
@@ -231,8 +254,14 @@ export async function applyWorkerReport(core: Core, runnerId: string, report: Ru
       // Recorded first so the reconciler can finish the job after a restart.
       appendRunnerEvent(core.db, runnerId, "container_exited", now, { exitCode: report.exitCode });
       updateRunner(core.db, runnerId, { processExitCode: report.exitCode }, now);
-      await finalizeExit(core, runnerId, report.exitCode);
+      await finalizeExit(core, runnerId, report.exitCode, cause);
       core.kick();
+      return;
+    case "adopted":
+      if (!launched || isTerminal(runner.state)) return;
+      updateRunner(core.db, runnerId, { adoptedAt: now }, now);
+      appendRunnerEvent(core.db, runnerId, "adopted", now, { containerId: report.containerId });
+      core.bus.publish();
       return;
     case "start_failed":
       if (!launched) return;

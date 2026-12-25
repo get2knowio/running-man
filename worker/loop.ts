@@ -1,21 +1,43 @@
 /**
- * The `run` command: poll, verify, claim, run containers up to this Mac's limit,
- * report, clean up. Polling continues while runners are up so that stop and
- * retire can arrive.
+ * The `run` command: say what is on this Mac, then poll, verify, claim, run
+ * containers up to this Mac's limit, report, clean up. Polling continues while
+ * runners are up so that stop and retire can arrive. Containers kept from an
+ * earlier process are adopted, never swept away.
  */
 import { DEFAULT_SLOTS } from "../shared/capacity";
 import { isValidImageRef, RUNNER_ID_PATTERN, RUNNER_NAME_PATTERN } from "../shared/labels";
-import { MAX_INVENTORY, type EngineReport, type InventoryEntry, type PollRequest, type RunnerEventReport, type StartRunner } from "../shared/protocol";
+import {
+  MAX_INVENTORY,
+  MAX_RECONCILE_ITEMS,
+  type ContainerItem,
+  type EngineReport,
+  type InventoryEntry,
+  type JournalEntry,
+  type NetworkItem,
+  type PollRequest,
+  type ReconcileCause,
+  type RunnerEventReport,
+  type StartRunner,
+} from "../shared/protocol";
 import { VERSION } from "../shared/version";
-import { evaluate, type Facts } from "../shared/verification";
+import { WAKE_EVERY_MS } from "../shared/recovery";
+import { evaluate, evaluateEngine, type Facts } from "../shared/verification";
+import { createBackoff } from "./backoff";
 import { WorkerApiError, type WorkerClient } from "./client";
-import { createDocker, jobProcess, parseContainerList } from "./docker";
+import { createDocker, jobProcess, parseContainerList, parseNetworkList } from "./docker";
 import type { CommandResult, CommandRunner } from "./exec";
-import { collectFacts, measureEngine } from "./facts";
+import { collectFacts, measureEngine, measureHost, measureImageId } from "./facts";
+import type { Journal } from "./journal";
 import type { Limit } from "./limits";
+import { createWakeDetector, systemClocks, type WakeClocks } from "./wake";
 
 export interface LoopDeps {
   client: WorkerClient;
+  /** The pairing this process speaks for; marked on what it creates. */
+  hostId: string;
+  journal: Journal;
+  /** New for every process: the server reconciles with each one. */
+  sessionId: string;
   runner: CommandRunner;
   env: Record<string, string | undefined>;
   processArch: string;
@@ -24,19 +46,24 @@ export interface LoopDeps {
   /** Delay between retries and while waiting for the container to appear. */
   delayMs?: number;
   onContact?: (ok: boolean, message: string) => void | Promise<void>;
+  onReconciled?: (cause: ReconcileCause) => void | Promise<void>;
   /** The Mac owner's limit, read before every poll and every start. */
   limit?: () => Promise<Limit>;
-  /** For pacing the engine measurement. */
-  now?: () => number;
+  /** For pacing measurements and noticing sleep. */
+  clocks?: WakeClocks;
+  /** How often to look for a sleep; tests make this short. */
+  wakeEveryMs?: number;
+  random?: () => number;
 }
 
 /** `docker run` itself failing, as opposed to the runner inside it. */
 const DOCKER_FAILURE_EXITS = new Set([125, 126, 127]);
+/** After these an outcome waits in the journal for the next contact. */
 const REPORT_ATTEMPTS = 4;
-/** About 8 minutes: how a run ended must outlast a restart of the server. */
-const OUTCOME_REPORT_ATTEMPTS = 40;
-const MAX_REPORT_BACKOFF = 15;
 export const ENGINE_EVERY_MS = 30_000;
+export const IMAGE_EVERY_MS = 60_000;
+/** An outage this long is reconciled after, even if the server does not ask. */
+const OUTAGE_RECONCILE_MS = 60_000;
 
 interface Launch {
   runnerId: string;
@@ -44,6 +71,8 @@ interface Launch {
   stopRequested: boolean;
   /** `docker run` has been issued and has not returned. */
   containerRunning: boolean;
+  /** Its container has been seen: no longer a launch in progress. */
+  started: boolean;
   /** Its container is gone, or will never exist: it no longer counts towards the limit. */
   released: boolean;
   done: Promise<void>;
@@ -53,11 +82,21 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   const { client, log, signal } = deps;
   const docker = createDocker(deps.runner);
   const delayMs = deps.delayMs ?? 1000;
-  const now = deps.now ?? Date.now;
+  const clocks = deps.clocks ?? systemClocks;
+  const now = clocks.wall;
   const readLimit = deps.limit ?? (async (): Promise<Limit> => ({ maxRunners: DEFAULT_SLOTS }));
   const launches = new Map<string, Launch>();
   let engineMeasuredAt: number | null = null;
   let limitWarning: string | undefined;
+  /** A reconciliation that is owed, and why. */
+  type Owed = { cause: ReconcileCause; gapMs: number };
+  let owed = { cause: "start", gapMs: 0 } as Owed | null;
+  let engineOk: boolean | null = null;
+  let checking = false;
+  let lastImage: { ref: string; id: string | null; at: number } | null = null;
+  /** Ended to cut short whatever is being waited for, after a sleep. */
+  let interrupt = new AbortController();
+  const delivering = new Set<JournalEntry>();
 
   const sleep = (ms: number, abort?: AbortSignal) =>
     new Promise<void>((resolve) => {
@@ -80,43 +119,77 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return current.maxRunners;
   }
 
+  /** One try; false when it is worth another later. */
+  async function deliver(entry: JournalEntry): Promise<boolean> {
+    try {
+      await client.report(entry.runnerId, entry.event);
+    } catch (error) {
+      // A refusal is final: it would be refused again.
+      if (!(error instanceof WorkerApiError && error.status < 500 && error.status !== 401)) return false;
+      log(`Could not report ${entry.event.type}: ${message(error)}`);
+    }
+    await deps.journal.remove(entry);
+    return true;
+  }
+
+  /** Sends this entry after anything older about the same runner: a removal must not arrive before the exit. */
+  async function deliverInOrder(entry: JournalEntry): Promise<boolean> {
+    for (const older of deps.journal.entries()) {
+      if (older === entry) break;
+      if (older.runnerId !== entry.runnerId || delivering.has(older)) continue;
+      if (!(await deliver(older))) return false;
+    }
+    return !deps.journal.entries().includes(entry) || deliver(entry);
+  }
+
+  /** Saved first, then sent. What cannot be sent now is kept, however long it takes. */
   async function report(runnerId: string, event: RunnerEventReport): Promise<void> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await client.report(runnerId, event);
-        return;
-      } catch (error) {
-        const final = error instanceof WorkerApiError && error.status < 500;
-        const attempts = event.type === "container_started" || signal.aborted ? REPORT_ATTEMPTS : OUTCOME_REPORT_ATTEMPTS;
-        if (final || attempt >= attempts) {
-          log(`Could not report ${event.type}: ${message(error)}`);
-          return;
-        }
-        if (attempt === REPORT_ATTEMPTS) log(`Cannot report ${event.type} yet: ${message(error)}. Still trying.`);
-        await sleep(delayMs * Math.min(attempt, MAX_REPORT_BACKOFF), signal.aborted ? undefined : signal);
+    const entry = await deps.journal.append(runnerId, event, now());
+    delivering.add(entry);
+    try {
+      for (let attempt = 1; attempt <= REPORT_ATTEMPTS; attempt++) {
+        if (await deliverInOrder(entry)) return;
+        if (attempt < REPORT_ATTEMPTS) await sleep(delayMs * attempt, signal.aborted ? undefined : signal);
       }
+      log(`Cannot report ${event.type} yet. It is kept and will be sent when the server answers.`);
+    } finally {
+      delivering.delete(entry);
     }
   }
 
-  /** Removes a runner's containers and network, and confirms no container is left. */
-  async function removeContainers(runnerId: string, name?: string): Promise<{ removed: boolean; detail?: string }> {
-    if (name) await docker.remove(name);
+  /** What earlier attempts, or an earlier process, left behind. In order. */
+  async function flush(): Promise<void> {
+    for (const entry of deps.journal.entries()) {
+      if (delivering.has(entry)) continue;
+      if (!(await deliver(entry))) return;
+    }
+  }
+
+  /**
+   * Removes a runner's containers and networks, found by the mark and removed by
+   * id, and confirms no container is left.
+   */
+  async function removeContainers(runnerId: string): Promise<{ removed: boolean; detail?: string }> {
     let listed = await docker.list(runnerId);
     if (listed.exitCode !== 0) return { removed: false, detail: `docker ps failed: ${listed.stderr.trim().slice(0, 200)}` };
     let left = parseContainerList(listed.stdout);
     if (left.length > 0) {
       for (const container of left) await docker.remove(container.containerId);
       listed = await docker.list(runnerId);
-      if (listed.exitCode === 0) left = parseContainerList(listed.stdout);
+      if (listed.exitCode !== 0) return { removed: false, detail: `docker ps failed: ${listed.stderr.trim().slice(0, 200)}` };
+      left = parseContainerList(listed.stdout);
       if (left.length > 0) return { removed: false, detail: `${left.length} container(s) still present` };
     }
-    // Best effort: a network that stays behind is removed at the next start-up.
-    await docker.networkRemove(runnerId);
+    // Best effort: a network that stays behind is removed at the next reconciliation.
+    const networks = await docker.networks(runnerId);
+    if (networks.exitCode === 0) {
+      for (const network of parseNetworkList(networks.stdout)) await docker.networkRemove(network.networkId);
+    }
     return { removed: true };
   }
 
   async function cleanUp(runnerId: string, name?: string, self?: Launch): Promise<void> {
-    const result = await removeContainers(runnerId, name);
+    const result = await removeContainers(runnerId);
     // The server may hand out the freed slot before this report has returned.
     if (self && result.removed) self.released = true;
     const prefix = name ? `${name}: ` : "";
@@ -147,7 +220,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     // Claim even after a local refusal: the server decides and records the reason.
     let claimed;
     try {
-      claimed = await client.claim(start.id, { launchId: start.launchId, verification: facts });
+      claimed = await client.claim(start.id, { sessionId: deps.sessionId, launchId: start.launchId, verification: facts });
     } catch (error) {
       say(`Claim refused: ${message(error)}`);
       return;
@@ -174,7 +247,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     say("Verified. Starting the container.");
     let result: CommandResult | null = null;
     self.containerRunning = true;
-    const running = docker.runRunner({ name: start.name, runnerId: start.id, imageId, jitConfig }).then((r) => (result = r));
+    const running = docker
+      .runRunner({ name: start.name, runnerId: start.id, hostId: deps.hostId, imageId, jitConfig })
+      .then((r) => (result = r));
 
     // `docker run` stays attached, so look for the container to report it started.
     let containerId: string | null = null;
@@ -184,8 +259,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       if (!containerId && !result) await Promise.race([sleep(delayMs), running]);
     }
     if (containerId) {
+      self.started = true;
       // A stop may have arrived before the container existed.
-      if (self.stopRequested) await docker.remove(start.name);
+      if (self.stopRequested) await docker.remove(containerId);
       await report(start.id, { type: "container_started", containerId });
     }
 
@@ -223,6 +299,139 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return ids;
   }
 
+  /** Watches a container this process did not start, as it would one it had. */
+  function adopt(container: ContainerItem): void {
+    const { runnerId, containerId } = container;
+    const self: Launch = {
+      runnerId,
+      name: runnerId,
+      stopRequested: false,
+      containerRunning: true,
+      started: true,
+      released: false,
+      done: Promise.resolve(),
+    };
+    launches.set(runnerId, self);
+    log(`${runnerId}: Keeping the container that is already running.`);
+    self.done = (async () => {
+      await report(runnerId, { type: "adopted", containerId });
+      const waited = await docker.wait(containerId);
+      self.containerRunning = false;
+      const code = Number.parseInt(waited.stdout.trim(), 10);
+      const exitCode = waited.exitCode === 0 && Number.isSafeInteger(code) ? code : null;
+      if (exitCode === null) {
+        // Not being able to wait is not the same as the container having gone.
+        const listed = await docker.list(runnerId);
+        if (listed.exitCode !== 0 || parseContainerList(listed.stdout).some((c) => c.state === "running")) {
+          log(`${runnerId}: Could not wait for the container; it is left as it is.`);
+          return;
+        }
+      }
+      log(`${runnerId}: Runner exited${exitCode === null ? "" : ` with code ${exitCode}`}.`);
+      await report(runnerId, { type: "container_exited", exitCode });
+      await cleanUp(runnerId, runnerId, self);
+    })()
+      .catch((error) => log(`${runnerId}: Runner failed: ${message(error)}`))
+      .finally(() => launches.delete(runnerId));
+  }
+
+  /** Everything on this Mac that carries the mark, as the engine lists it now. */
+  async function measured(): Promise<{ inventoryOk: boolean; containers: ContainerItem[]; networks: NetworkItem[] }> {
+    const [listed, networks] = [await docker.list(), await docker.networks()];
+    const containers = listed.exitCode === 0 ? parseContainerList(listed.stdout).filter((c) => RUNNER_ID_PATTERN.test(c.runnerId)) : [];
+    const nets = networks.exitCode === 0 ? parseNetworkList(networks.stdout).filter((n) => RUNNER_ID_PATTERN.test(n.runnerId)) : [];
+    const whole = containers.length <= MAX_RECONCILE_ITEMS && nets.length <= MAX_RECONCILE_ITEMS;
+    return {
+      inventoryOk: listed.exitCode === 0 && networks.exitCode === 0 && whole,
+      containers: containers.slice(0, MAX_RECONCILE_ITEMS),
+      networks: nets.slice(0, MAX_RECONCILE_ITEMS),
+    };
+  }
+
+  /** Says what is really here, does exactly what the server answers, and says how that went. */
+  async function reconcile(cause: ReconcileCause, gapMs: number): Promise<void> {
+    // A ticket this process held across a sleep has expired.
+    if (cause === "wake") {
+      for (const current of launches.values()) {
+        if (current.containerRunning) continue;
+        current.stopRequested = true;
+        current.released = true;
+      }
+    }
+    const errors: Facts["errors"] = [];
+    const host = await measureHost(deps.runner, deps.processArch, errors);
+    const engine = await measureEngine(docker, deps.env, errors);
+    engineOk = evaluateEngine(engine, errors.filter((e) => e.check.startsWith("engine"))).pass;
+    const found = await measured();
+    const sent = deps.journal.entries().filter((entry) => !delivering.has(entry));
+    const answer = await client.reconcile(
+      {
+        workerVersion: VERSION,
+        sessionId: deps.sessionId,
+        cause,
+        gapMs,
+        maxRunners: await maxRunners(),
+        host,
+        engine: { facts: engine, errors: errors.filter((e) => e.check.startsWith("engine")) },
+        ...found,
+        launching: [...launches.values()].filter((l) => !l.started && !l.stopRequested).map((l) => l.runnerId),
+        journal: sent,
+      },
+      signal
+    );
+    for (const entry of sent) await deps.journal.remove(entry);
+
+    // A launch the server has cancelled must never be claimed.
+    for (const runnerId of answer.cancelled) {
+      const current = launches.get(runnerId);
+      if (current) current.stopRequested = true;
+    }
+    const removed: Array<{ runnerId: string; removed: boolean; detail?: string }> = [];
+    for (const decision of answer.decisions) {
+      if (!RUNNER_ID_PATTERN.test(decision.runnerId)) continue;
+      const current = launches.get(decision.runnerId);
+      if (decision.action === "remove") {
+        log(`${current?.name ?? decision.runnerId}: Removing (${decision.reason}).`);
+        if (current) current.stopRequested = true;
+        removed.push({ runnerId: decision.runnerId, ...(await removeContainers(decision.runnerId)) });
+      } else if (decision.action === "leave") {
+        log(`${decision.runnerId}: Left alone: the server has no record of it. See \`running-man-worker cleanup\`.`);
+      } else if (!current) {
+        const container = found.containers.find((c) => c.runnerId === decision.runnerId && c.state === "running");
+        if (container) adopt(container);
+      }
+    }
+    try {
+      await client.reconcileResult(answer.reconciliationId, { removed, ...(await measured()) });
+    } catch (error) {
+      if (!(error instanceof WorkerApiError && error.status === 409)) throw error;
+      log("A newer reconciliation replaced this one.");
+    }
+    log("Reconciled with the server.");
+    await deps.onReconciled?.(cause);
+  }
+
+  /** The early check the server asks for. Runs beside the loop: a first pull takes minutes. */
+  function check(imageRef: string, trigger: "requested" | "image_changed"): void {
+    if (checking || !isValidImageRef(imageRef)) return;
+    checking = true;
+    void (async () => {
+      const verification = await collectFacts(deps.runner, { imageRef, env: deps.env, processArch: deps.processArch });
+      lastImage = { ref: imageRef, id: verification.image.id, at: now() };
+      await client.checks({ imageRef, verification, trigger });
+    })()
+      .catch((error) => log(`Could not send the image check: ${message(error)}`))
+      .finally(() => (checking = false));
+  }
+
+  /** Another image behind the same name is looked at before anything is started from it. */
+  async function watchImage(): Promise<void> {
+    if (!lastImage || checking || now() - lastImage.at < IMAGE_EVERY_MS) return;
+    lastImage.at = now();
+    const id = await measureImageId(docker, lastImage.ref);
+    if (id !== null && id !== lastImage.id) check(lastImage.ref, "image_changed");
+  }
+
   async function begin(start: StartRunner): Promise<void> {
     // These reach a command line, so only accept the shapes the server generates.
     if (!RUNNER_ID_PATTERN.test(start.id) || !RUNNER_NAME_PATTERN.test(start.name) || !isValidImageRef(start.imageRef)) {
@@ -239,6 +448,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       name: start.name,
       stopRequested: false,
       containerRunning: false,
+      started: false,
       released: false,
       done: Promise.resolve(),
     };
@@ -250,7 +460,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
   async function stop(current: Launch): Promise<void> {
     current.stopRequested = true;
-    if (current.containerRunning) await docker.remove(current.name);
+    if (current.containerRunning) await removeContainers(current.runnerId);
     // With no `docker run` under way none will come.
     else current.released = true;
   }
@@ -270,8 +480,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       if (current) return;
       return removeAndReport(runnerId);
     }
-    const name = current?.name ?? container?.containerId;
-    const job = name ? jobProcess(await docker.top(name)) : "unknown";
+    const job = container ? jobProcess(await docker.top(container.containerId)) : "unknown";
     if (job !== "none") {
       log(`${current?.name ?? runnerId}: Not retiring: ${job === "running" ? "a job is running" : "cannot tell whether a job is running"}.`);
       await report(runnerId, { type: "retire_declined", reason: job === "running" ? "job_running" : "cannot_tell" });
@@ -280,24 +489,6 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     log(`${current?.name ?? runnerId}: Retiring the idle runner.`);
     if (current) await stop(current);
     else await removeAndReport(runnerId);
-  }
-
-  /** Containers and networks left over from a worker that did not exit cleanly. */
-  async function removeOrphans(): Promise<void> {
-    const listed = await docker.list();
-    if (listed.exitCode !== 0) return;
-    for (const runnerId of new Set(parseContainerList(listed.stdout).map((c) => c.runnerId))) {
-      if (!RUNNER_ID_PATTERN.test(runnerId)) continue;
-      log(`Removing a leftover container of ${runnerId}.`);
-      await removeAndReport(runnerId);
-    }
-    const networks = await docker.networks();
-    if (networks.exitCode !== 0) return;
-    for (const name of networks.stdout.split("\n").map((line) => line.trim())) {
-      const runnerId = name.startsWith("rm-") ? name.slice(3) : "";
-      // Fails harmlessly while a container is still attached.
-      if (RUNNER_ID_PATTERN.test(runnerId)) await docker.networkRemove(runnerId);
-    }
   }
 
   /** What is really there, asked of the engine rather than remembered. */
@@ -318,6 +509,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     engineMeasuredAt = at;
     const errors: Facts["errors"] = [];
     const facts = await measureEngine(docker, deps.env, errors);
+    const ok = evaluateEngine(facts, errors).pass;
+    if (engineOk !== null && ok !== engineOk) owed = { cause: ok ? "engine_restored" : "engine_stopped", gapMs: 0 };
+    engineOk = ok;
     return { measuredAgoMs: Math.max(0, now() - at), facts, errors };
   }
 
@@ -327,65 +521,128 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     await Promise.all(remaining.map((current) => current.done));
   }
 
-  await removeOrphans();
-  log("Waiting for work. Press Ctrl-C to stop.");
-  let contact: boolean | null = null;
+  const backoff = createBackoff(deps.random);
+  /** The delays are those of a 1 s unit; tests shorten the unit. */
+  const wait = () => sleep((backoff.next() * delayMs) / 1000, AbortSignal.any([signal, interrupt.signal]));
+  let contact = null as boolean | null;
+  let lostAt: number | null = null;
 
-  while (!signal.aborted) {
-    const request: PollRequest = {
-      workerVersion: VERSION,
-      maxRunners: await maxRunners(),
-      ...(await inventory()),
-      engine: await engine(),
-    };
-    let command;
-    try {
-      command = await client.poll(request, signal);
-    } catch (error) {
-      if (signal.aborted) break;
-      // The measurement did not arrive.
-      if (request.engine) engineMeasuredAt = null;
-      await deps.onContact?.(false, message(error));
-      if (error instanceof WorkerApiError && error.status === 401) {
-        await stopAll();
-        throw new Error("The server no longer accepts this Mac's credential. Run `unpair`, then pair again.");
-      }
-      if (contact !== false) log(`Cannot reach the server: ${message(error)}. Retrying.`);
-      contact = false;
-      await sleep(delayMs * 5, signal);
-      continue;
-    }
-    if (contact === false) log("Back in contact.");
-    await deps.onContact?.(true, "connected");
-    contact = true;
+  const detector = createWakeDetector(clocks, deps.wakeEveryMs);
+  const watchingSleep = setInterval(() => {
+    const gap = detector.check();
+    if (gap === null) return;
+    log(`This Mac was asleep for about ${Math.round(gap / 1000)} s.`);
+    owed = { cause: "wake", gapMs: gap };
+    backoff.reset();
+    interrupt.abort();
+  }, deps.wakeEveryMs ?? WAKE_EVERY_MS);
 
-    switch (command.command) {
-      case "start":
-        await begin(command.runner);
-        break;
-      case "stop": {
-        const current = launches.get(command.runnerId);
-        log(`${current?.name ?? command.runnerId}: Stop requested.`);
-        if (current) await stop(current);
-        else if (RUNNER_ID_PATTERN.test(command.runnerId)) await removeAndReport(command.runnerId);
-        break;
-      }
-      case "retire":
-        if (RUNNER_ID_PATTERN.test(command.runnerId)) await retire(command.runnerId);
-        break;
-      case "cleanup":
-        if (!launches.has(command.runnerId) && RUNNER_ID_PATTERN.test(command.runnerId)) await cleanUp(command.runnerId);
-        break;
-      case "none":
-      default:
-        // The server holds the poll; this only guards against a hot loop.
-        await sleep(Math.min(delayMs, 250), signal);
-        break;
+  /** Contact is gone, or the credential is: the only two ways a request here matters. */
+  async function failed(error: unknown): Promise<void> {
+    await deps.onContact?.(false, message(error));
+    if (error instanceof WorkerApiError && error.status === 401) {
+      await stopAll();
+      throw new CredentialRefused();
     }
+    if (contact !== false) log(`Cannot reach the server: ${message(error)}. Retrying.`);
+    contact = false;
+    lostAt ??= now();
+    await wait();
   }
 
-  if (launches.size > 0) {
-    log("Stopping: removing the active runner containers first.");
-    await stopAll();
+  try {
+    log("Waiting for work. Press Ctrl-C to stop.");
+    while (!signal.aborted) {
+      if (interrupt.signal.aborted) interrupt = new AbortController();
+      const reconciling = owed as Owed | null;
+      if (reconciling) {
+        owed = null;
+        try {
+          await reconcile(reconciling.cause, reconciling.gapMs);
+          backoff.reset();
+        } catch (error) {
+          if (signal.aborted) break;
+          if (error instanceof WorkerApiError && error.status === 404) {
+            log("The server cannot reconcile; update it to the same version as this worker.");
+          } else {
+            owed ??= reconciling;
+            await failed(error);
+            continue;
+          }
+        }
+      }
+
+      const request: PollRequest = {
+        workerVersion: VERSION,
+        sessionId: deps.sessionId,
+        maxRunners: await maxRunners(),
+        ...(await inventory()),
+        engine: await engine(),
+      };
+      let command;
+      try {
+        command = await client.poll(request, AbortSignal.any([signal, interrupt.signal]));
+      } catch (error) {
+        if (signal.aborted) break;
+        // The measurement did not arrive.
+        if (request.engine) engineMeasuredAt = null;
+        // Cut short on purpose, after a sleep.
+        if (interrupt.signal.aborted) continue;
+        await failed(error);
+        continue;
+      }
+      if (contact === false) log("Back in contact.");
+      await deps.onContact?.(true, "connected");
+      contact = true;
+      backoff.reset();
+      const outage = lostAt === null ? 0 : now() - lostAt;
+      lostAt = null;
+      if (outage >= OUTAGE_RECONCILE_MS) owed ??= { cause: "contact_restored", gapMs: outage };
+
+      switch (command.command) {
+        case "resync":
+          owed ??= { cause: "server_requested", gapMs: 0 };
+          continue;
+        case "check":
+          check(command.imageRef, "requested");
+          break;
+        case "start":
+          await begin(command.runner);
+          break;
+        case "stop": {
+          const current = launches.get(command.runnerId);
+          log(`${current?.name ?? command.runnerId}: Stop requested.`);
+          if (current) await stop(current);
+          else if (RUNNER_ID_PATTERN.test(command.runnerId)) await removeAndReport(command.runnerId);
+          break;
+        }
+        case "retire":
+          if (RUNNER_ID_PATTERN.test(command.runnerId)) await retire(command.runnerId);
+          break;
+        case "cleanup":
+          if (!launches.has(command.runnerId) && RUNNER_ID_PATTERN.test(command.runnerId)) await cleanUp(command.runnerId);
+          break;
+        case "none":
+        default:
+          await flush();
+          await watchImage();
+          // The server holds the poll; this only guards against a hot loop.
+          await sleep(Math.min(delayMs, 250), AbortSignal.any([signal, interrupt.signal]));
+          break;
+      }
+    }
+
+    if (launches.size > 0) {
+      log("Stopping: removing the active runner containers first.");
+      await stopAll();
+    }
+  } finally {
+    clearInterval(watchingSleep);
+  }
+}
+
+export class CredentialRefused extends Error {
+  constructor() {
+    super("The server no longer accepts this Mac's credential. Run `unpair`, then pair again.");
   }
 }

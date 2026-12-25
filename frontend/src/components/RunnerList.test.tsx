@@ -113,4 +113,18 @@ describe('RunnerList', () => {
     expect(rows()).toHaveLength(2)
     expect(screen.getByText('busy', { selector: '.status' })).toBeInTheDocument()
   })
+
+  it('says when what it shows was last confirmed, and badges a lost job', () => {
+    show([
+      runnerView({
+        state: 'busy',
+        display: 'offline',
+        contactLost: true,
+        lastConfirmedAt: 1,
+        interruption: { interrupted: true, cause: 'engine_restart', at: 2, run: { known: false, runsUrl: 'https://x.test/actions' } },
+      }),
+    ])
+    expect(screen.getByText(/last known offline, at/i)).toBeInTheDocument()
+    expect(screen.getByText('job interrupted')).toBeInTheDocument()
+  })
 })

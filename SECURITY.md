@@ -23,7 +23,7 @@ Running Man has two parts: a **server** (one container: dashboard, API, SQLite d
 - **The operator.** Anyone the deployment authenticates as an operator has full control. There is one role.
 - **The reverse proxy in front of the server.** Running Man has no login of its own. It trusts an identity header (`FORWARD_AUTH_HEADER`) injected by an authenticating proxy, and refuses every operator route unless `FORWARD_AUTH_ENABLED=true`. The proxy must terminate TLS, strip client-supplied copies of that header, and be the only network path to the app. If the app is reachable directly, anyone can forge the header. Setting `FORWARD_AUTH_SECRET` narrows this: operator requests must then also carry a shared secret that only the proxy knows.
 - **The server host and its data directory.** Whoever can read `DATA_DIR` and `APP_SECRET` can recover the GitHub App private key.
-- **The paired Mac and its user account.** The worker runs as that user, drives that user's Docker, and stores its host token in that user's home directory.
+- **The paired Mac and its user account.** The worker runs as that user, drives that user's Docker, and stores its host token in that user's login Keychain.
 - **GitHub**, and the **runner image** the operator selects. The image's contents run on the Mac.
 - **The workflows in the connected repository and everyone who can push to it.** A job is arbitrary code.
 
@@ -55,12 +55,18 @@ Running Man has two parts: a **server** (one container: dashboard, API, SQLite d
 | GitHub App private key | Server, SQLite under `DATA_DIR` | AES-256-GCM, key derived from `APP_SECRET` |
 | `APP_SECRET`, `FORWARD_AUTH_SECRET` | Server environment | Supplied by the operator; never stored by the app |
 | GitHub installation tokens | Server memory | Short-lived; never written to disk |
-| Host token | Mac, `~/.config/running-man/worker.json` (mode `0600`) | Plain file; the server stores only its SHA-256 hash |
+| Host token | Mac, the login Keychain; or `~/.config/running-man/worker.json` (mode `0600`) if paired with `--token-store file` | Encrypted by macOS at rest, or a plain file; the server stores only its SHA-256 hash |
 | Pairing codes | Server, hashed | Single use, 10 minutes |
 | One-job runner configuration | One HTTPS response, then the runner container's environment | Never stored, logged, or placed on a command line by Running Man |
 | Operator session cookie | Browser | `HttpOnly`, `SameSite=Lax`; created only from a proxy-authenticated request |
 
 The redacted evidence exports (one runner, or the pool) omit tokens and masks the repository name and host identifier. It keeps the runner name, which contains a short form of the Mac's hostname.
+
+The Keychain keeps the token out of files, backups of the home directory and command lines. It does not protect it from software running as the same user: that software can ask the Keychain for it, or drive the same Docker. Keychain storage has not yet been verified on a real Mac.
+
+**If a Mac is lost or no longer trusted**, use **Revoke** in the dashboard. The token is refused from then on, the pool stops and idle runners are withdrawn. A job already running on that Mac is beyond the server's reach until GitHub gives it up; containers stay on the Mac until removed there.
+
+**What Running Man will change** is limited by one ownership rule: a GitHub runner, container or network must match a record on this server. A name or a label alone is never enough.
 
 ### How to verify a release
 

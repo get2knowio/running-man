@@ -30,6 +30,15 @@ const CHANGES: Record<CapacityEvent['type'], (detail: Record<string, unknown>) =
   access_lost: ({ reason, withdrawing }) =>
     `${ACCESS_LOST[String(reason)] ?? 'The repository can no longer be served'}; ${withdrawing} idle or starting ${withdrawing === 1 ? 'runner' : 'runners'} being withdrawn`,
   access_restored: () => 'The repository can be served again',
+  hold_set: ({ code }) => `Held: no more runners will be started (${String(code).replaceAll('_', ' ')})`,
+  hold_cleared: ({ by }) =>
+    by === 'operator' ? 'Retry asked for' : by === 'setting_changed' ? 'Hold lifted by a settings change' : 'Hold lifted: the condition changed',
+}
+
+const AGREEMENT = {
+  confirmed: 'matches what is wanted',
+  pending: 'not yet what is wanted',
+  unconfirmed: 'unconfirmed',
 }
 
 /** What changed, and which operator changed it. The Mac's own limit is named in the sentence. */
@@ -43,6 +52,18 @@ export default function CapacityCard() {
   const [choice, setChoice] = useState<number | null>(null)
   if (!snapshot) return null
   const { capacity, host } = snapshot
+
+  async function retry() {
+    setError(null)
+    setSending(true)
+    try {
+      const current = await apiFetch<Snapshot>('/api/capacity/retry', { method: 'POST' })
+      if (current) apply(current)
+    } catch (e) {
+      setError(errorText(e))
+    }
+    setSending(false)
+  }
 
   async function send(body: { enabled?: boolean; target?: number }) {
     setError(null)
@@ -92,8 +113,20 @@ export default function CapacityCard() {
       <div className="card-body">
         {error && <p className="message message-error message-flush" role="alert">{error}</p>}
         <p role="status">{capacity.sentence}</p>
-        {capacity.hold && !capacity.sentence.includes(capacity.hold.reason) && (
+        {capacity.hold && !capacity.hold.kind && !capacity.sentence.includes(capacity.hold.reason) && (
           <p className="message message-warning message-flush">{capacity.hold.reason}</p>
+        )}
+        {capacity.hold?.kind && (
+          <div className="message message-warning message-flush">
+            {!capacity.sentence.includes(capacity.hold.reason) && <p>{capacity.hold.reason}</p>}
+            {capacity.hold.action && !capacity.hold.reason.includes(capacity.hold.action) && <p>{capacity.hold.action}</p>}
+            {capacity.hold.detail && <p className="mono">Observed: {capacity.hold.detail}</p>}
+            {capacity.hold.since !== undefined && <p>Since {formatTime(capacity.hold.since)}.</p>}
+            {capacity.hold.link && (
+              <p><a href={capacity.hold.link} target="_blank" rel="noreferrer">Where to grant it in GitHub</a></p>
+            )}
+            <button type="button" className="button button-warning" disabled={sending} onClick={retry}>Retry now</button>
+          </div>
         )}
         {capacity.waitingFor.length > 0 && (
           <ul aria-label="Still awaited">
@@ -101,6 +134,18 @@ export default function CapacityCard() {
           </ul>
         )}
         <dl className="facts">
+          <div>
+            <dt>Wanted</dt>
+            <dd>{capacity.desired.enabled ? `${capacity.desired.target} kept ready` : 'none'} · set {formatTime(capacity.desired.changedAt)}</dd>
+          </div>
+          <div>
+            <dt>Confirmed by the Mac</dt>
+            <dd>
+              {capacity.confirmed.containers === null ? 'not known' : `${capacity.confirmed.containers} running`}
+              {capacity.confirmed.at !== null && ` · as of ${formatTime(capacity.confirmed.at)}`}
+              {' · '}{AGREEMENT[capacity.agreement]}
+            </dd>
+          </div>
           <div><dt>Actual</dt><dd>{actual.starting} starting · {actual.idle} idle · {actual.busy} busy</dd></div>
           <div><dt>Slots occupied</dt><dd>{capacity.occupied} of {capacity.localMax}</dd></div>
           <div>

@@ -4,8 +4,17 @@ import { join } from "path";
 import { createHarness, record, selectRepo, setCapacity, startOne, view, type Harness } from "../tests/support";
 import { cli, pairingToken } from "./harness";
 import { EXIT, main } from "./main";
+import { getPairedHost } from "../src/db/hosts";
+import { launchGate } from "../src/core/reconcile";
 import { loadLastContact, loadState } from "./state";
 import { FakeMac, until } from "./testing";
+
+/** Until the worker has reconciled and passed the preflight, nothing may be started. */
+const reconciled = (h: Harness) =>
+  until(() => {
+    const host = getPairedHost(h.db)!;
+    return launchGate(h.core, host) === null;
+  });
 
 /** A paired worker running its loop against the in-process server. */
 async function running(mac = new FakeMac()) {
@@ -20,6 +29,7 @@ async function running(mac = new FakeMac()) {
     return forward(url, init);
   };
   const done = main(["run"], c.io);
+  await reconciled(h);
   const finish = async () => {
     c.stop.abort();
     return done;
@@ -49,6 +59,8 @@ describe("run", () => {
       "linux/arm64",
       "--label",
       `running-man.runner=${id}`,
+      "--label",
+      `running-man.host=${getPairedHost(h.db)!.id}`,
       "--network",
       `rm-${id}`,
       "-e",
@@ -72,7 +84,8 @@ describe("run", () => {
     expect(mac.calls.filter((call) => call.env)).toHaveLength(1);
     expect(c.output()).not.toContain(jit);
     expect(events.map((e) => e.body).join("\n")).not.toContain(jit);
-    const token = (await loadState(c.io.home))!.token;
+    expect((await loadState(c.io.home))!.token).toBeUndefined();
+    const token = [...mac.keychain.values()][0]!;
     expect(c.output()).not.toContain(token);
     for (const argv of mac.dockerCalls) {
       for (const flag of ["--privileged", "--volume", "--mount", "-v"]) expect(argv).not.toContain(flag);
@@ -82,9 +95,9 @@ describe("run", () => {
   });
 
   test("claims after a failed local check so the server records the refusal", async () => {
-    const mac = new FakeMac();
+    const { h, c, mac, finish } = await running();
+    // Changed after the preflight passed, and before the next engine report.
     mac.engine.Architecture = "x86_64";
-    const { h, c, finish } = await running(mac);
     const id = await start(h);
     await until(async () => (await runner(h, id)).state === "failed");
     expect((await runner(h, id)).stateReason).toStartWith("engine_not_arm64");
@@ -160,13 +173,14 @@ describe("run", () => {
     await finish();
   });
 
-  test("removes containers left over from an earlier run at startup", async () => {
+  test("leaves a marked container it has no record of, and says so", async () => {
     const mac = new FakeMac();
-    void mac.run(["docker", "run", "--rm", "--name", "rm-old-abcdef", "--label", "running-man.runner=rnr_old", "img"]);
+    mac.place({ name: "rm-old-abcdef", runnerId: "rnr_old" });
     const { c, finish } = await running(mac);
-    await until(() => mac.containers.size === 0);
     await finish();
-    expect(c.output()).toContain("leftover container of rnr_old");
+    expect(mac.containers.size).toBe(1);
+    expect(mac.dockerCalls.filter((call) => call[1] === "rm")).toHaveLength(0);
+    expect(c.output()).toContain("Left alone");
   });
 
   test("stops with an explanation once the Mac is unpaired", async () => {
@@ -178,7 +192,6 @@ describe("run", () => {
 
   test("runs a start that arrives while the previous launch is still winding down", async () => {
     const mac = new FakeMac();
-    mac.images["ghcr.io/actions/actions-runner:latest"]!.local = null;
     const run = mac.run.bind(mac);
     let finishPull = () => {};
     const pulled = new Promise<void>((resolve) => (finishPull = resolve));
@@ -187,6 +200,8 @@ describe("run", () => {
       return run(argv, options);
     };
     const { h, c, finish } = await running(mac);
+    // Gone since the preflight, so the launch has to pull it again.
+    mac.images["ghcr.io/actions/actions-runner:latest"]!.local = null;
     const first = await start(h);
     await until(() => c.output().includes("Start requested"));
     await h.operator("POST", `/api/runners/${first}/stop`, {});
@@ -255,6 +270,7 @@ describe("run", () => {
     await main(["pair", await pairingToken(h)], c.io);
     mkdirSync(join(c.io.home, ".config", "running-man", "last-contact.json"));
     const done = main(["run"], c.io);
+    await reconciled(h);
     await start(h);
     await until(() => c.mac.containers.size === 1);
     c.stop.abort();
@@ -323,12 +339,13 @@ describe("run with several runners", () => {
       const id = launch.argv[8]!.split("=")[1]!;
       expect(launch.argv).toEqual([
         "docker", "run", "--rm", "--name", name, "--platform", "linux/arm64", "--label", `running-man.runner=${id}`,
+        "--label", `running-man.host=${getPairedHost(h.db)!.id}`,
         "--network", `rm-${id}`, "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64), "/home/runner/run.sh",
       ]);
       expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });
       expect(mac.dockerCalls).toContainEqual(["docker", "network", "create", "--label", `running-man.runner=${id}`, `rm-${id}`]);
     }
-    expect(new Set(launches.map((l) => l.argv[10])).size).toBe(2);
+    expect(new Set(launches.map((l) => l.argv[12])).size).toBe(2);
     for (const argv of mac.dockerCalls) {
       for (const flag of ["--privileged", "--volume", "--mount", "-v"]) expect(argv).not.toContain(flag);
       expect(argv.join(" ")).not.toContain("docker.sock");
@@ -485,20 +502,23 @@ describe("run with several runners", () => {
   test("measures the engine at most once every 30 seconds", async () => {
     const { events, mac, finish } = await running();
     const polls = () => events.filter((e) => e.path.endsWith("/poll")).map((e) => JSON.parse(e.body));
-    await until(() => polls().length >= 5);
+    const infos = () => mac.dockerCalls.filter((call) => call[1] === "info").length;
+    await until(() => polls().length >= 2);
+    const [before, seen] = [infos(), polls().length];
+    await until(() => polls().length >= seen + 5);
     expect(polls().filter((p) => p.engine)).toHaveLength(1);
     expect(polls()[0].engine).toMatchObject({ facts: { osType: "linux" }, errors: [] });
-    expect(mac.dockerCalls.filter((call) => call[1] === "info")).toHaveLength(1);
+    // Reconciling and the preflight measured too; the polls after them do not.
+    expect(infos()).toBe(before);
     await finish();
   });
 
-  test("removes leftover labelled networks at start-up", async () => {
+  test("leaves networks it has no record of", async () => {
     const mac = new FakeMac();
-    mac.networks.add("rm-rnr_old");
+    mac.placeNetwork("rm-rnr_old", "rnr_old");
     mac.networks.add("someone-elses");
     const { finish } = await running(mac);
-    await until(() => !mac.networks.has("rm-rnr_old"));
-    expect(mac.networks.has("someone-elses")).toBe(true);
     await finish();
+    expect(mac.networks).toEqual(new Set(["rm-rnr_old", "someone-elses"]));
   });
 });

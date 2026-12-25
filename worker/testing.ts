@@ -13,18 +13,33 @@ export interface FakeImage {
   remote: string[];
 }
 
+export interface FakeContainer {
+  id: string;
+  name: string;
+  /** Empty for a container that carries no mark. */
+  runnerId: string;
+  hostId?: string;
+  /** Set once it has stopped but is still listed. */
+  exited?: number;
+  exit: (code: number) => void;
+}
+
 export class FakeMac implements CommandRunner {
   host = { hwOptionalArm64: "1" as string | null, unameM: "arm64", procTranslated: "0" as string | null, chip: "Apple M2" };
   endpoint = "unix:///Users/someone/.docker/run/docker.sock";
   engine = { OSType: "linux", Architecture: "aarch64", ServerVersion: "29.1.0" };
   images: Record<string, FakeImage> = { "ghcr.io/actions/actions-runner:latest": { local: "arm64", remote: ["amd64", "arm64"] } };
   binary = { uname: "aarch64", elf: " b7 00" };
+  /** The id of the local image, which a pull of a moved tag changes. */
+  imageId = "sha256:" + "a".repeat(64);
   /** Command prefixes (joined argv) that should fail. */
   failures = new Map<string, string>();
 
-  calls: Array<{ argv: string[]; env?: Record<string, string> }> = [];
-  containers = new Map<string, { id: string; name: string; runnerId: string; exit: (code: number) => void }>();
+  calls: Array<{ argv: string[]; env?: Record<string, string>; stdin?: string }> = [];
+  containers = new Map<string, FakeContainer>();
   networks = new Set<string>();
+  /** Labels of networks made by the worker or placed by a test; `rm-<id>` implies its own. */
+  private networkOwners = new Map<string, string>();
   /** Runner ids whose container shows a job process in `docker top`. */
   jobRunning = new Set<string>();
   /** Replaces the output of `docker top`, as recorded from a real engine. */
@@ -34,6 +49,29 @@ export class FakeMac implements CommandRunner {
   /** Make the next `docker run` of a runner fail like the daemon would. */
   runFailure: string | null = null;
   private counter = 0;
+  private waiting = new Map<string, Array<(code: number) => void>>();
+  /** Login Keychain items by `service account`. */
+  keychain = new Map<string, string>();
+  keychainFailure: string | null = null;
+  /** Commands given to `security -i` on standard input. */
+  securityInput: string[] = [];
+  launchd = { loaded: false, running: false };
+  uid = "501";
+  /** Wall and monotonic time, moved apart by `sleep`. */
+  private wallTime = 1_700_000_000_000;
+  private monotonicTime = 0;
+  clocks = { wall: () => this.wallTime, monotonic: () => this.monotonicTime };
+
+  /** Time passes while the Mac is asleep: the wall clock moves and the monotonic one does not. */
+  sleep(ms: number) {
+    this.wallTime += ms;
+  }
+
+  /** Time passes while awake. */
+  elapse(ms: number) {
+    this.wallTime += ms;
+    this.monotonicTime += ms;
+  }
 
   get dockerCalls() {
     return this.calls.filter((c) => c.argv[0] === "docker").map((c) => c.argv);
@@ -52,16 +90,72 @@ export class FakeMac implements CommandRunner {
     for (const [name, container] of this.containers) {
       if (only && name !== only) continue;
       this.containers.delete(name);
-      container.exit(code);
+      this.ended(container, code);
     }
   }
 
+  private ended(container: FakeContainer, code: number) {
+    container.exit(code);
+    for (const waiter of this.waiting.get(container.id) ?? []) waiter(code);
+    this.waiting.delete(container.id);
+  }
+
+  /** A container that is on the Mac before the worker starts. */
+  place(container: { name: string; runnerId: string; hostId?: string; exited?: number }) {
+    const placed: FakeContainer = { id: `c${++this.counter}`, exit: () => {}, ...container };
+    this.containers.set(container.name, placed);
+    return placed;
+  }
+
+  placeNetwork(name: string, runnerId: string) {
+    this.networks.add(name);
+    this.networkOwners.set(name, runnerId);
+  }
+
+  private security(args: string[], options?: RunOptions): CommandResult {
+    const value = (flag: string, from: string[]) => from[from.indexOf(flag) + 1]!;
+    if (this.keychainFailure) return failed(this.keychainFailure, 36);
+    if (args[0] === "-i") {
+      const line = options?.stdin ?? "";
+      this.securityInput.push(line);
+      const words = line.trim().split(/\s+/).map((w) => w.replace(/^"|"$/g, ""));
+      if (words[0] !== "add-generic-password") return failed("unknown command");
+      this.keychain.set(`${value("-s", words)} ${value("-a", words)}`, value("-w", words));
+      return ok();
+    }
+    const key = `${value("-s", args)} ${value("-a", args)}`;
+    const found = this.keychain.get(key);
+    if (found === undefined) return failed("security: SecKeychainSearchCopyNext: The specified item could not be found.", 44);
+    if (args[0] === "find-generic-password") return ok(`${found}\n`);
+    if (args[0] === "delete-generic-password") {
+      this.keychain.delete(key);
+      return ok();
+    }
+    return failed("unknown command");
+  }
+
+  private launchctl(args: string[]): CommandResult {
+    const [command] = args;
+    if (command === "bootstrap") this.launchd = { loaded: true, running: true };
+    else if (command === "bootout") {
+      if (!this.launchd.loaded) return failed("Boot-out failed: 3: No such process", 3);
+      this.launchd = { loaded: false, running: false };
+    } else if (!this.launchd.loaded) return failed("Could not find service in domain", 113);
+    else if (command === "kickstart") this.launchd.running = true;
+    else if (command === "kill") this.launchd.running = false;
+    else if (command === "print") return ok(`service = {\n\tstate = ${this.launchd.running ? "running" : "not running"}\n}\n`);
+    return ok();
+  }
+
   async run(argv: string[], options?: RunOptions): Promise<CommandResult> {
-    this.calls.push({ argv, env: options?.env });
+    this.calls.push({ argv, env: options?.env, ...(options?.stdin === undefined ? {} : { stdin: options.stdin }) });
     const line = argv.join(" ");
     for (const [prefix, stderr] of this.failures) if (line.startsWith(prefix)) return failed(stderr);
 
     const [program, ...args] = argv;
+    if (program === "security") return this.security(args, options);
+    if (program === "launchctl") return this.launchctl(args);
+    if (program === "id") return ok(`${this.uid}\n`);
     if (program === "uname") return ok(`${this.host.unameM}\n`);
     if (program === "hostname") return ok("Build-Mac.local\n");
     if (program === "sw_vers") return ok("15.1\n");
@@ -91,7 +185,7 @@ export class FakeMac implements CommandRunner {
       const image = this.images[ref];
       if (!image?.local) return failed(`Error response from daemon: No such image: ${ref}`);
       return ok(
-        JSON.stringify({ Id: "sha256:" + "a".repeat(64), RepoDigests: [`${ref}@sha256:${"b".repeat(64)}`], Os: "linux", Architecture: image.local })
+        JSON.stringify({ Id: this.imageId, RepoDigests: [`${ref}@sha256:${"b".repeat(64)}`], Os: "linux", Architecture: image.local })
       );
     }
     if (command === "pull") {
@@ -109,12 +203,14 @@ export class FakeMac implements CommandRunner {
     if (command === "run") {
       if (this.runFailure) return failed(this.runFailure, 125);
       const name = args[args.indexOf("--name") + 1]!;
-      const runnerId = args[args.indexOf("--label") + 1]!.split("=")[1]!;
+      const label = (key: string) => args.find((a) => a.startsWith(`${key}=`))?.slice(key.length + 1);
+      const runnerId = label("running-man.runner")!;
       return new Promise((resolve) => {
         this.containers.set(name, {
           id: `c${++this.counter}`,
           name,
           runnerId,
+          hostId: label("running-man.host"),
           exit: (code) => resolve({ exitCode: code, stdout: "", stderr: "" }),
         });
       });
@@ -123,10 +219,23 @@ export class FakeMac implements CommandRunner {
       const wanted = /label=running-man\.runner(?:=(.*))?$/.exec(args[args.indexOf("--filter") + 1]!)?.[1];
       return ok(
         [...this.containers.values()]
-          .filter((c) => !wanted || c.runnerId === wanted)
-          .map((c) => `${c.id} ${c.runnerId}\n`)
+          .filter((c) => (wanted ? c.runnerId === wanted : c.runnerId !== ""))
+          .map((c) => {
+            const state = c.exited === undefined ? "running\t" : "exited\t";
+            const status = c.exited === undefined ? "Up 5 minutes" : `Exited (${c.exited}) 1 minute ago`;
+            return `${c.id}\t${c.runnerId}\t${state.trim()}\t${c.hostId ?? ""}\t${status}\n`;
+          })
           .join("")
       );
+    }
+    if (command === "wait") {
+      const found = [...this.containers.values()].find((c) => c.id === args[1]);
+      if (!found) return failed(`Error response from daemon: No such container: ${args[1]}`);
+      if (found.exited !== undefined) return ok(`${found.exited}\n`);
+      return new Promise((resolve) => {
+        const waiters = this.waiting.get(found.id) ?? [];
+        this.waiting.set(found.id, [...waiters, (code) => resolve(ok(`${code}\n`))]);
+      });
     }
     if (command === "rm") {
       const target = args[args.length - 1]!;
@@ -134,18 +243,28 @@ export class FakeMac implements CommandRunner {
       if (!found) return failed(`Error response from daemon: No such container: ${target}`);
       if (this.stuck) return failed("Error response from daemon: removal is stuck");
       this.containers.delete(found.name);
-      found.exit(137);
+      this.ended(found, 137);
       return ok(`${target}\n`);
     }
     if (command === "network") {
       const [, action] = args;
       const name = args[args.length - 1]!;
+      // A network's id is its name here; the mark is what was labelled.
+      const owner = (n: string) => this.networkOwners.get(n) ?? (n.startsWith("rm-rnr_") ? n.slice(3) : "");
       if (action === "create") {
         this.networks.add(name);
         return ok(`${name}\n`);
       }
       if (action === "rm") return this.networks.delete(name) ? ok(`${name}\n`) : failed(`Error: No such network: ${name}`);
-      if (action === "ls") return ok([...this.networks].map((n) => `${n}\n`).join(""));
+      if (action === "ls") {
+        const wanted = /label=running-man\.runner(?:=(.*))?$/.exec(args[args.indexOf("--filter") + 1]!)?.[1];
+        return ok(
+          [...this.networks]
+            .filter((n) => (wanted ? owner(n) === wanted : owner(n) !== ""))
+            .map((n) => `${n}\t${owner(n)}\n`)
+            .join("")
+        );
+      }
     }
     if (command === "top") {
       const target = args[1]!;

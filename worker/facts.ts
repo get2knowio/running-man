@@ -165,6 +165,19 @@ async function measureRunnerBinary(docker: Docker, imageId: string, errors: Erro
   };
 }
 
+/** The id behind an image reference now, without pulling or running anything; null when it cannot be read. */
+export async function measureImageId(docker: Docker, ref: string): Promise<string | null> {
+  const inspected = await docker.imageInspect(ref);
+  if (inspected.exitCode !== 0) return null;
+  try {
+    const parsed = JSON.parse(inspected.stdout);
+    const id = (Array.isArray(parsed) ? parsed[0] : parsed)?.Id;
+    return typeof id === "string" ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function collectFacts(runner: CommandRunner, options: MeasureOptions): Promise<Facts> {
   const docker = createDocker(runner);
   const errors: Errors = [];

@@ -1,5 +1,7 @@
 import CapacityCard from '../components/CapacityCard'
 import ConnectionCard from '../components/ConnectionCard'
+import CountsPanel from '../components/CountsPanel'
+import RecoveryCard from '../components/RecoveryCard'
 import HostCard from '../components/HostCard'
 import RunnerList from '../components/RunnerList'
 import Topbar from '../components/Topbar'
@@ -27,6 +29,8 @@ export default function Dashboard() {
           <div className="stack">
             <CapacityCard />
             <RunnerList title="Runners" runners={snapshot.runners} empty="No runner is occupying a slot." />
+            <RecoveryCard />
+            <CountsPanel />
             <div className="card-grid">
               <ConnectionCard />
               <HostCard />

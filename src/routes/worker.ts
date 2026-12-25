@@ -1,22 +1,37 @@
 /** The worker API (contracts/worker-api.md). Authenticates every call itself. */
 import { Hono } from "hono";
 import {
+  MAX_RECONCILE_BODY_BYTES,
   MAX_WORKER_BODY_BYTES,
   type HostDescription,
   parsePollRequest,
+  parseReconcileRequest,
+  parseReconcileResult,
+  parseRunnerEvent,
   type PairResponse,
   type ParsedPoll,
   type PollResponse,
-  type RunnerEventReport,
 } from "../../shared/protocol";
+import { supportsReconcile } from "../../shared/version";
 import { applyLocalMaximum, engineVerdict } from "../core/capacity";
 import { claimLaunch } from "../core/claim";
 import { AppError, securityEvent, type Core } from "../core/context";
 import { nextCommand } from "../core/dispatch";
 import { applyWorkerReport } from "../core/lifecycle";
-import { createHost, getHost, getPairedHost, recordHostReport, touchHost, type Host } from "../db/hosts";
+import { recordCheck } from "../core/preflight";
+import { beginReconciliation, completeReconciliation } from "../core/reconcile";
+import { appendHostEvent } from "../db/host-events";
+import {
+  createHost,
+  getHost,
+  getPairedHost,
+  recordHostReport,
+  setReconcileState,
+  touchHost,
+  type Host,
+} from "../db/hosts";
 import { findPairingCode, redeemPairingCode, setPairingCodeHost } from "../db/pairing";
-import { getRunner } from "../db/runners";
+import { getRunner, updateRunner } from "../db/runners";
 import { getSettings } from "../db/settings";
 import { createWorkerAuth, type WorkerEnv } from "../middleware/worker-auth";
 import { errorHandler } from "./errors";
@@ -26,15 +41,15 @@ export const PAIR_ATTEMPTS_PER_MINUTE = 10;
 
 const invalid = (message: string) => new AppError(400, "invalid_request", message);
 
-async function workerBody(request: Request): Promise<Record<string, unknown>> {
+async function workerBody(request: Request, limit = MAX_WORKER_BODY_BYTES): Promise<Record<string, unknown>> {
   const tooLarge = () => new AppError(413, "body_too_large", "The request body is too large.");
-  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_WORKER_BODY_BYTES) throw tooLarge();
+  if (Number(request.headers.get("Content-Length") ?? 0) > limit) throw tooLarge();
   // A chunked body declares no length, so count while reading.
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of request.body ?? []) {
     size += chunk.byteLength;
-    if (size > MAX_WORKER_BODY_BYTES) throw tooLarge();
+    if (size > limit) throw tooLarge();
     chunks.push(chunk);
   }
   try {
@@ -58,37 +73,6 @@ function hostDescription(input: unknown): HostDescription {
   }
   if (!/^[0-9a-f]{64}$/.test(description.hardwareIdHash)) throw invalid("host.hardwareIdHash must be a SHA-256 hex digest.");
   return description;
-}
-
-function runnerReport(body: Record<string, unknown>): RunnerEventReport {
-  const text = (value: unknown, max: number) => (typeof value === "string" ? value.slice(0, max) : null);
-  switch (body.type) {
-    case "container_started": {
-      const containerId = text(body.containerId, 100);
-      if (containerId) return { type: "container_started", containerId };
-      break;
-    }
-    case "container_exited":
-      if (Number.isSafeInteger(body.exitCode)) return { type: "container_exited", exitCode: body.exitCode as number };
-      break;
-    case "start_failed": {
-      const reason = text(body.reason, 500);
-      if (reason) return { type: "start_failed", reason };
-      break;
-    }
-    case "cleanup":
-      if (typeof body.containerRemoved === "boolean") {
-        return { type: "cleanup", containerRemoved: body.containerRemoved, detail: text(body.detail, 500) ?? undefined };
-      }
-      break;
-    case "declined":
-      if (body.reason === "local_limit") return { type: "declined", reason: "local_limit" };
-      break;
-    case "retire_declined":
-      if (body.reason === "job_running" || body.reason === "cannot_tell") return { type: "retire_declined", reason: body.reason };
-      break;
-  }
-  throw invalid("Unknown or incomplete event.");
 }
 
 export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } = {}): Hono<WorkerEnv> {
@@ -155,6 +139,15 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       return applyLocalMaximum(core, before, report.maxRunners);
     })();
     const after = getHost(core.db, before.id)!;
+    const now = core.clock.now();
+    const [wasOk, isOk] = [engineVerdict(before)?.pass, engineVerdict(after)?.pass];
+    if (wasOk !== undefined && isOk !== undefined && wasOk !== isOk) {
+      appendHostEvent(core.db, before.id, isOk ? "engine_restored" : "engine_unavailable", now);
+    }
+    for (const entry of report.inventory.runners) {
+      if (entry.container !== "running" || getRunner(core.db, entry.runnerId)?.hostId !== before.id) continue;
+      updateRunner(core.db, entry.runnerId, { lastConfirmedAt: now }, now);
+    }
     const changed =
       lowered ||
       before.maxRunners !== after.maxRunners ||
@@ -170,8 +163,31 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
     const host = c.get("host");
     const body = await workerBody(c.req.raw);
     const report = parsePollRequest(body);
-    if (report.workerVersion !== null) touchHost(core.db, host.id, core.clock.now(), report.workerVersion);
+    const before = getHost(core.db, host.id)!;
+    if (report.workerVersion !== null) {
+      if (before.workerVersion !== report.workerVersion) {
+        appendHostEvent(core.db, host.id, "worker_version_changed", core.clock.now(), {
+          from: before.workerVersion,
+          to: report.workerVersion,
+        });
+      }
+      touchHost(core.db, host.id, core.clock.now(), report.workerVersion);
+    }
     storeReport(getHost(core.db, host.id)!, report);
+    // Before anything else: has this worker process said what it has?
+    const current = getHost(core.db, host.id)!;
+    if (supportsReconcile(current.workerVersion)) {
+      const engineBack = current.reconcileState === "waiting_for_engine" && report.inventory.ok;
+      if (
+        report.sessionId !== current.reconcileSession ||
+        current.reconcileState === "required" ||
+        current.reconcileState === "in_progress" ||
+        engineBack
+      ) {
+        if (current.reconcileState !== "required") setReconcileState(core.db, host.id, "required");
+        return c.json({ command: "resync" } satisfies PollResponse);
+      }
+    }
     const signal = c.req.raw.signal;
 
     let wake = () => {};
@@ -221,8 +237,29 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
     return c.json(await claimLaunch(core, c.get("host"), c.req.param("id"), body));
   });
 
+  router.post("/reconcile", authenticated, async (c) => {
+    const request = parseReconcileRequest(await workerBody(c.req.raw, MAX_RECONCILE_BODY_BYTES));
+    if (!request) throw invalid("The reconciliation is incomplete or malformed.");
+    touchHost(core.db, c.get("host").id, core.clock.now(), request.workerVersion);
+    c.header("Cache-Control", "no-store");
+    return c.json(await beginReconciliation(core, c.get("host"), request));
+  });
+
+  router.post("/reconcile/:id/result", authenticated, async (c) => {
+    const result = parseReconcileResult(await workerBody(c.req.raw, MAX_RECONCILE_BODY_BYTES));
+    if (!result) throw invalid("The result is incomplete or malformed.");
+    await completeReconciliation(core, getHost(core.db, c.get("host").id)!, c.req.param("id"), result);
+    return c.body(null, 204);
+  });
+
+  router.post("/checks", authenticated, async (c) => {
+    recordCheck(core, getHost(core.db, c.get("host").id)!, await workerBody(c.req.raw));
+    return c.body(null, 204);
+  });
+
   router.post("/runners/:id/events", authenticated, async (c) => {
-    const report = runnerReport(await workerBody(c.req.raw));
+    const report = parseRunnerEvent(await workerBody(c.req.raw));
+    if (!report) throw invalid("Unknown or incomplete event.");
     const runner = getRunner(core.db, c.req.param("id"));
     if (!runner) throw new AppError(404, "unknown_runner", "No such runner.");
     if (runner.hostId !== c.get("host").id) throw new AppError(403, "wrong_host", "That runner belongs to another host.");
