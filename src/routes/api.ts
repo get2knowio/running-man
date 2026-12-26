@@ -18,6 +18,12 @@ import { getRunner } from "../db/runners";
 import { assertPoolDrained, assertUnpairable, getSettings, setRepo, updateRunnerSettings } from "../db/settings";
 import { MISSING_REPOSITORY } from "../github/client";
 import type { OperatorAuth, OperatorEnv } from "../middleware/auth";
+import { stateKey } from "../../shared/cloud";
+import { currentState, rederive } from "../core/cloud-switch";
+import { acceptInstallation, installationsView, refreshInstallations, usableInstallations } from "../core/installations";
+import { appendCloudEvent } from "../db/cloud-events";
+import { clearReadings, getCloudSettings } from "../db/cloud";
+import { registerCloudRoutes } from "./cloud";
 import { errorHandler } from "./errors";
 
 const DEFAULT_PING_MS = 25_000;
@@ -57,6 +63,8 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
       throw new AppError(409, "github_not_connected", "Connect and install the GitHub App first.");
     }
   }
+
+  registerCloudRoutes(api, core);
 
   api.get("/state", async (c) => {
     await core.access.refreshIfStale();
@@ -99,26 +107,56 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     });
   });
 
+  // Private repositories of every installation the operator accepted that is not suspended, each with its account.
   api.get("/github/repos", async (c) => {
     requireConnection();
-    try {
-      return c.json(await core.github.listPrivateRepos());
-    } catch (error) {
-      throw githubUnavailable(core, error);
+    await refreshInstallations(core);
+    const inUse = core.credentials.installationId();
+    const listed = usableInstallations(core);
+    // Until GitHub has listed the installations, the one in use is the only one known to be the operator's.
+    const installations = listed.length ? listed.map((entry) => ({ id: entry.id, account: entry.account })) : [{ id: inUse!, account: core.credentials.status().owner ?? "" }];
+    const repos = [];
+    let failure: unknown = null;
+    for (const installation of installations) {
+      try {
+        const found = await core.github.listPrivateRepos(installation.id === inUse ? undefined : installation.id);
+        repos.push(...found.map((repo) => ({ ...repo, installationId: installation.id, account: installation.account })));
+      } catch (error) {
+        // One account that does not answer does not hide the others, unless it is the one in use.
+        if (installation.id === inUse) throw githubUnavailable(core, error);
+        failure = error;
+      }
     }
+    if (failure) core.log.warn("installation_repositories_unavailable");
+    return c.json(repos);
   });
 
   api.put("/github/repo", async (c) => {
-    const { repoId } = await jsonBody(c.req.raw);
+    const body = await jsonBody(c.req.raw);
+    const { repoId } = body;
     if (!Number.isSafeInteger(repoId)) throw new AppError(400, "invalid_request", "repoId must be a number.");
     requireConnection();
     assertPoolDrained(core.db);
+    const operator = c.get("session").userId;
+    const inUse = core.credentials.installationId()!;
+    const installationId = body.installationId === undefined ? inUse : body.installationId;
+    if (!Number.isSafeInteger(installationId)) throw new AppError(400, "invalid_request", "installationId must be a number.");
+    let moveTo: { id: number; account: string; accountType: "User" | "Organization" | null } | null = null;
+    if (installationId !== inUse) {
+      await refreshInstallations(core);
+      const found = usableInstallations(core).find((entry) => entry.id === installationId);
+      if (!found) {
+        throw new AppError(422, "installation_not_accepted", "That installation is not one you have accepted, or it is suspended or gone.");
+      }
+      moveTo = { id: found.id, account: found.account, accountType: found.accountType };
+    }
+    const from = moveTo ? moveTo.id : undefined;
 
     let repo;
     let access;
     try {
-      repo = await core.github.getRepo(repoId as number);
-      access = repo?.private ? await core.github.checkRunnerAccess(repo.fullName) : null;
+      repo = await core.github.getRepo(repoId as number, from);
+      access = repo?.private ? await core.github.checkRunnerAccess(repo.fullName, from) : null;
     } catch (error) {
       throw githubUnavailable(core, error);
     }
@@ -135,24 +173,70 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
         missing: access.missing,
       });
     }
-    const operator = c.get("session").userId;
-    const previous = getSettings(core.db).repo?.id;
+    const previous = getSettings(core.db).repo;
+    const leaving = previous !== null && previous.id !== repo.id;
+    if (leaving) {
+      // The variable stays in the repository being left, where Running Man will no longer look at it.
+      const cloud = getCloudSettings(core.db);
+      if (cloud.goodAt !== null || cloud.readingAccess === "read" || cloud.readingAccess === "write") {
+        const state = currentState(core);
+        if (state.kind !== "own" && body.leaveVariable !== true) {
+          if (state.kind === "unknown") {
+            throw new AppError(409, "cloud_state_unknown", `What the switch variable holds in ${previous.fullName} cannot be read just now. Confirm to leave it as it is.`, {
+              lastKnown: state.lastKnown ? stateKey(state.lastKnown) : null,
+            });
+          }
+          throw new AppError(409, "cloud_switch_on", `New jobs in ${previous.fullName} are not going to your own runners. Switch back first, or confirm leaving the variable as it is.`, {
+            state: stateKey(state),
+          });
+        }
+        if (state.kind !== "own") {
+          appendCloudEvent(core.db, {
+            at: core.clock.now(),
+            type: "repository_left_with_variable",
+            cause: "operator",
+            by: operator,
+            detail: { repository: previous.fullName, state: state.kind === "unknown" ? "unknown" : stateKey(state), leftVariable: true },
+          });
+        }
+      }
+    }
+    if (moveTo) core.credentials.saveInstallation(moveTo.id, moveTo.account, moveTo.accountType, operator);
     setRepo(core.db, repo, operator, core.clock.now());
+    // What was read was read in the repository that was left.
+    if (leaving || moveTo) clearReadings(core.db);
     const host = getPairedHost(core.db);
     // Another repository is another matter for what permission or retries had held.
-    if (host && previous !== repo.id && ["permission", "too_many_failures"].includes(getCapacity(core.db, host.id).holdKind ?? "")) {
+    if (host && previous?.id !== repo.id && ["permission", "too_many_failures"].includes(getCapacity(core.db, host.id).holdKind ?? "")) {
       releaseHold(core, host.id, "setting_changed", operator);
     }
+    if (moveTo) core.access.invalidate();
     core.access.record(repo.id, access);
     core.log.info("repository_selected", { repoId: repo.id });
     core.bus.publish();
     return c.json(snapshot(operator));
   });
 
+  // Every installation as GitHub lists it now.
+  api.get("/github/installations", async (c) => {
+    if (!core.credentials.status().created) throw new AppError(409, "github_not_connected", "Create the GitHub App first.");
+    const fresh = await refreshInstallations(core);
+    return c.json(installationsView(core, fresh));
+  });
+
+  api.post("/github/installations/:id/accept", async (c) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isSafeInteger(id) || id < 1) throw new AppError(400, "invalid_request", "The installation id must be a number.");
+    await acceptInstallation(core, id, c.get("session").userId);
+    return c.json(installationsView(core));
+  });
+
   api.put("/settings", async (c) => {
     const body = await jsonBody(c.req.raw);
     const image = getSettings(core.db).runnerImage;
     updateRunnerSettings(core.db, { deploymentLabel: body.deploymentLabel, runnerImage: body.runnerImage });
+    // The own-runner labels may have changed: what the stored value means is worked out again, with no request.
+    rederive(core);
     const host = getPairedHost(core.db);
     if (host && getSettings(core.db).runnerImage !== image) {
       if (["image", "architecture", "too_many_failures"].includes(getCapacity(core.db, host.id).holdKind ?? "")) {

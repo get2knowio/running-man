@@ -1,12 +1,44 @@
 /** In-memory `GitHubPort` for tests. */
+import { variableAccessOf } from "../../shared/cloud";
 import {
   MISSING_REPOSITORY,
   type AccessResult,
+  type AppInfo,
+  type BillingUsageItem,
+  type GitHubFailure,
   type GitHubPort,
+  type GitHubResult,
+  type InstallationInfo,
   type JobMatch,
+  type ListedJob,
+  type ListedRun,
   type RepoInfo,
+  type RunFilter,
   type RunnerStatus,
+  type VariableValue,
 } from "./client";
+
+/** The installation the test support connects. */
+export const FAKE_INSTALLATION = 7;
+const RUNNER_PERMISSIONS = { administration: "write", actions: "read", metadata: "read" };
+
+export interface FakeRun extends ListedRun {
+  repoFullName: string;
+}
+
+export interface FakeJob extends ListedJob {
+  repoFullName: string;
+}
+
+export interface LoggedRequest {
+  method: keyof GitHubPort;
+  at: number;
+  /** Set when the request named an installation rather than using the one in use. */
+  installationId?: number;
+}
+
+/** Requests that change something on GitHub's side. */
+const WRITES: ReadonlySet<keyof GitHubPort> = new Set(["generateJitConfig", "deleteRunner", "retireIdleRunner", "setVariable", "deleteVariable"]);
 
 export interface FakeRunner extends RunnerStatus {
   name: string;
@@ -39,29 +71,100 @@ export class FakeGitHub implements GitHubPort {
   duringJit: (() => void | Promise<void>) | null = null;
   private nextRunnerId = 100;
 
+  // ── 006: variables, runs and jobs, installations, billing ───────────────────
+  /** The time GitHub stamps on what it stores. The test support points it at its clock. */
+  now: () => number = () => 1_700_000_000_000;
+  /** Which installation requests that name none are made as. The test support points it at the credential store. */
+  inUse: () => number = () => FAKE_INSTALLATION;
+  /** As an App created before 0.5.0 has them: no permission for variables. */
+  installations: InstallationInfo[] = [
+    {
+      id: FAKE_INSTALLATION,
+      account: "octo",
+      accountType: "Organization",
+      repositorySelection: "selected",
+      permissions: { ...RUNNER_PERMISSIONS },
+      suspended: false,
+      htmlUrl: "https://github.com/organizations/octo/settings/installations/7",
+    },
+  ];
+  /** Repositories of installations other than the first, which has `repos`. */
+  reposOf = new Map<number, RepoInfo[]>();
+  app: AppInfo = { slug: "running-man-test", owner: "octo", ownerType: "Organization", permissions: { ...RUNNER_PERMISSIONS } };
+  /** By `owner/repo/NAME`. */
+  variables = new Map<string, VariableValue>();
+  variableWrites = 0;
+  variableDeletes = 0;
+  workflowRuns = new Map<number, FakeRun>();
+  workflowJobs = new Map<number, FakeJob>();
+  /** By `org/YYYY-MM`. */
+  billing = new Map<string, BillingUsageItem[]>();
+  /** Methods GitHub currently refuses for want of a permission. */
+  notPermitted = new Set<keyof GitHubPort>();
+  /** Every request, in order, by method. */
+  log: LoggedRequest[] = [];
+  private nextRunId = 9000;
+  private nextJobId = 70000;
+
+  private note(method: keyof GitHubPort, installationId?: number) {
+    this.log.push({ method, at: this.now(), ...(installationId === undefined ? {} : { installationId }) });
+  }
+
+  /** How many requests of the given methods were made (all of them when none is named). */
+  count(...methods: Array<keyof GitHubPort>): number {
+    return methods.length ? this.log.filter((entry) => methods.includes(entry.method)).length : this.log.length;
+  }
+
+  /** Requests that changed something on GitHub's side. */
+  writes(): LoggedRequest[] {
+    return this.log.filter((entry) => WRITES.has(entry.method));
+  }
+
   private guard(method: keyof GitHubPort) {
     if (this.unreachable || this.failing.has(method)) throw Object.assign(new Error(`GitHub ${method} failed`), { status: 500 });
   }
 
-  async listPrivateRepos() {
+  /** The answer of a 006 method that is switched to fail, or null to go on. */
+  private refusal(method: keyof GitHubPort): { ok: false; failure: GitHubFailure } | null {
+    if (this.unreachable || this.failing.has(method)) return { ok: false, failure: "unreachable" };
+    if (this.notPermitted.has(method)) return { ok: false, failure: "not_permitted" };
+    const installation = this.installation(this.inUse());
+    if (!installation || installation.suspended) return { ok: false, failure: "gone" };
+    return null;
+  }
+
+  private installation(id: number): InstallationInfo | undefined {
+    return this.installations.find((candidate) => candidate.id === id);
+  }
+
+  private reposFor(installationId?: number): RepoInfo[] {
+    const id = installationId ?? this.inUse();
+    return id === this.installations[0]?.id ? this.repos : (this.reposOf.get(id) ?? []);
+  }
+
+  async listPrivateRepos(installationId?: number) {
+    this.note("listPrivateRepos", installationId);
     this.guard("listPrivateRepos");
-    return this.repos.filter((repo) => repo.private);
+    return this.reposFor(installationId).filter((repo) => repo.private);
   }
 
-  async getRepo(repoId: number) {
+  async getRepo(repoId: number, installationId?: number) {
     this.repoCalls++;
+    this.note("getRepo", installationId);
     this.guard("getRepo");
-    return this.repos.find((repo) => repo.id === repoId) ?? null;
+    return this.reposFor(installationId).find((repo) => repo.id === repoId) ?? null;
   }
 
-  async checkRunnerAccess(repoFullName: string) {
+  async checkRunnerAccess(repoFullName: string, installationId?: number) {
+    this.note("checkRunnerAccess", installationId);
     this.guard("checkRunnerAccess");
-    if (!this.repos.some((repo) => repo.fullName === repoFullName)) return { ok: false, missing: [MISSING_REPOSITORY] };
+    if (!this.reposFor(installationId).some((repo) => repo.fullName === repoFullName)) return { ok: false, missing: [MISSING_REPOSITORY] };
     return this.access;
   }
 
   async generateJitConfig(repoFullName: string, runner: { name: string; labels: string[] }) {
     this.jitCalls.push({ repoFullName, ...runner });
+    this.note("generateJitConfig");
     this.guard("generateJitConfig");
     const runnerId = this.nextRunnerId++;
     this.runners.set(runnerId, { id: runnerId, repoFullName, ...runner, status: "offline", busy: false });
@@ -70,6 +173,7 @@ export class FakeGitHub implements GitHubPort {
   }
 
   async getRunner(_repoFullName: string, runnerId: number) {
+    this.note("getRunner");
     this.guard("getRunner");
     const runner = this.runners.get(runnerId);
     return runner ? { id: runner.id, status: runner.status, busy: runner.busy } : null;
@@ -77,22 +181,26 @@ export class FakeGitHub implements GitHubPort {
 
   async deleteRunner(_repoFullName: string, runnerId: number) {
     this.deleteCalls.push(runnerId);
+    this.note("deleteRunner");
     this.guard("deleteRunner");
     this.runners.delete(runnerId);
   }
 
   async findRunnerId(_repoFullName: string, runnerName: string) {
+    this.note("findRunnerId");
     this.guard("findRunnerId");
     return [...this.runners.values()].find((runner) => runner.name === runnerName)?.id ?? null;
   }
 
   async findJobForRunner(_repoFullName: string, runnerName: string) {
+    this.note("findJobForRunner");
     this.guard("findJobForRunner");
     return this.jobs.get(runnerName) ?? null;
   }
 
   async listRunners(repoFullName: string) {
     this.listCalls++;
+    this.note("listRunners");
     this.guard("listRunners");
     return [...this.runners.values()]
       .filter((runner) => runner.repoFullName === repoFullName)
@@ -101,6 +209,7 @@ export class FakeGitHub implements GitHubPort {
 
   async retireIdleRunner(repoFullName: string, runnerId: number): Promise<"retired" | "busy"> {
     this.retireCalls.push({ repoFullName, runnerId });
+    this.note("retireIdleRunner");
     this.guard("retireIdleRunner");
     const runner = this.runners.get(runnerId);
     if (runner) this.beforeRetire?.(runner);
@@ -111,6 +220,7 @@ export class FakeGitHub implements GitHubPort {
   }
 
   async findJobsForRunners(_repoFullName: string, runnerNames: string[]) {
+    this.note("findJobsForRunners");
     this.guard("findJobsForRunners");
     const found = new Map<string, JobMatch>();
     for (const name of runnerNames) {
@@ -120,7 +230,161 @@ export class FakeGitHub implements GitHubPort {
     return found;
   }
 
+  // ── 006 ────────────────────────────────────────────────────────────────────
+
+  private variableLevel(): "none" | "read" | "write" {
+    return variableAccessOf(this.installation(this.inUse())?.permissions ?? {});
+  }
+
+  async variableAccess(): Promise<GitHubResult<"none" | "read" | "write">> {
+    // Read from the installation's token: no request of the rate limit, so not in the log.
+    if (this.unreachable || this.failing.has("variableAccess")) return { ok: false, failure: "unreachable" };
+    const installation = this.installation(this.inUse());
+    if (!installation || installation.suspended) return { ok: false, failure: "gone" };
+    return { ok: true, value: this.variableLevel() };
+  }
+
+  async getVariable(repoFullName: string, name: string): Promise<GitHubResult<VariableValue | null>> {
+    this.note("getVariable");
+    const refused = this.refusal("getVariable");
+    if (refused) return refused;
+    if (this.variableLevel() === "none") return { ok: false, failure: "not_permitted" };
+    const found = this.variables.get(`${repoFullName}/${name}`);
+    return { ok: true, value: found ? { ...found } : null };
+  }
+
+  async setVariable(repoFullName: string, name: string, value: string): Promise<GitHubResult<null>> {
+    this.note("setVariable");
+    const refused = this.refusal("setVariable");
+    if (refused) return refused;
+    if (this.variableLevel() !== "write") return { ok: false, failure: "not_permitted" };
+    this.variableWrites++;
+    this.variables.set(`${repoFullName}/${name}`, { value, updatedAt: this.now() });
+    return { ok: true, value: null };
+  }
+
+  async deleteVariable(repoFullName: string, name: string): Promise<GitHubResult<null>> {
+    this.note("deleteVariable");
+    const refused = this.refusal("deleteVariable");
+    if (refused) return refused;
+    if (this.variableLevel() !== "write") return { ok: false, failure: "not_permitted" };
+    this.variableDeletes++;
+    this.variables.delete(`${repoFullName}/${name}`);
+    return { ok: true, value: null };
+  }
+
+  async listRuns(repoFullName: string, filter: RunFilter): Promise<GitHubResult<ListedRun[]>> {
+    this.note("listRuns");
+    const refused = this.refusal("listRuns");
+    if (refused) return refused;
+    const runs = [...this.workflowRuns.values()].filter((run) => run.repoFullName === repoFullName);
+    const wanted = "status" in filter ? runs.filter((run) => run.status === filter.status) : runs.filter((run) => run.status === "completed" && run.createdAt >= filter.completedSince);
+    return { ok: true, value: wanted.map(({ repoFullName: _repo, ...run }) => run) };
+  }
+
+  async listRunJobs(repoFullName: string, runId: number): Promise<GitHubResult<ListedJob[]>> {
+    this.note("listRunJobs");
+    const refused = this.refusal("listRunJobs");
+    if (refused) return refused;
+    const jobs = [...this.workflowJobs.values()].filter((job) => job.repoFullName === repoFullName && job.runId === runId);
+    return { ok: true, value: jobs.map(({ repoFullName: _repo, ...job }) => ({ ...job, labels: [...job.labels] })) };
+  }
+
+  async organizationBillingUsage(org: string, year: number, month: number): Promise<GitHubResult<BillingUsageItem[]>> {
+    this.note("organizationBillingUsage");
+    const refused = this.refusal("organizationBillingUsage");
+    if (refused) return refused;
+    const installation = this.installation(this.inUse())!;
+    // As GitHub's permission tables say: Organization "Administration: read", and an organization's installation.
+    if (installation.accountType !== "Organization" || !installation.permissions.organization_administration) {
+      return { ok: false, failure: "not_permitted" };
+    }
+    return { ok: true, value: (this.billing.get(`${org}/${year}-${String(month).padStart(2, "0")}`) ?? []).map((item) => ({ ...item })) };
+  }
+
+  async listInstallations(): Promise<GitHubResult<InstallationInfo[]>> {
+    this.note("listInstallations");
+    if (this.unreachable || this.failing.has("listInstallations")) return { ok: false, failure: "unreachable" };
+    return { ok: true, value: this.installations.map((entry) => ({ ...entry, permissions: { ...entry.permissions } })) };
+  }
+
+  async getApp(): Promise<GitHubResult<AppInfo>> {
+    this.note("getApp");
+    if (this.unreachable || this.failing.has("getApp")) return { ok: false, failure: "unreachable" };
+    return { ok: true, value: { ...this.app, permissions: { ...this.app.permissions } } };
+  }
+
   // ── Test controls ──────────────────────────────────────────────────────────
+
+  /** What the account approved for variables: nothing, reading, or reading and writing. */
+  grantVariables(level: "none" | "read" | "write", installationId = this.installations[0]!.id) {
+    const permissions = this.installation(installationId)!.permissions;
+    if (level === "none") delete permissions.actions_variables;
+    else permissions.actions_variables = level;
+    if (level !== "none") this.app.permissions.actions_variables = "write";
+  }
+
+  /** Somebody sets or deletes the variable in GitHub directly. */
+  changeOutside(name: string, value: string | null, repoFullName = "octo/private-repo") {
+    if (value === null) this.variables.delete(`${repoFullName}/${name}`);
+    else this.variables.set(`${repoFullName}/${name}`, { value, updatedAt: this.now() });
+  }
+
+  variable(name = "RUNNING_MAN_RUNS_ON", repoFullName = "octo/private-repo"): string | null {
+    return this.variables.get(`${repoFullName}/${name}`)?.value ?? null;
+  }
+
+  /** A job enters GitHub's queue asking for these labels: in a new run, or as a later job of an existing one. */
+  queueJob(labels: string[], options: { repoFullName?: string; runId?: number; workflowName?: string } = {}): number {
+    const repoFullName = options.repoFullName ?? "octo/private-repo";
+    const at = this.now();
+    let runId = options.runId;
+    if (runId === undefined) {
+      runId = this.nextRunId++;
+      this.workflowRuns.set(runId, { id: runId, runAttempt: 1, status: "queued", createdAt: at, repoFullName });
+    }
+    const id = this.nextJobId++;
+    this.workflowJobs.set(id, {
+      id,
+      runId,
+      runAttempt: 1,
+      workflowName: options.workflowName ?? "ci",
+      htmlUrl: `https://github.com/${repoFullName}/actions/runs/${runId}/job/${id}`,
+      labels: [...labels],
+      status: "queued",
+      conclusion: null,
+      createdAt: at,
+      startedAt: null,
+      completedAt: null,
+      runnerId: null,
+      runnerName: null,
+      runnerGroupName: null,
+      repoFullName,
+    });
+    this.settleRun(runId);
+    return id;
+  }
+
+  /** A runner picks the job up. */
+  assign(jobId: number, runner: { id: number; name: string; group?: string }) {
+    const job = this.workflowJobs.get(jobId)!;
+    Object.assign(job, { status: "in_progress", startedAt: this.now(), runnerId: runner.id, runnerName: runner.name, runnerGroupName: runner.group ?? "Default" });
+    this.settleRun(job.runId);
+  }
+
+  /** The job ends: finished by its runner, or cancelled by GitHub while still queued. */
+  complete(jobId: number, conclusion = "success") {
+    const job = this.workflowJobs.get(jobId)!;
+    Object.assign(job, { status: "completed", conclusion, completedAt: this.now() });
+    this.settleRun(job.runId);
+  }
+
+  private settleRun(runId: number) {
+    const run = this.workflowRuns.get(runId);
+    if (!run) return;
+    const jobs = [...this.workflowJobs.values()].filter((job) => job.runId === runId);
+    run.status = jobs.every((job) => job.status === "completed") ? "completed" : jobs.some((job) => job.status === "in_progress") ? "in_progress" : "queued";
+  }
 
   private named(name: string): FakeRunner {
     const runner = [...this.runners.values()].find((candidate) => candidate.name === name);

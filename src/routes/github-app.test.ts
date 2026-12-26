@@ -12,12 +12,14 @@ function manifestOf(html: string) {
 const stateCookie = (res: Response) => /rm_github_app_state=([^;]+)/.exec(res.headers.get("set-cookie")!)![1]!;
 
 describe("GitHub App manifest flow", () => {
-  test("requests exactly the permissions runners need", async () => {
+  test("requests exactly the permissions runners and the cloud switch need", async () => {
     const h = createHarness({ connected: false });
     const res = await h.app.request("/github-app/new", { headers: asOperator });
     expect(res.status).toBe(200);
     const manifest = manifestOf(await res.text());
-    expect(manifest.default_permissions).toEqual({ administration: "write", actions: "read", metadata: "read" });
+    // 0.5.0 adds the one permission for the switch variable, and nothing else: no organization permission by default.
+    expect(manifest.default_permissions).toEqual({ administration: "write", actions: "read", metadata: "read", actions_variables: "write" });
+    expect(JSON.stringify(manifest)).not.toContain("organization_administration");
     expect(manifest.redirect_url).toBe(`${APP_URL}/github-app/created`);
   });
 

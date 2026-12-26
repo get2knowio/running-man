@@ -7,7 +7,7 @@ import { getSettings } from "../src/db/settings";
 import { createLogger } from "../src/core/log";
 import { openDatabase } from "../src/db/schema";
 import { createCredentialStore } from "../src/github/credentials";
-import { FakeGitHub } from "../src/github/fake";
+import { FAKE_INSTALLATION, FakeGitHub } from "../src/github/fake";
 import { createApp, type AppDeps } from "../src/server";
 import { nativeFacts } from "../shared/verification.fixtures";
 import type { Snapshot } from "../shared/snapshot";
@@ -31,6 +31,8 @@ export interface HarnessOptions {
   pollHoldMs?: number;
   pingMs?: number;
   fetch?: AppDeps["fetch"];
+  usageSources?: AppDeps["usageSources"];
+  usageFetch?: AppDeps["usageFetch"];
 }
 
 export const { privateKey: TEST_PRIVATE_KEY } = generateKeyPairSync("rsa", {
@@ -44,6 +46,7 @@ export function createHarness(options: HarnessOptions = {}) {
   const db = options.db ?? openDatabase(":memory:");
   const clock = options.clock ?? new FakeClock();
   const github = options.github ?? new FakeGitHub();
+  github.now = clock.now;
   const logs: string[] = [];
   const credentials = createCredentialStore({
     db,
@@ -55,6 +58,7 @@ export function createHarness(options: HarnessOptions = {}) {
     credentials.saveApp("42", "running-man-test", TEST_PRIVATE_KEY);
     credentials.saveInstallation(7, "octo");
   }
+  github.inUse = () => credentials.installationId() ?? FAKE_INSTALLATION;
   const server = createApp({
     config,
     db,
@@ -66,6 +70,9 @@ export function createHarness(options: HarnessOptions = {}) {
     pingMs: options.pingMs,
     frontendDist: "/nonexistent",
     fetch: options.fetch,
+    usageSources: options.usageSources,
+    // Nothing in a test reaches the network: a usage address answers only when the test supplies one.
+    usageFetch: options.usageFetch ?? (async () => Promise.reject(new Error("no network in tests"))),
   });
   const { app } = server;
 

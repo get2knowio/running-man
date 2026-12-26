@@ -1,6 +1,7 @@
 /** The dashboard snapshot (data-model.md). Types only; contains no secrets. */
 import type { Isolation } from "./isolation";
 import type { CheckResult, Facts, Reason } from "./verification";
+import type { CloudSummary } from "./cloud-view";
 
 export type RunnerState = "requested" | "verifying" | "starting" | "waiting" | "busy" | "finished" | "failed";
 
@@ -232,7 +233,11 @@ export interface Snapshot {
     /** null until a repository is selected and has been checked. */
     accessOk: boolean | null;
     missing: string[];
+    /** Installations of the App as last listed, and whether any accepted one has a permission awaiting approval. */
+    installations: { count: number; approvalPending: boolean };
   };
+  /** The cloud switch in brief; the full view is `GET /api/cloud`. No secret. */
+  cloud: CloudSummary;
   repo: { id: number; fullName: string } | null;
   settings: { deploymentLabel: string; runnerImage: string };
   host: HostView | null;

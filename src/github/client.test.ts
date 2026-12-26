@@ -195,13 +195,249 @@ describe("Octokit GitHubPort", () => {
 });
 
 describe("no rerun capability", () => {
-  test("the only requests that change anything are a registration and its removal", async () => {
+  test("the only requests that change anything are a registration and its removal, and the one switch variable", async () => {
     const source = await Bun.file(new URL("./client.ts", import.meta.url)).text();
     const routes = [...source.matchAll(/"(GET|POST|PUT|PATCH|DELETE) (\/[^"]*)"/g)].map(([, method, path]) => `${method} ${path}`);
     expect(routes.length).toBeGreaterThan(5);
     expect([...new Set(routes.filter((route) => !route.startsWith("GET ")))].sort()).toEqual([
       "DELETE /repos/{owner}/{repo}/actions/runners/{runner_id}",
+      "DELETE /repos/{owner}/{repo}/actions/variables/{name}",
+      "PATCH /repos/{owner}/{repo}/actions/variables/{name}",
       "POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig",
+      "POST /repos/{owner}/{repo}/actions/variables",
     ]);
+    // Nothing that cancels, re-runs or deletes a run or a job, and nothing on secrets, organization or environment variables.
+    expect(routes.filter((route) => /cancel|rerun|secrets|\/orgs\/|environments/.test(route))).toEqual([]);
+  });
+});
+
+describe("the switch variable, runs, jobs and billing (006)", () => {
+  function setup006(respond: (call: Call) => Response, permissions: Record<string, string> = { administration: "write", actions_variables: "write" }) {
+    const calls: Call[] = [];
+    let forgotten = 0;
+    const lines: string[] = [];
+    const warn = console.warn;
+    console.warn = (...args: unknown[]) => lines.push(args.join(" "));
+    const github = createOctokitGitHub(
+      {
+        installationToken: async () => ({ token: "t", expiresAt: 0, permissions }),
+        forgetToken: () => void forgotten++,
+      },
+      {
+        fetch: (async (url: string, init: RequestInit) => {
+          const parsed = new URL(url);
+          const call = { method: init.method!, path: parsed.pathname + parsed.search, body: typeof init.body === "string" ? JSON.parse(init.body) : null };
+          calls.push(call);
+          return respond(call);
+        }) as typeof fetch,
+      }
+    );
+    return { github, calls, lines, forgotten: () => forgotten, restore: () => (console.warn = warn) };
+  }
+
+  const VARIABLE = "/repos/o/r/actions/variables/RUNNING_MAN_RUNS_ON";
+
+  test("the access level is read from the installation token and costs no request", async () => {
+    for (const [permissions, level] of [
+      [{ administration: "write" }, "none"],
+      [{ actions_variables: "read" }, "read"],
+      [{ actions_variables: "write" }, "write"],
+    ] as const) {
+      const { github, calls, restore } = setup006(notFound, permissions);
+      expect(await github.variableAccess()).toEqual({ ok: true, value: level });
+      expect(calls).toEqual([]);
+      restore();
+    }
+  });
+
+  test("asking afresh drops the cached token first", async () => {
+    const { github, forgotten, restore } = setup006(notFound);
+    await github.variableAccess();
+    expect(forgotten()).toBe(0);
+    await github.variableAccess({ refresh: true });
+    expect(forgotten()).toBe(1);
+    restore();
+  });
+
+  test("a variable that does not exist is absent, not an error", async () => {
+    const { github, calls, restore } = setup006(notFound);
+    expect(await github.getVariable("o/r", "RUNNING_MAN_RUNS_ON")).toEqual({ ok: true, value: null });
+    expect(calls).toEqual([{ method: "GET", path: VARIABLE, body: null }]);
+    restore();
+  });
+
+  test("reads the value and GitHub's own time of the last change", async () => {
+    const { github, restore } = setup006(() => Response.json({ name: "RUNNING_MAN_RUNS_ON", value: '["x"]', created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-26T10:00:00Z" }));
+    expect(await github.getVariable("o/r", "RUNNING_MAN_RUNS_ON")).toEqual({ ok: true, value: { value: '["x"]', updatedAt: Date.parse("2026-12-26T10:00:00Z") } });
+    restore();
+  });
+
+  test("setting changes the variable, and creates it when it does not exist", async () => {
+    const existing = setup006(() => new Response(null, { status: 204 }));
+    expect(await existing.github.setVariable("o/r", "RUNNING_MAN_RUNS_ON", '["x"]')).toEqual({ ok: true, value: null });
+    expect(existing.calls).toEqual([{ method: "PATCH", path: VARIABLE, body: { value: '["x"]' } }]);
+    existing.restore();
+
+    const absent = setup006(({ method }) => (method === "PATCH" ? notFound() : new Response(null, { status: 201 })));
+    expect(await absent.github.setVariable("o/r", "RUNNING_MAN_RUNS_ON", '["x"]')).toEqual({ ok: true, value: null });
+    expect(absent.calls.map((call) => `${call.method} ${call.path}`)).toEqual([`PATCH ${VARIABLE}`, "POST /repos/o/r/actions/variables"]);
+    expect(absent.calls[1]!.body).toEqual({ name: "RUNNING_MAN_RUNS_ON", value: '["x"]' });
+    absent.restore();
+  });
+
+  test("deleting a variable that is already gone counts as done", async () => {
+    const { github, calls, restore } = setup006(notFound);
+    expect(await github.deleteVariable("o/r", "RUNNING_MAN_RUNS_ON")).toEqual({ ok: true, value: null });
+    expect(calls).toEqual([{ method: "DELETE", path: VARIABLE, body: null }]);
+    restore();
+  });
+
+  test("failures come back as a class, never as GitHub's words", async () => {
+    const secretValue = '["do-not-log-me"]';
+    const cases: Array<[() => Response, string]> = [
+      [() => Response.json({ message: "Resource not accessible by integration: secret words" }, { status: 403 }), "not_permitted"],
+      [() => Response.json({ message: "secret words" }, { status: 403, headers: { "retry-after": "60" } }), "rate_limited"],
+      [() => Response.json({ message: "secret words" }, { status: 403, headers: { "x-ratelimit-remaining": "0" } }), "rate_limited"],
+      [() => Response.json({ message: "secret words" }, { status: 429 }), "rate_limited"],
+      [() => Response.json({ message: "secret words" }, { status: 401 }), "gone"],
+      [() => Response.json({ message: "secret words" }, { status: 500 }), "unreachable"],
+      [() => {
+        throw new Error("socket closed: secret words");
+      }, "unreachable"],
+    ];
+    for (const [respond, failure] of cases) {
+      const { github, lines, restore } = setup006(respond);
+      const results = [
+        await github.getVariable("o/r", "RUNNING_MAN_RUNS_ON"),
+        await github.setVariable("o/r", "RUNNING_MAN_RUNS_ON", secretValue),
+        await github.deleteVariable("o/r", "RUNNING_MAN_RUNS_ON"),
+        await github.listRuns("o/r", { status: "queued" }),
+        await github.listRunJobs("o/r", 5),
+        await github.organizationBillingUsage("o", 2026, 12),
+      ];
+      restore();
+      for (const result of results) expect(result).toEqual({ ok: false, failure } as never);
+      expect(JSON.stringify(results)).not.toContain("secret words");
+      // No value in any log line.
+      expect(lines.join("\n")).not.toContain("do-not-log-me");
+    }
+  });
+
+  test("a token that no longer exists is reported as gone without a request", async () => {
+    const github = createOctokitGitHub({
+      installationToken: async () => {
+        throw Object.assign(new Error("token request failed"), { status: 404 });
+      },
+      forgetToken: () => {},
+    });
+    expect(await github.getVariable("o/r", "X")).toEqual({ ok: false, failure: "gone" });
+    expect(await github.variableAccess()).toEqual({ ok: false, failure: "gone" });
+  });
+
+  test("lists waiting runs, completed runs since a time, and a run's jobs with what they asked for", async () => {
+    const { github, calls, restore } = setup006(({ path }) => {
+      if (path.includes("/jobs")) {
+        return Response.json({
+          total_count: 1,
+          jobs: [
+            {
+              id: 6,
+              run_id: 5,
+              run_attempt: 2,
+              workflow_name: "ci",
+              html_url: "https://github.com/o/r/actions/runs/5/job/6",
+              labels: ["ubuntu-24.04-arm"],
+              status: "completed",
+              conclusion: "success",
+              created_at: "2026-12-26T10:00:00Z",
+              started_at: "2026-12-26T10:01:00Z",
+              completed_at: "2026-12-26T10:05:00Z",
+              runner_id: 77,
+              runner_name: "GitHub Actions 3",
+              runner_group_name: "GitHub Actions",
+            },
+          ],
+        });
+      }
+      return Response.json({ total_count: 1, workflow_runs: [{ id: 5, run_attempt: 2, status: "queued", created_at: "2026-12-26T10:00:00Z" }] });
+    });
+    expect(await github.listRuns("o/r", { status: "queued" })).toEqual({ ok: true, value: [{ id: 5, runAttempt: 2, status: "queued", createdAt: Date.parse("2026-12-26T10:00:00Z") }] });
+    await github.listRuns("o/r", { completedSince: Date.parse("2026-12-26T09:00:00Z") });
+    expect(await github.listRunJobs("o/r", 5)).toEqual({
+      ok: true,
+      value: [
+        {
+          id: 6,
+          runId: 5,
+          runAttempt: 2,
+          workflowName: "ci",
+          htmlUrl: "https://github.com/o/r/actions/runs/5/job/6",
+          labels: ["ubuntu-24.04-arm"],
+          status: "completed",
+          conclusion: "success",
+          createdAt: Date.parse("2026-12-26T10:00:00Z"),
+          startedAt: Date.parse("2026-12-26T10:01:00Z"),
+          completedAt: Date.parse("2026-12-26T10:05:00Z"),
+          runnerId: 77,
+          runnerName: "GitHub Actions 3",
+          runnerGroupName: "GitHub Actions",
+        },
+      ],
+    });
+    restore();
+    expect(calls.map((call) => call.path)).toEqual([
+      "/repos/o/r/actions/runs?status=queued&per_page=50",
+      "/repos/o/r/actions/runs?status=completed&created=%3E%3D2026-12-26T09%3A00%3A00.000Z&per_page=50",
+      "/repos/o/r/actions/runs/5/jobs?per_page=100",
+    ]);
+    expect(calls.every((call) => call.method === "GET")).toBe(true);
+  });
+
+  test("reads an organization's billing usage for a month", async () => {
+    const { github, calls, restore } = setup006(() =>
+      Response.json({
+        usageItems: [
+          {
+            date: "2026-12-01T00:00:00Z",
+            product: "Actions",
+            sku: "Actions Linux ARM",
+            quantity: 100,
+            unitType: "minutes",
+            pricePerUnit: 0.005,
+            grossAmount: 0.5,
+            discountAmount: 0.5,
+            netAmount: 0,
+            organizationName: "o",
+            repositoryName: "o/r",
+          },
+        ],
+      })
+    );
+    expect(await github.organizationBillingUsage("o", 2026, 12)).toEqual({
+      ok: true,
+      value: [{ date: "2026-12-01T00:00:00Z", product: "Actions", sku: "Actions Linux ARM", quantity: 100, unitType: "minutes", grossAmount: 0.5, discountAmount: 0.5, netAmount: 0, repositoryName: "o/r" }],
+    });
+    restore();
+    expect(calls).toEqual([{ method: "GET", path: "/organizations/o/settings/billing/usage?year=2026&month=12", body: null }]);
+  });
+
+  test("runner access does not look at the variables permission: its absence never fails it", async () => {
+    const { github, restore } = setup006(() => Response.json({ total_count: 0, runners: [], workflow_runs: [] }), { administration: "write", actions: "read", metadata: "read" });
+    expect(await github.checkRunnerAccess("o/r")).toEqual({ ok: true, missing: [] });
+    restore();
+  });
+
+  test("installations and the App are asked with the App's own credentials, and a failure is a class", async () => {
+    const base = { installationToken: async () => ({ token: "t", expiresAt: 0, permissions: {} }), forgetToken: () => {} };
+    const listed = [{ id: 7, account: "o", accountType: "Organization" as const, repositorySelection: "selected" as const, permissions: {}, suspended: false, htmlUrl: null }];
+    const github = createOctokitGitHub({
+      ...base,
+      listInstallations: async () => listed,
+      appInfo: async () => {
+        throw Object.assign(new Error("secret words"), { status: 500 });
+      },
+    });
+    expect(await github.listInstallations()).toEqual({ ok: true, value: listed });
+    expect(await github.getApp()).toEqual({ ok: false, failure: "unreachable" });
   });
 });

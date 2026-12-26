@@ -24,7 +24,10 @@ describe("connecting one private repository", () => {
 
   test("lists only private repositories", async () => {
     const h = createHarness();
-    expect(await h.json(h.operator("GET", "/api/github/repos"))).toEqual([{ id: 1, fullName: "octo/private-repo", private: true }]);
+    expect(await h.json(h.operator("GET", "/api/github/repos"))).toEqual([
+      // 0.5.0: each repository says which installation, and so which account, it comes from.
+      { id: 1, fullName: "octo/private-repo", private: true, installationId: 7, account: "octo" },
+    ]);
   });
 
   test("says so when GitHub is not connected", async () => {

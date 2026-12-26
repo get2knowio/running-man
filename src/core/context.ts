@@ -7,6 +7,14 @@ import type { GitHubPort, ListedRunner } from "../github/client";
 import { createAccessMonitor, type AccessMonitor } from "./access";
 import { errorMessage, type Logger } from "./log";
 import { appendSecurityEvent, type SecurityEventKind } from "../db/events";
+import { getCloudSettings, githubTokenSealed, usageCredentialSealed } from "../db/cloud";
+import { getAccepted } from "../db/installations";
+import { getSettings } from "../db/settings";
+import type { AppInfo, InstallationInfo } from "../github/client";
+import { createGitHubBillingSource } from "../usage/github-billing";
+import { createHttpJsonSource } from "../usage/http-json";
+import type { UsageSources } from "../usage/port";
+import { createRequestBudget, type RequestBudget } from "./request-budget";
 
 export interface CoreDeps {
   config: Config;
@@ -15,6 +23,32 @@ export interface CoreDeps {
   github: GitHubPort;
   credentials: CredentialStore;
   log: Logger;
+  /** Where reported usage comes from. Left out: GitHub's billing and the neutral https format, over `usageFetch`. */
+  usageSources?: UsageSources;
+  /** For requests to a usage address and, with a supplied token, to GitHub's billing. */
+  usageFetch?: (url: string, init?: RequestInit) => Promise<Response>;
+}
+
+/** What 006 keeps in memory only. Losing it on a restart loses nothing that is shown. */
+export interface CloudRuntime {
+  /** Everything that reads and then writes the switch variable goes through here, one at a time. */
+  queue: Promise<unknown>;
+  /** The latest listing of the App's installations, as GitHub gave it. */
+  installations: { at: number; list: InstallationInfo[]; app: AppInfo | null } | null;
+  /** When the job observer last ran, and last swept completed runs. */
+  observedAt: number | null;
+  sweptAt: number | null;
+  /** When each run's jobs were last listed. */
+  runListedAt: Map<number, number>;
+  /** Completed runs whose jobs are still to be taken. */
+  sweepBacklog: Set<number>;
+  /** The wait before the next attempt at an overdue switch-back. */
+  switchBackRetryMs: number;
+  /** When a budget action that could not be carried out may be tried again. */
+  budgetRetryAt: number;
+  /** When the installation's level for variables was last asked afresh. */
+  accessAskedAt: number | null;
+  maintainedAt: number | null;
 }
 
 export interface Bus {
@@ -48,10 +82,33 @@ export interface Core extends CoreDeps {
   listing: { at: number; repoFullName: string; runners: ListedRunner[] } | null;
   /** Runs the reconciler now rather than at its next tick. Set by the reconciler. */
   kick: () => void;
+  usageSources: UsageSources;
+  /** What 006 may ask of GitHub in an hour. The reconciler's own requests are outside it. */
+  requests: RequestBudget;
+  cloud: CloudRuntime;
 }
 
 export function createCore(deps: CoreDeps): Core {
   const bus = createBus();
+  const box = deps.credentials.box;
+  const opened = (sealed: string | null) => (sealed === null ? null : box.open(sealed));
+  const usageSources: UsageSources = deps.usageSources ?? {
+    github_billing: createGitHubBillingSource({
+      github: deps.github,
+      fetch: deps.usageFetch,
+      account() {
+        const repo = deps.credentials.status().installed ? getSettings(deps.db).repo : null;
+        const installationId = deps.credentials.installationId();
+        if (!repo || installationId === null) return null;
+        return { login: repo.fullName.split("/")[0]!, type: getAccepted(deps.db, installationId)?.accountType ?? null };
+      },
+      settings() {
+        const settings = getCloudSettings(deps.db);
+        return { via: settings.githubUsageVia, token: opened(githubTokenSealed(deps.db)), excludedSkus: settings.githubExcludedSkus };
+      },
+    }),
+    http_json: createHttpJsonSource({ fetch: deps.usageFetch, credential: (id) => opened(usageCredentialSealed(deps.db, id)) }),
+  };
   return {
     ...deps,
     bus,
@@ -59,6 +116,20 @@ export function createCore(deps: CoreDeps): Core {
     sent: new Map(),
     listing: null,
     kick: () => {},
+    usageSources,
+    requests: createRequestBudget(deps.clock),
+    cloud: {
+      queue: Promise.resolve(),
+      installations: null,
+      observedAt: null,
+      sweptAt: null,
+      runListedAt: new Map(),
+      sweepBacklog: new Set(),
+      switchBackRetryMs: 0,
+      budgetRetryAt: 0,
+      accessAskedAt: null,
+      maintainedAt: null,
+    },
   };
 }
 

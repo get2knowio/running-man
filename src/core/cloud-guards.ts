@@ -1,0 +1,113 @@
+/**
+ * What keeps a cloud destination from being left on by accident: the reading every
+ * minute, the switch-back time, and the budget action (FR-028 to FR-033, FR-043).
+ * Called on every reconciler tick, after the pool logic and apart from it.
+ */
+import { READ_EVERY_MS } from "../../shared/cloud";
+import { appendCloudEvent } from "../db/cloud-events";
+import { getCloudSettings, writeCloud } from "../db/cloud";
+import { pruneJobs } from "../db/jobs";
+import { pruneReadings, setMark } from "../db/usage";
+import { periodOf } from "../../shared/spend";
+import type { Core } from "./context";
+import { connectedRepo, lastKnownState, readVariable, switchBackNow } from "./cloud-switch";
+import { refreshInstallations } from "./installations";
+import { observeJobs } from "./job-observer";
+import { errorMessage } from "./log";
+import { evaluateSpend, readUsage } from "./spend";
+
+/** A failed switch-back is tried again no sooner than this, doubling to the longest wait. */
+export const RETRY_MIN_MS = 15_000;
+export const RETRY_MAX_MS = 60_000;
+const INSTALLATIONS_EVERY_MS = 10 * 60_000;
+const MAINTAIN_EVERY_MS = 24 * 60 * 60_000;
+
+async function read(core: Core): Promise<void> {
+  const now = core.clock.now();
+  const settings = getCloudSettings(core.db);
+  const runtime = core.cloud;
+  // A token says what was granted when it was issued: while writing is not allowed, ask for a new one each minute.
+  const askAfresh = settings.readingAccess !== "write" || settings.readingError === "permission";
+  if (settings.readingAccess === "none" || settings.readingAccess === "unknown") {
+    if (runtime.accessAskedAt !== null && now - runtime.accessAskedAt < READ_EVERY_MS) return;
+  } else if (settings.readingAt !== null && now - settings.readingAt < READ_EVERY_MS) return;
+  runtime.accessAskedAt = now;
+  await readVariable(core, { refresh: askAfresh });
+}
+
+/** A due switch-back time: DELETE and read back, if the state is not own runners. */
+async function switchBackIfDue(core: Core): Promise<void> {
+  const now = core.clock.now();
+  const settings = getCloudSettings(core.db);
+  const state = lastKnownState(core, settings);
+  if (settings.switchBackAt === null || now < settings.switchBackAt || !state || state.kind === "own") return;
+  if (settings.switchBackNextTryAt !== null && now < settings.switchBackNextTryAt) return;
+  const outcome = await switchBackNow(core, "timer");
+  if (outcome === "done" || outcome === "already_own") return;
+  const runtime = core.cloud;
+  runtime.switchBackRetryMs = Math.min(RETRY_MAX_MS, Math.max(RETRY_MIN_MS, runtime.switchBackRetryMs * 2));
+  const at = core.clock.now();
+  writeCloud(core.db, { switchBackOverdueSince: settings.switchBackOverdueSince ?? at, switchBackNextTryAt: at + runtime.switchBackRetryMs });
+  if (settings.switchBackOverdueSince === null) {
+    appendCloudEvent(core.db, {
+      at,
+      type: "auto_switch_back",
+      cause: "timer",
+      detail: { outcome: "overdue", reason: outcome === "no_access" ? "no_write_access" : "github_did_not_confirm", dueAt: settings.switchBackAt },
+    });
+    core.log.warn("cloud_switch_back_overdue", { reason: outcome });
+    core.bus.publish();
+  }
+}
+
+/** Thresholds are recorded as they are crossed; the action fires once per budget per period. */
+async function budgetAction(core: Core): Promise<void> {
+  const evaluation = evaluateSpend(core);
+  const act = evaluation.act;
+  if (!act) return;
+  const now = core.clock.now();
+  if (now < core.cloud.budgetRetryAt) return;
+  const outcome = await switchBackNow(core, "budget", act);
+  if (outcome === "done") {
+    setMark(core.db, { period: periodOf(now), budget: act.budget, mark: "action", at: core.clock.now(), figureMicros: act.figureMicros, basis: act.basis });
+    core.log.warn("cloud_budget_switch_back", { budget: act.budget === "total" ? "total" : "destination", basis: act.basis });
+    core.bus.publish();
+    return;
+  }
+  if (outcome !== "already_own") core.cloud.budgetRetryAt = now + RETRY_MIN_MS;
+}
+
+function maintain(core: Core): void {
+  const now = core.clock.now();
+  if (core.cloud.maintainedAt !== null && now - core.cloud.maintainedAt < MAINTAIN_EVERY_MS) return;
+  core.cloud.maintainedAt = now;
+  pruneReadings(core.db, now);
+  pruneJobs(core.db, now);
+}
+
+/** One step of everything 006 does on its own. A failure of one part does not stop the others. */
+export async function cloudTick(core: Core): Promise<void> {
+  if (!connectedRepo(core)) return;
+  const steps: Array<[string, () => Promise<void> | void]> = [
+    [
+      "installations",
+      async () => {
+        const cached = core.cloud.installations;
+        if (!cached || core.clock.now() - cached.at >= INSTALLATIONS_EVERY_MS) await refreshInstallations(core, true);
+      },
+    ],
+    ["read", () => read(core)],
+    ["switch_back", () => switchBackIfDue(core)],
+    ["observe", () => observeJobs(core)],
+    ["usage", () => readUsage(core)],
+    ["budget", () => budgetAction(core)],
+    ["maintain", () => maintain(core)],
+  ];
+  for (const [step, run] of steps) {
+    try {
+      await run();
+    } catch (error) {
+      core.log.error("cloud_tick_failed", { step, error: errorMessage(error) });
+    }
+  }
+}
