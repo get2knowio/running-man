@@ -49,6 +49,7 @@ A credential route is shown as working only after a reading through it has succe
 The server makes `GET <usage_url>?period=YYYY-MM` with `Accept: application/json` and, when a credential is stored, `Authorization: Bearer <credential>`.
 
 - `https` only; no redirect is followed; 20-second timeout; a body over 256 KB is `too_large`.
+- Never the server itself or its own link: `localhost`, loopback, link-local, unspecified and multicast addresses are `refused`, as written (also when saving the destination) and as the name resolves just before the request. Private addresses are allowed: the document is produced on a machine of the operator's.
 - The address is entered by the signed-in operator and by nobody else. The response body is parsed as data and never rendered as markup.
 - Expected body (`shared/usage-format.ts`):
 

@@ -125,3 +125,66 @@ describe("the neutral usage address", () => {
     expect(await silent.source.read(destination(), "2026-12", NOW)).toEqual({ ok: false, failure: "unreachable" });
   });
 });
+
+describe("where a usage address may not lead", () => {
+  const respond = () => Response.json(document());
+
+  test.each(["https://localhost/u", "https://127.0.0.1/u", "https://[::1]/u", "https://169.254.169.254/latest/meta-data", "https://2130706433/u", "https://[::ffff:127.0.0.1]/u"])(
+    "%s is refused before any request, credential or not",
+    async (url) => {
+      const { source, requests } = setup(respond);
+      expect(await source.read(destination(url), "2026-12", NOW)).toEqual({ ok: false, failure: "refused" });
+      expect(requests).toHaveLength(0);
+    }
+  );
+
+  function resolving(addresses: string[] | Error) {
+    const requests: string[] = [];
+    const asked: string[] = [];
+    const source = createHttpJsonSource({
+      fetch: async (url) => {
+        requests.push(url);
+        return respond();
+      },
+      credential: () => "stored-credential",
+      resolve: async (hostname) => {
+        asked.push(hostname);
+        if (addresses instanceof Error) throw addresses;
+        return addresses;
+      },
+    });
+    return { source, requests, asked };
+  }
+
+  test("a name that stands for this machine or its link is refused, and nothing is sent to it", async () => {
+    for (const addresses of [["127.0.0.1"], ["93.184.216.34", "169.254.169.254"], ["::1"], ["fe80::1"]]) {
+      const { source, requests, asked } = resolving(addresses);
+      expect(await source.read(destination(), "2026-12", NOW)).toEqual({ ok: false, failure: "refused" });
+      expect(asked).toEqual(["usage.example.com"]);
+      expect(requests).toHaveLength(0);
+    }
+  });
+
+  test("a name that stands for a machine of the operator's is asked, private address or not", async () => {
+    for (const addresses of [["192.168.1.20"], ["93.184.216.34"], ["fd00::20"]]) {
+      const { source, requests } = resolving(addresses);
+      expect((await source.read(destination(), "2026-12", NOW)).ok).toBe(true);
+      expect(requests).toHaveLength(1);
+    }
+  });
+
+  test("a name that does not resolve is unreachable, and the resolver's words go nowhere", async () => {
+    for (const answer of [new Error("getaddrinfo ENOTFOUND usage.example.com"), [] as string[]]) {
+      const { source, requests } = resolving(answer);
+      expect(await source.read(destination(), "2026-12", NOW)).toEqual({ ok: false, failure: "unreachable" });
+      expect(requests).toHaveLength(0);
+    }
+  });
+
+  test("an address written out is not resolved", async () => {
+    const { source, requests, asked } = resolving(["127.0.0.1"]);
+    expect((await source.read(destination("https://192.168.1.20:8443/u"), "2026-12", NOW)).ok).toBe(true);
+    expect(asked).toEqual([]);
+    expect(requests).toHaveLength(1);
+  });
+});

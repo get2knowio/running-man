@@ -136,6 +136,9 @@ describe("destinations", () => {
     ["an unknown allowance", { included: { kind: "hours", value: 1 } }, "invalid_destination", "included", "unknown"],
     ["an http address", { usageSource: "http_json", usageUrl: "http://usage.example.com" }, "invalid_usage_source", "usageUrl", expect.any(String)],
     ["an address with credentials in it", { usageSource: "http_json", usageUrl: "https://u:p@usage.example.com" }, "invalid_usage_source", "usageUrl", expect.any(String)],
+    ["an address that is this server itself", { usageSource: "http_json", usageUrl: "https://localhost:8443/u" }, "invalid_usage_source", "usageUrl", expect.any(String)],
+    ["a loopback address", { usageSource: "http_json", usageUrl: "https://127.0.0.1/u" }, "invalid_usage_source", "usageUrl", expect.any(String)],
+    ["a link-local address", { usageSource: "http_json", usageUrl: "https://169.254.169.254/latest/meta-data" }, "invalid_usage_source", "usageUrl", expect.any(String)],
     ["an unknown source", { usageSource: "magic" }, "invalid_usage_source", "usageSource", expect.any(String)],
     ["GitHub's billing for a provider", { usageSource: "github_billing" }, "invalid_usage_source", "usageSource", expect.any(String)],
   ])("refuses %s, naming the field", async (_name, change, code, field, reason) => {

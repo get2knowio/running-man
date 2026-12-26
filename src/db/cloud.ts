@@ -13,6 +13,7 @@ import {
 import { isValidLabelForm } from "../../shared/labels";
 import { isValidThresholds, type UsageSourceKind } from "../../shared/spend";
 import { randomId } from "../secrets";
+import { isForbiddenHost } from "../usage/address";
 import { scrubText } from "./events";
 
 export const MAX_PROVIDERS = 8;
@@ -398,12 +399,12 @@ type Fields = Pick<
 
 const invalid = (field: string, reason: string, message: string) => new CloudInputError("invalid_destination", field, reason, message);
 
-/** An `https://` address with no credentials in it, at most 500 characters. */
+/** An `https://` address with no credentials in it, at most 500 characters, that is not this machine or its own link. */
 export function isValidUsageUrl(value: unknown): value is string {
   if (typeof value !== "string" || value.length > MAX_URL) return false;
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && url.username === "" && url.password === "" && url.hostname !== "";
+    return url.protocol === "https:" && url.username === "" && url.password === "" && url.hostname !== "" && !isForbiddenHost(url.hostname);
   } catch {
     return false;
   }
@@ -488,7 +489,7 @@ function validate(db: Database, input: Record<string, unknown>, ownLabels: reado
   if (usageSource === "http_json") {
     const url = given("usageUrl", existing?.usageUrl);
     if (!isValidUsageUrl(url)) {
-      throw sourceError("usageUrl", "form", "The usage address must be an https:// address of at most 500 characters with no credentials in it.");
+      throw sourceError("usageUrl", "form", "The usage address must be an https:// address of at most 500 characters with no credentials in it, and not this server itself (localhost, a loopback or a link-local address).");
     }
     usageUrl = url;
   }
