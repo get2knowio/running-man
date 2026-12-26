@@ -135,6 +135,7 @@ describe("the figure that represents a destination", () => {
       appliesAt: NOW - 5_000,
       source: "observed",
       old: false,
+      enteredBy: null,
       rateMicrosPerMinute: 5_000,
     });
   });

@@ -152,6 +152,8 @@ export interface Figure {
   /** `observed` for an estimate. */
   source: ReadingSource | "observed" | null;
   old: boolean;
+  /** Who entered it, for a figure entered by hand. */
+  enteredBy: string | null;
   /** Set with basis `estimate`: what it was worked out from. */
   rateMicrosPerMinute: number | null;
 }
@@ -177,10 +179,11 @@ export function chooseFigure(readings: readonly StoredReading[], estimate: Estim
       appliesAt: reading.appliesAt,
       source: reading.source,
       old: now - reading.readAt > OLD_AFTER_MS,
+      enteredBy: reading.enteredBy,
       rateMicrosPerMinute: null,
     };
   }
-  const base = { billedMicros: null, coveredMicros: null, readAt: estimate.observedAt, appliesAt: estimate.observedAt, old: false };
+  const base = { billedMicros: null, coveredMicros: null, readAt: estimate.observedAt, appliesAt: estimate.observedAt, old: false, enteredBy: null };
   if (estimate.valueMicros === null) {
     return { ...base, basis: "unknown", minutes: null, valueMicros: null, source: null, rateMicrosPerMinute: null };
   }

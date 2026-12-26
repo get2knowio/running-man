@@ -33,6 +33,8 @@ export interface HarnessOptions {
   fetch?: AppDeps["fetch"];
   usageSources?: AppDeps["usageSources"];
   usageFetch?: AppDeps["usageFetch"];
+  /** What GitHub answers the App's own questions about an installation. */
+  credentialFetch?: (url: string) => Promise<Response>;
 }
 
 export const { privateKey: TEST_PRIVATE_KEY } = generateKeyPairSync("rsa", {
@@ -52,7 +54,7 @@ export function createHarness(options: HarnessOptions = {}) {
     db,
     appSecret: config.appSecret,
     clock,
-    fetch: async () => Response.json({ account: { login: "octo" } }),
+    fetch: async (url) => (options.credentialFetch ? options.credentialFetch(String(url)) : Response.json({ account: { login: "octo" } })),
   });
   if (options.connected !== false) {
     credentials.saveApp("42", "running-man-test", TEST_PRIVATE_KEY);

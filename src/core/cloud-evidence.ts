@@ -18,10 +18,11 @@ import { buildSpendView } from "./spend";
 /** What of a change-record entry's detail may leave the server. */
 const DETAIL_KEYS = new Set([
   "target", "from", "to", "outcome", "reason", "failure", "switchBackAt", "switchBackCleared", "at", "was", "dueAt", "effectiveAt", "requestedAt",
-  "threshold", "budget", "figureMicros", "budgetMicros", "basis", "period", "value", "previousValue", "confirmed", "budgets", "first",
+  "threshold", "budget", "figureMicros", "budgetMicros", "basis", "period", "confirmed", "budgets", "first",
   "installationId", "accountType", "fields", "kind", "source", "via", "destinationId", "minutes", "valueMicros", "billedMicros", "leftVariable",
 ]);
-const NAME_KEYS = new Set(["labels", "held", "heldBefore", "name", "account", "repository"]);
+// What the variable held is labels: given only when names are asked for.
+const NAME_KEYS = new Set(["labels", "held", "heldBefore", "name", "account", "repository", "value", "previousValue"]);
 
 export function buildCloudEvidence(core: Core, since: number, includeNames: boolean) {
   const now = core.clock.now();
@@ -51,11 +52,13 @@ export function buildCloudEvidence(core: Core, since: number, includeNames: bool
   };
 
   const detail = (source: Record<string, unknown>) =>
-    Object.fromEntries(
-      Object.entries(source)
+    Object.fromEntries([
+      ...Object.entries(source)
         .filter(([key]) => DETAIL_KEYS.has(key) || (includeNames && NAME_KEYS.has(key)))
-        .map(([key, value]) => [key, typeof value === "string" ? value.slice(0, VALUE_SHOWN) : value])
-    );
+        .map(([key, value]) => [key, typeof value === "string" ? value.slice(0, VALUE_SHOWN) : value]),
+      // Without names, a value is told by its length only.
+      ...(includeNames ? [] : (["value", "previousValue"] as const).filter((key) => typeof source[key] === "string").map((key) => [`${key}Length`, (source[key] as string).length])),
+    ]);
   const link = (url: string | null, runId: number) => (includeNames ? url : `<owner>/<repo>/actions/runs/${runId}`);
 
   return scrub({

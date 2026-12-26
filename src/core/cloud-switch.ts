@@ -165,7 +165,9 @@ export function recordGood(core: Core, variable: VariableValue | null, at: numbe
     patch.stateKey = stateKey(next);
     if (changed) patch.stateSince = since;
     patch.changedOutside = false;
-    const base = { target: pending.target, ...trail, requestedAt: pending.at };
+    // What a value nobody here recognised said is kept in the record of the change that replaced it.
+    const replaced = before.stateKey === "unrecognised" && before.goodPresent ? { previousValue: shown(before.goodValue) } : {};
+    const base = { target: pending.target, ...trail, ...replaced, requestedAt: pending.at };
     if (next.kind === "own") {
       Object.assign(patch, { switchBackAt: null, switchBackSetBy: null, switchBackSetAt: null, switchBackOverdueSince: null, switchBackNextTryAt: null });
       core.cloud.switchBackRetryMs = 0;

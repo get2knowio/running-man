@@ -368,7 +368,7 @@ function destinationOf(row: Record<string, any>): Destination {
 export function listDestinations(db: Database, options: { includeRemoved?: boolean } = {}): Destination[] {
   return db
     .query<Record<string, any>, []>(
-      `SELECT * FROM cloud_destinations ${options.includeRemoved ? "" : "WHERE removed_at IS NULL"} ORDER BY created_at, id`
+      `SELECT * FROM cloud_destinations ${options.includeRemoved ? "" : "WHERE removed_at IS NULL"} ORDER BY created_at, rowid`
     )
     .all()
     .map(destinationOf);
