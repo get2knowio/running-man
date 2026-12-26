@@ -54,8 +54,8 @@ export default function HostCard() {
     <section className="card" aria-labelledby="host-title">
       <div className="card-head">
         <div>
-          <p className="eyebrow">Mac</p>
-          <h2 id="host-title" className="card-title">{host ? host.displayName : 'No Mac paired'}</h2>
+          <p className="eyebrow">Runner host</p>
+          <h2 id="host-title" className="card-title">{host ? host.displayName : 'No runner host paired'}</h2>
         </div>
         {host && (
           <span className={`status ${host.inContact ? 'status-success' : 'status-danger'}`}>
@@ -65,7 +65,7 @@ export default function HostCard() {
       </div>
       <div className="card-body">
         {error && <p className="message message-error message-flush" role="alert">{error}</p>}
-        {!host && <p>Pair one Apple Silicon Mac. Only it can launch runners.</p>}
+        {!host && <p>Pair one runner host. Only it can launch runners. It runs Linux ARM64 jobs in Docker, not macOS jobs. Needs an Apple Silicon Mac for now.</p>}
         {host && (
           <dl className="facts">
             <div><dt>Hardware</dt><dd>{host.chip} · {host.model} · {host.hwArch}</dd></div>
@@ -143,7 +143,7 @@ export default function HostCard() {
             <button type="button" className="button button-danger" onClick={() => setRevoking(true)}>Revoke</button>
           </>
         ) : (
-          <button type="button" className="button button-primary" onClick={pair}>Pair a Mac</button>
+          <button type="button" className="button button-primary" onClick={pair}>Pair a runner host</button>
         )}
       </div>
       {/* The dialog closes itself once the Mac appears. */}
