@@ -130,6 +130,8 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   let interrupt = new AbortController();
   /** Requests under way, so that no outcome is sent twice at once. */
   const sending = new Map<JournalEntry, Promise<boolean>>();
+  /** Runners with an outcome that whoever learnt it is still keeping or sending, and how many. */
+  const reporting = new Map<string, number>();
   /** The server is being told what is here, and has not yet answered. */
   let telling = false;
   /** Moves on whenever what was measured before may no longer be so. */
@@ -201,21 +203,30 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
   /** Saved first, then sent. What cannot be sent now is kept, however long it takes. */
   async function report(runnerId: string, event: RunnerEventReport, kept?: () => void): Promise<void> {
-    const entry = await deps.journal.append(runnerId, event, now());
-    kept?.();
-    for (let attempt = 1; attempt <= REPORT_ATTEMPTS; attempt++) {
-      if (await deliverInOrder(entry)) return;
-      if (attempt < REPORT_ATTEMPTS) await sleep(delayMs * attempt, signal.aborted ? undefined : signal);
+    // In hand from before it is kept: it is in the journal while it is still being written there.
+    reporting.set(runnerId, (reporting.get(runnerId) ?? 0) + 1);
+    try {
+      const entry = await deps.journal.append(runnerId, event, now());
+      kept?.();
+      for (let attempt = 1; attempt <= REPORT_ATTEMPTS; attempt++) {
+        if (await deliverInOrder(entry)) return;
+        if (attempt < REPORT_ATTEMPTS) await sleep(delayMs * attempt, signal.aborted ? undefined : signal);
+      }
+      log(`Cannot report ${event.type} yet. It is kept and will be sent when the server answers.`);
+    } finally {
+      const others = reporting.get(runnerId)! - 1;
+      if (others > 0) reporting.set(runnerId, others);
+      else reporting.delete(runnerId);
     }
-    log(`Cannot report ${event.type} yet. It is kept and will be sent when the server answers.`);
   }
 
   /**
-   * What earlier attempts, or an earlier process, left behind. In order. Runners with a
-   * request under way can be passed over: one that hangs must not keep the Mac from polling.
+   * What earlier attempts, or an earlier process, left behind. In order. Runners with an
+   * outcome in hand, or a request under way, can be passed over: one that hangs must not keep
+   * the Mac from polling, and an outcome taken up here while it is still being kept would.
    */
   async function flush(passOver = false): Promise<void> {
-    const busy = new Set(passOver ? [...sending.keys()].map((entry) => entry.runnerId) : []);
+    const busy = new Set(passOver ? [...reporting.keys(), ...[...sending.keys()].map((entry) => entry.runnerId)] : []);
     for (const entry of deps.journal.entries()) {
       if (busy.has(entry.runnerId)) continue;
       if (!(await deliver(entry))) return;

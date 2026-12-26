@@ -289,7 +289,7 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   api.post("/capacity/retry", async (c) => {
     const operator = c.get("session").userId;
     const host = getPairedHost(core.db);
-    if (!host) throw new AppError(409, "host_not_paired", "Pair a Mac first.");
+    if (!host) throw new AppError(409, "host_not_paired", "Pair a runner host first.");
     if (releaseHold(core, host.id, "operator", operator)) {
       requestCheck(core.db, host.id, core.clock.now());
       core.sent.delete(`check:${host.id}`);
@@ -321,7 +321,7 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
 
   api.get("/capacity/evidence", (c) => {
     const host = getPairedHost(core.db);
-    if (!host) throw new AppError(409, "host_not_paired", "Pair a Mac first.");
+    if (!host) throw new AppError(409, "host_not_paired", "Pair a runner host first.");
     const since = Number(c.req.query("since") ?? 0);
     if (!Number.isSafeInteger(since) || since < 0) throw new AppError(400, "invalid_request", "since must be a time in milliseconds.");
     c.header("Content-Disposition", 'attachment; filename="pool-evidence.json"');

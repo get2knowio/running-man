@@ -204,7 +204,7 @@ describe('CapacityCard', () => {
 
   it('asks for a Mac when none is paired', () => {
     show(snapshot({ host: null, capacity: null }))
-    expect(screen.getByText('Pair a Mac first.')).toBeInTheDocument()
+    expect(screen.getByText('Pair a runner host first.')).toBeInTheDocument()
   })
 })
 

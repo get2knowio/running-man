@@ -21,7 +21,7 @@ export default function Dashboard() {
           <div>
             <p className="eyebrow">Native linux/arm64 / live</p>
             <h1 id="dashboard-title" className="page-title">Your runners,<br />on your Mac.</h1>
-            <p className="page-lede">Keep disposable GitHub Actions runners ready on your paired Apple Silicon Mac, each verified native before GitHub ever sees it.</p>
+            <p className="page-lede">Keep disposable Linux ARM64 GitHub Actions runners ready in Docker on your paired Apple Silicon Mac, each verified native before GitHub ever sees it.</p>
           </div>
         </section>
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import { MAX_JOURNAL } from "../shared/protocol";
 import { createJournal, journalPath } from "./journal";
 
@@ -35,10 +35,18 @@ describe("journal", () => {
   test("is bounded, dropping container_started first and saying so", async () => {
     const dir = home();
     const lines: string[] = [];
+    // Full but for one, as an earlier process left it: written once, not entry by entry.
+    const kept = [
+      { runnerId: "rnr_keep", event: { type: "container_exited", exitCode: 1 }, at: 1 },
+      { runnerId: "rnr_drop", event: { type: "container_started", containerId: "c1" }, at: 2 },
+      ...Array.from({ length: MAX_JOURNAL - 2 }, (_, i) => ({ runnerId: `rnr_${i}`, event: { type: "cleanup", containerRemoved: true }, at: i + 3 })),
+    ];
+    mkdirSync(dirname(journalPath(dir)), { recursive: true });
+    writeFileSync(journalPath(dir), JSON.stringify(kept));
     const journal = await createJournal(dir, (line) => lines.push(line));
-    await journal.append("rnr_keep", { type: "container_exited", exitCode: 1 }, 1);
-    await journal.append("rnr_drop", { type: "container_started", containerId: "c1" }, 2);
-    for (let i = 0; i < MAX_JOURNAL - 1; i++) await journal.append(`rnr_${i}`, { type: "cleanup", containerRemoved: true }, i + 3);
+    expect(journal.entries()).toHaveLength(MAX_JOURNAL);
+    expect(lines).toEqual([]);
+    await journal.append("rnr_last", { type: "cleanup", containerRemoved: true }, MAX_JOURNAL + 3);
     expect(journal.entries()).toHaveLength(MAX_JOURNAL);
     expect(journal.entries().map((e) => e.runnerId)).toContain("rnr_keep");
     expect(journal.entries().map((e) => e.runnerId)).not.toContain("rnr_drop");
