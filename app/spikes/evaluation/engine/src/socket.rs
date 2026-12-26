@@ -87,7 +87,11 @@ pub async fn connect(ctx: &Ctx, parsed: &Parsed) -> i32 {
     };
     ctx.say(format!("E-16 socket-connect — {path}"));
     match connect_local(Path::new(path)).await {
-        Ok(_stream) => {
+        Ok(mut stream) => {
+            // Stay until the other end has looked at this connection and let it go. macOS
+            // cannot say who was at the other end of a connection that has already closed.
+            let mut rest = Vec::new();
+            let _ = tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut rest).await;
             ctx.say("RESULT: connected.");
             exit::OK
         }
