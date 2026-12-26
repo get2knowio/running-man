@@ -10,7 +10,7 @@ const ID = "rnr_from002";
 const NAME = "rm-mac-from002";
 
 /** The database as 002, or 003 after it, leaves it, then opened by this release. */
-function upgraded(state: string, columns: Record<string, string | number | null> = {}, from: 2 | 3 = 2) {
+function upgraded(state: string, columns: Record<string, string | number | null> = {}, from: 2 | 3 | 5 = 2) {
   const db = new Database(":memory:");
   db.run("PRAGMA foreign_keys=ON");
   migrate(db, 2);
@@ -27,11 +27,16 @@ function upgraded(state: string, columns: Record<string, string | number | null>
     runner_arch: "arm64", execution_method: "docker-container", image_ref: "ghcr.io/actions/actions-runner:latest", state, launch_id: "ticket",
     launch_issued_at: now, launch_expires_at: now + 120_000, created_at: now, created_by: "alice", updated_at: now, ...columns,
   });
-  if (from === 3) {
+  if (from >= 3) {
     migrate(db, 3);
     db.run("UPDATE hosts SET worker_version = '0.3.0', max_runners = 2");
     db.run("UPDATE capacity SET enabled = 1, ever_enabled = 1, target = 2, launch_failures = 2, updated_at = ?, updated_by = 'alice'", [now]);
     db.run("UPDATE runners SET created_by = 'pool', start_cause = 'fill'");
+  }
+  // 0.4.0 left the database at migration 5.
+  if (from === 5) {
+    migrate(db, 5);
+    db.run("UPDATE hosts SET worker_version = '0.4.0'");
   }
   migrate(db);
   const h = createHarness({ db });
@@ -155,5 +160,52 @@ describe("upgrading with a runner under way", () => {
     }
     expect(commands).toContain("start");
     expect((await view(h)).runners).toHaveLength(2);
+  });
+});
+
+describe("upgrading from 0.4.0 to the cloud switch (006)", () => {
+  const VARIABLE_METHODS = ["getVariable", "setVariable", "deleteVariable"] as const;
+  const claimed = { github_runner_id: 50, launch_claimed_at: 1_700_000_000_000 };
+
+  test("opening the database creates no variable and writes nothing to GitHub, with or without the new permission", async () => {
+    for (const granted of [false, true]) {
+      const { h, register } = upgraded("waiting", claimed, 5);
+      register();
+      if (granted) h.github.grantVariables("write");
+      for (let minute = 0; minute < 30; minute++) {
+        h.clock.advance(60_000);
+        await pollMac(h, TOKEN, 2, [ID]);
+        await h.reconciler.tick();
+      }
+      expect(h.github.variables.size).toBe(0);
+      expect(h.github.count("setVariable", "deleteVariable")).toBe(0);
+      expect(h.github.variableWrites + h.github.variableDeletes).toBe(0);
+      if (!granted) expect(h.github.count(...VARIABLE_METHODS)).toBe(0);
+      else expect(h.github.count("getVariable")).toBeGreaterThan(20);
+      const after = await view(h);
+      expect(after.cloud.state.kind).toBe(granted ? "own" : "unknown");
+      expect(after.cloud.pending).toBeNull();
+      // What 0.4.0 knew is all still there.
+      expect(after.github).toMatchObject({ connected: true, accessOk: true });
+      expect(after.host).toMatchObject({ displayName: "Build Mac" });
+      expect((await record(h, ID)).runner.name).toBe(NAME);
+      expect(h.db.query("SELECT COUNT(*) AS n FROM cloud_destinations").get()).toEqual({ n: 0 });
+      expect(h.db.query("SELECT variable_name, budget_action, github_usage_via FROM cloud_settings").all()).toEqual([
+        { variable_name: "RUNNING_MAN_RUNS_ON", budget_action: "warn", github_usage_via: "none" },
+      ]);
+    }
+  });
+
+  test("the installation in use is carried over as accepted, and the token issued by 0.4.0 still works on the unchanged worker protocol", async () => {
+    const { h, register } = upgraded("waiting", claimed, 5);
+    register();
+    expect(h.db.query("SELECT id, account_login, gone_at FROM github_installations").all()).toEqual([{ id: 7, account_login: "octo", gone_at: null }]);
+    // A 0.4.0 worker's poll, exactly as it sends it, is answered as before.
+    const old = { workerVersion: "0.4.0", maxRunners: 2, inventoryOk: true, runners: [{ runnerId: ID, container: "running" }] };
+    const res = await h.worker("/poll", old, TOKEN);
+    expect(res.status).toBe(200);
+    expect(Object.keys((await res.json()) as object)).toContain("command");
+    expect((await reconcileMac(h, TOKEN, { running: [ID] })).decisions).toMatchObject([{ runnerId: ID, action: "keep" }]);
+    expect((await view(h)).versions).toMatchObject({ server: "0.5.0", worker: "0.4.0", workerSupported: true });
   });
 });

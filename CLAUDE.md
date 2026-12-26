@@ -1,22 +1,25 @@
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan
-at specs/002-first-arm64-job/plan.md
+at specs/006-cloud-runners/plan.md
 <!-- SPECKIT END -->
 
 <!-- Everything below is hand-maintained. Do not move it inside the SPECKIT
      markers above: `speckit.agent-context.update` regenerates that block and
      will silently discard anything added there. -->
 
-Key design artifacts (current feature, `specs/002-first-arm64-job/`):
-- Spec: `specs/002-first-arm64-job/spec.md`
-- Research decisions: `specs/002-first-arm64-job/research.md`
-- Data model: `specs/002-first-arm64-job/data-model.md`
-- Operator API: `specs/002-first-arm64-job/contracts/operator-api.md`
-- Worker API: `specs/002-first-arm64-job/contracts/worker-api.md`
-- Worker CLI: `specs/002-first-arm64-job/contracts/worker-cli.md`
-- Env vars: `specs/002-first-arm64-job/contracts/env.md`
-- Validation guide: `specs/002-first-arm64-job/quickstart.md`
+Key design artifacts (current feature, `specs/006-cloud-runners/`):
+- Spec: `specs/006-cloud-runners/spec.md`
+- Research decisions: `specs/006-cloud-runners/research.md`
+- Data model: `specs/006-cloud-runners/data-model.md`
+- Operator API: `specs/006-cloud-runners/contracts/operator-api.md`
+- Switch variable: `specs/006-cloud-runners/contracts/switch-variable.md`
+- GitHub requests and permissions: `specs/006-cloud-runners/contracts/github-port.md`
+- Usage sources: `specs/006-cloud-runners/contracts/usage-source.md`
+- Validation guide: `specs/006-cloud-runners/quickstart.md`
+- Worker API, worker CLI and env vars are unchanged by 006: see
+  `specs/004-sleep-recovery-qualification/contracts/` and
+  `specs/002-first-arm64-job/contracts/env.md`
 
 Hard rules:
 - Running Man has no built-in dependency on Hola. It is a standalone Dockerized

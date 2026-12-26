@@ -56,6 +56,8 @@ Running Man has two parts: a **server** (one container: dashboard, API, SQLite d
 | GitHub App private key | Server, SQLite under `DATA_DIR` | AES-256-GCM, key derived from `APP_SECRET` |
 | `APP_SECRET`, `FORWARD_AUTH_SECRET` | Server environment | Supplied by the operator; never stored by the app |
 | GitHub installation tokens | Server memory | Short-lived; never written to disk |
+| Read-only GitHub token for billing figures (optional, supplied by the operator) | Server, SQLite under `DATA_DIR` | AES-256-GCM, key derived from `APP_SECRET`; write-only: never returned by the API, never logged, never in a change record or in evidence |
+| Credential for a destination's usage address (optional) | Server, SQLite under `DATA_DIR` | The same; sent as a bearer token to that one `https` address only |
 | Host token | Mac, the login Keychain; or `~/.config/running-man/worker.json` (mode `0600`) if paired with `--token-store file` | Encrypted by macOS at rest, or a plain file; the server stores only its SHA-256 hash |
 | Pairing codes | Server, hashed | Single use, 10 minutes |
 | One-job runner configuration | One HTTPS response, then the runner container's environment | Never stored, logged, or placed on a command line by Running Man |
@@ -68,6 +70,18 @@ The Keychain keeps the token out of files, backups of the home directory and com
 **If a Mac is lost or no longer trusted**, use **Revoke** in the dashboard. The token is refused from then on, the pool stops and idle runners are withdrawn. A job already running on that Mac is beyond the server's reach until GitHub gives it up; containers stay on the Mac until removed there.
 
 **What Running Man will change** is limited by one ownership rule: a GitHub runner, container or network must match a record on this server. A name or a label alone is never enough.
+
+### The cloud switch
+
+From 0.5.0 Running Man can set and remove one Actions repository variable that workflows read in `runs-on`.
+
+- **It is a routing switch, not a security boundary.** A workflow can name any runner label directly, and anyone who can change the repository's variables in GitHub can change where new jobs go. Running Man shows such a change; it does not prevent or undo it.
+- **The permission is broader than the use.** "Variables: Read and write" lets the App create, change and delete every Actions variable of the repositories it is installed on. Running Man reads, writes and removes only the one configured variable of the connected repository. Variables are not secrets, and the permission gives no access to secrets.
+- **Optional, opt-in only:** the organization permission "Administration: Read-only", for reading an organization's billing usage through the App. It also lets the App read other organization settings. It is never in the App's default permissions.
+- **A cloud destination runs your jobs on machines that are not yours.** What a job can reach there, and who can see it, is decided by GitHub or that provider, not by Running Man.
+- **A usage address is fetched by the server.** Only a signed-in operator can enter one; it must be `https`, redirects are not followed, the answer is limited in size and time and parsed as data, and only the kind of a failure is ever shown. The server refuses an address that is itself or its own link — `localhost`, loopback, link-local (where a cloud host's metadata service lives), unspecified and multicast addresses — both as written and as the name resolves just before the request. Private addresses are allowed on purpose: what produces the document runs on a machine of the operator's. An operator can therefore still point it at another host the server can reach on its network, and a name that changes what it resolves to between the check and the request is not caught, so the operator is trusted with that, as with everything else in Settings.
+- **An App installation is used only after an operator accepts it.** Someone else installing a public App gains nothing in this Running Man.
+- The redacted cloud evidence export omits credentials, usage addresses and GitHub's error text, replaces operator identities, and withholds destination, account and repository names unless asked for.
 
 ### How to verify a release
 

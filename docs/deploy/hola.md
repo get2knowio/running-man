@@ -50,6 +50,9 @@ the worker channel:
 | `FORWARD_AUTH_SECRET` | `${IDENTITY_SECRET}` |
 | `DATA_DIR` | `/app/data` |
 
+The cloud switch of 0.5.0 added no environment variable. `APP_SECRET` also
+encrypts the optional usage credentials, so it must stay stable.
+
 `/health` is not in `bypassPaths` above; add it if something outside the
 platform needs to reach it.
 

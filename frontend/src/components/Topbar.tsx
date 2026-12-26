@@ -15,6 +15,7 @@ export default function Topbar() {
       <nav className="nav-actions" aria-label="Account">
         <span className="nav-user">{snapshot?.operator ?? 'Operator'}</span>
         <Link to="/" className="button button-ghost button-text">Dashboard</Link>
+        <Link to="/spend" className="button button-ghost button-text">Spend</Link>
         <Link to="/settings" className="button button-ghost button-text">Settings</Link>
         <button type="button" onClick={logout} className="button button-ghost button-text">Sign out</button>
       </nav>

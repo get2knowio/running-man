@@ -3,6 +3,8 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { randomBytes } from "crypto";
 import { githubUnavailable, type Core } from "../core/context";
+import { appendCloudEvent } from "../db/cloud-events";
+import { acceptInstallation } from "../db/installations";
 import { errorMessage } from "../core/log";
 import { assertNoRunners } from "../db/settings";
 import { GITHUB_TIMEOUT_MS } from "../github/credentials";
@@ -11,8 +13,16 @@ import { errorHandler } from "./errors";
 
 const STATE_COOKIE = "rm_github_app_state";
 
-/** Repository runner registration needs administration; job correlation needs actions. */
-export const APP_PERMISSIONS = { administration: "write", actions: "read", metadata: "read" } as const;
+/**
+ * Repository runner registration needs administration; job correlation needs actions;
+ * the cloud switch reads and writes one Actions variable. Nothing else is requested:
+ * in particular not the organization permission for billing figures, which is opt-in.
+ */
+export const APP_PERMISSIONS = { administration: "write", actions: "read", metadata: "read", actions_variables: "write" } as const;
+
+const CREATED_COOKIE = "rm_github_app_created";
+/** A GitHub organization's login. */
+const ORGANIZATION = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
 export function appManifest(baseUrl: string, isPublic: boolean) {
   const host = new URL(baseUrl).host;
@@ -69,6 +79,18 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
     return Boolean(expected && received && constantTimeEqual(expected, received));
   }
 
+  function createdAs(c: Context): { public: boolean; owner: string } | null {
+    try {
+      const value = JSON.parse(getCookie(c, CREATED_COOKIE) ?? "");
+      if (typeof value.public === "boolean" && typeof value.owner === "string" && (value.owner === "" || ORGANIZATION.test(value.owner))) {
+        return { public: value.public, owner: value.owner };
+      }
+    } catch {
+      // Not known: stored as such.
+    }
+    return null;
+  }
+
   const installUrl = (slug: string, state: string) =>
     `https://github.com/apps/${encodeURIComponent(slug)}/installations/new?state=${encodeURIComponent(state)}`;
 
@@ -84,13 +106,29 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
     }
     // An unconfirmed container is no obstacle: a new App may be what it takes to remove its registration.
     if (recreate) assertNoRunners(core.db);
+    // Registered under an organization when one is named, else under the account of whoever is signed in to GitHub.
+    const owner = c.req.query("owner") ?? "";
+    if (owner !== "" && !ORGANIZATION.test(owner)) {
+      return c.json({ error: "invalid_request", message: "owner must be the name of a GitHub organization." }, 400);
+    }
     const state = setState(c);
-    return c.html(
-      manifestForm(
-        `https://github.com/settings/apps/new?state=${encodeURIComponent(state)}`,
-        appManifest(config.appUrl, config.githubAppPublic)
-      )
-    );
+    // What was asked for, to be kept with the App once GitHub has created it.
+    setCookie(c, CREATED_COOKIE, JSON.stringify({ public: config.githubAppPublic, owner }), {
+      httpOnly: true,
+      sameSite: "Lax",
+      secure: config.appUrl.startsWith("https://"),
+      maxAge: 600,
+      path: "/",
+    });
+    const base = owner ? `https://github.com/organizations/${encodeURIComponent(owner)}/settings/apps/new` : "https://github.com/settings/apps/new";
+    return c.html(manifestForm(`${base}?state=${encodeURIComponent(state)}`, appManifest(config.appUrl, config.githubAppPublic)));
+  });
+
+  // Installs the existing App on another account. The App itself is not touched.
+  router.get("/install", (c) => {
+    const slug = credentials.slug();
+    if (!slug) return c.json({ error: "github_not_connected", message: "Create the GitHub App first." }, 409);
+    return c.redirect(installUrl(slug, setState(c)));
   });
 
   // GitHub redirects here after creating the App.
@@ -118,7 +156,9 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
 
     // A runner may have started meanwhile; only the current App can retire it.
     assertNoRunners(core.db);
-    credentials.saveApp(String(app.id), app.slug, app.pem);
+    credentials.saveApp(String(app.id), app.slug, app.pem, createdAs(c));
+    deleteCookie(c, CREATED_COOKIE, { path: "/" });
+    core.cloud.installations = null;
     core.access.invalidate();
     core.bus.publish();
     return c.redirect(installUrl(app.slug, setState(c)));
@@ -127,24 +167,37 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
   // GitHub redirects here after the operator installs the App.
   router.get("/installed", async (c) => {
     if (!validState(c)) {
+      // GitHub also comes here after permissions were approved, with no state of ours. Nothing it says is acted on.
+      if (c.req.query("setup_action") === "update") return c.redirect("/settings?github_app_updated=1");
       return c.json({ error: "invalid_state", message: "GitHub App installation state did not match." }, 400);
     }
     const installationId = Number(c.req.query("installation_id"));
     if (!Number.isSafeInteger(installationId) || installationId < 1) {
       return c.json({ error: "invalid_installation", message: "GitHub did not return a valid installation." }, 400);
     }
+    const inUse = credentials.installationId();
     try {
-      const owner = await credentials.resolveInstallationOwner(installationId);
-      credentials.saveInstallation(installationId, owner);
+      // Asked with the App's own credentials: an installation of another App is not found.
+      const { owner, accountType } = await credentials.resolveInstallation(installationId);
+      const now = core.clock.now();
+      // Whoever is signed in here started the installation and is the one accepting it.
+      const by = (c as unknown as { get(key: "session"): { userId?: string } | undefined }).get("session")?.userId ?? "operator";
+      if (inUse === null || inUse === installationId) {
+        credentials.saveInstallation(installationId, owner, accountType, by);
+      } else if (acceptInstallation(core.db, { id: installationId, account: owner ?? "", accountType }, by, now)) {
+        // A further account. The installation in use and the connected repository stay as they are.
+        appendCloudEvent(core.db, { at: now, type: "installation_accepted", cause: "system", detail: { installationId, account: owner, accountType, via: "installed" } });
+      }
     } catch (error) {
       core.log.error("installation_verification_failed", { error: errorMessage(error) });
       return c.json({ error: "github_unavailable", message: "GitHub App installation could not be verified." }, 502);
     }
 
-    core.access.invalidate();
+    core.cloud.installations = null;
+    if (inUse === null || inUse === installationId) core.access.invalidate();
     core.bus.publish();
     deleteCookie(c, STATE_COOKIE, { path: "/" });
-    return c.redirect("/settings?github_app_connected=1");
+    return c.redirect(inUse === null || inUse === installationId ? "/settings?github_app_connected=1" : "/settings?github_app_installed=1");
   });
 
   return router;

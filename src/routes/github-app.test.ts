@@ -12,12 +12,14 @@ function manifestOf(html: string) {
 const stateCookie = (res: Response) => /rm_github_app_state=([^;]+)/.exec(res.headers.get("set-cookie")!)![1]!;
 
 describe("GitHub App manifest flow", () => {
-  test("requests exactly the permissions runners need", async () => {
+  test("requests exactly the permissions runners and the cloud switch need", async () => {
     const h = createHarness({ connected: false });
     const res = await h.app.request("/github-app/new", { headers: asOperator });
     expect(res.status).toBe(200);
     const manifest = manifestOf(await res.text());
-    expect(manifest.default_permissions).toEqual({ administration: "write", actions: "read", metadata: "read" });
+    // 0.5.0 adds the one permission for the switch variable, and nothing else: no organization permission by default.
+    expect(manifest.default_permissions).toEqual({ administration: "write", actions: "read", metadata: "read", actions_variables: "write" });
+    expect(JSON.stringify(manifest)).not.toContain("organization_administration");
     expect(manifest.redirect_url).toBe(`${APP_URL}/github-app/created`);
   });
 
@@ -122,5 +124,81 @@ describe("GitHub App manifest flow", () => {
     });
     expect(res.status).toBe(502);
     expect(signal).toBeInstanceOf(AbortSignal);
+  });
+});
+
+describe("installing the App on a further account (006)", () => {
+  const headers = (value: string) => ({ ...asOperator, Cookie: `rm_github_app_state=${value}` });
+  const appRow = (h: ReturnType<typeof createHarness>) => h.db.query("SELECT * FROM github_app").all();
+
+  test("starts from the existing App, with a fresh state, and touches nothing", async () => {
+    const h = createHarness();
+    const before = JSON.stringify(appRow(h));
+    const res = await h.app.request("/github-app/install", { headers: asOperator });
+    expect(res.status).toBe(302);
+    const location = res.headers.get("location")!;
+    expect(location).toStartWith("https://github.com/apps/running-man-test/installations/new?state=");
+    expect(location).toContain(stateCookie(res));
+    expect(JSON.stringify(appRow(h))).toBe(before);
+    // Without an App there is nothing to install.
+    const none = createHarness({ connected: false });
+    expect((await none.app.request("/github-app/install", { headers: asOperator })).status).toBe(409);
+    expect((await h.app.request("/github-app/install")).headers.get("location")).toBe("/login");
+  });
+
+  test("a second installation is accepted; the first stays in use, and the App and the connected repository are untouched", async () => {
+    const h = createHarness({ credentialFetch: async () => Response.json({ account: { login: "alice" }, target_type: "User" }) });
+    await h.operator("PUT", "/api/github/repo", { repoId: 1 });
+    const before = { app: JSON.stringify(appRow(h)), settings: JSON.stringify(h.db.query("SELECT repo_id, repo_full_name FROM settings").all()) };
+    const state = stateCookie(await h.app.request("/github-app/install", { headers: asOperator }));
+    const res = await h.app.request(`/github-app/installed?installation_id=8&setup_action=install&state=${state}`, { headers: headers(state) });
+    expect(res.headers.get("location")).toBe("/settings?github_app_installed=1");
+    expect(h.credentials.installationId()).toBe(7);
+    expect(h.credentials.status().owner).toBe("octo");
+    expect(JSON.stringify(appRow(h))).toBe(before.app);
+    expect(JSON.stringify(h.db.query("SELECT repo_id, repo_full_name FROM settings").all())).toBe(before.settings);
+    expect(h.db.query("SELECT id, account_login, account_type, gone_at FROM github_installations ORDER BY id").all()).toEqual([
+      { id: 7, account_login: "octo", account_type: null, gone_at: null },
+      { id: 8, account_login: "alice", account_type: "User", gone_at: null },
+    ]);
+    expect(h.db.query("SELECT type, cause FROM cloud_events").all()).toEqual([{ type: "installation_accepted", cause: "system" }]);
+    // Accepted by whoever was signed in when GitHub came back, not by a placeholder.
+    expect(h.db.query("SELECT accepted_by FROM github_installations WHERE id = 8").get()).toEqual({ accepted_by: "alice" });
+  });
+
+  test("an installation that is not this App's is refused, and nothing is accepted", async () => {
+    const h = createHarness({ credentialFetch: async () => Response.json({ message: "Not Found" }, { status: 404 }) });
+    const state = stateCookie(await h.app.request("/github-app/install", { headers: asOperator }));
+    const res = await h.app.request(`/github-app/installed?installation_id=12345&state=${state}`, { headers: headers(state) });
+    expect(res.status).toBe(502);
+    expect(h.credentials.installationId()).toBe(7);
+    expect(h.db.query("SELECT id FROM github_installations").all()).toEqual([{ id: 7 }]);
+  });
+
+  test("a state that is not ours is refused; GitHub's return after approving permissions carries none and nothing it says is acted on", async () => {
+    const h = createHarness();
+    const forged = await h.app.request("/github-app/installed?installation_id=8&state=forged", { headers: headers("other") });
+    expect(forged.status).toBe(400);
+    const update = await h.app.request("/github-app/installed?installation_id=8&setup_action=update", { headers: asOperator });
+    expect(update.headers.get("location")).toBe("/settings?github_app_updated=1");
+    expect(h.db.query("SELECT id FROM github_installations").all()).toEqual([{ id: 7 }]);
+    expect(h.credentials.installationId()).toBe(7);
+  });
+
+  test("the App can be registered under an organization, and what was asked for is remembered", async () => {
+    const h = createHarness({ connected: false, env: { GITHUB_APP_PUBLIC: "true" }, fetch: async () => Response.json({ id: 9, slug: "my-app", pem: TEST_PRIVATE_KEY }, { status: 201 }) });
+    const start = await h.app.request("/github-app/new?owner=my-org", { headers: asOperator });
+    const html = await start.text();
+    expect(html).toContain('action="https://github.com/organizations/my-org/settings/apps/new');
+    expect(manifestOf(html).public).toBe(true);
+    const cookies = start.headers.get("set-cookie")!;
+    const state = stateCookie(start);
+    const created = /rm_github_app_created=([^;]+)/.exec(cookies)![1]!;
+    const res = await h.app.request(`/github-app/created?code=c&state=${state}`, { headers: { ...asOperator, Cookie: `rm_github_app_state=${state}; rm_github_app_created=${created}` } });
+    expect(res.status).toBe(302);
+    expect(h.credentials.created()).toEqual({ public: true, owner: "my-org" });
+    // An owner that is not a GitHub account name is refused before any form is shown.
+    const bad = await createHarness({ connected: false }).app.request("/github-app/new?owner=..%2Fevil", { headers: asOperator });
+    expect(bad.status).toBe(400);
   });
 });

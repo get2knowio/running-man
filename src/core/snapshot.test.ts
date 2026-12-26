@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { claim, createHarness, launch, ready, startAndDeliver } from "../../tests/support";
 import { createBus } from "./context";
+import { VERSION } from "../../shared/version";
 import { buildSnapshot } from "./snapshot";
 
 describe("snapshot", () => {
@@ -54,7 +55,10 @@ describe("snapshot", () => {
 
   test("says which versions are running and whether the worker can reconcile", async () => {
     const { h, token } = await ready();
-    expect(buildSnapshot(h.core, "a").versions).toMatchObject({ worker: "0.4.0", match: true, workerSupported: true });
+    // 0.5.0 asks nothing new of the worker: a 0.4.0 worker is supported, though it is not the same release.
+    expect(buildSnapshot(h.core, "a").versions).toMatchObject({ server: "0.5.0", worker: "0.4.0", match: false, workerSupported: true });
+    await h.worker("/poll", { workerVersion: VERSION }, token);
+    expect(buildSnapshot(h.core, "a").versions).toMatchObject({ worker: VERSION, match: true, workerSupported: true });
     await h.worker("/poll", { workerVersion: "0.3.0" }, token);
     expect(buildSnapshot(h.core, "a").versions).toMatchObject({ worker: "0.3.0", match: false, workerSupported: false });
   });

@@ -1,0 +1,30 @@
+# Copy to .github/workflows/ on the default branch of the connected repository.
+#
+# The job runs wherever Running Man's cloud switch points: on your own runners
+# while the repository variable RUNNING_MAN_RUNS_ON is absent, and on the
+# destination whose labels the variable holds otherwise. The list after "||" is
+# the fallback: this installation's own-runner labels. Change "running-man-mac"
+# there if you set a different deployment label, and the variable's name if you
+# changed it in Settings.
+#
+# A pull request from a fork is not given repository variables, so it uses the
+# fallback: your own runners. See docs/cloud-runners.md.
+name: Running Man switch proof
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  where:
+    runs-on: ${{ fromJSON(vars.RUNNING_MAN_RUNS_ON || '["self-hosted","linux","ARM64","running-man-mac"]') }}
+    timeout-minutes: 5
+    steps:
+      - name: Say where this job ran
+        run: |
+          echo "runner:      $RUNNER_NAME"
+          echo "os:          $RUNNER_OS"
+          echo "arch:        $RUNNER_ARCH"
+          echo "environment: $RUNNER_ENVIRONMENT"
+          echo "uname:       $(uname -s) $(uname -m)"
