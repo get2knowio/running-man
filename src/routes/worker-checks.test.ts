@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { checkImage, claim, enable, pollMac, ready, reconcileMac, startAndDeliver, view } from "../../tests/support";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { listHostEvents } from "../db/host-events";
+import { getCapacity } from "../db/capacity";
 import { getPairedHost } from "../db/hosts";
 import { getSettings } from "../db/settings";
 
@@ -27,6 +28,64 @@ describe("checks", () => {
     expect(listHostEvents(h.db, hostId).map((e) => e.type)).toEqual(
       expect.arrayContaining(["check_failed", "image_changed", "check_passed"])
     );
+  });
+
+  test("a check that could not be completed once leaves nothing behind when the next one passes", async () => {
+    const { h, token, hostId } = await ready();
+    await enable(h, token);
+    await reconcileMac(h, token);
+    const ref = imageRef(h.db);
+    const unread = nativeFacts(ref);
+    unread.runnerBinary = { path: null, containerUnameM: null, elfMachine: null };
+    await checkImage(h, token, ref, unread);
+    expect(getCapacity(h.db, hostId)).toMatchObject({ launchFailures: 1, holdKind: null });
+    h.clock.advance(30_000);
+    await checkImage(h, token, ref);
+    expect(getCapacity(h.db, hostId)).toMatchObject({ launchFailures: 0, sameCodeFailures: 0, holdKind: null });
+    await h.reconciler.tick();
+    expect((await view(h)).capacity).toMatchObject({ hold: null, occupied: 1 });
+  });
+
+  test("an engine that is away is asked about every 30 s and never counted", async () => {
+    const { h, token, hostId } = await ready();
+    await enable(h, token);
+    await reconcileMac(h, token);
+    const ref = imageRef(h.db);
+    const away = nativeFacts(ref);
+    away.engine = { ...away.engine, osType: null, architecture: null };
+    for (let i = 0; i < 12; i++) {
+      await checkImage(h, token, ref, away);
+      expect(getPairedHost(h.db)!.checkRequestedAt! - h.clock.now()).toBe(30_000);
+    }
+    expect(getCapacity(h.db, hostId)).toMatchObject({ launchFailures: 0, holdKind: null });
+  });
+
+  test("a check that can never be completed ends in a hold, after waits that grow", async () => {
+    const { h, token } = await ready();
+    await enable(h, token);
+    await reconcileMac(h, token);
+    const ref = imageRef(h.db);
+    // An image without the runner program where it should be.
+    const facts = nativeFacts(ref);
+    facts.runnerBinary = { path: null, containerUnameM: "aarch64", elfMachine: null };
+    const waits: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      expect((await view(h)).capacity!.status).not.toBe("needs_action");
+      await checkImage(h, token, ref, facts);
+      const next = getPairedHost(h.db)!.checkRequestedAt;
+      if (next !== null) waits.push(next - h.clock.now());
+    }
+    expect(waits).toHaveLength(9);
+    expect(waits[0]).toBe(30_000);
+    expect(waits.at(-1)).toBe(5 * 60_000);
+    expect((await view(h)).capacity).toMatchObject({ status: "needs_action", hold: { kind: "too_many_failures", code: "check_incomplete" } });
+
+    // Retry now asks once more, and a failure puts the hold back.
+    expect((await h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
+    expect(getPairedHost(h.db)!.checkRequestedAt).not.toBeNull();
+    await checkImage(h, token, ref, facts);
+    expect((await view(h)).capacity!.hold).toMatchObject({ kind: "too_many_failures" });
+    expect(getPairedHost(h.db)!.checkRequestedAt).toBeNull();
   });
 
   test("a check of another image is not believed, and the right one is asked for", async () => {

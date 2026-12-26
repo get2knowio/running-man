@@ -54,7 +54,7 @@ Inputs per runner id: the server's record, the Mac's measured inventory, and Git
 | not ended | container running | registration listed | **keep** | kept (adopted if the worker restarted) |
 | not ended | container running | listing unavailable | **keep**; reconciliation `waiting_for_github` | — |
 | not ended; no job running | container running | registration **not** listed | **remove**; end the runner — `finished` if its job concluded `success`, otherwise interrupted or lost | ended |
-| not ended; job running (`busy`) | container running | registration **not** listed | **keep**: a job is never stopped for a missing registration; the runner ends when its container exits | kept |
+| not ended; job running (`busy`) | container running | registration **not** listed | **keep**: it may just be finishing. It ends when its container exits, or after 2 minutes in contact without the registration (002's `runner_lost`), when its job is marked interrupted and its container removed | kept |
 | not ended; had a job | container exited or absent | any | **end**; mark job interrupted; withdraw the registration if listed | interrupted |
 | not ended; idle | container exited or absent | any | **end** (`container_lost_while_offline`); withdraw the registration if listed | ended |
 | `requested` / `verifying`; not listed as in progress | — | — | **cancel**, no GitHub call | launch cancelled |

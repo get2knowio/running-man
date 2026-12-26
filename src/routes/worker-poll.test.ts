@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { pollMac, ready, report, startAndDeliver } from "../../tests/support";
+import { launch, pollMac, ready, report, SESSION, setCapacity, startAndDeliver, view } from "../../tests/support";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { listCapacityEvents } from "../db/capacity";
-import { getPairedHost } from "../db/hosts";
+import { getPairedHost, setReconcileState } from "../db/hosts";
+import { until } from "../../worker/testing";
 
 const engine = (change: object = {}) => ({ measuredAgoMs: 1000, facts: { ...nativeFacts().engine, ...change }, errors: [] });
 
@@ -58,5 +59,46 @@ describe("poll reports", () => {
     expect((await report(h, token, runner.id, { type: "declined", reason: "tired" })).status).toBe(400);
     expect((await report(h, token, runner.id, { type: "retire_declined", reason: "no" })).status).toBe(400);
     expect((await report(h, token, runner.id, { type: "retire_declined", reason: "cannot_tell" })).status).toBe(204);
+  });
+
+  test("a poll that is held when a reconciliation becomes due answers resync and nothing else", async () => {
+    const { h, token } = await ready({ pollHoldMs: 1000 });
+    const runner = await launch(h, token);
+    const held = h.json(h.worker("/poll", { workerVersion: "0.4.0", sessionId: SESSION, maxRunners: 1, inventoryOk: true, runners: [{ runnerId: runner.id, container: "running" }] }, token));
+    // Until it is being held.
+    await until(() => getPairedHost(h.db)!.inventory?.runners[0]?.runnerId === runner.id);
+    setReconcileState(h.db, getPairedHost(h.db)!.id, "required");
+    await h.operator("POST", `/api/runners/${runner.id}/stop`, {});
+    expect(await held).toEqual({ command: "resync" });
+  });
+
+  test("a worker older than 0.4.0 is told to stop and clean up, and never given anything to start", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+    const poll = (running: string[]) =>
+      h.json(
+        h.worker("/poll", { workerVersion: "0.3.0", maxRunners: 2, inventoryOk: true, runners: running.map((runnerId) => ({ runnerId, container: "running" })) }, token)
+      );
+    await poll([runner.id]);
+    await setCapacity(h, { enabled: true, target: 2 });
+    for (let i = 0; i < 5; i++) {
+      h.clock.advance(30_000);
+      await h.reconciler.tick();
+      expect(await poll([runner.id])).toEqual({ command: "none" });
+    }
+    expect(h.github.jitCalls).toHaveLength(1);
+    expect((await view(h)).capacity).toMatchObject({ status: "needs_action", sentence: expect.stringContaining("must be updated") });
+
+    await setCapacity(h, { enabled: false });
+    await h.reconciler.tick();
+    expect(await poll([runner.id])).toEqual({ command: "retire", runnerId: runner.id });
+    await h.operator("POST", `/api/runners/${runner.id}/stop`, {});
+    expect(await poll([runner.id])).toEqual({ command: "stop", runnerId: runner.id });
+    await report(h, token, runner.id, { type: "container_exited", exitCode: 137 });
+    await report(h, token, runner.id, { type: "cleanup", containerRemoved: false });
+    await h.operator("POST", `/api/runners/${runner.id}/cleanup`, {});
+    expect(await poll([])).toEqual({ command: "cleanup", runnerId: runner.id });
   });
 });

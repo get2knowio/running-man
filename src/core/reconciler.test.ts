@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { listActiveRunners } from "../db/runners";
-import { bringUp, claim, createHarness, enable, launch, poll, ready, record, reconcileMac, report, startAndDeliver, type Harness } from "../../tests/support";
+import { bringUp, claim, createHarness, enable, launch, poll, pollMac, ready, record, reconcileMac, report, startAndDeliver, type Harness } from "../../tests/support";
 
 const state = async (h: Harness, id: string) => (await record(h, id)).runner;
 
@@ -394,6 +394,54 @@ describe("out of contact", () => {
     expect((await state(restarted, runner.id)).stateReason).toStartWith("withdrawn_while_offline");
   });
 
+  test("a job that ran unseen decides how an idle runner of an absent Mac ends", async () => {
+    for (const conclusion of ["success", "failure"]) {
+      const { h, token } = await ready();
+      const runner = await launch(h, token);
+      h.github.goOnline(runner.name);
+      await h.reconciler.tick();
+      // The server was down for a quarter of an hour, and the job came and went meanwhile.
+      h.github.takeJob(runner.name);
+      h.github.completeJob(runner.name, conclusion);
+      const restarted = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
+      await away(restarted, 15 * 60_000);
+      const after = await state(restarted, runner.id);
+      expect(after.job).toMatchObject({ known: true, conclusion });
+      if (conclusion === "success") expect(after).toMatchObject({ state: "finished", stateReason: null, interruption: null });
+      else expect(after).toMatchObject({ state: "failed", interruption: { interrupted: true, cause: "contact_lost" } });
+    }
+  });
+
+  test("waits for GitHub to say how a job ended before calling it interrupted", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    await away(h, 61_000);
+    // The job is over and GitHub has let the runner go, but does not list the conclusion yet.
+    h.github.runners.clear();
+    await away(h, 5_000);
+    expect(await state(h, runner.id)).toMatchObject({ state: "busy", interruption: null });
+    h.github.jobs.set(runner.name, { ...h.github.jobs.get(runner.name)!, conclusion: "success" });
+    await away(h, 5_000);
+    expect(await state(h, runner.id)).toMatchObject({ state: "finished", stateReason: null, interruption: null });
+  });
+
+  test("a job GitHub never concludes is interrupted, until GitHub says that it finished", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    await away(h, 61_000);
+    h.github.runners.clear();
+    await away(h, 5_000);
+    await away(h, 30_000);
+    expect(await state(h, runner.id)).toMatchObject({ state: "failed", interruption: { interrupted: true, cause: "contact_lost" } });
+    h.github.jobs.set(runner.name, { ...h.github.jobs.get(runner.name)!, conclusion: "success" });
+    await away(h, 60_000);
+    expect(await state(h, runner.id)).toMatchObject({ job: { conclusion: "success" }, interruption: null });
+  });
+
   test("never withdraws a busy runner on silence", async () => {
     const { h, token } = await ready();
     const runner = await launch(h, token);
@@ -404,5 +452,40 @@ describe("out of contact", () => {
     expect(await state(h, runner.id)).toMatchObject({ state: "busy", interruption: null });
     expect(h.github.runners.size).toBe(1);
     expect(h.github.retireCalls).toHaveLength(0);
+  });
+
+  test("withdraws, by its exact name, a registration whose id the server never got to save", async () => {
+    const { h, token } = await ready();
+    const runner = await startAndDeliver(h, token);
+    await claim(h, token, runner);
+    // The server stopped before GitHub's answer was written down.
+    h.db.run("UPDATE runners SET github_runner_id = NULL WHERE id = ?", [runner.id]);
+    h.github.addForeign(`${runner.name.slice(0, -6)}zzzzzz`, "octo/private-repo", 9000);
+    const restarted = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
+    await away(restarted, 11 * 60_000);
+    expect((await state(restarted, runner.id)).stateReason).toStartWith("withdrawn_while_offline");
+    expect([...h.github.runners.keys()]).toEqual([9000]);
+  });
+
+  test("a busy runner GitHub no longer has is kept while its Mac reports it, but not for ever", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    h.github.runners.clear();
+    const exchange = await reconcileMac(h, token, { running: [runner.id] });
+    expect(exchange.decisions).toMatchObject([{ runnerId: runner.id, action: "keep" }]);
+    expect((await state(h, runner.id)).state).toBe("busy");
+    for (let waited = 0; waited < 150_000; waited += 30_000) {
+      h.clock.advance(30_000);
+      await pollMac(h, token, 1, [runner.id]);
+      await h.reconciler.tick();
+    }
+    const after = await state(h, runner.id);
+    expect(after).toMatchObject({ state: "failed", interruption: { interrupted: true, cause: "container_lost" } });
+    expect(after.stateReason).toStartWith("runner_lost");
+    // And the Mac is asked to remove what is left, by the runner's id.
+    h.clock.advance(11_000);
+    expect(["stop", "cleanup"]).toContain((await pollMac(h, token, 1, [runner.id])).command);
   });
 });

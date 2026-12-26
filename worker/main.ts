@@ -253,8 +253,9 @@ async function service(io: Io, action: string | undefined, lines: number): Promi
           io.err("The service is not installed. Run `running-man-worker service install`.");
           return EXIT.refused;
         }
+        if (action === "stop") io.out("Stopping. It removes its runners first.");
         await agent[action]();
-        io.out(action === "start" ? "Started." : "Asked to stop. It removes its runners first.");
+        io.out(action === "start" ? "Started." : "Stopped.");
         return EXIT.ok;
       case "status":
         await serviceStatus(io);

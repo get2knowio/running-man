@@ -3,9 +3,10 @@
  * access monitor refuses is held by that refusal itself (003 FR-042), which
  * clears by itself; what is saved here is everything else.
  */
-import { classify, nextHold } from "../../shared/recovery";
-import type { Verdict } from "../../shared/verification";
-import { clearHold, getCapacity, setFailureCode, setHold } from "../db/capacity";
+import { nextLaunchDelay } from "../../shared/capacity";
+import { CHECK_RESEND_MS, classify, nextHold } from "../../shared/recovery";
+import type { CheckId, Reason, Verdict } from "../../shared/verification";
+import { clearBackoff, clearHold, getCapacity, setBackoff, setFailureCode, setHold } from "../db/capacity";
 import type { Host } from "../db/hosts";
 import type { Runner } from "../db/runners";
 import type { Core } from "./context";
@@ -25,6 +26,42 @@ export const reasonCodeOf = (runner: Pick<Runner, "stateReason">) => /^([a-z0-9_
 
 export const isInterruptionEnd = (runner: Pick<Runner, "stateReason">) => INTERRUPTIONS.has(reasonCodeOf(runner));
 
+const IMAGE_CHECKS = new Set<CheckId>(["image", "runner_binary", "emulation"]);
+
+/** Whether a check of the image could not be completed, which may pass by itself. An engine that is away is not counted. */
+export const isImageUnread = (reason: Pick<Reason, "code" | "check">) =>
+  IMAGE_CHECKS.has(reason.check) && classify(reason.code) === "transient";
+
+/**
+ * Such a check keeps every launch back, so it counts as a failed launch does: the wait
+ * grows, and there is an end to trying (FR-039). Returns when to check again, null once held.
+ */
+export function noteUnreadImage(core: Core, hostId: string, reason: Reason, imageId: string | null): number | null {
+  const now = core.clock.now();
+  const capacity = getCapacity(core.db, hostId);
+  const failures = capacity.launchFailures + 1;
+  const nextAt = now + Math.max(CHECK_RESEND_MS, nextLaunchDelay(failures));
+  setBackoff(core.db, hostId, failures, nextAt, `${reason.code}: ${reason.message}`);
+  const next = nextHold(
+    { failures, lastCode: capacity.lastFailureCode, sameCode: capacity.sameCodeFailures, retryOf: capacity.retryOf },
+    reason.code
+  );
+  setFailureCode(core.db, hostId, reason.code, next.sameCode);
+  // A hold of another kind can end with a check that passes, so it goes on being checked.
+  if (!next.hold || (capacity.holdKind !== null && capacity.holdKind !== next.hold)) return nextAt;
+  if (setHold(core.db, hostId, { kind: next.hold, code: reason.code, detail: reason.observed, imageId }, now)) {
+    core.log.warn("hold_set", { hostId, kind: next.hold, code: reason.code });
+    core.bus.publish();
+  }
+  return null;
+}
+
+/** The count starts over once a check that could not be completed passes. */
+export function noteCheckPassed(core: Core, hostId: string): void {
+  const { lastFailureCode, launchFailures } = getCapacity(core.db, hostId);
+  if (launchFailures > 0 && lastFailureCode === "check_incomplete") clearBackoff(core.db, hostId);
+}
+
 /** One more launch failure, `failures` in a row including it. */
 export function noteFailure(core: Core, runner: Runner, failures: number): void {
   const capacity = getCapacity(core.db, runner.hostId);
@@ -35,6 +72,8 @@ export function noteFailure(core: Core, runner: Runner, failures: number): void 
   );
   setFailureCode(core.db, runner.hostId, code, next.sameCode);
   if (!next.hold || MONITORED.has(code)) return;
+  // A hold that names its cause is not replaced by one that only counts.
+  if (next.hold === "too_many_failures" && capacity.holdKind !== null) return;
   const observed = runner.verification?.verdict.reasons[0]?.observed ?? null;
   const hold = { kind: next.hold, code, detail: observed ?? runner.stateReason, imageId: runner.imageId };
   if (setHold(core.db, runner.hostId, hold, core.clock.now())) {

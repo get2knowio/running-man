@@ -22,6 +22,20 @@ describe("snapshot", () => {
     }
   });
 
+  test("does not count a registration as ours for having the id of a runner of another repository", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+    expect(buildSnapshot(h.core, "a").counts!.github).toMatchObject({ owned: 1, unrecognised: 0 });
+    // Launched for a repository used before this one. GitHub's ids are per repository.
+    h.db.run("UPDATE runners SET repo_id = 77, repo_full_name = 'octo/earlier-repo'");
+    h.core.listing!.runners.forEach((entry) => (entry.name = "rm-build-mac-zzzzzz"));
+    const snapshot = buildSnapshot(h.core, "a");
+    expect(snapshot.counts!.github).toMatchObject({ owned: 0, unrecognised: 1 });
+    expect(snapshot.unrecognised.registrations).toMatchObject([{ name: "rm-build-mac-zzzzzz" }]);
+  });
+
   test("lists a look-alike registration as unrecognised and never deletes it, through cleanup and drain", async () => {
     const { h, token } = await ready();
     const foreign = h.github.addForeign("rm-build-mac-zzzzzz");

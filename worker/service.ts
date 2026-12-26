@@ -40,8 +40,17 @@ export function findOnPath(program: string, path: string | undefined): string | 
   return null;
 }
 
+/** How long launchd lets the worker remove its runners and report before it kills it. */
+const EXIT_TIMEOUT_S = 60;
+const STATE_EVERY_MS = 500;
+
 const xml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
+/**
+ * AbandonProcessGroup: when the worker dies, launchd would otherwise send SIGTERM to
+ * the `docker run` it left behind, which passes it on to the runner and so cancels the
+ * job. The restarted worker is to find that container still running, and adopt it.
+ */
 export function plist(options: { program: string; home: string; dockerDirectory: string }): string {
   const path = [...new Set([options.dockerDirectory, "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"])].join(":");
   const string = (value: string) => `<string>${xml(value)}</string>`;
@@ -59,7 +68,8 @@ export function plist(options: { program: string; home: string; dockerDirectory:
   <key>KeepAlive</key>
   <dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>30</integer>
-  <key>ExitTimeOut</key><integer>60</integer>
+  <key>ExitTimeOut</key><integer>${EXIT_TIMEOUT_S}</integer>
+  <key>AbandonProcessGroup</key><true/>
   <key>ProcessType</key>${string("Background")}
   <key>StandardOutPath</key>${string("/dev/null")}
   <key>StandardErrorPath</key>${string(crashPath(options.home))}
@@ -97,12 +107,17 @@ export function createLogSink(home: string, maxBytes = MAX_LOG_BYTES) {
 export interface ServiceDeps {
   runner: CommandRunner;
   home: string;
+  /** How long to wait for the worker to end; tests make this short. */
+  stopTimeoutMs?: number;
+  sleep?: (ms: number) => Promise<unknown>;
 }
 
-export function createService({ runner, home }: ServiceDeps) {
-  const launchctl = (...args: string[]) => runner.run(["launchctl", ...args]);
+type ServiceState = "running" | "loaded" | "not loaded";
+
+export function createService({ runner, home, stopTimeoutMs = (EXIT_TIMEOUT_S + 10) * 1000, sleep = Bun.sleep }: ServiceDeps) {
+  const launchctl = (...args: string[]) => runner.run(["/bin/launchctl", ...args]);
   async function domain(): Promise<string> {
-    const result = await runner.run(["id", "-u"]);
+    const result = await runner.run(["/usr/bin/id", "-u"]);
     const uid = result.stdout.trim();
     if (result.exitCode !== 0 || !/^\d+$/.test(uid)) throw new Error("Could not find out this user's id (id -u).");
     return `gui/${uid}`;
@@ -113,6 +128,26 @@ export function createService({ runner, home }: ServiceDeps) {
     if (result.exitCode !== 0) throw new Error(`${what} failed: ${result.stderr.trim() || `exit code ${result.exitCode}`}`);
   };
 
+  async function state(): Promise<ServiceState> {
+    const printed = await launchctl("print", await target());
+    if (printed.exitCode !== 0) return "not loaded";
+    return /state = running/.test(printed.stdout) ? "running" : "loaded";
+  }
+
+  /** `launchctl` answers before the worker has ended: it removes its runners and reports first. */
+  async function ended(done: (state: ServiceState) => boolean): Promise<void> {
+    for (let waited = 0; !done(await state()); waited += STATE_EVERY_MS) {
+      if (waited >= stopTimeoutMs) throw new Error("The worker is still stopping. Try again in a minute.");
+      await sleep(STATE_EVERY_MS);
+    }
+  }
+
+  /** There may be none. */
+  async function unload(): Promise<void> {
+    await launchctl("bootout", await target());
+    await ended((current) => current === "not loaded");
+  }
+
   return {
     installed,
 
@@ -120,15 +155,15 @@ export function createService({ runner, home }: ServiceDeps) {
       await mkdir(join(home, "Library", "LaunchAgents"), { recursive: true });
       await mkdir(logDirectory(home), { recursive: true, mode: 0o700 });
       await clearStopped(home);
-      // An earlier installation is unloaded first; there may be none.
-      await launchctl("bootout", await target());
+      // An earlier installation goes first: launchd refuses a second one of the same name.
+      await unload();
       await writeFile(plistPath(home), plist({ ...options, home }), { mode: 0o644 });
       check(await launchctl("bootstrap", await domain(), plistPath(home)), "launchctl bootstrap");
     },
 
     /** Unloading sends the worker SIGTERM, on which it removes its runners and reports. */
     async uninstall(): Promise<void> {
-      await launchctl("bootout", await target());
+      await unload();
       await rm(plistPath(home), { force: true });
       await rm(logDirectory(home), { recursive: true, force: true });
       await clearStopped(home);
@@ -142,13 +177,11 @@ export function createService({ runner, home }: ServiceDeps) {
 
     async stop(): Promise<void> {
       check(await launchctl("kill", "SIGTERM", await target()), "launchctl kill");
+      // Until it has ended, a `service start` would find it running and do nothing.
+      await ended((current) => current !== "running");
     },
 
-    async state(): Promise<"running" | "loaded" | "not loaded"> {
-      const printed = await launchctl("print", await target());
-      if (printed.exitCode !== 0) return "not loaded";
-      return /state = running/.test(printed.stdout) ? "running" : "loaded";
-    },
+    state,
 
     async logs(lines: number): Promise<string[]> {
       const text = await readFile(logPath(home), "utf8").catch(() => "");

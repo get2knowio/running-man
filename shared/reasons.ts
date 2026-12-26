@@ -68,7 +68,7 @@ export const WHAT_TO_DO: Record<ReasonCode, string> = {
   container_lost_while_offline: NOTHING,
   host_revoked: "On that Mac, run `running-man-worker service stop` and then `running-man-worker cleanup`.",
   registration_refused: "Check the GitHub App's permissions for the repository (Settings lists them), then Retry now.",
-  too_many_failures: "Read the reason on the latest failed runner, fix it, then Retry now.",
+  too_many_failures: "Read the reason given here or on the latest failed runner, fix it, then Retry now.",
 };
 
 /** Where in GitHub a permission is put right. */

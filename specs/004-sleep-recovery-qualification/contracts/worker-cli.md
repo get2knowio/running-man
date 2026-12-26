@@ -45,9 +45,11 @@ Not Docker — three programs of macOS itself:
 
 | Command | Why |
 | --- | --- |
-| `/usr/bin/security -i` (commands on standard input), `security find-generic-password … -w`, `security delete-generic-password …` | Store, read and delete the host token in the login Keychain. The token is never an argument |
+| `/usr/bin/security -i` (commands on standard input), `/usr/bin/security find-generic-password … -w`, `/usr/bin/security delete-generic-password …` | Store, read and delete the host token in the login Keychain. The token is never an argument |
 | `/bin/launchctl bootstrap | bootout | kickstart | kill | print gui/<uid>/…` | Manage the LaunchAgent |
 | `/usr/bin/id -u` | The user id for the `gui/<uid>` domain |
+
+They are run by these full paths, never looked up on the `PATH`: the token must not go to another program of the same name.
 
 The worker runs nothing that changes the Mac's sleep or power behaviour.
 

@@ -76,8 +76,8 @@ export function createWorkerClient(options: ClientOptions) {
     pair: (request: PairRequest) => post<PairResponse>("/pair", request),
     poll: (request: PollRequest, signal?: AbortSignal) => post<PollResponse>("/poll", request, signal),
     reconcile: (request: ReconcileRequest, signal?: AbortSignal) => post<ReconcileResponse>("/reconcile", request, signal),
-    reconcileResult: (id: string, result: ReconcileResult) =>
-      post<void>(`/reconcile/${encodeURIComponent(id)}/result`, result),
+    reconcileResult: (id: string, result: ReconcileResult, signal?: AbortSignal) =>
+      post<void>(`/reconcile/${encodeURIComponent(id)}/result`, result, signal),
     checks: (request: ChecksRequest) => post<void>("/checks", request),
     claim: (runnerId: string, request: ClaimRequest) =>
       post<ClaimResponse>(`/runners/${encodeURIComponent(runnerId)}/claim`, request),

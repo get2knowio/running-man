@@ -76,7 +76,7 @@ export const isHttpStatus = (error: unknown, ...statuses: number[]) =>
   typeof error === "object" && error !== null && statuses.includes((error as { status?: number }).status ?? 0);
 
 /** GitHub answers 403 when it is asked too often as well. That says nothing about access. */
-function isRateLimited(error: unknown): boolean {
+export function isRateLimited(error: unknown): boolean {
   if (!isHttpStatus(error, 403)) return false;
   const { message, response } = error as { message?: string; response?: { headers?: Record<string, unknown> } };
   const headers = response?.headers ?? {};

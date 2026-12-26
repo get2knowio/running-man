@@ -4,7 +4,8 @@
 export const HOST_TOKEN_PREFIX = "rmh_";
 
 const SECRET_SOURCES = [
-  String.raw`\bgh[oprsu]_[A-Za-z0-9]+`,
+  // An installation token can be of several parts, each to be masked.
+  String.raw`\bgh[oprsu]_[A-Za-z0-9_]+(?:[.-][A-Za-z0-9_-]+)*`,
   String.raw`\bgithub_pat_[A-Za-z0-9_]+`,
   String.raw`rmpair1\.[A-Za-z0-9_-]+`,
   String.raw`\brmh_[A-Za-z0-9_-]{20,}`,

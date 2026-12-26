@@ -36,7 +36,7 @@ Unchanged: `revoked_at`, `token_hash`, `last_seen_at`, `hardware_id_hash` and 00
 
 Rules:
 
-- **Launch gate** (added to 003's fill rule): `reconcile_state = 'complete'` **and** `reconcile_session` equals the session of the latest poll **and** `last_check` passes for the configured `runner_image` with `last_check_at >= reconciled_at` **and** the worker version is at least 0.4.0. Otherwise nothing is launched and no claim is accepted; the reason is one of `reconciling`, `waiting_for_github`, `waiting_for_engine`, `check_pending`, `worker_update_required`. `check_pending` withholds `start` but does not refuse a claim, which carries its own full verification.
+- **Launch gate** (added to 003's fill rule): `reconcile_state = 'complete'` **and** `reconcile_session` equals the session of the latest poll **and** `last_check` passes for the configured `runner_image` with `last_check_at >= reconciled_at` **and** the worker version is at least 0.4.0. Otherwise nothing is launched and no claim is accepted; the reason is one of `reconciling`, `waiting_for_github`, `waiting_for_engine`, `check_pending`, `worker_update_required`. This includes `check_pending`: facts carried by a claim may have been measured before the Mac came back.
 - A host row with the same `hardware_id_hash` as the calling host and `revoked_at` set is "an earlier pairing of the same machine" for the ownership rule ([contracts/ownership.md](./contracts/ownership.md)).
 
 ### `runners` (extended)
@@ -74,6 +74,7 @@ Rules:
 Rules (research R9):
 
 - Set on: 3 consecutive launch failures with the same `image` or `architecture` code; a failing reconnect or preflight check (immediately); a `registration_refused` answer (immediately, `permission`). Missing access found by the access monitor is **not stored as a hold**: it is shown as a `permission` hold derived from 003's access state, with 003's FR-042 behaviour (idle runners withdrawn, automatic recovery); 10 consecutive launch failures of any kind (`too_many_failures`). Launches ended by an interruption (`launch_abandoned`, `launch_interrupted`, `withdrawn_while_offline`, `container_lost_while_offline`, `host_revoked`) are not failures and count towards neither the back-off nor a hold.
+- A preflight that could not read the image (`check_incomplete`) counts as a launch failure does, so waits grow and it ends in `too_many_failures`; an engine that is away is not counted.
 - Cleared by: `POST /api/capacity/retry`; a change of `settings.runner_image` or of the repository; access becoming OK; a passing preflight for an image id other than `hold_image_id`; a passing host/engine evaluation (for `architecture`). Clearing sets `retry_of`, zeroes 003's `launch_failures` and `next_launch_at`, and requests a preflight.
 - While `hold_kind` is set the control step launches nothing. Retirement, drain and everything about existing runners are unaffected.
 - Writes a `capacity_events` row (003 table): new types `hold_set { kind, code, detail }` and `hold_cleared { by: "operator" | "setting_changed" | "condition_changed" }`.

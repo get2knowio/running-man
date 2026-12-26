@@ -24,6 +24,8 @@ describe("the login service", () => {
     expect(text).toContain("<key>KeepAlive</key>\n  <dict><key>SuccessfulExit</key><false/></dict>");
     expect(text).toContain("<key>RunAtLoad</key><true/>");
     expect(text).toContain("<key>ThrottleInterval</key><integer>30</integer>");
+    // Or launchd would end the containers of a worker that crashed, and their jobs with them.
+    expect(text).toContain("<key>AbandonProcessGroup</key><true/>");
     expect(text).toContain("<string>Background</string>");
     expect(text).toContain("<key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>");
     expect(text).not.toMatch(/rmh_|token|UserName/i);
@@ -42,21 +44,68 @@ describe("the login service", () => {
     expect(await service.state()).toBe("not loaded");
     expect(existsSync(plistPath(dir))).toBe(false);
     expect(existsSync(logDirectory(dir))).toBe(false);
-    expect(mac.calls.filter((c) => c.argv[0] === "launchctl").map((c) => c.argv.slice(1))).toEqual([
+    expect(mac.calls.filter((c) => c.argv[0] === "/bin/launchctl").map((c) => c.argv.slice(1))).toEqual([
       ["bootout", TARGET],
+      ["print", TARGET],
       ["bootstrap", "gui/501", plistPath(dir)],
       ["print", TARGET],
       ["kill", "SIGTERM", TARGET],
       ["print", TARGET],
+      ["print", TARGET],
       ["kickstart", TARGET],
       ["bootout", TARGET],
+      ["print", TARGET],
       ["print", TARGET],
     ]);
   });
 
+  /** The worker is still removing its runners the first `times` that launchd is asked. */
+  function slowToEnd(mac: FakeMac, times: number) {
+    const real = mac.run.bind(mac);
+    let left = 0;
+    mac.run = async (argv, options) => {
+      const [program, command] = argv;
+      if (program === "/bin/launchctl" && (command === "bootout" || command === "kill") && mac.launchd.running) left = times;
+      if (program === "/bin/launchctl" && command === "print" && left > 0) {
+        left--;
+        return { exitCode: 0, stdout: "\tstate = running\n", stderr: "" };
+      }
+      if (program === "/bin/launchctl" && command === "bootstrap" && left > 0) {
+        return { exitCode: 5, stdout: "", stderr: "Bootstrap failed: 5: Input/output error" };
+      }
+      return real(argv, options);
+    };
+    return () => left;
+  }
+
+  test("waits for the earlier worker to end before it installs, removes or reports a stop", async () => {
+    const [mac, dir] = [new FakeMac(), home()];
+    const options = { program: "/p", dockerDirectory: "/usr/local/bin" };
+    const service = createService({ runner: mac, home: dir, sleep: async () => {} });
+    await service.install(options);
+    const ending = slowToEnd(mac, 1);
+    await service.install(options);
+    expect(await service.state()).toBe("running");
+    await service.stop();
+    expect(ending()).toBe(0);
+    await service.start();
+    await service.uninstall();
+    expect(ending()).toBe(0);
+    expect(existsSync(logDirectory(dir))).toBe(false);
+  });
+
+  test("gives up on a worker that does not end, and keeps what is installed", async () => {
+    const [mac, dir] = [new FakeMac(), home()];
+    const service = createService({ runner: mac, home: dir, sleep: async () => {} });
+    await service.install({ program: "/p", dockerDirectory: "/usr/local/bin" });
+    slowToEnd(mac, 1000);
+    await expect(service.uninstall()).rejects.toThrow("still stopping");
+    expect(existsSync(plistPath(dir))).toBe(true);
+  });
+
   test("says when launchctl refuses", async () => {
     const mac = new FakeMac();
-    mac.failures.set("launchctl bootstrap", "Bootstrap failed: 5: Input/output error");
+    mac.failures.set("/bin/launchctl bootstrap", "Bootstrap failed: 5: Input/output error");
     const service = createService({ runner: mac, home: home() });
     await expect(service.install({ program: "/p", dockerDirectory: "/usr/local/bin" })).rejects.toThrow("Input/output error");
   });

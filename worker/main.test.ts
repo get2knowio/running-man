@@ -41,14 +41,14 @@ describe("where the credential is kept", () => {
     expect(await main(["unpair"], c.io)).toBe(EXIT.ok);
     expect(mac.keychain.size).toBe(0);
     expect(existsSync(journalPath(c.io.home))).toBe(false);
-    expect(mac.calls.at(-1)!.argv.slice(0, 2)).toEqual(["security", "delete-generic-password"]);
+    expect(mac.calls.at(-1)!.argv.slice(0, 2)).toEqual(["/usr/bin/security", "delete-generic-password"]);
     expect(state.tokenStore).toBe("keychain");
   });
 
   test("is the private file only when asked for", async () => {
     const { c, mac } = await paired(["--token-store", "file"]);
     expect((await loadState(c.io.home))!.token).toStartWith("rmh_");
-    expect(mac.calls.filter((call) => call.argv[0] === "security")).toEqual([]);
+    expect(mac.calls.filter((call) => call.argv[0] === "/usr/bin/security")).toEqual([]);
     expect(await main(["status"], c.io)).toBe(EXIT.ok);
     expect(c.output()).toContain("Credential store: private file");
   });

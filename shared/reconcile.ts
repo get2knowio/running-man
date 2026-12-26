@@ -12,6 +12,8 @@ export interface RunnerRecordView {
   name: string;
   hostId: string;
   githubRunnerId: number | null;
+  /** Launched for the repository that was listed. GitHub's runner ids mean nothing outside theirs. */
+  inListedRepo: boolean;
   /** The launch ticket was claimed, so GitHub may have registered the name. */
   claimed: boolean;
   state: RunnerState;
@@ -90,9 +92,10 @@ export function decide(input: DecideInput): Decisions {
   const byId = new Map(records.map((record) => [record.id, record]));
   const launching = new Set(input.launching);
   const owned = new Map<string, number>();
+  const candidates = records.filter((record) => record.inListedRepo);
   const unrecognised: Decisions["unrecognised"] = { containers: [], registrations: [] };
   for (const entry of listing ?? []) {
-    const record = ownsRegistration(entry, records);
+    const record = ownsRegistration(entry, candidates);
     if (record) owned.set(record.id, entry.id);
     else if (looksLikeOurs(entry.name)) unrecognised.registrations.push({ name: entry.name });
   }
@@ -133,6 +136,7 @@ export function decide(input: DecideInput): Decisions {
     else if (
       // An idle runner GitHub no longer has can never take a job. A busy one may just be finishing.
       listing !== null &&
+      record.inListedRepo &&
       running.has(runnerId) &&
       !record.withdrawn &&
       !record.hadJob &&

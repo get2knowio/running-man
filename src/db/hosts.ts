@@ -199,6 +199,10 @@ export function isRevokedToken(db: Database, token: string): Host | null {
 export const listRevokedHosts = (db: Database): Host[] =>
   db.query<HostRow, []>("SELECT * FROM hosts WHERE revoke_reason = 'revoked' ORDER BY revoked_at").all().map(toHost);
 
+/** Every pairing there has been, however it ended; oldest first. */
+export const listHosts = (db: Database): Host[] =>
+  db.query<HostRow, []>("SELECT * FROM hosts ORDER BY paired_at, rowid").all().map(toHost);
+
 /** Earlier pairings of the same physical machine. */
 export const findEarlierPairings = (db: Database, hardwareIdHash: string): Set<string> =>
   new Set(

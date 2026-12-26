@@ -6,7 +6,7 @@ import { appendHostEvent } from "../db/host-events";
 import { storeCheck, requestCheck, type Host } from "../db/hosts";
 import { getSettings } from "../db/settings";
 import { AppError, type Core } from "./context";
-import { applyVerdict } from "./hold";
+import { applyVerdict, isImageUnread, noteCheckPassed, noteUnreadImage } from "./hold";
 
 export function recordCheck(core: Core, host: Host, body: Record<string, unknown>): void {
   const { imageRef, trigger } = body as Partial<ChecksRequest>;
@@ -22,7 +22,10 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
   const verdict = evaluate(facts);
   const before = host.lastCheck?.imageRef === imageRef ? host.lastCheck.facts.image.id : null;
   // A failure that may pass by itself is asked about again.
-  const again = !verdict.pass && classify(verdict.reasons[0]!.code) === "transient" ? now + CHECK_RESEND_MS : null;
+  const reason = verdict.reasons[0];
+  let again: number | null = null;
+  if (reason && isImageUnread(reason)) again = noteUnreadImage(core, host.id, reason, facts.image.id);
+  else if (reason && classify(reason.code) === "transient") again = now + CHECK_RESEND_MS;
   storeCheck(core.db, host.id, { imageRef, facts, trigger }, now, again);
   core.sent.delete(`check:${host.id}`);
 
@@ -35,6 +38,7 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
     ...(verdict.pass ? {} : { code: verdict.reasons[0]!.code, observed: verdict.reasons[0]!.observed }),
   });
   core.log[verdict.pass ? "info" : "warn"]("preflight", { hostId: host.id, pass: verdict.pass, code: verdict.reasons[0]?.code });
+  if (verdict.pass) noteCheckPassed(core, host.id);
   applyVerdict(core, host, verdict, facts.image.id);
   core.bus.publish();
   core.kick();

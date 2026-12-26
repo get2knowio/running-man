@@ -227,6 +227,8 @@ describe("drain and resume", () => {
     expect(d.running()).toEqual([long!]);
     expect((await d.pool()).status).toBe("draining");
     expect(d.github().map((r) => r.name)).toEqual([long!]);
+    // The container goes first; what the Mac says about it arrives after.
+    await d.settle(async () => (await d.record(spare!)).state === "finished");
     expect((await d.record(spare!)).outcome).toBe("retired");
 
     await d.finishJob(long!);

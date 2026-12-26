@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHarness, enable, pollMac, ready, view, type Harness } from "../../tests/support";
 import { nativeFacts } from "../../shared/verification.fixtures";
-import { getCapacity } from "../db/capacity";
+import { getCapacity, setHold } from "../db/capacity";
 import { listHostRunners } from "../db/runners";
 
 /** A pool whose launches are all claimed and then fail on the Mac. */
@@ -89,6 +89,31 @@ describe("holds", () => {
     };
     await attempt(h, token);
     expect(await hold(h)).toMatchObject({ kind: "permission", code: "registration_refused", link: expect.stringContaining("http") });
+  });
+
+  test("a registration refused for asking too often does not", async () => {
+    const { h, token } = await failing();
+    h.github.generateJitConfig = async () => {
+      throw Object.assign(new Error("forbidden"), { status: 403, response: { headers: { "retry-after": "60" } } });
+    };
+    await attempt(h, token);
+    expect(await hold(h)).toBeNull();
+    expect((await view(h)).recentRunners[0]!.stateReason).toStartWith("github_unavailable");
+  });
+
+  test("a hold withholds a runner that was already asked for, and keeps its cause", async () => {
+    const { h, token, hostId } = await ready();
+    await enable(h, token, 1);
+    expect(listHostRunners(h.db, hostId).at(-1)!.state).toBe("requested");
+    setHold(h.db, hostId, { kind: "permission", code: "registration_refused", detail: null }, h.clock.now());
+    expect((await pollMac(h, token)).command).toBe("none");
+    for (let waited = 0; waited < 150_000; waited += 30_000) {
+      h.clock.advance(30_000);
+      expect((await pollMac(h, token)).command).toBe("none");
+    }
+    await h.reconciler.tick();
+    expect(listHostRunners(h.db, hostId).at(-1)!.stateReason).toStartWith("launch_expired");
+    expect(await hold(h)).toMatchObject({ kind: "permission", code: "registration_refused" });
   });
 
   test("there is nothing to retry when nothing is held", async () => {

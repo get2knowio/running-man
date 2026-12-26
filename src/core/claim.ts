@@ -4,7 +4,7 @@ import { evaluate, parseFacts } from "../../shared/verification";
 import { appendRunnerEvent, type SecurityEventKind } from "../db/events";
 import { getHost, getPairedHost, type Host } from "../db/hosts";
 import { renameRepo } from "../db/settings";
-import { MISSING_REPOSITORY } from "../github/client";
+import { isHttpStatus, isRateLimited, MISSING_REPOSITORY } from "../github/client";
 import { claimLaunchTicket, getRunner, isTerminal, transition, updateRunner, type Runner } from "../db/runners";
 import { constantTimeEqual } from "../secrets";
 import { MUST_BE_PRIVATE } from "./access";
@@ -68,10 +68,11 @@ export async function claimLaunch(
     throw refuse(410, "launch_expired", "claim_expired", "This launch configuration has expired.");
   }
 
-  // Claimed by a process that has not said what it has, so nothing is registered for it.
-  const gate = launchGate(core, getHost(core.db, host.id)!);
-  if ((gate !== null && gate !== "check_pending") || request.sessionId !== getHost(core.db, host.id)!.reconcileSession) {
-    failUnlaunched(core, runnerId, "launch_abandoned: The Mac had not finished reconciling when it asked to start this runner.");
+  // Claimed by a process that has not said what it has, or not been checked since it did, so
+  // nothing is registered for it. Its own facts may have been measured before the Mac came back.
+  const reported = getHost(core.db, host.id)!;
+  if (launchGate(core, reported) !== null || request.sessionId !== reported.reconcileSession) {
+    failUnlaunched(core, runnerId, "launch_abandoned: The Mac had not finished reconciling, or had not been checked since, when it asked to start this runner.");
     core.kick();
     throw new AppError(409, "reconcile_required", "Reconcile before claiming a launch.");
   }
@@ -160,12 +161,13 @@ export async function claimLaunch(
     const failure = githubUnavailable(core, error);
     // Without a configuration the Mac never starts a container.
     updateRunner(core.db, runnerId, { containerRemoved: true }, core.clock.now());
-    const status = (error as { status?: number }).status;
+    // Being asked too often is not a refusal: waiting fixes it.
+    const refused = isHttpStatus(error, 401, 403, 404) && !isRateLimited(error);
     await endRunner(
       core,
       runnerId,
       "failed",
-      status === 401 || status === 403 || status === 404
+      refused
         ? "registration_refused: GitHub refused to register a runner for the repository."
         : "github_unavailable: GitHub did not issue a runner registration."
     );

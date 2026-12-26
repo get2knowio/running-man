@@ -53,6 +53,30 @@ describe('RunnerRecord', () => {
     expect(screen.getByRole('link', { name: 'run 11' })).toHaveAttribute('href', 'https://github.test/j')
   })
 
+  it('says that a job was interrupted, why, and where to run it again', async () => {
+    const run = { known: true, runId: 11, jobId: 22, url: 'https://github.test/runs/11', conclusion: null } as const
+    await show({ state: 'failed', display: 'failed', interruption: { interrupted: true, cause: 'mac_sleep', at: 2, run } })
+    expect(screen.getByText('job interrupted')).toBeInTheDocument()
+    expect(screen.getByText(/because the Mac was asleep/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Run 11' })).toHaveAttribute('href', 'https://github.test/runs/11')
+    // It only links: nothing here runs a job again.
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Sign out'])
+    expect(apiFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not claim more than is known about a job that could not be matched', async () => {
+    const run = { known: false, runsUrl: 'https://github.test/actions' } as const
+    await show({ state: 'failed', display: 'failed', interruption: { interrupted: false, cause: null, at: null, run } })
+    expect(screen.getByText('job may have been interrupted')).toBeInTheDocument()
+    expect(screen.queryByText('job interrupted')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /see the repository’s runs/ })).toHaveAttribute('href', 'https://github.test/actions')
+  })
+
+  it('says nothing of an interruption when there was none', async () => {
+    await show({ interruption: null })
+    expect(screen.queryByText(/interrupted/)).not.toBeInTheDocument()
+  })
+
   it('offers no retry when everything is gone', async () => {
     await show({})
     expect(screen.queryByRole('button', { name: 'Retry cleanup' })).not.toBeInTheDocument()

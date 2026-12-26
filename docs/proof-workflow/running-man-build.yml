@@ -20,13 +20,13 @@ jobs:
     runs-on: [self-hosted, linux, ARM64, running-man-mac]
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Assert native Linux ARM64
         run: |
           echo "$RUNNER_NAME $RUNNER_OS $RUNNER_ARCH $(uname -s) $(uname -m)"
           test "$(uname -s)" = "Linux"
           test "$(uname -m)" = "aarch64"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         if: ${{ inputs.command == '' }}
         with:
           go-version: "stable"

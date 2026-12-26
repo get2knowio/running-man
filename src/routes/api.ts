@@ -211,8 +211,7 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
       core.sent.delete(`check:${host.id}`);
     } else if (core.access.refusal()) {
       // Held by what GitHub last said about the repository: ask again.
-      core.access.invalidate();
-      await core.access.refreshIfStale();
+      await core.access.askAgain();
     } else throw new AppError(409, "no_hold", "Nothing is waiting for a retry.");
     const body = snapshot(operator);
     core.kick();

@@ -20,6 +20,9 @@ export interface AccessMonitor {
   refreshIfStale(): Promise<void>;
   /** The same for a pool that needs no launch: asks at most once a minute even while GitHub does not answer. */
   watch(): Promise<void>;
+  /** Asks now. The last answer stands until there is a new one: not being answered is not a yes. */
+  askAgain(): Promise<void>;
+  /** Forgets the answer: it was about another connection. */
   invalidate(): void;
 }
 
@@ -76,6 +79,10 @@ export function createAccessMonitor(deps: CoreDeps, bus: Bus): AccessMonitor {
     const repo = selected();
     if (!repo) return;
     if (last?.repoId === repo.id && deps.clock.now() - last.at < STALE_AFTER_MS) return;
+    return begin(repo);
+  }
+
+  function begin(repo: { id: number; fullName: string }): Promise<void> {
     const mine = ask(repo).finally(() => {
       if (asking === mine) asking = null;
     });
@@ -98,6 +105,10 @@ export function createAccessMonitor(deps: CoreDeps, bus: Bus): AccessMonitor {
     },
     async watch() {
       if (deps.clock.now() - askedAt >= STALE_AFTER_MS) await refreshIfStale();
+    },
+    async askAgain() {
+      const repo = selected();
+      if (repo) await (asking ?? begin(repo));
     },
     invalidate() {
       learned++;

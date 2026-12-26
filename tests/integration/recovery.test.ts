@@ -240,8 +240,11 @@ describe("engine, server and worker restarts", () => {
       await setCapacity(d.h, { target: 2 });
     }
     await d.ready();
-    await d.idle(2).catch(() => {});
-    d.online();
+    await d.settle(async () => {
+      d.online();
+      const states = (await d.active()).map((r) => r.state).sort();
+      return d.containers().length === 2 && states.join() === "busy,waiting";
+    });
     await d.agree(2);
     // The busy one is untouched. A Drain asked for on the way may retire the idle one, once.
     expect(d.runnerNames()).toContain(runner.name);
@@ -279,7 +282,6 @@ describe("engine, server and worker restarts", () => {
     const survivors = d.containers().map((c) => ({ name: c.name, runnerId: c.runnerId, hostId: c.hostId }));
     await d.stopWorker();
     for (const container of survivors) d.mac.place(container);
-    for (const r of d.records()) Object.assign(r, {});
     d.h.db.run("UPDATE runners SET state = CASE WHEN id = ? THEN 'busy' ELSE 'waiting' END, ended_at = NULL, state_reason = NULL, container_removed = NULL, registration_retired = NULL WHERE id IN (SELECT id FROM runners)", [runner.id]);
     d.h.db.run("DELETE FROM runner_events WHERE type IN ('container_exited', 'failed')");
     for (const r of d.records()) {
@@ -351,8 +353,8 @@ describe("holds and re-checks", () => {
     expect(jit(d)).toBe(0);
 
     native(d);
-    await d.ready().catch(() => {});
-    await d.h.operator("POST", "/api/capacity/retry", {});
+    // Nothing looks at the image again until the operator asks.
+    expect((await d.h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
     await d.idle(1);
     await d.agree(1);
   });

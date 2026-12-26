@@ -1,7 +1,7 @@
 /** Bearer host token -> host. Operator identity headers are never read here. */
 import type { MiddlewareHandler } from "hono";
 import { securityEvent, type Core } from "../core/context";
-import { findHostByToken, isInContact, isRevokedToken, touchHost, type Host } from "../db/hosts";
+import { findHostByToken, getHost, isInContact, isRevokedToken, touchHost, type Host } from "../db/hosts";
 import { noteContactLost } from "../core/reconcile";
 
 export type WorkerEnv = { Variables: { host: Host } };
@@ -38,7 +38,8 @@ export function createWorkerAuth(core: Core): MiddlewareHandler<WorkerEnv> {
     if (reconnected) noteContactLost(core, host);
     touchHost(core.db, host.id, now);
     if (reconnected) core.bus.publish();
-    c.set("host", host);
+    // Read again: the loss of contact just noted is what a reconciliation answers.
+    c.set("host", getHost(core.db, host.id)!);
     return next();
   };
 }

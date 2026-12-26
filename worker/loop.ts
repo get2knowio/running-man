@@ -9,6 +9,7 @@ import { isValidImageRef, RUNNER_ID_PATTERN, RUNNER_NAME_PATTERN } from "../shar
 import {
   MAX_INVENTORY,
   MAX_RECONCILE_ITEMS,
+  MAX_RECONCILE_JOURNAL_BYTES,
   type ContainerItem,
   type EngineReport,
   type InventoryEntry,
@@ -58,6 +59,10 @@ export interface LoopDeps {
 
 /** `docker run` itself failing, as opposed to the runner inside it. */
 const DOCKER_FAILURE_EXITS = new Set([125, 126, 127]);
+/** In units of `delayMs`: how long before asking again about a kept container that could not be waited for. */
+const REWAIT_UNITS = 5;
+/** In units of `delayMs`: how long the end of a container that is no longer listed may take to be known here. */
+const EXIT_KNOWN_UNITS = 5;
 /** After these an outcome waits in the journal for the next contact. */
 const REPORT_ATTEMPTS = 4;
 export const ENGINE_EVERY_MS = 30_000;
@@ -75,7 +80,25 @@ interface Launch {
   started: boolean;
   /** Its container is gone, or will never exist: it no longer counts towards the limit. */
   released: boolean;
+  /** Resolves once the end of its container is in the journal. */
+  exitKept: Promise<void>;
+  keptExit: () => void;
   done: Promise<void>;
+}
+
+function newLaunch(runnerId: string, name: string, up: boolean): Launch {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  return {
+    runnerId,
+    name,
+    stopRequested: false,
+    containerRunning: up,
+    started: up,
+    released: false,
+    exitKept: promise,
+    keptExit: resolve,
+    done: Promise.resolve(),
+  };
 }
 
 export async function runLoop(deps: LoopDeps): Promise<void> {
@@ -93,10 +116,20 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   let owed = { cause: "start", gapMs: 0 } as Owed | null;
   let engineOk: boolean | null = null;
   let checking = false;
+  /** Asked for after what is being sent was measured, so not answered by it. */
+  let askedAgain: string | null = null;
+  let measuring = false;
   let lastImage: { ref: string; id: string | null; at: number } | null = null;
   /** Ended to cut short whatever is being waited for, after a sleep. */
   let interrupt = new AbortController();
-  const delivering = new Set<JournalEntry>();
+  /** Requests under way, so that no outcome is sent twice at once. */
+  const sending = new Map<JournalEntry, Promise<boolean>>();
+  /** The server is being told what is here, and has not yet answered. */
+  let telling = false;
+  /** Moves on whenever what was measured before may no longer be so. */
+  let era = 0;
+  /** Runners to clean up once their launch has wound down. */
+  const cleaning = new Set<string>();
 
   const sleep = (ms: number, abort?: AbortSignal) =>
     new Promise<void>((resolve) => {
@@ -119,48 +152,66 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return current.maxRunners;
   }
 
-  /** One try; false when it is worth another later. */
+  /** One request; false when it is worth another later. */
+  function send(entry: JournalEntry): Promise<boolean> {
+    const under = sending.get(entry);
+    if (under) return under;
+    const sent = (async () => {
+      try {
+        await client.report(entry.runnerId, entry.event);
+      } catch (error) {
+        // A refusal is final: it would be refused again.
+        if (!(error instanceof WorkerApiError && error.status < 500 && error.status !== 401)) return false;
+        log(`Could not report ${entry.event.type}: ${message(error)}`);
+      }
+      await deps.journal.remove(entry);
+      return true;
+    })().finally(() => sending.delete(entry));
+    sending.set(entry, sent);
+    return sent;
+  }
+
+  /**
+   * An outcome learnt after a sleep belongs to the account of that sleep, which
+   * carries the journal and says why. Sent on its own it could arrive first, and
+   * the server would not know what had ended the runner.
+   */
   async function deliver(entry: JournalEntry): Promise<boolean> {
-    try {
-      await client.report(entry.runnerId, entry.event);
-    } catch (error) {
-      // A refusal is final: it would be refused again.
-      if (!(error instanceof WorkerApiError && error.status < 500 && error.status !== 401)) return false;
-      log(`Could not report ${entry.event.type}: ${message(error)}`);
+    if (!signal.aborted) {
+      noticeSleep();
+      if (telling || owed?.cause === "wake") return false;
     }
-    await deps.journal.remove(entry);
-    return true;
+    return send(entry);
   }
 
   /** Sends this entry after anything older about the same runner: a removal must not arrive before the exit. */
   async function deliverInOrder(entry: JournalEntry): Promise<boolean> {
     for (const older of deps.journal.entries()) {
       if (older === entry) break;
-      if (older.runnerId !== entry.runnerId || delivering.has(older)) continue;
-      if (!(await deliver(older))) return false;
+      if (older.runnerId === entry.runnerId && !(await deliver(older))) return false;
     }
     return !deps.journal.entries().includes(entry) || deliver(entry);
   }
 
   /** Saved first, then sent. What cannot be sent now is kept, however long it takes. */
-  async function report(runnerId: string, event: RunnerEventReport): Promise<void> {
+  async function report(runnerId: string, event: RunnerEventReport, kept?: () => void): Promise<void> {
     const entry = await deps.journal.append(runnerId, event, now());
-    delivering.add(entry);
-    try {
-      for (let attempt = 1; attempt <= REPORT_ATTEMPTS; attempt++) {
-        if (await deliverInOrder(entry)) return;
-        if (attempt < REPORT_ATTEMPTS) await sleep(delayMs * attempt, signal.aborted ? undefined : signal);
-      }
-      log(`Cannot report ${event.type} yet. It is kept and will be sent when the server answers.`);
-    } finally {
-      delivering.delete(entry);
+    kept?.();
+    for (let attempt = 1; attempt <= REPORT_ATTEMPTS; attempt++) {
+      if (await deliverInOrder(entry)) return;
+      if (attempt < REPORT_ATTEMPTS) await sleep(delayMs * attempt, signal.aborted ? undefined : signal);
     }
+    log(`Cannot report ${event.type} yet. It is kept and will be sent when the server answers.`);
   }
 
-  /** What earlier attempts, or an earlier process, left behind. In order. */
-  async function flush(): Promise<void> {
+  /**
+   * What earlier attempts, or an earlier process, left behind. In order. Runners with a
+   * request under way can be passed over: one that hangs must not keep the Mac from polling.
+   */
+  async function flush(passOver = false): Promise<void> {
+    const busy = new Set(passOver ? [...sending.keys()].map((entry) => entry.runnerId) : []);
     for (const entry of deps.journal.entries()) {
-      if (delivering.has(entry)) continue;
+      if (busy.has(entry.runnerId)) continue;
       if (!(await deliver(entry))) return;
     }
   }
@@ -195,6 +246,18 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const prefix = name ? `${name}: ` : "";
     log(prefix + (result.removed ? "Cleanup complete." : `Cleanup incomplete: ${result.detail}`));
     await report(runnerId, { type: "cleanup", containerRemoved: result.removed, detail: result.detail });
+  }
+
+  /** Cleaning up as asked by the server, after a launch that is just winding down. One that is up is for `stop`. */
+  async function cleanUpAfter(runnerId: string): Promise<void> {
+    const current = launches.get(runnerId);
+    if (!current) return cleanUp(runnerId);
+    if (current.containerRunning || cleaning.has(runnerId)) return;
+    cleaning.add(runnerId);
+    void current.done
+      .then(() => cleanUp(runnerId))
+      .catch((error) => log(`${runnerId}: Cleanup failed: ${message(error)}`))
+      .finally(() => cleaning.delete(runnerId));
   }
 
   /** Reports a container that no launch is looking after as gone. */
@@ -275,7 +338,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       // A container too short-lived to be seen did still start.
       if (!containerId) await report(start.id, { type: "container_started", containerId: start.name });
       say(`Runner exited with code ${finished.exitCode}.`);
-      await report(start.id, { type: "container_exited", exitCode: finished.exitCode });
+      await report(start.id, { type: "container_exited", exitCode: finished.exitCode }, self.keptExit);
     }
     await cleanUp(start.id, start.name, self);
   }
@@ -302,33 +365,40 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   /** Watches a container this process did not start, as it would one it had. */
   function adopt(container: ContainerItem): void {
     const { runnerId, containerId } = container;
-    const self: Launch = {
-      runnerId,
-      name: runnerId,
-      stopRequested: false,
-      containerRunning: true,
-      started: true,
-      released: false,
-      done: Promise.resolve(),
-    };
+    const self = newLaunch(runnerId, runnerId, true);
     launches.set(runnerId, self);
     log(`${runnerId}: Keeping the container that is already running.`);
+    // Waited for from now on: once a container has been removed its exit code is lost.
+    let waiting = docker.wait(containerId);
     self.done = (async () => {
       await report(runnerId, { type: "adopted", containerId });
-      const waited = await docker.wait(containerId);
-      self.containerRunning = false;
-      const code = Number.parseInt(waited.stdout.trim(), 10);
-      const exitCode = waited.exitCode === 0 && Number.isSafeInteger(code) ? code : null;
-      if (exitCode === null) {
-        // Not being able to wait is not the same as the container having gone.
+      let exitCode: number | null = null;
+      for (;;) {
+        const waited = await waiting;
+        const code = Number.parseInt(waited.stdout.trim(), 10);
+        if (waited.exitCode === 0 && Number.isSafeInteger(code)) {
+          exitCode = code;
+          break;
+        }
+        // Not being able to wait is not the same as the container having gone: an engine
+        // that restarts ends every wait. Ask until it says which it is.
         const listed = await docker.list(runnerId);
-        if (listed.exitCode !== 0 || parseContainerList(listed.stdout).some((c) => c.state === "running")) {
-          log(`${runnerId}: Could not wait for the container; it is left as it is.`);
+        if (listed.exitCode === 0 && !parseContainerList(listed.stdout).some((c) => c.state === "running")) break;
+        if (self.stopRequested || signal.aborted) {
+          // Ctrl-C in a terminal ends the wait too. The runner is still removed and reported first.
+          if ((await removeContainers(runnerId)).removed) {
+            exitCode = 137;
+            break;
+          }
+          log(`${runnerId}: Could not remove the container; it is left as it is.`);
           return;
         }
+        await sleep(delayMs * REWAIT_UNITS, signal);
+        waiting = docker.wait(containerId);
       }
+      self.containerRunning = false;
       log(`${runnerId}: Runner exited${exitCode === null ? "" : ` with code ${exitCode}`}.`);
-      await report(runnerId, { type: "container_exited", exitCode });
+      await report(runnerId, { type: "container_exited", exitCode }, self.keptExit);
       await cleanUp(runnerId, runnerId, self);
     })()
       .catch((error) => log(`${runnerId}: Runner failed: ${message(error)}`))
@@ -348,6 +418,30 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     };
   }
 
+  /**
+   * What is here, and the journal to match: a container that ended a moment ago is
+   * unlisted before its launch has said so, and would read as one that was lost.
+   */
+  async function measuredWithExits() {
+    const found = await measured();
+    if (!found.inventoryOk) return found;
+    const present = new Set(found.containers.map((c) => c.runnerId));
+    const ending = [...launches.values()].filter((l) => l.started && !present.has(l.runnerId)).map((l) => l.exitKept);
+    if (ending.length) await Promise.race([Promise.all(ending), sleep(delayMs * EXIT_KNOWN_UNITS, AbortSignal.any([signal, interrupt.signal]))]);
+    return found;
+  }
+
+  /** What of the journal fits in one request. Anything older than that is sent first, by itself. */
+  async function journalToTell(): Promise<JournalEntry[]> {
+    const size = (entries: JournalEntry[]) => Buffer.byteLength(JSON.stringify(entries));
+    while (size(deps.journal.entries()) > MAX_RECONCILE_JOURNAL_BYTES) {
+      if (!(await send(deps.journal.entries()[0]!))) break;
+    }
+    const entries = deps.journal.entries();
+    while (size(entries) > MAX_RECONCILE_JOURNAL_BYTES) entries.pop();
+    return entries;
+  }
+
   /** Says what is really here, does exactly what the server answers, and says how that went. */
   async function reconcile(cause: ReconcileCause, gapMs: number): Promise<void> {
     // A ticket this process held across a sleep has expired.
@@ -358,12 +452,18 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         current.released = true;
       }
     }
+    era++;
+    const until = AbortSignal.any([signal, interrupt.signal]);
     const errors: Facts["errors"] = [];
     const host = await measureHost(deps.runner, deps.processArch, errors);
     const engine = await measureEngine(docker, deps.env, errors);
     engineOk = evaluateEngine(engine, errors.filter((e) => e.check.startsWith("engine"))).pass;
-    const found = await measured();
-    const sent = deps.journal.entries().filter((entry) => !delivering.has(entry));
+    // Before the containers are listed: a launch whose container appears meanwhile is then in
+    // both, never in neither, which would read as a launch that came to nothing.
+    const launching = [...launches.values()].filter((l) => !l.started && !l.stopRequested).map((l) => l.runnerId);
+    const found = await measuredWithExits();
+    // Those being retried as well: without them a container that ended reads as one that was lost.
+    const sent = await journalToTell();
     const answer = await client.reconcile(
       {
         workerVersion: VERSION,
@@ -374,12 +474,13 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         host,
         engine: { facts: engine, errors: errors.filter((e) => e.check.startsWith("engine")) },
         ...found,
-        launching: [...launches.values()].filter((l) => !l.started && !l.stopRequested).map((l) => l.runnerId),
+        launching,
         journal: sent,
       },
-      signal
+      until
     );
     for (const entry of sent) await deps.journal.remove(entry);
+    telling = false;
 
     // A launch the server has cancelled must never be claimed.
     for (const runnerId of answer.cancelled) {
@@ -401,8 +502,12 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         if (container) adopt(container);
       }
     }
+    const left = await measuredWithExits();
+    // What ended meanwhile is told before it is seen to be missing.
+    await flush();
+    era++;
     try {
-      await client.reconcileResult(answer.reconciliationId, { removed, ...(await measured()) });
+      await client.reconcileResult(answer.reconciliationId, { removed, ...left }, until);
     } catch (error) {
       if (!(error instanceof WorkerApiError && error.status === 409)) throw error;
       log("A newer reconciliation replaced this one.");
@@ -413,15 +518,32 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
   /** The early check the server asks for. Runs beside the loop: a first pull takes minutes. */
   function check(imageRef: string, trigger: "requested" | "image_changed"): void {
-    if (checking || !isValidImageRef(imageRef)) return;
-    checking = true;
+    if (!isValidImageRef(imageRef)) return;
+    if (checking) {
+      if (!measuring && trigger === "requested") askedAgain = imageRef;
+      return;
+    }
+    checking = measuring = true;
     void (async () => {
-      const verification = await collectFacts(deps.runner, { imageRef, env: deps.env, processArch: deps.processArch });
+      let verification: Facts;
+      let begun: number;
+      // Measured on both sides of a sleep or a reconciliation, it would pass for one made since.
+      do {
+        begun = era;
+        verification = await collectFacts(deps.runner, { imageRef, env: deps.env, processArch: deps.processArch });
+        noticeSleep();
+      } while (begun !== era && !signal.aborted);
+      measuring = false;
       lastImage = { ref: imageRef, id: verification.image.id, at: now() };
       await client.checks({ imageRef, verification, trigger });
     })()
       .catch((error) => log(`Could not send the image check: ${message(error)}`))
-      .finally(() => (checking = false));
+      .finally(() => {
+        checking = measuring = false;
+        const again = askedAgain;
+        askedAgain = null;
+        if (again !== null && !signal.aborted) check(again, "requested");
+      });
   }
 
   /** Another image behind the same name is looked at before anything is started from it. */
@@ -443,15 +565,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const present = await occupying();
     // An engine that is down is for the checks to report; they come before the second look.
     if (present && !present.has(start.id) && present.size >= limit) return decline(start, limit);
-    const self: Launch = {
-      runnerId: start.id,
-      name: start.name,
-      stopRequested: false,
-      containerRunning: false,
-      started: false,
-      released: false,
-      done: Promise.resolve(),
-    };
+    const self = newLaunch(start.id, start.name, false);
     launches.set(start.id, self);
     self.done = launch(start, self)
       .catch((error) => log(`${start.name}: Runner failed: ${message(error)}`))
@@ -528,14 +642,19 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   let lostAt: number | null = null;
 
   const detector = createWakeDetector(clocks, deps.wakeEveryMs);
-  const watchingSleep = setInterval(() => {
+  function noticeSleep(): void {
     const gap = detector.check();
     if (gap === null) return;
     log(`This Mac was asleep for about ${Math.round(gap / 1000)} s.`);
     owed = { cause: "wake", gapMs: gap };
+    era++;
     backoff.reset();
     interrupt.abort();
-  }, deps.wakeEveryMs ?? WAKE_EVERY_MS);
+  }
+  const watchingSleep = setInterval(noticeSleep, deps.wakeEveryMs ?? WAKE_EVERY_MS);
+  /** Reconciliations asked for one after another, with nothing else in between. */
+  let resyncs = 0;
+  const resyncBackoff = createBackoff(deps.random);
 
   /** Contact is gone, or the credential is: the only two ways a request here matters. */
   async function failed(error: unknown): Promise<void> {
@@ -557,18 +676,24 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       const reconciling = owed as Owed | null;
       if (reconciling) {
         owed = null;
+        telling = true;
         try {
           await reconcile(reconciling.cause, reconciling.gapMs);
           backoff.reset();
         } catch (error) {
           if (signal.aborted) break;
+          // Cut short on purpose, after a sleep, which is what is owed now.
+          if (interrupt.signal.aborted) continue;
           if (error instanceof WorkerApiError && error.status === 404) {
             log("The server cannot reconcile; update it to the same version as this worker.");
           } else {
             owed ??= reconciling;
+            telling = false;
             await failed(error);
             continue;
           }
+        } finally {
+          telling = false;
         }
       }
 
@@ -599,9 +724,15 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       lostAt = null;
       if (outage >= OUTAGE_RECONCILE_MS) owed ??= { cause: "contact_restored", gapMs: outage };
 
+      if (command.command !== "resync") {
+        resyncs = 0;
+        resyncBackoff.reset();
+      }
       switch (command.command) {
         case "resync":
           owed ??= { cause: "server_requested", gapMs: 0 };
+          // Something the last one could not settle: an engine that lists containers but not networks, say.
+          if (++resyncs > 1) await sleep((resyncBackoff.next() * delayMs) / 1000, AbortSignal.any([signal, interrupt.signal]));
           continue;
         case "check":
           check(command.imageRef, "requested");
@@ -620,11 +751,11 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
           if (RUNNER_ID_PATTERN.test(command.runnerId)) await retire(command.runnerId);
           break;
         case "cleanup":
-          if (!launches.has(command.runnerId) && RUNNER_ID_PATTERN.test(command.runnerId)) await cleanUp(command.runnerId);
+          if (RUNNER_ID_PATTERN.test(command.runnerId)) await cleanUpAfter(command.runnerId);
           break;
         case "none":
         default:
-          await flush();
+          await flush(true);
           await watchImage();
           // The server holds the poll; this only guards against a hot loop.
           await sleep(Math.min(delayMs, 250), AbortSignal.any([signal, interrupt.signal]));

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { holdsSecret } from "../../shared/scrub";
-import { launch, ready, report } from "../../tests/support";
+import { launch, pairHost, ready, report } from "../../tests/support";
 
 async function completedRun() {
   const { h, token } = await ready();
@@ -82,5 +82,14 @@ describe("qualification export", () => {
     expect(evidence.hosts[0].reconciliations.length).toBeGreaterThan(0);
     for (const line of text.split("\n")) expect(holdsSecret(line)).toBe(false);
     expect((await h.operator("GET", "/api/evidence/qualification?since=nope")).status).toBe(400);
+  });
+
+  test("covers a pairing that was ended by unpairing as well", async () => {
+    const { h } = await ready();
+    expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
+    await pairHost(h);
+    const evidence = await h.json(h.operator("GET", "/api/evidence/qualification?since=0"));
+    expect(evidence.hosts).toMatchObject([{ revoked: "unpaired" }, { revoked: null }]);
+    expect(evidence.hosts[0].reconciliations.length).toBeGreaterThan(0);
   });
 });

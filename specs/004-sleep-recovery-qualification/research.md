@@ -253,4 +253,7 @@ Filed by task with `gh api repos/get2knowio/running-man/issues` (`gh issue creat
 - A busy runner whose registration is missing but whose container runs is kept (`contracts/ownership.md`).
 - `findJobsTakenDuringGap` is part of `markInterrupted`; Docker listing is `list` and `networks` with parsers rather than one `inventory()`.
 - **Retry now** against an access refusal asks GitHub about access again.
+- The plist sets `AbandonProcessGroup`, so that a crashed worker's `docker run` is not sent SIGTERM and its container can be adopted; `StandardOutPath` is `/dev/null`, since the worker writes its own log. `service install`, `uninstall` and `stop` wait up to 70 s for the worker to end. A plist installed earlier changes only when `service install` is run again.
+- An outcome learnt after a sleep is sent inside the reconciliation, not ahead of it, which would lose its cause.
+- **Retry now** against an access refusal keeps the refusal while GitHub does not answer.
 - Assumed and unverified: a launch's `docker run` returns when its container disappears.

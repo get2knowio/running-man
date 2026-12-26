@@ -272,6 +272,8 @@ export type ReconcileCause = (typeof RECONCILE_CAUSES)[number];
 
 export const MAX_RECONCILE_ITEMS = 64;
 export const MAX_JOURNAL = 200;
+/** Leaves the rest of a reconciliation room within `MAX_RECONCILE_BODY_BYTES`. */
+export const MAX_RECONCILE_JOURNAL_BYTES = 24 * 1024;
 
 /** Something on the Mac that carries the `running-man.runner` label, as measured. */
 export interface ContainerItem {
@@ -313,7 +315,7 @@ export interface ReconcileRequest {
 
 export interface ReconcileResponse {
   reconciliationId: string;
-  state: "in_progress" | "waiting_for_github";
+  state: "in_progress" | "waiting_for_github" | "waiting_for_engine";
   decisions: Array<{ runnerId: string; action: "keep" | "remove" | "leave"; reason: string }>;
   cancelled: string[];
   journalAccepted: number;

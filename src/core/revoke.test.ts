@@ -55,6 +55,18 @@ describe("revoke", () => {
     expect((await view(h)).lastRevocation!.outstanding).toEqual([]);
   });
 
+  test("does not call a job interrupted that GitHub says succeeded, and records an interruption once", async () => {
+    const { h, up } = await idlePool();
+    for (const runner of up) h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    h.github.completeJob(up[0]!.name);
+    expect((await revoke(h, { confirm: true, confirmBusy: true })).status).toBe(200);
+    expect((await state(h, up[0]!.id)).interruption).toBeNull();
+    expect((await state(h, up[1]!.id)).interruption).toMatchObject({ interrupted: true, cause: "revoked", run: { known: true } });
+    const interruptions = async (id: string) => (await record(h, id)).events.filter((e: any) => e.type === "job_interrupted").length;
+    expect([await interruptions(up[0]!.id), await interruptions(up[1]!.id)]).toEqual([0, 1]);
+  });
+
   test("is accepted while the Mac is offline and GitHub unreachable, and finishes later", async () => {
     const { h } = await idlePool();
     h.clock.advance(5 * 60_000);

@@ -152,7 +152,9 @@ export class FakeMac implements CommandRunner {
     const line = argv.join(" ");
     for (const [prefix, stderr] of this.failures) if (line.startsWith(prefix)) return failed(stderr);
 
-    const [program, ...args] = argv;
+    const [path, ...args] = argv;
+    // As on macOS, where these three are.
+    const program = ["/usr/bin/security", "/bin/launchctl", "/usr/bin/id"].includes(path!) ? path!.split("/").at(-1) : path;
     if (program === "security") return this.security(args, options);
     if (program === "launchctl") return this.launchctl(args);
     if (program === "id") return ok(`${this.uid}\n`);

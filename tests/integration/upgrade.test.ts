@@ -9,8 +9,8 @@ const TOKEN = "token-issued-by-002";
 const ID = "rnr_from002";
 const NAME = "rm-mac-from002";
 
-/** The database as 002 leaves it, then opened by this release. */
-function upgraded(state: string, columns: Record<string, string | number | null> = {}) {
+/** The database as 002, or 003 after it, leaves it, then opened by this release. */
+function upgraded(state: string, columns: Record<string, string | number | null> = {}, from: 2 | 3 = 2) {
   const db = new Database(":memory:");
   db.run("PRAGMA foreign_keys=ON");
   migrate(db, 2);
@@ -27,6 +27,12 @@ function upgraded(state: string, columns: Record<string, string | number | null>
     runner_arch: "arm64", execution_method: "docker-container", image_ref: "ghcr.io/actions/actions-runner:latest", state, launch_id: "ticket",
     launch_issued_at: now, launch_expires_at: now + 120_000, created_at: now, created_by: "alice", updated_at: now, ...columns,
   });
+  if (from === 3) {
+    migrate(db, 3);
+    db.run("UPDATE hosts SET worker_version = '0.3.0', max_runners = 2");
+    db.run("UPDATE capacity SET enabled = 1, ever_enabled = 1, target = 2, launch_failures = 2, updated_at = ?, updated_by = 'alice'", [now]);
+    db.run("UPDATE runners SET created_by = 'pool', start_cause = 'fill'");
+  }
   migrate(db);
   const h = createHarness({ db });
   const register = () =>
@@ -94,5 +100,60 @@ describe("upgrading from 002", () => {
     const exchange = await reconcileMac(present, TOKEN, { running: [ID] });
     expect(exchange.decisions).toMatchObject([{ runnerId: ID, action: "remove" }]);
     expect((await record(present, ID)).runner.containerRemoved).toBe(true);
+  });
+});
+
+describe("upgrading with a runner under way", () => {
+  const claimed = { github_runner_id: 50, launch_claimed_at: 1_700_000_000_000 };
+
+  for (const from of [2, 3] as const) {
+    test.each(["requested", "verifying"])(`from 00${from}, %s: cancelled without asking GitHub for anything`, async (state) => {
+      const { h } = upgraded(state, {}, from);
+      expect((await reconcileMac(h, TOKEN)).cancelled).toEqual([ID]);
+      const { runner } = await record(h, ID);
+      expect(runner).toMatchObject({ state: "failed", containerRemoved: true, registrationRetired: true });
+      expect(runner.stateReason).toStartWith("launch_abandoned");
+      expect(h.github.jitCalls).toHaveLength(0);
+    });
+
+    test(`from 00${from}, starting with no container: its registration is withdrawn`, async () => {
+      const { h, register } = upgraded("starting", claimed, from);
+      register();
+      expect((await reconcileMac(h, TOKEN)).cancelled).toEqual([ID]);
+      expect((await record(h, ID)).runner.stateReason).toStartWith("launch_interrupted");
+      expect(h.github.runners.size).toBe(0);
+    });
+
+    test(`from 00${from}, busy: kept, and its job finishes`, async () => {
+      const { h, register } = upgraded("busy", claimed, from);
+      register();
+      h.github.takeJob(NAME);
+      expect((await reconcileMac(h, TOKEN, { running: [ID] })).decisions).toMatchObject([{ runnerId: ID, action: "keep" }]);
+      await h.reconciler.tick();
+      expect((await record(h, ID)).runner).toMatchObject({ state: "busy", interruption: null });
+      h.github.completeJob(NAME);
+      await report(h, TOKEN, ID, { type: "container_exited", exitCode: 0 });
+      expect((await record(h, ID)).runner).toMatchObject({ state: "finished", interruption: null });
+    });
+  }
+
+  test("an enabled 003 pool keeps what was asked for, and starts nothing until its worker is updated and has reconciled", async () => {
+    const { h, register } = upgraded("waiting", claimed, 3);
+    register();
+    await h.reconciler.tick();
+    const old = { workerVersion: "0.3.0", maxRunners: 2, inventoryOk: true, runners: [{ runnerId: ID, container: "running" }] };
+    expect(await h.json(h.worker("/poll", old, TOKEN))).toEqual({ command: "none" });
+    await h.reconciler.tick();
+    expect((await view(h)).runners.map((r) => r.id)).toEqual([ID]);
+    expect((await view(h)).capacity).toMatchObject({ enabled: true, target: 2, status: "needs_action" });
+
+    // Updated: it reconciles, is checked, and only then gets the second runner.
+    const commands: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      commands.push((await pollMac(h, TOKEN, 2, [ID])).command);
+      await h.reconciler.tick();
+    }
+    expect(commands).toContain("start");
+    expect((await view(h)).runners).toHaveLength(2);
   });
 });

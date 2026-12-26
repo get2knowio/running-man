@@ -140,7 +140,15 @@ export async function endRunner(core: Core, runnerId: string, state: "finished" 
 export function recordJob(core: Core, runnerId: string, job: JobMatch): void {
   const runner = getRunner(core.db, runnerId)!;
   const now = core.clock.now();
-  updateRunner(core.db, runnerId, { jobRunId: job.runId, jobId: job.jobId, jobUrl: job.url, jobConclusion: job.conclusion }, now);
+  // GitHub can say only later that a job believed lost had in fact finished.
+  const finished: RunnerPatch =
+    job.conclusion === "success" ? { jobInterruptedAt: null, interruptionCause: null, jobMayBeInterrupted: false } : {};
+  updateRunner(
+    core.db,
+    runnerId,
+    { jobRunId: job.runId, jobId: job.jobId, jobUrl: job.url, jobConclusion: job.conclusion, ...finished },
+    now
+  );
   if (runner.jobId === null) appendRunnerEvent(core.db, runnerId, "job_matched", now, { runId: job.runId, jobId: job.jobId });
   if (runner.jobId === null || runner.jobConclusion !== job.conclusion) core.bus.publish();
 }

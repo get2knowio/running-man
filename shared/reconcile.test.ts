@@ -7,6 +7,7 @@ const record = (overrides: Partial<RunnerRecordView> = {}): RunnerRecordView => 
   name: "rm-mac-aaaaaa",
   hostId: "host_1",
   githubRunnerId: 7,
+  inListedRepo: true,
   claimed: true,
   state: "waiting",
   stopRequested: false,
@@ -71,6 +72,14 @@ describe("the decision table", () => {
   test("keeps a running, registered runner", () => {
     expect(run().items).toEqual([{ runnerId: "rnr_a", action: "keep", reason: "registered and running" }]);
     expect(run().end).toEqual([]);
+  });
+
+  test("a runner of another repository with the same GitHub id claims nothing", () => {
+    const old = record({ id: "rnr_old", name: "rm-mac-oooooo", state: "finished", inListedRepo: false });
+    const result = run({ records: [old, record()] });
+    expect(result.items).toEqual([{ runnerId: "rnr_a", action: "keep", reason: "registered and running" }]);
+    expect(result.end).toEqual([]);
+    expect(result.withdraw).toEqual([]);
   });
 
   test("leaves a container it has no record of, and shows it", () => {

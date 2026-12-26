@@ -6,7 +6,7 @@
 import { listCapacityEvents, MAC_LIMIT } from "../db/capacity";
 import { listRunnerEvents, listSecurityEvents, scrubText } from "../db/events";
 import { contactEpisodes, listHostEvents } from "../db/host-events";
-import { getHost, getPairedHost, listRevokedHosts, type Host } from "../db/hosts";
+import { getHost, getPairedHost, listHosts, type Host } from "../db/hosts";
 import { listReconciliations } from "../db/reconciliations";
 import { VERSION } from "../../shared/version";
 import { getRunner, listHostRunners, type Runner } from "../db/runners";
@@ -165,7 +165,7 @@ export function buildPoolEvidence(core: Core, host: Host, since: number) {
  */
 export function buildQualificationEvidence(core: Core, since: number, includeRepo: boolean) {
   const paired = getPairedHost(core.db);
-  const hosts = [...listRevokedHosts(core.db), ...(paired ? [paired] : [])];
+  const hosts = listHosts(core.db);
   const runners = hosts.flatMap((host) => listHostRunners(core.db, host.id));
   const events = hosts.map((host) => listCapacityEvents(core.db, host.id, { since }));
   const { repo } = getSettings(core.db);

@@ -14,7 +14,18 @@ import type { ListedRunner } from "../github/client";
 import { noteRunnerAvailable } from "./backoff";
 import { runCapacityStep, type Listing } from "./capacity";
 import type { Core } from "./context";
-import { correlateJob, endRunner, failUnlaunched, finalizeExit, logState, recordJob, repoName, requestCleanup, yieldToJob } from "./lifecycle";
+import {
+  correlateJob,
+  endRunner,
+  EXIT_SETTLE_MS,
+  failUnlaunched,
+  finalizeExit,
+  logState,
+  recordJob,
+  repoName,
+  requestCleanup,
+  yieldToJob,
+} from "./lifecycle";
 import { markInterrupted } from "./interrupted";
 import { isSettled, noteContactLost } from "./reconcile";
 import { retryRevocations } from "./revoke";
@@ -29,6 +40,7 @@ export const CONCLUSION_WINDOW_MS = 5 * 60 * 1000;
 const CORRELATE_EVERY_MS = 15_000;
 /** The Mac never reported a container, so there is no job to find: a pool that keeps failing must not keep searching GitHub. */
 const NEVER_STARTED = /^(start_failed|container_start_timeout):/;
+const LOST_WITH_JOB = "container_lost: Contact with the Mac was lost and the job did not finish.";
 
 export function createReconciler(core: Core) {
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -36,6 +48,8 @@ export function createReconciler(core: Core) {
   let again = false;
   let lastInContact: boolean | null = null;
   const offlineSince = new Map<string, number>();
+  /** When GitHub was first seen to have let go of a busy runner whose Mac is away. */
+  const letGoSince = new Map<string, number>();
   const correlatedAt = new Map<string, number>();
   const searchedAt = new Map<string, number>();
 
@@ -198,6 +212,7 @@ export function createReconciler(core: Core) {
       if (current.state === "busy") await endedWhileOffline(runner.id, status === null);
       return;
     }
+    letGoSince.delete(runner.id);
     // Back but not yet reconciled: it says what happened itself.
     if (!settled) {
       offlineSince.delete(runner.id);
@@ -215,12 +230,31 @@ export function createReconciler(core: Core) {
   /** A busy runner of an out-of-contact Mac ends when its job has concluded or GitHub has let it go. */
   async function endedWhileOffline(runnerId: string, unregistered: boolean): Promise<void> {
     const { jobConclusion } = await correlateJob(core, runnerId);
-    if (jobConclusion === null && !unregistered) return;
+    if (jobConclusion === null) {
+      if (!unregistered) return;
+      // GitHub lets a one-job runner go as its job ends, and may say how it ended only later.
+      const now = core.clock.now();
+      const since = letGoSince.get(runnerId) ?? now;
+      letGoSince.set(runnerId, since);
+      if (now - since < EXIT_SETTLE_MS) return;
+    }
+    letGoSince.delete(runnerId);
     if (isTerminal(getRunner(core.db, runnerId)!.state)) return;
     requestCleanup(core, runnerId);
     if (jobConclusion === "success") return endRunner(core, runnerId, "finished", null);
     await markInterrupted(core, runnerId, "contact_lost");
-    return endRunner(core, runnerId, "failed", "container_lost: Contact with the Mac was lost and the job did not finish.");
+    return endRunner(core, runnerId, "failed", LOST_WITH_JOB);
+  }
+
+  /** Ends a runner that took a job while nobody could see it. False when no job is found. */
+  async function tookJobUnseen(runnerId: string): Promise<boolean> {
+    await markInterrupted(core, runnerId, "contact_lost");
+    const { jobId, jobConclusion } = getRunner(core.db, runnerId)!;
+    if (jobId === null) return false;
+    requestCleanup(core, runnerId);
+    if (jobConclusion === "success") await endRunner(core, runnerId, "finished", null);
+    else await endRunner(core, runnerId, "failed", LOST_WITH_JOB);
+    return true;
   }
 
   /**
@@ -232,11 +266,17 @@ export function createReconciler(core: Core) {
     if (host.lastSeenAt === null || now - host.lastSeenAt < OFFLINE_WITHDRAW_MS) return;
     const withdrawn: string[] = [];
     for (const runner of listActiveRunners(core.db, host.id)) {
-      if ((runner.state !== "waiting" && runner.state !== "starting") || runner.githubRunnerId === null) continue;
+      if ((runner.state !== "waiting" && runner.state !== "starting") || runner.launchClaimedAt === null) continue;
       if (runner.retireRequestedAt !== null) continue;
+      let gone = false;
       if (runner.registrationRetired !== true) {
         try {
-          if ((await core.github.retireIdleRunner(repoName(core, runner), runner.githubRunnerId)) === "busy") {
+          const repo = repoName(core, runner);
+          // The server may have stopped before GitHub's answer to the claim was saved.
+          const githubRunnerId = runner.githubRunnerId ?? (await core.github.findRunnerId(repo, runner.name));
+          gone = runner.githubRunnerId !== null && (await core.github.getRunner(repo, runner.githubRunnerId)) === null;
+          if (githubRunnerId !== null && runner.githubRunnerId === null) updateRunner(core.db, runner.id, { githubRunnerId }, now);
+          if (githubRunnerId !== null && !gone && (await core.github.retireIdleRunner(repo, githubRunnerId)) === "busy") {
             // It took a job just before the Mac went away.
             if (transition(core.db, runner.id, ["starting", "waiting"], "busy", core.clock.now(), { event: "busy" })) {
               logState(core, runner.id);
@@ -251,6 +291,8 @@ export function createReconciler(core: Core) {
       }
       // The Mac came back while GitHub was answering: reconciliation settles the rest.
       updateRunner(core.db, runner.id, { registrationRetired: true }, core.clock.now());
+      // GitHub lets a one-job runner go by itself only after its job: it took one unseen (FR-027).
+      if (gone && (await tookJobUnseen(runner.id))) continue;
       appendRunnerEvent(core.db, runner.id, "withdrawn_offline", core.clock.now());
       await endRunner(core, runner.id, "failed", "withdrawn_while_offline: The Mac had been out of contact for 10 minutes.");
       withdrawn.push(runner.id);

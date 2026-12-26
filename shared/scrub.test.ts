@@ -17,6 +17,10 @@ describe("scrubText", () => {
     expect(holdsSecret(secret)).toBe(true);
   });
 
+  test("masks every part of a token made of several", () => {
+    expect(scrubText("got ghs_42_eyJhbGci.eyJpc3Mi-x.c2lnbmF0dXJl_1 now")).toBe("got [redacted] now");
+  });
+
   test.each(["sha256:" + "a".repeat(64), "rm-mac-abc123", "rnr_abc", "-".repeat(150), "| --- | --- |", "bearer token"])(
     "leaves %s alone",
     (text) => {

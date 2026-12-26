@@ -176,6 +176,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
     storeReport(getHost(core.db, host.id)!, report);
     // Before anything else: has this worker process said what it has?
     const current = getHost(core.db, host.id)!;
+    const resync = { command: "resync" } satisfies PollResponse;
     if (supportsReconcile(current.workerVersion)) {
       const engineBack = current.reconcileState === "waiting_for_engine" && report.inventory.ok;
       if (
@@ -185,7 +186,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
         engineBack
       ) {
         if (current.reconcileState !== "required") setReconcileState(core.db, host.id, "required");
-        return c.json({ command: "resync" } satisfies PollResponse);
+        return c.json(resync);
       }
     }
     const signal = c.req.raw.signal;
@@ -216,7 +217,10 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       while (!signal.aborted && !superseded) {
         changed = false;
         // Unpairing while the request is held ends it.
-        if (getPairedHost(core.db)?.id !== host.id) break;
+        const paired = getPairedHost(core.db);
+        if (paired?.id !== host.id) break;
+        // What this poll said is out of date: nothing is derived from it.
+        if (supportsReconcile(paired.workerVersion) && paired.reconcileState === "required") return c.json(resync);
         const command = nextCommand(core, host, report.inventory.runners);
         if (command.command !== "none") return c.json(command);
         if (expired || holdMs === 0) break;

@@ -4,9 +4,8 @@ import { appendRunnerEvent } from "../db/events";
 import { appendHostEvent } from "../db/host-events";
 import { getPairedHost, listRevokedHosts, revokeHost as revokeCredential } from "../db/hosts";
 import { ACTIVE_STATES, getRunner, isTerminal, listHostRunners, transition, updateRunner } from "../db/runners";
-import { markInterrupted } from "./interrupted";
 import { AppError, type Core } from "./context";
-import { logState, repoName } from "./lifecycle";
+import { correlateJob, logState, repoName } from "./lifecycle";
 import { errorMessage } from "./log";
 
 /** How long between attempts at a registration GitHub will not yet let go. */
@@ -46,7 +45,6 @@ export async function revokeHost(core: Core, operator: string, options: { confir
   for (const runner of busy) {
     // Recorded after the fact: the state no longer says it was busy.
     updateRunner(core.db, runner.id, { jobInterruptedAt: now, interruptionCause: "revoked" }, now);
-    appendRunnerEvent(core.db, runner.id, "job_interrupted", now, { cause: "revoked" });
     logState(core, runner.id);
   }
   core.sent.clear();
@@ -57,15 +55,14 @@ export async function revokeHost(core: Core, operator: string, options: { confir
   core.kick();
 }
 
+/** Already marked as interrupted; this finds out which run it was, and whether it had in fact finished. */
 async function lookForJob(core: Core, runnerId: string): Promise<void> {
-  const runner = getRunner(core.db, runnerId)!;
-  if (runner.jobId !== null) return;
-  // Already marked; this only finds out which run it was.
-  updateRunner(core.db, runnerId, { jobInterruptedAt: null }, core.clock.now());
-  await markInterrupted(core, runnerId, "revoked");
-  if (getRunner(core.db, runnerId)!.jobInterruptedAt === null) {
-    updateRunner(core.db, runnerId, { jobInterruptedAt: runner.jobInterruptedAt }, core.clock.now());
-  }
+  let runner = getRunner(core.db, runnerId)!;
+  if (runner.jobConclusion === null) runner = await correlateJob(core, runnerId);
+  if (runner.jobConclusion === "success") {
+    updateRunner(core.db, runnerId, { jobInterruptedAt: null, interruptionCause: null }, core.clock.now());
+  } else appendRunnerEvent(core.db, runnerId, "job_interrupted", runner.jobInterruptedAt!, { cause: "revoked" });
+  core.bus.publish();
 }
 
 /** Withdraws what revoked Macs still have registered. One GitHub calls busy is asked about again later. */

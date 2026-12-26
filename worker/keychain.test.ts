@@ -14,12 +14,12 @@ describe("keychain", () => {
     expect(await keychain.read("host_1")).toBeNull();
     for (const call of mac.calls) expect(call.argv.join(" ")).not.toContain(TOKEN);
     expect(mac.calls[0]).toEqual({
-      argv: ["security", "-i"],
+      argv: ["/usr/bin/security", "-i"],
       env: undefined,
       stdin: `add-generic-password -U -s ${KEYCHAIN_SERVICE} -a host_1 -w ${TOKEN}\n`,
     });
-    expect(mac.calls[1]!.argv).toEqual(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", "host_1", "-w"]);
-    expect(mac.calls[3]!.argv).toEqual(["security", "delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", "host_1"]);
+    expect(mac.calls[1]!.argv).toEqual(["/usr/bin/security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", "host_1", "-w"]);
+    expect(mac.calls[3]!.argv).toEqual(["/usr/bin/security", "delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", "host_1"]);
   });
 
   test("fails clearly, without quoting the secret, when macOS does not keep it", async () => {
@@ -32,9 +32,12 @@ describe("keychain", () => {
     expect(error!.message).not.toContain(TOKEN);
   });
 
-  test("refuses a value that would be read as part of the command", async () => {
+  test("refuses, before running anything, a token or account that would be read as part of the command", async () => {
     const mac = new FakeMac();
-    await expect(createKeychain(mac).write("host_1", "a b\ndelete-keychain")).rejects.toThrow("unexpected shape");
+    for (const bad of ["a b\ndelete-keychain", "a\n", 'a"b', "a'b", "a b", "a\\b", "$(id)", "a;b", ""]) {
+      await expect(createKeychain(mac).write("host_1", bad)).rejects.toThrow("unexpected shape");
+      await expect(createKeychain(mac).write(bad, TOKEN)).rejects.toThrow("unexpected shape");
+    }
     expect(mac.calls).toHaveLength(0);
   });
 });

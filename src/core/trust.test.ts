@@ -280,6 +280,24 @@ describe("a repository that may no longer be served", () => {
     expect((await state(h, runner.id)).retireReason).toBe("repository_untrusted");
   });
 
+  test("Retry now asks GitHub again, and no answer is not a yes", async () => {
+    const { h, token, ids } = await idle();
+    goPublic(h);
+    await elapse(h, token, 65_000, 2, ids);
+    expect(h.core.access.refusal()).toBe("repo_not_private");
+    h.github.unreachable = true;
+    expect((await h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
+    expect(h.core.access.refusal()).toBe("repo_not_private");
+    expect(pool(h).status).toBe("needs_action");
+    // Still something to retry; and still public, it is refused again.
+    h.github.unreachable = false;
+    expect((await h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
+    expect(h.core.access.refusal()).toBe("repo_not_private");
+    h.github.repos.forEach((repo) => (repo.private = true));
+    expect((await h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
+    expect(h.core.access.refusal()).toBeNull();
+  });
+
   test("no answer that was under way overrides what a claim has just learned", async () => {
     const { h, token } = await ready();
     await enable(h, token);

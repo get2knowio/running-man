@@ -351,10 +351,18 @@ function recoveryAction(capacity: { holdKind: string | null; holdCode: string | 
 function holdSentence(capacity: { holdKind: string | null; holdCode: string | null; holdDetail: string | null }): string {
   const what =
     capacity.holdKind === "too_many_failures"
-      ? "Ten launches in a row have failed"
+      ? "Ten attempts in a row have failed"
       : `Launching has stopped: ${capacity.holdCode}`;
   const observed = capacity.holdDetail ? ` (observed: ${capacity.holdDetail})` : "";
   return `${what}${observed}. ${recoveryAction(capacity)}`;
+}
+
+/** What a listed registration can belong to: ids are the repository's own, so only its runners. */
+function ownersIn(core: Core, repoFullName: string) {
+  const { repo } = getSettings(core.db);
+  return listAllRunners(core.db)
+    .filter((r) => (r.repoId === repo?.id ? repo.fullName : r.repoFullName) === repoFullName)
+    .map((r) => ({ name: r.name, githubRunnerId: r.githubRunnerId, claimed: r.launchClaimedAt !== null, hostId: r.hostId }));
 }
 
 export function counts(core: Core, host: Host): Snapshot["counts"] {
@@ -363,12 +371,7 @@ export function counts(core: Core, host: Host): Snapshot["counts"] {
   const listing = core.listing;
   let github = null;
   if (listing) {
-    const all = listAllRunners(core.db).map((r) => ({
-      name: r.name,
-      githubRunnerId: r.githubRunnerId,
-      claimed: r.launchClaimedAt !== null,
-      hostId: r.hostId,
-    }));
+    const all = ownersIn(core, listing.repoFullName);
     const owned = listing.runners.map((entry) => ownsRegistration(entry, all));
     github = {
       owned: owned.filter((r) => r?.hostId === host.id).length,
@@ -396,7 +399,7 @@ function unrecognised(core: Core, host: Host): Unrecognised {
   let registrations: Unrecognised["registrations"] = [];
   const listing = core.listing;
   if (listing) {
-    const all = listAllRunners(core.db).map((r) => ({ name: r.name, githubRunnerId: r.githubRunnerId, claimed: r.launchClaimedAt !== null }));
+    const all = ownersIn(core, listing.repoFullName);
     registrations = listing.runners
       .filter((entry) => looksLikeOurs(entry.name) && !ownsRegistration(entry, all))
       .map((entry) => ({ name: entry.name, settingsUrl: settingsUrl(listing.repoFullName) }));
