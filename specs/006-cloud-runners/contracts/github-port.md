@@ -1,0 +1,47 @@
+# Contract: What Running Man Asks of GitHub
+
+Additions to `GitHubPort` (`src/github/client.ts`) and to the credential store (`src/github/credentials.ts`). Every method has an implementation over GitHub's REST interface and one in the in-memory fake (`src/github/fake.ts`); tests use the fake by injection. Sources and confidence for each request are in [research.md](../research.md) R2–R6.
+
+## Requests and the permission each needs
+
+| Method | Request | Token | Permission | Confidence |
+| --- | --- | --- | --- | --- |
+| `variableAccess()` → `none \| read \| write` | none — read from the installation token's `permissions.actions_variables` | installation | — | key name: secondary (C-14) |
+| `getVariable(repo, name)` → `{ value, updatedAt } \| null` | `GET /repos/{owner}/{repo}/actions/variables/{name}` (404 → `null`) | installation | Repository **Variables: read** | primary |
+| `setVariable(repo, name, value)` | `PATCH …/variables/{name}`; on 404 `POST …/variables` | installation | Repository **Variables: write** | primary |
+| `deleteVariable(repo, name)` | `DELETE …/variables/{name}` (404 = done) | installation | Repository **Variables: write** | primary |
+| `listRuns(repo, { status \| createdSince })` | `GET /repos/{owner}/{repo}/actions/runs?status=…&created=…&per_page=…` | installation | Repository **Actions: read** (already held) | primary |
+| `listRunJobs(repo, runId)` | `GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs?per_page=100` | installation | Repository **Actions: read** | primary |
+| `organizationBillingUsage(org, year, month)` | `GET /organizations/{org}/settings/billing/usage?year=&month=` | installation | Organization **Administration: read** (optional) | primary, contradicted (C-20) |
+| `listInstallations()` | `GET /app/installations` | App JWT | — | primary |
+| `getApp()` → `{ slug, owner, permissions }` | `GET /app` | App JWT | — | primary |
+| `installationToken(installationId)` | `POST /app/installations/{id}/access_tokens` (existing, now per installation) | App JWT | — | primary |
+| `listPrivateRepos(installationId)` | `GET /installation/repositories` (existing, now per accepted installation) | that installation | — | primary |
+
+With a **supplied token** (not the App), through `src/usage/github-billing.ts`, not through `GitHubPort`:
+
+| Request | For | Confidence |
+| --- | --- | --- |
+| `GET /users/{username}/settings/billing/usage?year=&month=` | a repository owned by a personal account | endpoint primary; which kind of token is accepted: unverified (C-21) |
+| `GET /organizations/{org}/settings/billing/usage?year=&month=` | an organization that has not granted the App the optional permission | same |
+
+## Requests Running Man never makes
+
+Cancelling, re-running or deleting a workflow run or job; creating or changing workflows or files; anything on organization or environment variables; anything on secrets; registering, removing or changing runners other than its own (unchanged from 004); changing the App's registration (GitHub offers no interface for it); suspending or deleting an installation; creating or changing GitHub budgets.
+
+A test asserts that the fake recorded none of the forbidden calls across the whole suite of this feature (SC-011).
+
+## Behaviour required of every method
+
+- **Typed failures**: `not_permitted` (403 that is not a rate limit, or the permission level is too low), `rate_limited` (the existing `isRateLimited`), `gone` (installation or repository), `unreachable` (network, timeout, 5xx). A caller never sees GitHub's message text.
+- **Timeout**: the existing 20 seconds.
+- **Request budget**: every request above except the App-JWT ones is charged to the 600-an-hour bucket (`src/core/request-budget.ts`) with a priority; a refused charge is a `skipped` result, not an error.
+- **No value in logs**: variable values are logged as their length and derived state only; tokens never.
+
+## The fake
+
+- Variables per repository with `updatedAt`; a permission level (`none`, `read`, `write`) per installation; `changeOutside(name, value | null)`; a counter of every write and delete.
+- Runs and jobs with `labels`, `status`, `created_at`, `started_at`, `completed_at`, `runner_id`, `runner_name`, `runner_group_name`; helpers `queueJob(labels)`, `assign(jobId, runner)`, `complete(jobId, at)`.
+- Installations with `account`, `target_type`, `repository_selection`, `permissions`, `suspended`; the App's `owner` and requested `permissions`.
+- Organization billing usage items per month; switches for `not_permitted` and `unreachable` per method.
+- A log of every request, by method, for the request-budget and "never makes" tests.
