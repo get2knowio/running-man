@@ -61,19 +61,30 @@ server uses a private certificate authority. The pairing is stored in
 running-man-worker run
 ```
 
-The dashboard shows the Mac as **in contact**. **Start one runner** now runs one
-disposable container for one job.
+The dashboard shows the Mac as **in contact**. **Start** there now keeps
+disposable runners ready, each for one job ([capacity](./capacity.md)).
 
-- **Stop:** press Ctrl-C. An active runner container is removed and reported first.
-- **Status:** `running-man-worker status`.
+- **Stop:** press Ctrl-C. Every runner container is removed and reported first,
+  including one that is running a job. To let jobs finish, **Drain** first.
+- **Status:** `running-man-worker status`, which also shows the limit and the
+  runner containers present.
+- **Limit:** `running-man-worker limit [<1-8>]` sets the most runners this Mac
+  runs at once. It is 1 until you raise it, and only this command changes it.
 - **Unpair:** choose **Unpair** in the dashboard (this revokes the credential),
   then `running-man-worker unpair` on the Mac (this deletes the local file).
 
 ## What it does with Docker
 
 Only `context inspect`, `info`, `image inspect`, `pull --platform linux/arm64`,
-`run`, `ps` and `rm -f`. No host paths or sockets are mounted and nothing is
-privileged. The runner's one-job configuration is passed to the container in its
+`run`, `ps` and `rm -f`, plus four more:
+
+- `network create` and `network rm`: one private network per runner, so
+  concurrent job containers cannot reach each other;
+- `network ls`: to find networks left over from an earlier run;
+- `top`: to see whether a job is executing before removing an idle runner.
+
+No host paths or sockets are mounted and nothing is privileged. The runner's
+one-job configuration is passed to the container in its
 environment, so it is visible to the job and to anyone who can run
 `docker inspect` on your Mac while it runs.
 

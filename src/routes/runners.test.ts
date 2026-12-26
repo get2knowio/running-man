@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { claim, launch, poll, ready, record, report, startAndDeliver } from "../../tests/support";
+import { claim, launch, poll, ready, record, report, startAndDeliver, startOne } from "../../tests/support";
 
 describe("operator runner routes", () => {
   test("require an operator", async () => {
     const { h, token } = await ready();
     const runner = await launch(h, token);
     for (const [method, path] of [
-      ["POST", "/api/runners"],
+      ["PUT", "/api/capacity"],
+      ["GET", "/api/capacity/evidence"],
       ["GET", `/api/runners/${runner.id}`],
       ["POST", `/api/runners/${runner.id}/stop`],
       ["POST", `/api/runners/${runner.id}/cleanup`],
@@ -33,7 +34,7 @@ describe("operator runner routes", () => {
 describe("worker poll and events", () => {
   test("delivers start once and marks the runner verifying", async () => {
     const { h, token } = await ready();
-    await h.operator("POST", "/api/runners", {});
+    startOne(h);
     const first = await poll(h, token);
     expect(first).toMatchObject({ command: "start", runner: { imageRef: "ghcr.io/actions/actions-runner:latest" } });
     expect(await poll(h, token)).toEqual({ command: "none" });
@@ -44,7 +45,7 @@ describe("worker poll and events", () => {
     const { h, token } = await ready({ pollHoldMs: 5_000 });
     const held = poll(h, token);
     await Bun.sleep(20);
-    await h.operator("POST", "/api/runners", {});
+    startOne(h);
     expect(await held).toMatchObject({ command: "start" });
   });
 
@@ -54,7 +55,7 @@ describe("worker poll and events", () => {
     await Bun.sleep(20);
     const current = poll(h, token);
     await Bun.sleep(20);
-    await h.operator("POST", "/api/runners", {});
+    startOne(h);
     expect(await abandoned).toEqual({ command: "none" });
     expect(await current).toMatchObject({ command: "start" });
   });

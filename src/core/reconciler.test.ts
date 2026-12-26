@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { claim, createHarness, launch, poll, ready, record, report, startAndDeliver, type Harness } from "../../tests/support";
+import { listActiveRunners } from "../db/runners";
+import { bringUp, claim, createHarness, enable, launch, poll, ready, record, report, startAndDeliver, type Harness } from "../../tests/support";
 
 const state = async (h: Harness, id: string) => (await record(h, id)).runner;
 
@@ -37,6 +38,43 @@ describe("reconciler", () => {
     expect(done.job.conclusion).toBe("failure");
     const events = (await record(h, runner.id)).events.map((e: any) => e.type);
     for (const type of ["online", "busy", "job_matched", "container_exited", "cleanup_registration"]) expect(events).toContain(type);
+  });
+
+  test("advances several runners independently from one listing per tick", async () => {
+    const { h, token } = await ready();
+    await enable(h, token, 3);
+    const [a, b, c] = await bringUp(h, token, 3, { online: false });
+    h.github.goOnline(a!.name);
+    h.github.takeJob(b!.name);
+    const before = h.github.listCalls;
+    await h.reconciler.tick();
+    expect(h.github.listCalls - before).toBe(1);
+    expect((await Promise.all([a, b, c].map((r) => state(h, r!.id)))).map((r) => r.state)).toEqual(["waiting", "busy", "starting"]);
+  });
+
+  test("collects the conclusions of several ended runners", async () => {
+    const { h, token } = await ready();
+    await enable(h, token, 3);
+    const up = await bringUp(h, token, 3);
+    for (const runner of up) h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    for (const runner of up) await report(h, token, runner.id, { type: "container_exited", exitCode: 0 });
+    for (const runner of up) h.github.jobs.set(runner.name, { ...h.github.jobs.get(runner.name)!, conclusion: "success" });
+    h.clock.advance(20_000);
+    await h.reconciler.tick();
+    for (const runner of up) expect((await state(h, runner.id)).job.conclusion).toBe("success");
+  });
+
+  test("keeps the exit code, and a GitHub error changes no state", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.goOnline(runner.name);
+    await h.reconciler.tick();
+    h.github.failing.add("listRunners");
+    await h.reconciler.tick();
+    expect((await state(h, runner.id)).state).toBe("waiting");
+    await report(h, token, runner.id, { type: "container_exited", exitCode: 137 });
+    expect((await state(h, runner.id)).processExitCode).toBe(137);
   });
 
   test("goes straight to busy when the job arrives between ticks", async () => {
@@ -116,7 +154,7 @@ describe("reconciler", () => {
     const runner = await launch(h, token);
     h.github.goOnline(runner.name);
     await h.reconciler.tick();
-    h.github.failing.add("getRunner");
+    h.github.failing.add("listRunners");
     await elapse(h, token, 10 * 60 * 1000);
     expect((await state(h, runner.id)).state).toBe("waiting");
   });
@@ -126,7 +164,7 @@ describe("reconciler", () => {
     const runner = await launch(h, token);
     h.github.goOnline(runner.name);
     await h.reconciler.tick();
-    for (const method of ["getRunner", "deleteRunner"] as const) h.github.failing.add(method);
+    for (const method of ["getRunner", "listRunners", "deleteRunner"] as const) h.github.failing.add(method);
     h.clock.advance(10 * 60 * 1000);
     await h.reconciler.tick();
     // Without a stop the job may well still be running.
@@ -140,6 +178,14 @@ describe("reconciler", () => {
     const after = await state(h, runner.id);
     expect(after).toMatchObject({ state: "failed", registrationRetired: false, containerRemoved: null });
     expect(after.stateReason).toStartWith("host_lost");
+
+    // The container may still be up and registered: unpairing now would leave it taking jobs unseen.
+    const refused = await h.operator("DELETE", "/api/host");
+    expect(refused.status).toBe(409);
+    expect((await h.json(refused)).message).toContain(`registration of ${runner.name}`);
+    h.github.failing.clear();
+    await h.operator("POST", `/api/runners/${runner.id}/cleanup`, {});
+    expect(h.github.runners.size).toBe(0);
     expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
   });
 
@@ -177,7 +223,7 @@ describe("reconciler", () => {
     await poll(restarted, token);
     await restarted.reconciler.tick();
     expect((await state(restarted, runner.id)).state).toBe("busy");
-    expect((await restarted.operator("POST", "/api/runners", {})).status).toBe(409);
+    expect(listActiveRunners(restarted.db)).toHaveLength(1);
   });
 
   test("finishes a run whose exit was recorded just before a restart", async () => {
@@ -218,16 +264,55 @@ describe("reconciler", () => {
     await report(h, token, runner.id, { type: "container_exited", exitCode: 0 });
     const ended = await state(h, runner.id);
     expect(ended.state).toBe("finished");
-    expect(ended.job).toBeNull();
+    expect(ended.job).toEqual({ known: false });
 
     h.clock.advance(60_000);
     await h.reconciler.tick();
-    expect((await state(h, runner.id)).job).toBeNull();
+    expect((await state(h, runner.id)).job).toEqual({ known: false });
 
     h.github.jobs.set(runner.name, { runId: 11, jobId: 22, url: "https://github.test/job", conclusion: "success" });
     h.clock.advance(60_000);
     await h.reconciler.tick();
     expect((await state(h, runner.id)).job).toMatchObject({ runId: 11, jobId: 22, conclusion: "success" });
+  });
+
+  test("searches GitHub for no job on a runner whose container never started", async () => {
+    const { h, token } = await ready();
+    const runner = await startAndDeliver(h, token);
+    await claim(h, token, runner);
+    await report(h, token, runner.id, { type: "start_failed", reason: "docker: no space left" });
+    let scans = 0;
+    const scan = h.github.findJobsForRunners.bind(h.github);
+    h.github.findJobsForRunners = (...args) => (scans++, scan(...args));
+    await elapse(h, token, 2 * 60 * 1000);
+    expect(scans).toBe(0);
+  });
+
+  test("searches a repository at most every 15 seconds, and less often the longer ago a runner ended", async () => {
+    const { h, token } = await ready();
+    await enable(h, token, 3);
+    const up = await bringUp(h, token, 3);
+    await h.operator("PUT", "/api/capacity", { enabled: false });
+    const scans: number[] = [];
+    const scan = h.github.findJobsForRunners.bind(h.github);
+    h.github.findJobsForRunners = (...args) => (scans.push(h.clock.now()), scan(...args));
+    // They end one tick apart, so none is due when another is.
+    for (const runner of up) {
+      await report(h, token, runner.id, { type: "container_exited", exitCode: 1 });
+      await report(h, token, runner.id, { type: "cleanup", containerRemoved: true });
+      h.clock.advance(5000);
+      await h.reconciler.tick();
+    }
+    const ended = h.clock.now();
+    while (h.clock.now() < ended + 5 * 60_000) {
+      h.clock.advance(5000);
+      await h.reconciler.tick();
+    }
+    const gaps = scans.slice(1).map((at, i) => at - scans[i]!);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(15_000);
+    // Every 15 seconds for 5 minutes would be 20.
+    expect(scans.length).toBeLessThanOrEqual(15);
+    expect(scans.at(-1)! - ended).toBeGreaterThan(2 * 60_000);
   });
 
   test("waits for GitHub to catch up before judging a clean exit", async () => {

@@ -299,3 +299,20 @@ export function evaluate(facts: Facts): Verdict {
 
   return { pass: reasons.length === 0, checks, reasons };
 }
+
+export interface EngineVerdict {
+  pass: boolean;
+  code: RefusalCode | null;
+  observed: string;
+  message: string;
+}
+
+/** The two engine checks alone, for what the Mac reports between starts. */
+export function evaluateEngine(engine: Facts["engine"], errors: Facts["errors"]): EngineVerdict {
+  const facts = { ...parseFacts({}), engine, errors };
+  const results = evaluate(facts).checks.filter((c) => c.check === "engine_location" || c.check === "engine_architecture");
+  const failed = results.find((c) => c.status !== "pass");
+  if (failed) return { pass: false, code: failed.code, observed: failed.observed, message: failed.message };
+  const architecture = results.find((c) => c.check === "engine_architecture")!;
+  return { pass: true, code: null, observed: `local, ${architecture.observed}`, message: "The container engine is available." };
+}

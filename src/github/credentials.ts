@@ -147,7 +147,11 @@ export function createCredentialStore({
       if (!app?.installation_id) throw new Error("Connect and install the GitHub App before managing runners.");
       const response = await appRequest(`/app/installations/${app.installation_id}/access_tokens`, { method: "POST" });
       if (!response.ok) {
-        throw Object.assign(new Error(`GitHub App token request failed (${response.status}).`), { status: response.status });
+        throw Object.assign(new Error(`GitHub App token request failed (${response.status}).`), {
+          status: response.status,
+          // Tells a rate limit from a refusal.
+          response: { headers: Object.fromEntries(response.headers) },
+        });
       }
       const data = (await response.json()) as { token?: string; expires_at?: string; permissions?: Record<string, string> };
       if (!data.token || !data.expires_at) throw new Error("GitHub App token response did not include a token.");

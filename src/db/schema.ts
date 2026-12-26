@@ -133,13 +133,56 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
       detail TEXT NOT NULL DEFAULT '{}'
     )`,
   ],
+  // 3: several runners at once, and the capacity the operator asks for.
+  [
+    `DROP INDEX runners_one_active`,
+    `CREATE INDEX runners_by_host_active ON runners (host_id) WHERE state NOT IN ('finished','failed')`,
+    `ALTER TABLE runners ADD COLUMN start_cause TEXT NOT NULL DEFAULT 'operator'`,
+    `ALTER TABLE runners ADD COLUMN state_changed_at INTEGER`,
+    `ALTER TABLE runners ADD COLUMN retire_requested_at INTEGER`,
+    `ALTER TABLE runners ADD COLUMN retire_reason TEXT`,
+    `ALTER TABLE runners ADD COLUMN cleanup_requested_at INTEGER`,
+    `ALTER TABLE runners ADD COLUMN process_exit_code INTEGER`,
+    `UPDATE runners SET state_changed_at = updated_at`,
+    `ALTER TABLE hosts ADD COLUMN max_runners INTEGER`,
+    `ALTER TABLE hosts ADD COLUMN max_runners_reported_at INTEGER`,
+    `ALTER TABLE hosts ADD COLUMN engine TEXT`,
+    `ALTER TABLE hosts ADD COLUMN engine_reported_at INTEGER`,
+    `ALTER TABLE hosts ADD COLUMN inventory TEXT`,
+    `ALTER TABLE hosts ADD COLUMN inventory_reported_at INTEGER`,
+    `CREATE TABLE capacity (
+      host_id TEXT PRIMARY KEY REFERENCES hosts(id),
+      enabled INTEGER NOT NULL DEFAULT 0,
+      target INTEGER NOT NULL DEFAULT 1 CHECK (target BETWEEN 1 AND 8),
+      ever_enabled INTEGER NOT NULL DEFAULT 0,
+      drain_requested_at INTEGER,
+      drained_confirmed_at INTEGER,
+      launch_failures INTEGER NOT NULL DEFAULT 0,
+      next_launch_at INTEGER,
+      last_failure_reason TEXT,
+      updated_at INTEGER NOT NULL DEFAULT 0,
+      updated_by TEXT NOT NULL DEFAULT ''
+    )`,
+    `CREATE TABLE capacity_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      host_id TEXT NOT NULL REFERENCES hosts(id),
+      at INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      by TEXT,
+      detail TEXT NOT NULL DEFAULT '{}'
+    )`,
+    `CREATE INDEX capacity_events_by_host ON capacity_events (host_id, id)`,
+    // Not enabled: an upgrade starts nothing.
+    `INSERT INTO capacity (host_id) SELECT id FROM hosts WHERE revoked_at IS NULL`,
+  ],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
-export function migrate(db: Database): void {
+/** `upTo` is for tests of the upgrade path. */
+export function migrate(db: Database, upTo = MIGRATIONS.length): void {
   const current = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
-  for (let version = current; version < MIGRATIONS.length; version++) {
+  for (let version = current; version < upTo; version++) {
     db.transaction(() => {
       for (const statement of MIGRATIONS[version]!) db.run(statement);
       db.run(`PRAGMA user_version = ${version + 1}`);

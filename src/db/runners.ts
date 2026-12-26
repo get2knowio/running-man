@@ -1,6 +1,6 @@
 /** The runner state machine (data-model.md). All transitions are guarded updates. */
 import type { Database, SQLQueryBindings } from "bun:sqlite";
-import type { RunnerState } from "../../shared/snapshot";
+import type { RetireReason, RunnerState, StartCause } from "../../shared/snapshot";
 import type { Verdict, Facts } from "../../shared/verification";
 import { appendRunnerEvent, type RunnerEventType } from "./events";
 
@@ -50,6 +50,12 @@ export interface Runner {
   createdBy: string;
   updatedAt: number;
   endedAt: number | null;
+  startCause: StartCause;
+  stateChangedAt: number;
+  retireRequestedAt: number | null;
+  retireReason: RetireReason | null;
+  cleanupRequestedAt: number | null;
+  processExitCode: number | null;
 }
 
 /** Property name -> column, for the fields that change after creation. */
@@ -71,6 +77,11 @@ const PATCHABLE = {
   containerRemoved: "container_removed",
   registrationRetired: "registration_retired",
   endedAt: "ended_at",
+  stateChangedAt: "state_changed_at",
+  retireRequestedAt: "retire_requested_at",
+  retireReason: "retire_reason",
+  cleanupRequestedAt: "cleanup_requested_at",
+  processExitCode: "process_exit_code",
 } as const;
 
 export type RunnerPatch = Partial<Pick<Runner, keyof typeof PATCHABLE>>;
@@ -118,6 +129,12 @@ function toRunner(row: any): Runner {
     createdBy: row.created_by,
     updatedAt: row.updated_at,
     endedAt: row.ended_at,
+    startCause: row.start_cause,
+    stateChangedAt: row.state_changed_at ?? row.updated_at,
+    retireRequestedAt: row.retire_requested_at,
+    retireReason: row.retire_reason,
+    cleanupRequestedAt: row.cleanup_requested_at,
+    processExitCode: row.process_exit_code,
   };
 }
 
@@ -131,15 +148,17 @@ export interface NewRunner {
   imageRef: string;
   launchId: string;
   createdBy: string;
+  startCause: StartCause;
 }
 
-/** Inserts a `requested` runner with its launch ticket. Throws if one is already active. */
+/** Inserts a `requested` runner with its launch ticket. */
 export function createRunner(db: Database, runner: NewRunner, now: number): Runner {
   db.transaction(() => {
     db.run(
       `INSERT INTO runners (id, name, host_id, repo_id, repo_full_name, labels, runner_os, runner_arch, execution_method,
-        image_ref, state, launch_id, launch_issued_at, launch_expires_at, created_at, created_by, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'linux', 'arm64', 'docker-container', ?, 'requested', ?, ?, ?, ?, ?, ?)`,
+        image_ref, state, launch_id, launch_issued_at, launch_expires_at, created_at, created_by, updated_at,
+        start_cause, state_changed_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'linux', 'arm64', 'docker-container', ?, 'requested', ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         runner.id,
         runner.name,
@@ -154,6 +173,8 @@ export function createRunner(db: Database, runner: NewRunner, now: number): Runn
         now,
         runner.createdBy,
         now,
+        runner.startCause,
+        now,
       ]
     );
     appendRunnerEvent(db, runner.id, "requested", now, { by: runner.createdBy });
@@ -166,9 +187,36 @@ export function getRunner(db: Database, id: string): Runner | null {
   return row ? toRunner(row) : null;
 }
 
-export function getActiveRunner(db: Database): Runner | null {
-  const row = db.query("SELECT * FROM runners WHERE state NOT IN ('finished','failed')").get();
-  return row ? toRunner(row) : null;
+/** Non-terminal runners, oldest first; of one host, or of all. */
+export function listActiveRunners(db: Database, hostId?: string): Runner[] {
+  return db
+    .query(
+      `SELECT * FROM runners WHERE state NOT IN ('finished','failed') AND (?1 IS NULL OR host_id = ?1) ORDER BY created_at, rowid`
+    )
+    .all(hostId ?? null)
+    .map(toRunner);
+}
+
+/** Runners occupying a slot: non-terminal, or ended with the container not confirmed removed. */
+export function listSlotRunners(db: Database, hostId: string): Runner[] {
+  return db
+    .query(
+      `SELECT * FROM runners WHERE host_id = ? AND (state NOT IN ('finished','failed') OR container_removed IS NOT 1)
+       ORDER BY created_at, rowid`
+    )
+    .all(hostId)
+    .map(toRunner);
+}
+
+export function listHostRunners(db: Database, hostId: string): Runner[] {
+  return db.query("SELECT * FROM runners WHERE host_id = ? ORDER BY created_at, rowid").all(hostId).map(toRunner);
+}
+
+export function listEndedSince(db: Database, since: number): Runner[] {
+  return db
+    .query("SELECT * FROM runners WHERE state IN ('finished','failed') AND ended_at > ? ORDER BY ended_at, rowid")
+    .all(since)
+    .map(toRunner);
 }
 
 export function listEndedRunners(db: Database, limit = 20): Runner[] {
@@ -205,7 +253,12 @@ export function transition(
   options: { patch?: RunnerPatch; event?: RunnerEventType; detail?: Record<string, unknown> } = {}
 ): boolean {
   return db.transaction(() => {
-    const patch: RunnerPatch = { ...options.patch, state: to, ...(isTerminal(to) ? { endedAt: now, contactLost: false } : {}) };
+    const patch: RunnerPatch = {
+      ...options.patch,
+      state: to,
+      stateChangedAt: now,
+      ...(isTerminal(to) ? { endedAt: now, contactLost: false } : {}),
+    };
     if (!updateRunner(db, id, patch, now, from)) return false;
     if (options.event) appendRunnerEvent(db, id, options.event, now, options.detail ?? {});
     return true;

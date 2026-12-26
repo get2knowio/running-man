@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHarness } from "../tests/support";
+import { jobProcess } from "./docker";
 import { cli } from "./harness";
 import { EXIT, main } from "./main";
 
@@ -40,5 +41,22 @@ describe("check", () => {
     const c = cli(createHarness());
     expect(await main(["check", "--image=--privileged"], c.io)).toBe(EXIT.refused);
     expect(c.mac.calls).toHaveLength(0);
+  });
+});
+
+describe("docker top", () => {
+  // As `docker top <name>` prints on Linux engines.
+  const header = "UID                 PID                 PPID                C                   STIME               TTY                 TIME                CMD\n";
+  const listener = "1001                4242                4220                0                   10:00               ?                   00:00:01            /home/runner/bin/Runner.Listener run --jitconfig\n";
+  const job = "1001                4300                4242                2                   10:01               ?                   00:00:04            /home/runner/bin/Runner.Worker spawnclient 90 93\n";
+  const result = (stdout: string, exitCode = 0) => ({ stdout, stderr: "", exitCode });
+
+  test("tells a job process from an idle listener, and admits when it cannot", () => {
+    expect(jobProcess(result(header + listener + job))).toBe("running");
+    expect(jobProcess(result(header + listener))).toBe("none");
+    expect(jobProcess(result(header))).toBe("unknown");
+    expect(jobProcess(result(""))).toBe("unknown");
+    expect(jobProcess(result("garbled\noutput\n"))).toBe("unknown");
+    expect(jobProcess(result(header + listener, 1))).toBe("unknown");
   });
 });

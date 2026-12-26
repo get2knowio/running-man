@@ -25,6 +25,12 @@ export class FakeGitHub implements GitHubPort {
   /** Every JIT registration request, in order. */
   jitCalls: Array<{ repoFullName: string; name: string; labels: string[] }> = [];
   deleteCalls: number[] = [];
+  listCalls = 0;
+  repoCalls = 0;
+  /** Every attempt to withdraw a registration, in order. */
+  retireCalls: Array<{ repoFullName: string; runnerId: number }> = [];
+  /** Runs just before a registration is withdrawn, to script a job arriving at that moment. */
+  beforeRetire: ((runner: FakeRunner) => void) | null = null;
   /** Method names that should currently fail. */
   failing = new Set<keyof GitHubPort>();
   private nextRunnerId = 100;
@@ -39,6 +45,7 @@ export class FakeGitHub implements GitHubPort {
   }
 
   async getRepo(repoId: number) {
+    this.repoCalls++;
     this.guard("getRepo");
     return this.repos.find((repo) => repo.id === repoId) ?? null;
   }
@@ -79,12 +86,48 @@ export class FakeGitHub implements GitHubPort {
     return this.jobs.get(runnerName) ?? null;
   }
 
+  async listRunners(repoFullName: string) {
+    this.listCalls++;
+    this.guard("listRunners");
+    return [...this.runners.values()]
+      .filter((runner) => runner.repoFullName === repoFullName)
+      .map(({ id, name, status, busy }) => ({ id, name, status, busy }));
+  }
+
+  async retireIdleRunner(repoFullName: string, runnerId: number): Promise<"retired" | "busy"> {
+    this.retireCalls.push({ repoFullName, runnerId });
+    this.guard("retireIdleRunner");
+    const runner = this.runners.get(runnerId);
+    if (runner) this.beforeRetire?.(runner);
+    // As GitHub is assumed to: a runner executing a job cannot be removed.
+    if (this.runners.get(runnerId)?.busy) return "busy";
+    this.runners.delete(runnerId);
+    return "retired";
+  }
+
+  async findJobsForRunners(_repoFullName: string, runnerNames: string[]) {
+    this.guard("findJobsForRunners");
+    const found = new Map<string, JobMatch>();
+    for (const name of runnerNames) {
+      const job = this.jobs.get(name);
+      if (job) found.set(name, job);
+    }
+    return found;
+  }
+
   // ── Test controls ──────────────────────────────────────────────────────────
 
   private named(name: string): FakeRunner {
     const runner = [...this.runners.values()].find((candidate) => candidate.name === name);
     if (!runner) throw new Error(`No fake runner named ${name}`);
     return runner;
+  }
+
+  /** GitHub keeps the registrations; only the name changes. */
+  renameRepo(repoId: number, fullName: string) {
+    const repo = this.repos.find((candidate) => candidate.id === repoId)!;
+    for (const runner of this.runners.values()) if (runner.repoFullName === repo.fullName) runner.repoFullName = fullName;
+    repo.fullName = fullName;
   }
 
   goOnline(name: string) {

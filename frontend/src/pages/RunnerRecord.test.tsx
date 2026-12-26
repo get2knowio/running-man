@@ -19,7 +19,7 @@ function show(older: Partial<RunnerView>) {
   vi.mocked(apiFetch).mockImplementation(async () => record)
   render(
     <MemoryRouter initialEntries={['/runners/rnr_old']}>
-      <AppStateContext.Provider value={{ snapshot: snapshot({ activeRunner: runnerView(), recentRunners: [runner] }), connectionError: null, apply: () => {} }}>
+      <AppStateContext.Provider value={{ snapshot: snapshot({ runners: [runnerView()], recentRunners: [runner] }), connectionError: null, apply: () => {} }}>
         <Routes><Route path="/runners/:id" element={<RunnerRecord />} /></Routes>
       </AppStateContext.Provider>
     </MemoryRouter>
@@ -39,6 +39,18 @@ describe('RunnerRecord', () => {
     await show({ state: 'failed', containerRemoved: null })
     expect(screen.getByText(/has not confirmed that the container is gone/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry cleanup' })).toBeInTheDocument()
+  })
+
+  it('keeps the runner outcome apart from the job result', async () => {
+    await show({ display: 'finished', outcome: 'finished_after_job', processExitCode: 0 })
+    const value = (term: string) => screen.getByText(term, { selector: 'dt' }).nextElementSibling
+    expect(value('Runner outcome')).toHaveTextContent('finished after a job')
+    expect(value('Job result')).toHaveTextContent('unknown')
+    cleanup()
+    await show({ outcome: 'failed', display: 'failed', job: { known: true, runId: 11, jobId: 22, url: 'https://github.test/j', conclusion: 'success' } })
+    expect(value('Runner outcome')).toHaveTextContent('failed')
+    expect(value('Job result')).toHaveTextContent('run 11 · success')
+    expect(screen.getByRole('link', { name: 'run 11' })).toHaveAttribute('href', 'https://github.test/j')
   })
 
   it('offers no retry when everything is gone', async () => {

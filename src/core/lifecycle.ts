@@ -1,7 +1,11 @@
 /** How a runner ends: registration retirement, job correlation and worker reports. */
 import type { RunnerEventReport } from "../../shared/protocol";
+import type { RetireReason } from "../../shared/snapshot";
+import type { JobMatch } from "../github/client";
 import { appendRunnerEvent, listRunnerEvents, scrubText } from "../db/events";
 import { ACTIVE_STATES, getRunner, isTerminal, transition, updateRunner, type Runner, type RunnerPatch } from "../db/runners";
+import { getSettings } from "../db/settings";
+import { noteRunnerAvailable, noteRunnerEnded } from "./backoff";
 import type { Core } from "./context";
 import { errorMessage } from "./log";
 
@@ -13,6 +17,15 @@ export const EXIT_SETTLE_MS = 30_000;
 
 /** Cleanup flags of a runner that never had a container or a registration. */
 export const NEVER_LAUNCHED: RunnerPatch = { containerRemoved: true, registrationRetired: true };
+
+/**
+ * What to call the runner's repository when asking GitHub. After a rename the
+ * name it was launched under may belong to another repository.
+ */
+export function repoName(core: Core, runner: Pick<Runner, "repoId" | "repoFullName">): string {
+  const { repo } = getSettings(core.db);
+  return repo?.id === runner.repoId ? repo.fullName : runner.repoFullName;
+}
 
 export function logState(core: Core, runnerId: string): void {
   const runner = getRunner(core.db, runnerId);
@@ -27,10 +40,53 @@ export function failUnlaunched(core: Core, runnerId: string, reason: string, pat
     detail: { reason },
   });
   if (ended) {
+    noteRunnerEnded(core, getRunner(core.db, runnerId)!);
     logState(core, runnerId);
     core.bus.publish();
   }
   return ended;
+}
+
+/** Retires a runner that has no registration yet: no GitHub call, and not a failure. */
+export function cancelUnlaunched(core: Core, runnerId: string, reason: RetireReason): boolean {
+  const now = core.clock.now();
+  const why = "retired_before_start: Withdrawn before it came online.";
+  const ended = transition(core.db, runnerId, ["requested", "verifying"], "finished", now, {
+    patch: { ...NEVER_LAUNCHED, stateReason: why, retireRequestedAt: now, retireReason: reason },
+    event: "retired",
+    detail: { reason },
+  });
+  if (ended) {
+    core.log.info("retirement", { runnerId, reason, outcome: "cancelled" });
+    logState(core, runnerId);
+    core.bus.publish();
+  }
+  return ended;
+}
+
+/** A job arrived before the runner could be withdrawn: the job is honoured (FR-022). */
+export function yieldToJob(core: Core, runnerId: string, source: "github" | "mac"): void {
+  const runner = getRunner(core.db, runnerId);
+  if (!runner || isTerminal(runner.state) || runner.retireRequestedAt === null) return;
+  const now = core.clock.now();
+  const patch: RunnerPatch = { retireRequestedAt: null, retireReason: null };
+  if (!transition(core.db, runnerId, ["starting", "waiting"], "busy", now, { patch, event: "busy" })) {
+    updateRunner(core.db, runnerId, patch, now);
+  }
+  appendRunnerEvent(core.db, runnerId, "retire_yielded_to_job", now, { source });
+  noteRunnerAvailable(core, runner.hostId);
+  core.log.info("retirement", { runnerId, outcome: "yielded_to_job", source });
+  logState(core, runnerId);
+  core.bus.publish();
+}
+
+/** Asks the Mac to remove this runner's container again and report. Saved, so a restart keeps it. */
+export function requestCleanup(core: Core, runnerId: string): void {
+  const now = core.clock.now();
+  updateRunner(core.db, runnerId, { cleanupRequestedAt: now }, now);
+  appendRunnerEvent(core.db, runnerId, "cleanup_requested", now);
+  core.sent.delete(`cleanup:${runnerId}`);
+  core.bus.publish();
 }
 
 /** Deletes the GitHub registration. Safe to repeat; a failure is recorded for retry. */
@@ -43,9 +99,9 @@ export async function retireRegistration(core: Core, runnerId: string): Promise<
     let githubRunnerId = runner.githubRunnerId;
     // GitHub may have registered a claimed runner although its answer never arrived.
     if (githubRunnerId === null && runner.launchClaimedAt !== null) {
-      githubRunnerId = await core.github.findRunnerId(runner.repoFullName, runner.name);
+      githubRunnerId = await core.github.findRunnerId(repoName(core, runner), runner.name);
     }
-    if (githubRunnerId !== null) await core.github.deleteRunner(runner.repoFullName, githubRunnerId);
+    if (githubRunnerId !== null) await core.github.deleteRunner(repoName(core, runner), githubRunnerId);
   } catch (error) {
     retired = false;
     detail.error = errorMessage(error);
@@ -69,29 +125,29 @@ export async function endRunner(core: Core, runnerId: string, state: "finished" 
     detail: { reason },
   });
   if (!ended) return;
-  core.commands.stopsDelivered.delete(runnerId);
+  core.sent.delete(`stop:${runnerId}`);
+  core.sent.delete(`retire:${runnerId}`);
+  core.sent.delete(`withdraw:${runnerId}`);
+  noteRunnerEnded(core, getRunner(core.db, runnerId)!);
   logState(core, runnerId);
   core.bus.publish();
+}
+
+/** Saves what GitHub said about the job this runner took. */
+export function recordJob(core: Core, runnerId: string, job: JobMatch): void {
+  const runner = getRunner(core.db, runnerId)!;
+  const now = core.clock.now();
+  updateRunner(core.db, runnerId, { jobRunId: job.runId, jobId: job.jobId, jobUrl: job.url, jobConclusion: job.conclusion }, now);
+  if (runner.jobId === null) appendRunnerEvent(core.db, runnerId, "job_matched", now, { runId: job.runId, jobId: job.jobId });
+  if (runner.jobId === null || runner.jobConclusion !== job.conclusion) core.bus.publish();
 }
 
 /** Best effort: which job did this runner take (FR-034)? Never guessed. */
 export async function correlateJob(core: Core, runnerId: string): Promise<Runner> {
   const runner = getRunner(core.db, runnerId)!;
   try {
-    const job = await core.github.findJobForRunner(runner.repoFullName, runner.name, runner.jobRunId);
-    if (job) {
-      const now = core.clock.now();
-      updateRunner(
-        core.db,
-        runnerId,
-        { jobRunId: job.runId, jobId: job.jobId, jobUrl: job.url, jobConclusion: job.conclusion },
-        now
-      );
-      if (runner.jobId === null) {
-        appendRunnerEvent(core.db, runnerId, "job_matched", now, { runId: job.runId, jobId: job.jobId });
-      }
-      if (runner.jobId === null || runner.jobConclusion !== job.conclusion) core.bus.publish();
-    }
+    const job = await core.github.findJobForRunner(repoName(core, runner), runner.name, runner.jobRunId);
+    if (job) recordJob(core, runnerId, job);
   } catch (error) {
     core.log.warn("job_correlation_failed", { runnerId, error: errorMessage(error) });
   }
@@ -111,7 +167,7 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
   let removedByGitHub = false;
   if (runner.githubRunnerId !== null && runner.registrationRetired !== true) {
     try {
-      removedByGitHub = (await core.github.getRunner(runner.repoFullName, runner.githubRunnerId)) === null;
+      removedByGitHub = (await core.github.getRunner(repoName(core, runner), runner.githubRunnerId)) === null;
     } catch (error) {
       core.log.warn("runner_lookup_failed", { runnerId, error: errorMessage(error) });
     }
@@ -119,8 +175,12 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
   runner = getRunner(core.db, runnerId)!;
   const tookJob = runner.state === "busy" || runner.jobId !== null || (removedByGitHub && exitCode === 0);
   const stopped = runner.stopRequestedAt !== null;
+  const retiring = runner.retireRequestedAt !== null;
 
   if (tookJob) {
+    // It came online, took its job and ended without a tick in between.
+    if (runner.state === "starting") noteRunnerAvailable(core, runner.hostId);
+    if (retiring) yieldToJob(core, runnerId, "github");
     if (stopped && runner.jobConclusion !== "success") {
       return endRunner(core, runnerId, "failed", "stopped_while_busy: Stopped by the operator while a job was running.");
     }
@@ -134,6 +194,15 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
     return runner.state === "waiting"
       ? endRunner(core, runnerId, "finished", "stopped_before_job: Stopped by the operator before a job arrived.")
       : endRunner(core, runnerId, "failed", "stopped_before_start: Stopped by the operator before the runner came online.");
+  }
+  if (retiring) {
+    const reason =
+      runner.state === "waiting"
+        ? "retired_before_job: Withdrawn by the pool before a job arrived."
+        : "retired_before_start: Withdrawn before it came online.";
+    appendRunnerEvent(core.db, runnerId, "retired", core.clock.now(), { reason: runner.retireReason });
+    core.log.info("retirement", { runnerId, reason: runner.retireReason, outcome: "retired" });
+    return endRunner(core, runnerId, "finished", reason);
   }
   // A one-job runner exits cleanly only after its job. GitHub can take a moment
   // to show that, so the reconciler asks again before this is called a failure.
@@ -161,18 +230,41 @@ export async function applyWorkerReport(core: Core, runnerId: string, report: Ru
       if (!launched) return;
       // Recorded first so the reconciler can finish the job after a restart.
       appendRunnerEvent(core.db, runnerId, "container_exited", now, { exitCode: report.exitCode });
-      return finalizeExit(core, runnerId, report.exitCode);
+      updateRunner(core.db, runnerId, { processExitCode: report.exitCode }, now);
+      await finalizeExit(core, runnerId, report.exitCode);
+      core.kick();
+      return;
     case "start_failed":
       if (!launched) return;
-      return endRunner(core, runnerId, "failed", `start_failed: ${scrubText(report.reason)}`);
+      await endRunner(core, runnerId, "failed", `start_failed: ${scrubText(report.reason)}`);
+      core.kick();
+      return;
+    case "declined": {
+      if (runner.state !== "requested" && runner.state !== "verifying") return;
+      appendRunnerEvent(core.db, runnerId, "declined", now, { reason: report.reason });
+      failUnlaunched(core, runnerId, "local_limit: The Mac declined: it is at its local maximum of runners.");
+      core.kick();
+      return;
+    }
+    case "retire_declined":
+      // The Mac is asked only after GitHub let the registration go, so that stays recorded.
+      if (runner.retireRequestedAt !== null && runner.registrationRetired === true) yieldToJob(core, runnerId, "mac");
+      return;
     case "cleanup":
-      updateRunner(core.db, runnerId, { containerRemoved: report.containerRemoved }, now);
+      // A failure answers the request too: the operator decides whether to ask again.
+      updateRunner(
+        core.db,
+        runnerId,
+        { containerRemoved: report.containerRemoved, ...(report.containerRemoved ? {} : { cleanupRequestedAt: null }) },
+        now
+      );
       appendRunnerEvent(core.db, runnerId, "cleanup_container", now, {
         removed: report.containerRemoved,
         ...(report.detail ? { note: report.detail } : {}),
       });
       core.log[report.containerRemoved ? "info" : "warn"]("cleanup_container", { runnerId, removed: report.containerRemoved });
       core.bus.publish();
+      core.kick();
       return;
   }
 }

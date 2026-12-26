@@ -1,0 +1,79 @@
+# Two-slot test
+
+A live test on a real Mac that two runners work side by side, that capacity can
+be taken back without losing a job, and that "drained" means drained.
+
+**This test has not been run.** It stays unrun until
+[the evidence file](../specs/003-mac-capacity-control/evidence/README.md) records
+a date for each step. Do the one-runner proofs
+([quickstart of the first feature](../specs/002-first-arm64-job/quickstart.md),
+sections B and C) first: every runner here uses that launch path.
+
+## Before you start
+
+- A server installed per [standalone.md](deploy/standalone.md), the repository
+  connected, the Mac paired, `running-man-worker run` running.
+- A Mac you consider able to run two jobs at once.
+- On the repository's default branch, both
+  [the proof workflow](proof-workflow/running-man-arm64.yml) and
+  [the long workflow](proof-workflow/running-man-long.yml).
+- GitHub's **Settings → Actions → Runners** page open in a second window.
+
+Note the time before step 1: it is the `since` value of step 14.
+
+## Steps
+
+1. **Local maximum.** `running-man-worker limit` prints 1. In the dashboard only
+   capacity 1 can be chosen. Run `running-man-worker limit 2`; within 30 seconds
+   the dashboard shows local maximum 2.
+2. **Start.** Click **Start**. One runner goes starting → idle, and GitHub lists
+   it Idle with the four labels.
+3. **Raise.** Set capacity 2. A second runner becomes idle.
+4. **Three jobs.** Dispatch the long workflow three times with `seconds=120`. Two
+   run, one stays queued. Watch the Mac:
+   `watch -n 2 docker ps --filter label=running-man.runner` never lists more than
+   two, and neither does GitHub.
+5. **Fresh third runner.** When the first job ends its runner shows finished,
+   with a link to the run and its conclusion, and a runner with a new name takes
+   the third job.
+6. **Isolation.** Dispatch the long workflow twice (`seconds=180`). While both
+   run, on the Mac:
+   - `docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' <container>`
+     prints nothing for either;
+   - `docker inspect -f '{{json .NetworkSettings.Networks}}' <container>` shows a
+     different `rm-<id>` network for each;
+   - `docker exec <a> sh -c 'ping -c 2 -W 2 <ip of b> || echo unreachable'`
+     prints `unreachable` (without `ping`:
+     `timeout 3 bash -c '</dev/tcp/<ip of b>/22' || echo unreachable`);
+   - `docker exec <a> env` shows no Running Man token and no server URL.
+7. **Reduce.** With one long job running and one runner idle, set capacity 1. The
+   idle runner leaves GitHub and `docker ps` within a minute and shows as
+   retired; the job continues; when it ends exactly one replacement appears. Set
+   capacity 2.
+8. **Drain during a long job.** Dispatch the long workflow (`seconds=300`). Once
+   it is busy and the other runner idle, click **Drain**. The idle runner goes;
+   the dashboard shows draining and names the job; the job succeeds; nothing is
+   replaced; within a minute of its end the dashboard shows drained, and GitHub
+   and `docker ps -a --filter label=running-man.runner` list nothing.
+9. **A new job waits.** Dispatch the proof workflow. It stays queued for at least
+   5 minutes.
+10. **Resume.** Capacity 2 returns and the queued job runs within 2 minutes.
+11. **Repeated clicks.** Click **Drain** and **Resume** quickly several times.
+    The runner count never exceeds 2, and the recent changes show one entry for
+    each real change.
+12. **Reload and restart.** Reload the browser, then restart the server
+    container. The same desired state and runners return; nothing extra starts.
+13. **Disconnected worker.** Dispatch the long workflow (`seconds=300`); once it
+    is busy click **Drain**, then turn the Mac's Wi-Fi off, or suspend the worker
+    with Ctrl-Z (not Ctrl-C, which removes the containers). The dashboard shows
+    offline with the last contact, never drained and never stopped. Restore it:
+    the job's outcome is recorded and only then is the pool drained.
+14. **Evidence.** Download
+    `https://<server>/api/capacity/evidence?since=<time of step 1 in ms>` and
+    save it as
+    `specs/003-mac-capacity-control/evidence/two-slot.json`. Check that
+    `peakConcurrent` is 2, add redacted log excerpts for steps 5 and 8 and the
+    outputs of step 6, and record the date of each step in the evidence file.
+
+If the Mac or GitHub behaves differently from what a step expects, record what
+you saw in the evidence file, open an issue, and do not mark the step passed.

@@ -3,10 +3,43 @@ import type { ClaimResponse } from "../../shared/protocol";
 import { evaluate, parseFacts } from "../../shared/verification";
 import { appendRunnerEvent, type SecurityEventKind } from "../db/events";
 import type { Host } from "../db/hosts";
-import { claimLaunchTicket, getRunner, isTerminal, transition, updateRunner } from "../db/runners";
+import { renameRepo } from "../db/settings";
+import { MISSING_REPOSITORY } from "../github/client";
+import { claimLaunchTicket, getRunner, isTerminal, transition, updateRunner, type Runner } from "../db/runners";
 import { constantTimeEqual } from "../secrets";
+import { MUST_BE_PRIVATE } from "./access";
 import { AppError, githubUnavailable, securityEvent, type Core } from "./context";
-import { endRunner, failUnlaunched, logState, retireRegistration } from "./lifecycle";
+import { endRunner, failUnlaunched, logState, NEVER_LAUNCHED, retireRegistration } from "./lifecycle";
+
+/**
+ * Asks GitHub about the repository itself, for every launch: the pool started
+ * this runner on an answer that may be minutes old, and since then the repository
+ * may have turned public, or its name may have passed to another one.
+ * Returns why nothing may be registered, or null.
+ */
+async function repositoryRefusal(core: Core, runner: Runner): Promise<{ code: string; reason: string } | null> {
+  const repo = await core.github.getRepo(runner.repoId);
+  if (!repo) {
+    core.access.record(runner.repoId, { ok: false, missing: [MISSING_REPOSITORY] });
+    return { code: "runner_access_missing", reason: "repo_unavailable: The GitHub connection can no longer access the repository." };
+  }
+  if (!repo.private) {
+    core.access.record(runner.repoId, { ok: false, missing: [MUST_BE_PRIVATE] });
+    return { code: "repo_not_private", reason: "repo_not_private: The repository is no longer private, so no runner was registered." };
+  }
+  if (repo.fullName !== runner.repoFullName) {
+    renameRepo(core.db, repo);
+    return { code: "repo_renamed", reason: "repo_renamed: The repository was renamed. The next runner uses its new name." };
+  }
+  // Known since the launch, and the control step has not withdrawn this runner yet.
+  if (core.access.refusal() !== null) {
+    return {
+      code: "runner_access_missing",
+      reason: "runner_access_missing: The last check found that the GitHub connection may not run runners for the repository.",
+    };
+  }
+  return null;
+}
 
 export async function claimLaunch(
   core: Core,
@@ -65,6 +98,38 @@ export async function claimLaunch(
   logState(core, runnerId);
   core.bus.publish();
 
+  /** Stopped, retired or failed while GitHub was answering. */
+  const cancelled = async (registered: boolean): Promise<AppError | null> => {
+    const after = getRunner(core.db, runnerId)!;
+    if (!isTerminal(after.state) && after.stopRequestedAt === null && after.retireRequestedAt === null) return null;
+    updateRunner(core.db, runnerId, registered ? { registrationRetired: false, containerRemoved: true } : NEVER_LAUNCHED, core.clock.now());
+    if (isTerminal(after.state)) await retireRegistration(core, runnerId);
+    else if (after.stopRequestedAt !== null) {
+      await endRunner(core, runnerId, "failed", "stopped_before_start: Stopped by the operator before the runner came online.");
+    } else await endRunner(core, runnerId, "finished", "retired_before_start: Withdrawn before it came online.");
+    core.kick();
+    return refuse(410, "launch_expired", "claim_expired", "The launch was cancelled.");
+  };
+
+  let refusal;
+  try {
+    refusal = await repositoryRefusal(core, runner);
+  } catch (error) {
+    const failure = githubUnavailable(core, error);
+    updateRunner(core.db, runnerId, NEVER_LAUNCHED, core.clock.now());
+    await endRunner(core, runnerId, "failed", "github_unavailable: GitHub could not be asked about the repository.");
+    throw failure;
+  }
+  if (refusal) {
+    updateRunner(core.db, runnerId, NEVER_LAUNCHED, core.clock.now());
+    await endRunner(core, runnerId, "failed", refusal.reason);
+    core.log.warn("claim_refused", { runnerId, code: refusal.code });
+    core.kick();
+    throw new AppError(409, refusal.code, refusal.reason.slice(refusal.reason.indexOf(" ") + 1));
+  }
+  const cancelledBefore = await cancelled(false);
+  if (cancelledBefore) throw cancelledBefore;
+
   let registration;
   try {
     registration = await core.github.generateJitConfig(runner.repoFullName, { name: runner.name, labels: runner.labels });
@@ -77,14 +142,8 @@ export async function claimLaunch(
   }
   updateRunner(core.db, runnerId, { githubRunnerId: registration.runnerId }, core.clock.now());
 
-  // The runner may have been stopped or failed while GitHub was answering.
-  const after = getRunner(core.db, runnerId)!;
-  if (isTerminal(after.state) || after.stopRequestedAt !== null) {
-    updateRunner(core.db, runnerId, { registrationRetired: false, containerRemoved: true }, core.clock.now());
-    if (isTerminal(after.state)) await retireRegistration(core, runnerId);
-    else await endRunner(core, runnerId, "failed", "stopped_before_start: Stopped by the operator before the runner came online.");
-    throw refuse(410, "launch_expired", "claim_expired", "The launch was cancelled.");
-  }
+  const cancelledAfter = await cancelled(true);
+  if (cancelledAfter) throw cancelledAfter;
 
   core.log.info("claim_accepted", { runnerId, githubRunnerId: registration.runnerId });
   return { jitConfig: registration.jitConfig, name: runner.name, imageId: facts.image.id! };

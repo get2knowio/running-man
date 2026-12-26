@@ -1,6 +1,6 @@
 /** `~/.config/running-man/worker.json`, readable only by its owner. */
 import { Database } from "bun:sqlite";
-import { chmod, mkdir, readFile, rm, writeFile } from "fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile, rename } from "fs/promises";
 import { join } from "path";
 
 export interface WorkerState {
@@ -16,7 +16,7 @@ export interface LastContact {
   message: string;
 }
 
-const directory = (home: string) => join(home, ".config", "running-man");
+export const directory = (home: string) => join(home, ".config", "running-man");
 export const statePath = (home: string) => join(directory(home), "worker.json");
 const contactPath = (home: string) => join(directory(home), "last-contact.json");
 
@@ -29,11 +29,15 @@ async function readJson<T>(path: string): Promise<T | null> {
   }
 }
 
-async function writePrivate(home: string, path: string, value: unknown): Promise<void> {
+export async function writePrivate(home: string, path: string, value: unknown): Promise<void> {
   await mkdir(directory(home), { recursive: true, mode: 0o700 });
-  await writeFile(path, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
+  // Renamed into place: `run` reads these files while other commands write them,
+  // and a half-written limit would read as 1 and lower the capacity for good.
+  const partial = `${path}.${process.pid}.tmp`;
+  await writeFile(partial, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
   // `mode` only applies when the file is created.
-  await chmod(path, 0o600);
+  await chmod(partial, 0o600);
+  await rename(partial, path);
 }
 
 export const loadState = (home: string) => readJson<WorkerState>(statePath(home));

@@ -8,7 +8,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { main, EXIT, type Io } from "../../worker/main";
 import { FakeMac, until } from "../../worker/testing";
-import { createHarness, record, type Harness } from "../support";
+import { createHarness, record, setCapacity, view, type Harness } from "../support";
 
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
@@ -48,11 +48,31 @@ async function deployment(mac = new FakeMac()) {
   });
 
   const harness = h;
-  const start = () => harness.operator("POST", "/api/runners", {});
-  const startOne = async (): Promise<string> => {
-    const res = await start();
-    expect(res.status).toBe(201);
-    return (await harness.json(res)).runner.id;
+  const seen = new Set<string>();
+  /** The runner the pool has newly created. */
+  const nextRunner = async (): Promise<string> => {
+    let id = "";
+    await until(async () => {
+      await harness.reconciler.tick();
+      const found = harness.db
+        .query<{ id: string }, []>("SELECT id FROM runners ORDER BY created_at, rowid")
+        .all()
+        .find((row) => !seen.has(row.id));
+      if (found) id = found.id;
+      return Boolean(found);
+    });
+    seen.add(id);
+    return id;
+  };
+  /** The dashboard's Start; harmless to repeat. */
+  const start = async () => {
+    // The pool starts nothing for a Mac it has not heard from.
+    await until(async () => (await view(harness)).host?.inContact === true);
+    return setCapacity(harness, { enabled: true });
+  };
+  const startPool = async (): Promise<string> => {
+    expect((await start()).status).toBe(200);
+    return nextRunner();
   };
   const runner = async (id: string) => (await record(harness, id)).runner;
   const reaches = (id: string, state: string) =>
@@ -62,14 +82,13 @@ async function deployment(mac = new FakeMac()) {
     });
   const cleaned = (id: string) => until(async () => (await runner(id)).containerRemoved === true);
 
-  return { h: harness, mac, out, start, startOne, runner, reaches, cleaned };
+  return { h: harness, mac, out, start, startPool, nextRunner, runner, reaches, cleaned };
 }
 
 type Deployment = Awaited<ReturnType<typeof deployment>>;
 
-/** Start → claim → online → busy → exit → cleanup → finished. */
-async function positive(d: Deployment) {
-  const id = await d.startOne();
+/** A runner the pool created: claim → online → busy → exit → cleanup → finished. */
+async function positive(d: Deployment, id: string) {
   await until(() => d.mac.containers.size === 1);
   const { name } = await d.runner(id);
   d.h.github.goOnline(name);
@@ -89,22 +108,27 @@ const measurements = (mac: FakeMac) =>
     .filter((c) => ["docker context inspect", "docker info --format", "docker image inspect", "docker run --rm"].includes(c));
 
 describe("end to end", () => {
-  test("(a) one click runs one job, cleans up and starts no replacement", async () => {
+  test("(a) Start keeps one runner ready: a job runs, it is cleaned up, and a fresh one becomes idle", async () => {
     const d = await deployment();
-    const { id } = await positive(d);
-    expect(await d.runner(id)).toMatchObject({
+    const first = await positive(d, await d.startPool());
+    expect(await d.runner(first.id)).toMatchObject({
       state: "finished",
       containerRemoved: true,
       registrationRetired: true,
       job: { runId: 11, conclusion: "success" },
     });
-    await d.h.reconciler.tick();
-    const state = await d.h.json(d.h.operator("GET", "/api/state"));
-    expect(state.activeRunner).toBeNull();
-    expect(state.recentRunners).toHaveLength(1);
-    expect(d.mac.containers.size).toBe(0);
-    expect(d.h.github.runners.size).toBe(0);
-    expect(d.h.github.jitCalls).toHaveLength(1);
+
+    const second = await d.nextRunner();
+    await until(() => d.mac.containers.size === 1);
+    const { name } = await d.runner(second);
+    expect(name).not.toBe(first.name);
+    d.h.github.goOnline(name);
+    await d.reaches(second, "waiting");
+    const records = await Promise.all([first.id, second].map((id) => record(d.h, id)));
+    for (const full of records) expect(full.verification.verdict.pass).toBe(true);
+    expect((await view(d.h)).capacity).toMatchObject({ status: "idle", actual: { idle: 1 } });
+    expect(d.h.github.runners.size).toBe(1);
+    expect(d.h.github.jitCalls).toHaveLength(2);
   });
 
   test("(b) an amd64-only image is refused with the image reason and zero registrations", async () => {
@@ -112,40 +136,50 @@ describe("end to end", () => {
     mac.images["amd64/ubuntu:24.04"] = { local: null, remote: ["amd64"] };
     const d = await deployment(mac);
     await d.h.operator("PUT", "/api/settings", { runnerImage: "amd64/ubuntu:24.04" });
-    const id = await d.startOne();
+    const id = await d.startPool();
     await d.reaches(id, "failed");
     const full = await record(d.h, id);
     expect(full.runner.stateReason).toStartWith("image_missing_arm64");
     expect(full.githubRunnerId).toBeNull();
     expect(d.h.github.jitCalls).toHaveLength(0);
     expect(mac.runnerRun).toBeUndefined();
+
+    // Tried again only once the delay has passed, and refused again.
+    await d.h.reconciler.tick();
+    expect((await view(d.h)).capacity).toMatchObject({ status: "failing", occupied: 0 });
+    d.h.clock.advance(10_000);
+    await until(async () => (await view(d.h)).host!.inContact);
+    const retry = await d.nextRunner();
+    await d.reaches(retry, "failed");
+    expect(d.h.github.jitCalls).toHaveLength(0);
   });
 
-  test("(c) a second start while one is active is declined", async () => {
+  test("(c) repeating Start does not create a second runner", async () => {
     const d = await deployment();
-    await d.startOne();
-    const second = await d.start();
-    expect(second.status).toBe(409);
-    expect(await second.json()).toMatchObject({ error: "runner_active" });
+    await d.startPool();
+    for (let i = 0; i < 3; i++) expect((await d.start()).status).toBe(200);
+    await d.h.reconciler.tick();
+    expect((await view(d.h)).runners).toHaveLength(1);
   });
 
   test("(d) stopping a waiting runner cleans up", async () => {
     const d = await deployment();
-    const id = await d.startOne();
+    const id = await d.startPool();
     await until(() => d.mac.containers.size === 1);
-    d.h.github.goOnline((await d.runner(id)).name);
+    const { name } = await d.runner(id);
+    d.h.github.goOnline(name);
     await d.reaches(id, "waiting");
     expect((await d.h.operator("POST", `/api/runners/${id}/stop`, {})).status).toBe(202);
     await d.reaches(id, "finished");
     await d.cleaned(id);
-    expect(d.mac.containers.size).toBe(0);
-    expect(d.h.github.runners.size).toBe(0);
+    expect([...d.mac.containers.keys()]).not.toContain(name);
+    expect([...d.h.github.runners.values()].map((r) => r.name)).not.toContain(name);
   });
 
   test("(e) a partial cleanup failure is shown and a retry succeeds", async () => {
     const d = await deployment();
     d.h.github.failing.add("deleteRunner");
-    const id = await d.startOne();
+    const id = await d.startPool();
     await until(() => d.mac.containers.size === 1);
     d.mac.exitRunner(1);
     await d.reaches(id, "failed");
@@ -160,17 +194,25 @@ describe("end to end", () => {
 
   test("(f) every start re-runs every check", async () => {
     const d = await deployment();
-    await positive(d);
-    const first = measurements(d.mac);
+    // The engine report between starts is not a launch check; compare what a launch measures.
+    const launchChecks = () => measurements(d.mac).filter((c) => c === "docker image inspect" || c === "docker run --rm");
+    const first = await d.startPool();
+    await until(() => d.mac.containers.size === 1);
+    const firstChecks = launchChecks();
+    expect(firstChecks.length).toBeGreaterThanOrEqual(3);
+
     d.mac.calls.length = 0;
-    await positive(d);
-    expect(measurements(d.mac)).toEqual(first);
+    await positive(d, first);
+    const second = await d.nextRunner();
+    await until(() => d.mac.containers.size === 1);
+    expect(launchChecks()).toEqual(firstChecks);
 
     // The Mac changed since the last run.
     d.mac.engine.Architecture = "x86_64";
-    const id = await d.startOne();
-    await d.reaches(id, "failed");
-    expect((await d.runner(id)).stateReason).toStartWith("engine_not_arm64");
+    await positive(d, second);
+    const third = await d.nextRunner();
+    await d.reaches(third, "failed");
+    expect((await d.runner(third)).stateReason).toStartWith("engine_not_arm64");
     expect(d.h.github.jitCalls).toHaveLength(2);
   });
 
@@ -179,7 +221,8 @@ describe("end to end", () => {
     Object.defineProperty(process, "arch", { value: "x64", configurable: true });
     cleanups.push(() => Object.defineProperty(process, "arch", original));
     expect(process.arch).toBe("x64");
-    await positive(await deployment());
+    const d = await deployment();
+    await positive(d, await d.startPool());
 
     // And no server source consults it.
     for await (const file of new Bun.Glob("**/*.ts").scan({ cwd: join(import.meta.dir, "../../src"), absolute: true })) {

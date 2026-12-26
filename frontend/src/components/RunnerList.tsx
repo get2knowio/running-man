@@ -1,0 +1,114 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import type { RunnerView, Snapshot } from '../../../shared/snapshot'
+import { ApiError, apiFetch, errorText } from '../api/client'
+import { useAppState } from '../context/appStateStore'
+import ConfirmDialog from './ConfirmDialog'
+import { formatTime } from './format'
+import JobResult from './JobResult'
+import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed, OUTCOMES } from './runnerState'
+import StatusBadge from './StatusBadge'
+
+export default function RunnerList({ title, runners, empty }: { title: string; runners: RunnerView[]; empty?: string }) {
+  const { snapshot, apply } = useAppState()
+  const [error, setError] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const headingId = `list-${title.replaceAll(' ', '-').toLowerCase()}`
+
+  async function act(request: () => Promise<unknown>) {
+    setError(null)
+    try {
+      await request()
+      const current = await apiFetch<Snapshot>('/api/state')
+      if (current) apply(current)
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }
+
+  async function stop(id: string, confirmBusy: boolean) {
+    setConfirming(null)
+    await act(async () => {
+      try {
+        await apiFetch(`/api/runners/${id}/stop`, { method: 'POST', body: JSON.stringify({ confirmBusy }) })
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'confirm_required') setConfirming(id)
+        else throw e
+      }
+    })
+  }
+
+  return (
+    <section className="card" aria-labelledby={headingId}>
+      <div className="card-head"><h2 id={headingId} className="card-title">{title}</h2></div>
+      {error && <p className="message message-error message-flush" role="alert">{error}</p>}
+      {runners.length === 0 ? (
+        <div className="card-body"><p>{empty}</p></div>
+      ) : (
+        <div className="runner-wrap">
+          <table className="runner-table">
+            <thead>
+              <tr><th>Name</th><th>State</th><th>Since</th><th>Runner outcome</th><th>Job result</th><th>Details</th><th>Actions</th></tr>
+            </thead>
+            <tbody>
+              {runners.map((runner) => {
+                const left = cleanupLeft(runner)
+                const unconfirmed = containerUnconfirmed(runner)
+                return (
+                  <tr key={runner.id}>
+                    <td className="mono"><Link to={`/runners/${runner.id}`}>{runner.name}</Link></td>
+                    <td><StatusBadge state={runner.display} /></td>
+                    <td>{formatTime(runner.stateChangedAt)}</td>
+                    <td>{runner.outcome ? OUTCOMES[runner.outcome] : '—'}</td>
+                    <td><JobResult job={runner.job} /></td>
+                    <td>
+                      {runner.contactLost && <div>Contact with the Mac is lost; this may be out of date.</div>}
+                      {runner.stateReason && <div>{runner.stateReason}</div>}
+                      {runner.whatToDo && <div>{runner.whatToDo}</div>}
+                      {left.length > 0 && <div>Cleanup did not finish. Still there: {left.join(' and ')}.</div>}
+                      {unconfirmed && <div>{CONTAINER_UNCONFIRMED}</div>}
+                    </td>
+                    <td>
+                      {runner.endedAt === null && (
+                        <button
+                          type="button"
+                          className="button button-danger"
+                          aria-label={`Stop ${runner.name}`}
+                          onClick={() => (runner.state === 'busy' ? setConfirming(runner.id) : stop(runner.id, false))}
+                        >
+                          Stop
+                        </button>
+                      )}
+                      {(left.length > 0 || unconfirmed) && (
+                        <button
+                          type="button"
+                          className="button button-warning"
+                          aria-label={`Retry cleanup of ${runner.name}`}
+                          onClick={() => act(() => apiFetch(`/api/runners/${runner.id}/cleanup`, { method: 'POST' }))}
+                        >
+                          Retry cleanup
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {snapshot?.capacity?.enabled && runners.some((runner) => runner.endedAt === null) && (
+        <div className="card-body"><p>A runner you stop is replaced while the pool is started. Use Drain to stop them all.</p></div>
+      )}
+      {confirming && (
+        <ConfirmDialog
+          title="Stop a busy runner?"
+          body="A job is in progress. Stopping abandons it."
+          confirmLabel="Stop and abandon job"
+          onCancel={() => setConfirming(null)}
+          onConfirm={() => stop(confirming, true)}
+        />
+      )}
+    </section>
+  )
+}

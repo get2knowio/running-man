@@ -1,0 +1,31 @@
+/** Spacing out replacements while they keep failing to start (FR-020, research R4). */
+import { nextLaunchDelay } from "../../shared/capacity";
+import { appendCapacityEvent, clearBackoff, getCapacity, setBackoff } from "../db/capacity";
+import { listRunnerEvents } from "../db/events";
+import type { Runner } from "../db/runners";
+import type { Core } from "./context";
+
+/** `created_by` of the runners the pool starts. */
+export const POOL = "capacity";
+
+/** A launch failure is a runner that ended `failed` without ever having become available. */
+export function noteRunnerEnded(core: Core, runner: Runner): void {
+  if (runner.createdBy !== POOL || runner.state !== "failed" || runner.stateReason?.startsWith("stopped_")) return;
+  // A job it took says so too, when it came and went between two ticks.
+  if (runner.jobId !== null) return;
+  if (listRunnerEvents(core.db, runner.id).some((event) => event.type === "online" || event.type === "busy")) return;
+  const now = core.clock.now();
+  const failures = getCapacity(core.db, runner.hostId).launchFailures + 1;
+  const nextAt = now + nextLaunchDelay(failures);
+  setBackoff(core.db, runner.hostId, failures, nextAt, runner.stateReason);
+  appendCapacityEvent(core.db, runner.hostId, "launch_backoff", now, { failures, nextAt, reason: runner.stateReason });
+  core.log.warn("launch_backoff", { runnerId: runner.id, failures, nextAt });
+}
+
+/** A runner became available. */
+export function noteRunnerAvailable(core: Core, hostId: string): void {
+  if (getCapacity(core.db, hostId).launchFailures === 0) return;
+  clearBackoff(core.db, hostId);
+  appendCapacityEvent(core.db, hostId, "launch_recovered", core.clock.now());
+  core.log.info("launch_recovered", { hostId });
+}

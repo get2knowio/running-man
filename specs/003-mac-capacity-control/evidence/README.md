@@ -15,6 +15,7 @@ Every row below is **LIVE VALIDATION PENDING**. None has been performed. They ne
 | Repeated clicks are safe (step 11) | SC-007 | **LIVE VALIDATION PENDING** | — |
 | Desired state survives a reload and a server restart (step 12) | SC-009 | **LIVE VALIDATION PENDING** | — |
 | A stale or disconnected worker is never shown as confirmed stopped (step 13) | SC-008 | **LIVE VALIDATION PENDING** | — |
+| A repository made public: idle runners leave GitHub within 90 s, a running job finishes, runners return once it is private again (section C) | SC-016 | **LIVE VALIDATION PENDING** | — |
 
 The automated suite (quickstart section A) drives the same sequence against a fake GitHub and recorded command output. That is not a substitute for the live run.
 
@@ -28,10 +29,20 @@ From [research.md](../research.md); record what was actually observed here when 
 | GitHub refuses to delete the registration of a runner that is executing a job, and how it says so | R5 | **PENDING** |
 | A job executing in a runner container is visible as a `Runner.Worker` process through `docker top` | R5 | **PENDING** |
 | Two runner containers on separate user-defined networks cannot reach each other on Docker Desktop / OrbStack / Colima | R8 | **PENDING** |
+| What GitHub answers when a registration is deleted after the App has lost the permission, the repository or the installation | R4 | **PENDING** |
 | One runners listing per 5 s tick stays within GitHub's rate limit alongside job correlation | R10 | **PENDING** |
 
 When the run is made: save the pool evidence export as `two-slot.json`, replace each status with the date, and add redacted excerpts as described in quickstart step 14.
 
 ## Automated test run
 
-Not yet recorded: this feature has not been implemented. The implementation's final task records the commands and counts here.
+2026-12-25, Linux, no GitHub and no Mac. This is not live evidence.
+
+| Command | Result |
+| --- | --- |
+| `bun install --frozen-lockfile` | no changes |
+| `bun tsc --noEmit` | clean |
+| `bun test` | 495 pass, 0 fail, 49 files |
+| `bun run build:worker` | built `dist/running-man-worker` (darwin-arm64, cross-compiled, not run on a Mac) |
+| `cd frontend && bun run build && bun run lint` | clean |
+| `cd frontend && bun run test` | 46 pass, 0 fail, 6 files |

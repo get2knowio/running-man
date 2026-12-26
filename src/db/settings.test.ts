@@ -8,7 +8,7 @@ beforeEach(() => {
   db = openDatabase(":memory:");
 });
 
-function activeRunner() {
+function insertRunner() {
   db.run(
     `INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, paired_at, paired_by)
      VALUES ('h', 'm', 'h', 'm', 'c', 'o', 'arm64', '1', 1, 'op')`
@@ -42,10 +42,13 @@ describe("settings", () => {
   });
 
   test("refuses every change while a runner is non-terminal", () => {
-    activeRunner();
+    insertRunner();
     expect(() => setRepo(db, { id: 5, fullName: "me/private" }, "op", 10)).toThrow(RunnerActiveError);
     expect(() => updateRunnerSettings(db, { deploymentLabel: "mini" })).toThrow(RunnerActiveError);
     db.run("UPDATE runners SET state = 'finished'");
+    // Ended is not enough: the container has to be confirmed gone.
+    expect(() => updateRunnerSettings(db, { deploymentLabel: "mini" })).toThrow(RunnerActiveError);
+    db.run("UPDATE runners SET container_removed = 1");
     updateRunnerSettings(db, { deploymentLabel: "mini" });
     expect(getSettings(db).deploymentLabel).toBe("mini");
   });

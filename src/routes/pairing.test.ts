@@ -1,5 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { createHarness, hostDescription, launch, pairHost, ready, record, report, type Harness } from "../../tests/support";
+import {
+  bringUp,
+  createHarness,
+  enable,
+  hostDescription,
+  launch,
+  pairHost,
+  ready,
+  record,
+  report,
+  setCapacity,
+  type Harness,
+} from "../../tests/support";
 import { decodePairingToken } from "../../shared/protocol";
 import { listSecurityEvents } from "../db/events";
 
@@ -142,6 +154,27 @@ describe("pairing", () => {
     expect((await h.operator("DELETE", "/api/host")).status).toBe(409);
     await report(h, token, runner.id, { type: "container_exited", exitCode: 1 });
     expect((await record(h, runner.id)).runner.state).toBe("failed");
+    // Ended, but its container is not confirmed gone.
+    expect((await h.operator("DELETE", "/api/host")).status).toBe(409);
+    await report(h, token, runner.id, { type: "cleanup", containerRemoved: true });
+    expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
+  });
+
+  test("a Mac lost during a drain can be unpaired once its runners are stopped, and the refusal says so", async () => {
+    const { h, token } = await ready();
+    await enable(h, token);
+    const [runner] = await bringUp(h, token);
+    await setCapacity(h, { enabled: false });
+    await h.reconciler.tick();
+    h.clock.advance(3600_000);
+    await h.reconciler.tick();
+    const refused = await h.operator("DELETE", "/api/host");
+    expect(refused.status).toBe(409);
+    expect((await h.json(refused)).message).toContain("Stop each of them");
+
+    expect((await h.operator("POST", `/api/runners/${runner!.id}/stop`, {})).status).toBe(202);
+    h.clock.advance(121_000);
+    await h.reconciler.tick();
     expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
   });
 

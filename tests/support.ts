@@ -1,12 +1,15 @@
 /** A real server app over an in-memory database, a fake GitHub and a manual clock. */
 import { generateKeyPairSync } from "crypto";
 import { loadConfig, type Env } from "../src/config";
+import { launchRunner } from "../src/core/start";
+import { getPairedHost } from "../src/db/hosts";
 import { createLogger } from "../src/core/log";
 import { openDatabase } from "../src/db/schema";
 import { createCredentialStore } from "../src/github/credentials";
 import { FakeGitHub } from "../src/github/fake";
 import { createApp, type AppDeps } from "../src/server";
 import { nativeFacts } from "../shared/verification.fixtures";
+import type { Snapshot } from "../shared/snapshot";
 
 export const APP_URL = "https://rm.example.com";
 
@@ -121,10 +124,21 @@ export async function ready(options: HarnessOptions = {}) {
 export const poll = (h: Harness, token: string, active?: { runnerId: string; container: "running" | "absent" }) =>
   h.json(h.worker("/poll", { workerVersion: "0.2.0", active }, token));
 
+/**
+ * One runner of a pool that was never started, so nothing replaces or retires
+ * it: the single-runner lifecycle on its own.
+ */
+export function startOne(h: Harness) {
+  const host = getPairedHost(h.db);
+  if (!host) throw new Error("no paired host");
+  return launchRunner(h.core, host, "operator");
+}
+
 /** Start a runner and deliver it to the worker. */
 export async function startAndDeliver(h: Harness, token: string) {
-  const res = await h.operator("POST", "/api/runners", {});
-  if (res.status !== 201) throw new Error(`start failed: ${res.status} ${await res.text()}`);
+  // What the access refresh would have found before the pool launched anything.
+  await h.core.access.refreshIfStale();
+  startOne(h);
   const command = await poll(h, token);
   if (command.command !== "start") throw new Error(`expected start, got ${command.command}`);
   return command.runner as { id: string; name: string; launchId: string; imageRef: string; labels: string[] };
@@ -146,3 +160,48 @@ export async function launch(h: Harness, token: string) {
 }
 
 export const record = (h: Harness, runnerId: string) => h.json(h.operator("GET", `/api/runners/${runnerId}`));
+
+export const setCapacity = (h: Harness, body: { enabled?: boolean; target?: number }) => h.operator("PUT", "/api/capacity", body);
+
+/** A poll as a current worker sends it: its limit and what `docker ps` shows. */
+export const pollMac = (h: Harness, token: string, maxRunners = 1, running: string[] = [], extra: Record<string, unknown> = {}) =>
+  h.json(
+    h.worker(
+      "/poll",
+      {
+        workerVersion: "0.3.0",
+        maxRunners,
+        inventoryOk: true,
+        runners: running.map((runnerId) => ({ runnerId, container: "running" })),
+        ...extra,
+      },
+      token
+    )
+  );
+
+/** Enables the pool and lets the control step act. */
+export async function enable(h: Harness, token: string, target = 1, maxRunners = Math.max(target, 1)) {
+  await pollMac(h, token, maxRunners);
+  const res = await setCapacity(h, { enabled: true, target });
+  if (res.status !== 200) throw new Error(`enable failed: ${res.status} ${await res.text()}`);
+  await h.reconciler.tick();
+}
+
+/** Takes every waiting start command to a running, online runner. */
+export async function bringUp(h: Harness, token: string, maxRunners = 1, options: { online?: boolean } = {}) {
+  const up: Array<{ id: string; name: string; launchId: string; imageRef: string }> = [];
+  for (;;) {
+    const command = await pollMac(h, token, maxRunners, up.map((r) => r.id));
+    if (command.command !== "start") break;
+    const runner = command.runner;
+    const res = await claim(h, token, runner);
+    if (res.status !== 200) throw new Error(`claim failed: ${res.status}`);
+    await report(h, token, runner.id, { type: "container_started", containerId: `c-${runner.id}` });
+    if (options.online !== false) h.github.goOnline(runner.name);
+    up.push(runner);
+  }
+  await h.reconciler.tick();
+  return up;
+}
+
+export const view = async (h: Harness) => (await h.json(h.operator("GET", "/api/state"))) as Snapshot;

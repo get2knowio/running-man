@@ -1,0 +1,116 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import RunnerList from './RunnerList'
+import { ApiError, apiFetch } from '../api/client'
+import { AppStateProvider } from '../context/AppStateContext'
+import { useAppState } from '../context/appStateStore'
+import { installFakeEventSource, instances } from '../test/fakeEventSource'
+import { capacityView, runnerView, snapshot } from '../test/fixtures'
+import { WithState } from '../test/WithState'
+import type { RunnerDisplay, RunnerView, Snapshot } from '../../../shared/snapshot'
+
+vi.mock('../api/client', async (original) => ({ ...(await original<typeof import('../api/client')>()), apiFetch: vi.fn() }))
+
+beforeEach(() => {
+  vi.mocked(apiFetch).mockReset()
+  installFakeEventSource()
+})
+afterEach(cleanup)
+
+const show = (runners: RunnerView[], overrides: Partial<Snapshot> = {}) =>
+  render(
+    <WithState initial={snapshot({ runners, ...overrides })}>
+      <RunnerList title="Runners" runners={runners} empty="None." />
+    </WithState>,
+  )
+
+const rows = () => screen.getAllByRole('row').slice(1)
+
+describe('RunnerList', () => {
+  it.each<RunnerDisplay>(['starting', 'idle', 'busy', 'draining', 'offline', 'failed', 'finished'])('renders %s distinctly', (display) => {
+    show([runnerView({ display })])
+    expect(screen.getByText(display, { selector: '.status' })).toBeInTheDocument()
+  })
+
+  it('never shows an offline runner as stopped', () => {
+    show([runnerView({ display: 'offline', contactLost: true })])
+    expect(screen.getByText(/contact with the mac is lost/i)).toBeInTheDocument()
+    expect(rows()[0]).not.toHaveTextContent(/stopped/i)
+  })
+
+  it('shows the reason, what to do, and outcome and job result apart', () => {
+    show([
+      runnerView({
+        state: 'failed',
+        display: 'failed',
+        outcome: 'failed',
+        endedAt: 2,
+        stateReason: 'image_not_arm64: nope',
+        whatToDo: 'Choose another image.',
+        containerRemoved: true,
+        registrationRetired: true,
+      }),
+    ])
+    const cells = within(rows()[0]!).getAllByRole('cell')
+    expect(cells[3]).toHaveTextContent('failed')
+    expect(cells[4]).toHaveTextContent('unknown')
+    expect(cells[5]).toHaveTextContent('image_not_arm64: nopeChoose another image.')
+    expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument()
+  })
+
+  it('says a stopped runner is replaced while the pool is started', () => {
+    show([runnerView()], { capacity: capacityView({ enabled: true }) })
+    expect(screen.getByText(/is replaced while the pool is started/)).toBeInTheDocument()
+  })
+
+  it('asks before abandoning a job', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(undefined)
+    show([runnerView({ state: 'busy', display: 'busy' })])
+    fireEvent.click(screen.getByRole('button', { name: /^Stop rm-/ }))
+    expect(apiFetch).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Stop and abandon job' }))
+    await waitFor(() =>
+      expect(apiFetch).toHaveBeenCalledWith('/api/runners/rnr_1/stop', { method: 'POST', body: '{"confirmBusy":true}' }),
+    )
+  })
+
+  it('asks when the server finds the runner busy', async () => {
+    vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(409, 'confirm_required', 'A job is in progress.'))
+    show([runnerView()])
+    fireEvent.click(screen.getByRole('button', { name: /^Stop rm-/ }))
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+  })
+
+  it.each([
+    [{ registrationRetired: false, containerRemoved: true }, /runner registration in GitHub/],
+    [{ registrationRetired: true, containerRemoved: null }, /has not confirmed that the container is gone/],
+  ])('offers a cleanup retry (%o)', async (extra, text) => {
+    vi.mocked(apiFetch).mockResolvedValue(undefined)
+    show([runnerView({ state: 'finished', display: 'failed', endedAt: 2, ...extra })])
+    expect(screen.getByText(text)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Retry cleanup/ }))
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/runners/rnr_1/cleanup', { method: 'POST' }))
+  })
+
+  it('updates rows from a snapshot event without a reload', () => {
+    vi.mocked(apiFetch).mockResolvedValue(snapshot())
+    function Live() {
+      const { snapshot: current } = useAppState()
+      return <RunnerList title="Runners" runners={current?.runners ?? []} empty="None." />
+    }
+    render(
+      <MemoryRouter>
+        <AppStateProvider>
+          <Live />
+        </AppStateProvider>
+      </MemoryRouter>,
+    )
+    const source = instances[0]!
+    act(() => source.emit('snapshot', snapshot({ runners: [runnerView()] })))
+    expect(screen.getByText('idle', { selector: '.status' })).toBeInTheDocument()
+    act(() => source.emit('snapshot', snapshot({ runners: [runnerView({ display: 'busy' }), runnerView({ id: 'rnr_2', name: 'rm-two' })] })))
+    expect(rows()).toHaveLength(2)
+    expect(screen.getByText('busy', { selector: '.status' })).toBeInTheDocument()
+  })
+})

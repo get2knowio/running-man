@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { APP_URL, createHarness, launch, ready, TEST_PRIVATE_KEY } from "../../tests/support";
+import { APP_URL, createHarness, launch, ready, report, TEST_PRIVATE_KEY, startOne } from "../../tests/support";
 import { appManifest } from "./github-app";
 
 const asOperator = { "Remote-User": "alice" };
@@ -81,6 +81,14 @@ describe("GitHub App manifest flow", () => {
     expect(res.status).toBe(409);
   });
 
+  test("replaces the App although a container is unconfirmed: a lost Mac must not lock it", async () => {
+    const { h, token } = await ready();
+    const runner = await launch(h, token);
+    h.github.failing.add("deleteRunner");
+    await report(h, token, runner.id, { type: "container_exited", exitCode: 1 });
+    expect((await h.app.request("/github-app/new?recreate=1", { headers: asOperator })).status).toBe(200);
+  });
+
   test("does not replace the App when a runner starts while GitHub is answering", async () => {
     let duringConversion = async () => {};
     const { h } = await ready({
@@ -90,7 +98,7 @@ describe("GitHub App manifest flow", () => {
       },
     });
     const state = stateCookie(await h.app.request("/github-app/new?recreate=1", { headers: asOperator }));
-    duringConversion = async () => void (await h.operator("POST", "/api/runners", {}));
+    duringConversion = async () => void startOne(h);
     const res = await h.app.request(`/github-app/created?code=c&state=${state}`, {
       headers: { ...asOperator, Cookie: `rm_github_app_state=${state}` },
     });

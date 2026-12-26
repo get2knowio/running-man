@@ -6,7 +6,8 @@ import { createHost } from "./hosts";
 import {
   claimLaunchTicket,
   createRunner,
-  getActiveRunner,
+  listActiveRunners,
+  listSlotRunners,
   getRunner,
   LAUNCH_TTL_MS,
   listEndedRunners,
@@ -39,6 +40,7 @@ const make = (id: string, now = 100) =>
       imageRef: "img",
       launchId: "ticket",
       createdBy: "op",
+      startCause: "fill",
     },
     now
   );
@@ -60,13 +62,25 @@ describe("runners", () => {
     expect(listRunnerEvents(db, "r1").map((e) => e.type)).toEqual(["requested"]);
   });
 
-  test("allow only one non-terminal runner", () => {
+  test("lists several active runners, and the slots still occupied", () => {
     make("r1");
-    expect(() => make("r2")).toThrow();
-    transition(db, "r1", ["requested"], "failed", 200, { event: "failed" });
-    make("r2", 300);
-    expect(getActiveRunner(db)!.id).toBe("r2");
-    expect(listEndedRunners(db).map((r) => r.id)).toEqual(["r1"]);
+    make("r2", 200);
+    make("r3", 300);
+    expect(listActiveRunners(db, hostId).map((r) => r.id)).toEqual(["r1", "r2", "r3"]);
+    expect(listActiveRunners(db, "other")).toEqual([]);
+    transition(db, "r1", ["requested"], "failed", 400, { event: "failed" });
+    transition(db, "r2", ["requested"], "finished", 500, { patch: { containerRemoved: true } });
+    expect(listActiveRunners(db).map((r) => r.id)).toEqual(["r3"]);
+    // r1 ended, but nothing confirmed its container gone.
+    expect(listSlotRunners(db, hostId).map((r) => r.id)).toEqual(["r1", "r3"]);
+    expect(listEndedRunners(db).map((r) => r.id)).toEqual(["r2", "r1"]);
+  });
+
+  test("remembers why it was started and when its state last changed", () => {
+    expect(make("r1", 100)).toMatchObject({ startCause: "fill", stateChangedAt: 100, retireRequestedAt: null, processExitCode: null });
+    transition(db, "r1", ["requested"], "verifying", 250);
+    updateRunner(db, "r1", { retireRequestedAt: 260, retireReason: "drain" }, 260);
+    expect(getRunner(db, "r1")).toMatchObject({ stateChangedAt: 250, retireRequestedAt: 260, retireReason: "drain" });
   });
 
   test("guard transitions and record events only when they happen", () => {

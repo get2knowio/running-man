@@ -56,6 +56,8 @@ FR-038. `id` INTEGER PK AUTOINCREMENT, `host_id` TEXT FK, `at` INTEGER, `type` T
 | `limit_lowered_target` | FR-015 lowers `target` | `{ from, to, limit }` |
 | `launch_backoff` | a launch failure sets or extends the back-off | `{ failures, nextAt, reason }` |
 | `launch_recovered` | back-off cleared by a runner reaching `waiting` | `{ }` |
+| `access_lost` | GitHub has said the repository may no longer be served (FR-042); once per loss, and again if the reason changes | `{ reason: "repo_not_private" \| "repo_unavailable" \| "runner_access_missing", withdrawing, busy }` |
+| `access_restored` | a check passes after `access_lost` | `{ }` |
 
 ### `hosts` (extended)
 
@@ -79,7 +81,7 @@ What the Mac reports about itself between starts. All new columns are NULL until
 | `start_cause` | TEXT NOT NULL DEFAULT `operator` | `operator` (rows created by 002's Start one runner), `fill` (first runner for a slot after start, resume or a capacity increase), `replacement` (slot freed by a runner that ended while enabled) |
 | `state_changed_at` | INTEGER NULL | Time of the last change of `state`; set by every transition. Backfilled from `updated_at`. `updated_at` keeps changing on non-state updates such as job correlation, so it cannot serve as "last transition" (FR-030) |
 | `retire_requested_at` | INTEGER NULL | The pool has asked this runner to go (research R5). Cleared if a job took precedence |
-| `retire_reason` | TEXT NULL | `capacity_reduced`, `drain`, `local_limit` |
+| `retire_reason` | TEXT NULL | `capacity_reduced`, `drain`, `local_limit`, `repository_untrusted`, `repository_renamed` (FR-042) |
 | `cleanup_requested_at` | INTEGER NULL | Replaces the in-memory cleanup set: the worker should re-run container cleanup and report (research R7) |
 | `process_exit_code` | INTEGER NULL | Exit code of the runner container as reported by the worker. The runner's own outcome, kept apart from `job_conclusion` (FR-031) |
 
@@ -95,7 +97,11 @@ Rules:
 
 Added to 002's list: `retire_requested` `{ reason }`, `retire_yielded_to_job` `{ source: "github" | "mac" }`, `retired` `{ reason }`, `declined` `{ reason }`, `cleanup_requested`.
 
-### `security_events`, `settings`, `pairing_codes`, `github_app`, `sessions`
+### `security_events`
+
+Table unchanged. New kind `repository_untrusted` `{ error: <reason code> }`, written together with `access_lost`.
+
+### `settings`, `pairing_codes`, `github_app`, `sessions`
 
 Unchanged.
 
@@ -133,6 +139,7 @@ All computed by pure functions in `shared/`, from rows; nothing here is stored.
 | `draining` | not `enabled`, and `drained_confirmed_at` is NULL, and (`drain_requested_at` is set or any slot is occupied) | "Draining — waiting for <what is still unconfirmed>" |
 | `drained` | not `enabled`, `drained_confirmed_at` set | "Drained — nothing is running. Resume restores <target>." |
 | `stopped` | not `enabled`, never enabled, no slot occupied | "Not started" |
+| `needs_action` | `enabled` and GitHub has said the repository may not be served | "Needs action — <what happened, what to do, what is still running or being withdrawn>" |
 | `failing` | `enabled` and `next_launch_at` is in the future | "Runners are failing to start — <reason>. Next attempt <time>." |
 | `busy` | `enabled` and at least one runner `busy` | "Busy — <n> of <target> running a job" |
 | `starting` | `enabled` and `actual.idle + actual.busy` < effective capacity | "Starting — <n> of <target> ready" (with the hold reason, if filling is held) |

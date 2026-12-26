@@ -29,3 +29,19 @@ describe("FakeGitHub", () => {
     expect((await github.checkRunnerAccess("octo/unknown")).ok).toBe(false);
   });
 });
+
+describe("fake pool methods", () => {
+  test("a job arriving just before the delete makes the runner busy, and it stays", async () => {
+    const github = new FakeGitHub();
+    const { runnerId } = await github.generateJitConfig("o/r", { name: "rm-a", labels: [] });
+    expect(await github.listRunners("o/r")).toEqual([{ id: runnerId, name: "rm-a", status: "offline", busy: false }]);
+    github.beforeRetire = () => github.takeJob("rm-a");
+    expect(await github.retireIdleRunner("o/r", runnerId)).toBe("busy");
+    expect(await github.listRunners("o/r")).toHaveLength(1);
+    expect([...(await github.findJobsForRunners("o/r", ["rm-a", "rm-b"])).keys()]).toEqual(["rm-a"]);
+    github.completeJob("rm-a");
+    github.beforeRetire = null;
+    expect(await github.retireIdleRunner("o/r", runnerId)).toBe("retired");
+    expect(await github.listRunners("o/r")).toEqual([]);
+  });
+});
