@@ -1,0 +1,53 @@
+{
+  "name": "reconcile.start",
+  "description": "The first reconciliation of a worker process: nothing on the Mac.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/reconcile",
+    "headers": {
+      "authorization": "Bearer <HOST_TOKEN>",
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "workerVersion": "<VERSION>",
+      "sessionId": "fixture-session-0001",
+      "cause": "start",
+      "gapMs": 0,
+      "maxRunners": 2,
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2"
+      },
+      "engine": {
+        "facts": {
+          "contextName": "desktop-linux",
+          "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+          "dockerHostEnv": null,
+          "osType": "linux",
+          "architecture": "aarch64",
+          "serverVersion": "29.1.0"
+        },
+        "errors": []
+      },
+      "inventoryOk": true,
+      "containers": [],
+      "networks": [],
+      "launching": [],
+      "journal": []
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "reconciliationId": "<RECONCILIATION_1>",
+      "state": "in_progress",
+      "decisions": [],
+      "cancelled": [],
+      "journalAccepted": 0
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "pair.used",
+  "description": "The same code a second time.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/pair",
+    "headers": {
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "code": "<PAIRING_CODE>",
+      "host": {
+        "displayName": "Build-Mac.local",
+        "hardwareIdHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "model": "Mac14,12",
+        "chip": "Apple M2",
+        "osVersion": "15.1",
+        "hwArch": "arm64",
+        "workerVersion": "<VERSION>"
+      }
+    }
+  },
+  "response": {
+    "status": 409,
+    "body": {
+      "error": "pairing_used",
+      "message": "That pairing code has already been used."
+    }
+  }
+}

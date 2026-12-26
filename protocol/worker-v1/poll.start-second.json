@@ -1,0 +1,51 @@
+{
+  "name": "poll.start-second",
+  "description": "The next runner is offered.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/poll",
+    "headers": {
+      "authorization": "Bearer <HOST_TOKEN>",
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "workerVersion": "<VERSION>",
+      "sessionId": "fixture-session-0001",
+      "maxRunners": 2,
+      "inventoryOk": true,
+      "runners": [],
+      "engine": {
+        "measuredAgoMs": 0,
+        "facts": {
+          "contextName": "desktop-linux",
+          "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+          "dockerHostEnv": null,
+          "osType": "linux",
+          "architecture": "aarch64",
+          "serverVersion": "29.1.0"
+        },
+        "errors": []
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "command": "start",
+      "runner": {
+        "id": "<RUNNER_2>",
+        "name": "<RUNNER_NAME_2>",
+        "launchId": "<LAUNCH_2>",
+        "launchExpiresAt": 1700000120000,
+        "imageRef": "ghcr.io/actions/actions-runner:latest",
+        "labels": [
+          "self-hosted",
+          "linux",
+          "ARM64",
+          "running-man-mac"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "events.cleanup",
+  "description": "Its container and network are gone.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/runners/<RUNNER_1>/events",
+    "headers": {
+      "authorization": "Bearer <HOST_TOKEN>",
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "type": "cleanup",
+      "containerRemoved": true
+    }
+  },
+  "response": {
+    "status": 204,
+    "body": null
+  }
+}
