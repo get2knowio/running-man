@@ -63,6 +63,17 @@ Things to know before you move a workflow:
   if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
   ```
 
+  **That condition is not a security control.** A pull request from a fork
+  runs the workflow file as the fork wrote it, so its author can remove the
+  condition or name your runners' labels directly. The same is true of any
+  rule written in the workflow, including the `runs-on` line above. What keeps
+  a fork's code off your runners is set on GitHub's side: a private repository
+  with fork pull request workflows left off, or, on a public repository,
+  "Require approval for all external contributors" under Settings → Actions →
+  General. Approval is a person's decision and nothing more: an approved run
+  still executes the fork's code on the runner. Running Man is for
+  repositories whose contributors you trust.
+
 - **A job that needs a particular architecture** must check it itself. A
   destination may have another CPU architecture than your Mac. Print or assert
   `RUNNER_ARCH` in the job; do not read the architecture from a label.
