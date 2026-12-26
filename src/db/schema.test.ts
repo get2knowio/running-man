@@ -1,3 +1,4 @@
+import { LINUX_ARM64 } from "../../shared/offerings";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "fs";
@@ -24,7 +25,7 @@ const version = (db: Database) => db.query<{ user_version: number }, []>("PRAGMA
 
 const EXPECTED = [
   "budget_marks", "capacity", "capacity_events", "cloud_destinations", "cloud_events", "cloud_settings", "github_app", "github_installations",
-  "host_events", "hosts", "job_observations", "pairing_codes", "reconciliations", "runner_events", "runners", "security_events", "sessions",
+  "host_events", "host_offerings", "hosts", "job_observations", "pairing_codes", "reconciliations", "runner_events", "runners", "security_events", "sessions",
   "settings", "usage_readings",
 ];
 
@@ -64,19 +65,25 @@ describe("migrations", () => {
     again.close();
   });
 
-  test("allows one un-revoked host and several non-terminal runners", () => {
+  test("allows several un-revoked hosts, one per machine, name and label, and several non-terminal runners", () => {
     const db = openDatabase(":memory:");
-    const host = (id: string, revoked: number | null) =>
+    const host = (id: string, revoked: number | null, hardware = id, name = id, label = `label-${id}`) =>
       db.run(
-        `INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, paired_at, paired_by, revoked_at)
-         VALUES (?, 'm', 'h', 'm', 'c', 'o', 'arm64', '1', 1, 'op', ?)`,
-        [id, revoked]
+        `INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, paired_at, paired_by, revoked_at, name, deployment_label)
+         VALUES (?, 'm', ?, 'm', 'c', 'o', 'arm64', '1', 1, 'op', ?, ?, ?)`,
+        [id, hardware, revoked, name, label]
       );
     host("a", 5);
     host("b", 6);
     host("c", null);
-    expect(() => host("d", null)).toThrow();
-
+    host("d", null);
+    // One machine, one name and one label each belong to one un-revoked host; a revoked host holds none of them.
+    expect(() => host("e", null, "c")).toThrow();
+    expect(() => host("e", null, "e", "C")).toThrow();
+    expect(() => host("e", null, "e", "e", "LABEL-C")).toThrow();
+    host("e", null, "a", "A", "label-a");
+    expect(() => db.run("UPDATE hosts SET kind = 'robot' WHERE id = 'c'")).toThrow();
+    expect(() => db.run("UPDATE hosts SET os = 'windows' WHERE id = 'c'")).toThrow();
     const runner = (id: string, state: string) =>
       db.run(
         `INSERT INTO runners (id, name, host_id, repo_id, repo_full_name, labels, runner_os, runner_arch, execution_method,
@@ -108,8 +115,10 @@ describe("migrations", () => {
        VALUES ('r', 'r', 'now', 1, 'o/r', '[]', 'linux', 'arm64', 'docker-container', 'img', 'busy', 'l', 1, 2, 1, 'op', 77)`
     );
     migrate(db);
-    expect(db.query("SELECT host_id, enabled, target FROM capacity").all()).toEqual([{ host_id: "now", enabled: 0, target: 1 }]);
-    expect(getCapacity(db, "now")).toMatchObject({ everEnabled: false, drainRequestedAt: null });
+    expect(db.query("SELECT host_id, offering, enabled, target FROM capacity").all()).toEqual([
+      { host_id: "now", offering: LINUX_ARM64, enabled: 0, target: 1 },
+    ]);
+    expect(getCapacity(db, "now", LINUX_ARM64)).toMatchObject({ everEnabled: false, drainRequestedAt: null });
     expect(db.query("SELECT state, start_cause, state_changed_at FROM runners").get()).toEqual({
       state: "busy",
       start_cause: "operator",
@@ -123,11 +132,16 @@ describe("migrations", () => {
       `INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, paired_at, paired_by)
        VALUES ('h', 'm', 'h', 'm', 'c', 'o', 'arm64', '1', 1, 'op')`
     );
-    for (const target of [0, 9]) expect(() => db.run("INSERT INTO capacity (host_id, target) VALUES ('h', ?)", [target])).toThrow();
-    db.run("INSERT INTO capacity (host_id, target) VALUES ('h', 8)");
+    const row = (offering: string, target: number) =>
+      db.run("INSERT INTO capacity (host_id, offering, target) VALUES ('h', ?, ?)", [offering, target]);
+    for (const target of [0, 9]) expect(() => row(LINUX_ARM64, target)).toThrow();
+    row(LINUX_ARM64, 8);
+    // One row per host and offering.
+    expect(() => row(LINUX_ARM64, 2)).toThrow();
+    row("linux/x64/docker-container", 2);
   });
 
-  test("upgrade a 003 database: everything is kept and nothing starts until the Mac reports", () => {
+  test("upgrade a 003 database: everything is kept and nothing starts until the host reports", () => {
     const db = new Database(":memory:");
     migrate(db, 3);
     db.run(
@@ -141,13 +155,13 @@ describe("migrations", () => {
        VALUES ('r', 'r', 'h', 1, 'o/r', '[]', 'linux', 'arm64', 'docker-container', 'img', 'busy', 'l', 1, 2, 1, 'op', 77)`
     );
     migrate(db);
-    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
     expect(db.query("SELECT reconcile_state, token_hash, reconciled_at FROM hosts").get()).toEqual({
       reconcile_state: "required",
       token_hash: "hash",
       reconciled_at: null,
     });
-    expect(getCapacity(db, "h")).toMatchObject({ enabled: true, target: 3, holdKind: null, retryOf: null, sameCodeFailures: 0 });
+    expect(getCapacity(db, "h", LINUX_ARM64)).toMatchObject({ enabled: true, target: 3, holdKind: null, retryOf: null, sameCodeFailures: 0 });
     expect(db.query("SELECT state, job_interrupted_at, job_may_be_interrupted FROM runners").get()).toEqual({
       state: "busy",
       job_interrupted_at: null,
@@ -182,7 +196,7 @@ describe("migrations", () => {
 
     test("keeps every existing row and adds nothing derived", () => {
       const db = v040(true);
-      migrate(db);
+      migrate(db, 6);
       expect(version(db)).toBe(6);
       expect(db.query("SELECT repo_id, deployment_label FROM settings").get()).toEqual({ repo_id: 1, deployment_label: "mini" });
       expect(db.query("SELECT id, token_hash FROM hosts").all()).toEqual([{ id: "h", token_hash: "hash" }]);
@@ -227,12 +241,12 @@ describe("migrations", () => {
 
     test("accepts the installation already in use, and none when the App was never installed", () => {
       const installed = v040(true);
-      migrate(installed);
+      migrate(installed, 6);
       expect(installed.query("SELECT id, account_login, account_type, accepted_by, gone_at FROM github_installations").all()).toEqual([
         { id: 7, account_login: "octo", account_type: null, accepted_by: "upgrade", gone_at: null },
       ]);
       const never = v040(false);
-      migrate(never);
+      migrate(never, 6);
       expect(never.query("SELECT COUNT(*) AS n FROM github_installations").get()).toEqual({ n: 0 });
     });
 
@@ -276,5 +290,149 @@ describe("migrations", () => {
          VALUES (1, 1, 1, 1, '[]', 'own', 'waiting', 1, 1, 1)`
       );
     });
+  });
+});
+
+describe("migration 7 (a pool of hosts)", () => {
+  /** A database as release 0.5.0 leaves it: one Mac paired, serving, with history; and a host revoked before it. */
+  function v050() {
+    const db = new Database(":memory:");
+    db.run("PRAGMA foreign_keys=ON");
+    migrate(db, 6);
+    db.run("UPDATE settings SET repo_id = 1, repo_full_name = 'octo/private-repo', deployment_label = 'mini'");
+    const host = (id: string, name: string, hardware: string, token: string | null, revoked: number | null) =>
+      db.run(
+        `INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, token_hash, paired_at, paired_by,
+          revoked_at, max_runners, reconcile_state, reconciled_at)
+         VALUES (?, ?, ?, 'Mac14,12', 'Apple M2', '15.1', 'arm64', '0.5.0', ?, 10, 'op', ?, 4, 'complete', 50)`,
+        [id, name, hardware, token, revoked]
+      );
+    host("gone", "Old Mac", "hw-old", null, 5);
+    host("h", "Build Mac", "hw-now", "hash", null);
+    db.run(
+      `INSERT INTO capacity (host_id, enabled, target, ever_enabled, launch_failures, next_launch_at, last_failure_reason, updated_at, updated_by,
+        hold_kind, hold_code, hold_detail, hold_since, hold_image_id, last_failure_code, same_code_failures, retry_of)
+       VALUES ('h', 1, 3, 1, 2, 900, 'why', 40, 'alice', 'image', 'image_not_arm64', 'linux/amd64', 41, 'sha256:x', 'image_not_arm64', 2, NULL)`
+    );
+    db.run("INSERT INTO capacity (host_id, enabled, target, ever_enabled, updated_at, updated_by) VALUES ('gone', 0, 2, 1, 4, 'bob')");
+    const runner = (id: string, hostId: string, state: string) =>
+      db.run(
+        `INSERT INTO runners (id, name, host_id, repo_id, repo_full_name, labels, runner_os, runner_arch, execution_method,
+          image_ref, state, launch_id, launch_issued_at, launch_expires_at, created_at, created_by, updated_at, github_runner_id)
+         VALUES (?, ?, ?, 1, 'o/r', '["self-hosted","linux","ARM64","mini"]', 'linux', 'arm64', 'docker-container', 'img', ?, 'l', 1, 2, 1, 'op', 77, 501)`,
+        [id, id, hostId, state]
+      );
+    runner("r-busy", "h", "busy");
+    runner("r-idle", "h", "waiting");
+    runner("r-old", "gone", "finished");
+    db.run("INSERT INTO capacity_events (host_id, at, type, by, detail) VALUES ('h', 40, 'started', 'alice', '{}')");
+    db.run("INSERT INTO capacity_events (host_id, at, type, by, detail) VALUES ('h', 41, 'limit_lowered_target', 'mac-limit', '{\"from\":4,\"to\":3,\"limit\":3}')");
+    db.run("INSERT INTO host_events (host_id, at, type, detail) VALUES ('h', 42, 'contact_lost', '{}')");
+    db.run("INSERT INTO pairing_codes (id, code_hash, created_at, created_by, expires_at, used_at, host_id) VALUES ('p', 'c', 9, 'op', 99, 10, 'h')");
+    const job = (id: number, runner: string | null) =>
+      db.run(
+        `INSERT INTO job_observations (job_id, run_id, run_attempt, repo_id, labels, asked_for, status, created_at, first_seen_at, last_seen_at, own_runner)
+         VALUES (?, 1, 1, 1, '[]', 'own', 'completed', 1, 1, 1, ?)`,
+        [id, runner]
+      );
+    job(1, "r-busy");
+    job(2, "r-old");
+    job(3, null);
+    return db;
+  }
+
+  const snapshotOf = (db: Database, sql: string) => JSON.stringify(db.query(sql).all());
+
+  test("the one Mac keeps its pairing, its name, the installation's label, its limit and its place in the reconciliation", () => {
+    const db = v050();
+    migrate(db);
+    expect(version(db)).toBe(7);
+    expect(
+      db.query("SELECT id, name, deployment_label, kind, os, token_hash, revoked_at, max_runners, reconcile_state, reconciled_at, offerings_reported_at FROM hosts ORDER BY paired_at, id").all()
+    ).toEqual([
+      { id: "gone", name: "Old Mac", deployment_label: "mini", kind: "paired", os: null, token_hash: null, revoked_at: 5, max_runners: 4, reconcile_state: "complete", reconciled_at: 50, offerings_reported_at: null },
+      { id: "h", name: "Build Mac", deployment_label: "mini", kind: "paired", os: null, token_hash: "hash", revoked_at: null, max_runners: 4, reconcile_state: "complete", reconciled_at: 50, offerings_reported_at: null },
+    ]);
+    // The installation's label stays as the default for the next host.
+    expect(db.query("SELECT deployment_label FROM settings").get()).toEqual({ deployment_label: "mini" });
+  });
+
+  test("its worker never reported offerings: it has the one it could always verify, implied; a revoked host has none", () => {
+    const db = v050();
+    migrate(db);
+    expect(db.query("SELECT host_id, offering, runner_os, runner_arch, execution_method, source, withdrawn_at, offering_max, measured FROM host_offerings").all()).toEqual([
+      { host_id: "h", offering: LINUX_ARM64, runner_os: "linux", runner_arch: "arm64", execution_method: "docker-container", source: "implied", withdrawn_at: null, offering_max: null, measured: "{}" },
+    ]);
+  });
+
+  test("capacity moves to that offering with every column as it was: enabled stays enabled, a hold stays held", () => {
+    const db = v050();
+    const columns = `host_id, enabled, target, ever_enabled, drain_requested_at, drained_confirmed_at, launch_failures, next_launch_at,
+      last_failure_reason, updated_at, updated_by, hold_kind, hold_code, hold_detail, hold_since, hold_image_id, last_failure_code,
+      same_code_failures, retry_of`;
+    const before = snapshotOf(db, `SELECT ${columns} FROM capacity ORDER BY host_id`);
+    migrate(db);
+    expect(snapshotOf(db, `SELECT ${columns} FROM capacity ORDER BY host_id`)).toBe(before);
+    expect(db.query("SELECT DISTINCT offering FROM capacity").all()).toEqual([{ offering: LINUX_ARM64 }]);
+    expect(getCapacity(db, "h", LINUX_ARM64)).toMatchObject({ enabled: true, target: 3, holdKind: "image", launchFailures: 2, updatedBy: "alice" });
+  });
+
+  test("no runner changes state, labels or host; each is of the offering it was always started for", () => {
+    const db = v050();
+    const columns = "id, host_id, state, labels, runner_os, runner_arch, execution_method, github_runner_id, updated_at";
+    const before = snapshotOf(db, `SELECT ${columns} FROM runners ORDER BY id`);
+    migrate(db);
+    expect(snapshotOf(db, `SELECT ${columns} FROM runners ORDER BY id`)).toBe(before);
+    expect(db.query("SELECT DISTINCT offering FROM runners").all()).toEqual([{ offering: LINUX_ARM64 }]);
+  });
+
+  test("history is kept as written: events name no offering, and the limit's old actor is not rewritten", () => {
+    const db = v050();
+    const events = snapshotOf(db, "SELECT host_id, at, type, by, detail FROM capacity_events ORDER BY id");
+    const journal = snapshotOf(db, "SELECT host_id, at, type, detail FROM host_events ORDER BY id");
+    migrate(db);
+    expect(snapshotOf(db, "SELECT host_id, at, type, by, detail FROM capacity_events ORDER BY id")).toBe(events);
+    expect(snapshotOf(db, "SELECT host_id, at, type, detail FROM host_events ORDER BY id")).toBe(journal);
+    expect(db.query("SELECT offering FROM capacity_events").all()).toEqual([{ offering: null }, { offering: null }]);
+    expect(db.query("SELECT id, name, deployment_label, used_at, host_id FROM pairing_codes").all()).toEqual([
+      { id: "p", name: null, deployment_label: null, used_at: 10, host_id: "h" },
+    ]);
+  });
+
+  test("a job an own runner ran is attributed to that runner's host, revoked or not", () => {
+    const db = v050();
+    migrate(db);
+    expect(db.query("SELECT job_id, own_runner, own_host_id FROM job_observations ORDER BY job_id").all()).toEqual([
+      { job_id: 1, own_runner: "r-busy", own_host_id: "h" },
+      { job_id: 2, own_runner: "r-old", own_host_id: "gone" },
+      { job_id: 3, own_runner: null, own_host_id: null },
+    ]);
+  });
+
+  test("the rule that there is one host is gone, and nothing else about the upgraded host stops a second", () => {
+    const db = v050();
+    migrate(db);
+    const indexes = db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'hosts'").all().map((r) => r.name);
+    expect(indexes).not.toContain("hosts_one_active");
+    expect(indexes).toEqual(expect.arrayContaining(["hosts_name_active", "hosts_label_active", "hosts_hardware_active", "hosts_one_built_in"]));
+    db.run(
+      `INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, paired_at, paired_by, name, deployment_label)
+       VALUES ('second', 'm', 'hw-second', 'm', 'c', 'o', 'x86_64', '0.6.0', 20, 'op', 'second', 'second')`
+    );
+    expect(db.query("SELECT COUNT(*) AS n FROM hosts WHERE revoked_at IS NULL").get()).toEqual({ n: 2 });
+  });
+
+  test("an install with no host, and one upgraded twice, come to the same schema", () => {
+    const empty = new Database(":memory:");
+    migrate(empty, 6);
+    migrate(empty);
+    migrate(empty);
+    expect(version(empty)).toBe(7);
+    expect(empty.query("SELECT COUNT(*) AS n FROM host_offerings").get()).toEqual({ n: 0 });
+    const columns = (db: Database, table: string) => db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map((r) => r.name).sort();
+    const fresh = openDatabase(":memory:");
+    for (const table of ["hosts", "capacity", "host_offerings", "runners", "capacity_events", "pairing_codes", "job_observations"]) {
+      expect(columns(empty, table)).toEqual(columns(fresh, table));
+    }
   });
 });

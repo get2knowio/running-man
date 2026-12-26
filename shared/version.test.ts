@@ -3,7 +3,7 @@ import { MIN_RECONCILING_WORKER, supportsReconcile, VERSION } from "./version";
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.5.0");
+    expect(VERSION).toBe("0.6.0");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -12,6 +12,12 @@ describe("versions", () => {
     // Cloud runners (006) are server-side only; the worker and its protocol are unchanged.
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
     expect(supportsReconcile("0.4.0")).toBe(true);
+  });
+
+  test("0.6.0 asks nothing new of the worker either: a 0.4.0 or 0.5.0 worker, which reports no offerings, is still given runners to start", () => {
+    // The pool of hosts (008) adds only optional fields to the protocol; the least worker that is served does not move.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(supportsReconcile("0.5.0")).toBe(true);
   });
 
   test.each([

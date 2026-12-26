@@ -142,12 +142,12 @@ describe("recovery words", () => {
   test("a missing or stale count is null and never substituted", () => {
     const base = { active: 2, changedAt: 10, now: 30 };
     const github = { owned: 2, unrecognised: 1, at: 20 };
-    const mac = { containers: 2, at: 20, ok: true };
-    expect(countsView({ ...base, github, mac }).agree).toBe(true);
-    expect(countsView({ ...base, github, mac: { ...mac, containers: 1 } }).agree).toBe(false);
-    expect(countsView({ ...base, github: null, mac })).toMatchObject({ github: null, agree: null });
-    expect(countsView({ ...base, github: { ...github, at: 5 }, mac })).toMatchObject({ github: null, agree: null });
-    expect(countsView({ ...base, github, mac: { ...mac, ok: false } })).toMatchObject({ mac: null, agree: null });
+    const host = { containers: 2, at: 20, ok: true };
+    expect(countsView({ ...base, github, host }).agree).toBe(true);
+    expect(countsView({ ...base, github, host: { ...host, containers: 1 } }).agree).toBe(false);
+    expect(countsView({ ...base, github: null, host })).toMatchObject({ github: null, agree: null });
+    expect(countsView({ ...base, github: { ...github, at: 5 }, host })).toMatchObject({ github: null, agree: null });
+    expect(countsView({ ...base, github, host: { ...host, ok: false } })).toMatchObject({ host: null, agree: null });
   });
 
   test("tells a contact episode", () => {
@@ -159,7 +159,7 @@ describe("recovery words", () => {
       causeSource: "mac" as const,
       reconciliation: { kept: 1, ended: 1, interrupted: 0, removed: 1, withdrawn: 0, cancelled: 0, left: 0 },
     };
-    expect(episodeSentence(episode)).toContain("about 30 min: the Mac reported it was asleep; kept 1, removed 1 leftover.");
+    expect(episodeSentence(episode)).toContain("about 30 min: the host reported it was asleep; kept 1, removed 1 leftover.");
     expect(episodeSentence({ ...episode, restoredAt: null })).toContain("not back yet");
   });
 });

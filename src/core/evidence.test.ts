@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { holdsSecret } from "../../shared/scrub";
-import { launch, pairHost, ready, report } from "../../tests/support";
+import { launch, pairHost, ready, report, hostPath, revokePath } from "../../tests/support";
 
 async function completedRun() {
   const { h, token } = await ready();
@@ -68,7 +68,7 @@ describe("evidence export", () => {
 describe("qualification export", () => {
   test("holds no secret, identity or repository name, and passes the scan", async () => {
     const { h, token } = await completedRun();
-    await h.operator("POST", "/api/host/revoke", { confirm: true }, "bob");
+    await h.operator("POST", revokePath(h), { confirm: true }, "bob");
     const res = await h.operator("GET", "/api/evidence/qualification?since=0");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-disposition")).toContain("attachment");
@@ -86,7 +86,7 @@ describe("qualification export", () => {
 
   test("covers a pairing that was ended by unpairing as well", async () => {
     const { h } = await ready();
-    expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
+    expect((await h.operator("DELETE", hostPath(h))).status).toBe(200);
     await pairHost(h);
     const evidence = await h.json(h.operator("GET", "/api/evidence/qualification?since=0"));
     expect(evidence.hosts).toMatchObject([{ revoked: "unpaired" }, { revoked: null }]);

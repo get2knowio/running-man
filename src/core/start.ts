@@ -2,10 +2,11 @@
  * Creating one runner for the pool, and the operator's per-runner actions:
  * stop it, retry its cleanup. No route creates a runner (FR-010).
  */
-import { buildLabels, generateRunnerName } from "../../shared/labels";
+import { generateRunnerName } from "../../shared/labels";
+import { labelsOf, type KnownOffering } from "../../shared/offerings";
 import type { StartCause } from "../../shared/snapshot";
 import { appendRunnerEvent } from "../db/events";
-import { getPairedHost, type Host } from "../db/hosts";
+import { getActiveHost, type Host } from "../db/hosts";
 import { createRunner, getRunner, isTerminal, transition, updateRunner, type Runner } from "../db/runners";
 import { getSettings } from "../db/settings";
 import { randomId, randomSecret } from "../secrets";
@@ -14,19 +15,23 @@ import { AppError, type Core } from "./context";
 import { failUnlaunched, logState, repoName, requestCleanup, retireRegistration } from "./lifecycle";
 import { errorMessage } from "./log";
 
-/** Issues a 2-minute launch ticket. Makes no GitHub call. Only the control step calls this. */
-export function launchRunner(core: Core, host: Host, cause: StartCause): Runner {
-  const { repo, deploymentLabel, runnerImage } = getSettings(core.db);
+/**
+ * Issues a 2-minute launch ticket for one offering of one host. Makes no GitHub call. Only the
+ * control step calls this. The labels are the offering's three, as measured, and the host's own.
+ */
+export function launchRunner(core: Core, host: Host, offering: KnownOffering, cause: StartCause): Runner {
+  const { repo, runnerImage } = getSettings(core.db);
   if (!repo) throw new Error("No repository is selected.");
   const runner = createRunner(
     core.db,
     {
       id: randomId("rnr"),
-      name: generateRunnerName(host.displayName),
+      name: generateRunnerName(host.name),
       hostId: host.id,
       repoId: repo.id,
       repoFullName: repo.fullName,
-      labels: buildLabels(deploymentLabel),
+      labels: labelsOf(offering.key, host.deploymentLabel),
+      offering,
       imageRef: runnerImage,
       launchId: randomSecret(18),
       createdBy: POOL,
@@ -34,7 +39,7 @@ export function launchRunner(core: Core, host: Host, cause: StartCause): Runner 
     },
     core.clock.now()
   );
-  core.log.info("runner_launch", { runnerId: runner.id, cause });
+  core.log.info("runner_launch", { runnerId: runner.id, hostId: host.id, offering: offering.key, cause });
   logState(core, runner.id);
   core.bus.publish();
   return runner;
@@ -85,11 +90,11 @@ export async function retryCleanup(core: Core, runnerId: string): Promise<void> 
   core.log.info("cleanup_retry", { runnerId });
   if (runner.containerRemoved !== true) {
     // Only the pairing that ran it may be sent to, or report about, this container.
-    if (getPairedHost(core.db)?.id !== runner.hostId) {
+    if (!getActiveHost(core.db, runner.hostId)) {
       throw new AppError(
         409,
         "host_not_paired",
-        `The pairing that ran this container has been removed. Check on that Mac: \`docker rm -f ${runner.name}\`.`
+        `The pairing that ran this container has been removed. Check on that host: \`docker rm -f ${runner.name}\`.`
       );
     }
     requestCleanup(core, runnerId);

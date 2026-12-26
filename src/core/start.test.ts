@@ -24,7 +24,7 @@ describe("launch", () => {
     const runner = startOne(h);
     expect(runner).toMatchObject({
       state: "requested",
-      labels: ["self-hosted", "linux", "ARM64", "running-man-mac"],
+      labels: ["self-hosted", "linux", "ARM64", "docker-container", "running-man-mac"],
       imageRef: "ghcr.io/actions/actions-runner:latest",
       createdBy: "capacity",
       startCause: "operator",
@@ -84,7 +84,7 @@ describe("stop", () => {
     expect(h.github.runners.size).toBe(0);
   });
 
-  test("sends the stop again when the Mac evidently never got it", async () => {
+  test("sends the stop again when the host evidently never got it", async () => {
     const { h, token } = await ready();
     const runner = await launch(h, token);
     await h.operator("POST", `/api/runners/${runner.id}/stop`, {});

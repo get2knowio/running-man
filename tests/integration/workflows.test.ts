@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { DEFAULT_VARIABLE_NAME } from "../../shared/cloud";
-import { buildLabels } from "../../shared/labels";
+import { containsLabels } from "../../shared/cloud";
+import { labelsOf, LINUX_ARM64, LINUX_X64 } from "../../shared/offerings";
 
 interface Workflow {
   on: Record<string, unknown>;
@@ -49,10 +50,12 @@ describe("example workflows", () => {
     const match = /^\$\{\{ fromJSON\(vars\.([A-Z_][A-Z0-9_]*) \|\| '(.*)'\) \}\}$/.exec(line);
     expect(match).not.toBeNull();
     expect(match![1]).toBe(DEFAULT_VARIABLE_NAME);
-    // The fallback is exactly what a runner of the default deployment label registers with.
-    expect(JSON.parse(match![2]!)).toEqual(buildLabels("running-man-mac"));
-    // The same line the dashboard gives the operator to copy.
-    expect(`runs-on: ${line}`).toBe(`runs-on: \${{ fromJSON(vars.${DEFAULT_VARIABLE_NAME} || '${JSON.stringify(buildLabels("running-man-mac"))}') }}`);
+    // The fallback is the workflow's own choice among own targets: every label of it is one a runner of the
+    // default deployment label registers with, on an ARM64 host; and no x64 host's runner carries them all.
+    const fallback = JSON.parse(match![2]!) as string[];
+    expect(fallback).toEqual(["self-hosted", "linux", "ARM64", "running-man-mac"]);
+    expect(containsLabels(labelsOf(LINUX_ARM64, "running-man-mac"), fallback)).toBe(true);
+    expect(containsLabels(labelsOf(LINUX_X64, "running-man-mac"), fallback)).toBe(false);
     const script = jobs[0]!.steps.map((step) => step.run ?? "").join("\n");
     for (const name of ["RUNNER_NAME", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "uname -s) $(uname -m"]) expect(script).toContain(name);
     // A destination may be another architecture: the job prints, and tests nothing.

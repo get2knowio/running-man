@@ -63,7 +63,7 @@ async function finishAndExpectNoReplacement(h: Upgraded) {
 }
 
 describe("upgrading from 002", () => {
-  // 004 replaces 002 here (research R16): a launch nobody claimed is cancelled once the Mac has said what it has.
+  // 004 replaces 002 here (research R16): a launch nobody claimed is cancelled once the host has said what it has.
   test("a start not yet delivered is cancelled by the first reconciliation, and nothing replaces it", async () => {
     const { h } = upgraded("requested");
     await h.reconciler.tick();
@@ -95,7 +95,7 @@ describe("upgrading from 002", () => {
     expect((await view(h)).runners.map((r) => r.id)).toEqual([ID]);
   });
 
-  test("a container whose removal 002 never confirmed is settled by what the Mac lists", async () => {
+  test("a container whose removal 002 never confirmed is settled by what the host lists", async () => {
     const columns = { ended_at: 1_700_000_000_000, registration_retired: 1, launch_claimed_at: 1 };
     const gone = upgraded("failed", columns).h;
     await pollMac(gone, TOKEN);
@@ -206,6 +206,8 @@ describe("upgrading from 0.4.0 to the cloud switch (006)", () => {
     expect(res.status).toBe(200);
     expect(Object.keys((await res.json()) as object)).toContain("command");
     expect((await reconcileMac(h, TOKEN, { running: [ID] })).decisions).toMatchObject([{ runnerId: ID, action: "keep" }]);
-    expect((await view(h)).versions).toMatchObject({ server: "0.5.0", worker: "0.4.0", workerSupported: true });
+    const shown = await view(h);
+    expect(shown.versions).toEqual({ server: "0.6.0" });
+    expect(shown.host!.worker).toMatchObject({ version: "0.4.0", supported: true });
   });
 });

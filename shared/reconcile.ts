@@ -76,7 +76,7 @@ export interface DecideInput {
 export type ItemAction = "keep" | "remove" | "leave";
 
 export interface Decisions {
-  /** One per runner id found on the Mac. */
+  /** One per runner id found on the host. */
   items: Array<{ runnerId: string; action: ItemAction; reason: string }>;
   /** Launches in flight that must never be claimed. */
   cancel: string[];
@@ -129,7 +129,7 @@ export function decide(input: DecideInput): Decisions {
       continue;
     }
     const record = byId.get(runnerId)!;
-    if (record.hostId !== hostId) decision("remove", "left over from an earlier pairing of this Mac");
+    if (record.hostId !== hostId) decision("remove", "left over from an earlier pairing of this host");
     else if (ended(record)) decision("remove", "the runner has ended");
     else if (gone.has(runnerId)) decision("remove", "the launch did not finish");
     else if (record.stopRequested && running.has(runnerId)) decision("remove", "stopped by the operator");

@@ -1,14 +1,22 @@
+/**
+ * What the dashboard is shown: every host that has registered, each with its offerings, its
+ * counts and its own account of what happened (008 data-model.md "Dashboard snapshot").
+ * Nothing here is decided for one host from another's state. No field carries a credential.
+ */
 import { cloudSummary, type PoolFacts } from "./cloud-view";
 import { installationsSummary } from "./installations";
-import { effectiveCapacity, holdReason, type HoldCode } from "../../shared/capacity";
+import { holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
-import { PERMISSION_LINK, WHAT_TO_DO, whatToDo } from "../../shared/reasons";
+import { labelsOf } from "../../shared/offerings";
+import { guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
 import { ownsRegistration, looksLikeOurs } from "../../shared/reconcile";
 import { OFFLINE_WITHDRAW_MS } from "../../shared/recovery";
 import type {
   CapacityView,
+  CountsView,
   HostView,
   InterruptionView,
+  OfferingView,
   RevocationView,
   RunnerRecord,
   RunnerView,
@@ -16,10 +24,10 @@ import type {
   Unrecognised,
 } from "../../shared/snapshot";
 import { supportsReconcile, VERSION } from "../../shared/version";
-import { getCapacity, listCapacityEvents } from "../db/capacity";
+import { getCapacity, listCapacityEvents, type Capacity } from "../db/capacity";
 import { listRunnerEvents } from "../db/events";
 import { contactEpisodes, listHostEvents } from "../db/host-events";
-import { getHost, getPairedHost, isInContact, listRevokedHosts, type Host } from "../db/hosts";
+import { countActiveHosts, getHost, HOST_CEILING, isInContact, listActiveHosts, listRevokedHosts, type Host } from "../db/hosts";
 import { latestReconciliation } from "../db/reconciliations";
 import {
   getRunner,
@@ -32,10 +40,11 @@ import {
 } from "../db/runners";
 import { getSettings } from "../db/settings";
 import type { AccessRefusal } from "./access";
-import { engineVerdict } from "./capacity";
+import { engineVerdict, whereMaximumIsSet } from "./capacity";
 import type { Core } from "./context";
 import { repoName } from "./lifecycle";
-import { GATE_SENTENCES, launchGate, preflight } from "./reconcile";
+import { hostMaximum, isLaunchable, offeringStates, sharesOf, type OfferingState } from "./offerings";
+import { GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
 
 const RECENT_LIMIT = 20;
 const RECENT_CHANGES = 10;
@@ -55,8 +64,9 @@ function interruption(core: Core, runner: Runner): InterruptionView | null {
 }
 
 export function runnerView(core: Core, runner: Runner): RunnerView {
-  const enabled = getCapacity(core.db, runner.hostId).enabled;
+  const enabled = getCapacity(core.db, runner.hostId, runner.offering).enabled;
   const display = runnerDisplay(runner, { enabled });
+  const host = getHost(core.db, runner.hostId);
   const cleanupLeft = isTerminal(runner.state) && (runner.containerRemoved === false || runner.registrationRetired === false);
   return {
     id: runner.id,
@@ -65,9 +75,10 @@ export function runnerView(core: Core, runner: Runner): RunnerView {
     stateReason: runner.stateReason,
     contactLost: runner.contactLost,
     hostId: runner.hostId,
-    hostName: getHost(core.db, runner.hostId)?.displayName ?? "unknown",
+    hostName: host?.name ?? "unknown",
     repoFullName: runner.repoFullName,
     labels: runner.labels,
+    offering: runner.offering,
     runnerOs: runner.runnerOs,
     runnerArch: runner.runnerArch,
     executionMethod: runner.executionMethod,
@@ -88,9 +99,9 @@ export function runnerView(core: Core, runner: Runner): RunnerView {
     processExitCode: runner.processExitCode,
     outcome: runnerOutcome(runner),
     whatToDo: cleanupLeft
-      ? `Use Retry cleanup. If it keeps failing, check the GitHub connection and run \`docker rm -f ${runner.name}\` on the Mac.`
+      ? `Use Retry cleanup. If it keeps failing, check the GitHub connection and run \`docker rm -f ${runner.name}\` on the host.`
       : runner.state === "failed"
-        ? whatToDo(runner.stateReason)
+        ? whatToDo(runner.stateReason, host?.os)
         : null,
     job: jobResult(runner),
     interruption: interruption(core, runner),
@@ -101,10 +112,13 @@ export function runnerView(core: Core, runner: Runner): RunnerView {
 
 function reconcileView(core: Core, host: Host): HostView["reconcile"] {
   const state = host.reconcileState === "waiting_for_engine" ? "in_progress" : host.reconcileState;
-  const gate = launchGate(core, host);
+  // The host's own gate first; then that of what it offers, so that a check still under way is said.
+  const launchable = offeringStates(core.db, host.id).filter(isLaunchable);
+  const gate = hostGate(host) ?? launchable.map((offering) => launchGate(core, host, offering.key)).find((reason) => reason !== null) ?? null;
+  const pending = gate === "check_pending" ? launchable.find((offering) => launchGate(core, host, offering.key) === "check_pending") : undefined;
   return {
     state,
-    reason: gate ? GATE_SENTENCES[gate] : null,
+    reason: gate ? gateSentence(gate, pending?.key) : null,
     since: host.contactLostAt ?? latestReconciliation(core.db, host.id)?.startedAt ?? null,
   };
 }
@@ -123,7 +137,7 @@ function lastCheck(core: Core, host: Host): HostView["lastCheck"] {
 }
 
 function architecture(core: Core, host: Host): HostView["architecture"] {
-  // The latest runner that passed: measured on this Mac, never read from a label or name.
+  // The latest runner that passed: measured on this host, never read from a label or name.
   const passed = listHostRunners(core.db, host.id)
     .filter((r) => r.verification?.verdict.pass && r.launchClaimedAt !== null)
     .at(-1);
@@ -134,12 +148,25 @@ function architecture(core: Core, host: Host): HostView["architecture"] {
   return { value: host.hwArch, source: "pairing", verifiedAt: host.pairedAt };
 }
 
-export function hostView(core: Core): HostView | null {
-  const host = getPairedHost(core.db);
-  if (!host) return null;
-  const verdict = engineVerdict(host);
+export function hostView(core: Core, host: Host): HostView {
+  const verdict = engineVerdict(core, host);
+  const states = offeringStates(core.db, host.id);
+  const shares = sharesOf(host, states);
   return {
     id: host.id,
+    name: host.name,
+    deploymentLabel: host.deploymentLabel,
+    kind: host.kind,
+    os: host.os,
+    maximum: { value: hostMaximum(host), setOn: "host", known: host.maxRunners !== null },
+    offerings: states.map((state) => offeringView(core, host, state, shares.get(state.key) ?? 0)),
+    counts: counts(core, host),
+    recovery: { contactEpisodes: contactEpisodes(core.db, host.id), unrecognised: unrecognised(core, host) },
+    worker: {
+      version: host.workerVersion,
+      match: host.workerVersion === VERSION,
+      supported: supportsReconcile(host.workerVersion),
+    },
     displayName: host.displayName,
     model: host.model,
     chip: host.chip,
@@ -149,7 +176,7 @@ export function hostView(core: Core): HostView | null {
     pairedAt: host.pairedAt,
     lastSeenAt: host.lastSeenAt,
     inContact: isInContact(host, core.clock.now()),
-    maxRunners: host.maxRunners ?? 1,
+    maxRunners: hostMaximum(host),
     maxRunnersKnown: host.maxRunners !== null,
     architecture: architecture(core, host),
     engine: {
@@ -164,30 +191,46 @@ export function hostView(core: Core): HostView | null {
   };
 }
 
+function offeringView(core: Core, host: Host, state: OfferingState, share: number): OfferingView {
+  const { reported } = state;
+  return {
+    offering: state.key,
+    os: reported.os,
+    arch: reported.arch,
+    method: reported.method,
+    labels: labelsOf(state.key, host.deploymentLabel),
+    known: state.known !== null,
+    withdrawnAt: reported.withdrawnAt,
+    offeringMax: reported.offeringMax,
+    source: reported.source,
+    capacity: state.known === null ? null : capacityView(core, host, state, share),
+  };
+}
+
 /** What a drain has not yet had confirmed, in words (research R6). */
-function waitingFor(core: Core, host: Host, slots: Runner[]): string[] {
+function waitingFor(core: Core, host: Host, offering: string, slots: Runner[]): string[] {
   const waiting: string[] = [];
   for (const runner of slots) {
-    if (isTerminal(runner.state)) waiting.push(`the Mac to confirm that the container of ${runner.name} is gone`);
+    if (isTerminal(runner.state)) waiting.push(`the host to confirm that the container of ${runner.name} is gone`);
     else if (runner.state === "busy" && runner.registrationRetired === true) {
-      waiting.push(`${runner.name}, which the Mac says may be running a job (Stop it if it is not)`);
+      waiting.push(`${runner.name}, which the host says may be running a job (Stop it if it is not)`);
     } else if (runner.state === "busy") waiting.push(`the job running on ${runner.name}`);
     else waiting.push(`${runner.name} to be withdrawn`);
   }
-  if (listHostRunners(core.db, host.id).some((r) => isTerminal(r.state) && r.registrationRetired !== true)) {
+  if (listHostRunners(core.db, host.id, offering).some((r) => isTerminal(r.state) && r.registrationRetired !== true)) {
     waiting.push("GitHub to remove a runner registration");
   }
-  if (host.maxRunners === null) waiting.push("this Mac's worker to be updated: it cannot confirm that nothing is left");
-  else if (host.inventory?.ok === false) waiting.push("the Mac to be able to list its containers");
-  if (!waiting.length) waiting.push("GitHub and the Mac to confirm that nothing is left");
+  if (host.maxRunners === null) waiting.push("this host's worker to be updated: it cannot confirm that nothing is left");
+  else if (host.inventory?.ok === false) waiting.push("the host to be able to list its containers");
+  if (!waiting.length) waiting.push("GitHub and the host to confirm that nothing is left");
   return waiting;
 }
 
 const HOLDS: Record<HoldCode, string> = {
-  host_offline: "Nothing will start until the Mac is back in contact.",
-  reconciling: "Nothing will start until this Mac has reconciled and passed its check.",
+  host_offline: "Nothing will start until the host is back in contact.",
+  reconciling: "Nothing will start until this host has reconciled and passed its check.",
   needs_action: "Nothing will start until the cause is fixed and you choose Retry now.",
-  engine_unavailable: "The container engine on the Mac is not available (engine_unavailable).",
+  engine_unavailable: "The container engine on the host is not available (engine_unavailable).",
   access_unavailable: "The GitHub connection has not yet been confirmed to be able to manage runners for the repository.",
   backoff: "Waiting before the next attempt.",
 };
@@ -216,24 +259,26 @@ function needsAction(refusal: AccessRefusal, slots: Runner[]): string {
   return parts.join(" ");
 }
 
-export function capacityView(core: Core): CapacityView | null {
-  const host = getPairedHost(core.db);
-  if (!host) return null;
-  const capacity = getCapacity(core.db, host.id);
+/** The state of one offering of one host, as 003 and 004 showed the one pool. `share` is what it may hold of the host's maximum. */
+export function capacityView(core: Core, host: Host, state: OfferingState, share: number): CapacityView {
+  const { capacity, key } = state;
+  const launchable = isLaunchable(state);
   const now = core.clock.now();
   const inContact = isInContact(host, now);
-  const slots = listSlotRunners(core.db, host.id);
+  const slots = listSlotRunners(core.db, host.id, key);
   const count = (...states: Runner["state"][]) => slots.filter((r) => states.includes(r.state)).length;
   const actual = { starting: count("requested", "verifying", "starting"), idle: count("waiting"), busy: count("busy") };
-  const effective = effectiveCapacity(capacity.enabled, capacity.target, host.maxRunners);
+  const effective = launchable && capacity.enabled ? Math.min(capacity.target, share) : 0;
+  // The most the operator may ask of this offering: its own maximum and the host's.
+  const localMax = Math.min(hostMaximum(host), state.reported.offeringMax ?? hostMaximum(host));
 
   const refusal = core.access.refusal();
-  const gate = launchGate(core, host);
+  const gate = launchGate(core, host, key);
   const outdated = gate === "worker_update_required";
   const action = refusal
     ? needsAction(refusal, slots)
     : capacity.holdKind
-      ? holdSentence(capacity)
+      ? holdSentence(capacity, host)
       : outdated && capacity.enabled
         ? GATE_SENTENCES.worker_update_required
         : null;
@@ -254,13 +299,13 @@ export function capacityView(core: Core): CapacityView | null {
       code,
       detail: capacity.holdDetail,
       since: capacity.holdSince!,
-      action: recoveryAction(capacity),
+      action: recoveryAction(capacity, host),
       ...(capacity.holdKind === "permission" ? { link: PERMISSION_LINK } : {}),
     };
   } else if (capacity.enabled) {
     const code = holdReason({
       hostInContact: inContact,
-      engineOk: engineVerdict(host)?.pass ?? null,
+      engineOk: engineVerdict(core, host)?.pass ?? null,
       accessOk: core.access.current().accessOk,
       nextLaunchAt: capacity.nextLaunchAt,
       now,
@@ -269,25 +314,32 @@ export function capacityView(core: Core): CapacityView | null {
     if (code === "backoff") {
       hold = { reason: capacity.lastFailureReason ?? HOLDS.backoff, nextAttemptAt: capacity.nextLaunchAt! };
     } else if (code) {
-      const verdict = code === "engine_unavailable" ? engineVerdict(host) : null;
+      const verdict = code === "engine_unavailable" ? engineVerdict(core, host) : null;
       hold = { reason: verdict ? `${HOLDS[code]} ${verdict.message}` : HOLDS[code] };
     } else if (gate) {
-      hold = { reason: GATE_SENTENCES[gate] };
+      hold = { reason: gateSentence(gate, key) };
+    } else if (share < capacity.target && share < hostMaximum(host)) {
+      // The host's other offerings were given their slots first.
+      hold = {
+        reason: `${host.name} allows ${hostMaximum(host)} in all, and its other offerings have the rest: ${share} of the ${capacity.target} asked for can run. ${whereMaximumIsSet(host)}`,
+      };
     } else if (unconfirmed && slots.length >= effective && actual.starting + actual.idle + actual.busy < effective) {
-      hold = { reason: `A slot is held until the Mac confirms that the container of ${unconfirmed.name} is gone.` };
+      hold = { reason: `A slot is held until the host confirms that the container of ${unconfirmed.name} is gone.` };
     }
   }
 
   // A preflight that is merely under way matters only to a pool that wants to launch.
   const reconciling =
-    gate && !outdated && (gate !== "check_pending" || (capacity.enabled && !action)) ? GATE_SENTENCES[gate] : null;
+    gate && !outdated && gate !== "offering_unavailable" && (gate !== "check_pending" || (capacity.enabled && !action))
+      ? gateSentence(gate, key)
+      : null;
   const offline = host.lastSeenAt === null ? null : host.lastSeenAt + OFFLINE_WITHDRAW_MS;
   const idle = slots.some((r) => r.state === "waiting" || r.state === "starting");
   const withdrawn = listHostEvents(core.db, host.id, { since: host.contactLostAt ?? now }).some((e) => e.type === "offline_withdrawal");
   const withdrawal = offline !== null && (idle || withdrawn) ? { at: offline, done: withdrawn } : null;
 
   const draining = !capacity.enabled && capacity.drainedConfirmedAt === null && (capacity.drainRequestedAt !== null || slots.length > 0);
-  const waiting = draining ? waitingFor(core, host, slots) : [];
+  const waiting = draining ? waitingFor(core, host, key, slots) : [];
   const { status, sentence } = poolStatus({
     inContact,
     lastSeenAt: host.lastSeenAt,
@@ -308,6 +360,7 @@ export function capacityView(core: Core): CapacityView | null {
     withdrawal,
     now,
   });
+  const containers = host.inventory?.ok ? running(host).filter((entry) => isOfOffering(core, host, key, entry.runnerId)).length : null;
   return {
     status,
     sentence,
@@ -315,49 +368,55 @@ export function capacityView(core: Core): CapacityView | null {
     everEnabled: capacity.everEnabled,
     target: capacity.target,
     effective,
-    localMax: host.maxRunners ?? 1,
+    localMax,
     occupied: slots.length,
     actual,
     waitingFor: waiting,
     hold,
     drainRequestedAt: capacity.drainRequestedAt,
     drainedConfirmedAt: capacity.drainedConfirmedAt,
-    recentChanges: listCapacityEvents(core.db, host.id, { limit: RECENT_CHANGES }),
+    recentChanges: listCapacityEvents(core.db, host.id, { limit: RECENT_CHANGES, offering: key }),
     desired: { enabled: capacity.enabled, target: capacity.target, changedAt: capacity.updatedAt, changedBy: capacity.updatedBy },
     confirmed: {
-      containers: host.inventory?.ok ? running(host).length : null,
-      runners: (host.inventory?.runners ?? []).map((r) => ({ id: r.runnerId, container: r.container })),
-      engine: engineVerdict(host)?.pass ?? null,
+      containers,
+      runners: (host.inventory?.runners ?? [])
+        .filter((entry) => isOfOffering(core, host, key, entry.runnerId))
+        .map((r) => ({ id: r.runnerId, container: r.container })),
+      engine: engineVerdict(core, host)?.pass ?? null,
       maxRunners: host.maxRunners,
       at: host.inventoryReportedAt,
     },
     agreement: agreement({
       inContact,
-      reconciled: gate === null || gate === "check_pending" || gate === "worker_update_required",
+      reconciled: gate === null || gate === "check_pending" || gate === "worker_update_required" || gate === "offering_unavailable",
       desiredChangedAt: capacity.updatedAt,
       inventoryAt: host.inventoryReportedAt,
-      containers: host.inventory?.ok ? running(host).length : null,
+      containers,
       wanted: effective,
     }),
   };
 }
 
-const running = (host: Host) => (host.inventory?.runners ?? []).filter((r) => r.container === "running");
-
-function recoveryAction(capacity: { holdKind: string | null; holdCode: string | null }): string {
-  if (capacity.holdKind === "too_many_failures") return WHAT_TO_DO.too_many_failures;
-  return Object.hasOwn(WHAT_TO_DO, capacity.holdCode!)
-    ? WHAT_TO_DO[capacity.holdCode as keyof typeof WHAT_TO_DO]
-    : WHAT_TO_DO.too_many_failures;
+/** A container the host lists counts for the offering its runner was started for; one with no record of this host, for each. */
+function isOfOffering(core: Core, host: Host, offering: string, runnerId: string): boolean {
+  const record = getRunner(core.db, runnerId);
+  return !record || record.hostId !== host.id || record.offering === offering;
 }
 
-function holdSentence(capacity: { holdKind: string | null; holdCode: string | null; holdDetail: string | null }): string {
+const running = (host: Host) => (host.inventory?.runners ?? []).filter((r) => r.container === "running");
+
+function recoveryAction(capacity: Pick<Capacity, "holdKind" | "holdCode">, host: Pick<Host, "os">): string {
+  if (capacity.holdKind === "too_many_failures") return WHAT_TO_DO.too_many_failures;
+  return Object.hasOwn(WHAT_TO_DO, capacity.holdCode!) ? guidanceFor(capacity.holdCode as ReasonCode, host.os) : WHAT_TO_DO.too_many_failures;
+}
+
+function holdSentence(capacity: Pick<Capacity, "holdKind" | "holdCode" | "holdDetail">, host: Pick<Host, "os">): string {
   const what =
     capacity.holdKind === "too_many_failures"
       ? "Ten attempts in a row have failed"
       : `Launching has stopped: ${capacity.holdCode}`;
   const observed = capacity.holdDetail ? ` (observed: ${capacity.holdDetail})` : "";
-  return `${what}${observed}. ${recoveryAction(capacity)}`;
+  return `${what}${observed}. ${recoveryAction(capacity, host)}`;
 }
 
 /** What a listed registration can belong to: ids are the repository's own, so only its runners. */
@@ -368,7 +427,8 @@ function ownersIn(core: Core, repoFullName: string) {
     .map((r) => ({ name: r.name, githubRunnerId: r.githubRunnerId, claimed: r.launchClaimedAt !== null, hostId: r.hostId }));
 }
 
-export function counts(core: Core, host: Host): Snapshot["counts"] {
+/** The three counts of one host: its records, GitHub's registrations of its runners, and the containers it lists. */
+export function counts(core: Core, host: Host): CountsView {
   const now = core.clock.now();
   const runners = listHostRunners(core.db, host.id);
   const listing = core.listing;
@@ -387,7 +447,7 @@ export function counts(core: Core, host: Host): Snapshot["counts"] {
     changedAt: Math.max(0, ...runners.map((r) => r.stateChangedAt)),
     now,
     github,
-    mac: host.inventoryReportedAt === null ? null : {
+    host: host.inventoryReportedAt === null ? null : {
       containers: running(host).length,
       at: host.inventoryReportedAt,
       ok: host.inventory?.ok === true,
@@ -416,18 +476,18 @@ function unrecognised(core: Core, host: Host): Unrecognised {
   };
 }
 
-/** The latest revocation, until another Mac is paired and nothing of it is left in GitHub. */
+/** The latest revocation, until a host is paired again and nothing of the revoked one is left in GitHub. */
 function lastRevocation(core: Core): RevocationView | null {
   const host = listRevokedHosts(core.db).at(-1);
   if (!host) return null;
   const event = listHostEvents(core.db, host.id).findLast((e) => e.type === "revoked")!;
   const runners = listHostRunners(core.db, host.id).filter((r) => r.stateReason?.startsWith("host_revoked:"));
   const outstanding = runners.filter((r) => r.registrationRetired !== true);
-  if (!outstanding.length && getPairedHost(core.db)) return null;
+  if (!outstanding.length && countActiveHosts(core.db) > 0) return null;
   const listed = (name: string) => core.listing?.runners.find((r) => r.name === name);
   return {
     at: event.at,
-    hostName: host.displayName,
+    hostName: host.name,
     withdrawn: runners.length - outstanding.length,
     outstanding: outstanding.map((r) => {
       const entry = listed(r.name);
@@ -437,7 +497,7 @@ function lastRevocation(core: Core): RevocationView | null {
         settingsUrl: `https://github.com/${repoName(core, r)}/settings/actions/runners`,
       };
     }),
-    macSteps: [
+    hostSteps: [
       "running-man-worker service stop (or Ctrl-C where `run` is running)",
       "running-man-worker cleanup",
       "running-man-worker unpair",
@@ -445,27 +505,20 @@ function lastRevocation(core: Core): RevocationView | null {
   };
 }
 
-/** What the cloud view takes from the pool: its state as shown, and the architecture measured on the Mac. */
+/** What the cloud view takes from the pool: every host as shown, and what each measured of itself. */
 export function poolFacts(core: Core): PoolFacts {
-  return { capacity: capacityView(core), measuredArch: hostView(core)?.architecture.value ?? null };
+  return { hosts: listActiveHosts(core.db).map((host) => hostView(core, host)) };
 }
 
 export function buildSnapshot(core: Core, operator: string): Snapshot {
   const github = core.credentials.status();
   const settings = getSettings(core.db);
-  const host = getPairedHost(core.db);
-  const workerVersion = host?.workerVersion ?? null;
+  const hosts = listActiveHosts(core.db).map((host) => hostView(core, host));
+  const capacities = hosts.flatMap((host) => host.offerings.flatMap((offering) => (offering.capacity ? [offering.capacity] : [])));
+  const sum = (pick: (capacity: CapacityView) => number) => capacities.reduce((total, capacity) => total + pick(capacity), 0);
   return {
     operator,
-    versions: {
-      server: VERSION,
-      worker: workerVersion,
-      match: workerVersion === null || workerVersion === VERSION,
-      workerSupported: workerVersion === null || supportsReconcile(workerVersion),
-    },
-    counts: host ? counts(core, host) : null,
-    contactEpisodes: host ? contactEpisodes(core.db, host.id) : [],
-    unrecognised: host ? unrecognised(core, host) : { containers: [], registrations: [] },
+    versions: { server: VERSION },
     lastRevocation: lastRevocation(core),
     github: {
       appCreated: github.created,
@@ -474,12 +527,16 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
       ...core.access.current(),
       installations: installationsSummary(core),
     },
-    cloud: cloudSummary(core, poolFacts(core)),
+    cloud: cloudSummary(core, { hosts }),
     repo: settings.repo,
-    settings: { deploymentLabel: settings.deploymentLabel, runnerImage: settings.runnerImage },
-    host: hostView(core),
-    capacity: capacityView(core),
-    runners: host ? listSlotRunners(core.db, host.id).map((runner) => runnerView(core, runner)) : [],
+    settings: { runnerImage: settings.runnerImage, defaultDeploymentLabel: settings.defaultDeploymentLabel },
+    hosts,
+    pool: {
+      hosts: hosts.length,
+      hostCeiling: HOST_CEILING,
+      runners: { wanted: sum((c) => c.effective), idle: sum((c) => c.actual.idle), busy: sum((c) => c.actual.busy) },
+    },
+    runners: hosts.flatMap((host) => listSlotRunners(core.db, host.id).map((runner) => runnerView(core, runner))),
     recentRunners: listEndedRunners(core.db, RECENT_LIMIT).map((runner) => runnerView(core, runner)),
   };
 }

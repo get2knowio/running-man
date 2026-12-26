@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { addDestination, choose, cloud, cloudHarness, events, eventTypes, HOSTED, OWN_LABELS, PROVIDER, refresh, run, spend, takeElsewhere, VARIABLE } from "../../tests/cloud-support";
+import { addDestination, choose, cloud, cloudHarness, cloudReady, events, eventTypes, HOSTED, OWN_LABELS, PROVIDER, refresh, run, spend, takeElsewhere, VARIABLE } from "../../tests/cloud-support";
 import { createHarness, type Harness } from "../../tests/support";
 import { getCloudSettings } from "../db/cloud";
 import { listMarks } from "../db/usage";
@@ -13,8 +13,8 @@ const warnings = async (h: Harness) => (await cloud(h)).warnings;
 const codes = async (h: Harness) => (await warnings(h)).map((warning) => warning.code);
 
 /** A destination on, with a switch-back time an hour away. */
-async function on(switchBack: unknown = { afterMinutes: 60 }) {
-  const h = await cloudHarness();
+async function on(switchBack: unknown = { afterMinutes: 60 }, paired = false) {
+  const h = paired ? (await cloudReady()).h : await cloudHarness();
   const id = await addDestination(h, PROVIDER);
   expect((await choose(h, id, { switchBack })).status).toBe(200);
   return { h, id };
@@ -53,7 +53,8 @@ describe("the switch-back time", () => {
 
   test("a value that already means own runners when the time falls due is left exactly as it is", async () => {
     for (const value of [JSON.stringify(OWN_LABELS), "  "]) {
-      const { h } = await on();
+      // With a host paired: the labels mean own runners because its runners carry them.
+      const { h } = await on(undefined, true);
       // Set outside since the last reading: the stored state still says the destination is on.
       h.github.changeOutside(VARIABLE, value);
       expect(await switchBackNow(h.core, "timer")).toBe("already_own");

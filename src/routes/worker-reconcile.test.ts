@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { launch, pairHost, ready, reconcileMac, SESSION, view, type Harness } from "../../tests/support";
+import { launch, pairHost, ready, reconcileMac, SESSION, view, type Harness, hostPath, soleHost } from "../../tests/support";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { MAX_RECONCILE_BODY_BYTES } from "../../shared/protocol";
 import { listSecurityEvents } from "../db/events";
-import { getPairedHost } from "../db/hosts";
 
 const request = (change: object = {}) => {
   const { host, engine } = nativeFacts();
@@ -43,7 +42,7 @@ describe("reconcile routes", () => {
   test("answers only the host it was begun for", async () => {
     const { h, token } = await ready();
     const first = await h.json(h.worker("/reconcile", request(), token));
-    await h.operator("DELETE", "/api/host");
+    await h.operator("DELETE", hostPath(h));
     const other = await pairHost(h);
     const res = await h.worker(`/reconcile/${first.reconciliationId}/result`, result, other.token);
     expect(res.status).toBe(403);
@@ -64,6 +63,6 @@ describe("reconcile routes", () => {
     expect(await poll()).toEqual({ command: "resync" });
     expect((await view(h)).host!.reconcile.state).toBe("required");
     await reconcileMac(h, token);
-    expect(getPairedHost(h.db)!.reconcileState).toBe("complete");
+    expect(soleHost(h.db)!.reconcileState).toBe("complete");
   });
 });

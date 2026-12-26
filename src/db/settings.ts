@@ -1,10 +1,14 @@
-/** The single settings row: target repository, deployment label, runner image. */
+/**
+ * The single settings row: target repository and runner image. Its `deployment_label` is,
+ * since 0.6.0, only the default offered for the first host: each host has its own.
+ */
 import type { Database } from "bun:sqlite";
-import { isValidDeploymentLabel, isValidImageRef } from "../../shared/labels";
+import { isValidImageRef } from "../../shared/labels";
 
 export interface Settings {
   repo: { id: number; fullName: string } | null;
-  deploymentLabel: string;
+  /** The label offered for the first host that is paired. No runner's label is read from here. */
+  defaultDeploymentLabel: string;
   runnerImage: string;
 }
 
@@ -37,47 +41,97 @@ export function getSettings(db: Database): Settings {
     .get()!;
   return {
     repo: row.repo_id !== null && row.repo_full_name !== null ? { id: row.repo_id, fullName: row.repo_full_name } : null,
-    deploymentLabel: row.deployment_label,
+    defaultDeploymentLabel: row.deployment_label,
     runnerImage: row.runner_image,
   };
 }
 
-/** Not enabled and no runner that has not ended. */
-export function assertNoRunners(db: Database, message?: string): void {
+/** A change that concerns every host was asked for while some host is not drained. Names them. */
+export class HostsNotDrainedError extends Error {
+  constructor(
+    public readonly hosts: Array<{ id: string; name: string }>,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+/** One host: none of its offerings enabled, and none of its runners unended. Other hosts are not looked at. */
+export function assertNoRunners(db: Database, hostId: string, message?: string): void {
+  if (db.query("SELECT 1 FROM capacity WHERE host_id = ? AND enabled = 1").get(hostId)) throw new CapacityEnabledError();
+  if (db.query("SELECT 1 FROM runners WHERE host_id = ? AND state NOT IN ('finished','failed')").get(hostId)) {
+    throw new RunnerActiveError(message);
+  }
+}
+
+/** No offering of any host enabled, and no runner anywhere that has not ended. Containers not yet confirmed gone are no obstacle. */
+export function assertNothingRunning(db: Database): void {
   if (db.query("SELECT 1 FROM capacity c JOIN hosts h ON h.id = c.host_id WHERE h.revoked_at IS NULL AND c.enabled = 1").get()) {
     throw new CapacityEnabledError();
   }
-  if (db.query("SELECT 1 FROM runners WHERE state NOT IN ('finished','failed')").get()) throw new RunnerActiveError(message);
+  if (db.query("SELECT 1 FROM runners WHERE state NOT IN ('finished','failed')").get()) throw new RunnerActiveError();
 }
 
-/** Settings may change only while the pool is not enabled and no runner occupies a slot (FR-035). */
+/** One host is drained: nothing enabled, and no runner of it occupies a slot (003 FR-035, for that host alone). */
+export function assertHostDrained(db: Database, hostId: string): void {
+  assertNoRunners(db, hostId);
+  if (db.query("SELECT 1 FROM runners WHERE host_id = ? AND container_removed IS NOT 1").get(hostId)) throw new RunnerActiveError();
+}
+
+const isDrained = (db: Database, hostId: string): boolean => {
+  try {
+    assertHostDrained(db, hostId);
+    return true;
+  } catch (error) {
+    if (error instanceof CapacityEnabledError || error instanceof RunnerActiveError) return false;
+    throw error;
+  }
+};
+
+/** The hosts, not revoked, that are not drained. */
+export const undrainedHosts = (db: Database): Array<{ id: string; name: string }> =>
+  db
+    .query<{ id: string; name: string | null; display_name: string }, []>(
+      "SELECT id, name, display_name FROM hosts WHERE revoked_at IS NULL ORDER BY paired_at, rowid"
+    )
+    .all()
+    .filter((host) => !isDrained(db, host.id))
+    .map((host) => ({ id: host.id, name: host.name ?? host.display_name }));
+
+/**
+ * What concerns the whole installation (the runner image, the repository) may change only
+ * while every host is drained, and no runner of a host that is gone is still unended.
+ */
 export function assertPoolDrained(db: Database): void {
-  assertNoRunners(db);
-  const unconfirmed = db.query(
-    `SELECT 1 FROM runners r JOIN hosts h ON h.id = r.host_id WHERE h.revoked_at IS NULL AND r.container_removed IS NOT 1`
-  );
-  if (unconfirmed.get()) throw new RunnerActiveError();
+  const hosts = undrainedHosts(db);
+  if (hosts.length) {
+    throw new HostsNotDrainedError(
+      hosts,
+      `Drain ${hosts.map((host) => host.name).join(", ")} first, and wait until nothing of ${hosts.length === 1 ? "it" : "them"} is left.`
+    );
+  }
+  if (db.query("SELECT 1 FROM runners WHERE state NOT IN ('finished','failed')").get()) throw new RunnerActiveError();
 }
 
 /**
  * Unpairing also gives up on the host's registrations: no control step looks at
  * an unpaired host. So each must be confirmed removed, or a container that is
- * still up on that Mac could go on taking jobs. A Mac out of contact can never
- * confirm its containers gone, so those alone do not hold it.
+ * still up on that host could go on taking jobs. A host out of contact can never
+ * confirm its containers gone, so those alone do not hold it. Only this host's
+ * runners are consulted.
  */
-export function assertUnpairable(db: Database, inContact: boolean): void {
-  if (inContact) assertPoolDrained(db);
+export function assertUnpairable(db: Database, hostId: string, inContact: boolean): void {
+  if (inContact) assertHostDrained(db, hostId);
   else {
     assertNoRunners(
       db,
-      "The Mac is not in contact, so it cannot end its runners. Stop each of them: it is given up a few minutes later."
+      hostId,
+      "The host is not in contact, so it cannot end its runners. Stop each of them: it is given up a few minutes later."
     );
   }
   const registered = db
-    .query<{ name: string }, []>(
-      `SELECT r.name FROM runners r JOIN hosts h ON h.id = r.host_id WHERE h.revoked_at IS NULL AND r.registration_retired IS NOT 1`
-    )
-    .get();
+    .query<{ name: string }, [string]>("SELECT name FROM runners WHERE host_id = ? AND registration_retired IS NOT 1")
+    .get(hostId);
   if (registered) {
     throw new RunnerActiveError(
       `GitHub has not confirmed that the registration of ${registered.name} is removed. Use Retry cleanup on that runner once GitHub can be reached.`
@@ -102,20 +156,14 @@ export function setRepo(db: Database, repo: { id: number; fullName: string }, op
   })();
 }
 
-export function updateRunnerSettings(db: Database, change: { deploymentLabel?: unknown; runnerImage?: unknown }): void {
-  const { deploymentLabel, runnerImage } = change;
-  if (deploymentLabel !== undefined && !isValidDeploymentLabel(deploymentLabel)) {
-    throw new InvalidSettingError(
-      "invalid_label",
-      "The label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not self-hosted, linux or ARM64."
-    );
-  }
+/** The runner image is the one setting of every host. A host's label is the host's own (`setDeploymentLabel`). */
+export function updateRunnerSettings(db: Database, change: { runnerImage?: unknown }): void {
+  const { runnerImage } = change;
   if (runnerImage !== undefined && !isValidImageRef(runnerImage)) {
     throw new InvalidSettingError("invalid_image", "That is not a valid container image reference.");
   }
   db.transaction(() => {
     assertPoolDrained(db);
-    if (deploymentLabel !== undefined) db.run("UPDATE settings SET deployment_label = ? WHERE id = 1", [deploymentLabel]);
     if (runnerImage !== undefined) db.run("UPDATE settings SET runner_image = ? WHERE id = 1", [runnerImage]);
   })();
 }

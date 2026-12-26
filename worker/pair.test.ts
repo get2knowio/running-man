@@ -22,7 +22,8 @@ describe("pair, status, unpair", () => {
     expect(c.output()).not.toContain(token);
     expect(JSON.stringify(h.db.query("SELECT * FROM hosts").all())).not.toContain(FAKE_UUID);
     const snapshot = await h.json(h.operator("GET", "/api/state"));
-    expect(snapshot.host).toMatchObject({ id: state.hostId, displayName: "Build-Mac.local", chip: "Apple M2", workerVersion: VERSION });
+    expect(snapshot.hosts).toHaveLength(1);
+    expect(snapshot.hosts[0]).toMatchObject({ id: state.hostId, name: "Build-Mac.local", displayName: "Build-Mac.local", chip: "Apple M2", workerVersion: VERSION });
 
     expect(await main(["status"], c.io)).toBe(EXIT.ok);
     expect(c.output()).toContain("https://rm.example.com");

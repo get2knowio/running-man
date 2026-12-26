@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { addDestination, choose, cloud, cloudHarness, cloudReady, HOSTED, OWN_LABELS, PROVIDER, refresh, run, takeElsewhere, takeWithOwnRunner, VARIABLE } from "../../tests/cloud-support";
-import { bringUp, createHarness, enable, pollMac, selectRepo, setCapacity, view, type Harness } from "../../tests/support";
+import { bringUp, createHarness, enable, pollMac, selectRepo, setCapacity, soleHost, view, type Harness } from "../../tests/support";
 import type { CapacityView } from "../../shared/snapshot";
 import { githubTokenSealed } from "../db/cloud";
 import { ownAvailability } from "./cloud-view";
@@ -14,7 +14,7 @@ const capacity = (change: Record<string, unknown> = {}) =>
 describe("whether the own runners can take work", () => {
   test.each([
     ["no Mac is paired", null, false, "not_paired", 0],
-    ["the Mac is out of contact", capacity({ status: "offline" }), false, "not_in_contact", 0],
+    ["the host is out of contact", capacity({ status: "offline" }), false, "not_in_contact", 0],
     ["the pool is being reconciled", capacity({ status: "reconciling" }), false, "reconciling", 0],
     ["the pool is off", capacity({ enabled: false, status: "drained", actual: { idle: 0 } }), false, "pool_off", 0],
     ["the pool is draining", capacity({ enabled: false, status: "draining" }), false, "draining", 1],
@@ -31,7 +31,14 @@ describe("whether the own runners can take work", () => {
     await enable(h, token);
     await bringUp(h, token);
     const before = JSON.stringify((await view(h)).capacity);
-    expect((await cloud(h)).availability).toEqual({ ownCanTakeWork: true, reason: null, idle: 1, waiting: 0, oldestWaitingSince: null });
+    expect((await cloud(h)).availability).toEqual({
+      ownCanTakeWork: true,
+      reason: null,
+      idle: 1,
+      hosts: [{ hostId: soleHost(h.db)!.id, name: "Build Mac", canTakeWork: true, reason: null, idle: 1 }],
+      waiting: 0,
+      oldestWaitingSince: null,
+    });
     expect(JSON.stringify((await view(h)).capacity)).toBe(before);
     await setCapacity(h, { enabled: false });
     await h.reconciler.tick();
@@ -50,7 +57,7 @@ describe("jobs nobody is picking up", () => {
     const listed = await cloud(h);
     expect(listed.unserved).toBe(1);
     expect(listed.unservedJobs).toEqual([
-      { jobId: waiting, labels: PROVIDER.labels, askedFor: `dst:${id}`, askedForName: PROVIDER.name, workflowName: "deploy", since: expect.any(Number), waitedMs: 3 * MIN, url: expect.stringContaining(`/job/${waiting}`) },
+      { jobId: waiting, labels: PROVIDER.labels, askedFor: `dst:${id}`, askedForName: PROVIDER.name, workflowName: "deploy", since: expect.any(Number), waitedMs: 3 * MIN, url: expect.stringContaining(`/job/${waiting}`), eligible: [], noHostOffers: false },
     ]);
     // Taken: no longer waiting.
     takeElsewhere(h, waiting);
@@ -81,7 +88,7 @@ describe("jobs nobody is picking up", () => {
     expect(await codes(h)).not.toContain("cloud_would_help");
     takeWithOwnRunner(h, h.github.queueJob(OWN_LABELS), runner!.name);
     h.github.queueJob(OWN_LABELS);
-    // Six minutes with the Mac in contact throughout.
+    // Six minutes with the host in contact throughout.
     for (let step = 0; step < 36; step++) {
       h.clock.advance(10_000);
       await pollMac(h, token, 1, [runner!.id]);
@@ -94,7 +101,7 @@ describe("jobs nobody is picking up", () => {
   });
 
   test("without any destination defined nothing is suggested", async () => {
-    const h = await cloudHarness();
+    const { h } = await cloudReady();
     h.github.queueJob(OWN_LABELS);
     await run(h, 10 * MIN);
     const shown = await cloud(h);
@@ -108,7 +115,7 @@ describe("jobs nobody is picking up", () => {
 
 describe("jobs the switch did not route", () => {
   test("a job that named a destination's labels itself, queued since the state last changed, is listed and warned about", async () => {
-    const h = await cloudHarness();
+    const { h } = await cloudReady();
     const id = await addDestination(h, PROVIDER);
     await run(h, MIN);
     const direct = h.github.queueJob(PROVIDER.labels, { workflowName: "legacy" });

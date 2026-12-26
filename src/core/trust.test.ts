@@ -1,20 +1,6 @@
 /** What happens to runners when the repository stops being one to serve (FR-042). No dashboard is connected here. */
 import { describe, expect, test } from "bun:test";
-import {
-  reconcileMac,
-  SESSION,
-  bringUp,
-  claim,
-  createHarness,
-  enable,
-  launch,
-  pollMac,
-  ready,
-  record,
-  report,
-  setCapacity,
-  type Harness,
-} from "../../tests/support";
+import { reconcileMac, SESSION, bringUp, claim, createHarness, enable, launch, pollMac, ready, record, report, setCapacity, type Harness, evidencePath, retryPath, LINUX_ARM64, soleHost, singleHostView } from "../../tests/support";
 import { getCapacity, listCapacityEvents } from "../db/capacity";
 import { listSecurityEvents } from "../db/events";
 import { listHostRunners } from "../db/runners";
@@ -23,7 +9,7 @@ import { setDesired, WITHDRAW_RETRY_MS } from "./capacity";
 import { buildSnapshot } from "./snapshot";
 
 /** Read without the route, which would itself ask GitHub. */
-const pool = (h: Harness) => buildSnapshot(h.core, "alice").capacity!;
+const pool = (h: Harness) => singleHostView(buildSnapshot(h.core, "alice")).capacity!;
 const state = async (h: Harness, id: string) => (await record(h, id)).runner;
 const eventTypes = (h: Harness, hostId: string) => listCapacityEvents(h.db, hostId).map((e) => e.type);
 const count = (types: string[], type: string) => types.filter((t) => t === type).length;
@@ -36,7 +22,7 @@ async function idle(target = 2) {
   return { ...context, up, ids: up.map((r) => r.id) };
 }
 
-/** Time passes in reconciler ticks while the Mac keeps polling. */
+/** Time passes in reconciler ticks while the host keeps polling. */
 async function elapse(h: Harness, token: string, ms: number, maxRunners = 2, running: string[] = []) {
   for (let passed = 0; passed < ms; passed += 5000) {
     h.clock.advance(5000);
@@ -75,7 +61,7 @@ describe("a repository that may no longer be served", () => {
     expect(h.github.jitCalls).toHaveLength(2);
 
     // What was asked for is kept, and the operator is told what to do.
-    expect(getCapacity(h.db, hostId)).toMatchObject({ enabled: true, target: 2, launchFailures: 0 });
+    expect(getCapacity(h.db, hostId, LINUX_ARM64)).toMatchObject({ enabled: true, target: 2, launchFailures: 0 });
     expect(pool(h)).toMatchObject({ status: "needs_action", occupied: 0 });
     expect(pool(h).sentence).toContain("no longer private");
     expect(pool(h).hold!.reason).toContain("Make the repository private again");
@@ -87,7 +73,7 @@ describe("a repository that may no longer be served", () => {
       reason: "repository_untrusted",
     });
 
-    const evidence = await (await h.operator("GET", "/api/capacity/evidence")).text();
+    const evidence = await (await h.operator("GET", evidencePath(h))).text();
     expect(evidence).toContain("access_lost");
     for (const secret of ["alice", "octo/private-repo", token, "fake-jit-config"]) expect(evidence).not.toContain(secret);
   });
@@ -200,7 +186,7 @@ describe("a repository that may no longer be served", () => {
   test("withdraws each runner once, however many passes follow", async () => {
     const { h, token, ids, hostId } = await idle();
     goPublic(h);
-    // The Mac never reports the containers gone.
+    // The host never reports the containers gone.
     await elapse(h, token, 10 * 60_000, 2, ids);
     expect(h.github.retireCalls).toHaveLength(2);
     expect(h.github.deleteCalls).toHaveLength(0);
@@ -249,7 +235,7 @@ describe("a repository that may no longer be served", () => {
     const restarted = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
     await restarted.reconciler.tick();
     expect(h.github.runners.size).toBe(0);
-    // The Mac reconciles with the new server process, as a worker does when asked.
+    // The host reconciles with the new server process, as a worker does when asked.
     await reconcileMac(restarted, token, { maxRunners: 2, running: ids });
     await elapse(restarted, token, 65_000, 2, ids);
     expect(pool(restarted).status).toBe("needs_action");
@@ -260,7 +246,7 @@ describe("a repository that may no longer be served", () => {
     const { h, token, ids } = await idle(3);
     h.github.beforeRetire = () => {
       h.github.beforeRetire = null;
-      setDesired(h.core, "alice", { target: 2 });
+      setDesired(h.core, "alice", soleHost(h.db)!.id, LINUX_ARM64, { target: 2 });
     };
     goPublic(h);
     h.clock.advance(60_000);
@@ -286,15 +272,15 @@ describe("a repository that may no longer be served", () => {
     await elapse(h, token, 65_000, 2, ids);
     expect(h.core.access.refusal()).toBe("repo_not_private");
     h.github.unreachable = true;
-    expect((await h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
+    expect((await h.operator("POST", retryPath(h), {})).status).toBe(200);
     expect(h.core.access.refusal()).toBe("repo_not_private");
     expect(pool(h).status).toBe("needs_action");
     // Still something to retry; and still public, it is refused again.
     h.github.unreachable = false;
-    expect((await h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
+    expect((await h.operator("POST", retryPath(h), {})).status).toBe(200);
     expect(h.core.access.refusal()).toBe("repo_not_private");
     h.github.repos.forEach((repo) => (repo.private = true));
-    expect((await h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
+    expect((await h.operator("POST", retryPath(h), {})).status).toBe(200);
     expect(h.core.access.refusal()).toBeNull();
   });
 
@@ -316,7 +302,7 @@ describe("a runner under way when the repository is lost", () => {
   test("not yet claimed: it ends without a registration", async () => {
     const { h, token, hostId } = await ready();
     await enable(h, token, 2);
-    // One waiting for its ticket to be delivered, one being verified on the Mac.
+    // One waiting for its ticket to be delivered, one being verified on the host.
     const { runner } = await pollMac(h, token, 2);
     goPublic(h);
     h.clock.advance(60_000);
@@ -361,7 +347,7 @@ describe("a runner under way when the repository is lost", () => {
     expect((await state(h, runner.id)).registrationRetired).toBe(true);
   });
 
-  test("registration under way: it is removed again and never handed to the Mac", async () => {
+  test("registration under way: it is removed again and never handed to the host", async () => {
     const { h, token } = await ready();
     await enable(h, token);
     const { runner } = await pollMac(h, token);

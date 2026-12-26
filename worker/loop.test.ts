@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "fs";
 import { join } from "path";
-import { createHarness, record, selectRepo, setCapacity, startOne, view, type Harness } from "../tests/support";
+import { createHarness, record, selectRepo, setCapacity, startOne, view, type Harness, hostPath, soleHost } from "../tests/support";
 import { cli, pairingToken } from "./harness";
 import { EXIT, main } from "./main";
-import { getPairedHost } from "../src/db/hosts";
 import { launchGate } from "../src/core/reconcile";
 import { loadLastContact, loadLastIsolation, loadState } from "./state";
 import { FakeMac, until } from "./testing";
@@ -12,7 +11,7 @@ import { FakeMac, until } from "./testing";
 /** Until the worker has reconciled and passed the preflight, nothing may be started. */
 const reconciled = (h: Harness) =>
   until(() => {
-    const host = getPairedHost(h.db)!;
+    const host = soleHost(h.db)!;
     return launchGate(h.core, host) === null;
   });
 
@@ -60,7 +59,7 @@ describe("run", () => {
       "--label",
       `running-man.runner=${id}`,
       "--label",
-      `running-man.host=${getPairedHost(h.db)!.id}`,
+      `running-man.host=${soleHost(h.db)!.id}`,
       "--network",
       `rm-${id}`,
       "-e",
@@ -190,7 +189,7 @@ describe("run", () => {
 
   test("stops with an explanation once the Mac is unpaired", async () => {
     const { h, c, done } = await running();
-    await h.operator("DELETE", "/api/host");
+    await h.operator("DELETE", hostPath(h));
     expect(await done).toBe(EXIT.error);
     expect(c.output()).toContain("unpair");
   });
@@ -354,7 +353,7 @@ describe("run with several runners", () => {
       const id = launch.argv[8]!.split("=")[1]!;
       expect(launch.argv).toEqual([
         "docker", "run", "--rm", "--name", name, "--platform", "linux/arm64", "--label", `running-man.runner=${id}`,
-        "--label", `running-man.host=${getPairedHost(h.db)!.id}`,
+        "--label", `running-man.host=${soleHost(h.db)!.id}`,
         "--network", `rm-${id}`, "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64), "/home/runner/run.sh",
       ]);
       expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });

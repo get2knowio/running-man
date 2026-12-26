@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { nextLaunchDelay, planCapacity, type PlanInput, type PlanRunner } from "./capacity";
+import {
+  allocate,
+  effectiveCapacity,
+  loweredTargets,
+  nextLaunchDelay,
+  planCapacity,
+  wanted,
+  type OfferingDemand,
+  type PlanInput,
+  type PlanRunner,
+} from "./capacity";
 import type { RunnerState } from "./snapshot";
 
 const runner = (id: string, state: RunnerState, createdAt = 0, extra: Partial<PlanRunner> = {}): PlanRunner => ({
@@ -43,7 +53,7 @@ describe("planCapacity", () => {
     expect(planCapacity(input(extra))).toMatchObject({ launch: 0, hold });
   });
 
-  test("an engine the Mac has not reported holds nothing, and a past back-off is over", () => {
+  test("an engine the host has not reported holds nothing, and a past back-off is over", () => {
     expect(planCapacity(input({ engineOk: null, nextLaunchAt: 1000 })).launch).toBe(3);
   });
 
@@ -168,5 +178,102 @@ describe("the gate and the hold", () => {
     expect(planCapacity(input({ retryOnce: true })).launch).toBe(1);
     expect(planCapacity(input({ retryOnce: true, runners: [runner("a", "starting")] })).launch).toBe(0);
     expect(planCapacity(input({ retryOnce: true, runners: [runner("a", "waiting")] })).launch).toBe(1);
+  });
+});
+
+describe("host allocation across offerings (008)", () => {
+  const demand = (offering: string, extra: Partial<OfferingDemand> = {}): OfferingDemand => ({
+    offering,
+    enabled: true,
+    target: 2,
+    withdrawn: false,
+    known: true,
+    offeringMax: null,
+    updatedAt: 0,
+    ...extra,
+  });
+  const total = (hostMax: number, offerings: OfferingDemand[]) => {
+    const shares = allocate(hostMax, offerings);
+    return offerings.reduce((sum, o) => sum + effectiveCapacity(o.enabled && !o.withdrawn && o.known, o.target, shares.get(o.offering)!), 0);
+  };
+
+  test("what is wanted: the target, capped by the offering's own maximum; nothing when off, withdrawn or unknown", () => {
+    expect(wanted(demand("a", { target: 3 }))).toBe(3);
+    expect(wanted(demand("a", { target: 3, offeringMax: 2 }))).toBe(2);
+    expect(wanted(demand("a", { enabled: false }))).toBe(0);
+    expect(wanted(demand("a", { withdrawn: true }))).toBe(0);
+    expect(wanted(demand("a", { known: false }))).toBe(0);
+  });
+
+  test.each([
+    [1, 1],
+    [1, 3],
+    [3, 3],
+    [3, 2],
+    [8, 8],
+    [5, 1],
+  ])("one offering, target %i and host maximum %i: exactly 003's arithmetic", (target, hostMax) => {
+    const one = demand("a", { target });
+    const share = allocate(hostMax, [one]).get("a")!;
+    expect(share).toBe(hostMax);
+    expect(effectiveCapacity(true, target, share)).toBe(effectiveCapacity(true, target, hostMax));
+    const lowered = loweredTargets(hostMax, [one]);
+    // 003: a target above the limit is lowered to it; nothing else ever changes.
+    expect(lowered).toEqual(target > hostMax ? [{ offering: "a", from: target, to: hostMax, limit: hostMax, cause: "host-limit" }] : []);
+    expect(planCapacity({ ...input({ target, localMax: share }) }).launch).toBe(Math.min(target, hostMax));
+  });
+
+  test("one offering that is not enabled is still lowered to the host's limit, as 003 did", () => {
+    expect(loweredTargets(2, [demand("a", { enabled: false, target: 5 })])).toEqual([
+      { offering: "a", from: 5, to: 2, limit: 2, cause: "host-limit" },
+    ]);
+  });
+
+  test("two offerings never together exceed the host's maximum", () => {
+    for (let hostMax = 0; hostMax <= 8; hostMax++) {
+      for (let a = 1; a <= 8; a++) {
+        for (let b = 1; b <= 8; b++) {
+          const offerings = [demand("a", { target: a, updatedAt: 1 }), demand("b", { target: b, updatedAt: 2 })];
+          expect(total(hostMax, offerings)).toBeLessThanOrEqual(hostMax);
+        }
+      }
+    }
+  });
+
+  test("the offering whose desired state was set first keeps its slots", () => {
+    const shares = allocate(3, [demand("late", { target: 3, updatedAt: 9 }), demand("early", { target: 2, updatedAt: 1 })]);
+    expect(shares.get("early")).toBe(3);
+    expect(shares.get("late")).toBe(1);
+  });
+
+  test("an offering's own maximum caps its own share and nobody else's", () => {
+    const offerings = [demand("vm", { target: 4, offeringMax: 2, updatedAt: 1 }), demand("docker", { target: 4, updatedAt: 2 })];
+    const shares = allocate(6, offerings);
+    expect(shares.get("vm")).toBe(2);
+    expect(shares.get("docker")).toBe(4);
+    expect(loweredTargets(6, offerings)).toEqual([{ offering: "vm", from: 4, to: 2, limit: 2, cause: "offering-limit" }]);
+  });
+
+  test("a withdrawn or unknown offering wants nothing and takes no share from the others", () => {
+    const offerings = [demand("gone", { withdrawn: true, updatedAt: 1 }), demand("unknown", { known: false, updatedAt: 2 }), demand("docker", { target: 3, updatedAt: 3 })];
+    expect(allocate(3, offerings).get("docker")).toBe(3);
+    expect(total(3, offerings)).toBe(3);
+  });
+
+  test("when the host's maximum falls, the latest change gives way first, and never below one", () => {
+    const offerings = [demand("first", { target: 3, updatedAt: 1 }), demand("second", { target: 3, updatedAt: 2 })];
+    expect(loweredTargets(4, offerings)).toEqual([{ offering: "second", from: 3, to: 1, limit: 4, cause: "host-limit" }]);
+    expect(loweredTargets(2, offerings)).toEqual([
+      { offering: "first", from: 3, to: 1, limit: 2, cause: "host-limit" },
+      { offering: "second", from: 3, to: 1, limit: 2, cause: "host-limit" },
+    ]);
+    // Two offerings at one each cannot be lowered further: the shares decide who runs.
+    const least = [demand("first", { target: 1, updatedAt: 1 }), demand("second", { target: 1, updatedAt: 2 })];
+    expect(loweredTargets(1, least)).toEqual([]);
+    expect(total(1, least)).toBe(1);
+  });
+
+  test("nothing is ever raised", () => {
+    expect(loweredTargets(8, [demand("a", { target: 1 }), demand("b", { target: 2, offeringMax: 8 })])).toEqual([]);
   });
 });

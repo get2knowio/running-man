@@ -7,10 +7,9 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { launchGate } from "../../src/core/reconcile";
-import { getPairedHost } from "../../src/db/hosts";
 import { main, EXIT, type Io } from "../../worker/main";
 import { FakeMac, until } from "../../worker/testing";
-import { createHarness, record, setCapacity, view, type Harness } from "../support";
+import { createHarness, record, setCapacity, view, type Harness, soleHost } from "../support";
 
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
@@ -66,10 +65,10 @@ async function deployment(mac = new FakeMac()) {
     seen.add(id);
     return id;
   };
-  /** Until the Mac has reconciled and passed the preflight, nothing is launched. */
+  /** Until the host has reconciled and passed the preflight, nothing is launched. */
   const ready = () =>
     until(async () => {
-      const host = getPairedHost(harness.db);
+      const host = soleHost(harness.db);
       return host !== null && launchGate(harness.core, host) === null;
     });
   /** The dashboard's Start; harmless to repeat. */
@@ -212,7 +211,7 @@ describe("end to end", () => {
     await until(() => d.mac.containers.size === 1);
     expect(launchChecks()).toEqual(firstChecks);
 
-    // The Mac changed since the last run.
+    // The host changed since the last run.
     d.mac.engine.Architecture = "x86_64";
     await positive(d, second);
     const third = await d.nextRunner();

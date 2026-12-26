@@ -18,20 +18,21 @@ export function noteRunnerEnded(core: Core, runner: Runner): void {
   if (runner.jobId !== null) return;
   if (listRunnerEvents(core.db, runner.id).some((event) => event.type === "online" || event.type === "busy")) return;
   const now = core.clock.now();
-  const failures = getCapacity(core.db, runner.hostId).launchFailures + 1;
+  const failures = getCapacity(core.db, runner.hostId, runner.offering).launchFailures + 1;
   const nextAt = now + nextLaunchDelay(failures);
-  setBackoff(core.db, runner.hostId, failures, nextAt, runner.stateReason);
-  appendCapacityEvent(core.db, runner.hostId, "launch_backoff", now, { failures, nextAt, reason: runner.stateReason });
+  setBackoff(core.db, runner.hostId, runner.offering, failures, nextAt, runner.stateReason);
+  appendCapacityEvent(core.db, runner.hostId, runner.offering, "launch_backoff", now, { failures, nextAt, reason: runner.stateReason });
   core.log.warn("launch_backoff", { runnerId: runner.id, failures, nextAt });
   noteFailure(core, runner, failures);
 }
 
-/** A runner became available. */
-export function noteRunnerAvailable(core: Core, hostId: string): void {
-  const capacity = getCapacity(core.db, hostId);
-  if (capacity.retryOf !== null) clearRetry(core.db, hostId);
+/** A runner became available: its own offering's back-off ends, and no other's. */
+export function noteRunnerAvailable(core: Core, runner: Pick<Runner, "hostId" | "offering">): void {
+  const { hostId, offering } = runner;
+  const capacity = getCapacity(core.db, hostId, offering);
+  if (capacity.retryOf !== null) clearRetry(core.db, hostId, offering);
   if (capacity.launchFailures === 0) return;
-  clearBackoff(core.db, hostId);
-  appendCapacityEvent(core.db, hostId, "launch_recovered", core.clock.now());
-  core.log.info("launch_recovered", { hostId });
+  clearBackoff(core.db, hostId, offering);
+  appendCapacityEvent(core.db, hostId, offering, "launch_recovered", core.clock.now());
+  core.log.info("launch_recovered", { hostId, offering });
 }

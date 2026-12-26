@@ -1,8 +1,8 @@
 /** The claim use-case: verify the measured facts, then (and only then) mint the registration. */
 import type { ClaimResponse } from "../../shared/protocol";
-import { evaluate, parseFacts } from "../../shared/verification";
+import { evaluateNative, parseFacts } from "../../shared/verification";
 import { appendRunnerEvent, type SecurityEventKind } from "../db/events";
-import { getHost, getPairedHost, type Host } from "../db/hosts";
+import { getActiveHost, getHost, type Host } from "../db/hosts";
 import { renameRepo } from "../db/settings";
 import { isHttpStatus, isRateLimited, MISSING_REPOSITORY } from "../github/client";
 import { claimLaunchTicket, getRunner, isTerminal, transition, updateRunner, type Runner } from "../db/runners";
@@ -10,6 +10,7 @@ import { constantTimeEqual } from "../secrets";
 import { MUST_BE_PRIVATE } from "./access";
 import { AppError, githubUnavailable, securityEvent, type Core } from "./context";
 import { endRunner, failUnlaunched, logState, NEVER_LAUNCHED, retireRegistration } from "./lifecycle";
+import { archOfOffering } from "./offerings";
 import { launchGate } from "./reconcile";
 
 /**
@@ -69,10 +70,10 @@ export async function claimLaunch(
   }
 
   // Claimed by a process that has not said what it has, or not been checked since it did, so
-  // nothing is registered for it. Its own facts may have been measured before the Mac came back.
+  // nothing is registered for it. Its own facts may have been measured before the host came back.
   const reported = getHost(core.db, host.id)!;
-  if (launchGate(core, reported) !== null || request.sessionId !== reported.reconcileSession) {
-    failUnlaunched(core, runnerId, "launch_abandoned: The Mac had not finished reconciling, or had not been checked since, when it asked to start this runner.");
+  if (launchGate(core, reported, runner.offering) !== null || request.sessionId !== reported.reconcileSession) {
+    failUnlaunched(core, runnerId, "launch_abandoned: The host had not finished reconciling, or had not been checked since, when it asked to start this runner.");
     core.kick();
     throw new AppError(409, "reconcile_required", "Reconcile before claiming a launch.");
   }
@@ -82,7 +83,8 @@ export async function claimLaunch(
   if (facts.image.ref !== runner.imageRef) {
     facts.errors.push({ check: "image", message: `measured image ${facts.image.ref ?? "unknown"}, expected ${runner.imageRef}` });
   }
-  const verdict = evaluate(facts);
+  // Judged for the architecture of the offering this runner was started for: emulation is refused, whatever the host.
+  const verdict = evaluateNative(archOfOffering(runner.offering), facts);
   const patch = {
     verification: { facts, verdict },
     imageId: facts.image.id,
@@ -108,10 +110,10 @@ export async function claimLaunch(
   logState(core, runnerId);
   core.bus.publish();
 
-  /** Stopped, retired or failed, or the Mac revoked, while GitHub was answering. */
+  /** Stopped, retired or failed, or the host revoked, while GitHub was answering. */
   const cancelled = async (registered: boolean): Promise<AppError | null> => {
     const after = getRunner(core.db, runnerId)!;
-    const unpaired = getPairedHost(core.db)?.id !== host.id;
+    const unpaired = getActiveHost(core.db, host.id) === null;
     if (unpaired) {
       // Whatever was just registered is withdrawn, and nothing usable leaves the server.
       updateRunner(
@@ -121,9 +123,9 @@ export async function claimLaunch(
         core.clock.now()
       );
       if (isTerminal(after.state)) await retireRegistration(core, runnerId);
-      else await endRunner(core, runnerId, "failed", "host_revoked: The Mac was revoked while the launch was being authorised.");
+      else await endRunner(core, runnerId, "failed", "host_revoked: The host was revoked while the launch was being authorised.");
       securityEvent(core, "claim_after_revoke", { hostId: host.id, runnerId });
-      return new AppError(401, "unauthorized", "This Mac is no longer paired.");
+      return new AppError(401, "unauthorized", "This host is no longer paired.");
     }
     if (!isTerminal(after.state) && after.stopRequestedAt === null && after.retireRequestedAt === null) return null;
     updateRunner(core.db, runnerId, registered ? { registrationRetired: false, containerRemoved: true } : NEVER_LAUNCHED, core.clock.now());
@@ -159,7 +161,7 @@ export async function claimLaunch(
     registration = await core.github.generateJitConfig(runner.repoFullName, { name: runner.name, labels: runner.labels });
   } catch (error) {
     const failure = githubUnavailable(core, error);
-    // Without a configuration the Mac never starts a container.
+    // Without a configuration the host never starts a container.
     updateRunner(core.db, runnerId, { containerRemoved: true }, core.clock.now());
     // Being asked too often is not a refusal: waiting fixes it.
     const refused = isHttpStatus(error, 401, 403, 404) && !isRateLimited(error);

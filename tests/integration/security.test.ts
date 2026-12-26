@@ -1,6 +1,6 @@
 /** Replay, forgery and revocation (FR-029, FR-032 to FR-035), against the in-process server. */
 import { describe, expect, test } from "bun:test";
-import { claim, createHarness, pairHost, ready, selectRepo, SESSION, startAndDeliver, hostDescription, type Harness } from "../support";
+import { claim, createHarness, pairHost, ready, selectRepo, SESSION, startAndDeliver, hostDescription, type Harness, hostPath, retryPath, revokePath } from "../support";
 import { listSecurityEvents } from "../../src/db/events";
 import { githubTokenSealed, usageCredentialSealed } from "../../src/db/cloud";
 import { buildSnapshot } from "../../src/core/snapshot";
@@ -28,7 +28,7 @@ describe("security", () => {
     const used = await code(h);
     expect((await h.worker("/pair", { code: used, host: hostDescription })).status).toBe(201);
     expect((await h.worker("/pair", { code: used, host: hostDescription })).status).toBe(409);
-    await h.operator("DELETE", "/api/host");
+    await h.operator("DELETE", hostPath(h));
     const expired = await code(h);
     h.clock.advance(11 * 60_000);
     expect((await h.worker("/pair", { code: expired, host: hostDescription })).status).toBe(410);
@@ -50,7 +50,7 @@ describe("security", () => {
 
   test("neither channel's credential works on the other", async () => {
     const { h, token } = await ready();
-    for (const [method, path] of [["GET", "/api/state"], ["POST", "/api/host/revoke"], ["POST", "/api/capacity/retry"]] as const) {
+    for (const [method, path] of [["GET", "/api/state"], ["POST", revokePath(h)], ["POST", retryPath(h)]] as const) {
       const withToken = await h.app.request(path, { method, headers: { Authorization: `Bearer ${token}` } });
       expect(withToken.status).toBe(401);
       expect((await h.app.request(path, { method })).status).toBe(401);
@@ -63,7 +63,7 @@ describe("security", () => {
   test("after revoke every worker endpoint refuses, and GitHub is asked to register nothing", async () => {
     const { h, token } = await ready();
     const runner = await startAndDeliver(h, token);
-    expect((await h.operator("POST", "/api/host/revoke", { confirm: true })).status).toBe(200);
+    expect((await h.operator("POST", revokePath(h), { confirm: true })).status).toBe(200);
     for (const path of WORKER_PATHS) expect((await h.worker(path, {}, token)).status).toBe(401);
     expect((await claim(h, token, runner)).status).toBe(401);
     expect(h.github.jitCalls).toHaveLength(0);

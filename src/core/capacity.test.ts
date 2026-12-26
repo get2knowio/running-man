@@ -1,17 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  bringUp,
-  claim,
-  createHarness,
-  enable,
-  pollMac,
-  ready,
-  record,
-  report,
-  setCapacity,
-  view,
-  type Harness,
-} from "../../tests/support";
+import { bringUp, claim, createHarness, enable, pollMac, ready, record, report, setCapacity, view, type Harness, LINUX_ARM64 } from "../../tests/support";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { getCapacity, listCapacityEvents } from "../db/capacity";
 import { listActiveRunners, listHostRunners } from "../db/runners";
@@ -54,7 +42,7 @@ describe("filling and replacing", () => {
     await report(h, token, first!.id, { type: "cleanup", containerRemoved: true });
     await h.reconciler.tick();
     expect(listActiveRunners(h.db)).toMatchObject([{ startCause: "replacement" }]);
-    expect(getCapacity(h.db, (await view(h)).host!.id).launchFailures).toBe(0);
+    expect(getCapacity(h.db, (await view(h)).host!.id, LINUX_ARM64).launchFailures).toBe(0);
   });
 
   test("holds the slot of a runner whose container is unconfirmed, and says why", async () => {
@@ -68,7 +56,7 @@ describe("filling and replacing", () => {
     expect((await view(h)).capacity!.hold!.reason).toContain(first!.name);
   });
 
-  test("asks the Mac about a container whose cleanup was never reported, and leaves a failed one to the operator", async () => {
+  test("asks the host about a container whose cleanup was never reported, and leaves a failed one to the operator", async () => {
     const { h, token } = await ready();
     await enable(h, token);
     const [first] = await bringUp(h, token);
@@ -91,7 +79,7 @@ describe("filling and replacing", () => {
   });
 
   test.each([
-    ["the Mac is out of contact", (h: Harness) => h.clock.advance(61_000), "back in contact"],
+    ["the host is out of contact", (h: Harness) => h.clock.advance(61_000), "back in contact"],
     [
       "GitHub access is missing",
       (h: Harness) => {
@@ -113,7 +101,7 @@ describe("filling and replacing", () => {
     await pollMac(h, token);
     change(h);
     // All but the offline case are about a Mac that is still polling.
-    if (name !== "the Mac is out of contact") await pollMac(h, token);
+    if (name !== "the host is out of contact") await pollMac(h, token);
     await setCapacity(h, { enabled: true });
     await h.reconciler.tick();
     expect(listActiveRunners(h.db)).toHaveLength(0);
@@ -154,7 +142,7 @@ describe("filling and replacing", () => {
     expect(listActiveRunners(h.db)).toHaveLength(1);
   });
 
-  test("launches nothing while the Mac's engine is unavailable", async () => {
+  test("launches nothing while the host's engine is unavailable", async () => {
     const { h, token } = await ready();
     const engine = { measuredAgoMs: 0, facts: { ...nativeFacts().engine, architecture: null }, errors: [] };
     await pollMac(h, token, 1, [], { engine });
@@ -178,11 +166,11 @@ describe("filling and replacing", () => {
       await claim(h, token, command.runner, nativeFacts("another-image"));
       await h.reconciler.tick();
       expect(listActiveRunners(h.db)).toHaveLength(0);
-      const { nextLaunchAt, lastFailureReason } = getCapacity(h.db, hostId);
+      const { nextLaunchAt, lastFailureReason } = getCapacity(h.db, hostId, LINUX_ARM64);
       expect(lastFailureReason).toStartWith("check_incomplete");
       delays.push(nextLaunchAt! - h.clock.time);
       expect((await view(h)).capacity!.status).toBe("failing");
-      // The Mac goes on polling while the pool waits.
+      // The host goes on polling while the pool waits.
       while (nextLaunchAt! - h.clock.time > 30_000) {
         h.clock.advance(30_000);
         await pollMac(h, token, 1);
@@ -195,7 +183,7 @@ describe("filling and replacing", () => {
     expect(h.github.jitCalls).toHaveLength(0);
 
     await bringUp(h, token);
-    expect(getCapacity(h.db, hostId)).toMatchObject({ launchFailures: 0, nextLaunchAt: null });
+    expect(getCapacity(h.db, hostId, LINUX_ARM64)).toMatchObject({ launchFailures: 0, nextLaunchAt: null });
     expect(listCapacityEvents(h.db, hostId).at(-1)!.type).toBe("launch_recovered");
   });
 
@@ -207,7 +195,7 @@ describe("filling and replacing", () => {
     await enable(h, token);
     const refused = await pollMac(h, token);
     await claim(h, token, refused.runner, nativeFacts("another-image"));
-    expect(getCapacity(h.db, hostId).launchFailures).toBe(1);
+    expect(getCapacity(h.db, hostId, LINUX_ARM64).launchFailures).toBe(1);
     h.clock.advance(10_000);
     await pollMac(h, token);
     await h.reconciler.tick();
@@ -217,7 +205,7 @@ describe("filling and replacing", () => {
     h.github.takeJob(runner.name);
     if (exitCode === 0) h.github.completeJob(runner.name);
     await report(h, token, runner.id, { type: "container_exited", exitCode });
-    expect(getCapacity(h.db, hostId)).toMatchObject({ launchFailures: 0, nextLaunchAt: null });
+    expect(getCapacity(h.db, hostId, LINUX_ARM64)).toMatchObject({ launchFailures: 0, nextLaunchAt: null });
   });
 
   test("the back-off survives a restart, and only a real change clears it", async () => {
@@ -231,11 +219,11 @@ describe("filling and replacing", () => {
     expect(listActiveRunners(h.db)).toHaveLength(0);
     await setCapacity(restarted, { enabled: true });
     await restarted.reconciler.tick();
-    expect(getCapacity(h.db, hostId).launchFailures).toBe(1);
+    expect(getCapacity(h.db, hostId, LINUX_ARM64).launchFailures).toBe(1);
     await pollMac(restarted, token, 2);
     await setCapacity(restarted, { target: 2 });
     await restarted.reconciler.tick();
-    expect(getCapacity(h.db, hostId).launchFailures).toBe(0);
+    expect(getCapacity(h.db, hostId, LINUX_ARM64).launchFailures).toBe(0);
     expect(listActiveRunners(h.db)).toHaveLength(2);
   });
 
@@ -270,7 +258,7 @@ describe("filling and replacing", () => {
   });
 });
 
-describe("the Mac's limit", () => {
+describe("the host's limit", () => {
   test("a declined start fails as local_limit, makes no GitHub call and counts as a failure", async () => {
     const { h, token, hostId } = await ready();
     await enable(h, token);
@@ -282,18 +270,18 @@ describe("the Mac's limit", () => {
     expect(after.events.map((e: any) => e.type)).toContain("declined");
     expect(h.github.jitCalls).toHaveLength(0);
     expect(h.github.deleteCalls).toHaveLength(0);
-    expect(getCapacity(h.db, hostId).launchFailures).toBe(1);
+    expect(getCapacity(h.db, hostId, LINUX_ARM64).launchFailures).toBe(1);
   });
 
   test("a lower limit lowers the saved target at once, and a higher one never raises it", async () => {
     const { h, token, hostId } = await ready();
     await enable(h, token, 3);
     await pollMac(h, token, 2);
-    expect(getCapacity(h.db, hostId)).toMatchObject({ target: 2, updatedBy: "mac-limit" });
+    expect(getCapacity(h.db, hostId, LINUX_ARM64)).toMatchObject({ target: 2, updatedBy: "host-limit" });
     await h.reconciler.tick();
     expect(listCapacityEvents(h.db, hostId).map((e) => e.type)).toContain("limit_lowered_target");
     await pollMac(h, token, 8);
     await h.reconciler.tick();
-    expect(getCapacity(h.db, hostId).target).toBe(2);
+    expect(getCapacity(h.db, hostId, LINUX_ARM64).target).toBe(2);
   });
 });

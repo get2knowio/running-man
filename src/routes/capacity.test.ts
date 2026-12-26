@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { nativeFacts } from "../../shared/verification.fixtures";
-import { claim, createHarness, enable, pairHost, pollMac, ready, report, selectRepo, setCapacity, bringUp, view } from "../../tests/support";
+import { claim, createHarness, enable, pairHost, pollMac, ready, report, selectRepo, setCapacity, bringUp, view, capacityPath, evidencePath, hostPath, singleHostView, soleHost } from "../../tests/support";
 import { listCapacityEvents } from "../db/capacity";
 
 async function refusedWith(response: Response | Promise<Response>, status: number, body: object) {
@@ -9,10 +9,10 @@ async function refusedWith(response: Response | Promise<Response>, status: numbe
   expect(await res.json()).toMatchObject(body);
 }
 
-describe("PUT /api/capacity", () => {
-  test("needs a paired Mac and, to enable, a repository", async () => {
+describe("PUT /api/hosts/:hostId/offerings/:offering/capacity", () => {
+  test("needs a paired host and, to enable, a repository", async () => {
     const h = createHarness();
-    await refusedWith(setCapacity(h, { enabled: true }), 409, { error: "host_not_paired" });
+    await refusedWith(setCapacity(h, { enabled: true }), 404, { error: "host_not_found" });
     await pairHost(h);
     await refusedWith(setCapacity(h, { enabled: true }), 409, { error: "repo_not_selected" });
     expect((await setCapacity(h, { enabled: false })).status).toBe(200);
@@ -22,25 +22,26 @@ describe("PUT /api/capacity", () => {
 
   test("requires an operator and a JSON body of the right shape", async () => {
     const { h } = await ready();
-    const res = await h.app.request("/api/capacity", { method: "PUT", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const res = await h.app.request(capacityPath(h), { method: "PUT", headers: { "Content-Type": "application/json" }, body: "{}" });
     expect(res.status).toBe(401);
     for (const body of [{}, { enabled: "yes" }, { target: "2" }]) {
-      await refusedWith(h.operator("PUT", "/api/capacity", body), 400, { error: "invalid_request" });
+      await refusedWith(h.operator("PUT", capacityPath(h), body), 400, { error: "invalid_request" });
     }
   });
 
-  test("accepts only 1 to 8, within what the Mac allows", async () => {
+  test("accepts only 1 to 8, within what the host allows", async () => {
     const { h, token } = await ready();
     for (const target of [0, 9, 2.5, -1]) await refusedWith(setCapacity(h, { target }), 422, { error: "invalid_target" });
-    await refusedWith(setCapacity(h, { target: 2 }), 422, {
-      error: "above_local_maximum",
+    await refusedWith(setCapacity(h, { target: 2 }), 409, {
+      error: "over_host_maximum",
       max: 1,
+      requested: 2,
       message: expect.stringContaining("running-man-worker limit"),
     });
     await pollMac(h, token, 3);
     expect((await setCapacity(h, { target: 3 })).status).toBe(200);
     // Refused as a whole: nothing was enabled either.
-    await refusedWith(setCapacity(h, { enabled: true, target: 4 }), 422, { error: "above_local_maximum", max: 3 });
+    await refusedWith(setCapacity(h, { enabled: true, target: 4 }), 409, { error: "over_host_maximum", max: 3, requested: 4 });
     expect((await view(h)).capacity).toMatchObject({ enabled: false, target: 3 });
   });
 
@@ -56,7 +57,7 @@ describe("PUT /api/capacity", () => {
     const { h, token } = await ready();
     await pollMac(h, token);
     const body = await h.json(setCapacity(h, { enabled: true }));
-    expect(body.capacity).toMatchObject({ enabled: true, target: 1, status: "starting" });
+    expect(singleHostView(body).capacity).toMatchObject({ enabled: true, target: 1, status: "starting" });
     expect(body.runners).toEqual([]);
     await h.reconciler.tick();
     expect((await view(h)).runners).toHaveLength(1);
@@ -74,7 +75,7 @@ describe("PUT /api/capacity", () => {
     const answer = await Promise.race([setCapacity(h, { enabled: false }), Bun.sleep(500)]);
     release();
     expect(answer).toBeInstanceOf(Response);
-    expect((await h.json(answer as Response)).capacity).toMatchObject({ enabled: false, status: "draining" });
+    expect(singleHostView(await h.json(answer as Response)).capacity).toMatchObject({ enabled: false, status: "draining" });
   });
 
   test("repeating it changes, records and starts nothing", async () => {
@@ -87,7 +88,7 @@ describe("PUT /api/capacity", () => {
     expect((await view(h)).runners).toHaveLength(1);
   });
 
-  test("offers no route that sets the Mac's limit or creates a runner", async () => {
+  test("offers no route that sets the host's limit or creates a runner", async () => {
     const { h } = await ready();
     await setCapacity(h, { enabled: false, maxRunners: 8, localMax: 8 } as never);
     expect((await view(h)).capacity!.localMax).toBe(1);
@@ -100,19 +101,34 @@ describe("changing settings or the pairing", () => {
     const { h, token } = await ready();
     await enable(h, token);
     const [runner] = await bringUp(h, token);
-    const attempts = () => [
-      h.operator("PUT", "/api/settings", { deploymentLabel: "other" }),
-      h.operator("PUT", "/api/github/repo", { repoId: 1 }),
-      h.operator("DELETE", "/api/host"),
-    ];
-    for (const res of attempts()) await refusedWith(res, 409, { error: "capacity_enabled" });
+    const hosts = [{ id: soleHost(h.db)!.id, name: "Build Mac" }];
+    // What concerns every host names the hosts that are not drained; what concerns this host says it is not.
+    const attempts = () =>
+      [
+        [h.operator("PUT", "/api/settings", { runnerImage: "ghcr.io/actions/actions-runner:2" }), { error: "hosts_not_drained", hosts }],
+        [h.operator("PUT", "/api/github/repo", { repoId: 1 }), { error: "hosts_not_drained", hosts }],
+        [h.operator("PUT", hostPath(h), { deploymentLabel: "other" }), { error: "host_not_drained" }],
+      ] as const;
+    const unpair = () => h.operator("DELETE", hostPath(h));
+    const refusedAll = async () => {
+      for (const [res, body] of attempts()) await refusedWith(res, 409, body);
+    };
+    await refusedAll();
+    await refusedWith(unpair(), 409, { error: "capacity_enabled" });
+    // The label of a host is no setting of the installation any more.
+    await refusedWith(h.operator("PUT", "/api/settings", { deploymentLabel: "other" }), 400, { error: "invalid_request" });
     await setCapacity(h, { enabled: false });
     await h.reconciler.tick();
-    for (const res of attempts()) await refusedWith(res, 409, { error: "runner_active" });
+    await refusedAll();
+    await refusedWith(unpair(), 409, { error: "runner_active" });
     await report(h, token, runner!.id, { type: "container_exited", exitCode: 137 });
-    for (const res of attempts()) await refusedWith(res, 409, { error: "runner_active" });
+    await refusedAll();
+    await refusedWith(unpair(), 409, { error: "runner_active" });
     await report(h, token, runner!.id, { type: "cleanup", containerRemoved: true });
-    for (const res of attempts()) expect((await res).status).toBe(200);
+    for (const [res] of attempts()) expect((await res).status).toBe(200);
+    expect((await view(h)).host).toMatchObject({ deploymentLabel: "other" });
+    expect((await view(h)).settings.runnerImage).toBe("ghcr.io/actions/actions-runner:2");
+    expect((await unpair()).status).toBe(200);
   });
 
   test("unpairing waits for every registration to be confirmed removed", async () => {
@@ -123,17 +139,17 @@ describe("changing settings or the pairing", () => {
     await report(h, token, runner!.id, { type: "container_exited", exitCode: 1 });
     await report(h, token, runner!.id, { type: "cleanup", containerRemoved: true });
     await setCapacity(h, { enabled: false });
-    await refusedWith(h.operator("DELETE", "/api/host"), 409, {
+    await refusedWith(h.operator("DELETE", hostPath(h)), 409, {
       error: "runner_active",
       message: expect.stringContaining(`registration of ${runner!.name}`),
     });
     // A Mac that has gone silent changes nothing about GitHub.
     h.clock.advance(61_000);
-    await refusedWith(h.operator("DELETE", "/api/host"), 409, { error: "runner_active" });
+    await refusedWith(h.operator("DELETE", hostPath(h)), 409, { error: "runner_active" });
     h.github.failing.clear();
     await h.reconciler.tick();
     expect(h.github.runners.size).toBe(0);
-    expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
+    expect((await h.operator("DELETE", hostPath(h))).status).toBe(200);
   });
 
   test("a lost Mac with nothing left in GitHub can be unpaired, but only while it is silent", async () => {
@@ -143,27 +159,28 @@ describe("changing settings or the pairing", () => {
     await report(h, token, runner!.id, { type: "container_exited", exitCode: 1 });
     await setCapacity(h, { enabled: false });
     expect(h.github.runners.size).toBe(0);
-    await refusedWith(h.operator("DELETE", "/api/host"), 409, { error: "runner_active" });
+    await refusedWith(h.operator("DELETE", hostPath(h)), 409, { error: "runner_active" });
     h.clock.advance(61_000);
-    expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
+    expect((await h.operator("DELETE", hostPath(h))).status).toBe(200);
   });
 
-  test("silence excuses only the container: a started pool still blocks unpairing, and settings still wait for the Mac", async () => {
+  test("silence excuses only the container: a started pool still blocks unpairing, and settings still wait for the host", async () => {
     const { h, token } = await ready();
     await enable(h, token);
     const [runner] = await bringUp(h, token);
     await report(h, token, runner!.id, { type: "container_exited", exitCode: 1 });
     expect(h.github.runners.size).toBe(0);
     h.clock.advance(61_000);
-    await refusedWith(h.operator("DELETE", "/api/host"), 409, { error: "capacity_enabled" });
+    await refusedWith(h.operator("DELETE", hostPath(h)), 409, { error: "capacity_enabled" });
     await setCapacity(h, { enabled: false });
     for (const res of [
-      h.operator("PUT", "/api/settings", { deploymentLabel: "other" }),
+      h.operator("PUT", "/api/settings", { runnerImage: "ghcr.io/actions/actions-runner:2" }),
       h.operator("PUT", "/api/github/repo", { repoId: 1 }),
     ]) {
-      await refusedWith(res, 409, { error: "runner_active" });
+      await refusedWith(res, 409, { error: "hosts_not_drained", hosts: [{ id: soleHost(h.db)!.id, name: "Build Mac" }] });
     }
-    expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
+    await refusedWith(h.operator("PUT", hostPath(h), { deploymentLabel: "other" }), 409, { error: "host_not_drained" });
+    expect((await h.operator("DELETE", hostPath(h))).status).toBe(200);
   });
 
   test("a newly paired Mac inherits nothing", async () => {
@@ -171,17 +188,17 @@ describe("changing settings or the pairing", () => {
     await pollMac(h, token, 3);
     await setCapacity(h, { enabled: true, target: 3 });
     await setCapacity(h, { enabled: false });
-    await h.operator("DELETE", "/api/host");
+    await h.operator("DELETE", hostPath(h));
     await pairHost(h);
     expect((await view(h)).capacity).toMatchObject({ enabled: false, target: 1, everEnabled: false, status: "stopped" });
   });
 });
 
-describe("GET /api/capacity/evidence", () => {
-  test("needs a paired Mac and an operator", async () => {
+describe("GET /api/hosts/:hostId/evidence", () => {
+  test("needs a paired host and an operator", async () => {
     const h = createHarness();
-    await refusedWith(h.operator("GET", "/api/capacity/evidence"), 409, { error: "host_not_paired" });
-    expect((await h.app.request("/api/capacity/evidence")).status).toBe(401);
+    await refusedWith(h.operator("GET", evidencePath(h)), 404, { error: "host_not_found" });
+    expect((await h.app.request(evidencePath(h))).status).toBe(401);
   });
 
   test("is a redacted download of the pool, with the most containers present at once", async () => {
@@ -196,7 +213,7 @@ describe("GET /api/capacity/evidence", () => {
     await h.reconciler.tick();
     await bringUp(h, token, 2);
 
-    const res = await h.operator("GET", "/api/capacity/evidence");
+    const res = await h.operator("GET", evidencePath(h));
     expect(res.headers.get("content-disposition")).toContain("attachment");
     const text = await res.text();
     const evidence = JSON.parse(text);
@@ -207,7 +224,7 @@ describe("GET /api/capacity/evidence", () => {
     for (const secret of ["alice", "octo/private-repo", token, "fake-jit-config", "/Users/someone", "c".repeat(64)]) {
       expect(text).not.toContain(secret);
     }
-    const later = await h.json(h.operator("GET", `/api/capacity/evidence?since=${h.clock.time + 1}`));
+    const later = await h.json(h.operator("GET", `${evidencePath(h)}?since=${h.clock.time + 1}`));
     expect(later).toMatchObject({ peakConcurrent: 0, runners: [], capacityEvents: [] });
   });
 
@@ -221,7 +238,7 @@ describe("GET /api/capacity/evidence", () => {
     const facts = nativeFacts(runner.imageRef);
     facts.image = { ...facts.image, present: false, pullError: "no matching manifest" };
     await claim(h, token, runner, facts);
-    const text = await (await h.operator("GET", `/api/capacity/evidence?since=${since}`)).text();
+    const text = await (await h.operator("GET", `${evidencePath(h)}?since=${since}`)).text();
     expect(JSON.parse(text)).toMatchObject({ runners: [], capacityEvents: [{ type: "launch_backoff" }] });
     expect(text).toContain("ghcr.io/<owner>/<repo>/runner:1");
     expect(text).not.toContain("octo/private-repo");

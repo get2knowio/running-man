@@ -1,10 +1,29 @@
-/** The paired physical machine, kept separate from what it runs (FR-033). */
+/** The paired machines, each kept separate from what it runs (002 FR-033; 008: any number of them). */
 import type { Database } from "bun:sqlite";
 import type { EngineReport, HostDescription, InventoryEntry, ParsedPoll } from "../../shared/protocol";
 import { HOST_TOKEN_PREFIX } from "../../shared/scrub";
 import type { Isolation } from "../../shared/isolation";
 import type { Facts } from "../../shared/verification";
+import { isValidDeploymentLabel, isValidHostName } from "../../shared/labels";
 import { hashSecret, randomId, randomSecret } from "../secrets";
+
+/** The number of hosts not revoked that this release is tested to (FR-007). A constant, not a limit of the model. */
+export const HOST_CEILING = 16;
+
+export type HostKind = "paired" | "built_in";
+export type HostOs = "darwin" | "linux";
+
+/** Why a host could not be created or changed. The route says which. */
+export class HostConflictError extends Error {
+  constructor(
+    public readonly code: "label_taken" | "name_taken" | "machine_already_paired" | "host_ceiling" | "label_invalid" | "name_invalid",
+    message: string,
+    /** The host that already has what was asked for. */
+    public readonly holder: { id: string; name: string } | null = null
+  ) {
+    super(message);
+  }
+}
 
 export const CONTACT_WINDOW_MS = 60 * 1000;
 
@@ -15,10 +34,23 @@ export interface LastCheck {
   imageRef: string;
   facts: Facts;
   trigger: "requested" | "image_changed";
+  /** The offering that was measured. Absent on a check stored before 0.6.0, or sent by an older worker: Linux ARM64 in a container. */
+  offering?: string;
 }
 
 export interface Host {
   id: string;
+  /** The operator's name for the host. A handle, never evidence of anything. */
+  name: string;
+  /** The host's own label: the fifth label of its runners. Says nothing about what the host is. */
+  deploymentLabel: string;
+  /** How it registered. Never derived from a name. */
+  kind: HostKind;
+  /** As its worker measured it; null for a host paired by a worker older than 0.6.0, which was necessarily macOS. */
+  os: HostOs | null;
+  /** When the worker last sent its set of offerings; null when it never has. */
+  offeringsReportedAt: number | null;
+  /** The machine's own name, as the worker reported it at pairing. */
   displayName: string;
   hardwareIdHash: string;
   model: string;
@@ -55,6 +87,11 @@ export interface Host {
 
 interface HostRow {
   id: string;
+  name: string | null;
+  deployment_label: string | null;
+  kind: HostKind;
+  os: HostOs | null;
+  offerings_reported_at: number | null;
   display_name: string;
   hardware_id_hash: string;
   model: string;
@@ -86,6 +123,11 @@ interface HostRow {
 
 const toHost = (row: HostRow): Host => ({
   id: row.id,
+  name: row.name ?? row.display_name,
+  deploymentLabel: row.deployment_label ?? "",
+  kind: row.kind,
+  os: row.os,
+  offeringsReportedAt: row.offerings_reported_at,
   displayName: row.display_name,
   hardwareIdHash: row.hardware_id_hash,
   model: row.model,
@@ -121,36 +163,142 @@ export function getHost(db: Database, id: string): Host | null {
   return row ? toHost(row) : null;
 }
 
-/** The one un-revoked host, if any. */
-export function getPairedHost(db: Database): Host | null {
-  const row = db.query<HostRow, []>("SELECT * FROM hosts WHERE revoked_at IS NULL").get();
+/** Every host that is not revoked, in the order they were paired. */
+export const listActiveHosts = (db: Database): Host[] =>
+  db.query<HostRow, []>("SELECT * FROM hosts WHERE revoked_at IS NULL ORDER BY paired_at, rowid").all().map(toHost);
+
+/** A host by its id, unless it has been revoked or unpaired. */
+export function getActiveHost(db: Database, id: string): Host | null {
+  const row = db.query<HostRow, [string]>("SELECT * FROM hosts WHERE id = ? AND revoked_at IS NULL").get(id);
   return row ? toHost(row) : null;
 }
 
-/** Returns the host token exactly once; only its hash is stored. Throws if a host is already paired. */
-export function createHost(db: Database, description: HostDescription, operator: string, now: number): { hostId: string; token: string } {
-  const hostId = randomId("host");
-  const token = HOST_TOKEN_PREFIX + randomSecret(32);
-  db.run(
-    `INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, token_hash, paired_at, paired_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      hostId,
-      description.displayName,
-      description.hardwareIdHash,
-      description.model,
-      description.chip,
-      description.osVersion,
-      description.hwArch,
-      description.workerVersion,
-      hashSecret(token),
-      now,
-      operator,
-    ]
-  );
-  // Not enabled, one slot: a newly paired Mac inherits nothing.
-  db.run("INSERT INTO capacity (host_id, updated_at, updated_by) VALUES (?, ?, ?)", [hostId, now, operator]);
-  return { hostId, token };
+export const countActiveHosts = (db: Database): number =>
+  db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM hosts WHERE revoked_at IS NULL").get()!.n;
+
+/** The pairing, not revoked, of this physical machine. */
+export function findActiveByHardware(db: Database, hardwareIdHash: string): Host | null {
+  const row = db.query<HostRow, [string]>("SELECT * FROM hosts WHERE hardware_id_hash = ? AND revoked_at IS NULL").get(hardwareIdHash);
+  return row ? toHost(row) : null;
+}
+
+const holderOf = (db: Database, column: "name" | "deployment_label", value: string, except: string | null) => {
+  const row = db
+    .query<{ id: string; name: string | null; display_name: string }, [string, string | null]>(
+      `SELECT id, name, display_name FROM hosts WHERE revoked_at IS NULL AND ${column} = ?1 COLLATE NOCASE AND (?2 IS NULL OR id <> ?2)`
+    )
+    .get(value, except);
+  return row ? { id: row.id, name: row.name ?? row.display_name } : null;
+};
+
+/** Throws when another host that is not revoked already has this name. */
+export function assertNameFree(db: Database, name: string, except: string | null = null): void {
+  if (!isValidHostName(name)) throw new HostConflictError("name_invalid", "A host's name is 1-64 characters, with no control characters.");
+  const holder = holderOf(db, "name", name.trim(), except);
+  if (holder) throw new HostConflictError("name_taken", `Another host is already named ${holder.name}.`, holder);
+}
+
+/** Throws when the label has the wrong form, is one Running Man assigns itself, or belongs to another host that is not revoked. */
+export function assertLabelFree(db: Database, label: string, except: string | null = null): void {
+  if (!isValidDeploymentLabel(label)) {
+    throw new HostConflictError(
+      "label_invalid",
+      "The label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm)."
+    );
+  }
+  const holder = holderOf(db, "deployment_label", label, except);
+  if (holder) throw new HostConflictError("label_taken", `The label ${label} is already used by ${holder.name}.`, holder);
+}
+
+/** A name that no host not revoked has: the wanted one, or it with the first free number after it. */
+export function freeHostName(db: Database, wanted: string): string {
+  const base = wanted.trim().slice(0, 60) || "host";
+  for (let n = 1; ; n++) {
+    const candidate = n === 1 ? base : `${base} ${n}`;
+    if (!holderOf(db, "name", candidate, null)) return candidate;
+  }
+}
+
+/** A label that no host not revoked has: the wanted one, else `running-man-<n>` with the first free number. */
+export function freeDeploymentLabel(db: Database, wanted: string): string {
+  if (isValidDeploymentLabel(wanted) && !holderOf(db, "deployment_label", wanted, null)) return wanted;
+  for (let n = 2; ; n++) {
+    const candidate = `running-man-${n}`;
+    if (!holderOf(db, "deployment_label", candidate, null)) return candidate;
+  }
+}
+
+export interface NewHost {
+  name: string;
+  deploymentLabel: string;
+  kind: HostKind;
+  /** null: the worker is older than 0.6.0 and said nothing, so it was macOS. */
+  os: HostOs | null;
+  operator: string;
+}
+
+/**
+ * Returns the host token exactly once; only its hash is stored. Other hosts are not touched.
+ * Throws a `HostConflictError` when the machine is already paired, the name or the label is
+ * taken, or the ceiling is reached; the unique indexes say the same should two pairings race.
+ */
+export function createHost(db: Database, description: HostDescription, host: NewHost, now: number): { hostId: string; token: string } {
+  return db.transaction(() => {
+    const paired = findActiveByHardware(db, description.hardwareIdHash);
+    if (paired) {
+      throw new HostConflictError("machine_already_paired", `This machine is already paired as ${paired.name}.`, { id: paired.id, name: paired.name });
+    }
+    if (countActiveHosts(db) >= HOST_CEILING) {
+      throw new HostConflictError("host_ceiling", `${HOST_CEILING} hosts are paired, which is the most this release is tested with. Unpair one first.`);
+    }
+    assertNameFree(db, host.name);
+    assertLabelFree(db, host.deploymentLabel);
+    const hostId = randomId("host");
+    const token = HOST_TOKEN_PREFIX + randomSecret(32);
+    db.run(
+      `INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, token_hash, paired_at, paired_by,
+         name, deployment_label, kind, os)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        hostId,
+        description.displayName,
+        description.hardwareIdHash,
+        description.model,
+        description.chip,
+        description.osVersion,
+        description.hwArch,
+        description.workerVersion,
+        hashSecret(token),
+        now,
+        host.operator,
+        host.name.trim(),
+        host.deploymentLabel,
+        host.kind,
+        host.os,
+      ]
+    );
+    return { hostId, token };
+  })();
+}
+
+export function renameHost(db: Database, id: string, name: string): void {
+  assertNameFree(db, name, id);
+  db.run("UPDATE hosts SET name = ? WHERE id = ? AND revoked_at IS NULL", [name.trim(), id]);
+}
+
+/** The caller has checked that every offering of the host is drained. */
+export function setDeploymentLabel(db: Database, id: string, label: string): void {
+  assertLabelFree(db, label, id);
+  db.run("UPDATE hosts SET deployment_label = ? WHERE id = ? AND revoked_at IS NULL", [label, id]);
+}
+
+/** The operating system a host measured for itself, once it says. Never unset by a report that leaves it out. */
+export function setHostOs(db: Database, id: string, os: HostOs): void {
+  db.run("UPDATE hosts SET os = ? WHERE id = ?", [os, id]);
+}
+
+export function markOfferingsReported(db: Database, id: string, now: number): void {
+  db.run("UPDATE hosts SET offerings_reported_at = ? WHERE id = ?", [now, id]);
 }
 
 export function findHostByToken(db: Database, token: string): Host | null {
@@ -164,7 +312,7 @@ export function touchHost(db: Database, id: string, now: number, workerVersion?:
   db.run("UPDATE hosts SET last_seen_at = ?, worker_version = COALESCE(?, worker_version) WHERE id = ?", [now, workerVersion ?? null, id]);
 }
 
-/** What the Mac says about itself in a poll. */
+/** What a host says about itself in a poll. */
 export function recordHostReport(
   db: Database,
   id: string,
@@ -179,7 +327,7 @@ export function recordHostReport(
     const { measuredAgoMs, ...engine } = report.engine;
     db.run("UPDATE hosts SET engine = ?, engine_reported_at = ? WHERE id = ?", [JSON.stringify(engine), now - measuredAgoMs, id]);
   } else if (report.maxRunners === null) {
-    // An older worker: whatever a newer one once said no longer describes this Mac.
+    // An older worker: whatever a newer one once said no longer describes this host.
     db.run("UPDATE hosts SET engine = NULL, engine_reported_at = NULL WHERE id = ?", [id]);
   }
 }
@@ -227,7 +375,7 @@ export function setReconcileState(db: Database, id: string, state: ReconcileStat
   ]);
 }
 
-/** Server start: nothing is known until the Mac reports. */
+/** Server start: nothing is known of any host until it reports. */
 export function markAllReconcileRequired(db: Database): void {
   db.run("UPDATE hosts SET reconcile_state = 'required' WHERE revoked_at IS NULL");
 }

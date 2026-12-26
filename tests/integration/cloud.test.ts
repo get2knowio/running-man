@@ -7,7 +7,7 @@ import type { GitHubPort } from "../../src/github/client";
 import type { FakeGitHub } from "../../src/github/fake";
 import { getCloudSettings } from "../../src/db/cloud";
 import { addDestination, choose, cloud, cloudHarness, cloudReady, eventTypes, HOSTED, OWN_LABELS, PROVIDER, refresh, run, takeElsewhere, VARIABLE } from "../cloud-support";
-import { bringUp, createHarness, enable, pollMac, ready, report, selectRepo, setCapacity, view, type Harness } from "../support";
+import { bringUp, createHarness, enable, pairHost, pollMac, ready, report, selectRepo, setCapacity, view, type Harness } from "../support";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -207,6 +207,8 @@ describe("the switch (US1)", () => {
   test("an upgrade writes nothing: a variable somebody set before is read, shown and left", async () => {
     const h = track(createHarness());
     await selectRepo(h);
+    // The Mac that was paired before the upgrade: its runners carry every label the variable names.
+    await pairHost(h);
     h.github.grantVariables("write");
     h.github.changeOutside(VARIABLE, JSON.stringify(OWN_LABELS));
     await run(h, HOUR);
@@ -248,7 +250,7 @@ describe("the request budget over a day (SC-017)", () => {
           const job = h.github.queueJob(minute % 2 ? HOSTED.labels : ["label-nobody-serves"]);
           setTimeoutOnClock.push({ at: h.clock.now() + 15 * MIN, run: () => (takeElsewhere(h, job), h.github.complete(job)) });
         }
-        // Two ticks a minute: the feature's own steps are a minute apart, and the Mac stays in contact.
+        // Two ticks a minute: the feature's own steps are a minute apart, and the host stays in contact.
         for (let step = 0; step < 2; step++) {
           h.clock.advance(30_000);
           for (const due of setTimeoutOnClock.filter((entry) => entry.at <= h.clock.now())) {

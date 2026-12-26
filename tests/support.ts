@@ -2,15 +2,18 @@
 import { generateKeyPairSync } from "crypto";
 import { loadConfig, type Env } from "../src/config";
 import { launchRunner } from "../src/core/start";
-import { getPairedHost } from "../src/db/hosts";
+import { listActiveHosts, type Host } from "../src/db/hosts";
+import { primaryOffering } from "../src/core/offerings";
+import { knownOffering, LINUX_ARM64, LINUX_X64 } from "../shared/offerings";
 import { getSettings } from "../src/db/settings";
 import { createLogger } from "../src/core/log";
 import { openDatabase } from "../src/db/schema";
 import { createCredentialStore } from "../src/github/credentials";
 import { FAKE_INSTALLATION, FakeGitHub } from "../src/github/fake";
 import { createApp, type AppDeps } from "../src/server";
-import { nativeFacts } from "../shared/verification.fixtures";
-import type { Snapshot } from "../shared/snapshot";
+import { linuxFacts, nativeFacts } from "../shared/verification.fixtures";
+import type { CapacityView, ContactEpisode, CountsView, HostView, Snapshot, Unrecognised } from "../shared/snapshot";
+import type { Facts } from "../shared/verification";
 
 export const APP_URL = "https://rm.example.com";
 
@@ -113,8 +116,96 @@ export const hostDescription = {
   workerVersion: "0.4.0",
 };
 
-/** The one worker process these helpers speak for. */
+/** The one worker process these helpers speak for, unless a host was paired with `pairHosts`. */
 export const SESSION = "test-worker-session-0001";
+
+/**
+ * What a stand-in worker is: the machine it describes at pairing, what it measures, and what it
+ * reports that it offers. `offerings: null` is a worker older than 0.6.0, which reports none.
+ */
+export interface StandIn {
+  description: Record<string, unknown>;
+  session: string;
+  workerVersion: string;
+  /** What it measures for an image. */
+  facts: (imageRef?: string) => Facts;
+  /** The set it reports in every poll; null for a worker that reports none. */
+  offerings: Array<Record<string, unknown>> | null;
+}
+
+/** The stand-in the single-host suites have always used: a Mac whose worker predates 0.6.0. */
+const OLDER_MAC: StandIn = {
+  description: hostDescription,
+  session: SESSION,
+  workerVersion: "0.4.0",
+  facts: (imageRef) => nativeFacts(imageRef),
+  offerings: null,
+};
+
+const standIns = new Map<string, StandIn>();
+/** The stand-in behind a host token; the older Mac for a host paired without one. */
+const standIn = (token: string): StandIn => standIns.get(token) ?? OLDER_MAC;
+
+export type StandInKind = "mac" | "linux-arm64" | "linux-x64";
+
+/** A 0.6.0 worker on the given kind of machine, reporting the one offering that machine can run natively. */
+export function standInOf(kind: StandInKind, index: number): StandIn {
+  const arch = kind === "linux-x64" ? "x64" : "arm64";
+  const offering = { os: "linux", arch, method: "docker-container", measuredAgoMs: 0, evidence: { "uname -m": arch === "x64" ? "x86_64" : "arm64" } };
+  const digit = (index % 16).toString(16);
+  const hardwareIdHash = `${digit}${kind === "mac" ? "a" : kind === "linux-arm64" ? "b" : "d"}`.repeat(32);
+  if (kind === "mac") {
+    return {
+      description: { ...hostDescription, displayName: `Mac ${index + 1}`, hardwareIdHash, workerVersion: "0.6.0", os: "darwin" },
+      session: `standin-session-mac-${index}-0001`,
+      workerVersion: "0.6.0",
+      facts: (imageRef) => nativeFacts(imageRef),
+      offerings: [offering],
+    };
+  }
+  return {
+    description: {
+      displayName: `Linux ${arch} ${index + 1}`,
+      hardwareIdHash,
+      model: "server",
+      chip: arch === "x64" ? "x86_64" : "aarch64",
+      osVersion: "Debian 12",
+      hwArch: arch === "x64" ? "x86_64" : "aarch64",
+      workerVersion: "0.6.0",
+      os: "linux",
+    },
+    session: `standin-session-${kind}-${index}-0001`,
+    workerVersion: "0.6.0",
+    facts: (imageRef) => linuxFacts(arch, imageRef),
+    offerings: [offering],
+  };
+}
+
+/** The offering a stand-in reports; Linux ARM64 in a container for one that reports none. */
+export const offeringOfStandIn = (token: string): string => {
+  const first = standIn(token).offerings?.[0];
+  return first ? `${first.os}/${first.arch}/${first.method}` : LINUX_ARM64;
+};
+
+/** The one host that is paired. For suites that are about a single host. */
+export function soleHost(db: AppDeps["db"]): Host | null {
+  const hosts = listActiveHosts(db);
+  if (hosts.length > 1) throw new Error("more than one host is paired: name the one you mean");
+  return hosts[0] ?? null;
+}
+
+const NO_HOST = "host_none";
+const offeringSegment = (h: Harness, hostId: string | undefined) =>
+  encodeURIComponent(hostId ? primaryOffering(h.db, hostId) : LINUX_ARM64);
+
+/** The routes of the one paired host (or of the host named). With no host they name one that does not exist. */
+export const hostPath = (h: Harness, hostId = soleHost(h.db)?.id) => `/api/hosts/${hostId ?? NO_HOST}`;
+export const revokePath = (h: Harness, hostId = soleHost(h.db)?.id) => `${hostPath(h, hostId)}/revoke`;
+export const evidencePath = (h: Harness, hostId = soleHost(h.db)?.id) => `${hostPath(h, hostId)}/evidence`;
+export const capacityPath = (h: Harness, hostId = soleHost(h.db)?.id, offering?: string) =>
+  `${hostPath(h, hostId)}/offerings/${offering ? encodeURIComponent(offering) : offeringSegment(h, hostId)}/capacity`;
+export const retryPath = (h: Harness, hostId = soleHost(h.db)?.id, offering?: string) =>
+  `${hostPath(h, hostId)}/offerings/${offering ? encodeURIComponent(offering) : offeringSegment(h, hostId)}/retry`;
 
 export async function selectRepo(h: Harness, repoId = 1) {
   const res = await h.operator("PUT", "/api/github/repo", { repoId });
@@ -123,13 +214,42 @@ export async function selectRepo(h: Harness, repoId = 1) {
 
 export async function pairHost(
   h: Harness,
-  options: { handshake?: boolean } = {}
+  options: { handshake?: boolean; standIn?: StandIn; name?: string; deploymentLabel?: string } = {}
 ): Promise<{ hostId: string; token: string }> {
-  const offer = await h.json(h.operator("POST", "/api/pairing", {}));
+  const { name, deploymentLabel } = options;
+  const offer = await h.json(h.operator("POST", "/api/pairing", { ...(name ? { name } : {}), ...(deploymentLabel ? { deploymentLabel } : {}) }));
+  if (!offer.token) throw new Error(`pairing was not offered: ${JSON.stringify(offer)}`);
   const { code } = JSON.parse(Buffer.from(offer.token.split(".")[1], "base64url").toString());
-  const paired = await h.json(h.worker("/pair", { code, host: hostDescription }));
+  const paired = await h.json(h.worker("/pair", { code, host: (options.standIn ?? OLDER_MAC).description }));
+  if (!paired.token) throw new Error(`pairing failed: ${JSON.stringify(paired)}`);
+  if (options.standIn) standIns.set(paired.token, options.standIn);
   // As a current worker does on starting: reconcile, then pass the preflight.
   if (options.handshake !== false) await handshake(h, paired.token);
+  return paired;
+}
+
+export interface PairedStandIn {
+  hostId: string;
+  token: string;
+  name: string;
+  deploymentLabel: string;
+  kind: StandInKind;
+  offering: string;
+}
+
+/**
+ * Pairs N hosts, each with its own stand-in worker: its own machine, session, measurements and
+ * reported offering. Each reconciles and passes its check, as a 0.6.0 worker does on starting.
+ */
+export async function pairHosts(h: Harness, kinds: StandInKind[], options: { handshake?: boolean } = {}): Promise<PairedStandIn[]> {
+  const paired: PairedStandIn[] = [];
+  for (const [index, kind] of kinds.entries()) {
+    const name = `host-${String.fromCharCode(97 + index)}`;
+    const deploymentLabel = `rm-${name}`;
+    const stand = standInOf(kind, index);
+    const { hostId, token } = await pairHost(h, { standIn: stand, name, deploymentLabel, handshake: options.handshake });
+    paired.push({ hostId, token, name, deploymentLabel, kind, offering: offeringOfStandIn(token) });
+  }
   return paired;
 }
 
@@ -141,16 +261,17 @@ export interface MacState {
   launching?: string[];
 }
 
-/** A current worker's reconcile exchange, with a Mac that does everything it is told. */
+/** A current worker's reconcile exchange, with a host that does everything it is told. */
 export async function reconcileMac(h: Harness, token: string, mac: MacState = {}) {
+  const stand = standIn(token);
   const containers = (mac.running ?? []).map((runnerId) => ({ runnerId, containerId: `c-${runnerId}`, state: "running", hostLabel: null }));
-  const { host, engine } = nativeFacts();
+  const { host, engine } = stand.facts();
   const response = await h.json(
     h.worker(
       "/reconcile",
       {
-        workerVersion: "0.4.0",
-        sessionId: SESSION,
+        workerVersion: stand.workerVersion,
+        sessionId: stand.session,
         cause: "server_requested",
         gapMs: 0,
         maxRunners: mac.maxRunners ?? 1,
@@ -182,21 +303,47 @@ export async function reconcileMac(h: Harness, token: string, mac: MacState = {}
 }
 
 /** Without `isolation`, as a worker that does not measure it. */
-export const checkImage = (h: Harness, token: string, imageRef: string, facts = nativeFacts(imageRef), isolation?: unknown) =>
-  h.worker("/checks", { imageRef, verification: facts, trigger: "requested", ...(isolation === undefined ? {} : { isolation }) }, token);
+export const checkImage = (
+  h: Harness,
+  token: string,
+  imageRef: string,
+  facts = standIn(token).facts(imageRef),
+  isolation?: unknown,
+  offering?: string
+) =>
+  h.worker(
+    "/checks",
+    {
+      imageRef,
+      verification: facts,
+      trigger: "requested",
+      ...(isolation === undefined ? {} : { isolation }),
+      // A 0.6.0 worker says which offering it measured; an older one has only the one.
+      ...(offering ?? (standIn(token).offerings ? offeringOfStandIn(token) : undefined) ? { offering: offering ?? offeringOfStandIn(token) } : {}),
+    },
+    token
+  );
+
+/** What a stand-in adds to every poll: the set it offers, when its worker reports one. */
+const reported = (token: string) => (standIn(token).offerings ? { offerings: standIn(token).offerings } : {});
 
 /** Answers `resync` and `check` until the server has something else to say. */
 async function settle(h: Harness, token: string, body: Record<string, unknown>, mac: MacState): Promise<any> {
   for (let round = 0; ; round++) {
-    const command = await h.json(h.worker("/poll", body, token));
+    const command = await h.json(h.worker("/poll", { ...reported(token), ...body }, token));
     if (round > 3) return command;
     if (command.command === "resync") await reconcileMac(h, token, mac);
-    else if (command.command === "check") await checkImage(h, token, command.imageRef);
+    else if (command.command === "check") await checkImage(h, token, command.imageRef, undefined, undefined, command.offering);
     else return command;
   }
 }
 
 export async function handshake(h: Harness, token: string) {
+  const stand = standIn(token);
+  // A 0.6.0 worker says what it offers before anything else is asked of it.
+  if (stand.offerings) {
+    await h.worker("/poll", { workerVersion: stand.workerVersion, sessionId: stand.session, maxRunners: 1, inventoryOk: true, runners: [], ...reported(token) }, token);
+  }
   await reconcileMac(h, token);
   const { runnerImage } = getSettings(h.db);
   await checkImage(h, token, runnerImage);
@@ -210,7 +357,7 @@ export async function ready(options: HarnessOptions = {}) {
 }
 
 export const poll = (h: Harness, token: string, active?: { runnerId: string; container: "running" | "absent" }) =>
-  settle(h, token, { workerVersion: "0.4.0", sessionId: SESSION, active }, {
+  settle(h, token, { workerVersion: standIn(token).workerVersion, sessionId: standIn(token).session, active }, {
     running: active?.container === "running" ? [active.runnerId] : [],
     launching: active?.container === "absent" ? [active.runnerId] : [],
   });
@@ -219,10 +366,10 @@ export const poll = (h: Harness, token: string, active?: { runnerId: string; con
  * One runner of a pool that was never started, so nothing replaces or retires
  * it: the single-runner lifecycle on its own.
  */
-export function startOne(h: Harness) {
-  const host = getPairedHost(h.db);
+export function startOne(h: Harness, hostId = soleHost(h.db)?.id) {
+  const host = listActiveHosts(h.db).find((candidate) => candidate.id === hostId);
   if (!host) throw new Error("no paired host");
-  return launchRunner(h.core, host, "operator");
+  return launchRunner(h.core, host, knownOffering(primaryOffering(h.db, host.id))!, "operator");
 }
 
 /** Start a runner and deliver it to the worker. */
@@ -235,8 +382,12 @@ export async function startAndDeliver(h: Harness, token: string) {
   return command.runner as { id: string; name: string; launchId: string; imageRef: string; labels: string[] };
 }
 
-export const claim = (h: Harness, token: string, runner: { id: string; launchId: string; imageRef: string }, facts = nativeFacts(runner.imageRef)) =>
-  h.worker(`/runners/${runner.id}/claim`, { sessionId: SESSION, launchId: runner.launchId, verification: facts }, token);
+export const claim = (
+  h: Harness,
+  token: string,
+  runner: { id: string; launchId: string; imageRef: string },
+  facts = standIn(token).facts(runner.imageRef)
+) => h.worker(`/runners/${runner.id}/claim`, { sessionId: standIn(token).session, launchId: runner.launchId, verification: facts }, token);
 
 export const report = (h: Harness, token: string, runnerId: string, event: unknown) =>
   h.worker(`/runners/${runnerId}/events`, event, token);
@@ -252,7 +403,9 @@ export async function launch(h: Harness, token: string) {
 
 export const record = (h: Harness, runnerId: string) => h.json(h.operator("GET", `/api/runners/${runnerId}`));
 
-export const setCapacity = (h: Harness, body: { enabled?: boolean; target?: number }) => h.operator("PUT", "/api/capacity", body);
+/** States what should be true of one offering: of the one paired host's, unless a host (and an offering) is named. */
+export const setCapacity = (h: Harness, body: { enabled?: boolean; target?: number }, hostId?: string, offering?: string) =>
+  h.operator("PUT", capacityPath(h, hostId ?? soleHost(h.db)?.id, offering), body);
 
 /** A poll as a current worker sends it: its limit and what `docker ps` shows. */
 export const pollMac = (h: Harness, token: string, maxRunners = 1, running: string[] = [], extra: Record<string, unknown> = {}) =>
@@ -260,8 +413,8 @@ export const pollMac = (h: Harness, token: string, maxRunners = 1, running: stri
     h,
     token,
     {
-      workerVersion: "0.4.0",
-      sessionId: SESSION,
+      workerVersion: standIn(token).workerVersion,
+      sessionId: standIn(token).session,
       maxRunners,
       inventoryOk: true,
       runners: running.map((runnerId) => ({ runnerId, container: "running" })),
@@ -271,9 +424,9 @@ export const pollMac = (h: Harness, token: string, maxRunners = 1, running: stri
   );
 
 /** Enables the pool and lets the control step act. */
-export async function enable(h: Harness, token: string, target = 1, maxRunners = Math.max(target, 1)) {
+export async function enable(h: Harness, token: string, target = 1, maxRunners = Math.max(target, 1), hostId?: string) {
   await pollMac(h, token, maxRunners);
-  const res = await setCapacity(h, { enabled: true, target });
+  const res = await setCapacity(h, { enabled: true, target }, hostId);
   if (res.status !== 200) throw new Error(`enable failed: ${res.status} ${await res.text()}`);
   await h.reconciler.tick();
 }
@@ -295,4 +448,31 @@ export async function bringUp(h: Harness, token: string, maxRunners = 1, options
   return up;
 }
 
-export const view = async (h: Harness) => (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
+/**
+ * The snapshot, and for suites about a single host the first host's parts under the names the
+ * snapshot had while there was only ever one: `host`, its first offering's `capacity`, `counts`,
+ * its `contactEpisodes` and what is `unrecognised` on it. The snapshot itself has no such fields.
+ */
+export type SingleHostView = Snapshot & {
+  host: HostView | null;
+  capacity: CapacityView | null;
+  counts: CountsView | null;
+  contactEpisodes: ContactEpisode[];
+  unrecognised: Unrecognised;
+};
+
+export const singleHostView = (snapshot: Snapshot): SingleHostView => {
+  const host = snapshot.hosts[0] ?? null;
+  return {
+    ...snapshot,
+    host,
+    capacity: host?.offerings[0]?.capacity ?? null,
+    counts: host?.counts ?? null,
+    contactEpisodes: host?.recovery.contactEpisodes ?? [],
+    unrecognised: host?.recovery.unrecognised ?? { containers: [], registrations: [] },
+  };
+};
+
+export const view = async (h: Harness): Promise<SingleHostView> => singleHostView((await h.json(h.operator("GET", "/api/state"))) as Snapshot);
+
+export { LINUX_ARM64, LINUX_X64 };

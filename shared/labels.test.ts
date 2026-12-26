@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { buildLabels, generateRunnerName, isValidDeploymentLabel, isValidImageRef, RUNNER_NAME_PATTERN } from "./labels";
+import { generateRunnerName, isValidDeploymentLabel, isValidHostName, isValidImageRef, RUNNER_NAME_PATTERN } from "./labels";
+import * as labels from "./labels";
 
 describe("deployment label", () => {
   test("accepts simple labels", () => {
@@ -14,8 +15,22 @@ describe("deployment label", () => {
     }
   });
 
-  test("builds the four-label set", () => {
-    expect(buildLabels("running-man-mac")).toEqual(["self-hosted", "linux", "ARM64", "running-man-mac"]);
+  test("refuses every label Running Man assigns itself, in any letter case", () => {
+    for (const label of ["self-hosted", "linux", "macOS", "windows", "ARM64", "ARM", "X64", "docker-container", "tart-vm"]) {
+      for (const spelled of [label, label.toLowerCase(), label.toUpperCase()]) expect(isValidDeploymentLabel(spelled)).toBe(false);
+    }
+  });
+
+  test("labels are built from an offering only: the four-label builder is gone", () => {
+    expect(Object.keys(labels)).not.toContain("buildLabels");
+    expect(Object.keys(labels)).not.toContain("FIXED_LABELS");
+  });
+});
+
+describe("host name", () => {
+  test("1-64 characters, trimmed, no control characters", () => {
+    for (const name of ["Build Mac", "a", "x".repeat(64), "  padded  ", "Büro-Mac"]) expect(isValidHostName(name)).toBe(true);
+    for (const name of ["", "   ", "x".repeat(65), "two\nlines", "tab\there", 3, null]) expect(isValidHostName(name)).toBe(false);
   });
 });
 
@@ -36,7 +51,7 @@ describe("runner name", () => {
   });
 
   test("falls back for unusable host names and stays short and unique", () => {
-    expect(generateRunnerName("???")).toMatch(/^rm-mac-[a-z0-9]{6}$/);
+    expect(generateRunnerName("???")).toMatch(/^rm-host-[a-z0-9]{6}$/);
     const long = generateRunnerName("x".repeat(200));
     expect(long).toMatch(RUNNER_NAME_PATTERN);
     expect(long.length).toBeLessThanOrEqual(64);

@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { claim, launch, poll, ready, record, report, startAndDeliver, startOne } from "../../tests/support";
+import { claim, launch, poll, ready, record, report, startAndDeliver, startOne, capacityPath, evidencePath } from "../../tests/support";
 
 describe("operator runner routes", () => {
   test("require an operator", async () => {
     const { h, token } = await ready();
     const runner = await launch(h, token);
     for (const [method, path] of [
-      ["PUT", "/api/capacity"],
-      ["GET", "/api/capacity/evidence"],
+      ["PUT", capacityPath(h)],
+      ["GET", evidencePath(h)],
       ["GET", `/api/runners/${runner.id}`],
       ["POST", `/api/runners/${runner.id}/stop`],
       ["POST", `/api/runners/${runner.id}/cleanup`],
@@ -49,7 +49,7 @@ describe("worker poll and events", () => {
     expect(await held).toMatchObject({ command: "start" });
   });
 
-  test("the newest poll gets the command, not one the Mac has given up on", async () => {
+  test("the newest poll gets the command, not one the host has given up on", async () => {
     const { h, token } = await ready({ pollHoldMs: 5_000 });
     const abandoned = poll(h, token);
     await Bun.sleep(20);
@@ -96,7 +96,7 @@ describe("operator routes", () => {
   test("none of them re-runs, restarts or re-queues a job", async () => {
     const source = await Bun.file(new URL("./api.ts", import.meta.url)).text();
     const paths = [...source.matchAll(/api\.(?:get|post|put|delete)\("([^"]+)"/g)].map((match) => match[1]!);
-    expect(paths).toContain("/host/revoke");
+    expect(paths).toContain("/hosts/:hostId/revoke");
     for (const path of paths) expect(path).not.toMatch(/rerun|re-run|restart|requeue|re-queue|dispatch/i);
   });
 });

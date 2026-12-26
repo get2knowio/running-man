@@ -3,6 +3,11 @@
  *
  * Everything here compares label *sets* with configured sets. Nothing reads a
  * provider, an operating system or an architecture out of a label or a name.
+ *
+ * Since 008 the own runners have one label set per host and offering, and a job
+ * asks for own runners when some set *contains* every label it names
+ * (specs/008-runner-host-pool/contracts/labels.md §4). A destination is still
+ * matched by equality only.
  */
 
 export const DEFAULT_VARIABLE_NAME = "RUNNING_MAN_RUNS_ON";
@@ -43,6 +48,19 @@ export function sameLabelSet(a: readonly string[], b: readonly string[]): boolea
   for (const label of left) if (!right.has(label)) return false;
   return true;
 }
+
+/** One label set per host and offering this release can run. Empty: nothing is paired, or nothing known is offered. */
+export type OwnLabelSets = readonly (readonly string[])[];
+
+/** Every label of `labels` is in `set`, without regard to order, letter case or repetition. */
+export function containsLabels(set: readonly string[], labels: readonly string[]): boolean {
+  const have = new Set(set.map(key));
+  return labels.every((label) => have.has(key(label)));
+}
+
+/** Some own label set contains every label asked for: an own runner carries them all. */
+export const anyOwnContains = (ownSets: OwnLabelSets, labels: readonly string[]): boolean =>
+  labels.length > 0 && ownSets.some((set) => containsLabels(set, labels));
 
 export type Unusable = "not_json" | "not_a_list" | "empty_list" | "too_many" | "not_text" | "label_too_long";
 
@@ -93,7 +111,7 @@ export function stateOfValue(
   present: boolean,
   value: string | null,
   truncated: boolean,
-  ownLabels: readonly string[],
+  ownSets: OwnLabelSets,
   destinations: readonly DestinationLabels[]
 ): SwitchState {
   if (!present || value === null) return { kind: "own", explicit: false };
@@ -102,9 +120,10 @@ export function stateOfValue(
   if (truncated) return { kind: "unrecognised", usable: false };
   const parsed = parseVariableValue(value);
   if (parsed.kind === "unusable") return { kind: "unrecognised", usable: false };
-  if (sameLabelSet(parsed.labels, ownLabels)) return { kind: "own", explicit: true };
+  // A destination that holds exactly these labels first: one defined before a host was paired keeps its meaning.
   const destination = destinations.find((candidate) => sameLabelSet(parsed.labels, candidate.labels));
   if (destination) return { kind: "destination", destinationId: destination.id };
+  if (anyOwnContains(ownSets, parsed.labels)) return { kind: "own", explicit: true };
   return { kind: "unrecognised", usable: true };
 }
 
@@ -113,13 +132,13 @@ const UNKNOWN_REASONS: readonly string[] = ["permission", "github_unreachable", 
 /** The only producer of the switch's state. First matching row of the contract's table wins. */
 export function deriveState(
   reading: VariableReading,
-  ownLabels: readonly string[],
+  ownSets: OwnLabelSets,
   destinations: readonly DestinationLabels[]
 ): DerivedState {
   const lastKnown =
     reading.goodAt === null
       ? null
-      : stateOfValue(reading.goodPresent === true, reading.goodValue, reading.goodTruncated, ownLabels, destinations);
+      : stateOfValue(reading.goodPresent === true, reading.goodValue, reading.goodTruncated, ownSets, destinations);
   if (reading.readingAccess === "none") return { kind: "unknown", reason: "permission", lastKnown, stale: true };
   if (reading.goodAt === null || lastKnown === null || reading.now - reading.goodAt > UNKNOWN_AFTER_MS) {
     const reason =
@@ -141,23 +160,22 @@ export function stateKey(state: SwitchState): string {
 
 export const isOwn = (state: { kind: string }) => state.kind === "own";
 
-/** What a job asked for: the own runners, a destination, or neither. By set equality only. */
-export function classifyLabels(
-  labels: readonly string[],
-  ownLabels: readonly string[],
-  destinations: readonly DestinationLabels[]
-): string {
-  if (sameLabelSet(labels, ownLabels)) return "own";
+/**
+ * What a job asked for: a destination whose labels are exactly the job's; else the own runners,
+ * when some own label set contains them all; else neither.
+ */
+export function classifyLabels(labels: readonly string[], ownSets: OwnLabelSets, destinations: readonly DestinationLabels[]): string {
   const destination = destinations.find((candidate) => sameLabelSet(labels, candidate.labels));
-  return destination ? `dst:${destination.id}` : "other";
+  if (destination) return `dst:${destination.id}`;
+  return anyOwnContains(ownSets, labels) ? "own" : "other";
 }
 
 /**
  * Whether a job's labels are what the switch held when it was queued.
  * `held` is the label list in the variable then, null when it was absent or unusable.
  */
-export function wasRouted(labels: readonly string[], ownLabels: readonly string[], held: readonly string[] | null): boolean {
-  if (sameLabelSet(labels, ownLabels)) return true;
+export function wasRouted(labels: readonly string[], ownSets: OwnLabelSets, held: readonly string[] | null): boolean {
+  if (anyOwnContains(ownSets, labels)) return true;
   return held !== null && sameLabelSet(labels, held);
 }
 
@@ -168,7 +186,8 @@ export type ArchBasis = "measured" | "declared";
 export type Confirmation =
   | {
       code: "architecture_changes";
-      from: { arch: string; basis: ArchBasis };
+      /** `archs`: every architecture the own hosts measured, when there is more than one. */
+      from: { arch: string; basis: ArchBasis; archs?: string[] };
       to: { arch: DeclaredArch; basis: "declared" };
     }
   | { code: "architecture_unstated" }
@@ -191,8 +210,8 @@ export interface ConfirmationContext {
   currentValue: string | null;
   target: "own" | DestinationLabels;
   destinations: readonly DestinationLabels[];
-  /** As measured on the Mac; never from a label. Null when no Mac has reported. */
-  ownMeasuredArch: string | null;
+  /** Every architecture measured for an own offering, on any host; never from a label. Empty when no host has reported. */
+  ownMeasuredArchs: readonly (string | null)[];
   /** Budgets whose action fired this period and that the operator has not overridden: `total` or a destination id. */
   actedBudgets: readonly string[];
 }
@@ -206,14 +225,19 @@ export function confirmationsFor(context: ConfirmationContext): Confirmation[] {
     else {
       const leaving =
         current.kind === "destination" ? context.destinations.find((candidate) => candidate.id === current.destinationId) : undefined;
-      const from: { arch: string; basis: ArchBasis } | null = leaving
+      // Every architecture the own hosts measured is compared, and every one is named (FR-039).
+      const measured = [...new Set(context.ownMeasuredArchs.map(normaliseArch).filter((arch): arch is "arm64" | "x64" => arch !== null))].sort();
+      const from: { arch: string; basis: ArchBasis; archs?: string[] } | null = leaving
         ? leaving.declaredArch === "unstated"
           ? null
           : { arch: leaving.declaredArch, basis: "declared" }
-        : normaliseArch(context.ownMeasuredArch)
-          ? { arch: normaliseArch(context.ownMeasuredArch)!, basis: "measured" }
-          : null;
-      if (from && from.arch !== target.declaredArch) {
+        : measured.length === 1
+          ? { arch: measured[0]!, basis: "measured" }
+          : measured.length > 1
+            ? { arch: measured.join(" and "), basis: "measured", archs: measured }
+            : null;
+      const differs = from && (from.archs ? from.archs.some((arch) => arch !== target.declaredArch) : from.arch !== target.declaredArch);
+      if (from && differs) {
         needed.push({ code: "architecture_changes", from, to: { arch: target.declaredArch, basis: "declared" } });
       }
     }

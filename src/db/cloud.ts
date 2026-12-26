@@ -2,7 +2,9 @@
 import type { Database } from "bun:sqlite";
 import {
   isValidVariableName,
+  anyOwnContains,
   sameLabelSet,
+  type OwnLabelSets,
   MAX_LABELS,
   VALUE_LIMIT,
   type Access,
@@ -410,7 +412,7 @@ export function isValidUsageUrl(value: unknown): value is string {
   }
 }
 
-function validate(db: Database, input: Record<string, unknown>, ownLabels: readonly string[], existing: Destination | null): Fields {
+function validate(db: Database, input: Record<string, unknown>, ownSets: OwnLabelSets, existing: Destination | null): Fields {
   const given = <K extends keyof Fields>(name: K, fallback: Fields[K] | undefined): unknown => (input[name] !== undefined ? input[name] : fallback);
   const others = listDestinations(db).filter((destination) => destination.id !== existing?.id);
 
@@ -444,8 +446,15 @@ function validate(db: Database, input: Record<string, unknown>, ownLabels: reado
   if (new Set(labels.map((label) => label.toLowerCase())).size !== labels.length) {
     throw invalid("labels", "duplicate", "A label is listed twice.");
   }
-  if (sameLabelSet(labels, ownLabels)) {
-    throw invalid("labels", "not_distinct", "Those are the labels of your own runners. A destination must ask for something else.");
+  // Contained in an own set, a job for this destination could be taken by an own runner.
+  // Labels that were accepted before a host came to carry them stay editable; the view warns about them (FR-038).
+  const unchanged = existing !== null && sameLabelSet(labels, existing.labels);
+  if (!unchanged && anyOwnContains(ownSets, labels)) {
+    throw invalid(
+      "labels",
+      "not_distinct",
+      "A runner of your own carries every one of those labels, so it could take the job. A destination must ask for at least one label none of your hosts has."
+    );
   }
   if (others.some((other) => sameLabelSet(labels, other.labels))) {
     throw invalid("labels", "not_distinct", "Another destination already has exactly those labels.");
@@ -507,8 +516,8 @@ function validate(db: Database, input: Record<string, unknown>, ownLabels: reado
   };
 }
 
-export function createDestination(db: Database, input: Record<string, unknown>, ownLabels: readonly string[], by: string, now: number): Destination {
-  const fields = validate(db, input, ownLabels, null);
+export function createDestination(db: Database, input: Record<string, unknown>, ownSets: OwnLabelSets, by: string, now: number): Destination {
+  const fields = validate(db, input, ownSets, null);
   const id = randomId("dst");
   db.run(
     `INSERT INTO cloud_destinations (id, name, kind, labels, declared_arch, rate_micros_per_minute, budget_micros, included_kind, included_value,
@@ -543,13 +552,13 @@ export function updateDestination(
   db: Database,
   id: string,
   input: Record<string, unknown>,
-  ownLabels: readonly string[],
+  ownSets: OwnLabelSets,
   by: string,
   now: number
 ): { before: Destination; after: Destination; credentialDropped: boolean } {
   const before = getDestination(db, id);
   if (!before || before.removedAt !== null) throw new Error(`No live destination ${id}`);
-  const fields = validate(db, input, ownLabels, before);
+  const fields = validate(db, input, ownSets, before);
   const credentialDropped = before.credentialConfigured && (fields.usageSource !== "http_json" || fields.usageUrl !== before.usageUrl);
   db.run(
     `UPDATE cloud_destinations SET name = ?, labels = ?, declared_arch = ?, rate_micros_per_minute = ?, budget_micros = ?, included_kind = ?,

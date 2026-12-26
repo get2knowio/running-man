@@ -1,13 +1,16 @@
 /**
- * The single definition of "native ARM64" (research.md R7). The worker uses it
- * to print reasons; the server uses it to decide. Architecture comes from
- * measured facts only: no label, tag, name or operator value is consulted.
- * No I/O.
+ * The single definition of "native" (002 research R7; 008 contracts/worker-api.md "checks"):
+ * native to the architecture a host measured, ARM64 or x64. The worker uses it to print
+ * reasons; the server uses it to decide. Architecture comes from measured facts only: no
+ * label, tag, name or operator value is consulted. No I/O.
  */
+import type { OfferingArch } from "./offerings";
 
 export const RUNNER_BINARY_PATH = "/home/runner/bin/Runner.Listener";
 /** ELF `e_machine` for AArch64 (bytes 18-19, little-endian). */
 export const ELF_MACHINE_AARCH64 = "b7 00";
+/** ELF `e_machine` for x86-64. */
+export const ELF_MACHINE_X86_64 = "3e 00";
 
 export type CheckId =
   | "host"
@@ -27,7 +30,13 @@ export type RefusalCode =
   | "image_not_arm64"
   | "runner_binary_not_arm64"
   | "emulation_required"
-  | "check_incomplete";
+  | "check_incomplete"
+  // Native to an architecture other than a Mac's ARM64 (008). Each carries `expected` and `observed`.
+  | "host_arch_unsupported"
+  | "engine_not_native"
+  | "image_missing_native"
+  | "image_not_native"
+  | "runner_binary_not_native";
 
 export interface Facts {
   host: {
@@ -36,6 +45,8 @@ export interface Facts {
     procTranslated: string | null;
     processArch: string | null;
     chip: string | null;
+    /** `uname -s`, lower case: "darwin" or "linux". Left out by a worker older than 0.6.0, which was necessarily on macOS. */
+    os?: string | null;
   };
   engine: {
     contextName: string | null;
@@ -68,6 +79,8 @@ export interface Reason {
   check: CheckId;
   observed: string;
   message: string;
+  /** What the measurement had to be, for the codes that are not specific to ARM64. */
+  expected?: string;
 }
 
 export interface CheckResult {
@@ -76,6 +89,7 @@ export interface CheckResult {
   code: RefusalCode | null;
   observed: string;
   message: string;
+  expected?: string;
 }
 
 export interface Verdict {
@@ -93,6 +107,33 @@ export const CHECK_TITLES: Record<CheckId, string> = {
   runner_binary: "Runner program is ARM64",
   emulation: "No emulation",
 };
+
+/** What a host's own measurements say it is. A Mac measured by an older worker says nothing about its operating system. */
+export const isLinuxHost = (host: Pick<Facts["host"], "os">) => host.os === "linux";
+
+const ARCH_NAME: Record<OfferingArch, string> = { arm64: "ARM64", x64: "x64" };
+const IMAGE_ARCH: Record<OfferingArch, string> = { arm64: "arm64", x64: "amd64" };
+
+/**
+ * The title of a check for the architecture being checked. For a Mac's ARM64 these are
+ * `CHECK_TITLES` word for word, so that what a Mac's owner reads does not change.
+ */
+export function checkTitle(check: CheckId, arch: OfferingArch, linux: boolean): string {
+  if (arch === "arm64" && !linux) return CHECK_TITLES[check];
+  const name = ARCH_NAME[arch];
+  switch (check) {
+    case "host":
+      return `Host is native ${name}`;
+    case "engine_architecture":
+      return `Engine is native ${name} Linux`;
+    case "image":
+      return `Image is linux/${IMAGE_ARCH[arch]}`;
+    case "runner_binary":
+      return `Runner program is ${name}`;
+    default:
+      return CHECK_TITLES[check];
+  }
+}
 
 const MAX_FIELD = 500;
 
@@ -132,6 +173,7 @@ export function parseFacts(input: unknown): Facts {
       procTranslated: str(host.procTranslated),
       processArch: str(host.processArch),
       chip: str(host.chip),
+      ...(str(host.os) ? { os: str(host.os)!.toLowerCase() } : {}),
     },
     engine: {
       contextName: str(engine.contextName),
@@ -161,20 +203,37 @@ export function parseFacts(input: unknown): Facts {
   };
 }
 
-type Outcome = { code: RefusalCode; observed: string; message: string } | { code: null; observed: string };
+type Outcome =
+  | { code: RefusalCode; observed: string; message: string; expected?: string }
+  | { code: null; observed: string };
 
 const pass = (observed: string): Outcome => ({ code: null, observed });
-const fail = (code: RefusalCode, observed: string, message: string): Outcome => ({ code, observed, message });
-const incomplete = (check: CheckId, observed: string): Outcome =>
-  fail("check_incomplete", observed, `The "${CHECK_TITLES[check]}" check could not be completed (observed: ${observed}).`);
+const fail = (code: RefusalCode, observed: string, message: string, expected?: string): Outcome => ({
+  code,
+  observed,
+  message,
+  ...(expected === undefined ? {} : { expected }),
+});
 
-const shown = (value: string | null) => value ?? "unknown";
+const shown = (value: string | null | undefined) => value ?? "unknown";
 
 function isTranslated(host: Facts["host"]): boolean {
   return host.procTranslated === "1" || (host.hwOptionalArm64 === "1" && host.processArch !== null && host.processArch !== "arm64");
 }
 
-function checkHost({ host }: Facts): Outcome {
+/** How each level spells the architecture it measured. */
+const SPELLINGS: Record<OfferingArch, { uname: string[]; engine: string[]; image: string; elf: string; container: string }> = {
+  arm64: { uname: ["arm64", "aarch64"], engine: ["aarch64", "arm64"], image: "arm64", elf: ELF_MACHINE_AARCH64, container: "aarch64" },
+  x64: { uname: ["x86_64"], engine: ["x86_64", "amd64"], image: "amd64", elf: ELF_MACHINE_X86_64, container: "x86_64" },
+};
+
+interface Context {
+  arch: OfferingArch;
+  linux: boolean;
+  incomplete: (check: CheckId, observed: string) => Outcome;
+}
+
+function checkMacHost({ host }: Facts, { incomplete }: Context): Outcome {
   const observed = `hw.optional.arm64=${shown(host.hwOptionalArm64)}, uname -m=${shown(host.unameM)}, chip=${shown(host.chip)}`;
   const refused = () =>
     fail("host_not_apple_silicon", observed, `This Mac is not running natively on Apple Silicon (${observed}).`);
@@ -188,7 +247,49 @@ function checkHost({ host }: Facts): Outcome {
   return incomplete("host", observed);
 }
 
-function checkWorker({ host }: Facts): Outcome {
+function checkHost(facts: Facts, context: Context): Outcome {
+  const { host } = facts;
+  const { arch, linux } = context;
+  if (!linux) {
+    if (arch === "arm64") return checkMacHost(facts, context);
+    // A Mac offers ARM64 only: one that is not Apple Silicon is refused, and so is an x64 offering on one that is.
+    const observed = `hw.optional.arm64=${shown(host.hwOptionalArm64)}, uname -m=${shown(host.unameM)}, chip=${shown(host.chip)}`;
+    if (host.unameM === null && host.hwOptionalArm64 === null) return context.incomplete("host", observed);
+    return fail(
+      "host_arch_unsupported",
+      observed,
+      `This Mac cannot run native x64 runners (${observed}). A Mac is supported on Apple Silicon only, for ARM64.`,
+      "a Linux host whose uname -m is x86_64"
+    );
+  }
+  const observed = `uname -s=linux, uname -m=${shown(host.unameM)}`;
+  if (host.unameM === null) return context.incomplete("host", observed);
+  const expected = SPELLINGS[arch].uname;
+  if (!expected.includes(host.unameM)) {
+    return fail(
+      "host_arch_unsupported",
+      observed,
+      `This host does not measure ${ARCH_NAME[arch]} (${observed}). A host offers only the architecture it measures; anything else would need emulation.`,
+      `uname -m=${expected.join(" or ")}`
+    );
+  }
+  return pass(observed);
+}
+
+function checkWorker({ host }: Facts, { arch, linux, incomplete }: Context): Outcome {
+  if (linux) {
+    const observed = `process.arch=${shown(host.processArch)}`;
+    if (host.processArch === null) return incomplete("worker", observed);
+    if (host.processArch !== arch) {
+      return fail(
+        "worker_translated",
+        observed,
+        `The worker is not a native ${ARCH_NAME[arch]} process (${observed}). Install the worker built for this machine's architecture.`,
+        `process.arch=${arch}`
+      );
+    }
+    return pass(observed);
+  }
   const observed = `sysctl.proc_translated=${shown(host.procTranslated)}, process.arch=${shown(host.processArch)}`;
   if (host.procTranslated === "1" || (host.processArch !== null && host.processArch !== "arm64")) {
     return fail(
@@ -201,65 +302,77 @@ function checkWorker({ host }: Facts): Outcome {
   return pass(observed);
 }
 
-function checkEngineLocation({ engine }: Facts): Outcome {
+function checkEngineLocation({ engine }: Facts, { linux, incomplete }: Context): Outcome {
   const remote = (value: string | null) => value !== null && !value.startsWith("unix://");
   const observed = `context=${shown(engine.contextName)}, endpoint=${shown(engine.endpoint)}, DOCKER_HOST=${engine.dockerHostEnv ?? "unset"}`;
   if (remote(engine.dockerHostEnv) || remote(engine.endpoint)) {
-    return fail("engine_remote", observed, `The container engine is not local to this Mac (${observed}).`);
+    return fail("engine_remote", observed, `The container engine is not local to this ${linux ? "host" : "Mac"} (${observed}).`);
   }
   if (engine.endpoint === null) return incomplete("engine_location", observed);
   return pass(observed);
 }
 
-function checkEngineArchitecture({ engine }: Facts): Outcome {
+function checkEngineArchitecture({ engine }: Facts, { arch, incomplete }: Context): Outcome {
   const observed = `${shown(engine.osType)}/${shown(engine.architecture)}`;
   if (engine.osType === null || engine.architecture === null) return incomplete("engine_architecture", observed);
-  if (engine.osType !== "linux" || !["aarch64", "arm64"].includes(engine.architecture)) {
-    return fail("engine_not_arm64", observed, `The container engine is not native ARM64 Linux (it reports ${observed}).`);
+  if (engine.osType !== "linux" || !SPELLINGS[arch].engine.includes(engine.architecture)) {
+    if (arch === "arm64") {
+      return fail("engine_not_arm64", observed, `The container engine is not native ARM64 Linux (it reports ${observed}).`);
+    }
+    return fail(
+      "engine_not_native",
+      observed,
+      `The container engine is not native ${ARCH_NAME[arch]} Linux (it reports ${observed}).`,
+      `linux/${SPELLINGS[arch].engine[0]}`
+    );
   }
   return pass(observed);
 }
 
-function checkImage({ image }: Facts): Outcome {
+function checkImage({ image }: Facts, { arch, incomplete }: Context): Outcome {
   const ref = shown(image.ref);
+  const wanted = `linux/${SPELLINGS[arch].image}`;
   if (image.present === false && image.pullError !== null) {
-    const observed = `no linux/arm64 image for ${ref}: ${image.pullError}`;
-    return fail("image_missing_arm64", observed, `No linux/arm64 image is available for ${ref} (${image.pullError}).`);
+    const observed = `no ${wanted} image for ${ref}: ${image.pullError}`;
+    const message = `No ${wanted} image is available for ${ref} (${image.pullError}).`;
+    return arch === "arm64" ? fail("image_missing_arm64", observed, message) : fail("image_missing_native", observed, message, wanted);
   }
   if (image.present !== true) return incomplete("image", `${ref}: not inspected`);
   if (image.os === null || image.architecture === null || image.id === null) {
     return incomplete("image", `${ref}: platform=${shown(image.os)}/${shown(image.architecture)}, id=${shown(image.id)}`);
   }
   const platform = `${image.os}/${image.architecture}`;
-  if (image.os !== "linux" || image.architecture !== "arm64") {
-    return fail("image_not_arm64", platform, `Image ${ref} is ${platform}, not linux/arm64.`);
+  if (image.os !== "linux" || image.architecture !== SPELLINGS[arch].image) {
+    const message = `Image ${ref} is ${platform}, not ${wanted}.`;
+    return arch === "arm64" ? fail("image_not_arm64", platform, message) : fail("image_not_native", platform, message, wanted);
   }
   return pass(`${platform} ${image.id}`);
 }
 
-function checkRunnerBinary({ runnerBinary }: Facts): Outcome {
+function checkRunnerBinary({ runnerBinary }: Facts, { arch, incomplete }: Context): Outcome {
   const observed = `${shown(runnerBinary.path)}: e_machine=${shown(runnerBinary.elfMachine)}`;
   if (runnerBinary.elfMachine === null) return incomplete("runner_binary", observed);
-  if (runnerBinary.elfMachine !== ELF_MACHINE_AARCH64) {
-    return fail(
-      "runner_binary_not_arm64",
-      observed,
-      `The runner program in the image is not an ARM64 build (ELF e_machine ${runnerBinary.elfMachine}, expected ${ELF_MACHINE_AARCH64}).`
-    );
+  const elf = SPELLINGS[arch].elf;
+  if (runnerBinary.elfMachine !== elf) {
+    const message = `The runner program in the image is not an ${ARCH_NAME[arch]} build (ELF e_machine ${runnerBinary.elfMachine}, expected ${elf}).`;
+    return arch === "arm64"
+      ? fail("runner_binary_not_arm64", observed, message)
+      : fail("runner_binary_not_native", observed, message, `e_machine=${elf}`);
   }
   return pass(observed);
 }
 
-function checkEmulation({ runnerBinary }: Facts): Outcome {
+function checkEmulation({ runnerBinary }: Facts, { arch, incomplete }: Context): Outcome {
   const observed = `container uname -m=${shown(runnerBinary.containerUnameM)}`;
   if (runnerBinary.containerUnameM === null) return incomplete("emulation", observed);
-  if (runnerBinary.containerUnameM !== "aarch64") {
-    return fail("emulation_required", observed, `Running this image would rely on emulation (${observed}, expected aarch64).`);
+  const wanted = SPELLINGS[arch].container;
+  if (runnerBinary.containerUnameM !== wanted) {
+    return fail("emulation_required", observed, `Running this image would rely on emulation (${observed}, expected ${wanted}).`, wanted);
   }
   return pass(observed);
 }
 
-const CHECKS: ReadonlyArray<[CheckId, (facts: Facts) => Outcome]> = [
+const CHECKS: ReadonlyArray<[CheckId, (facts: Facts, context: Context) => Outcome]> = [
   ["host", checkHost],
   ["worker", checkWorker],
   ["engine_location", checkEngineLocation],
@@ -275,12 +388,22 @@ const CHECKS: ReadonlyArray<[CheckId, (facts: Facts) => Outcome]> = [
  */
 const DEPENDENT_CHECKS = new Set<CheckId>(["image", "runner_binary", "emulation"]);
 
-export function evaluate(facts: Facts): Verdict {
+/**
+ * Whether everything measured on a host agrees on `arch`: the machine, the worker process,
+ * the engine, the image and the runner program in it (FR-019). `arch` is the architecture of
+ * the offering being checked, which the host itself measured; nothing here is a label or a name.
+ */
+export function evaluateNative(arch: OfferingArch, facts: Facts): Verdict {
   const checks: CheckResult[] = [];
   const reasons: Reason[] = [];
+  const linux = isLinuxHost(facts.host);
+  const title = (check: CheckId) => checkTitle(check, arch, linux);
+  const incomplete = (check: CheckId, observed: string): Outcome =>
+    fail("check_incomplete", observed, `The "${title(check)}" check could not be completed (observed: ${observed}).`);
+  const context: Context = { arch, linux, incomplete };
 
   for (const [check, run] of CHECKS) {
-    let outcome = run(facts);
+    let outcome = run(facts, context);
     const error = facts.errors.find((entry) => entry.check === check);
     // A command failure can never turn into a pass.
     if (error && (outcome.code === null || outcome.code === "check_incomplete")) {
@@ -290,15 +413,19 @@ export function evaluate(facts: Facts): Verdict {
       continue;
     }
     if (outcome.code === null) {
-      checks.push({ check, status: "pass", code: null, observed: outcome.observed, message: CHECK_TITLES[check] });
+      checks.push({ check, status: "pass", code: null, observed: outcome.observed, message: title(check) });
       continue;
     }
-    checks.push({ check, status: "fail", code: outcome.code, observed: outcome.observed, message: outcome.message });
-    reasons.push({ code: outcome.code, check, observed: outcome.observed, message: outcome.message });
+    const expected = outcome.expected === undefined ? {} : { expected: outcome.expected };
+    checks.push({ check, status: "fail", code: outcome.code, observed: outcome.observed, message: outcome.message, ...expected });
+    reasons.push({ code: outcome.code, check, observed: outcome.observed, message: outcome.message, ...expected });
   }
 
   return { pass: reasons.length === 0, checks, reasons };
 }
+
+/** Native ARM64, as every release before 0.6.0 defined it. */
+export const evaluate = (facts: Facts): Verdict => evaluateNative("arm64", facts);
 
 export interface EngineVerdict {
   pass: boolean;
@@ -307,22 +434,27 @@ export interface EngineVerdict {
   message: string;
 }
 
-/** The two engine checks alone, for what the Mac reports between starts. */
-export function evaluateEngine(engine: Facts["engine"], errors: Facts["errors"]): EngineVerdict {
+/** The two engine checks alone, for what a host reports between starts. */
+export function evaluateEngine(engine: Facts["engine"], errors: Facts["errors"], arch: OfferingArch = "arm64"): EngineVerdict {
   const facts = { ...parseFacts({}), engine, errors };
-  const results = evaluate(facts).checks.filter((c) => c.check === "engine_location" || c.check === "engine_architecture");
+  const results = evaluateNative(arch, facts).checks.filter((c) => c.check === "engine_location" || c.check === "engine_architecture");
   const failed = results.find((c) => c.status !== "pass");
   if (failed) return { pass: false, code: failed.code, observed: failed.observed, message: failed.message };
   const architecture = results.find((c) => c.check === "engine_architecture")!;
   return { pass: true, code: null, observed: `local, ${architecture.observed}`, message: "The container engine is available." };
 }
 
-/** The host and worker checks alone, for what the Mac reports when it reconciles. */
-export function evaluateHost(host: Facts["host"], errors: Facts["errors"]): EngineVerdict {
+/** The host and worker checks alone, for what a host reports when it reconciles. */
+export function evaluateHost(host: Facts["host"], errors: Facts["errors"], arch: OfferingArch = "arm64"): EngineVerdict {
   const facts = { ...parseFacts({}), host, errors };
-  const results = evaluate(facts).checks.filter((c) => c.check === "host" || c.check === "worker");
+  const results = evaluateNative(arch, facts).checks.filter((c) => c.check === "host" || c.check === "worker");
   const failed = results.find((c) => c.status !== "pass");
   if (failed) return { pass: false, code: failed.code, observed: failed.observed, message: failed.message };
   const machine = results.find((c) => c.check === "host")!;
-  return { pass: true, code: null, observed: machine.observed, message: "This Mac runs natively on Apple Silicon." };
+  return {
+    pass: true,
+    code: null,
+    observed: machine.observed,
+    message: isLinuxHost(host) ? `This host runs natively on ${ARCH_NAME[arch]}.` : "This Mac runs natively on Apple Silicon.",
+  };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createHarness, launch, pairHost, ready, selectRepo } from "../../tests/support";
+import { createHarness, hostPath, launch, pairHost, ready, selectRepo } from "../../tests/support";
 import { MISSING_ADMINISTRATION } from "../github/client";
 
 describe("connecting one private repository", () => {
@@ -74,16 +74,21 @@ describe("connecting one private repository", () => {
 
   test("changes repository, label and image only while no runner is active", async () => {
     const { h, token } = await ready();
-    expect((await h.operator("PUT", "/api/settings", { deploymentLabel: "self-hosted" })).status).toBe(422);
+    const reserved = await h.operator("PUT", hostPath(h), { deploymentLabel: "self-hosted" });
+    expect(reserved.status).toBe(400);
+    expect(await reserved.json()).toMatchObject({ error: "label_invalid" });
     expect((await h.operator("PUT", "/api/settings", { runnerImage: "--privileged" })).status).toBe(422);
     await launch(h, token);
     for (const res of [
       await h.operator("PUT", "/api/github/repo", { repoId: 1 }),
-      await h.operator("PUT", "/api/settings", { deploymentLabel: "mini" }),
+      await h.operator("PUT", "/api/settings", { runnerImage: "ghcr.io/actions/actions-runner:2" }),
     ]) {
       expect(res.status).toBe(409);
-      expect(await res.json()).toMatchObject({ error: "runner_active" });
+      expect(await res.json()).toMatchObject({ error: "hosts_not_drained", hosts: [{ name: "Build Mac" }] });
     }
+    const label = await h.operator("PUT", hostPath(h), { deploymentLabel: "mini" });
+    expect(label.status).toBe(409);
+    expect(await label.json()).toMatchObject({ error: "host_not_drained" });
   });
 
   test("never returns a secret", async () => {

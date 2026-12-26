@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bringUp, createHarness, enable, pollMac, ready, report, SESSION, setCapacity, view, type Harness } from "../../tests/support";
+import { bringUp, createHarness, enable, pollMac, ready, report, SESSION, setCapacity, view, soleHost, type Harness } from "../../tests/support";
 import { listCapacityEvents } from "../db/capacity";
 import { getRunner, listHostRunners, updateRunner } from "../db/runners";
 import { runCapacityStep } from "./capacity";
@@ -20,7 +20,7 @@ async function removed(h: Harness, token: string, runnerId: string) {
   await report(h, token, runnerId, { type: "cleanup", containerRemoved: true });
 }
 
-/** The Mac's next poll, some time after the report. */
+/** The host's next poll, some time after the report. */
 async function emptyPoll(h: Harness, token: string) {
   h.clock.advance(1000);
   await pollMac(h, token, 1);
@@ -30,14 +30,14 @@ async function emptyPoll(h: Harness, token: string) {
 const capacity = async (h: Harness) => (await view(h)).capacity!;
 
 describe("drain", () => {
-  test("is confirmed only once GitHub and the Mac both say nothing is left", async () => {
+  test("is confirmed only once GitHub and the host both say nothing is left", async () => {
     const { h, token, runner, hostId } = await draining();
     expect(await capacity(h)).toMatchObject({ status: "draining", drainedConfirmedAt: null });
     expect((await capacity(h)).waitingFor.join()).toContain(runner.name);
 
     await removed(h, token, runner.id);
     await h.reconciler.tick();
-    // The Mac has not listed its containers since the runner ended.
+    // The host has not listed its containers since the runner ended.
     expect((await capacity(h)).status).toBe("draining");
 
     await emptyPoll(h, token);
@@ -77,17 +77,17 @@ describe("drain", () => {
     expect((await capacity(h)).status).toBe("drained");
   });
 
-  test("is never confirmed while the Mac cannot list its containers", async () => {
+  test("is never confirmed while the host cannot list its containers", async () => {
     const { h, token, runner } = await draining();
     await removed(h, token, runner.id);
     h.clock.advance(1000);
     await h.json(h.worker("/poll", { workerVersion: "0.4.0", sessionId: SESSION, maxRunners: 1, inventoryOk: false, runners: [] }, token));
     await h.reconciler.tick();
     expect((await capacity(h)).status).toBe("draining");
-    expect((await capacity(h)).waitingFor).toContain("the Mac to be able to list its containers");
+    expect((await capacity(h)).waitingFor).toContain("the host to be able to list its containers");
   });
 
-  test("shows offline, not drained, while the Mac is silent", async () => {
+  test("shows offline, not drained, while the host is silent", async () => {
     const { h, runner, token } = await draining();
     h.clock.advance(61_000);
     await h.reconciler.tick();
@@ -148,9 +148,9 @@ describe("drain", () => {
     h.github.failing.add("deleteRunner");
     await removed(h, token, runner!.id);
     updateRunner(h.db, runner!.id, { registrationRetired: false }, h.clock.now());
-    await runCapacityStep(h.core, { at, runners: [] });
+    await runCapacityStep(h.core, soleHost(h.db)!.id, { at, runners: [] });
     expect(getRunner(h.db, runner!.id)!.registrationRetired).toBe(false);
-    await runCapacityStep(h.core, { at: h.clock.now(), runners: [] });
+    await runCapacityStep(h.core, soleHost(h.db)!.id, { at: h.clock.now(), runners: [] });
     expect(getRunner(h.db, runner!.id)!.registrationRetired).toBe(true);
   });
 

@@ -48,6 +48,8 @@ export interface JobObservation {
   runnerGroupName: string | null;
   /** The record of the runner of ours that ran it; the only way a job counts as run on own runners. */
   ownRunner: string | null;
+  /** The host of that runner, written when the runner was matched and never worked out again. */
+  ownHostId: string | null;
   minutes: number | null;
   period: string | null;
   firstSeenAt: number;
@@ -74,6 +76,7 @@ function observationOf(row: any): JobObservation {
     runnerName: row.runner_name,
     runnerGroupName: row.runner_group_name,
     ownRunner: row.own_runner,
+    ownHostId: row.own_host_id,
     minutes: row.minutes,
     period: row.period,
     firstSeenAt: row.first_seen_at,
@@ -111,7 +114,8 @@ export function upsertJob(
   if (existing) {
     db.run(
       `UPDATE job_observations SET status = ?, conclusion = ?, started_at = ?, completed_at = ?, runner_id = ?, runner_name = ?,
-         runner_group_name = ?, own_runner = ?, minutes = ?, period = ?, last_seen_at = ? WHERE job_id = ?`,
+         runner_group_name = ?, own_runner = ?, own_host_id = COALESCE(own_host_id, (SELECT host_id FROM runners WHERE id = ?)),
+         minutes = ?, period = ?, last_seen_at = ? WHERE job_id = ?`,
       [
         status,
         job.conclusion,
@@ -120,7 +124,8 @@ export function upsertJob(
         job.runnerId,
         job.runnerName,
         job.runnerGroupName,
-        // Once matched to a record of ours, it stays matched.
+        // Once matched to a record of ours, it stays matched; and so does the host that record names.
+        existing.own_runner ?? ownRunner,
         existing.own_runner ?? ownRunner,
         minutes,
         period,
@@ -133,8 +138,9 @@ export function upsertJob(
   const { askedFor, routed } = first();
   db.run(
     `INSERT INTO job_observations (job_id, run_id, run_attempt, repo_id, workflow_name, html_url, labels, asked_for, routed, status, conclusion,
-       created_at, started_at, completed_at, runner_id, runner_name, runner_group_name, own_runner, minutes, period, first_seen_at, last_seen_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       created_at, started_at, completed_at, runner_id, runner_name, runner_group_name, own_runner, own_host_id, minutes, period,
+       first_seen_at, last_seen_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT host_id FROM runners WHERE id = ?), ?, ?, ?, ?)`,
     [
       job.id,
       job.runId,
@@ -153,6 +159,7 @@ export function upsertJob(
       job.runnerId,
       job.runnerName,
       job.runnerGroupName,
+      ownRunner,
       ownRunner,
       minutes,
       period,
@@ -228,6 +235,20 @@ export function ownRunnerTotals(db: Database, repoId: number, period: string): M
        WHERE repo_id = ? AND period = ? AND own_runner IS NOT NULL AND status = 'completed' AND minutes IS NOT NULL`
     )
     .get(repoId, period)!;
+}
+
+/**
+ * The same, for each host: a job belongs to the host whose runner ran it, by the runner's
+ * record and never by its labels (FR-040). A host that has since been revoked keeps its jobs.
+ */
+export function ownRunnerTotalsByHost(db: Database, repoId: number, period: string): Array<MinuteTotals & { hostId: string }> {
+  return db
+    .query<MinuteTotals & { hostId: string }, [number, string]>(
+      `SELECT own_host_id AS hostId, COUNT(*) AS jobs, COALESCE(SUM(minutes), 0) AS minutes FROM job_observations
+       WHERE repo_id = ? AND period = ? AND own_runner IS NOT NULL AND own_host_id IS NOT NULL AND status = 'completed' AND minutes IS NOT NULL
+       GROUP BY own_host_id ORDER BY MIN(created_at), own_host_id`
+    )
+    .all(repoId, period);
 }
 
 /** Jobs first seen since a moment whose labels the switch did not hand them. Newest first. */

@@ -8,10 +8,9 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { launchGate } from "../../src/core/reconcile";
-import { getPairedHost } from "../../src/db/hosts";
 import { main, EXIT, type Io } from "../../worker/main";
 import { FakeMac, until } from "../../worker/testing";
-import { createHarness, type Harness } from "../support";
+import { createHarness, type Harness, soleHost } from "../support";
 
 /** Far longer than the test may take: a stop that waited for the poll would be seen. */
 const HOLD_MS = 60_000;
@@ -67,7 +66,7 @@ async function idleInHeldPoll() {
 
   // Reconciled and checked: nothing is left for the server to say, so the next poll is held.
   await until(() => {
-    const host = getPairedHost(harness.db);
+    const host = soleHost(harness.db);
     return host !== null && launchGate(harness.core, host) === null && host.checkRequestedAt === null && held === 1;
   }, 10_000);
   return { stop, done, out };

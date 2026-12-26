@@ -26,7 +26,7 @@ describe("claim", () => {
       imageId: "sha256:" + "a".repeat(64),
     });
     expect(h.github.jitCalls).toEqual([
-      { repoFullName: "octo/private-repo", name: runner.name, labels: ["self-hosted", "linux", "ARM64", "running-man-mac"] },
+      { repoFullName: "octo/private-repo", name: runner.name, labels: ["self-hosted", "linux", "ARM64", "docker-container", "running-man-mac"] },
     ]);
     expect(everythingStored(h)).not.toContain("fake-jit-config");
     expect(h.logs.join("\n")).not.toContain("fake-jit-config");

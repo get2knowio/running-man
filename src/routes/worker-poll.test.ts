@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { launch, pollMac, ready, report, SESSION, setCapacity, startAndDeliver, view } from "../../tests/support";
+import { launch, pollMac, ready, report, SESSION, setCapacity, startAndDeliver, view, soleHost } from "../../tests/support";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { listCapacityEvents } from "../db/capacity";
-import { getPairedHost, setReconcileState } from "../db/hosts";
+import { setReconcileState } from "../db/hosts";
 import { until } from "../../worker/testing";
 
 const engine = (change: object = {}) => ({ measuredAgoMs: 1000, facts: { ...nativeFacts().engine, ...change }, errors: [] });
@@ -11,7 +11,7 @@ describe("poll reports", () => {
   test("stores the limit, inventory and engine, and records a changed limit", async () => {
     const { h, token, hostId } = await ready();
     await pollMac(h, token, 3, ["rnr_x"], { engine: engine() });
-    expect(getPairedHost(h.db)).toMatchObject({
+    expect(soleHost(h.db)).toMatchObject({
       maxRunners: 3,
       inventory: { ok: true, runners: [{ runnerId: "rnr_x", container: "running" }] },
       engineReportedAt: h.clock.time - 1000,
@@ -36,13 +36,13 @@ describe("poll reports", () => {
     const { h, token } = await ready();
     await pollMac(h, token, 3);
     expect(await h.json(h.worker("/poll", { workerVersion: "0.2.0" }, token))).toEqual({ command: "none" });
-    expect(getPairedHost(h.db)).toMatchObject({ maxRunners: null, inventory: { ok: false, runners: [] } });
+    expect(soleHost(h.db)).toMatchObject({ maxRunners: null, inventory: { ok: false, runners: [] } });
   });
 
   test("reads an invalid limit as one and says so", async () => {
     const { h, token } = await ready();
     await pollMac(h, token, 99);
-    expect(getPairedHost(h.db)!.maxRunners).toBeNull();
+    expect(soleHost(h.db)!.maxRunners).toBeNull();
     expect(h.logs.join("\n")).toContain("invalid_local_maximum");
   });
 
@@ -66,8 +66,8 @@ describe("poll reports", () => {
     const runner = await launch(h, token);
     const held = h.json(h.worker("/poll", { workerVersion: "0.4.0", sessionId: SESSION, maxRunners: 1, inventoryOk: true, runners: [{ runnerId: runner.id, container: "running" }] }, token));
     // Until it is being held.
-    await until(() => getPairedHost(h.db)!.inventory?.runners[0]?.runnerId === runner.id);
-    setReconcileState(h.db, getPairedHost(h.db)!.id, "required");
+    await until(() => soleHost(h.db)!.inventory?.runners[0]?.runnerId === runner.id);
+    setReconcileState(h.db, soleHost(h.db)!.id, "required");
     await h.operator("POST", `/api/runners/${runner.id}/stop`, {});
     expect(await held).toEqual({ command: "resync" });
   });

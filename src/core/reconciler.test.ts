@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { listActiveRunners } from "../db/runners";
-import { bringUp, claim, createHarness, enable, launch, poll, pollMac, ready, record, reconcileMac, report, startAndDeliver, type Harness } from "../../tests/support";
+import { bringUp, claim, createHarness, enable, launch, poll, pollMac, ready, record, reconcileMac, report, startAndDeliver, type Harness, capacityPath, hostPath } from "../../tests/support";
 
 const state = async (h: Harness, id: string) => (await record(h, id)).runner;
 
@@ -159,7 +159,7 @@ describe("reconciler", () => {
     expect((await state(h, runner.id)).state).toBe("waiting");
   });
 
-  test("ends a stopped runner when neither the Mac nor GitHub can be asked", async () => {
+  test("ends a stopped runner when neither the host nor GitHub can be asked", async () => {
     const { h, token } = await ready();
     const runner = await launch(h, token);
     h.github.goOnline(runner.name);
@@ -180,13 +180,13 @@ describe("reconciler", () => {
     expect(after.stateReason).toStartWith("host_lost");
 
     // The container may still be up and registered: unpairing now would leave it taking jobs unseen.
-    const refused = await h.operator("DELETE", "/api/host");
+    const refused = await h.operator("DELETE", hostPath(h));
     expect(refused.status).toBe(409);
     expect((await h.json(refused)).message).toContain(`registration of ${runner.name}`);
     h.github.failing.clear();
     await h.operator("POST", `/api/runners/${runner.id}/cleanup`, {});
     expect(h.github.runners.size).toBe(0);
-    expect((await h.operator("DELETE", "/api/host")).status).toBe(200);
+    expect((await h.operator("DELETE", hostPath(h))).status).toBe(200);
   });
 
   test("flags lost contact, withdraws an idle runner after ten minutes, and has it removed on return", async () => {
@@ -210,7 +210,7 @@ describe("reconciler", () => {
     expect(after.stateReason).toStartWith("withdrawn_while_offline");
     expect(after).toMatchObject({ state: "failed", registrationRetired: true, containerRemoved: null });
 
-    // The Mac comes back with the container still running: it is told to remove it.
+    // The host comes back with the container still running: it is told to remove it.
     const exchange = await reconcileMac(h, token, { running: [runner.id] });
     expect(exchange.decisions).toMatchObject([{ runnerId: runner.id, action: "remove" }]);
     expect((await state(h, runner.id)).containerRemoved).toBe(true);
@@ -224,7 +224,7 @@ describe("reconciler", () => {
 
     const restarted = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
     h.github.takeJob(runner.name);
-    // The restarted server asks the Mac what it has, and the Mac still has it.
+    // The restarted server asks the host what it has, and the host still has it.
     await poll(restarted, token, { runnerId: runner.id, container: "running" });
     await restarted.reconciler.tick();
     expect((await state(restarted, runner.id)).state).toBe("busy");
@@ -297,7 +297,7 @@ describe("reconciler", () => {
     const { h, token } = await ready();
     await enable(h, token, 3);
     const up = await bringUp(h, token, 3);
-    await h.operator("PUT", "/api/capacity", { enabled: false });
+    await h.operator("PUT", capacityPath(h), { enabled: false });
     const scans: number[] = [];
     const scan = h.github.findJobsForRunners.bind(h.github);
     h.github.findJobsForRunners = (...args) => (scans.push(h.clock.now()), scan(...args));
@@ -484,7 +484,7 @@ describe("out of contact", () => {
     const after = await state(h, runner.id);
     expect(after).toMatchObject({ state: "failed", interruption: { interrupted: true, cause: "container_lost" } });
     expect(after.stateReason).toStartWith("runner_lost");
-    // And the Mac is asked to remove what is left, by the runner's id.
+    // And the host is asked to remove what is left, by the runner's id.
     h.clock.advance(11_000);
     expect(["stop", "cleanup"]).toContain((await pollMac(h, token, 1, [runner.id])).command);
   });

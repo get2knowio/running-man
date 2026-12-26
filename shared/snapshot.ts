@@ -12,9 +12,12 @@ export interface RunnerView {
   stateReason: string | null;
   contactLost: boolean;
   hostId: string;
+  /** The operator's name for the host it ran on. */
   hostName: string;
   repoFullName: string;
   labels: string[];
+  /** The offering of its host it was started for. */
+  offering: string;
   runnerOs: string;
   runnerArch: string;
   executionMethod: string;
@@ -67,7 +70,14 @@ export interface InterruptionView {
 
 export type RunnerDisplay = "starting" | "idle" | "busy" | "draining" | "offline" | "failed" | "finished";
 export type StartCause = "operator" | "fill" | "replacement";
-export type RetireReason = "capacity_reduced" | "drain" | "local_limit" | "repository_untrusted" | "repository_renamed";
+export type RetireReason =
+  | "capacity_reduced"
+  | "drain"
+  | "local_limit"
+  | "repository_untrusted"
+  | "repository_renamed"
+  /** Its host stopped reporting the offering it was started for. */
+  | "offering_withdrawn";
 export type RunnerOutcome = "finished_after_job" | "retired" | "stopped" | "failed";
 export type JobResult =
   | { known: false }
@@ -88,10 +98,11 @@ export type PoolStatus =
 export type Agreement = "confirmed" | "pending" | "unconfirmed";
 
 export interface CountsView {
-  /** Runners of this Mac that have not ended. */
+  /** Runners of this host that have not ended. */
   records: { active: number; at: number };
   github: { owned: number; unrecognised: number; at: number } | null;
-  mac: { containers: number; at: number; ok: boolean } | null;
+  /** The containers the host itself listed. */
+  host: { containers: number; at: number; ok: boolean } | null;
   /** Null when either side is unknown or out of date. */
   agree: boolean | null;
 }
@@ -125,7 +136,8 @@ export interface RevocationView {
   hostName: string;
   withdrawn: number;
   outstanding: Array<{ runnerName: string; githubStatus: string; settingsUrl: string }>;
-  macSteps: string[];
+  /** What to run on the revoked host itself. */
+  hostSteps: string[];
 }
 
 export type CapacityEventType =
@@ -148,6 +160,8 @@ export interface CapacityEvent {
   at: number;
   type: CapacityEventType;
   by: string | null;
+  /** Which offering of the host it concerns; null for the host as a whole and for every event written before 0.6.0. */
+  offering: string | null;
   detail: Record<string, unknown>;
 }
 
@@ -189,8 +203,46 @@ export interface CapacityView {
   recentChanges: CapacityEvent[];
 }
 
+/** One thing a host reported it can provide, and what the operator wants of it. */
+export interface OfferingView {
+  /** `<os>/<arch>/<method>`. */
+  offering: string;
+  os: string;
+  arch: string;
+  method: string;
+  /** The labels its runners carry: empty when this release cannot start any. */
+  labels: string[];
+  /** This release can verify and launch it. An offering that is not known is shown and never started. */
+  known: boolean;
+  /** Since when the host no longer reports it; null while it does. */
+  withdrawnAt: number | null;
+  /** A maximum of this offering's own, as the host reported it. */
+  offeringMax: number | null;
+  /** `implied`: the host's worker is older than 0.6.0 and reports no offerings. */
+  source: "reported" | "implied";
+  /** null for an offering this release does not know. */
+  capacity: CapacityView | null;
+}
+
 export interface HostView {
   id: string;
+  /** The operator's name for the host. A handle: nothing is concluded from it. */
+  name: string;
+  /** The host's own label, carried by every runner on it. */
+  deploymentLabel: string;
+  /** How it registered. */
+  kind: "paired" | "built_in";
+  /** The host's own operating system as its worker measured it; null when its worker is too old to say (it was macOS). */
+  os: "darwin" | "linux" | null;
+  /** The most runners the host allows in all, and where that is set. */
+  maximum: { value: number; setOn: "host" | "dashboard"; known: boolean };
+  offerings: OfferingView[];
+  counts: CountsView;
+  /** What happened to this host, and what on it is not ours. */
+  recovery: { contactEpisodes: ContactEpisode[]; unrecognised: Unrecognised };
+  /** Its worker, against this server. */
+  worker: { version: string; match: boolean; supported: boolean };
+  /** The machine's own name, as its worker reported it. */
   displayName: string;
   model: string;
   chip: string;
@@ -200,25 +252,25 @@ export interface HostView {
   pairedAt: number;
   lastSeenAt: number | null;
   inContact: boolean;
-  /** 1 until the Mac reports otherwise. */
+  /** 1 until the host reports otherwise. */
   maxRunners: number;
   maxRunnersKnown: boolean;
   /** Measured: by the latest passing runner verification, else at pairing. */
   architecture: { value: string; source: "runner_verification" | "pairing"; verifiedAt: number; runnerId?: string };
   engine: { available: boolean | null; observed: string | null; reason: string | null; reportedAt: number | null };
   reconcile: { state: "required" | "in_progress" | "waiting_for_github" | "complete"; reason: string | null; since: number | null };
-  /** The latest preflight of this Mac. */
+  /** The latest preflight of this host. */
   lastCheck: {
     pass: boolean;
     imageRef: string;
     imageId: string | null;
     at: number;
     reasons: string[];
-    /** It predates the last time the Mac came back. */
+    /** It predates the last time the host came back. */
     stale: boolean;
   } | null;
   /**
-   * Whether runners on this Mac can reach each other over the network, as last measured there.
+   * Whether runners on this host can reach each other over the network, as last measured there.
    * null when never reported. Shown as a warning; it limits nothing.
    */
   isolation: (Isolation & { at: number }) | null;
@@ -239,18 +291,16 @@ export interface Snapshot {
   /** The cloud switch in brief; the full view is `GET /api/cloud`. No secret. */
   cloud: CloudSummary;
   repo: { id: number; fullName: string } | null;
-  settings: { deploymentLabel: string; runnerImage: string };
-  host: HostView | null;
-  /** null when no Mac is paired. */
-  capacity: CapacityView | null;
-  /** Every runner occupying a slot. */
+  /** `defaultDeploymentLabel` is only what is offered for the first host; each host has its own label. */
+  settings: { runnerImage: string; defaultDeploymentLabel: string };
+  /** Every host that is not revoked, in the order they were paired. Empty: nothing has registered. */
+  hosts: HostView[];
+  /** Totals only. Nothing is decided from them. */
+  pool: { hosts: number; hostCeiling: number; runners: { wanted: number; idle: number; busy: number } };
+  /** Every runner occupying a slot, of every host. */
   runners: RunnerView[];
   recentRunners: RunnerView[];
-  versions: { server: string; worker: string | null; match: boolean; workerSupported: boolean };
-  counts: CountsView | null;
-  /** Newest first, at most twenty. */
-  contactEpisodes: ContactEpisode[];
-  unrecognised: Unrecognised;
+  versions: { server: string };
   lastRevocation: RevocationView | null;
 }
 
@@ -272,4 +322,8 @@ export interface PairingOffer {
   command: string;
   token: string;
   expiresAt: number;
+  /** The name the host will have; null when it takes its machine's own name as it pairs. */
+  name: string | null;
+  /** The label the host's runners will carry, unless another host takes it first. */
+  deploymentLabel: string;
 }

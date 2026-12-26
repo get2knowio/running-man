@@ -1,10 +1,10 @@
 /** Label, image reference and runner name rules (data-model.md). No I/O. */
+import { isReservedLabel } from "./offerings";
 
 export const DEFAULT_DEPLOYMENT_LABEL = "running-man-mac";
 export const DEFAULT_RUNNER_IMAGE = "ghcr.io/actions/actions-runner:latest";
 
-const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const FIXED_LABELS = ["self-hosted", "linux", "ARM64"] as const;
+export const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // Starts with an alphanumeric so it can never be read as a command-line flag.
 const IMAGE_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._\/:@-]{0,254}$/;
 
@@ -13,15 +13,23 @@ export const isValidLabelForm = (label: unknown): label is string => typeof labe
 
 export function isValidDeploymentLabel(label: unknown): label is string {
   if (typeof label !== "string" || !LABEL_PATTERN.test(label)) return false;
-  return !FIXED_LABELS.some((fixed) => fixed.toLowerCase() === label.toLowerCase());
+  return !isReservedLabel(label);
+}
+
+/** Said wherever a label is refused for its form or for being reserved. */
+export const LABEL_RULE =
+  "The label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm).";
+
+/** A host's name: 1-64 characters once trimmed, with no control character. */
+export function isValidHostName(name: unknown): name is string {
+  if (typeof name !== "string") return false;
+  const trimmed = name.trim();
+  // eslint-disable-next-line no-control-regex
+  return trimmed.length >= 1 && trimmed.length <= 64 && !/[\u0000-\u001f\u007f]/.test(trimmed);
 }
 
 export function isValidImageRef(ref: unknown): ref is string {
   return typeof ref === "string" && IMAGE_REF_PATTERN.test(ref);
-}
-
-export function buildLabels(deploymentLabel: string): string[] {
-  return [...FIXED_LABELS, deploymentLabel];
 }
 
 const NAME_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -34,7 +42,7 @@ function hostSlug(displayName: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 24)
     .replace(/-+$/, "");
-  return slug || "mac";
+  return slug || "host";
 }
 
 export function generateRunnerName(

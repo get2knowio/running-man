@@ -1,4 +1,4 @@
-/** The account of what happened to the Mac (FR-011). Append-only. */
+/** The account of what happened to each host (004 FR-011). Append-only, and always of one host. */
 import type { Database } from "bun:sqlite";
 import type { ContactEpisode } from "../../shared/snapshot";
 import { serialize } from "./events";
@@ -15,7 +15,12 @@ export type HostEventType =
   | "image_changed"
   | "offline_withdrawal"
   | "worker_version_changed"
-  | "revoked";
+  | "revoked"
+  | "offering_reported"
+  | "offering_withdrawn"
+  | "offering_restored"
+  | "renamed"
+  | "label_changed";
 
 export interface HostEvent {
   id: number;

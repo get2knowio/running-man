@@ -6,8 +6,10 @@ export type { Confirmation };
 
 export interface ValueView {
   kind: "own" | "destination" | "unrecognised";
-  /** For `own`: the variable exists and holds the own-runner labels. */
+  /** For `own`: the variable exists and holds labels that some own runner carries in full. */
   explicit?: boolean;
+  /** For an explicit `own`: the hosts whose runners carry every label the variable holds. */
+  reaches?: Array<{ hostId: string; name: string }>;
   destinationId?: string;
   /** The destination's name. */
   name?: string;
@@ -60,12 +62,43 @@ export interface DestinationView {
   on: boolean;
 }
 
-export type OwnReason = "not_paired" | "not_in_contact" | "reconciling" | "pool_off" | "draining" | "held" | "all_busy";
+export type OwnReason =
+  | "not_paired"
+  | "not_in_contact"
+  | "reconciling"
+  | "pool_off"
+  | "draining"
+  | "held"
+  | "all_busy"
+  /** The host reports nothing this release can run. */
+  | "nothing_offered";
 
-export interface Availability {
-  ownCanTakeWork: boolean;
+/** Whether one host can take a job now. */
+export interface HostAvailability {
+  hostId: string;
+  name: string;
+  canTakeWork: boolean;
+  /** Why not; null when it can. */
   reason: OwnReason | null;
   idle: number;
+}
+
+/** A host some of whose runners carry every label a job names, and why it cannot take the job now, if it cannot. */
+export interface EligibleHost {
+  hostId: string;
+  name: string;
+  reason: OwnReason | null;
+}
+
+export interface Availability {
+  /** Some host can take a job now. */
+  ownCanTakeWork: boolean;
+  /** Why none can: the reason of the host nearest to serving. */
+  reason: OwnReason | null;
+  /** Idle runners on every host together. */
+  idle: number;
+  /** Each host by itself, in pairing order. */
+  hosts: HostAvailability[];
   /** Jobs queued asking for the own-runner labels. */
   waiting: number;
   oldestWaitingSince: number | null;
@@ -82,6 +115,10 @@ export interface JobView {
   since: number;
   waitedMs: number;
   url: string | null;
+  /** The hosts whose runners carry every label it names, as things stand now; each with why it cannot take it, if it cannot. */
+  eligible: EligibleHost[];
+  /** No host offers what it names and no destination holds exactly its labels: Running Man can neither serve nor move it. */
+  noHostOffers: boolean;
 }
 
 export type CloudWarning =
@@ -92,6 +129,8 @@ export type CloudWarning =
   | { code: "not_picking_up"; destinationId: string; name: string; waitedMs: number; jobs: number }
   | { code: "cloud_would_help"; reason: "own_cannot_take_work" | "own_job_waiting"; waitedMs: number | null }
   | { code: "not_routed"; jobs: number }
+  /** A destination's labels are all carried by a host's runners, so a job for it can run on that host. */
+  | { code: "destination_also_served_by_host"; destinationId: string; name: string; hosts: Array<{ hostId: string; name: string }> }
   | { code: "threshold"; budget: string; name: string | null; threshold: number; figureMicros: number; budgetMicros: number; basis: StoredBasis | "estimate" }
   | { code: "over_budget"; budget: string; name: string | null; figureMicros: number; budgetMicros: number; basis: StoredBasis | "estimate"; acted: boolean; canAct: boolean }
   | { code: "observation_behind"; since: number };
@@ -131,11 +170,12 @@ export interface CloudView extends CloudSummary {
   at: number;
   repository: string | null;
   variableName: string;
-  /** The line a workflow needs, with this installation's own-runner labels as the fallback. */
+  /** The line a workflow needs. Its fallback is that workflow's own choice among own targets: here, the first host by its own label. */
   workflowLine: string;
-  ownLabels: string[];
-  /** Measured on the Mac; null when no Mac is paired. */
-  ownMeasuredArch: string | null;
+  /** One label set per host and offering this release can run. A job asks for own runners when one of them contains all its labels. */
+  ownLabelSets: Array<{ hostId: string; hostName: string; offering: string; labels: string[] }>;
+  /** Every architecture the hosts measured for what they offer. Empty when nothing has reported. */
+  ownMeasuredArchs: string[];
   /** For the installation in use; null until GitHub has been asked. */
   permissions: PermissionComparison[] | null;
   pendingDetail: { target: string; name: string | null; at: number; by: string | null; cause: "operator" | "timer" | "budget" } | null;
@@ -192,6 +232,8 @@ export interface OwnRunnerSpend {
   comparison: { id: string; name: string; rateMicrosPerMinute: number | null } | null;
   /** Always an estimate: minutes times the comparison's declared rate. */
   savingMicros: number | null;
+  /** The same per host, by the record of the runner that ran each job; never by labels. Their sums are the totals above. */
+  byHost: Array<{ hostId: string; name: string; revoked: boolean; jobs: number; minutes: number; savingMicros: number | null }>;
   basis: "estimate";
   completeSince: number | null;
   /** Since when jobs have not all been looked at; null while observation keeps up. Figures from observed jobs are incomplete meanwhile. */

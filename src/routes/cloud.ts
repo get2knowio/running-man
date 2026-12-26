@@ -3,8 +3,8 @@ import type { Hono } from "hono";
 import { periodOf, isPeriod, viewablePeriods, type UsageReading } from "../../shared/spend";
 import { stateKey } from "../../shared/cloud";
 import { buildCloudEvidence } from "../core/cloud-evidence";
-import { connectedRepo, currentState, lastKnownState, ownLabelsOf, readVariable, rederive, refreshAccess, requestSwitch, setSwitchBack } from "../core/cloud-switch";
-import { buildCloudView } from "../core/cloud-view";
+import { connectedRepo, currentState, lastKnownState, ownSetsOf, readVariable, rederive, refreshAccess, requestSwitch, setSwitchBack } from "../core/cloud-switch";
+import { buildCloudView, measuredArchs } from "../core/cloud-view";
 import { AppError, type Core } from "../core/context";
 import { permissionsInUse, refreshInstallations } from "../core/installations";
 import { poolFacts } from "../core/snapshot";
@@ -83,7 +83,7 @@ export function registerCloudRoutes(api: Hono<OperatorEnv>, core: Core): void {
         switchBack: body.switchBack,
         confirm: body.confirm,
         by: who(c),
-        ownMeasuredArch: poolFacts(core).measuredArch,
+        ownMeasuredArchs: measuredArchs(poolFacts(core)),
       });
     } catch (error) {
       if (error instanceof AppError && error.code === "cloud_permission_missing") {
@@ -123,7 +123,7 @@ export function registerCloudRoutes(api: Hono<OperatorEnv>, core: Core): void {
   api.post("/cloud/destinations", async (c) => {
     const body = await jsonBody(c.req.raw);
     const now = core.clock.now();
-    const destination = createDestination(core.db, body, ownLabelsOf(core), who(c), now);
+    const destination = createDestination(core.db, body, ownSetsOf(core), who(c), now);
     record("destination_created", who(c), {
       destinationId: destination.id,
       name: destination.name,
@@ -145,7 +145,7 @@ export function registerCloudRoutes(api: Hono<OperatorEnv>, core: Core): void {
       throw new AppError(409, "destination_in_use", "GitHub currently holds this destination's labels. Switch to your own runners before changing them.");
     }
     const now = core.clock.now();
-    const { before, after, credentialDropped } = updateDestination(core.db, existing.id, body, ownLabelsOf(core), who(c), now);
+    const { before, after, credentialDropped } = updateDestination(core.db, existing.id, body, ownSetsOf(core), who(c), now);
     const fields = (["name", "labels", "declaredArch", "rateMicrosPerMinute", "budgetMicros", "included", "usageSource", "usageUrl"] as const).filter(
       (field) => JSON.stringify(before[field]) !== JSON.stringify(after[field])
     );

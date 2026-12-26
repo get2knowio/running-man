@@ -20,7 +20,8 @@ import type { DestinationSpend, SpendSummary, SpendView } from "../../shared/clo
 import { appendCloudEvent } from "../db/cloud-events";
 import { getCloudSettings, getDestination, listDestinations, type Destination } from "../db/cloud";
 import { getAccepted } from "../db/installations";
-import { lastObservedAt, minutesAskedFor, minutesByWorkflow, ownRunnerTotals } from "../db/jobs";
+import { getHost } from "../db/hosts";
+import { lastObservedAt, minutesAskedFor, minutesByWorkflow, ownRunnerTotals, ownRunnerTotalsByHost } from "../db/jobs";
 import { goodReadings, insertFailure, insertReading, lastAttemptAt, latestFailure, listMarks, setMark } from "../db/usage";
 import type { Core } from "./context";
 import { connectedRepo, currentState } from "./cloud-switch";
@@ -189,6 +190,17 @@ export function buildSpendView(core: Core, period = periodOf(core.clock.now())):
   const own = repo ? ownRunnerTotals(core.db, repo.id, period) : { jobs: 0, minutes: 0 };
   const comparison = settings.comparisonDestinationId ? getDestination(core.db, settings.comparisonDestinationId) : null;
   const rate = comparison?.rateMicrosPerMinute ?? null;
+  const byHost = (repo ? ownRunnerTotalsByHost(core.db, repo.id, period) : []).map((line) => {
+    const host = getHost(core.db, line.hostId);
+    return {
+      hostId: line.hostId,
+      name: host?.name ?? "a host no longer recorded",
+      revoked: host ? host.revokedAt !== null : true,
+      jobs: line.jobs,
+      minutes: line.minutes,
+      savingMicros: rate === null ? null : line.minutes * rate,
+    };
+  });
 
   return {
     at: now,
@@ -208,6 +220,7 @@ export function buildSpendView(core: Core, period = periodOf(core.clock.now())):
       minutes: own.minutes,
       comparison: comparison ? { id: comparison.id, name: comparison.name, rateMicrosPerMinute: rate } : null,
       savingMicros: rate === null ? null : own.minutes * rate,
+      byHost,
       basis: "estimate",
       completeSince: settings.observerCompleteSince,
       behindSince: period === current ? settings.observerBehindSince : null,

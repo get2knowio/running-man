@@ -3,6 +3,8 @@ import type { Database } from "bun:sqlite";
 import { openDatabase } from "./schema";
 import { listRunnerEvents } from "./events";
 import { createHost } from "./hosts";
+import { machine, pairedAs } from "../../tests/hosts";
+import { knownOffering, LINUX_ARM64 } from "../../shared/offerings";
 import {
   claimLaunchTicket,
   createRunner,
@@ -19,12 +21,7 @@ let db: Database;
 let hostId: string;
 beforeEach(() => {
   db = openDatabase(":memory:");
-  hostId = createHost(
-    db,
-    { displayName: "m", hardwareIdHash: "h", model: "m", chip: "c", osVersion: "o", hwArch: "arm64", workerVersion: "1" },
-    "op",
-    0
-  ).hostId;
+  hostId = createHost(db, machine(1), pairedAs(1), 0).hostId;
 });
 
 const make = (id: string, now = 100) =>
@@ -37,6 +34,7 @@ const make = (id: string, now = 100) =>
       repoId: 1,
       repoFullName: "o/r",
       labels: ["self-hosted", "linux", "ARM64", "x"],
+      offering: knownOffering(LINUX_ARM64)!,
       imageRef: "img",
       launchId: "ticket",
       createdBy: "op",

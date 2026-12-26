@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { createHarness, enable, pollMac, ready, view, type Harness } from "../../tests/support";
+import { createHarness, enable, pollMac, ready, view, type Harness, capacityPath, retryPath, LINUX_ARM64 } from "../../tests/support";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { getCapacity, setHold } from "../db/capacity";
 import { listHostRunners } from "../db/runners";
 
-/** A pool whose launches are all claimed and then fail on the Mac. */
+/** A pool whose launches are all claimed and then fail on the host. */
 async function failing() {
   const context = await ready();
   await enable(context.h, context.token);
@@ -29,7 +29,7 @@ async function attempt(h: Harness, token: string, how: "refused" | "no_start" | 
   }
   if (how !== "refused") await h.worker(`/runners/${id}/events`, { type: "container_exited", exitCode: how === "success" ? 0 : 1 }, token);
   await h.worker(`/runners/${id}/events`, { type: "cleanup", containerRemoved: true }, token);
-  // The Mac goes on polling while the pool waits.
+  // The host goes on polling while the pool waits.
   for (let waited = 0; waited < 300_000; waited += 30_000) {
     h.clock.advance(30_000);
     await pollMac(h, token);
@@ -58,28 +58,28 @@ describe("holds", () => {
     await attempt(h, token, "refused");
     await attempt(h, token, "success");
     await attempt(h, token, "refused");
-    expect(getCapacity(h.db, hostId).holdKind).toBeNull();
+    expect(getCapacity(h.db, hostId, LINUX_ARM64).holdKind).toBeNull();
   });
 
   test("ten failures of any kind hold as too many, and one retry that fails holds again", async () => {
     const { h, token, hostId } = await failing();
     for (let i = 0; i < 10; i++) {
-      expect(getCapacity(h.db, hostId).holdKind).toBeNull();
+      expect(getCapacity(h.db, hostId, LINUX_ARM64).holdKind).toBeNull();
       expect(await attempt(h, token)).toBe("started");
     }
     expect(await hold(h)).toMatchObject({ kind: "too_many_failures" });
 
     // It survives a restart of the server.
     const restarted = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
-    expect(getCapacity(restarted.db, hostId).holdKind).toBe("too_many_failures");
+    expect(getCapacity(restarted.db, hostId, LINUX_ARM64).holdKind).toBe("too_many_failures");
     // Asking for the pool again is not asking for a retry.
-    await h.operator("PUT", "/api/capacity", { enabled: false });
-    await h.operator("PUT", "/api/capacity", { enabled: true });
-    expect(getCapacity(h.db, hostId).holdKind).toBe("too_many_failures");
+    await h.operator("PUT", capacityPath(h), { enabled: false });
+    await h.operator("PUT", capacityPath(h), { enabled: true });
+    expect(getCapacity(h.db, hostId, LINUX_ARM64).holdKind).toBe("too_many_failures");
 
-    expect((await h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
+    expect((await h.operator("POST", retryPath(h), {})).status).toBe(200);
     expect(await attempt(h, token)).toBe("started");
-    expect(getCapacity(h.db, hostId).holdKind).toBe("too_many_failures");
+    expect(getCapacity(h.db, hostId, LINUX_ARM64).holdKind).toBe("too_many_failures");
   });
 
   test("a registration GitHub refuses holds at once", async () => {
@@ -105,7 +105,7 @@ describe("holds", () => {
     const { h, token, hostId } = await ready();
     await enable(h, token, 1);
     expect(listHostRunners(h.db, hostId).at(-1)!.state).toBe("requested");
-    setHold(h.db, hostId, { kind: "permission", code: "registration_refused", detail: null }, h.clock.now());
+    setHold(h.db, hostId, LINUX_ARM64, { kind: "permission", code: "registration_refused", detail: null }, h.clock.now());
     expect((await pollMac(h, token)).command).toBe("none");
     for (let waited = 0; waited < 150_000; waited += 30_000) {
       h.clock.advance(30_000);
@@ -118,7 +118,7 @@ describe("holds", () => {
 
   test("there is nothing to retry when nothing is held", async () => {
     const { h } = await failing();
-    const res = await h.operator("POST", "/api/capacity/retry", {});
+    const res = await h.operator("POST", retryPath(h), {});
     expect(res.status).toBe(409);
     expect(await h.json(res)).toMatchObject({ error: "no_hold" });
   });
@@ -127,11 +127,11 @@ describe("holds", () => {
     const { h, token, hostId } = await failing();
     for (let i = 0; i < 3; i++) await attempt(h, token, "refused");
     // The image can only be changed on a drained pool (003).
-    await h.operator("PUT", "/api/capacity", { enabled: false });
+    await h.operator("PUT", capacityPath(h), { enabled: false });
     await h.reconciler.tick();
     await pollMac(h, token);
     await h.reconciler.tick();
     expect((await h.operator("PUT", "/api/settings", { runnerImage: "ghcr.io/actions/actions-runner:2" })).status).toBe(200);
-    expect(getCapacity(h.db, hostId).holdKind).toBeNull();
+    expect(getCapacity(h.db, hostId, LINUX_ARM64).holdKind).toBeNull();
   });
 });

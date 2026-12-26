@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { checkImage, claim, enable, pollMac, ready, reconcileMac, startAndDeliver, view } from "../../tests/support";
+import { checkImage, claim, enable, pollMac, ready, reconcileMac, startAndDeliver, view, capacityPath, evidencePath, retryPath, soleHost, LINUX_ARM64 } from "../../tests/support";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { listHostEvents } from "../db/host-events";
 import { getCapacity } from "../db/capacity";
-import { getPairedHost } from "../db/hosts";
 import { getSettings } from "../db/settings";
 
 const imageRef = (db: Parameters<typeof getSettings>[0]) => getSettings(db).runnerImage;
@@ -25,11 +24,11 @@ describe("isolation", () => {
     const { h, token } = await ready();
     await checkImage(h, token, imageRef(h.db), undefined, NOT_ISOLATED);
     await pollMac(h, token, 2);
-    const res = await h.operator("PUT", "/api/capacity", { enabled: true, target: 2 });
+    const res = await h.operator("PUT", capacityPath(h), { enabled: true, target: 2 });
     expect(res.status).toBe(200);
     await h.reconciler.tick();
     expect((await view(h)).capacity).toMatchObject({ enabled: true, target: 2, effective: 2, localMax: 2, occupied: 2, hold: null });
-    expect(getCapacity(h.db, getPairedHost(h.db)!.id).target).toBe(2);
+    expect(getCapacity(h.db, soleHost(h.db)!.id, LINUX_ARM64).target).toBe(2);
   });
 
   test.each([
@@ -39,7 +38,7 @@ describe("isolation", () => {
     const { h, token } = await ready();
     await checkImage(h, token, imageRef(h.db), undefined, isolation);
     await pollMac(h, token, 3);
-    expect((await h.operator("PUT", "/api/capacity", { enabled: true, target: 3 })).status).toBe(200);
+    expect((await h.operator("PUT", capacityPath(h), { enabled: true, target: 3 })).status).toBe(200);
     await h.reconciler.tick();
     expect((await view(h)).capacity).toMatchObject({ target: 3, effective: 3, occupied: 3 });
   });
@@ -66,9 +65,9 @@ describe("isolation", () => {
 
   test("the pool evidence carries the measured result", async () => {
     const { h, token } = await ready();
-    expect((await h.json(h.operator("GET", "/api/capacity/evidence?since=0"))).host.runnerIsolation).toBeNull();
+    expect((await h.json(h.operator("GET", `${evidencePath(h)}?since=0`))).host.runnerIsolation).toBeNull();
     await checkImage(h, token, imageRef(h.db), undefined, NOT_ISOLATED);
-    expect((await h.json(h.operator("GET", "/api/capacity/evidence?since=0"))).host.runnerIsolation).toBe("not_isolated");
+    expect((await h.json(h.operator("GET", `${evidencePath(h)}?since=0`))).host.runnerIsolation).toBe("not_isolated");
   });
 });
 
@@ -102,10 +101,10 @@ describe("checks", () => {
     const unread = nativeFacts(ref);
     unread.runnerBinary = { path: null, containerUnameM: null, elfMachine: null };
     await checkImage(h, token, ref, unread);
-    expect(getCapacity(h.db, hostId)).toMatchObject({ launchFailures: 1, holdKind: null });
+    expect(getCapacity(h.db, hostId, LINUX_ARM64)).toMatchObject({ launchFailures: 1, holdKind: null });
     h.clock.advance(30_000);
     await checkImage(h, token, ref);
-    expect(getCapacity(h.db, hostId)).toMatchObject({ launchFailures: 0, sameCodeFailures: 0, holdKind: null });
+    expect(getCapacity(h.db, hostId, LINUX_ARM64)).toMatchObject({ launchFailures: 0, sameCodeFailures: 0, holdKind: null });
     await h.reconciler.tick();
     expect((await view(h)).capacity).toMatchObject({ hold: null, occupied: 1 });
   });
@@ -119,9 +118,9 @@ describe("checks", () => {
     away.engine = { ...away.engine, osType: null, architecture: null };
     for (let i = 0; i < 12; i++) {
       await checkImage(h, token, ref, away);
-      expect(getPairedHost(h.db)!.checkRequestedAt! - h.clock.now()).toBe(30_000);
+      expect(soleHost(h.db)!.checkRequestedAt! - h.clock.now()).toBe(30_000);
     }
-    expect(getCapacity(h.db, hostId)).toMatchObject({ launchFailures: 0, holdKind: null });
+    expect(getCapacity(h.db, hostId, LINUX_ARM64)).toMatchObject({ launchFailures: 0, holdKind: null });
   });
 
   test("a check that can never be completed ends in a hold, after waits that grow", async () => {
@@ -136,7 +135,7 @@ describe("checks", () => {
     for (let i = 0; i < 10; i++) {
       expect((await view(h)).capacity!.status).not.toBe("needs_action");
       await checkImage(h, token, ref, facts);
-      const next = getPairedHost(h.db)!.checkRequestedAt;
+      const next = soleHost(h.db)!.checkRequestedAt;
       if (next !== null) waits.push(next - h.clock.now());
     }
     expect(waits).toHaveLength(9);
@@ -145,11 +144,11 @@ describe("checks", () => {
     expect((await view(h)).capacity).toMatchObject({ status: "needs_action", hold: { kind: "too_many_failures", code: "check_incomplete" } });
 
     // Retry now asks once more, and a failure puts the hold back.
-    expect((await h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
-    expect(getPairedHost(h.db)!.checkRequestedAt).not.toBeNull();
+    expect((await h.operator("POST", retryPath(h), {})).status).toBe(200);
+    expect(soleHost(h.db)!.checkRequestedAt).not.toBeNull();
     await checkImage(h, token, ref, facts);
     expect((await view(h)).capacity!.hold).toMatchObject({ kind: "too_many_failures" });
-    expect(getPairedHost(h.db)!.checkRequestedAt).toBeNull();
+    expect(soleHost(h.db)!.checkRequestedAt).toBeNull();
   });
 
   test("a check of another image is not believed, and the right one is asked for", async () => {
@@ -164,7 +163,7 @@ describe("checks", () => {
     await enable(h, token);
     h.clock.advance(1);
     await reconcileMac(h, token);
-    expect(getPairedHost(h.db)!.checkRequestedAt).not.toBeNull();
+    expect(soleHost(h.db)!.checkRequestedAt).not.toBeNull();
     const poll = () => h.json(h.worker("/poll", { workerVersion: "0.4.0", sessionId: "test-worker-session-0001", maxRunners: 1, inventoryOk: true, runners: [] }, token));
     expect((await poll()).command).toBe("check");
     expect((await poll()).command).toBe("none");

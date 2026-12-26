@@ -4,15 +4,14 @@
  */
 import { describe, expect, test } from "bun:test";
 import { getCapacity } from "../../src/db/capacity";
-import { getPairedHost } from "../../src/db/hosts";
 import { listReconciliations } from "../../src/db/reconciliations";
 import { RUNNER_LABEL_KEY } from "../../worker/docker";
 import { until } from "../../worker/testing";
-import { setCapacity, view } from "../support";
+import { setCapacity, view, retryPath, revokePath, soleHost, LINUX_ARM64 } from "../support";
 import { deployment, type Deployment } from "./recovery-harness";
 
 const snapshot = (d: Deployment) => view(d.h);
-const reconciliations = (d: Deployment) => listReconciliations(d.h.db, getPairedHost(d.h.db)!.id);
+const reconciliations = (d: Deployment) => listReconciliations(d.h.db, soleHost(d.h.db)!.id);
 const record = (d: Deployment, id: string) => d.records().find((r) => r.id === id)!;
 const jit = (d: Deployment) => d.h.github.jitCalls.length;
 
@@ -72,7 +71,7 @@ describe("sleep and lost contact", () => {
     const run = d.mac.run.bind(d.mac);
     let hold = false;
     d.mac.run = async (argv, options) => {
-      // The launch is claimed and registered, and then the Mac freezes.
+      // The launch is claimed and registered, and then the host freezes.
       // The runner's network, by its mark: the isolation probe makes networks too.
       if (hold && argv[1] === "network" && argv[2] === "create" && argv.some((a) => a.startsWith(`${RUNNER_LABEL_KEY}=`))) await held;
       return run(argv, options);
@@ -127,7 +126,7 @@ describe("sleep and lost contact", () => {
     const [before, started] = [reconciliations(d).length, jit(d)];
     await d.away(5_000);
     d.back();
-    await d.settle(() => d.h.clock.now() - getPairedHost(d.h.db)!.lastSeenAt! < 100);
+    await d.settle(() => d.h.clock.now() - soleHost(d.h.db)!.lastSeenAt! < 100);
     await d.agree(2);
     expect(reconciliations(d)).toHaveLength(before);
     expect(jit(d)).toBe(started);
@@ -215,7 +214,7 @@ describe("engine, server and worker restarts", () => {
     d.mac.failures.set("docker", "Cannot connect to the Docker daemon");
     // The next engine measurement is due.
     d.mac.elapse(31_000);
-    await d.settle(() => getPairedHost(d.h.db)!.reconcileState === "waiting_for_engine", 2_000);
+    await d.settle(() => soleHost(d.h.db)!.reconcileState === "waiting_for_engine", 2_000);
     expect(record(d, runner.id).containerRemoved).not.toBe(true);
     d.mac.elapse(60_000);
     // The engine's restart took the containers with it.
@@ -261,7 +260,7 @@ describe("engine, server and worker restarts", () => {
     expect(jit(d)).toBe(after + 1);
   });
 
-  test("(n) a server restarted while the Mac is offline shows the last known state and starts nothing", async () => {
+  test("(n) a server restarted while the host is offline shows the last known state and starts nothing", async () => {
     const d = await deployment();
     await d.fill();
     const started = jit(d);
@@ -336,7 +335,7 @@ describe("holds and re-checks", () => {
     const d = await deployment({ target: 1 });
     amd64(d);
     d.startWorker();
-    await d.settle(() => getPairedHost(d.h.db)!.lastCheck !== null);
+    await d.settle(() => soleHost(d.h.db)!.lastCheck !== null);
     await setCapacity(d.h, { enabled: true, target: 1 });
     expect(await held(d)).toMatchObject({ kind: "image", code: "image_not_arm64" });
     expect((await snapshot(d)).capacity!.status).toBe("needs_action");
@@ -350,13 +349,13 @@ describe("holds and re-checks", () => {
     expect(d.records()).toHaveLength(0);
 
     // Retry now with the image still wrong: the hold is back at once.
-    expect((await d.h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
+    expect((await d.h.operator("POST", retryPath(d.h), {})).status).toBe(200);
     await held(d);
     expect(jit(d)).toBe(0);
 
     native(d);
     // Nothing looks at the image again until the operator asks.
-    expect((await d.h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
+    expect((await d.h.operator("POST", retryPath(d.h), {})).status).toBe(200);
     await d.idle(1);
     await d.agree(1);
   });
@@ -393,7 +392,7 @@ describe("holds and re-checks", () => {
     const next = "sha256:" + "d".repeat(64);
     d.mac.imageId = next;
     d.mac.elapse(61_000);
-    await d.settle(() => getPairedHost(d.h.db)!.lastCheck!.facts.image.id === next);
+    await d.settle(() => soleHost(d.h.db)!.lastCheck!.facts.image.id === next);
     expect(d.runnerNames()).toEqual(before);
     const runner = (await d.active())[0]!;
     d.h.github.takeJob(runner.name);
@@ -401,7 +400,7 @@ describe("holds and re-checks", () => {
     d.mac.exitRunner(0, runner.name);
     await d.idle(2);
     expect(d.records().find((r) => !before.includes(r.name))!.imageId).toBe(next);
-    expect(getCapacity(d.h.db, getPairedHost(d.h.db)!.id).holdKind).toBeNull();
+    expect(getCapacity(d.h.db, soleHost(d.h.db)!.id, LINUX_ARM64).holdKind).toBeNull();
   });
 });
 
@@ -409,7 +408,7 @@ describe("revocation", () => {
   test("a revoked worker removes its containers and stops", async () => {
     const d = await deployment({ lookAlikes: true });
     await d.fill();
-    expect((await d.h.operator("POST", "/api/host/revoke", { confirm: true })).status).toBe(200);
+    expect((await d.h.operator("POST", revokePath(d.h), { confirm: true })).status).toBe(200);
     await until(() => d.containers().length === 0);
     await until(() => d.out.join("\n").includes("no longer accepts"));
     expect(d.mac.containers.size).toBe(1);

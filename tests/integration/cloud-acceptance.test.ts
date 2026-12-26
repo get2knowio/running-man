@@ -22,7 +22,7 @@ describe("acceptance, simulated", () => {
     const { h, token } = await cloudReady({ usageSources: { github_billing: github, http_json: http } });
     await enable(h, token);
     const [runner] = await bringUp(h, token);
-    /** Time passes with the Mac in contact. */
+    /** Time passes with the host in contact. */
     const pass = async (ms: number) => {
       for (let elapsed = 0; elapsed < ms; elapsed += 10_000) {
         h.clock.advance(10_000);
@@ -160,7 +160,7 @@ describe("acceptance, simulated", () => {
     expect((await choose(h, "own")).status).toBe(409);
     expect(h.github.writes().length).toBe(changes);
     expect(events(h).at(-1)).toMatchObject({ type: "access_changed", detail: { from: "write", to: "none" } });
-    // The pool is still on and still in agreement with the Mac: the switch never touched it.
+    // The pool is still on and still in agreement with the host: the switch never touched it.
     expect((await view(h)).capacity).toMatchObject({ enabled: true, agreement: "confirmed" });
     // Granted again: the state is known again within two minutes, and can be changed.
     h.github.grantVariables("write");

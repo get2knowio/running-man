@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { addDestination, choose, cloud, cloudHarness, events, eventTypes, HOSTED, OWN_LABELS, PROVIDER, refresh, run, VARIABLE } from "../../tests/cloud-support";
-import { createHarness, selectRepo } from "../../tests/support";
+import { addDestination, choose, cloud, cloudHarness, cloudReady, events, eventTypes, HOSTED, OWN_LABELS, PROVIDER, refresh, run, VARIABLE } from "../../tests/cloud-support";
+import { createHarness, hostPath, selectRepo } from "../../tests/support";
 import { getCloudSettings, writeCloud } from "../db/cloud";
 import { currentState, readVariable, recordGood, requestSwitch, serial } from "./cloud-switch";
 
@@ -248,13 +248,13 @@ describe("choosing a destination or own runners", () => {
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ error: "cloud_permission_missing", access: "read" });
     expect(h.github.writes()).toEqual([]);
-    await expect(requestSwitch(h.core, { target: "own", shownReadingAt: 0, by: "alice", ownMeasuredArch: null })).rejects.toMatchObject({ code: "cloud_permission_missing" });
+    await expect(requestSwitch(h.core, { target: "own", shownReadingAt: 0, by: "alice", ownMeasuredArchs: [] })).rejects.toMatchObject({ code: "cloud_permission_missing" });
   });
 });
 
 describe("changes made outside Running Man", () => {
-  async function outside(value: string | null) {
-    const h = await cloudHarness();
+  async function outside(value: string | null, paired = false) {
+    const h = paired ? (await cloudReady()).h : await cloudHarness();
     const id = await addDestination(h, PROVIDER);
     const other = await addDestination(h, HOSTED);
     await choose(h, id, { switchBack: { afterMinutes: 240 } });
@@ -309,7 +309,7 @@ describe("changes made outside Running Man", () => {
   });
 
   test("set to the own-runner labels: own runners, said to be explicit", async () => {
-    const { h } = await outside(JSON.stringify([...OWN_LABELS].reverse()));
+    const { h } = await outside(JSON.stringify([...OWN_LABELS].reverse()), true);
     expect(currentState(h.core)).toEqual({ kind: "own", explicit: true, stale: false });
     expect(getCloudSettings(h.db).switchBackAt).toBeNull();
   });
@@ -345,16 +345,16 @@ describe("changes made outside Running Man", () => {
   });
 
   test("the same value means something else at once when the own-runner labels or a destination change", async () => {
-    const h = await cloudHarness();
+    const { h } = await cloudReady();
     h.github.changeOutside(VARIABLE, '["self-hosted","linux","ARM64","other-mac"]');
     await run(h, MIN);
     expect(currentState(h.core)).toMatchObject({ kind: "unrecognised" });
     const reads = h.github.count("getVariable");
-    expect((await h.operator("PUT", "/api/settings", { deploymentLabel: "other-mac" })).status).toBe(200);
+    expect((await h.operator("PUT", hostPath(h), { deploymentLabel: "other-mac" })).status).toBe(200);
     expect(currentState(h.core)).toMatchObject({ kind: "own", explicit: true });
     expect(getCloudSettings(h.db).stateKey).toBe("own");
     const id = await addDestination(h, { ...PROVIDER, labels: ["self-hosted", "linux", "ARM64", "running-man-mac"] });
-    await h.operator("PUT", "/api/settings", { deploymentLabel: "third-mac" });
+    await h.operator("PUT", hostPath(h), { deploymentLabel: "third-mac" });
     h.github.changeOutside(VARIABLE, '["self-hosted","linux","ARM64","running-man-mac"]');
     await run(h, MIN);
     expect(currentState(h.core)).toEqual({ kind: "destination", destinationId: id, stale: false });
