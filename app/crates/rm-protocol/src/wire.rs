@@ -92,14 +92,22 @@ pub struct StartRunner {
 pub enum PollCommand {
     None,
     Start(Box<StartRunner>),
-    Stop { runner_id: String },
+    Stop {
+        runner_id: String,
+    },
     /// The registration is withdrawn: remove the container unless a job is executing in it.
-    Retire { runner_id: String },
-    Cleanup { runner_id: String },
+    Retire {
+        runner_id: String,
+    },
+    Cleanup {
+        runner_id: String,
+    },
     /// Say what is really on this machine before anything else happens.
     Resync,
     /// Run every native-ARM64 check for this image and post what was measured.
-    Check { image_ref: String },
+    Check {
+        image_ref: String,
+    },
     /// A command this version does not know: treated as nothing to do.
     Other(String),
 }
@@ -114,7 +122,8 @@ pub struct PollResponse {
 impl PollResponse {
     pub fn from_value(value: Value) -> Result<Self, String> {
         let Value::Object(mut body) = value else { return Err("a poll answer is an object".into()) };
-        let name = body.remove("command").and_then(|command| command.as_str().map(str::to_string)).ok_or("a poll answer names a command")?;
+        let name =
+            body.remove("command").and_then(|command| command.as_str().map(str::to_string)).ok_or("a poll answer names a command")?;
         let mut text = |key: &str| {
             body.remove(key).and_then(|value| value.as_str().map(str::to_string)).ok_or_else(|| format!("`{name}` needs `{key}`"))
         };

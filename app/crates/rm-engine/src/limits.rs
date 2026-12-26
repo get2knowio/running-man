@@ -32,7 +32,10 @@ pub fn read_limit(home: &Path) -> Limit {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Limit::default(),
         Err(_) => {
-            return Limit { max_runners: DEFAULT_SLOTS, warning: Some(format!("Could not read {}; allowing {DEFAULT_SLOTS} runner.", path.display())) };
+            return Limit {
+                max_runners: DEFAULT_SLOTS,
+                warning: Some(format!("Could not read {}; allowing {DEFAULT_SLOTS} runner.", path.display())),
+            };
         }
     };
     let held = serde_json::from_str::<Value>(&text).ok().and_then(|value| value.get("maxRunners").and_then(slot_count));

@@ -7,8 +7,8 @@ use rm_protocol::constants::{REQUEST_TIMEOUT_MS, WORKER_VERSION_HEADER};
 use rm_protocol::pairing::is_secure_server_url;
 use rm_protocol::secret::{HostToken, PairingCode};
 use rm_protocol::wire::{
-    ChecksRequest, ClaimRequest, ClaimResponse, HostDescription, PairResponse, PollRequest, PollResponse, ReconcileRequest, ReconcileResponse,
-    ReconcileResult, RunnerEvent,
+    ChecksRequest, ClaimRequest, ClaimResponse, HostDescription, PairResponse, PollRequest, PollResponse, ReconcileRequest,
+    ReconcileResponse, ReconcileResult, RunnerEvent,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -44,7 +44,9 @@ impl std::fmt::Display for ApiError {
             Self::Other(message) => f.write_str(message),
             Self::Status { status, body } => match body.get("message").and_then(Value::as_str) {
                 Some(message) => f.write_str(message),
-                None => f.write_str(format!("The server answered {status} {}", body.get("error").and_then(Value::as_str).unwrap_or("")).trim()),
+                None => {
+                    f.write_str(format!("The server answered {status} {}", body.get("error").and_then(Value::as_str).unwrap_or("")).trim())
+                }
             },
         }
     }
@@ -74,9 +76,16 @@ fn segment(text: &str) -> String {
 }
 
 impl WorkerClient {
-    pub fn new(url: &str, token: Option<HostToken>, allow_insecure_loopback: bool, transport: Rc<dyn HttpTransport>) -> Result<Self, String> {
+    pub fn new(
+        url: &str,
+        token: Option<HostToken>,
+        allow_insecure_loopback: bool,
+        transport: Rc<dyn HttpTransport>,
+    ) -> Result<Self, String> {
         if !is_secure_server_url(url, allow_insecure_loopback) {
-            return Err(format!("Refusing to use {url}: the server URL must be https:// (loopback http:// needs --allow-insecure-loopback)."));
+            return Err(format!(
+                "Refusing to use {url}: the server URL must be https:// (loopback http:// needs --allow-insecure-loopback)."
+            ));
         }
         Ok(Self { base: format!("{}/worker/v1", url.trim_end_matches('/')), token, transport, version: rm_protocol::VERSION.to_string() })
     }
@@ -123,7 +132,8 @@ impl WorkerClient {
     async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, ApiError> {
         let body = serde_json::to_string(body).map_err(|error| ApiError::Other(error.to_string()))?;
         let answer = self.send(path, body).await?.ok_or_else(|| ApiError::Other(NOT_RUNNING_MAN.into()))?;
-        serde_json::from_value(Value::Object(answer)).map_err(|error| ApiError::Other(format!("The server's answer was not understood: {error}")))
+        serde_json::from_value(Value::Object(answer))
+            .map_err(|error| ApiError::Other(format!("The server's answer was not understood: {error}")))
     }
 
     async fn post_only(&self, path: &str, body: &impl Serialize) -> Result<(), ApiError> {

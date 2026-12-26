@@ -70,7 +70,12 @@ fn hold(file: &str) -> usize {
             cases += 1;
             let got = compute(function, &case["input"]).unwrap_or_else(|| panic!("{file}: Rust does not implement `{function}`"));
             if got != case["expected"] {
-                failures.push(format!("{file} {function} \"{}\":\n  expected {}\n  got      {}", text(&case["name"]), case["expected"], got));
+                failures.push(format!(
+                    "{file} {function} \"{}\":\n  expected {}\n  got      {}",
+                    text(&case["name"]),
+                    case["expected"],
+                    got
+                ));
             }
         }
     }
@@ -133,8 +138,18 @@ fn slot_counts_are_the_servers() {
 /// A vector file nobody runs would let the two sides drift without a failing test.
 #[test]
 fn every_vector_file_is_held() {
-    let held = ["verification.json", "isolation.json", "scrub.json", "recovery.json", "labels.json", "pairing.json", "docker.json", "capacity.json"];
-    let mut present: Vec<String> = std::fs::read_dir(directory()).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+    let held = [
+        "verification.json",
+        "isolation.json",
+        "scrub.json",
+        "recovery.json",
+        "labels.json",
+        "pairing.json",
+        "docker.json",
+        "capacity.json",
+    ];
+    let mut present: Vec<String> =
+        std::fs::read_dir(directory()).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
     present.sort();
     let mut expected: Vec<String> = held.iter().map(|name| name.to_string()).collect();
     expected.sort();

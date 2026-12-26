@@ -8,7 +8,7 @@ mod keychain;
 mod service;
 
 pub use keychain::Keychain;
-pub use service::{LaunchAgent, PathLocator, plist};
+pub use service::{LaunchAgent, PathLocator, STILL_STOPPING, plist};
 
 /// By full path: whatever else carries these names on the `PATH` must not be handed the credential.
 pub const SECURITY: &str = "/usr/bin/security";

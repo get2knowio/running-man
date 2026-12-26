@@ -1,4 +1,4 @@
-//! 3. Noticing that the machine was asleep, without waiting for a request to
+//! Interface 3: Noticing that the machine was asleep, without waiting for a request to
 //! time out. A clock that stops during sleep is compared with the wall clock;
 //! a timer that fired very late says the same where that is not so. One
 //! implementation for every system, on injected clocks. Whether macOS behaves

@@ -29,7 +29,8 @@ pub fn mode(path: &Path) -> Option<u32> {
 /// Resolves when the person, or the system, asks the program to stop:
 /// `SIGINT`, `SIGTERM` or `SIGHUP`.
 pub async fn stop_requested() -> io::Result<()> {
-    let (mut interrupt, mut terminate, mut hangup) = (signal(SignalKind::interrupt())?, signal(SignalKind::terminate())?, signal(SignalKind::hangup())?);
+    let (mut interrupt, mut terminate, mut hangup) =
+        (signal(SignalKind::interrupt())?, signal(SignalKind::terminate())?, signal(SignalKind::hangup())?);
     tokio::select! {
         _ = interrupt.recv() => {}
         _ = terminate.recv() => {}

@@ -1,4 +1,4 @@
-//! 6. Private files, the atomic write and the one-worker lock. The same on
+//! Interface 6: Private files, the atomic write and the one-worker lock. The same on
 //! every system; what differs (file modes) is in `other/`.
 
 use std::io;
@@ -55,7 +55,9 @@ impl RunLock {
         connection.busy_timeout(std::time::Duration::ZERO).map_err(|error| error.to_string())?;
         match connection.execute_batch("BEGIN EXCLUSIVE") {
             Ok(()) => Ok(Some(RunLock { _connection: connection })),
-            Err(rusqlite::Error::SqliteFailure(failure, _)) if matches!(failure.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => {
+            Err(rusqlite::Error::SqliteFailure(failure, _))
+                if matches!(failure.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) =>
+            {
                 Ok(None)
             }
             Err(error) => Err(format!("Could not lock {}: {error}", path.display())),

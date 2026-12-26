@@ -68,6 +68,9 @@ pub enum CrossNetwork {
 
 type Hook = Rc<dyn Fn(&FakeMac)>;
 
+/// Someone waiting for a container to end, and where its exit code goes.
+type Waiter = (Flag, Rc<Cell<i32>>);
+
 pub struct FakeMac {
     pub hw_optional_arm64: RefCell<Option<String>>,
     pub uname_m: RefCell<String>,
@@ -108,7 +111,7 @@ pub struct FakeMac {
     /// Isolation-probe networks and containers, by id, with the stamp they were marked with.
     pub probe_networks: RefCell<Vec<(String, String)>>,
     pub probe_containers: RefCell<Vec<(String, String, String)>>,
-    waiting: RefCell<HashMap<String, Vec<(Flag, Rc<Cell<i32>>)>>>,
+    waiting: RefCell<HashMap<String, Vec<Waiter>>>,
     /// Login Keychain items by `service account`.
     pub keychain: RefCell<BTreeMap<String, String>>,
     pub keychain_failure: RefCell<Option<String>>,
@@ -212,7 +215,12 @@ impl FakeMac {
 
     /// The `docker run` of each runner.
     pub fn runner_runs(&self) -> Vec<Call> {
-        self.calls.borrow().iter().filter(|call| call.argv.get(1).is_some_and(|arg| arg == "run") && call.argv.iter().any(|arg| arg == "--name")).cloned().collect()
+        self.calls
+            .borrow()
+            .iter()
+            .filter(|call| call.argv.get(1).is_some_and(|arg| arg == "run") && call.argv.iter().any(|arg| arg == "--name"))
+            .cloned()
+            .collect()
     }
 
     pub fn count(&self, prefix: &str) -> usize {
@@ -229,8 +237,13 @@ impl FakeMac {
 
     /// The runner process ends by itself (`--rm` removes the container). One by name, or all.
     pub fn exit_runner(&self, code: i32, only: Option<&str>) {
-        let ending: Vec<u32> =
-            self.containers.borrow().iter().filter(|(_, container)| only.is_none_or(|name| container.name == name)).map(|(key, _)| *key).collect();
+        let ending: Vec<u32> = self
+            .containers
+            .borrow()
+            .iter()
+            .filter(|(_, container)| only.is_none_or(|name| container.name == name))
+            .map(|(key, _)| *key)
+            .collect();
         for key in ending {
             let container = self.containers.borrow_mut().remove(&key);
             if let Some(container) = container {
@@ -363,7 +376,9 @@ impl FakeMac {
         let second = args.get(1).map(String::as_str).unwrap_or("");
         let target = last(args).to_string();
         if command == "context" {
-            return ok(serde_json::json!({ "Name": "desktop-linux", "Endpoints": { "docker": { "Host": *self.endpoint.borrow() } } }).to_string());
+            return ok(
+                serde_json::json!({ "Name": "desktop-linux", "Endpoints": { "docker": { "Host": *self.endpoint.borrow() } } }).to_string()
+            );
         }
         if command == "info" {
             return ok(serde_json::json!({ "OSType": "linux", "Architecture": *self.engine_architecture.borrow(), "ServerVersion": *self.server_version.borrow() })
@@ -426,7 +441,10 @@ impl FakeMac {
                 return ok("");
             }
         }
-        if command == "network" && second == "create" && let Some(stamp) = &probe_stamp {
+        if command == "network"
+            && second == "create"
+            && let Some(stamp) = &probe_stamp
+        {
             self.probe_networks.borrow_mut().push((target.clone(), stamp.clone()));
             return ok(format!("{target}\n"));
         }
@@ -441,7 +459,11 @@ impl FakeMac {
             return ok(self.probe_networks.borrow().iter().map(|(id, stamp)| format!("{id}\t{stamp}\n")).collect::<String>());
         }
         if command == "run" && args.iter().any(|arg| arg == "--entrypoint") {
-            return ok(format!("path=/home/runner/bin/Runner.Listener\nuname={}\nelf={}\n", self.binary_uname.borrow(), self.binary_elf.borrow()));
+            return ok(format!(
+                "path=/home/runner/bin/Runner.Listener\nuname={}\nelf={}\n",
+                self.binary_uname.borrow(),
+                self.binary_elf.borrow()
+            ));
         }
         if command == "run" {
             if let Some(failure) = self.run_failure.borrow().clone() {
@@ -489,7 +511,11 @@ impl FakeMac {
         if command == "network" {
             // A network's id is its name here; the mark is what was labelled.
             let owner = |name: &str| {
-                self.network_owners.borrow().get(name).cloned().unwrap_or_else(|| name.strip_prefix("rm-").filter(|id| id.starts_with("rnr_")).unwrap_or("").to_string())
+                self.network_owners
+                    .borrow()
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| name.strip_prefix("rm-").filter(|id| id.starts_with("rnr_")).unwrap_or("").to_string())
             };
             match second {
                 "create" => {
@@ -545,9 +571,15 @@ impl FakeMac {
 #[async_trait(?Send)]
 impl CommandRunner for FakeMac {
     async fn run(&self, argv: &[String], options: RunOptions) -> CommandResult {
-        self.calls.borrow_mut().push(Call { argv: argv.to_vec(), env: options.env.clone(), stdin: options.stdin.clone(), cancellable: options.cancel.is_some() });
+        self.calls.borrow_mut().push(Call {
+            argv: argv.to_vec(),
+            env: options.env.clone(),
+            stdin: options.stdin.clone(),
+            cancellable: options.cancel.is_some(),
+        });
         let line = argv.join(" ");
-        let hooks: Vec<Hook> = self.hooks.borrow().iter().filter(|(prefix, _)| line.starts_with(prefix.as_str())).map(|(_, hook)| hook.clone()).collect();
+        let hooks: Vec<Hook> =
+            self.hooks.borrow().iter().filter(|(prefix, _)| line.starts_with(prefix.as_str())).map(|(_, hook)| hook.clone()).collect();
         for hook in hooks {
             hook(self);
         }
@@ -569,7 +601,11 @@ impl CommandRunner for FakeMac {
 
         let (path, args) = (argv[0].as_str(), &argv[1..]);
         // As on macOS, where these three are.
-        let program = if ["/usr/bin/security", "/bin/launchctl", "/usr/bin/id"].contains(&path) { path.rsplit('/').next().unwrap_or(path) } else { path };
+        let program = if ["/usr/bin/security", "/bin/launchctl", "/usr/bin/id"].contains(&path) {
+            path.rsplit('/').next().unwrap_or(path)
+        } else {
+            path
+        };
         match program {
             "security" => self.security(args, &options),
             "launchctl" => self.launchctl(args),

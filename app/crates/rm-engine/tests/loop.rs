@@ -26,9 +26,23 @@ fn runs_exactly_the_allowed_container_by_image_id_then_cleans_up() {
         assert_eq!(
             runs[0].argv,
             strings(&[
-                "docker", "run", "--rm", "--name", "rm-one", "--platform", "linux/arm64", "--label", &format!("running-man.runner={A}"), "--label",
-                &format!("running-man.host={HOST}"), "--network", &format!("rm-{A}"), "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG",
-                &format!("sha256:{}", "a".repeat(64)), "/home/runner/run.sh",
+                "docker",
+                "run",
+                "--rm",
+                "--name",
+                "rm-one",
+                "--platform",
+                "linux/arm64",
+                "--label",
+                &format!("running-man.runner={A}"),
+                "--label",
+                &format!("running-man.host={HOST}"),
+                "--network",
+                &format!("rm-{A}"),
+                "-e",
+                "ACTIONS_RUNNER_INPUT_JITCONFIG",
+                &format!("sha256:{}", "a".repeat(64)),
+                "/home/runner/run.sh",
             ])
         );
         assert_eq!(runs[0].env, vec![("ACTIONS_RUNNER_INPUT_JITCONFIG".to_string(), format!("fake-jit-config-for-{A}"))]);
@@ -97,7 +111,9 @@ fn claims_after_a_failed_local_check_so_the_server_records_the_refusal() {
         let rig = Rig::with(mac, 5);
         rig.start();
         rig.reconciled(1).await;
-        rig.server.on("/claim", |_| Some(Answer::Json(422, json!({ "error": "verification_failed", "message": "This engine is not ARM64.", "reasons": [] }))));
+        rig.server.on("/claim", |_| {
+            Some(Answer::Json(422, json!({ "error": "verification_failed", "message": "This engine is not ARM64.", "reasons": [] })))
+        });
         rig.server.start(A, "rm-one");
         until("the claim is refused", || rig.said("rm-one: Claim refused: This engine is not ARM64.")).await;
         assert!(rig.said("rm-one:   refused (engine_not_arm64)"));
@@ -115,7 +131,8 @@ fn claims_after_a_failed_local_check_so_the_server_records_the_refusal() {
 fn reports_a_container_that_could_not_be_started_without_the_launch_configuration() {
     run_local(async {
         let rig = Rig::running().await;
-        *rig.mac.run_failure.borrow_mut() = Some(format!("docker: Error response from daemon: bad env ACTIONS_RUNNER_INPUT_JITCONFIG=fake-jit-config-for-{A}."));
+        *rig.mac.run_failure.borrow_mut() =
+            Some(format!("docker: Error response from daemon: bad env ACTIONS_RUNNER_INPUT_JITCONFIG=fake-jit-config-for-{A}."));
         rig.server.start(A, "rm-one");
         rig.events(A, &["start_failed", "cleanup"]).await;
         let reason = rig.server.to("/events")[0].body["reason"].as_str().unwrap().to_string();
@@ -160,7 +177,9 @@ fn ignores_commands_whose_values_do_not_have_the_servers_shapes() {
         let rig = Rig::running().await;
         let before = rig.mac.calls.borrow().len();
         for (id, name, image) in [("rnr_x; rm -rf /", "rm-one", DEFAULT_IMAGE), (A, "--privileged", DEFAULT_IMAGE), (A, "rm-one", "--rm")] {
-            rig.server.command(json!({ "command": "start", "runner": { "id": id, "name": name, "launchId": "l", "imageRef": image, "labels": [] } }));
+            rig.server.command(
+                json!({ "command": "start", "runner": { "id": id, "name": name, "launchId": "l", "imageRef": image, "labels": [] } }),
+            );
         }
         for command in ["stop", "retire", "cleanup"] {
             rig.server.command(json!({ "command": command, "runnerId": "$(reboot)" }));
@@ -169,7 +188,12 @@ fn ignores_commands_whose_values_do_not_have_the_servers_shapes() {
         until("all were answered", || rig.server.to("/poll").len() >= 9).await;
         assert_eq!(rig.lines.borrow().iter().filter(|line| *line == "Ignoring a start command with unexpected values.").count(), 3);
         let made: Vec<String> = rig.mac.lines()[before..].to_vec();
-        assert!(made.iter().all(|line| line.starts_with("docker ps -a --filter label=running-man.runner --format") || line.starts_with("docker context") || line.starts_with("docker info")), "{made:?}");
+        assert!(
+            made.iter().all(|line| line.starts_with("docker ps -a --filter label=running-man.runner --format")
+                || line.starts_with("docker context")
+                || line.starts_with("docker info")),
+            "{made:?}"
+        );
         assert!(rig.server.to("/claim").is_empty() && rig.server.to("/events").is_empty());
         rig.finish().await.unwrap();
     });
@@ -197,7 +221,9 @@ fn handles_stop() {
 fn a_stop_for_a_runner_nobody_is_looking_after_removes_and_reports_it() {
     run_local(async {
         let rig = Rig::new();
-        rig.server.on("/reconcile", |_| Some(Answer::Json(200, json!({ "reconciliationId": "rec_1", "state": "x", "decisions": [], "cancelled": [] }))));
+        rig.server.on("/reconcile", |_| {
+            Some(Answer::Json(200, json!({ "reconciliationId": "rec_1", "state": "x", "decisions": [], "cancelled": [] })))
+        });
         rig.mac.place("rm-old", B, Some(HOST), None);
         rig.start();
         rig.reconciled(1).await;
@@ -248,7 +274,12 @@ fn an_engine_command_under_way_does_not_delay_the_stop_unless_it_belongs_to_a_ru
         assert_eq!(rig.finish().await, Ok(()));
         assert_eq!(before.elapsed().as_millis(), 0);
         // What was cut short was sent nowhere as a measurement.
-        assert!(rig.server.to("/poll").iter().all(|poll| poll.body["engine"].is_null() || poll.body["engine"]["facts"]["architecture"] == "aarch64"));
+        assert!(
+            rig.server
+                .to("/poll")
+                .iter()
+                .all(|poll| poll.body["engine"].is_null() || poll.body["engine"]["facts"]["architecture"] == "aarch64")
+        );
 
         // A start being checked: its pull never answers. Nothing was claimed, so nothing is owed.
         let rig = Rig::running().await;
@@ -268,9 +299,16 @@ fn an_engine_command_under_way_does_not_delay_the_stop_unless_it_belongs_to_a_ru
         rig.finish().await.unwrap();
         for call in rig.mac.calls.borrow().iter() {
             let line = call.line();
-            let of_a_runner = ["docker run --rm --name", "docker rm -f", "docker network create --label running-man.runner", "docker network rm", "docker wait", "docker top"]
-                .iter()
-                .any(|prefix| line.starts_with(prefix));
+            let of_a_runner = [
+                "docker run --rm --name",
+                "docker rm -f",
+                "docker network create --label running-man.runner",
+                "docker network rm",
+                "docker wait",
+                "docker top",
+            ]
+            .iter()
+            .any(|prefix| line.starts_with(prefix));
             if of_a_runner {
                 assert!(!call.cancellable, "{line}");
             }
@@ -293,7 +331,8 @@ fn reports_a_cleanup_that_did_not_succeed_then_handles_the_retry() {
         rig.mac.stuck.set(true);
         let placed = rig.mac.place("rm-stray", A, Some(HOST), Some(0));
         rig.mac.exit_runner(0, Some("rm-one"));
-        until("an incomplete cleanup is reported", || rig.server.to("/events").iter().any(|event| event.body["containerRemoved"] == false)).await;
+        until("an incomplete cleanup is reported", || rig.server.to("/events").iter().any(|event| event.body["containerRemoved"] == false))
+            .await;
         let cleanup = rig.server.to("/events").into_iter().find(|event| event.body["type"] == "cleanup").unwrap();
         assert_eq!(cleanup.body["detail"], "1 container(s) still present");
         assert!(rig.said("rm-one: Cleanup incomplete: 1 container(s) still present"));
@@ -313,9 +352,12 @@ fn stops_with_an_explanation_once_the_credential_is_refused() {
         rig.up(A, "rm-one").await;
         rig.server.on("/poll", |_| Some(Answer::Json(401, json!({ "error": "unauthorized" }))));
         assert_eq!(rig.ended().await, Err(RunError::CredentialRefused));
-        assert_eq!(RunError::CredentialRefused.to_string(), "The server no longer accepts this Mac's credential. Run `unpair`, then pair again.");
+        assert_eq!(
+            RunError::CredentialRefused.to_string(),
+            "The server no longer accepts this Mac's credential. Run `unpair`, then pair again."
+        );
         assert!(rig.mac.container_names().is_empty(), "every active runner is stopped first");
-        assert_eq!(rig.seen.contacts.borrow().last().unwrap().0, false);
+        assert!(!rig.seen.contacts.borrow().last().unwrap().0);
     });
 }
 
@@ -392,8 +434,15 @@ fn backs_off_from_an_unreachable_server_and_from_answers_that_are_not_the_server
         let gaps: Vec<u64> = at.windows(2).map(|pair| pair[1] - pair[0]).collect();
         // With `random` at 0.5 there is no jitter: exactly the schedule.
         assert_eq!(gaps, [1000, 2000, 4000, 8000, 16000, 30000]);
-        assert_eq!(rig.lines.borrow().iter().filter(|line| line.starts_with("Cannot reach the server: Something other than Running Man answered.")).count(), 1);
-        assert_eq!(rig.seen.contacts.borrow().last().unwrap().0, false);
+        assert_eq!(
+            rig.lines
+                .borrow()
+                .iter()
+                .filter(|line| line.starts_with("Cannot reach the server: Something other than Running Man answered."))
+                .count(),
+            1
+        );
+        assert!(!rig.seen.contacts.borrow().last().unwrap().0);
 
         // A redirect is never followed, and a request that is not answered is given up after 45 s.
         rig.server.clear_handlers();
@@ -500,7 +549,9 @@ fn starts_nothing_while_the_containers_already_there_cannot_be_counted() {
     run_local(async {
         let rig = Rig::running().await;
         // The listing works when the start arrives, and not when it is looked at again after the checks.
-        rig.mac.before("docker run --rm --platform linux/arm64 --network none", |mac| mac.fail("docker ps -a --filter label=running-man.runner --format", "Cannot connect"));
+        rig.mac.before("docker run --rm --platform linux/arm64 --network none", |mac| {
+            mac.fail("docker ps -a --filter label=running-man.runner --format", "Cannot connect")
+        });
         rig.server.start(A, "rm-one");
         rig.events(A, &["declined"]).await;
         assert!(rig.said("rm-one: Declined: the containers already here cannot be counted."));
@@ -546,7 +597,10 @@ fn sends_what_the_engine_lists_not_what_it_remembers_and_measures_the_engine_at_
     run_local(async {
         let rig = Rig::running().await;
         rig.up(A, "rm-one").await;
-        until("the poll shows it", || rig.server.to("/poll").last().unwrap().body["runners"] == json!([{ "runnerId": A, "container": "running" }])).await;
+        until("the poll shows it", || {
+            rig.server.to("/poll").last().unwrap().body["runners"] == json!([{ "runnerId": A, "container": "running" }])
+        })
+        .await;
         let poll = rig.server.to("/poll").last().unwrap().body.clone();
         assert_eq!(poll["workerVersion"], rm_protocol::VERSION);
         assert_eq!(poll["sessionId"], "session-of-this-test");
@@ -567,7 +621,10 @@ fn sends_what_the_engine_lists_not_what_it_remembers_and_measures_the_engine_at_
         assert!(rig.server.to("/poll").len() > 100 && later - first <= 1, "{first} then {later}");
         tokio::time::sleep(std::time::Duration::from_millis(31_000)).await;
         assert!(measured(&rig) > later);
-        assert_eq!(rig.server.to("/poll").iter().rev().find(|poll| !poll.body["engine"].is_null()).unwrap().body["engine"]["facts"]["architecture"], "aarch64");
+        assert_eq!(
+            rig.server.to("/poll").iter().rev().find(|poll| !poll.body["engine"].is_null()).unwrap().body["engine"]["facts"]["architecture"],
+            "aarch64"
+        );
         rig.finish().await.unwrap();
     });
 }
@@ -594,7 +651,10 @@ fn measures_isolation_with_the_checks_not_with_each_launch_and_says_which_engine
         // Everything the probe made is gone, and it ran only the verified image, marked as a probe.
         assert!(rig.mac.probe_containers.borrow().is_empty() && rig.mac.probe_networks.borrow().is_empty());
         for line in rig.mac.lines().iter().filter(|line| line.contains("running-man.probe=")) {
-            assert!(!line.contains("running-man.runner") && !line.contains(" -e ") && !line.contains("-v ") && !line.contains("--privileged"), "{line}");
+            assert!(
+                !line.contains("running-man.runner") && !line.contains(" -e ") && !line.contains("-v ") && !line.contains("--privileged"),
+                "{line}"
+            );
             if line.starts_with("docker run") {
                 assert!(line.contains(&format!("sha256:{}", "a".repeat(64))), "{line}");
             }

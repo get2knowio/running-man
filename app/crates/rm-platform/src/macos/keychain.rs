@@ -27,7 +27,10 @@ impl Keychain {
     }
 
     async fn find(&self, account: &str) -> Option<HostToken> {
-        let found = self.runner.run(&argv![SECURITY, "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"], RunOptions::default()).await;
+        let found = self
+            .runner
+            .run(&argv![SECURITY, "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"], RunOptions::default())
+            .await;
         if !found.ok() {
             return None;
         }

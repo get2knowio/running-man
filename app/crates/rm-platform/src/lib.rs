@@ -118,7 +118,7 @@ pub trait LoginItem {
     fn log_path(&self) -> Option<PathBuf>;
 }
 
-/// 5. Finding the container engine's client. What the engine *is* is never
+/// Interface 5: finding the container engine's client. What the engine *is* is never
 /// discovered here: that is measured by the checks and decided by the server.
 pub trait EngineLocator {
     /// The directory holding the client, from the caller's `PATH`; absolute directories only.

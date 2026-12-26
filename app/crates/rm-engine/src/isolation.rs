@@ -60,7 +60,14 @@ fn random_tag() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-async fn probe(docker: &Docker, names: &[String; 2], stamp: u64, image_id: &str, network_ids: &mut Vec<String>, peer: &mut Option<String>) -> Isolation {
+async fn probe(
+    docker: &Docker,
+    names: &[String; 2],
+    stamp: u64,
+    image_id: &str,
+    network_ids: &mut Vec<String>,
+    peer: &mut Option<String>,
+) -> Isolation {
     for name in names {
         let created = docker.probe_network_create(name, stamp).await;
         let id = created.stdout.trim();
@@ -122,7 +129,9 @@ mod tests {
         for good in ["172.30.0.2", "1.2.3.4", "999.999.999.999"] {
             assert!(is_ipv4(good), "{good}");
         }
-        for bad in ["", "1.2.3", "1.2.3.4.5", "1.2.3.x", "1.2.3.4; rm -rf /", "--privileged", "1234.1.1.1", "1..2.3", " 1.2.3.4", "1.2.3.4\n5"] {
+        for bad in
+            ["", "1.2.3", "1.2.3.4.5", "1.2.3.x", "1.2.3.4; rm -rf /", "--privileged", "1234.1.1.1", "1..2.3", " 1.2.3.4", "1.2.3.4\n5"]
+        {
             assert!(!is_ipv4(bad), "{bad}");
         }
     }

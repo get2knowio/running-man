@@ -36,7 +36,10 @@ fn the_secret_reaches_security_on_standard_input_and_is_read_back() {
         assert_eq!(keychain.read("host_1").await.unwrap().unwrap().expose(), SECRET);
         assert!(keychain.read("host_2").await.unwrap().is_none());
         keychain.delete("host_1").await.unwrap();
-        assert_eq!(mac.calls.borrow().last().unwrap().argv, ["/usr/bin/security", "delete-generic-password", "-s", SERVICE, "-a", "host_1"]);
+        assert_eq!(
+            mac.calls.borrow().last().unwrap().argv,
+            ["/usr/bin/security", "delete-generic-password", "-s", SERVICE, "-a", "host_1"]
+        );
         assert!(keychain.read("host_1").await.unwrap().is_none());
         assert_eq!(keychain.describe(), "the login Keychain");
     });
@@ -67,7 +70,9 @@ fn only_plain_tokens_are_ever_given_to_security() {
     run_local(async {
         let mac = FakeMac::new();
         let keychain = Keychain::new(mac.clone());
-        for (account, secret) in [("host 1", "abc"), ("host_1", "a b"), ("host_1", "a\nadd-generic-password"), ("", "abc"), ("host_1", ""), ("h\"", "abc")] {
+        for (account, secret) in
+            [("host 1", "abc"), ("host_1", "a b"), ("host_1", "a\nadd-generic-password"), ("", "abc"), ("host_1", ""), ("h\"", "abc")]
+        {
             let error = keychain.write(account, &HostToken::new(secret)).await.unwrap_err();
             assert_eq!(error.to_string(), "Refusing to store a value of an unexpected shape.");
         }
@@ -78,7 +83,11 @@ fn only_plain_tokens_are_ever_given_to_security() {
 // inventory: B-190
 #[test]
 fn the_agent_is_the_one_0_4_0_installs_except_for_where_the_program_is() {
-    let text = plist(Path::new("/Applications/Running Man.app/Contents/MacOS/running-man-worker"), Path::new("/Users/someone"), Path::new("/opt/homebrew/bin"));
+    let text = plist(
+        Path::new("/Applications/Running Man.app/Contents/MacOS/running-man-worker"),
+        Path::new("/Users/someone"),
+        Path::new("/opt/homebrew/bin"),
+    );
     let expected = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -212,7 +221,11 @@ fn stop_waits_until_the_engine_has_ended_and_start_falls_back_to_loading_it() {
 #[test]
 fn a_program_that_may_not_be_there_at_the_next_login_is_said_to_be_unstable() {
     let agent = LaunchAgent::new(Rc::new(FakeMac::default()), PathBuf::from("/Users/someone"));
-    assert!(agent.unstable_location(Path::new("/private/var/folders/x/AppTranslocation/y/d/Running Man.app/Contents/MacOS/running-man-worker")).is_some());
+    assert!(
+        agent
+            .unstable_location(Path::new("/private/var/folders/x/AppTranslocation/y/d/Running Man.app/Contents/MacOS/running-man-worker"))
+            .is_some()
+    );
     assert!(agent.unstable_location(Path::new("/Volumes/Running Man/Running Man.app/Contents/MacOS/running-man-worker")).is_some());
     assert!(agent.unstable_location(Path::new("/Applications/Running Man.app/Contents/MacOS/running-man-worker")).is_none());
     assert!(agent.unstable_location(Path::new("/usr/local/bin/running-man-worker")).is_none());

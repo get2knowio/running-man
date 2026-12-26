@@ -1,4 +1,4 @@
-//! 4. The status item and its menu. Only the shape: the implementation belongs
+//! Interface 4: The status item and its menu. Only the shape: the implementation belongs
 //! to the interface and is written after the evaluation on a real Mac.
 
 use std::sync::mpsc::Receiver;

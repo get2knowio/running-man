@@ -47,6 +47,6 @@ pub trait CommandRunner {
 #[macro_export]
 macro_rules! argv {
     ($($part:expr),* $(,)?) => {
-        vec![$(String::from($part)),*]
+        <[String]>::into_vec(Box::new([$(String::from($part)),*]))
     };
 }

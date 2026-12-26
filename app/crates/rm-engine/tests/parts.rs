@@ -63,16 +63,22 @@ fn a_ready_mac_measures_ready_by_these_commands_and_no_others() {
         assert_eq!(facts.runner_binary.container_uname_m.as_deref(), Some("aarch64"));
         assert!(facts.errors.is_empty());
         let image = format!("sha256:{}", "a".repeat(64));
-        assert_eq!(mac.lines(), [
-            "sysctl -n hw.optional.arm64".to_string(),
-            "uname -m".into(),
-            "sysctl -n sysctl.proc_translated".into(),
-            "sysctl -n machdep.cpu.brand_string".into(),
-            "docker context inspect --format {{json .}}".into(),
-            "docker info --format {{json .}}".into(),
-            format!("docker image inspect --format {{{{json .}}}} {DEFAULT_IMAGE}"),
-            format!("docker run --rm --platform linux/arm64 --network none --entrypoint /bin/sh {image} -c {}", args::probe(&image).last().unwrap()),
-        ]);
+        assert_eq!(
+            mac.lines(),
+            [
+                "sysctl -n hw.optional.arm64".to_string(),
+                "uname -m".into(),
+                "sysctl -n sysctl.proc_translated".into(),
+                "sysctl -n machdep.cpu.brand_string".into(),
+                "docker context inspect --format {{json .}}".into(),
+                "docker info --format {{json .}}".into(),
+                format!("docker image inspect --format {{{{json .}}}} {DEFAULT_IMAGE}"),
+                format!(
+                    "docker run --rm --platform linux/arm64 --network none --entrypoint /bin/sh {image} -c {}",
+                    args::probe(&image).last().unwrap()
+                ),
+            ]
+        );
     });
 }
 
@@ -119,7 +125,9 @@ fn an_absent_image_is_pulled_for_linux_arm64_only_and_a_failed_pull_is_recorded(
         assert_eq!(mac.count("docker pull"), 1);
 
         let mac = FakeMac::new();
-        mac.images.borrow_mut().insert("example.com/amd64-only:1".into(), rm_testing::mac::FakeImage { local: None, remote: vec!["amd64".into()] });
+        mac.images
+            .borrow_mut()
+            .insert("example.com/amd64-only:1".into(), rm_testing::mac::FakeImage { local: None, remote: vec!["amd64".into()] });
         let facts = collect_facts(&docker(&mac), &MeasureOptions { image_ref: "example.com/amd64-only:1", ..options() }).await;
         assert_eq!(facts.image.present, Some(false));
         assert!(facts.image.pull_error.as_deref().unwrap().contains("no matching manifest for linux/arm64"));
@@ -143,10 +151,13 @@ fn the_description_of_the_mac_holds_a_hash_of_the_hardware_id_never_the_id() {
         let sent = serde_json::to_string(&host).unwrap();
         assert!(!sent.contains(FAKE_UUID));
         assert_eq!(host.hardware_id_hash.len(), 64);
-        assert_eq!(serde_json::to_value(&host).unwrap(), json!({
-            "displayName": "Build-Mac.local", "hardwareIdHash": host.hardware_id_hash, "model": "Mac14,12", "chip": "Apple M2",
-            "osVersion": "15.1", "hwArch": "arm64", "workerVersion": "0.4.0",
-        }));
+        assert_eq!(
+            serde_json::to_value(&host).unwrap(),
+            json!({
+                "displayName": "Build-Mac.local", "hardwareIdHash": host.hardware_id_hash, "model": "Mac14,12", "chip": "Apple M2",
+                "osVersion": "15.1", "hwArch": "arm64", "workerVersion": "0.4.0",
+            })
+        );
         mac.fail("ioreg", "no");
         assert_eq!(describe_host(&docker(&mac), "0.4.0").await.unwrap_err(), "Could not read this Mac's hardware UUID (ioreg).");
 
@@ -185,7 +196,12 @@ fn the_probe_measures_judges_and_removes_what_it_made() {
         let made: Vec<&String> = lines.iter().filter(|line| !line.contains(" --filter ")).collect();
         assert_eq!(made[0], "docker network create --label running-man.probe=1700000000000 rm-probe-t1-a");
         assert_eq!(made[1], "docker network create --label running-man.probe=1700000000000 rm-probe-t1-b");
-        assert_eq!(*made[2], format!("docker run -d --rm --platform linux/arm64 --label running-man.probe=1700000000000 --network rm-probe-t1-a --entrypoint /bin/sh {image} -c sleep 60"));
+        assert_eq!(
+            *made[2],
+            format!(
+                "docker run -d --rm --platform linux/arm64 --label running-man.probe=1700000000000 --network rm-probe-t1-a --entrypoint /bin/sh {image} -c sleep 60"
+            )
+        );
         assert_eq!(made[3], "docker inspect --format {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}} p1");
         assert!(made[4].contains("--network rm-probe-t1-a") && made[4].ends_with(" probe 172.30.0.2 9"));
         assert!(made[5].contains("--network rm-probe-t1-b") && made[5].ends_with(" probe 172.30.0.2 9"));
@@ -234,7 +250,9 @@ fn outcomes_are_on_disk_scrubbed_before_anything_is_sent_and_come_back_after_a_r
         // What a launch configuration looks like: one long run of base64.
         let jit = &"eyJhbGciOiJSUzI1NiIs".repeat(20);
         assert!(rm_protocol::scrub::holds_secret(jit));
-        let first = journal.append(A, RunnerEvent::StartFailed { reason: format!("docker: bad value {jit} for Authorization: Bearer {TOKEN}") }, 5).await;
+        let first = journal
+            .append(A, RunnerEvent::StartFailed { reason: format!("docker: bad value {jit} for Authorization: Bearer {TOKEN}") }, 5)
+            .await;
         journal.append(A, RunnerEvent::Cleanup { container_removed: false, detail: Some(format!("token={TOKEN}")) }, 6).await;
         journal.append(B, RunnerEvent::ContainerExited { exit_code: None }, 7).await;
         let path = state::journal_path(&home);
@@ -243,7 +261,10 @@ fn outcomes_are_on_disk_scrubbed_before_anything_is_sent_and_come_back_after_a_r
         assert!(text.contains("[redacted]"));
         assert_eq!(rm_platform::fs::mode(&path).map(|mode| mode & 0o777).unwrap_or(0o600), 0o600);
         // The same two-space JSON 0.4.0 writes, so either program reads the other's.
-        assert!(text.starts_with("[\n  {\n    \"runnerId\": \"rnr_aaaaaaaaaaaaaaaa\",\n    \"event\": {\n      \"type\": \"start_failed\","), "{text}");
+        assert!(
+            text.starts_with("[\n  {\n    \"runnerId\": \"rnr_aaaaaaaaaaaaaaaa\",\n    \"event\": {\n      \"type\": \"start_failed\","),
+            "{text}"
+        );
         assert!(text.contains("\"exitCode\": null") && text.ends_with("]\n"));
 
         journal.remove(&first).await;
@@ -320,10 +341,18 @@ fn state_files_are_those_of_0_4_0_private_whole_and_tolerant_of_what_they_do_not
 
     // An isolation file 0.4.0 wrote has no engine: it says nothing about the engine in use now.
     let isolation_path = home.join(".config/running-man/isolation.json");
-    std::fs::write(&isolation_path, r#"{"result":"isolated","observed":"same network: refused; other network: timeout","at":1700000000000}"#).unwrap();
+    std::fs::write(
+        &isolation_path,
+        r#"{"result":"isolated","observed":"same network: refused; other network: timeout","at":1700000000000}"#,
+    )
+    .unwrap();
     let old = state::load_last_isolation(&home).unwrap();
     assert_eq!((old.isolation.result, old.at, old.engine.clone()), (IsolationResult::Isolated, 1_700_000_000_000, None));
-    let engine = EngineKey { context_name: Some("desktop-linux".into()), endpoint: Some("unix:///a.sock".into()), server_version: Some("29.1.0".into()) };
+    let engine = EngineKey {
+        context_name: Some("desktop-linux".into()),
+        endpoint: Some("unix:///a.sock".into()),
+        server_version: Some("29.1.0".into()),
+    };
     assert!(!old.is_of(&engine));
     state::save_last_isolation(&home, &LastIsolation { engine: Some(engine.clone()), ..old }).unwrap();
     let new = state::load_last_isolation(&home).unwrap();
@@ -339,7 +368,10 @@ fn state_files_are_those_of_0_4_0_private_whole_and_tolerant_of_what_they_do_not
     std::fs::write(state::journal_path(&home), "[]").unwrap();
     state::delete_state(&home);
     let left: Vec<String> = {
-        let mut names: Vec<String> = std::fs::read_dir(state::directory(&home)).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let mut names: Vec<String> = std::fs::read_dir(state::directory(&home))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
         names.sort();
         names
     };
@@ -355,7 +387,8 @@ fn a_token_an_earlier_version_left_in_the_file_is_moved_to_the_keychain_or_nothi
         assert!(load_credential(&home, &keychain).await.unwrap().is_none());
         let path = state::state_path(&home);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let before = format!(r#"{{"url":"https://rm.example","hostId":"{HOST}","token":"{TOKEN}","caCertPath":"/etc/ca.pem","later":true}}"#);
+        let before =
+            format!(r#"{{"url":"https://rm.example","hostId":"{HOST}","token":"{TOKEN}","caCertPath":"/etc/ca.pem","later":true}}"#);
         std::fs::write(&path, &before).unwrap();
 
         // The Keychain is locked: the file is left exactly as it was.
@@ -370,22 +403,31 @@ fn a_token_an_earlier_version_left_in_the_file_is_moved_to_the_keychain_or_nothi
         assert_eq!((loaded.token.expose(), loaded.store), (TOKEN, TokenStore::Keychain));
         let after = std::fs::read_to_string(&path).unwrap();
         assert!(!after.contains(TOKEN), "{after}");
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&after).unwrap(), json!({
-            "url": "https://rm.example", "hostId": HOST, "caCertPath": "/etc/ca.pem", "tokenStore": "keychain", "later": true,
-        }));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&after).unwrap(),
+            json!({
+                "url": "https://rm.example", "hostId": HOST, "caCertPath": "/etc/ca.pem", "tokenStore": "keychain", "later": true,
+            })
+        );
         assert_eq!(mac.keychain.borrow().get(&format!("io.get2know.running-man.worker {HOST}")).map(String::as_str), Some(TOKEN));
         assert!(mac.lines().iter().all(|line| !line.contains(TOKEN)));
         // And from then on it is read from there.
         assert_eq!(load_credential(&home, &keychain).await.unwrap().unwrap().token.expose(), TOKEN);
         mac.keychain.borrow_mut().clear();
-        assert!(load_credential(&home, &keychain).await.err().unwrap().starts_with("The credential is not readable from the login Keychain."));
+        assert!(
+            load_credential(&home, &keychain).await.err().unwrap().starts_with("The credential is not readable from the login Keychain.")
+        );
 
         // With the file as the store, the Keychain is never asked.
         let calls = mac.calls.borrow().len();
-        std::fs::write(&path, format!(r#"{{"url":"https://rm.example","hostId":"{HOST}","token":"{TOKEN}","tokenStore":"file"}}"#)).unwrap();
+        std::fs::write(&path, format!(r#"{{"url":"https://rm.example","hostId":"{HOST}","token":"{TOKEN}","tokenStore":"file"}}"#))
+            .unwrap();
         assert_eq!(load_credential(&home, &keychain).await.unwrap().unwrap().store, TokenStore::File);
         std::fs::write(&path, format!(r#"{{"url":"https://rm.example","hostId":"{HOST}","tokenStore":"file"}}"#)).unwrap();
-        assert_eq!(load_credential(&home, &keychain).await.err().unwrap(), "The state file says it holds the token, and does not. Run `unpair`, then pair again.");
+        assert_eq!(
+            load_credential(&home, &keychain).await.err().unwrap(),
+            "The state file says it holds the token, and does not. Run `unpair`, then pair again."
+        );
         assert_eq!(mac.calls.borrow().len(), calls);
     });
 }
@@ -407,22 +449,29 @@ fn cleanup_removes_what_carries_the_mark_by_id_after_a_yes_and_nothing_else() {
         let out = |line: &str| said.borrow_mut().push(line.to_string());
 
         assert_eq!(cleanup(&docker(&mac), &out, async || false).await, CleanupResult::Declined);
-        assert_eq!(*said.borrow(), [
-            format!("container c1  running  runner {A}"),
-            format!("container c2  exited  runner {B}"),
-            format!("network   net-of-a  runner {A}"),
-            "container p9  isolation probe".to_string(),
-            "network   rm-probe-x-a  isolation probe".to_string(),
-            "Nothing was removed.".to_string(),
-        ]);
+        assert_eq!(
+            *said.borrow(),
+            [
+                format!("container c1  running  runner {A}"),
+                format!("container c2  exited  runner {B}"),
+                format!("network   net-of-a  runner {A}"),
+                "container p9  isolation probe".to_string(),
+                "network   rm-probe-x-a  isolation probe".to_string(),
+                "Nothing was removed.".to_string(),
+            ]
+        );
         assert_eq!(mac.count("docker rm") + mac.count("docker network rm"), 0);
 
         said.borrow_mut().clear();
         assert_eq!(cleanup(&docker(&mac), &out, async || true).await, CleanupResult::Done);
         assert_eq!(said.borrow().last().unwrap(), "Removed 3 container(s) and 2 network(s).");
         assert_eq!(mac.container_names(), ["rm-looks-like-ours"], "whatever its name, without the mark it stays");
-        let removals: Vec<String> = mac.lines().into_iter().filter(|line| line.starts_with("docker rm") || line.starts_with("docker network rm")).collect();
-        assert_eq!(removals, ["docker rm -f c1", "docker rm -f c2", "docker network rm net-of-a", "docker rm -f p9", "docker network rm rm-probe-x-a"]);
+        let removals: Vec<String> =
+            mac.lines().into_iter().filter(|line| line.starts_with("docker rm") || line.starts_with("docker network rm")).collect();
+        assert_eq!(
+            removals,
+            ["docker rm -f c1", "docker rm -f c2", "docker network rm net-of-a", "docker rm -f p9", "docker network rm rm-probe-x-a"]
+        );
 
         said.borrow_mut().clear();
         assert_eq!(cleanup(&docker(&mac), &out, async || panic!("nothing to ask about")).await, CleanupResult::Done);
@@ -522,15 +571,31 @@ fn every_container_engine_command_has_a_constant_shape_one_platform_and_no_way_i
         args::probe_networks(),
     ];
     let allowed = [
-        "context inspect", "info --format", "image inspect", "pull --platform", "run --rm", "run -d", "ps -a", "rm -f", "wait", "network create",
-        "network rm", "network ls", "top", "inspect --format",
+        "context inspect",
+        "info --format",
+        "image inspect",
+        "pull --platform",
+        "run --rm",
+        "run -d",
+        "ps -a",
+        "rm -f",
+        "wait",
+        "network create",
+        "network rm",
+        "network ls",
+        "top",
+        "inspect --format",
     ];
     for argv in &all {
         assert_eq!(argv[0], "docker");
         let line = argv[1..].join(" ");
         assert!(allowed.iter().any(|prefix| line == *prefix || line.starts_with(&format!("{prefix} "))), "{line}");
         for (index, arg) in argv.iter().enumerate() {
-            assert!(!["--privileged", "-v", "--volume", "--mount", "--pid", "--cap-add", "--device", "--env-file", "--network=host"].contains(&arg.as_str()), "{line}");
+            assert!(
+                !["--privileged", "-v", "--volume", "--mount", "--pid", "--cap-add", "--device", "--env-file", "--network=host"]
+                    .contains(&arg.as_str()),
+                "{line}"
+            );
             assert!(!arg.contains("docker.sock") && !arg.starts_with("--security-opt"), "{line}");
             if arg == "--platform" {
                 assert_eq!(argv[index + 1], "linux/arm64");
@@ -544,12 +609,23 @@ fn every_container_engine_command_has_a_constant_shape_one_platform_and_no_way_i
             }
         }
     }
-    assert_eq!(args::list_containers(Some(A)), [
-        "docker", "ps", "-a", "--filter", &format!("label=running-man.runner={A}"), "--format",
-        "{{.ID}}\t{{.Label \"running-man.runner\"}}\t{{.State}}\t{{.Label \"running-man.host\"}}\t{{.Status}}",
-    ]);
+    assert_eq!(
+        args::list_containers(Some(A)),
+        [
+            "docker",
+            "ps",
+            "-a",
+            "--filter",
+            &format!("label=running-man.runner={A}"),
+            "--format",
+            "{{.ID}}\t{{.Label \"running-man.runner\"}}\t{{.State}}\t{{.Label \"running-man.host\"}}\t{{.Status}}",
+        ]
+    );
     assert_eq!(args::network_create(A), ["docker", "network", "create", "--label", &format!("running-man.runner={A}"), &format!("rm-{A}")]);
-    assert_eq!(args::networks(None), ["docker", "network", "ls", "--filter", "label=running-man.runner", "--format", "{{.ID}}\t{{.Label \"running-man.runner\"}}"]);
+    assert_eq!(
+        args::networks(None),
+        ["docker", "network", "ls", "--filter", "label=running-man.runner", "--format", "{{.ID}}\t{{.Label \"running-man.runner\"}}"]
+    );
     assert_eq!(args::pull("x"), ["docker", "pull", "--platform", "linux/arm64", "x"]);
 }
 

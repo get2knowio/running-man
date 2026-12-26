@@ -100,7 +100,8 @@ pub async fn describe_host(docker: &Docker, worker_version: &str) -> Result<Host
 }
 
 pub async fn measure_engine(docker: &Docker, docker_host: Option<&str>, errors: &mut Vec<FactError>) -> EngineFacts {
-    let mut engine = EngineFacts { docker_host_env: docker_host.filter(|host| !host.is_empty()).map(str::to_string), ..EngineFacts::default() };
+    let mut engine =
+        EngineFacts { docker_host_env: docker_host.filter(|host| !host.is_empty()).map(str::to_string), ..EngineFacts::default() };
 
     let context = docker.context_inspect().await;
     if let Some(parsed) = context.ok().then(|| parse_json(&context.stdout)).flatten() {
@@ -127,7 +128,8 @@ pub async fn measure_engine(docker: &Docker, docker_host: Option<&str>, errors: 
             None if info.ok() => "no platform reported".to_string(),
             None => last_line(&info),
         };
-        errors.push(FactError { check: CheckId::EngineArchitecture, message: format!("docker info: {}", js_slice(&observed, MAX_MESSAGE)) });
+        errors
+            .push(FactError { check: CheckId::EngineArchitecture, message: format!("docker info: {}", js_slice(&observed, MAX_MESSAGE)) });
     }
     engine
 }
@@ -214,7 +216,8 @@ pub async fn collect_facts(docker: &Docker, options: &MeasureOptions<'_>) -> Fac
     };
 
     // Pull and probe only on a verified local ARM64 engine.
-    let platform_ok = evaluate(&facts).reasons.iter().all(|reason| matches!(reason.check, CheckId::Image | CheckId::RunnerBinary | CheckId::Emulation));
+    let platform_ok =
+        evaluate(&facts).reasons.iter().all(|reason| matches!(reason.check, CheckId::Image | CheckId::RunnerBinary | CheckId::Emulation));
     if !platform_ok {
         return facts;
     }

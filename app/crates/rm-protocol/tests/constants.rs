@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 fn every_constant_is_the_typescript_one() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../protocol/constants.json");
     let theirs: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let titles: serde_json::Map<String, Value> = CheckId::ALL.iter().map(|check| (check.as_str().to_string(), json!(check.title()))).collect();
+    let titles: serde_json::Map<String, Value> =
+        CheckId::ALL.iter().map(|check| (check.as_str().to_string(), json!(check.title()))).collect();
     let sentences = json!({
         "isolated": IsolationResult::Isolated.sentence(),
         "not_isolated": IsolationResult::NotIsolated.sentence(),

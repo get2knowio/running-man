@@ -766,6 +766,8 @@ version = "0.4.0"
 name = "rm-cli"
 version = "0.4.0"
 dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
  "rm-engine",
  "rm-platform",
  "rm-protocol",

@@ -120,7 +120,11 @@ impl FakeServer {
             let decisions: Vec<Value> = request.body["containers"]
                 .as_array()
                 .map(|containers| {
-                    containers.iter().filter(|c| c["state"] == "running").map(|c| json!({ "runnerId": c["runnerId"], "action": "keep", "reason": "known" })).collect()
+                    containers
+                        .iter()
+                        .filter(|c| c["state"] == "running")
+                        .map(|c| json!({ "runnerId": c["runnerId"], "action": "keep", "reason": "known" }))
+                        .collect()
                 })
                 .unwrap_or_default();
             Answer::Json(
@@ -171,7 +175,12 @@ impl HttpTransport for FakeServer {
             text: body,
         };
         self.requests.borrow_mut().push(request.clone());
-        let scripted = self.handlers.borrow().iter().filter(|(suffix, _)| request.path.ends_with(suffix.as_str())).find_map(|(_, handler)| handler(&request));
+        let scripted = self
+            .handlers
+            .borrow()
+            .iter()
+            .filter(|(suffix, _)| request.path.ends_with(suffix.as_str()))
+            .find_map(|(_, handler)| handler(&request));
         if let Some(answer) = scripted {
             return give(answer).await;
         }

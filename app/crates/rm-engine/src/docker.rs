@@ -86,7 +86,9 @@ pub mod args {
 
     /// Containers (running or not) of one runner, or of any runner.
     pub fn list_containers(runner_id: Option<&str>) -> Vec<String> {
-        let format = format!("{{{{.ID}}}}\t{{{{.Label \"{RUNNER_LABEL_KEY}\"}}}}\t{{{{.State}}}}\t{{{{.Label \"{HOST_LABEL_KEY}\"}}}}\t{{{{.Status}}}}");
+        let format = format!(
+            "{{{{.ID}}}}\t{{{{.Label \"{RUNNER_LABEL_KEY}\"}}}}\t{{{{.State}}}}\t{{{{.Label \"{HOST_LABEL_KEY}\"}}}}\t{{{{.Status}}}}"
+        );
         list(&["ps", "-a", "--filter", &label_filter(RUNNER_LABEL_KEY, runner_id), "--format", &format])
     }
 
@@ -118,7 +120,22 @@ pub mod args {
     }
     pub fn probe_peer(network: &str, stamp: u64, image_id: &str) -> Vec<String> {
         let (label, sleep) = (format!("{PROBE_LABEL_KEY}={stamp}"), format!("sleep {PROBE_PEER_SECONDS}"));
-        list(&["run", "-d", "--rm", "--platform", PLATFORM, "--label", &label, "--network", network, "--entrypoint", "/bin/sh", image_id, "-c", &sleep])
+        list(&[
+            "run",
+            "-d",
+            "--rm",
+            "--platform",
+            PLATFORM,
+            "--label",
+            &label,
+            "--network",
+            network,
+            "--entrypoint",
+            "/bin/sh",
+            image_id,
+            "-c",
+            &sleep,
+        ])
     }
     pub fn container_address(container_id: &str) -> Vec<String> {
         list(&["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", container_id])
@@ -129,8 +146,22 @@ pub mod args {
         let script = format!(r#"timeout {PROBE_CONNECT_SECONDS} bash -c '</dev/tcp/$0/$1' "$1" "$2" 2>&1; echo "exit=$?""#);
         let port = PROBE_PORT.to_string();
         list(&[
-            "run", "--rm", "--platform", PLATFORM, "--label", &label, "--network", network, "--entrypoint", "/bin/sh", image_id, "-c", &script, "probe",
-            address, &port,
+            "run",
+            "--rm",
+            "--platform",
+            PLATFORM,
+            "--label",
+            &label,
+            "--network",
+            network,
+            "--entrypoint",
+            "/bin/sh",
+            image_id,
+            "-c",
+            &script,
+            "probe",
+            address,
+            &port,
         ])
     }
     pub fn probe_containers() -> Vec<String> {

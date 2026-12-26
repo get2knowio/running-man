@@ -33,11 +33,14 @@ fn removes_nothing_until_the_server_has_answered_and_a_leftover_only_when_told_t
         rig.server.on("/reconcile", move |_| {
             Some(Answer::When(
                 held.clone(),
-                Box::new(answer(json!([
-                    { "runnerId": A, "action": "leave", "reason": "unknown" },
-                    { "runnerId": B, "action": "remove", "reason": "finished" },
-                    { "runnerId": "rnr_zzzz", "action": "explode", "reason": "a later version's word" },
-                ]), json!([]))),
+                Box::new(answer(
+                    json!([
+                        { "runnerId": A, "action": "leave", "reason": "unknown" },
+                        { "runnerId": B, "action": "remove", "reason": "finished" },
+                        { "runnerId": "rnr_zzzz", "action": "explode", "reason": "a later version's word" },
+                    ]),
+                    json!([]),
+                )),
             ))
         });
         rig.start();
@@ -51,10 +54,13 @@ fn removes_nothing_until_the_server_has_answered_and_a_leftover_only_when_told_t
         assert_eq!(told["gapMs"], 0);
         assert_eq!(told["inventoryOk"], true);
         assert_eq!(told["maxRunners"], 1);
-        assert_eq!(told["containers"], json!([
-            { "containerId": "c1", "runnerId": A, "state": "running", "hostLabel": HOST },
-            { "containerId": "c2", "runnerId": B, "state": "exited", "exitCode": 1, "hostLabel": HOST },
-        ]));
+        assert_eq!(
+            told["containers"],
+            json!([
+                { "containerId": "c1", "runnerId": A, "state": "running", "hostLabel": HOST },
+                { "containerId": "c2", "runnerId": B, "state": "exited", "exitCode": 1, "hostLabel": HOST },
+            ])
+        );
         assert_eq!(told["networks"], json!([{ "networkId": "rm-stray-net", "runnerId": B }]));
         assert_eq!(told["host"]["unameM"], "arm64");
         assert_eq!(told["engine"]["facts"]["architecture"], "aarch64");
@@ -86,7 +92,7 @@ fn keeps_running_while_the_container_engine_is_unavailable_and_reports_no_absenc
         let told = rig.server.to("/reconcile")[0].body.clone();
         assert_eq!(told["inventoryOk"], false);
         assert_eq!(told["containers"], json!([]));
-        assert!(told["engine"]["errors"].as_array().unwrap().len() >= 1);
+        assert!(!told["engine"]["errors"].as_array().unwrap().is_empty());
         assert!(!rig.has_ended());
         assert!(rig.server.to("/events").is_empty());
 
@@ -133,10 +139,13 @@ fn tells_a_reconciliation_about_outcomes_it_still_has_to_deliver_and_a_journal_t
         rig.journal.place(A, RunnerEvent::Cleanup { container_removed: true, detail: None }, 2);
         rig.start();
         rig.reconciled(1).await;
-        assert_eq!(rig.server.to("/reconcile")[0].body["journal"], json!([
-            { "runnerId": A, "event": { "type": "container_exited", "exitCode": 0 }, "at": 1 },
-            { "runnerId": A, "event": { "type": "cleanup", "containerRemoved": true }, "at": 2 },
-        ]));
+        assert_eq!(
+            rig.server.to("/reconcile")[0].body["journal"],
+            json!([
+                { "runnerId": A, "event": { "type": "container_exited", "exitCode": 0 }, "at": 1 },
+                { "runnerId": A, "event": { "type": "cleanup", "containerRemoved": true }, "at": 2 },
+            ])
+        );
         assert!(rig.journal.entries().is_empty(), "what the account carried is no longer kept");
         assert!(rig.server.to("/events").is_empty());
         rig.finish().await.unwrap();
@@ -168,7 +177,13 @@ fn a_launch_whose_container_appears_while_the_mac_is_being_listed_is_not_lost_si
         let held = gate.clone();
         rig.server.on("/claim", move |request| {
             let id = request.path.split('/').nth(2).unwrap().to_string();
-            Some(Answer::When(held.clone(), Box::new(Answer::Json(200, json!({ "jitConfig": "fake-jit-config-x", "name": id, "imageId": format!("sha256:{}", "a".repeat(64)) })))))
+            Some(Answer::When(
+                held.clone(),
+                Box::new(Answer::Json(
+                    200,
+                    json!({ "jitConfig": "fake-jit-config-x", "name": id, "imageId": format!("sha256:{}", "a".repeat(64)) }),
+                )),
+            ))
         });
         rig.server.start(A, "rm-one");
         until("it is claiming", || rig.server.to("/claim").len() == 1).await;
@@ -203,7 +218,7 @@ fn adopts_a_kept_container_and_goes_on_watching_it_after_a_wait_the_engine_cut_s
         assert_eq!(rig.server.to("/events")[0].body, json!({ "type": "adopted", "containerId": "c1" }));
         assert!(rig.said(&format!("{A}: Keeping the container that is already running.")));
         assert_eq!(rig.mac.count("docker wait c1"), 1);
-        assert_eq!(rig.engine.view().runners[0].adopted, true);
+        assert!(rig.engine.view().runners[0].adopted);
 
         rig.mac.cut_waits();
         until("it is waited for again", || rig.mac.count("docker wait c1") == 2).await;
@@ -268,9 +283,15 @@ fn an_outcome_learnt_after_a_sleep_travels_with_the_account_of_the_sleep_never_a
         let requests = rig.server.requests.borrow().clone();
         let account = requests.iter().position(|request| request.path == "/reconcile" && request.body["cause"] == "wake").unwrap();
         assert_eq!(requests[account].body["gapMs"], 600_000);
-        let kinds: Vec<&str> = requests[account].body["journal"].as_array().unwrap().iter().map(|entry| entry["event"]["type"].as_str().unwrap()).collect();
+        let kinds: Vec<&str> =
+            requests[account].body["journal"].as_array().unwrap().iter().map(|entry| entry["event"]["type"].as_str().unwrap()).collect();
         assert!(kinds.starts_with(&["container_exited"]), "{kinds:?}");
-        let alone: Vec<usize> = requests.iter().enumerate().filter(|(_, r)| r.path.ends_with("/events") && r.body["type"] != "container_started").map(|(i, _)| i).collect();
+        let alone: Vec<usize> = requests
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.path.ends_with("/events") && r.body["type"] != "container_started")
+            .map(|(i, _)| i)
+            .collect();
         assert!(alone.iter().all(|index| *index > account), "nothing about the runner arrives ahead of the account");
         until("everything is delivered", || rig.journal.entries().is_empty()).await;
         rig.finish().await.unwrap();
@@ -380,7 +401,8 @@ fn a_check_begun_before_a_reconciliation_is_made_again_and_one_asked_for_meanwhi
         assert!(probes >= 1);
         // Asked for again while that one is on its way: made afterwards.
         rig.server.command(json!({ "command": "check", "imageRef": DEFAULT_IMAGE }));
-        until("the request was heard", || rig.server.to("/poll").iter().rev().take(3).count() == 3 && rig.server.to("/checks").len() == 1).await;
+        until("the request was heard", || rig.server.to("/poll").iter().rev().take(3).count() == 3 && rig.server.to("/checks").len() == 1)
+            .await;
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         assert_eq!(rig.mac.count("docker run --rm --platform linux/arm64 --network none"), probes);
         gate.set();
@@ -470,7 +492,11 @@ fn one_hanging_request_and_an_outcome_still_being_kept_are_left_to_whoever_has_t
         *rig.journal.keeping.borrow_mut() = None;
         keeping.set();
         rig.events(A, &["container_started", "container_exited", "cleanup"]).await;
-        assert_eq!(rig.server.to(&format!("/runners/{A}/events")).iter().filter(|r| r.body["type"] == "container_exited").count(), 1, "sent once, by whoever learnt it");
+        assert_eq!(
+            rig.server.to(&format!("/runners/{A}/events")).iter().filter(|r| r.body["type"] == "container_exited").count(),
+            1,
+            "sent once, by whoever learnt it"
+        );
         rig.finish().await.unwrap();
     });
 }
@@ -495,7 +521,8 @@ fn a_runner_that_ended_a_moment_ago_has_ended_and_was_not_lost() {
         let told = rig.server.to("/reconcile")[1].body.clone();
         // Either still listed, or its exit is in the journal the account carries: never in neither.
         let listed = told["containers"].as_array().unwrap().iter().any(|container| container["runnerId"] == A);
-        let journalled = told["journal"].as_array().unwrap().iter().any(|entry| entry["runnerId"] == A && entry["event"]["type"] == "container_exited");
+        let journalled =
+            told["journal"].as_array().unwrap().iter().any(|entry| entry["runnerId"] == A && entry["event"]["type"] == "container_exited");
         assert!(listed || journalled || rig.server.events_of(A).contains(&"container_exited".to_string()), "{told}");
         rig.finish().await.unwrap();
     });

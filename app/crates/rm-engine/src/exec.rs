@@ -109,8 +109,10 @@ mod tests {
         if !has_sh() {
             return;
         }
-        let options = RunOptions { env: vec![("RM_TEST_VALUE".into(), "from-env".into())], stdin: Some("from-stdin\n".into()), cancel: None };
-        let result = TokioRunner.run(&argv!["/bin/sh", "-c", "read line; echo \"$RM_TEST_VALUE $line\"; echo problem >&2; exit 3"], options).await;
+        let options =
+            RunOptions { env: vec![("RM_TEST_VALUE".into(), "from-env".into())], stdin: Some("from-stdin\n".into()), cancel: None };
+        let result =
+            TokioRunner.run(&argv!["/bin/sh", "-c", "read line; echo \"$RM_TEST_VALUE $line\"; echo problem >&2; exit 3"], options).await;
         assert_eq!(result, CommandResult { exit_code: 3, stdout: "from-env from-stdin\n".into(), stderr: "problem\n".into() });
     }
 

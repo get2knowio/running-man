@@ -58,8 +58,11 @@ impl Engine {
 
     /// Before `claim`, so GitHub is never asked for a registration.
     async fn decline(self: &Rc<Self>, start: &StartRunner, limit: u8, uncounted: bool) {
-        let why =
-            if uncounted { "the containers already here cannot be counted".to_string() } else { format!("this Mac allows at most {limit} runner(s) at once") };
+        let why = if uncounted {
+            "the containers already here cannot be counted".to_string()
+        } else {
+            format!("this Mac allows at most {limit} runner(s) at once")
+        };
         self.log(&format!("{}: Declined: {why}.", start.name));
         self.report(&start.id, RunnerEvent::Declined { reason: "local_limit".into() }).await;
     }
@@ -67,7 +70,11 @@ impl Engine {
     async fn launch(self: &Rc<Self>, start: &StartRunner, own: &Rc<Launch>) {
         let say = |line: &str| self.log(&format!("{}: {line}", start.name));
         self.log(&format!("Start requested: {}. Checking this Mac...", start.name));
-        let options = MeasureOptions { image_ref: &start.image_ref, docker_host: self.deps.docker_host.as_deref(), process_arch: &self.deps.process_arch };
+        let options = MeasureOptions {
+            image_ref: &start.image_ref,
+            docker_host: self.deps.docker_host.as_deref(),
+            process_arch: &self.deps.process_arch,
+        };
         let facts = collect_facts(&self.measure, &options).await;
         // A measurement cut short by the stop says nothing; nothing has been claimed, so there is nothing to undo.
         if own.stop_requested.get() || self.stopping() {
@@ -111,7 +118,10 @@ impl Engine {
             let network = self.docker.network_create(&start.id).await;
             if !network.ok() {
                 let said = network.stderr.trim();
-                let reason = format!("docker network create: {}", if said.is_empty() { format!("exit code {}", network.exit_code) } else { said.to_string() });
+                let reason = format!(
+                    "docker network create: {}",
+                    if said.is_empty() { format!("exit code {}", network.exit_code) } else { said.to_string() }
+                );
                 say(&format!("The container could not be started: {reason}"));
                 self.report(&start.id, RunnerEvent::StartFailed { reason: js_slice_end(&reason, 400).to_string() }).await;
                 return self.clean_up(&start.id, Some(&start.name), Some(own)).await;
@@ -130,7 +140,11 @@ impl Engine {
             spawn_local(async move { docker.run_runner(&name, &runner_id, &host_id, &image_id, jit_config).await })
         };
         let joined = |result: Result<CommandResult, tokio::task::JoinError>| {
-            result.unwrap_or_else(|error| CommandResult { exit_code: -1, stdout: String::new(), stderr: format!("docker run was not seen through: {error}") })
+            result.unwrap_or_else(|error| CommandResult {
+                exit_code: -1,
+                stdout: String::new(),
+                stderr: format!("docker run was not seen through: {error}"),
+            })
         };
 
         // `docker run` stays attached, so look for the container to report it started.
@@ -139,7 +153,11 @@ impl Engine {
         while result.is_none() && container_id.is_none() {
             let listed = self.docker.list(Some(&start.id)).await;
             if listed.ok() {
-                container_id = parse_container_list(&listed.stdout).into_iter().next().map(|container| container.container_id).filter(|id| !id.is_empty());
+                container_id = parse_container_list(&listed.stdout)
+                    .into_iter()
+                    .next()
+                    .map(|container| container.container_id)
+                    .filter(|id| !id.is_empty());
             }
             if container_id.is_none() {
                 tokio::select! {
@@ -176,7 +194,12 @@ impl Engine {
                 self.report(&start.id, RunnerEvent::ContainerStarted { container_id: start.name.clone() }).await;
             }
             say(&format!("Runner exited with code {}.", finished.exit_code));
-            self.report_then(&start.id, RunnerEvent::ContainerExited { exit_code: Some(i64::from(finished.exit_code)) }, Some(&own.exit_kept)).await;
+            self.report_then(
+                &start.id,
+                RunnerEvent::ContainerExited { exit_code: Some(i64::from(finished.exit_code)) },
+                Some(&own.exit_kept),
+            )
+            .await;
         }
         self.clean_up(&start.id, Some(&start.name), Some(own)).await;
     }
@@ -262,7 +285,10 @@ impl Engine {
         let name = current.as_ref().map(|launch| launch.name.as_str()).unwrap_or(runner_id);
         if job != JobProcess::None {
             let running = job == JobProcess::Running;
-            self.log(&format!("{name}: Not retiring: {}.", if running { "a job is running" } else { "cannot tell whether a job is running" }));
+            self.log(&format!(
+                "{name}: Not retiring: {}.",
+                if running { "a job is running" } else { "cannot tell whether a job is running" }
+            ));
             let reason = if running { "job_running" } else { "cannot_tell" };
             return self.report(runner_id, RunnerEvent::RetireDeclined { reason: reason.into() }).await;
         }

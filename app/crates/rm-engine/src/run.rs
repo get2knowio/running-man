@@ -18,7 +18,9 @@ use rm_protocol::isolation::{Isolation, IsolationResult};
 use rm_protocol::labels::is_runner_id;
 use rm_protocol::recovery::{Backoff, SLEEP_THRESHOLD_MS};
 use rm_protocol::verification::{EngineFacts, evaluate_engine};
-use rm_protocol::wire::{ContainerPresence, EngineReport, InventoryEntry, JournalEntry, PollCommand, PollRequest, ReconcileCause, RunnerEvent};
+use rm_protocol::wire::{
+    ContainerPresence, EngineReport, InventoryEntry, JournalEntry, PollCommand, PollRequest, ReconcileCause, RunnerEvent,
+};
 use tokio::sync::Notify;
 use tokio::task::spawn_local;
 use tokio_util::sync::CancellationToken;
@@ -534,7 +536,11 @@ impl Engine {
             own.released.set(true);
         }
         let prefix = name.map(|name| format!("{name}: ")).unwrap_or_default();
-        let said = if result.removed { "Cleanup complete.".to_string() } else { format!("Cleanup incomplete: {}", result.detail.as_deref().unwrap_or("")) };
+        let said = if result.removed {
+            "Cleanup complete.".to_string()
+        } else {
+            format!("Cleanup incomplete: {}", result.detail.as_deref().unwrap_or(""))
+        };
         self.log(&format!("{prefix}{said}"));
         self.report(runner_id, RunnerEvent::Cleanup { container_removed: result.removed, detail: result.detail }).await;
     }

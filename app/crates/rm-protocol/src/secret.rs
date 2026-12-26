@@ -108,7 +108,7 @@ mod tests {
         }
         impl<T: ?Sized> NotClone<()> for T {}
         struct Cloneable;
-        impl<T: ?Sized + Clone> NotClone<Cloneable> for T {}
+        impl<T: Clone> NotClone<Cloneable> for T {}
 
         // Each line stops compiling (ambiguous) if the type gains the trait.
         <HostToken as NotSerialize<_>>::checked();

@@ -278,7 +278,8 @@ fn is_translated(host: &HostFacts) -> bool {
 
 fn check_host(facts: &Facts) -> Outcome {
     let host = &facts.host;
-    let observed = format!("hw.optional.arm64={}, uname -m={}, chip={}", shown(&host.hw_optional_arm64), shown(&host.uname_m), shown(&host.chip));
+    let observed =
+        format!("hw.optional.arm64={}, uname -m={}, chip={}", shown(&host.hw_optional_arm64), shown(&host.uname_m), shown(&host.chip));
     let refused = |observed: String| {
         let message = format!("This Mac is not running natively on Apple Silicon ({observed}).");
         fail(RefusalCode::HostNotAppleSilicon, observed, message)
@@ -300,8 +301,9 @@ fn check_worker(facts: &Facts) -> Outcome {
     let host = &facts.host;
     let observed = format!("sysctl.proc_translated={}, process.arch={}", shown(&host.proc_translated), shown(&host.process_arch));
     if is(&host.proc_translated, "1") || (host.process_arch.is_some() && !is(&host.process_arch, "arm64")) {
-        let message =
-            format!("The worker is not a native ARM64 process ({observed}). Install the darwin-arm64 build and do not run it under Rosetta.");
+        let message = format!(
+            "The worker is not a native ARM64 process ({observed}). Install the darwin-arm64 build and do not run it under Rosetta."
+        );
         return fail(RefusalCode::WorkerTranslated, observed, message);
     }
     if !is(&host.proc_translated, "0") || !is(&host.process_arch, "arm64") {

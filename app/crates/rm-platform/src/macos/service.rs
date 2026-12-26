@@ -25,7 +25,11 @@ pub struct PathLocator;
 
 impl EngineLocator for PathLocator {
     fn locate(&self, path_env: &str) -> Option<PathBuf> {
-        path_env.split(':').filter(|directory| directory.starts_with('/')).map(PathBuf::from).find(|directory| directory.join("docker").exists())
+        path_env
+            .split(':')
+            .filter(|directory| directory.starts_with('/'))
+            .map(PathBuf::from)
+            .find(|directory| directory.join("docker").exists())
     }
 
     fn service_path(&self, engine_dir: &Path) -> String {
@@ -232,7 +236,8 @@ impl LoginItem for LaunchAgent {
         if !self.installed(which) {
             return Ok(None);
         }
-        let text = std::fs::read_to_string(self.plist_path()).map_err(|error| LoginError(format!("Could not read the login item: {error}")))?;
+        let text =
+            std::fs::read_to_string(self.plist_path()).map_err(|error| LoginError(format!("Could not read the login item: {error}")))?;
         let after = text.split("<key>ProgramArguments</key>").nth(1).unwrap_or("");
         let program = after.split("<string>").nth(1).and_then(|rest| rest.split("</string>").next());
         Ok(program.map(|program| PathBuf::from(program.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))))
@@ -241,7 +246,9 @@ impl LoginItem for LaunchAgent {
     fn unstable_location(&self, program: &Path) -> Option<String> {
         let path = program.to_string_lossy();
         if path.contains("/AppTranslocation/") {
-            return Some("macOS is running this app from a temporary copy. Move it to the Applications folder and open it from there.".into());
+            return Some(
+                "macOS is running this app from a temporary copy. Move it to the Applications folder and open it from there.".into(),
+            );
         }
         path.starts_with("/Volumes/").then(|| "This program is on a disk image or an external volume, which may not be there at the next login. Copy it to this Mac first.".into())
     }

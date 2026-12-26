@@ -65,7 +65,8 @@ impl Engine {
             return Ok(());
         }
         self.measuring.set(false);
-        *self.last_image.borrow_mut() = Some(LastImage { reference: image_ref.to_string(), id: verification.image.id.clone(), at: self.now() });
+        *self.last_image.borrow_mut() =
+            Some(LastImage { reference: image_ref.to_string(), id: verification.image.id.clone(), at: self.now() });
         if let Some(isolation) = &isolation {
             if self.isolation_said.get() != Some(isolation.result) {
                 self.log(&format!("{} ({})", isolation.result.sentence(), isolation.observed));

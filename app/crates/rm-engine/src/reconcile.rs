@@ -8,7 +8,8 @@ use rm_protocol::constants::{EXIT_KNOWN_UNITS, MAX_RECONCILE_ITEMS, MAX_RECONCIL
 use rm_protocol::labels::is_runner_id;
 use rm_protocol::verification::{CheckId, evaluate_engine};
 use rm_protocol::wire::{
-    ContainerItem, ContainerState, DecisionAction, EngineAccount, JournalEntry, NetworkItem, ReconcileCause, ReconcileRequest, ReconcileResult, Removed,
+    ContainerItem, ContainerState, DecisionAction, EngineAccount, JournalEntry, NetworkItem, ReconcileCause, ReconcileRequest,
+    ReconcileResult, Removed,
 };
 
 use crate::docker::{parse_container_list, parse_network_list, remove_containers};
@@ -29,10 +30,16 @@ impl Engine {
     /// Everything on this machine that carries the mark, as the engine lists it now.
     async fn measured(&self) -> Measured {
         let (listed, networks) = (self.measure.list(None).await, self.measure.networks(None).await);
-        let mut containers: Vec<ContainerItem> =
-            if listed.ok() { parse_container_list(&listed.stdout).into_iter().filter(|container| is_runner_id(&container.runner_id)).collect() } else { Vec::new() };
-        let mut nets: Vec<NetworkItem> =
-            if networks.ok() { parse_network_list(&networks.stdout).into_iter().filter(|network| is_runner_id(&network.runner_id)).collect() } else { Vec::new() };
+        let mut containers: Vec<ContainerItem> = if listed.ok() {
+            parse_container_list(&listed.stdout).into_iter().filter(|container| is_runner_id(&container.runner_id)).collect()
+        } else {
+            Vec::new()
+        };
+        let mut nets: Vec<NetworkItem> = if networks.ok() {
+            parse_network_list(&networks.stdout).into_iter().filter(|network| is_runner_id(&network.runner_id)).collect()
+        } else {
+            Vec::new()
+        };
         let whole = containers.len() <= MAX_RECONCILE_ITEMS && nets.len() <= MAX_RECONCILE_ITEMS;
         containers.truncate(MAX_RECONCILE_ITEMS);
         nets.truncate(MAX_RECONCILE_ITEMS);
@@ -161,13 +168,18 @@ impl Engine {
                     removed.push(Removed { runner_id: decision.runner_id.clone(), removed: result.removed, detail: result.detail });
                 }
                 DecisionAction::Leave => {
-                    self.log(&format!("{}: Left alone: the server has no record of it. See `running-man-worker cleanup`.", decision.runner_id));
+                    self.log(&format!(
+                        "{}: Left alone: the server has no record of it. See `running-man-worker cleanup`.",
+                        decision.runner_id
+                    ));
                 }
                 // `keep`, and anything this version does not know: nothing here is removed on a word it does not understand.
                 DecisionAction::Keep | DecisionAction::Other => {
                     if current.is_none() && decision.action == DecisionAction::Keep {
-                        let kept =
-                            request.containers.iter().find(|container| container.runner_id == decision.runner_id && container.state == ContainerState::Running);
+                        let kept = request
+                            .containers
+                            .iter()
+                            .find(|container| container.runner_id == decision.runner_id && container.state == ContainerState::Running);
                         if let Some(container) = kept {
                             self.adopt(container);
                         }
