@@ -14,7 +14,7 @@ fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| item.to_string()).collect()
 }
 
-// inventory: B-083 B-087 B-091 B-094 B-180 B-210 B-220 B-221
+// inventory: B-083 B-087 B-091 B-094 B-180 B-210 B-220 B-221 B-089
 #[test]
 fn runs_exactly_the_allowed_container_by_image_id_then_cleans_up() {
     run_local(async {
@@ -102,7 +102,7 @@ impl Rig {
     }
 }
 
-// inventory: B-084 B-086
+// inventory: B-084 B-086 B-085
 #[test]
 fn claims_after_a_failed_local_check_so_the_server_records_the_refusal() {
     run_local(async {
@@ -384,7 +384,7 @@ fn runs_a_start_that_arrives_while_the_previous_launch_is_still_winding_down() {
     });
 }
 
-// inventory: B-185 B-180
+// inventory: B-185 B-180 B-135
 #[test]
 fn keeps_how_a_run_ended_while_the_server_is_unreachable_and_sends_it_in_order_afterwards() {
     run_local(async {

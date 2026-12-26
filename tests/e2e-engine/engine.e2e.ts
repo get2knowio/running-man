@@ -144,6 +144,22 @@ async function deployment(mac = new FakeMac()) {
 const NATIVE = process.arch === "arm64";
 
 describe("the Rust engine against the real server", () => {
+  // inventory: B-005 B-235
+  test("each of SIGINT, SIGTERM and SIGHUP ends a held poll at once, with exit 0", async () => {
+    const d = await deployment();
+    expect((await d.engine(["pair", d.offer.token, "--allow-insecure-loopback", "--token-store", "file"])).exitCode).toBe(0);
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+      const run = d.start();
+      // Polling: it has reconciled, and its socket answers.
+      await until(async () => JSON.parse((await d.engine(["status", "--json"])).stdout).engine !== null);
+      const asked = Date.now();
+      run.child.kill(signal);
+      expect(await run.ended()).toBe(0);
+      expect(Date.now() - asked).toBeLessThan(5000);
+      expect(d.output.at(-2)).toEndWith("Stopped.\n");
+    }
+  }, 60_000);
+
   test.if(NATIVE)("pairs, passes the checks, runs a job to completion and stops on SIGTERM; the secrets stay where they belong", async () => {
     const d = await deployment();
 

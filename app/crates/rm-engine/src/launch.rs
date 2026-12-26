@@ -304,7 +304,7 @@ impl Engine {
 mod tests {
     use super::leading_integer;
 
-    // inventory: B-141
+    // inventory: B-156
     #[test]
     fn an_exit_code_is_the_whole_number_the_output_begins_with() {
         assert_eq!(leading_integer("0\n"), Some(0));

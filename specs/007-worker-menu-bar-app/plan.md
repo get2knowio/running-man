@@ -243,3 +243,18 @@ No constitution violations to justify. Three choices add weight and are delibera
 | Two processes and a local protocol | FR-006, FR-007 by construction | One process cannot guarantee that a GUI fault spares the loop, and changes who supervises the engine |
 | Bundled SQLite in the engine for one lock | It is the lock the installed old worker already honours | An ordinary file lock was measured **not** to exclude the old worker |
 | Keeping the old worker, take-over and rollback for a while | The owner asked for a tested way back; there is no live baseline | Replacing in one step would leave no recovery if a missed behaviour shows up on the only Mac that runs this |
+
+## Corrections after the first slice (engine and command line)
+
+What the implementation found that the design above says differently. The design text is left as written; these lines win.
+
+- **The end-to-end suite needs arm64.** The engine reports the architecture it was built for (it is measured, never set), so on an x64 runner the real server refuses it (`worker_translated`). CI therefore runs the `engine` job on `ubuntu-latest` *and* `ubuntu-24.04-arm`: the first shows the refusal, the second runs a job to completion. Research R14's "runs on the ordinary Linux CI runner" holds only for the refusal.
+- **Stand-in tools.** There is no `fake-docker` binary. `tests/e2e-engine/stand-in.ts` hands each `docker` / `sysctl` / … call (argv, standard input, added environment) to the TypeScript `FakeMac` in the test process — the fake the old worker's tests use. It does not yet refuse unknown argv.
+- **`CommandRunner` is in `rm-platform`** (`exec.rs`), because the macOS credential store and login item run commands; `rm-engine` re-exports it.
+- **No `interprocess`, no `clap`.** The local channel is tokio's Unix socket behind `rm-platform`; arguments are read by a small parser that reproduces Node's `parseArgs` errors, which the old worker's output depends on.
+- **TLS** uses rustls with the `ring` provider.
+- **The agent's `PATH`** keeps `/usr/local/bin`, as 0.4.0 writes it (contracts/worker-cli.md leaves it out).
+- **Vector files** are arrays of `{function, source, cases}`; the worker's timing constants are read from its source by `scripts/protocol-vectors.ts` rather than exported, so `worker/` is unchanged.
+- **Exchange fixtures** are checked on the engine side in `rm-engine/tests/fixtures.rs` (requests and answers in one test), not in `rm-protocol/tests/fixtures.rs` and `rm-engine/tests/requests.rs`.
+- **One behaviour differs on purpose beyond Δ1–Δ5**: a kept (adopted) container whose wait failed and which is gone *after this engine itself stopped it* is reported with exit 137, not `null`.
+- **Windows job**: builds the workspace and tests `rm-protocol` only, until the engine's tests have been run there.

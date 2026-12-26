@@ -454,7 +454,7 @@ fn status_moves_a_token_an_earlier_version_left_in_the_file() {
     });
 }
 
-// inventory: B-200 B-201 B-202 B-204
+// inventory: B-200 B-201 B-202
 #[test]
 fn cleanup_asks_first_refuses_while_run_is_active_and_works_unpaired() {
     run_local(async {
