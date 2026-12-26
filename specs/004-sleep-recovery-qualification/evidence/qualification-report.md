@@ -38,10 +38,10 @@ Job links are written as `<owner>/<repo>/actions/runs/<id>`. **G / D / R** are t
 | Q-05 | amd64-only image refused (002 quickstart C) — issue #16 | refused with the image reason; zero runners in GitHub | — | — | — | live | **PENDING** | 002 SC-004 |
 | Q-06 | Representative trusted ARM64 build after the smoke job | native build and tests pass; AArch64 build product | — | — | — | live | **PENDING** | SC-016 |
 | Q-07 | Two-slot behaviour (003 quickstart B, steps 1–13) | as 003's evidence table | **Reported by the operator, not verified by us** (2026-12-25, 0.4.0 from `6f8fef4`, OrbStack, server on the same Mac; details in 003 `evidence/README.md`). Steps 2–5 and 7–12 as expected; step 13 ended drained, done by freezing the worker (`SIGSTOP`/`SIGCONT`) instead of Wi-Fi off. **Step 6 failed on network isolation**: a connection from one runner container to the other was refused at once, so the other answered. Not attempted, still **PENDING**: the `422 above_local_maximum` refusal (step 1) and the count of host token and server address in a runner's environment (step 6) | — | — | live | **FAILED** (step 6, isolation between runners, on this engine); steps 1 and 6 partly **PENDING** | 003 SC-001…SC-013 |
-| Q-08 | Sleep 3 min with two idle runners | offline ≤ 90 s with last-known state; same two runners kept; G=D=R=2 | — | — | — | live | **PENDING** | SC-001, SC-007 |
-| Q-09 | Sleep 30 min with two idle runners | withdrawn at 10 min; leftovers removed first; two new runners ≤ 3 min; never > 2 | — | — | — | live | **PENDING** | SC-002 |
-| Q-10 | Sleep 1 min during a job | job survives on the same runner, `success` | — | — | — | live | **PENDING** | SC-003 |
-| Q-11 | Sleep 20 min during a job | job survives, or is shown interrupted with a correct link and is never re-run | — | — | — | live | **PENDING** | SC-004 |
+| Q-08 | Sleep 3 min with two idle runners | offline ≤ 90 s with last-known state; same two runners kept; G=D=R=2 | — | — | — | live | **PENDING** (not planned: the operator chose on 2026-12-26 not to put this Mac to sleep) | SC-001, SC-007 |
+| Q-09 | Sleep 30 min with two idle runners | withdrawn at 10 min; leftovers removed first; two new runners ≤ 3 min; never > 2 | — | — | — | live | **PENDING** (not planned: the operator chose on 2026-12-26 not to put this Mac to sleep) | SC-002 |
+| Q-10 | Sleep 1 min during a job | job survives on the same runner, `success` | — | — | — | live | **PENDING** (not planned: the operator chose on 2026-12-26 not to put this Mac to sleep) | SC-003 |
+| Q-11 | Sleep 20 min during a job | job survives, or is shown interrupted with a correct link and is never re-run | — | — | — | live | **PENDING** (not planned: the operator chose on 2026-12-26 not to put this Mac to sleep) | SC-004 |
 | Q-12 | Container engine restart during a job | engine unavailable shown; job interrupted; leftovers removed; two fresh runners | — | — | — | live | **PENDING** | SC-004, SC-006 |
 | Q-13 | Server restart during a job | job untouched; nothing started before the Mac reported; no extra runner | — | — | — | live | **PENDING** | SC-003 |
 | Q-14 | Worker killed during a job | service restarts it; container adopted; job `success` | — | — | — | live | **PENDING** | FR-020 |
@@ -59,7 +59,7 @@ Job links are written as `<owner>/<repo>/actions/runs/<id>`. **G / D / R** are t
 | Q-26 | Complete removal | nothing left in GitHub, on the Mac or on the server host | — | — | — | live | **PENDING** | SC-015 |
 | Q-27 | Evidence exported and report completed; counts after every check recorded and equal to expected | every row above has G, D and R filled in; export saved | — | — | — | live | **PENDING** | SC-017 |
 
-All of Q-01 to Q-27 are required for the summary to read "qualified".
+All of Q-01 to Q-27 are required for the summary to read "qualified". On 2026-12-26 the operator chose not to run the sleep checks (Q-08 to Q-11, and the sleep parts of Q-15, Q-16 and Q-19) on this Mac; they stay PENDING, so this installation cannot be reported as qualified for sleep recovery. Sleep and wake are covered by simulated rows only.
 
 ## 3. Optional checks (do not affect the summary)
 
