@@ -1,0 +1,209 @@
+# Data Model: A Pool of Runner Hosts, and the Dashboard's Own Host as One of Them
+
+Changes relative to the schema of 0.5.0 (`src/db/schema.ts`, migrations 1–6). Increment A is **migration 7**; increment B is **migration 8**. Both are appended to the migrations array, run in one transaction each, start nothing and write nothing to GitHub.
+
+"Offering" is one of a host's `<os>/<arch>/<method>` triples, for example `linux/arm64/docker-container`. `LINUX_ARM64` below stands for that literal string.
+
+## Migration 7 (increment A) — `PRAGMA user_version` 6 → 7
+
+In order:
+
+1. `DROP INDEX hosts_one_active` — the single-host constraint.
+2. `hosts`: add `name`, `deployment_label`, `kind`, `os`, `offerings_reported_at`.
+3. Back-fill every host row: `name` ← `display_name`; `deployment_label` ← `settings.deployment_label`.
+4. Create `hosts_name_active`, `hosts_label_active`, `hosts_hardware_active`, `hosts_one_built_in` (unique, each `WHERE revoked_at IS NULL`).
+5. Create `host_offerings`; insert one row, `LINUX_ARM64`, `source = 'implied'`, for every host that is not revoked.
+6. Rebuild `capacity` with `(host_id, offering)` as its key: create `capacity_v7` with every column of today's `capacity` plus `offering`; copy every row with `offering = LINUX_ARM64`; drop `capacity`; rename.
+7. `runners`: add `offering TEXT NOT NULL DEFAULT 'linux/arm64/docker-container'`.
+8. `capacity_events`: add `offering TEXT`.
+9. `pairing_codes`: add `name`, `deployment_label`.
+10. `job_observations`: add `own_host_id`; back-fill from `runners.host_id` where `own_runner` is set.
+
+Nothing is deleted except the index and the old shape of `capacity`. `settings.deployment_label` stays as a column and is read from now on only as the default label offered for the first host of an installation that has none. A test migrates a database as 0.5.0 leaves it — with one paired host, enabled, with runners and a hold — and asserts that the host, its capacity row (column for column), its runners and its events are unchanged, that `hosts.reconcile_state` is untouched, and that no request reaches the fake GitHub.
+
+## Migration 8 (increment B) — `PRAGMA user_version` 7 → 8
+
+1. `hosts`: add `dashboard_max`, `resources`, `resources_at`, `engine_access`, `engine_access_at`, `boundary`, `boundary_at`, `runner_cpus_milli`, `runner_memory_mb`, `runner_pids`, `cleanup_requested_at`, `cleanup_confirmed_at`.
+2. Create `local_host` (single row) and insert it with `state = 'off'`.
+
+Additive only. If the owner declines increment B, migration 8 is never written.
+
+## Tables
+
+### `hosts` (extended)
+
+| Column | Type | Migration | Meaning and rules |
+| --- | --- | --- | --- |
+| `name` | TEXT | 7 | The operator's name for the host. 1–64 characters, trimmed, no control characters. Unique without regard to case among hosts not revoked (`hosts_name_active`). Default at pairing: the machine's own name as the worker reported it (`display_name`), made unique with a numeric suffix. A handle, never evidence of anything |
+| `deployment_label` | TEXT | 7 | The host's own label. Form as `shared/labels.ts` `LABEL_PATTERN`; must not be a reserved label ([contracts/labels.md](./contracts/labels.md) §2). Unique without regard to case among hosts not revoked (`hosts_label_active`). Changed only while every offering of the host is drained |
+| `kind` | TEXT NOT NULL DEFAULT `'paired'`, `CHECK (kind IN ('paired','built_in'))` | 7 | How it registered: by a pairing command, or by the built-in enrolment. At most one `built_in` not revoked (`hosts_one_built_in`). Never derived from a name |
+| `os` | TEXT, `CHECK (os IS NULL OR os IN ('darwin','linux'))` | 7 | The host's own operating system as its worker measured it. `NULL` for a host paired by a worker older than this release, which was necessarily macOS |
+| `offerings_reported_at` | INTEGER | 7 | When the worker last sent its set of offerings. `NULL`: never (an older worker) |
+| `hardware_id_hash` | (existing) | — | Now unique among hosts not revoked (`hosts_hardware_active`): the same machine cannot be paired twice |
+| `max_runners`, `max_runners_reported_at` | (existing) | — | The host's total maximum **as set on that machine**. Used for `kind = 'paired'` |
+| `dashboard_max` | INTEGER, `CHECK (dashboard_max IS NULL OR dashboard_max BETWEEN 0 AND 8)` | 8 | The total maximum of the built-in host, set in the dashboard. `NULL` ≡ 0. Used for `kind = 'built_in'` only |
+| `resources`, `resources_at` | TEXT (JSON), INTEGER | 8 | The last resource report: `{cpus, memoryBytes, memoryAvailableBytes, engineCpuLimit, engineMemoryLimitBytes, source}` |
+| `engine_access`, `engine_access_at` | TEXT (JSON), INTEGER | 8 | What the worker measured about its engine: `{form, engineId, nested, rootless, foreignContainers, listensOnNetwork, workerHoldsServerSecrets, workerMountsServerData}` |
+| `boundary`, `boundary_at` | TEXT (JSON), INTEGER | 8 | The boundary findings: one of `reached` / `not_reached` / `not_measured` for each of `engine_socket`, `engine_network`, `server`, `private_networks`, `metadata`, `mounts`, `environment`, `internet` |
+| `runner_cpus_milli` | INTEGER, `CHECK (… BETWEEN 1000 AND 16000)` | 8 | Processor limit per runner, in thousandths. Default 2000 |
+| `runner_memory_mb` | INTEGER, `CHECK (… BETWEEN 1024 AND 65536)` | 8 | Memory limit per runner. Default 4096 |
+| `runner_pids` | INTEGER, `CHECK (… BETWEEN 256 AND 32768)` | 8 | Process limit per runner. Default 4096 |
+| `cleanup_requested_at`, `cleanup_confirmed_at` | INTEGER | 8 | Disabling: when the worker was asked to remove everything it made, and when it said it had |
+
+`display_name`, `model`, `chip`, `os_version`, `hw_arch`, `worker_version` stay what the worker reported at pairing. `isolation` (migration 5) stays the runner-to-runner measurement.
+
+### `host_offerings` (new, migration 7)
+
+Primary key `(host_id, offering)`.
+
+| Column | Type | Meaning and rules |
+| --- | --- | --- |
+| `host_id` | TEXT NOT NULL → `hosts(id)` | |
+| `offering` | TEXT NOT NULL | `<os>/<arch>/<method>`, built from the three columns below, lower case |
+| `runner_os` | TEXT NOT NULL | `linux` (later `macos`) — as reported |
+| `runner_arch` | TEXT NOT NULL | `arm64` or `x64` — as reported |
+| `execution_method` | TEXT NOT NULL | `docker-container` (later `tart-vm`) — as reported |
+| `source` | TEXT NOT NULL, `CHECK (source IN ('reported','implied'))` | `implied`: the worker is older than this release and reports no offerings; it has exactly the one that worker version can verify (FR-017). `reported`: sent by the worker |
+| `first_reported_at`, `last_reported_at` | INTEGER NOT NULL | |
+| `withdrawn_at` | INTEGER | Set when a report from this host no longer lists the offering; cleared when it is listed again |
+| `offering_max` | INTEGER, `CHECK (offering_max IS NULL OR offering_max BETWEEN 0 AND 8)` | A maximum of this offering's own, as the host reported it. `NULL`: none |
+| `offering_max_reported_at` | INTEGER | |
+| `measured` | TEXT NOT NULL DEFAULT `'{}'` | The measurements behind the offering, through the redaction guard, at most 2 KB |
+
+Whether an offering is **known** (this release can verify and launch it) is not stored: it is `shared/offerings.ts` `KNOWN_OFFERINGS` (see "Known offerings"). A row whose `offering` is not known is shown and never launched.
+
+### `capacity` (re-keyed, migration 7)
+
+Primary key `(host_id, offering)`. Every other column, `CHECK` and default is exactly as in 0.5.0 (`enabled`, `target`, `ever_enabled`, `drain_requested_at`, `drained_confirmed_at`, `launch_failures`, `next_launch_at`, `last_failure_reason`, `updated_at`, `updated_by`, `hold_kind`, `hold_code`, `hold_detail`, `hold_since`, `hold_image_id`, `last_failure_code`, `same_code_failures`, `retry_of`).
+
+- A row is created, not enabled and with `target = 1`, when a host is paired (for each offering in its first report, or the implied one) and when a host first reports a further known offering.
+- `capacity.target`: 1–8 (`CHECK`, as today). At write time also ≤ the offering's `offering_max` where set, and the host's rows together ≤ the host's maximum ("Host allocation").
+- `capacity.hold_kind` gains the value `boundary` in increment B (the built-in host's findings, FR-058). The column has no `CHECK`.
+- `updated_by` keeps the system actor `mac-limit` for existing rows; new writes use `host-limit` (a host's own maximum) and `offering-limit`. Evidence treats all three as system actors.
+
+### `capacity_events` (extended, migration 7)
+
+`offering TEXT` — which offering of the host the event concerns; `NULL` for events about the host as a whole and for every row written before migration 7 (which were all `LINUX_ARM64`).
+
+### `runners` (extended, migration 7)
+
+`offering TEXT NOT NULL DEFAULT 'linux/arm64/docker-container'`. `runner_os`, `runner_arch`, `execution_method` (002) are written from the offering the runner was started for instead of literals; `labels` from [contracts/labels.md](./contracts/labels.md) §1. Increment B: the limits a runner was started with are recorded in its `runner_events` `launch_claimed` entry (`{cpusMilli, memoryMb, pids}`), not in new columns.
+
+### `pairing_codes` (extended, migration 7)
+
+`name TEXT`, `deployment_label TEXT` — what the operator chose for the host this code will pair. Validated when the code is created and again when it is redeemed (another host may have taken the label meanwhile: the pairing is then refused with that reason and the code is not consumed).
+
+### `job_observations` (extended, migration 7)
+
+`own_host_id TEXT` — the host of the runner in `own_runner`, set when `own_runner` is set and never re-derived. `asked_for = 'own'` now means "some own label set contained the job's labels when first seen" ([contracts/labels.md](./contracts/labels.md) §4).
+
+### `local_host` (new, migration 8; single row, `CHECK (id = 1)`)
+
+| Column | Type | Meaning and rules |
+| --- | --- | --- |
+| `state` | TEXT NOT NULL DEFAULT `'off'`, `CHECK (state IN ('off','enabling'))` | What the operator asked for while no built-in host exists. `enabling` lasts until a built-in host is paired or 10 minutes pass, then returns to `off` |
+| `enable_requested_at`, `enable_requested_by` | INTEGER, TEXT | |
+| `offer`, `offer_at` | TEXT (JSON), INTEGER | The built-in worker's last offer: its version, measured facts, offerings, resources, engine access, and what it found about itself. Through the redaction guard |
+| `refusal` | TEXT | Why the last enrolment attempt was refused, as a reason code |
+| `failed_attempts`, `locked_until` | INTEGER | Attempts with a wrong secret; no offer is accepted before `locked_until` |
+
+No secret is stored. The enrolment secret exists only in the environment of the server and of the built-in worker; the host credential is stored as every host's is (`hosts.token_hash`).
+
+### `settings`
+
+`deployment_label`: no longer the label of anything; the default for a first host only. `runner_image`: unchanged, one for all hosts.
+
+### `security_events`
+
+Gains kinds `pair_refused_duplicate_machine`, `pair_refused_ceiling`, and in increment B `local_enroll_refused` (with the reason, never the secret).
+
+## Known offerings (code, not a table) — `shared/offerings.ts`
+
+| Offering | Operating-system label | Architecture label | Method label | Native check | Launch | This release |
+| --- | --- | --- | --- | --- | --- | --- |
+| `linux/arm64/docker-container` | `linux` | `ARM64` | `docker-container` | `evaluateNative('arm64', facts)` | container, platform `linux/arm64` | known |
+| `linux/x64/docker-container` | `linux` | `X64` | `docker-container` | `evaluateNative('x64', facts)` | container, platform `linux/amd64` | known |
+| `macos/arm64/tart-vm` | `macOS` | `ARM64` | `tart-vm` | — | — | **not known**; feature 005 adds this row |
+
+The architecture of an offering is the one the host measured for itself **and** for its engine; a worker never reports an offering whose architecture differs from the machine's (that would be emulation).
+
+## State machines
+
+### Host (derived, not stored)
+
+`paired, never reported` → `reconciling` → `in contact` ⇄ `out of contact`; any → `revoked`. Exactly 004's states, now one per host. A restart of the server sets `reconcile_state = 'required'` on every host not revoked, as today.
+
+### Offering of a host (derived)
+
+| State | When |
+| --- | --- |
+| `not supported` | the offering is not in `KNOWN_OFFERINGS` |
+| `no longer offered` | `withdrawn_at` is set |
+| otherwise | 003's and 004's pool status for its `capacity` row — `off`, `starting`, `ready`, `draining`, `drained`, `held`, `backing off` — unchanged |
+
+### Local host (derived from `local_host` and `hosts`; increment B)
+
+| State | When (first match) |
+| --- | --- |
+| `enabled` | a host with `kind = 'built_in'` and not revoked exists |
+| `cannot_enable` | a recent offer exists and a precondition fails: the worker holds a server secret or the server's data; the engine is not its own; no offering is known; the identity header is trusted without a shared secret; the enrolment secret is unset or short |
+| `enabling` | `state = 'enabling'` and a recent offer exists |
+| `offered` | an offer was received within the last 2 minutes |
+| `not_offered` | none was |
+
+## Derived values
+
+### Host allocation (FR-021, FR-022, FR-025)
+
+```text
+hostMax      = kind = 'paired'  ? (hosts.max_runners ?? 1)
+             : kind = 'built_in' ? min(hosts.dashboard_max ?? 0, carried(resources, limits))
+wanted(o)    = capacity.enabled && !draining && !withdrawn && known(o) ? min(capacity.target, offering_max ?? 8) : 0
+invariant    : Σ wanted(o) over the host's offerings ≤ hostMax
+```
+
+When the invariant would break (a maximum fell), targets are lowered — the offering with the latest `updated_at` first — never below 1, and each change is a `limit_lowered_target` event. With one offering per host this is today's rule. The planner (`shared/capacity.ts`) is called per offering with `localMax = hostMax − Σ wanted(other offerings of the host)`.
+
+### What the measured resources carry (FR-053; increment B)
+
+```text
+cpus     = min(resources.cpus, resources.engineCpuLimit ?? ∞)
+memory   = min(resources.memoryBytes, resources.engineMemoryLimitBytes ?? ∞)
+reserve  = max(2 GiB, memory / 4)
+carried  = min( floor(cpus * 1000 / runner_cpus_milli), floor((memory − reserve) / (runner_memory_mb MiB)), 8 )
+```
+
+No resource report ⇒ `carried = 0`.
+
+### Own label sets (FR-037)
+
+One set per (host not revoked, offering that is known and not withdrawn): `labelsOf(offering, host.deployment_label)`. Compared without regard to case. See [contracts/labels.md](./contracts/labels.md) §4 for classification, the switch state and destination validation.
+
+### Eligible hosts of a job (FR-041, FR-042)
+
+Every (host, offering) whose own label set contains all of the job's labels. Empty ⇒ "no host offers this" (unless a destination holds exactly those labels). For each eligible host: can take work now, or the first reason of: out of contact; not yet reconciled; not enabled; draining; held; backing off; full.
+
+### Launch gate (FR-026, FR-058)
+
+004's gate per host, then per offering: the host has reported and is reconciled; the offering is known and not withdrawn; the check for this offering and image has passed; no hold. Increment B adds for `kind = 'built_in'`: `boundary` has no `reached` and no `not_measured` among `engine_socket`, `engine_network`, `server`, `private_networks`, `mounts`, `environment`; `engine_access` shows the engine is the worker's own.
+
+## Dashboard snapshot (changes to the 0.5.0 shape)
+
+- `host`, `capacity`, `counts` (singular) are **replaced** by `hosts: HostView[]`, ordered by pairing time.
+- `HostView` = today's `HostView` + `{ id, name, deploymentLabel, kind, os, maximum: { value, setOn: 'host' | 'dashboard' }, offerings: OfferingView[], counts, recovery }`.
+- `OfferingView` = `{ offering, os, arch, method, labels, known, withdrawnAt, offeringMax, capacity: CapacityView | null }` — `capacity` is today's `CapacityView` for that row.
+- `pool` = `{ hosts, hostCeiling: 16, runners: { wanted, idle, busy } }` — totals only.
+- `settings` = `{ runnerImage, defaultDeploymentLabel }`.
+- `cloud.ownLabelSets` replaces `cloud.ownLabels`; `cloud.availability.hosts[]`; unserved jobs gain `eligible: { hostId, name, reason | null }[]` and the class `no_host_offers`; savings gain `byHost[]`.
+- Increment B: `localHost: { state, reasons[], offer: { at, arch, engine, resources } | null, notice }`; on the built-in `HostView`: `resources`, `limits`, `carried`, `engineAccess`, `boundary`.
+- No field carries a credential, the enrolment secret, or anything derived from one.
+
+## Redacted evidence
+
+- Pool and qualification exports take a host id, or cover all hosts; each host appears as `host-1`, `host-2`, … in pairing order unless names are asked for. Deployment labels are withheld unless asked for (they are chosen by the operator and may identify).
+- Each runner entry carries its offering, operating system, architecture, method (002 FR-033) and its host's replacement name.
+- Increment B adds for the built-in host: resource reports, limits, engine access, boundary findings with times, the enabling and disabling events with the operator's identity replaced. Never the enrolment secret or the credential.
+
+## Corrections made during implementation
+
+(None yet — nothing is implemented.)

@@ -1,0 +1,42 @@
+# Contract: Operator API (changes to 0.5.0's)
+
+All routes are under `/api`, behind the existing operator authentication, and answer with the snapshot unless stated. The singular routes of 0.5.0 are **replaced**: the dashboard ships with the server, and no other client is supported. `:hostId` must name a host that is not revoked (`404 host_not_found` otherwise); `:offering` is the URL-encoded offering key.
+
+## Increment A
+
+| Route | Replaces | Behaviour |
+| --- | --- | --- |
+| `GET /api/state`, `GET /api/events` | same | The snapshot of [data-model.md](../data-model.md) "Dashboard snapshot": `hosts[]`, `pool`, no singular `host` |
+| `POST /api/pairing` | same | Body `{ name?, deploymentLabel? }`. Issues a single-use command for a **new** host whether or not others are paired. Defaults: a free name; a free label (`settings.deployment_label` for the first host, else `running-man-<n>`). `409 label_taken`, `409 name_taken`, `400 label_invalid` (with the reason, including a reserved label), `409 host_ceiling`. Answer `{ command, expiresAt, name, deploymentLabel }` |
+| `PUT /api/hosts/:hostId` | `PUT /api/settings` (label part) | Body `{ name?, deploymentLabel? }`. The label only while every offering of that host is drained (`409 host_not_drained`). Re-derives the cloud switch state (006 FR-020) |
+| `DELETE /api/hosts/:hostId` | `DELETE /api/host` | Unpair. Today's conditions, for that host's runners only. Other hosts are not consulted |
+| `POST /api/hosts/:hostId/revoke` | `POST /api/host/revoke` | Body `{ confirmBusy }`. Today's behaviour for that host |
+| `PUT /api/hosts/:hostId/offerings/:offering/capacity` | `PUT /api/capacity` | Body as today (`enabled`, `target`, `drain`). `409 offering_not_supported`, `409 offering_withdrawn`, `409 over_host_maximum` (with the figures), `409 over_offering_maximum` |
+| `PUT /api/hosts/:hostId/capacity` | — | Body `{ drain: true \| false }` only: Drain or Resume every offering of the host |
+| `POST /api/hosts/:hostId/offerings/:offering/retry` | `POST /api/capacity/retry` | Release a hold for one attempt |
+| `GET /api/hosts/:hostId/evidence?since=` | `GET /api/capacity/evidence` | That host's redacted pool evidence |
+| `GET /api/evidence/qualification` | same | Covers every host; each under a replacement name |
+| `PUT /api/settings` | same | `{ runnerImage }` only. `409 hosts_not_drained` with `hosts: [{id, name}]` |
+| `PUT /api/github/repo` | same | Additionally `409 hosts_not_drained` naming the hosts |
+| `GET /api/runners/:id`, `…/stop`, `…/cleanup`, `…/evidence` | same | The record names its host and offering |
+| `GET /api/cloud`, `/api/cloud/*` | same | Shapes change as in [labels.md](./labels.md) §4: `ownLabelSets`, `availability.hosts[]`, unserved `eligible[]` and class `no_host_offers`, savings `byHost[]`, warning `destination_also_served_by_host` |
+
+Errors keep the existing shape `{ error, message, … }`. A request that names a host never changes another host.
+
+## Increment B
+
+| Route | Behaviour |
+| --- | --- |
+| `POST /api/local-host/enable` | Body `{ confirm: "jobs-run-next-to-credentials" }`. Sets `local_host.state = 'enabling'`. `409 cannot_enable` with `reasons[]` ([local-host.md](./local-host.md) §4); `409 already_enabled`; `400 confirmation_required` when the confirmation text is absent |
+| `POST /api/local-host/cancel` | Returns `enabling` to `off` |
+| `POST /api/local-host/disable` | Body `{ confirmBusy }`. Runs [local-host.md](./local-host.md) §8. `409 job_running` with the jobs when `confirmBusy` is false and a runner is busy |
+| `POST /api/local-host/confirm-removed` | The operator states the deployment's local-host part is gone; clears the outstanding clean-up |
+| `PUT /api/hosts/:hostId/maximum` | Built-in host only (`409 maximum_set_on_host` otherwise). Body `{ maximum }`, 0–8. `409 not_carried` with `{ cpus, memoryBytes, reserveBytes, perRunner, carried }` |
+| `PUT /api/hosts/:hostId/limits` | Built-in host only, while drained. Body `{ cpusMilli, memoryMb, pids }` within the bounds of [data-model.md](../data-model.md); lowers the maximum when no longer carried |
+| `POST /api/hosts/:hostId/measure` | Built-in host only. Queues `measure_boundary` |
+
+Every route of increment A applies to the built-in host once it is enabled, except `DELETE /api/hosts/:hostId` and `…/revoke`, which answer `409 use_disable` for it.
+
+## What no route does
+
+No route takes or returns a credential, the enrolment secret or a one-job configuration. No route lets an operator state a host's operating system, architecture or offerings. No route starts or stops a service of the deployment.
