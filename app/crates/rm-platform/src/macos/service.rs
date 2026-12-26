@@ -167,7 +167,7 @@ impl LaunchAgent {
     }
 
     /// There may be none.
-    async fn unload(&self) -> Result<(), LoginError> {
+    pub async fn unload(&self) -> Result<(), LoginError> {
         self.launchctl(argv!["bootout", self.target().await?]).await;
         match self.ended(|state| state == ServiceState::NotLoaded).await? {
             Stopped::Ended => Ok(()),
@@ -175,7 +175,8 @@ impl LaunchAgent {
         }
     }
 
-    async fn bootstrap(&self) -> Result<(), LoginError> {
+    /// Loads the agent's file as it is on disk.
+    pub async fn bootstrap(&self) -> Result<(), LoginError> {
         let result = self.launchctl(argv!["bootstrap", self.domain().await?, self.plist_path().to_string_lossy()]).await;
         Self::check(&result, "launchctl bootstrap")
     }
