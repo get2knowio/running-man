@@ -161,9 +161,10 @@ describe("run", () => {
     await until(() => mac.containers.size === 1);
     mac.stuck = true;
     await h.operator("POST", `/api/runners/${id}/stop`, {});
-    await until(() => mac.dockerCalls.some((call) => call[1] === "rm"));
-    // The runner process ends but the container stays behind.
+    // The runner's own container: the isolation probe has removed one of its own before this.
     const container = [...mac.containers.values()][0]!;
+    await until(() => mac.dockerCalls.some((call) => call[1] === "rm" && call.at(-1) === container.id));
+    // The runner process ends but the container stays behind.
     container.exit(137);
     await until(async () => (await runner(h, id)).containerRemoved === false);
     mac.stuck = false;
@@ -248,11 +249,19 @@ describe("run", () => {
     const { name } = await runner(h, id);
     h.github.takeJob(name);
     await h.reconciler.tick();
-    // Long enough for a poll that says the container is running to be held.
-    await Bun.sleep(60);
-    h.github.completeJob(name);
-    mac.exitRunner(0);
+    // The run ends just as a poll that says the container is running reaches the server, which holds it.
+    let ended = false;
+    h.app.request = ((original) => (...args: Parameters<typeof original>) => {
+      const poll = String(args[0]).endsWith("/poll") ? JSON.parse(String(args[1]?.body)) : null;
+      if (!ended && poll?.runners.some((r: any) => r.runnerId === id && r.container === "running")) {
+        ended = true;
+        h.github.completeJob(name);
+        mac.exitRunner(0);
+      }
+      return original(...args);
+    })(h.app.request.bind(h.app));
     await until(async () => (await runner(h, id)).containerRemoved === true);
+    expect(ended).toBe(true);
     await finish();
     expect(c.output()).not.toContain("Stop requested");
   });
@@ -293,6 +302,8 @@ describe("run", () => {
       return new Response("<html>Sign in</html>");
     };
     const done = main(["run"], c.io);
+    // From the first answer on: how long the worker takes to get that far is not what is measured.
+    await until(() => polls === 1);
     await Bun.sleep(50);
     c.stop.abort();
     expect(await done).toBe(EXIT.ok);
@@ -483,7 +494,9 @@ describe("run with several runners", () => {
     });
     expect(present(mac)).toEqual([busy.id]);
     expect(c.output()).toContain("a job is running");
-    expect(mac.dockerCalls.filter((call) => call[1] === "rm" && call.includes(busy.name))).toHaveLength(0);
+    // Containers are removed by id.
+    const kept = mac.containers.get(busy.name)!.id;
+    expect(mac.dockerCalls.filter((call) => call[1] === "rm" && call.includes(kept))).toHaveLength(0);
     mac.jobRunning.clear();
     mac.exitRunner(0, busy.name);
     await until(async () => {
