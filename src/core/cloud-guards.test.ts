@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { addDestination, choose, cloud, cloudHarness, events, eventTypes, HOSTED, PROVIDER, refresh, run, spend, takeElsewhere, VARIABLE } from "../../tests/cloud-support";
+import { addDestination, choose, cloud, cloudHarness, events, eventTypes, HOSTED, OWN_LABELS, PROVIDER, refresh, run, spend, takeElsewhere, VARIABLE } from "../../tests/cloud-support";
 import { createHarness, type Harness } from "../../tests/support";
 import { getCloudSettings } from "../db/cloud";
 import { listMarks } from "../db/usage";
 import { periodOf } from "../../shared/spend";
-import { currentState } from "./cloud-switch";
+import { currentState, switchBackNow } from "./cloud-switch";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -49,6 +49,23 @@ describe("the switch-back time", () => {
     await run(h, HOUR);
     expect(h.github.variable()).toBeNull();
     expect(eventTypes(h).slice(-2)).toEqual(["external_change", "auto_switch_back"]);
+  });
+
+  test("a value that already means own runners when the time falls due is left exactly as it is", async () => {
+    for (const value of [JSON.stringify(OWN_LABELS), "  "]) {
+      const { h } = await on();
+      // Set outside since the last reading: the stored state still says the destination is on.
+      h.github.changeOutside(VARIABLE, value);
+      expect(await switchBackNow(h.core, "timer")).toBe("already_own");
+      expect(h.github.variable()).toBe(value);
+      expect(h.github.writes().filter((entry) => entry.method === "deleteVariable")).toEqual([]);
+      expect(currentState(h.core).kind).toBe("own");
+      expect(eventTypes(h)).not.toContain("auto_switch_back");
+      // And the time is cleared, as for any change to own runners.
+      expect(getCloudSettings(h.db).switchBackAt).toBeNull();
+      await run(h, 2 * HOUR);
+      expect(h.github.variable()).toBe(value);
+    }
   });
 
   test("while GitHub cannot be reached it tries again no more often than every 15 s and no less often than every 60 s, and says since when it is overdue", async () => {

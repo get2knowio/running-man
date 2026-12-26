@@ -410,7 +410,8 @@ export function switchBackNow(core: Core, cause: "timer" | "budget", budget?: Pe
     const read = await readNow(core, { priority: "operator" });
     if (!read.ok) return "failed";
     const settings = getCloudSettings(core.db);
-    if (read.variable === null) return "already_own";
+    // As just read, not as last stored: a value that already means own runners (set outside meanwhile) is left exactly as it is.
+    if (read.variable === null || lastKnownState(core, settings)?.kind === "own") return "already_own";
     writeCloud(core.db, { pending: { target: "own", value: null, by: null, at: core.clock.now(), cause, budget } });
     const written = await write(core, repo.fullName, settings.variableName, null);
     if (!written.ok) {
