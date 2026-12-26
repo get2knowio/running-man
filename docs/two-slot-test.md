@@ -69,7 +69,7 @@ Note the time before step 1: it is the `since` value of step 14.
        control, while capacity is above 1. Both runners keep running: the
        warning limits nothing. Record this outcome as the isolation requirement
        **not met on this engine**;
-   - `docker exec <a> env | grep -c -e rmh_ -e '<server hostname>'` prints `0`: no
+   - `docker exec <a> env | /usr/bin/grep -c -e rmh_ -e '<server hostname>'` prints `0`: no
      Running Man token and no server URL. Do not paste the raw output of
      `docker exec <a> env` anywhere: it holds the runner's one-job configuration.
 7. **Reduce.** With one long job running and one runner idle, set capacity 1. The

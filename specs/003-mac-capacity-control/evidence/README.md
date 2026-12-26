@@ -17,11 +17,11 @@ One live run has been **reported by the operator**. Nobody else observed it and 
 
 | Validation ([quickstart.md](../quickstart.md) section B) | Spec | Status | Evidence |
 | --- | --- | --- | --- |
-| Capacity above the Mac's local maximum is refused; raising the limit on the Mac allows it (step 1) | SC-006 | Raising the limit: **REPORTED by the operator, 2026-12-25; not verified by us**. The refusal (`422 above_local_maximum`): **LIVE VALIDATION PENDING**, not attempted | — |
+| Capacity above the Mac's local maximum is refused; raising the limit on the Mac allows it (step 1) | SC-006 | Raising the limit: **REPORTED by the operator, 2026-12-25; not verified by us**. The refusal (`422 above_local_maximum`): **REPORTED by the operator in the second session below; not verified by us**. | — |
 | Start keeps one runner ready; capacity 2 keeps two (steps 2–3) | SC-003 | **REPORTED by the operator, 2026-12-25; not verified by us**: as expected | — |
 | Three queued jobs: at most two concurrent runners (step 4) | SC-001 | **REPORTED by the operator, 2026-12-25; not verified by us**: as expected; export said to show `peakConcurrent` 2 | export not in this repository |
 | The third job runs on a fresh runner when a slot frees up (step 5) | SC-002 | **REPORTED by the operator, 2026-12-25; not verified by us**: as expected | — |
-| Concurrent job containers share no files, cannot reach each other, hold no management credentials (step 6) | SC-013 | **FAILED on network reachability**, **REPORTED by the operator, 2026-12-25; not verified by us**; credentials part **LIVE VALIDATION PENDING**. See below | — |
+| Concurrent job containers share no files, cannot reach each other, hold no management credentials (step 6) | SC-013 | **FAILED on network reachability**, **REPORTED by the operator, 2026-12-25; not verified by us**; credentials part **REPORTED by the operator in the second session below (none found); not verified by us**. See below | — |
 | Reducing capacity retires the idle runner and lets the job finish (step 7) | SC-010 | **REPORTED by the operator, 2026-12-25; not verified by us**: as expected | — |
 | Drain during a long job: the job finishes, both slots reach zero, then "drained" (step 8) | SC-004 | **REPORTED by the operator, 2026-12-25; not verified by us**: as expected | — |
 | A new matching job waits until Resume (steps 9–10) | SC-005 | **REPORTED by the operator, 2026-12-25; not verified by us**: as expected | — |
@@ -36,7 +36,18 @@ One live run has been **reported by the operator**. Nobody else observed it and 
 - Networks: each runner on its own user-defined bridge network `rm-<id>`, as expected.
 - Reachability: a TCP connection from runner A to runner B's address, port 22, returned "Connection refused" **at once**. A refusal is an answer from B: the two networks were routable to each other. The step's own command at the time (`… || echo unreachable`) printed `unreachable` for this, which was wrong; it has been corrected in the guides.
 - So the requirement as it stood (no network path between job containers, FR-036 / SC-013) was **not met on OrbStack**. Per-runner networks do not keep runners apart on that engine. According to the operator, the engine's developer describes access between bridge networks as intended there; we have not checked that statement.
-- **LIVE VALIDATION PENDING**: the count of the host token and the server address in a runner's environment (`docker exec <a> env | grep -c …` → `0`). Not reported.
+- The count of the host token and the server address in a runner's environment (`docker exec <a> env | grep -c …` → `0`): **REPORTED by the operator in the second session below (0 in each runner); not verified by us**.
+
+### Second reported session (2026-12-25, about 22:20–22:29 US Eastern)
+
+**REPORTED by the operator; not verified by us.** Server image and worker built from commit `c1e4337`, same Mac, same engine.
+
+- Upgrade from `6f8fef4`: server healthy, login service installed and running.
+- `check`: all PASS, then `WARN  Runners kept apart on the network: not isolated (same network: connection refused (the peer answered); other network: connection refused (the peer answered))`, then Ready and the warning sentence.
+- With the Mac's limit at 1, `PUT /api/capacity` with target 2 answered HTTP 422 `above_local_maximum`, max 1 (step 1, previously pending).
+- `limit 2` was accepted and printed the warning; the dashboard showed the warning too; Busy was distinguishable from Idle.
+- Host token and server address in the environment of both running runners: 0 found in each (step 6, previously pending). `/usr/bin/grep -c` was needed to print the count.
+- Not retested: stopping the worker with Ctrl-C on 0.4.0; the sleep tests (004).
 
 What was changed because of it (2026-12-26, automated tests only, **not run on a Mac**): FR-036 and SC-013 were revised from "no network path" to "measured, reported, and warned about; the operator decides". The worker now measures reachability between two throwaway containers with every check and reports it; the dashboard and the worker warn when more than one runner is wanted where they can reach each other. Capacity is not limited by it. **LIVE VALIDATION PENDING**: that the probe reports `not_isolated` on this engine and `isolated` on one that separates its networks, and that the warning appears (step 6 as now written).
 
