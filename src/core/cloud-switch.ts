@@ -431,7 +431,11 @@ export function setSwitchBack(core: Core, choice: unknown, by: string): void {
   const state = currentState(core);
   const known = state.kind === "unknown" ? state.lastKnown : state;
   if (!known || known.kind === "own") {
-    throw new AppError(409, "not_applicable", "New jobs already go to your own runners: there is nothing to switch back from.");
+    throw new AppError(
+      409,
+      "not_applicable",
+      known ? "New jobs already go to your own runners: there is nothing to switch back from." : "The cloud switch has never been read, so there is nothing known to switch back from.",
+    );
   }
   const now = core.clock.now();
   const at = switchBackTime(choice, now);

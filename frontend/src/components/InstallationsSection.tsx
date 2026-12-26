@@ -61,7 +61,27 @@ function Installation({ installation, onAccept }: { installation: InstallationVi
 }
 
 /** The GitHub App and every account it is installed on. Re-creating the App is the last resort. */
-export default function InstallationsSection({ api = cloudApi, connected, appCreated, owner }: { api?: CloudApi; connected: boolean; appCreated: boolean; owner: string | null }) {
+/** What GitHub's redirect back to Settings means, in words. Nothing is acted on because of it. */
+const RETURNED: Record<string, string> = {
+  github_app_installed: 'The App was installed on another account. It is listed below and is not used until you accept it as yours.',
+  github_app_updated: 'GitHub reports a change to an installation. The permissions below are as GitHub reports them now.',
+}
+
+export default function InstallationsSection({
+  api = cloudApi,
+  connected,
+  appCreated,
+  owner,
+  search = window.location.search,
+}: {
+  api?: CloudApi
+  connected: boolean
+  appCreated: boolean
+  owner: string | null
+  /** The query string GitHub's redirect came back with. */
+  search?: string
+}) {
+  const returned = Object.keys(RETURNED).find((key) => new URLSearchParams(search).get(key) === '1')
   const [view, setView] = useState<InstallationsView | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -104,6 +124,7 @@ export default function InstallationsSection({ api = cloudApi, connected, appCre
     <section className="form-section" aria-label="GitHub App">
       <h2 className="section-title">GitHub App installations</h2>
       <p>{`Installed on ${owner ?? 'your account'}.`}</p>
+      {returned && <p className="message message-info message-flush" role="status">{RETURNED[returned]}</p>}
       {error && <p className="message message-error message-flush" role="alert">{error}</p>}
       {view && (
         <>

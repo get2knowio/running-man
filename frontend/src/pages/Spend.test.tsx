@@ -75,7 +75,7 @@ describe('the spend page', () => {
   it('says who entered a figure entered by hand, and as of when', async () => {
     await show({ destinations: [destinationSpend({ id: 'dst_m', name: 'By hand', kind: 'provider', usageSource: 'manual', account: null, figure: figure({ basis: 'entered', source: 'manual', enteredBy: 'bob', billedMicros: null, coveredMicros: null }) })] })
     expect(row('By hand')).toHaveTextContent('$3.10 · entered by hand · 1,240 minutes')
-    expect(row('By hand')).toHaveTextContent('From entered by hand by bob · read')
+    expect(row('By hand')).toHaveTextContent('Entered by hand by bob · read')
     expect(row('By hand')).toHaveTextContent('as of')
   })
 

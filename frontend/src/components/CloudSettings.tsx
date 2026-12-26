@@ -39,7 +39,7 @@ function VariableName({ view, api, onSaved }: { view: CloudView; api: CloudApi; 
       <h2 className="section-title">The line in a workflow</h2>
       {message && <p className={`message message-flush ${message.ok ? 'message-info' : 'message-error'}`} role="alert">{message.text}</p>}
       <p>A workflow follows the switch when its job has this line. Running Man does not read or edit workflows.</p>
-      <p className="command mono">{view.workflowLine}</p>
+      <pre className="command">{view.workflowLine}</pre>
       <label className="field">
         <span>Variable name</span>
         <input className="input mono" value={name} disabled={!own} onChange={(e) => setName(e.target.value)} />
@@ -118,8 +118,8 @@ export default function CloudSettings({ api = cloudApi, stamp = '' }: { api?: Cl
         />
       )}
       <VariableName key={view.variableName} view={view} api={api} onSaved={show} />
-      <BudgetForm key={`budget-${JSON.stringify(view.budget)}`} view={view} api={api} onSaved={show} />
-      <UsageSourceForm key={`usage-${view.githubUsage.via}-${view.githubUsage.tokenSavedAt}`} view={view} api={api} onSaved={show} />
+      <BudgetForm view={view} api={api} onSaved={show} />
+      <UsageSourceForm view={view} api={api} onSaved={show} />
     </>
   )
 }

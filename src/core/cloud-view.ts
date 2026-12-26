@@ -156,12 +156,13 @@ function assemble(core: Core, pool: PoolFacts): Parts {
       });
     }
   }
-  if (known?.kind === "own") {
+  // Only when there is somewhere else to send them: without a destination the hint would offer nothing.
+  if (known?.kind === "own" && destinations.length > 0) {
     const oldest = waitingOwn[0] ? now - waitingOwn[0].createdAt : null;
     if (oldest !== null && oldest > NOT_PICKING_UP_AFTER_MS) warnings.push({ code: "cloud_would_help", reason: "own_job_waiting", waitedMs: oldest });
     else if (!availability.ownCanTakeWork) warnings.push({ code: "cloud_would_help", reason: "own_cannot_take_work", waitedMs: oldest });
-    if (notRouted.length) warnings.push({ code: "not_routed", jobs: notRouted.length });
   }
+  if (known?.kind === "own" && notRouted.length) warnings.push({ code: "not_routed", jobs: notRouted.length });
 
   // Budgets: the highest threshold crossed of each, and any that is reached.
   const marks = listMarks(core.db, periodOf(now));

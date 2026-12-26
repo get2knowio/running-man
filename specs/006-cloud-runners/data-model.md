@@ -223,7 +223,7 @@ All in `shared/cloud.ts`; none stored except where noted.
 - *Waiting* — `job_observations` with `status = 'queued'` and `asked_for = 'own'`: count and oldest `created_at`.
 - *Unserved* — `status = 'queued'`, `runner_id IS NULL`, `now − created_at > 2 min`.
 - *Not picking up* — state is destination D and an unserved job with `asked_for = dst:D` has waited > 5 min.
-- *A cloud destination would help* — state is `own` and (cannot take work, or an own-labelled job has waited > 5 min).
+- *A cloud destination would help* — state is `own`, at least one destination is defined, and (cannot take work, or an own-labelled job has waited > 5 min). Without a destination there is nothing to suggest; the availability card still shows the waiting jobs.
 
 ### Permission comparison (FR-063, FR-064)
 

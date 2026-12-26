@@ -97,6 +97,11 @@ describe("jobs nobody is picking up", () => {
     const h = await cloudHarness();
     h.github.queueJob(OWN_LABELS);
     await run(h, 10 * MIN);
+    const shown = await cloud(h);
+    // There is nowhere else to send them: the waiting job is shown, and no destination is hinted at.
+    expect(shown.warnings.filter((warning) => warning.code === "cloud_would_help")).toEqual([]);
+    expect(shown.availability.waiting).toBe(1);
+    await addDestination(h, PROVIDER);
     expect((await cloud(h)).warnings.filter((warning) => warning.code === "cloud_would_help")).toEqual([{ code: "cloud_would_help", reason: "own_job_waiting", waitedMs: expect.any(Number) }]);
   });
 });

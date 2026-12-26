@@ -126,4 +126,15 @@ describe('the GitHub App installations', () => {
     expect(screen.getByText('Installed on octo.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Re-create GitHub App' })).toBeInTheDocument()
   })
+
+  it('says what a return from GitHub means, and acts on nothing because of it', async () => {
+    const fake = fakeCloudApi()
+    render(<InstallationsSection api={fake.api} connected appCreated owner="octo" search="?github_app_installed=1" />)
+    expect(await screen.findByRole('status')).toHaveTextContent('The App was installed on another account. It is listed below and is not used until you accept it as yours.')
+    await screen.findByRole('list', { name: 'Installations' })
+    expect(fake.calls.map(([name]) => name)).toEqual(['getInstallations'])
+    cleanup()
+    render(<InstallationsSection api={fakeCloudApi().api} connected appCreated owner="octo" search="?github_app_updated=1" />)
+    expect(await screen.findByRole('status')).toHaveTextContent('GitHub reports a change to an installation.')
+  })
 })

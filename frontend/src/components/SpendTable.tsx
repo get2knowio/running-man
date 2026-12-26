@@ -17,7 +17,6 @@ const FAILURE: Record<UsageFailure, string> = {
 const SOURCE: Record<string, string> = {
   github_billing: "GitHub's billing usage",
   http_json: 'the usage address',
-  manual: 'entered by hand',
   observed: 'worked out by Running Man from the jobs it observed',
 }
 
@@ -47,7 +46,7 @@ function Figure({ entry, repository }: { entry: DestinationSpend; repository: st
         </div>
       ) : (
         <div>
-          From {SOURCE[figure.source ?? ''] ?? 'a source'}
+          {figure.source === 'manual' ? 'Entered by hand' : `From ${SOURCE[figure.source ?? ''] ?? 'a source'}`}
           {entry.account && ` for the whole account ${entry.account}`}
           {figure.enteredBy && ` by ${figure.enteredBy}`}
           {figure.readAt !== null && ` · read ${formatTime(figure.readAt)}`}
