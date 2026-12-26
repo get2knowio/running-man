@@ -4,6 +4,9 @@ The worker is one program on the Mac. Run it in a terminal, or install it as a
 login service. It only makes outbound HTTPS calls to your Running Man server;
 nothing needs to reach the Mac.
 
+The paired Mac is a runner host for **Linux ARM64 jobs in Docker**. It does not
+run macOS jobs: a workflow that asks for `macos-*` will not be picked up.
+
 ## Prerequisites
 
 - An Apple Silicon Mac, awake and logged in while it should take work.
@@ -45,7 +48,7 @@ different runner image in the dashboard, check it with `--image <ref>`.
 
 ## 3. Pair
 
-In the dashboard choose **Pair a Mac**, then paste the command it shows:
+In the dashboard choose **Pair a runner host**, then paste the command it shows:
 
 ```sh
 running-man-worker pair 'rmpair1....'

@@ -1,5 +1,7 @@
 /** A fake Mac with a fake Docker engine, for worker tests. */
+import type { JournalEntry } from "../shared/protocol";
 import type { CommandResult, CommandRunner, RunOptions } from "./exec";
+import type { Journal } from "./journal";
 
 const ok = (stdout = ""): CommandResult => ({ exitCode: 0, stdout, stderr: "" });
 const failed = (stderr: string, exitCode = 1): CommandResult => ({ exitCode, stdout: "", stderr });
@@ -317,6 +319,23 @@ export class FakeMac implements CommandRunner {
     }
     return failed(`unexpected docker command ${command}`);
   }
+}
+
+/** A journal that is kept nowhere, for a test of what the loop does with one. */
+export function memoryJournal(): Journal {
+  const held: JournalEntry[] = [];
+  return {
+    async append(runnerId, event, at) {
+      const entry = { runnerId, event, at };
+      held.push(entry);
+      return entry;
+    },
+    async remove(entry) {
+      const index = held.indexOf(entry);
+      if (index !== -1) held.splice(index, 1);
+    },
+    entries: () => [...held],
+  };
 }
 
 /** Polls until `condition` holds. */

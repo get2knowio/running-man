@@ -3,6 +3,9 @@
 Keep disposable, native **linux/arm64** GitHub Actions runners ready on your own
 Apple Silicon Mac from a web dashboard, for one trusted private repository.
 
+The paired Mac is a **runner host**: it runs Linux ARM64 jobs in Docker. It does
+not run macOS jobs.
+
 ## How it fits together
 
 - **Server** (one Docker container): the dashboard; holds the GitHub App credential and decides. It has no access to any container engine.

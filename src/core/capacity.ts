@@ -56,7 +56,7 @@ export function setDesired(core: Core, operator: string, body: Record<string, un
     throw new AppError(422, "invalid_target", "The capacity is a whole number from 1 to 8. To run nothing, Drain.");
   }
   const host = getPairedHost(core.db);
-  if (!host) throw new AppError(409, "host_not_paired", "Pair a Mac first.");
+  if (!host) throw new AppError(409, "host_not_paired", "Pair a runner host first.");
   const max = host.maxRunners ?? 1;
   if (target !== undefined && target > max) {
     throw new AppError(

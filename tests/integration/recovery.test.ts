@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { getCapacity } from "../../src/db/capacity";
 import { getPairedHost } from "../../src/db/hosts";
 import { listReconciliations } from "../../src/db/reconciliations";
+import { RUNNER_LABEL_KEY } from "../../worker/docker";
 import { until } from "../../worker/testing";
 import { setCapacity, view } from "../support";
 import { deployment, type Deployment } from "./recovery-harness";
@@ -72,7 +73,8 @@ describe("sleep and lost contact", () => {
     let hold = false;
     d.mac.run = async (argv, options) => {
       // The launch is claimed and registered, and then the Mac freezes.
-      if (hold && argv[1] === "network" && argv[2] === "create") await held;
+      // The runner's network, by its mark: the isolation probe makes networks too.
+      if (hold && argv[1] === "network" && argv[2] === "create" && argv.some((a) => a.startsWith(`${RUNNER_LABEL_KEY}=`))) await held;
       return run(argv, options);
     };
     d.startWorker();

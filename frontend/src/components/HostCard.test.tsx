@@ -34,7 +34,7 @@ describe('HostCard', () => {
   it('shows the one-time command and its expiry', async () => {
     vi.mocked(apiFetch).mockResolvedValue({ command: "running-man-worker pair 'rmpair1.abc'", token: 'rmpair1.abc', expiresAt: 0 })
     show(snapshot({ host: null }))
-    fireEvent.click(screen.getByRole('button', { name: 'Pair a Mac' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Pair a runner host' }))
     const dialog = await screen.findByRole('dialog')
     expect(dialog).toHaveTextContent("running-man-worker pair 'rmpair1.abc'")
     expect(dialog).toHaveTextContent(/expires at/i)
@@ -62,7 +62,7 @@ describe('HostCard', () => {
     expect(apiFetch).not.toHaveBeenCalled()
     expect(screen.getByRole('alertdialog').closest('.card')).toBeNull()
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Unpair' }))
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'No Mac paired' })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'No runner host paired' })).toBeInTheDocument())
     expect(apiFetch).toHaveBeenCalledWith('/api/host', { method: 'DELETE' })
   })
 
@@ -125,7 +125,7 @@ describe('HostCard revocation and checks', () => {
     expect(confirm).toBeDisabled()
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'REVOKE' } })
     fireEvent.click(confirm)
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'No Mac paired' })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'No runner host paired' })).toBeInTheDocument())
     expect(apiFetch).toHaveBeenCalledWith('/api/host/revoke', { method: 'POST', body: JSON.stringify({ confirm: true, confirmBusy: true }) })
   })
 

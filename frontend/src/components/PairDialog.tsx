@@ -11,9 +11,10 @@ export default function PairDialog({ offer, onClose }: { offer: PairingOffer; on
   }
 
   return (
-    <Modal label="Pair a Mac" wide>
+    <Modal label="Pair a runner host" wide>
+      <p>Runs Linux ARM64 jobs in Docker, not macOS jobs. Needs an Apple Silicon Mac for now.</p>
       <p>
-        Run this once in a terminal on the Mac. It works one time and expires at{' '}
+        Run this once in a terminal on that Mac. It works one time and expires at{' '}
         <strong>{formatTime(offer.expiresAt)}</strong>. It will not be shown again.
       </p>
       <pre className="command">{offer.command}</pre>
