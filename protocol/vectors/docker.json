@@ -1,0 +1,343 @@
+[
+  {
+    "function": "parseContainerList",
+    "source": "worker/docker.ts#parseContainerList",
+    "cases": [
+      {
+        "name": "nothing",
+        "input": "",
+        "expected": []
+      },
+      {
+        "name": "one running",
+        "input": "c1\trnr_a\trunning\thost_1\tUp 5 minutes\n",
+        "expected": [
+          {
+            "containerId": "c1",
+            "runnerId": "rnr_a",
+            "state": "running",
+            "hostLabel": "host_1"
+          }
+        ]
+      },
+      {
+        "name": "one exited",
+        "input": "c2\trnr_b\texited\thost_1\tExited (137) 1 minute ago\n",
+        "expected": [
+          {
+            "containerId": "c2",
+            "runnerId": "rnr_b",
+            "state": "exited",
+            "exitCode": 137,
+            "hostLabel": "host_1"
+          }
+        ]
+      },
+      {
+        "name": "dead, no code readable",
+        "input": "c3\trnr_c\tdead\t\tDead\n",
+        "expected": [
+          {
+            "containerId": "c3",
+            "runnerId": "rnr_c",
+            "state": "exited",
+            "hostLabel": null
+          }
+        ]
+      },
+      {
+        "name": "created counts as running",
+        "input": "c4\trnr_d\tcreated\thost_1\tCreated\n",
+        "expected": [
+          {
+            "containerId": "c4",
+            "runnerId": "rnr_d",
+            "state": "running",
+            "hostLabel": "host_1"
+          }
+        ]
+      },
+      {
+        "name": "no host mark",
+        "input": "c5\trnr_e\trunning\t\tUp 1 second\n",
+        "expected": [
+          {
+            "containerId": "c5",
+            "runnerId": "rnr_e",
+            "state": "running",
+            "hostLabel": null
+          }
+        ]
+      },
+      {
+        "name": "no host mark and no status",
+        "input": "c6\trnr_f\trunning\n",
+        "expected": [
+          {
+            "containerId": "c6",
+            "runnerId": "rnr_f",
+            "state": "running",
+            "hostLabel": null
+          }
+        ]
+      },
+      {
+        "name": "an id alone",
+        "input": "c7\n",
+        "expected": [
+          {
+            "containerId": "c7",
+            "runnerId": "",
+            "state": "running",
+            "hostLabel": null
+          }
+        ]
+      },
+      {
+        "name": "several, with blank lines and spaces",
+        "input": "  c1\trnr_a\trunning\th\tUp\n\n c2\trnr_b\texited\th\tExited (0) now  \n",
+        "expected": [
+          {
+            "containerId": "c1",
+            "runnerId": "rnr_a",
+            "state": "running",
+            "hostLabel": "h"
+          },
+          {
+            "containerId": "c2",
+            "runnerId": "rnr_b",
+            "state": "exited",
+            "exitCode": 0,
+            "hostLabel": "h"
+          }
+        ]
+      },
+      {
+        "name": "an unmarked look-alike",
+        "input": "c8\t\trunning\t\tUp 2 hours\n",
+        "expected": [
+          {
+            "containerId": "c8",
+            "runnerId": "",
+            "state": "running",
+            "hostLabel": null
+          }
+        ]
+      },
+      {
+        "name": "exited with a status that is not one",
+        "input": "c9\trnr_g\texited\th\tRemoval In Progress\n",
+        "expected": [
+          {
+            "containerId": "c9",
+            "runnerId": "rnr_g",
+            "state": "exited",
+            "hostLabel": "h"
+          }
+        ]
+      },
+      {
+        "name": "a running one whose status mentions Exited",
+        "input": "c10\trnr_h\trunning\th\tExited (3) just now\n",
+        "expected": [
+          {
+            "containerId": "c10",
+            "runnerId": "rnr_h",
+            "state": "running",
+            "hostLabel": "h"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "function": "parseNetworkList",
+    "source": "worker/docker.ts#parseNetworkList",
+    "cases": [
+      {
+        "name": "nothing",
+        "input": "",
+        "expected": []
+      },
+      {
+        "name": "one",
+        "input": "n1\trnr_a\n",
+        "expected": [
+          {
+            "networkId": "n1",
+            "runnerId": "rnr_a"
+          }
+        ]
+      },
+      {
+        "name": "no mark",
+        "input": "n2\n",
+        "expected": [
+          {
+            "networkId": "n2",
+            "runnerId": ""
+          }
+        ]
+      },
+      {
+        "name": "several",
+        "input": "n1\trnr_a\nn2\trnr_b\n\n",
+        "expected": [
+          {
+            "networkId": "n1",
+            "runnerId": "rnr_a"
+          },
+          {
+            "networkId": "n2",
+            "runnerId": "rnr_b"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "function": "parseProbeList",
+    "source": "worker/docker.ts#parseProbeList",
+    "cases": [
+      {
+        "name": "nothing",
+        "input": "",
+        "expected": []
+      },
+      {
+        "name": "with a time",
+        "input": "p1\t1700000000000\n",
+        "expected": [
+          {
+            "id": "p1",
+            "stamp": 1700000000000
+          }
+        ]
+      },
+      {
+        "name": "with no time",
+        "input": "p2\t\n",
+        "expected": [
+          {
+            "id": "p2",
+            "stamp": null
+          }
+        ]
+      },
+      {
+        "name": "with a mark that is not a time",
+        "input": "p3\tyesterday\n",
+        "expected": [
+          {
+            "id": "p3",
+            "stamp": null
+          }
+        ]
+      },
+      {
+        "name": "several",
+        "input": "p1\t5\np2\tx\np3\n",
+        "expected": [
+          {
+            "id": "p1",
+            "stamp": 5
+          },
+          {
+            "id": "p2",
+            "stamp": null
+          },
+          {
+            "id": "p3",
+            "stamp": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "function": "jobProcess",
+    "source": "worker/docker.ts#jobProcess",
+    "cases": [
+      {
+        "name": "an idle listener",
+        "input": {
+          "exitCode": 0,
+          "stdout": "UID   PID   PPID  C  STIME  TTY  TIME      CMD\n1001  501   480   0  10:00  ?    00:00:01  /home/runner/bin/Runner.Listener run\n"
+        },
+        "expected": "none"
+      },
+      {
+        "name": "a job process",
+        "input": {
+          "exitCode": 0,
+          "stdout": "UID   PID   PPID  C  STIME  TTY  TIME      CMD\n1001  501   480   0  10:00  ?    00:00:01  /home/runner/bin/Runner.Listener run\n1001  622   501   3  10:01  ?    00:00:05  /home/runner/bin/Runner.Worker spawnclient 88 91\n"
+        },
+        "expected": "running"
+      },
+      {
+        "name": "the command failed",
+        "input": {
+          "exitCode": 1,
+          "stdout": ""
+        },
+        "expected": "unknown"
+      },
+      {
+        "name": "a header and no rows",
+        "input": {
+          "exitCode": 0,
+          "stdout": "UID   PID   PPID  C  STIME  TTY  TIME      CMD\n"
+        },
+        "expected": "unknown"
+      },
+      {
+        "name": "nothing",
+        "input": {
+          "exitCode": 0,
+          "stdout": ""
+        },
+        "expected": "unknown"
+      },
+      {
+        "name": "no header",
+        "input": {
+          "exitCode": 0,
+          "stdout": "1001  501   480   0  10:00  ?    00:00:01  /home/runner/bin/Runner.Listener run\n"
+        },
+        "expected": "unknown"
+      },
+      {
+        "name": "a COMMAND header",
+        "input": {
+          "exitCode": 0,
+          "stdout": "PID USER COMMAND\n1 root /bin/sh\n"
+        },
+        "expected": "none"
+      },
+      {
+        "name": "a header without PID",
+        "input": {
+          "exitCode": 0,
+          "stdout": "USER CMD\nroot sh\n"
+        },
+        "expected": "unknown"
+      },
+      {
+        "name": "PID inside another word",
+        "input": {
+          "exitCode": 0,
+          "stdout": "PPID CMD\n1 sh\n"
+        },
+        "expected": "unknown"
+      },
+      {
+        "name": "failed although it printed a job",
+        "input": {
+          "exitCode": 2,
+          "stdout": "UID   PID   PPID  C  STIME  TTY  TIME      CMD\n1001  622   501   3  10:01  ?    00:00:05  /home/runner/bin/Runner.Worker spawnclient 88 91\n"
+        },
+        "expected": "unknown"
+      }
+    ]
+  }
+]

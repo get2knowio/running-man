@@ -1,0 +1,205 @@
+[
+  {
+    "function": "isValidImageRef",
+    "source": "shared/labels.ts#isValidImageRef",
+    "cases": [
+      {
+        "name": "the default image",
+        "input": "ghcr.io/actions/actions-runner:latest",
+        "expected": true
+      },
+      {
+        "name": "a digest",
+        "input": "ghcr.io/actions/actions-runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expected": true
+      },
+      {
+        "name": "a registry with a port",
+        "input": "localhost:5000/runner:1",
+        "expected": true
+      },
+      {
+        "name": "looks like an option",
+        "input": "--privileged",
+        "expected": false
+      },
+      {
+        "name": "starts with a dash",
+        "input": "-v",
+        "expected": false
+      },
+      {
+        "name": "empty",
+        "input": "",
+        "expected": false
+      },
+      {
+        "name": "a space",
+        "input": "image name",
+        "expected": false
+      },
+      {
+        "name": "a newline at the end",
+        "input": "image\n",
+        "expected": false
+      },
+      {
+        "name": "255 characters",
+        "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expected": true
+      },
+      {
+        "name": "256 characters",
+        "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expected": false
+      },
+      {
+        "name": "non-ASCII",
+        "input": "ghcr.io/ünï/runner",
+        "expected": false
+      },
+      {
+        "name": "a shell character",
+        "input": "image;rm",
+        "expected": false
+      },
+      {
+        "name": "not a string",
+        "input": 5,
+        "expected": false
+      },
+      {
+        "name": "null",
+        "input": null,
+        "expected": false
+      },
+      {
+        "name": "starts with a dot",
+        "input": ".hidden",
+        "expected": false
+      },
+      {
+        "name": "one character",
+        "input": "a",
+        "expected": true
+      }
+    ]
+  },
+  {
+    "function": "RUNNER_NAME_PATTERN",
+    "source": "shared/labels.ts#RUNNER_NAME_PATTERN",
+    "cases": [
+      {
+        "name": "a generated name",
+        "input": "rm-build-mac-ab12cd",
+        "expected": true
+      },
+      {
+        "name": "the shortest",
+        "input": "rm-a",
+        "expected": true
+      },
+      {
+        "name": "no prefix",
+        "input": "build-mac",
+        "expected": false
+      },
+      {
+        "name": "capitals",
+        "input": "rm-Build",
+        "expected": false
+      },
+      {
+        "name": "sixty after the prefix",
+        "input": "rm-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expected": true
+      },
+      {
+        "name": "sixty-one after the prefix",
+        "input": "rm-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expected": false
+      },
+      {
+        "name": "an option look-alike",
+        "input": "--rm",
+        "expected": false
+      },
+      {
+        "name": "empty after the prefix",
+        "input": "rm-",
+        "expected": false
+      },
+      {
+        "name": "a trailing newline",
+        "input": "rm-abc\n",
+        "expected": false
+      },
+      {
+        "name": "an underscore",
+        "input": "rm-a_b",
+        "expected": false
+      },
+      {
+        "name": "non-ASCII",
+        "input": "rm-ü",
+        "expected": false
+      }
+    ]
+  },
+  {
+    "function": "RUNNER_ID_PATTERN",
+    "source": "shared/labels.ts#RUNNER_ID_PATTERN",
+    "cases": [
+      {
+        "name": "a runner id",
+        "input": "rnr_AbC123_-x",
+        "expected": true
+      },
+      {
+        "name": "no prefix",
+        "input": "AbC123",
+        "expected": false
+      },
+      {
+        "name": "empty after the prefix",
+        "input": "rnr_",
+        "expected": false
+      },
+      {
+        "name": "sixty-four",
+        "input": "rnr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expected": true
+      },
+      {
+        "name": "sixty-five",
+        "input": "rnr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expected": false
+      },
+      {
+        "name": "a slash",
+        "input": "rnr_a/b",
+        "expected": false
+      },
+      {
+        "name": "a space",
+        "input": "rnr_a b",
+        "expected": false
+      },
+      {
+        "name": "a trailing newline",
+        "input": "rnr_abc\n",
+        "expected": false
+      },
+      {
+        "name": "a probe id",
+        "input": "p12",
+        "expected": false
+      },
+      {
+        "name": "non-ASCII",
+        "input": "rnr_é",
+        "expected": false
+      }
+    ]
+  }
+]
