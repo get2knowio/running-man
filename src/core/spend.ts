@@ -70,9 +70,17 @@ function parts(core: Core, period: string): Part[] {
   const now = core.clock.now();
   const observedAt = repo ? lastObservedAt(core.db, repo.id) : null;
   const current = period === periodOf(now);
+  const via = getCloudSettings(core.db).githubUsageVia;
   return listDestinations(core.db, { includeRemoved: true })
     .map((destination) => {
-      const readings = goodReadings(core.db, destination.id, period);
+      const kept = goodReadings(core.db, destination.id, period);
+      // In the running period a destination is represented by the source it has now: figures read from one it no longer
+      // has (another address's, a source set to "none", GitHub's once that is no longer read) would stand in for it
+      // unrefreshed, ahead of what is entered or estimated since. A closed period keeps the figures it ended on.
+      const readings =
+        current && destination.removedAt === null
+          ? kept.filter((reading) => reading.source === destination.usageSource && (reading.source !== "github_billing" || via !== "none"))
+          : kept;
       const observed = repo ? minutesAskedFor(core.db, repo.id, period, `dst:${destination.id}`) : { jobs: 0, minutes: 0 };
       const estimate = estimateOf(observed, destination.rateMicrosPerMinute, observedAt);
       // A closed period's figure does not grow old: it is what the period ended on.

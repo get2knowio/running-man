@@ -136,6 +136,48 @@ describe("figures and their basis", () => {
     expect(entry.byRepository).toEqual([{ name: "octo/private-repo", minutes: 300, valueMicros: 2_400_000 }]);
   });
 
+  test("figures of a source the destination no longer has do not go on representing it", async () => {
+    const { h, http } = await withSources();
+    const id = await addDestination(h, { ...PROVIDER, usageSource: "http_json", usageUrl: "https://usage.example.com/u" });
+    http.reports(id, { minutes: 500, valueMicros: 9_000_000 });
+    await run(h, HOUR);
+    expect((await spend(h)).destinations[0]!.figure).toMatchObject({ basis: "reported", valueMicros: 9_000_000 });
+
+    // Entered by hand from now on: what is entered counts, not what the address said before.
+    expect((await h.operator("PUT", `/api/cloud/destinations/${id}`, { usageSource: "manual" })).status).toBe(200);
+    expect((await spend(h)).destinations[0]!.figure).toMatchObject({ basis: "estimate", source: "observed" });
+    expect((await h.operator("POST", `/api/cloud/destinations/${id}/readings`, { minutes: 900, valueMicros: 20_000_000 })).status).toBe(201);
+    expect((await spend(h)).destinations[0]!.figure).toMatchObject({ basis: "entered", source: "manual", valueMicros: 20_000_000 });
+    expect((await spend(h)).total).toMatchObject({ valueMicros: 20_000_000, basis: "entered" });
+
+    // No source at all: the estimate, labelled as one, and no figure from a source that is no longer read.
+    expect((await h.operator("PUT", `/api/cloud/destinations/${id}`, { usageSource: "none" })).status).toBe(200);
+    expect((await spend(h)).destinations[0]!.figure).toMatchObject({ basis: "estimate", source: "observed", valueMicros: 0 });
+  });
+
+  test("a budget acts on what is entered now, not on what a source that was dropped last said", async () => {
+    const { h, http } = await withSources();
+    const id = await addDestination(h, { ...PROVIDER, usageSource: "http_json", usageUrl: "https://usage.example.com/u", budgetMicros: 10_000_000 });
+    http.reports(id, { minutes: 500, valueMicros: 2_000_000 });
+    await run(h, HOUR);
+    await h.operator("PUT", `/api/cloud/destinations/${id}`, { usageSource: "manual" });
+    await h.operator("POST", `/api/cloud/destinations/${id}/readings`, { minutes: 900, valueMicros: 12_000_000 });
+    const budget = (await spend(h)).budgets.find((entry) => entry.budget === id)!;
+    expect(budget).toMatchObject({ figureMicros: 12_000_000, basis: "entered", reached: true });
+    expect((await cloud(h)).warnings).toContainEqual(expect.objectContaining({ code: "over_budget", budget: id, figureMicros: 12_000_000, basis: "entered" }));
+  });
+
+  test("once GitHub's figures are no longer read, the last ones read do not go on standing for the destination", async () => {
+    const { h, github } = await withSources();
+    const id = await addDestination(h, HOSTED);
+    github.reports("*", { minutes: 100, valueMicros: 800_000 });
+    expect((await h.operator("PUT", "/api/cloud/github-usage", { via: "installation" })).status).toBe(200);
+    expect((await spend(h)).destinations[0]!.figure).toMatchObject({ basis: "reported", valueMicros: 800_000 });
+    expect((await h.operator("PUT", "/api/cloud/github-usage", { via: "none" })).status).toBe(200);
+    const entry = (await spend(h)).destinations.find((destination) => destination.id === id)!;
+    expect(entry.figure).toMatchObject({ basis: "estimate", source: "observed" });
+  });
+
   test("set to none, GitHub is not asked for figures at all", async () => {
     const { h, github } = await withSources();
     await addDestination(h, HOSTED);
