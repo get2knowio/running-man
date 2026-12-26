@@ -56,7 +56,7 @@ What the operator has accepted. The live list always comes from GitHub; this tab
 | `state_key` | TEXT, nullable | `own`, `dst:<id>`, `unrecognised` — the state derived from the latest good reading; kept only to detect a change. Never shown as the state by itself. |
 | `state_since` | INTEGER, nullable | When the current `state_key` was first derived. For `own` this is the "first read absent" time of FR-015. |
 | `changed_outside` | INTEGER NOT NULL DEFAULT 0 | 1 when the current value was not written by Running Man. |
-| `pending` | TEXT, nullable | JSON `{ target, value, by, at }` between a write and its confirming reading (FR-012). Cleared by the next good reading or after 2 minutes, whichever first. |
+| `pending` | TEXT, nullable | JSON `{ target, value, by, at }` between a write and its confirming reading (FR-012). Cleared by the next good reading: one that shows what was requested confirms it; any other ends it, recorded as `switch_unconfirmed`, so that nothing GitHub holds later is put down to it. While GitHub cannot be read it stays, so that a request GitHub did accept is still recognised, with the switch-back time chosen with it, once a reading succeeds. |
 | `switch_back_at` | INTEGER, nullable | FR-029. When set by an operator: ≥ now + 5 min and ≤ now + 30 days. |
 | `switch_back_set_by`, `switch_back_set_at` | TEXT, INTEGER | |
 | `switch_back_overdue_since` | INTEGER, nullable | First failed attempt after it fell due (FR-030). |

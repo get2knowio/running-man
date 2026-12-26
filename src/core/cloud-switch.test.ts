@@ -202,6 +202,20 @@ describe("choosing a destination or own runners", () => {
     await run(other, MIN);
     expect(currentState(other.core)).toMatchObject({ kind: "own" });
     expect(eventTypes(other)).not.toContain("switch_confirmed");
+    // The request ends there: it is no longer shown as awaiting confirmation, and it is recorded as not confirmed.
+    expect(getCloudSettings(other.db).pending).toBeNull();
+    expect((await cloud(other)).pending).toBeNull();
+    expect(events(other).at(-1)).toMatchObject({ type: "switch_unconfirmed", cause: "operator", by: "alice", detail: { target: otherId, reason: "later_reading_differs" } });
+    const recorded = eventTypes(other).length;
+    await run(other, 5 * MIN);
+    expect(eventTypes(other).length).toBe(recorded);
+    // What somebody sets in GitHub an hour later is theirs, not the operator's request come true.
+    other.clock.advance(60 * MIN);
+    other.github.changeOutside(VARIABLE, JSON.stringify(PROVIDER.labels));
+    await run(other, MIN);
+    expect(events(other).at(-1)).toMatchObject({ type: "external_change", cause: "outside", by: null });
+    expect(getCloudSettings(other.db)).toMatchObject({ changedOutside: true, switchBackAt: null });
+    expect((await cloud(other)).state.changedBy).toBeNull();
   });
 
   test("two requests at once are made one after the other, never interleaved", async () => {

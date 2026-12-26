@@ -99,7 +99,29 @@ export function readVariable(core: Core, options: { refresh?: boolean; priority?
   return serial(core, () => readNow(core, options));
 }
 
-async function readNow(core: Core, options: { refresh?: boolean; priority?: RequestPriority } = {}): Promise<ReadOutcome> {
+/**
+ * `readBack`: this is the reading that follows a write, whose caller says what became of the request.
+ * Any other good reading that does not show a request still pending ends it: the request was not confirmed,
+ * and nothing GitHub holds later is put down to it.
+ */
+async function readNow(core: Core, options: { refresh?: boolean; priority?: RequestPriority; readBack?: boolean } = {}): Promise<ReadOutcome> {
+  const outcome = await readOnce(core, options);
+  const pending = outcome.ok && !options.readBack ? getCloudSettings(core.db).pending : null;
+  if (pending) {
+    writeCloud(core.db, { pending: null });
+    appendCloudEvent(core.db, {
+      at: core.clock.now(),
+      type: "switch_unconfirmed",
+      cause: pending.cause,
+      by: pending.by,
+      detail: { target: pending.target, reason: "later_reading_differs", requestedAt: pending.at },
+    });
+    core.bus.publish();
+  }
+  return outcome;
+}
+
+async function readOnce(core: Core, options: { refresh?: boolean; priority?: RequestPriority } = {}): Promise<ReadOutcome> {
   const repo = connectedRepo(core);
   if (!repo) return { ok: false, reason: "no_repository" };
   const access = await refreshAccess(core, options.refresh);
@@ -382,7 +404,7 @@ function recordOverride(core: Core, needed: readonly Confirmation[], by: string,
 
 /** The GET after a write. Only it moves the state; when it does not show the request, the request is recorded as unconfirmed. */
 async function readBack(core: Core, target: string, cause: CloudEventCause, by: string | null): Promise<boolean> {
-  const read = await readNow(core, { priority: "operator" });
+  const read = await readNow(core, { priority: "operator", readBack: true });
   const pending = getCloudSettings(core.db).pending;
   if (pending === null) return true;
   // Not read: the request stays pending, and the next good reading says what happened to it.
@@ -419,7 +441,7 @@ export function switchBackNow(core: Core, cause: "timer" | "budget", budget?: Pe
       writeCloud(core.db, { pending: null });
       return "failed";
     }
-    const after = await readNow(core, { priority: "operator" });
+    const after = await readNow(core, { priority: "operator", readBack: true });
     if (getCloudSettings(core.db).pending !== null) {
       if (after.ok) writeCloud(core.db, { pending: null });
       return "failed";

@@ -12,8 +12,6 @@ export const UNKNOWN_AFTER_MS = 5 * 60_000;
 export const VALUE_LIMIT = 4096;
 /** How much of an unrecognised value a confirmation or an export shows. */
 export const VALUE_SHOWN = 200;
-/** A request not confirmed by a reading is forgotten after this long. */
-export const PENDING_TTL_MS = 2 * 60_000;
 export const READ_EVERY_MS = 60_000;
 export const UNSERVED_AFTER_MS = 2 * 60_000;
 export const NOT_PICKING_UP_AFTER_MS = 5 * 60_000;
