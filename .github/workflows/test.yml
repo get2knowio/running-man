@@ -27,6 +27,9 @@ jobs:
       - name: Run backend tests
         run: bun test
 
+      - name: Scan committed evidence for credentials
+        run: bun scripts/scan-evidence.ts specs/*/evidence
+
       - name: Build frontend
         run: cd frontend && bun run build
 

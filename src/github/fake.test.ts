@@ -45,3 +45,19 @@ describe("fake pool methods", () => {
     expect(await github.listRunners("o/r")).toEqual([]);
   });
 });
+
+describe("fake recovery controls", () => {
+  test("holds a registration Running Man did not make, can be unreachable, and can act during a registration", async () => {
+    const github = new FakeGitHub();
+    const foreign = github.addForeign("rm-mac-zzzzzz");
+    expect((await github.listRunners("octo/private-repo")).map((r) => r.id)).toEqual([foreign]);
+    let during = 0;
+    github.duringJit = () => {
+      during = github.runners.size;
+    };
+    await github.generateJitConfig("octo/private-repo", { name: "rm-b", labels: [] });
+    expect(during).toBe(2);
+    github.unreachable = true;
+    await expect(github.listRunners("octo/private-repo")).rejects.toThrow("failed");
+  });
+});

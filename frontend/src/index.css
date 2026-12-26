@@ -83,7 +83,9 @@ button:disabled { cursor: not-allowed; }
 .command { margin: 0; padding: .85rem; color: #e9ede5; background: #111411; border-radius: var(--radius-sm); font: .75rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-all; user-select: all; }
 .message { margin: 0 1.5rem 1rem 1.7rem; padding: .7rem .85rem; border: 1px solid; border-radius: var(--radius-sm); font-size: .8rem; }
 .message-error { color: #84271f; background: #fff3f0; border-color: #edc2bc; }
-.message-warning { color: #7a440f; background: #fff5e5; border-color: #e8c994; }
+/* Yellow, dark text and a sign: a warning must not be missed. Red stays for errors. #3a2a00 on #fde68a is 11:1. */
+.message-warning { color: #3a2a00; background: #fde68a; border-color: #d4a106; }
+.message-warning::before { content: "\26A0\FE0E"; margin-right: .5rem; font-weight: 700; }
 .message-info { color: #28566b; background: #eef8fb; border-color: #bddce7; }
 .message-flush { margin: 0; }
 .message ul { margin: .35rem 0 0; padding-left: 1.1rem; }
@@ -101,6 +103,8 @@ button:disabled { cursor: not-allowed; }
 .status-danger { color: var(--danger); background: #fae8e5; }
 .status-warning { color: var(--warning); background: #fff0d7; }
 .status-muted { color: #666b64; background: #e8e9e3; }
+/* Filled, and another hue: at work, and not to be taken for idle at a glance. White on --info is 5.6:1. */
+.status-busy { color: #fff; background: var(--info); }
 .empty-state, .loading-state { min-height: 360px; display: grid; place-items: center; padding: 3rem; text-align: center; border: 1px dashed #b9bbb3; border-radius: var(--radius); }
 .empty-state h2 { margin: 0; font-size: clamp(1.7rem, 4vw, 2.8rem); letter-spacing: -.045em; }
 .empty-state p { max-width: 470px; color: var(--muted); line-height: 1.6; }

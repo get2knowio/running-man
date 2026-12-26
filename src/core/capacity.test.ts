@@ -182,6 +182,11 @@ describe("filling and replacing", () => {
       expect(lastFailureReason).toStartWith("check_incomplete");
       delays.push(nextLaunchAt! - h.clock.time);
       expect((await view(h)).capacity!.status).toBe("failing");
+      // The Mac goes on polling while the pool waits.
+      while (nextLaunchAt! - h.clock.time > 30_000) {
+        h.clock.advance(30_000);
+        await pollMac(h, token, 1);
+      }
       h.clock.advance(nextLaunchAt! - h.clock.time);
       await pollMac(h, token, 1);
       await h.reconciler.tick();
@@ -253,8 +258,10 @@ describe("filling and replacing", () => {
 
   test("lists the repository's runners once per pass, and asks GitHub nothing when idle", async () => {
     const { h, token } = await ready();
+    // Reconciling at pairing asked once; an idle pass asks nothing.
+    const reconciled = h.github.listCalls;
     await h.reconciler.tick();
-    expect(h.github.listCalls).toBe(0);
+    expect(h.github.listCalls).toBe(reconciled);
     await enable(h, token, 3);
     await bringUp(h, token, 3);
     const before = h.github.listCalls;

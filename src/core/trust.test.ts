@@ -1,6 +1,8 @@
 /** What happens to runners when the repository stops being one to serve (FR-042). No dashboard is connected here. */
 import { describe, expect, test } from "bun:test";
 import {
+  reconcileMac,
+  SESSION,
   bringUp,
   claim,
   createHarness,
@@ -39,7 +41,8 @@ async function elapse(h: Harness, token: string, ms: number, maxRunners = 2, run
   for (let passed = 0; passed < ms; passed += 5000) {
     h.clock.advance(5000);
     await h.worker("/poll", {
-      workerVersion: "0.3.0",
+      workerVersion: "0.4.0",
+      sessionId: SESSION,
       maxRunners,
       inventoryOk: true,
       runners: running.map((runnerId) => ({ runnerId, container: "running" })),
@@ -246,6 +249,8 @@ describe("a repository that may no longer be served", () => {
     const restarted = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
     await restarted.reconciler.tick();
     expect(h.github.runners.size).toBe(0);
+    // The Mac reconciles with the new server process, as a worker does when asked.
+    await reconcileMac(restarted, token, { maxRunners: 2, running: ids });
     await elapse(restarted, token, 65_000, 2, ids);
     expect(pool(restarted).status).toBe("needs_action");
     expect(count(eventTypes(h, hostId), "access_lost")).toBe(1);
@@ -273,6 +278,24 @@ describe("a repository that may no longer be served", () => {
     await elapse(h, token, 65_000, 1, [runner.id]);
     expect(h.github.runners.size).toBe(0);
     expect((await state(h, runner.id)).retireReason).toBe("repository_untrusted");
+  });
+
+  test("Retry now asks GitHub again, and no answer is not a yes", async () => {
+    const { h, token, ids } = await idle();
+    goPublic(h);
+    await elapse(h, token, 65_000, 2, ids);
+    expect(h.core.access.refusal()).toBe("repo_not_private");
+    h.github.unreachable = true;
+    expect((await h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
+    expect(h.core.access.refusal()).toBe("repo_not_private");
+    expect(pool(h).status).toBe("needs_action");
+    // Still something to retry; and still public, it is refused again.
+    h.github.unreachable = false;
+    expect((await h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
+    expect(h.core.access.refusal()).toBe("repo_not_private");
+    h.github.repos.forEach((repo) => (repo.private = true));
+    expect((await h.operator("POST", "/api/capacity/retry", {})).status).toBe(200);
+    expect(h.core.access.refusal()).toBeNull();
   });
 
   test("no answer that was under way overrides what a claim has just learned", async () => {

@@ -1,18 +1,48 @@
 /** `running-man-worker`: the Mac side of Running Man (contracts/worker-cli.md). */
+import { randomBytes } from "crypto";
 import { resolve } from "path";
 import { parseArgs } from "util";
 import { homedir } from "os";
 import { DEFAULT_RUNNER_IMAGE, isValidImageRef } from "../shared/labels";
 import { decodePairingToken, isLoopbackUrl } from "../shared/protocol";
 import { VERSION } from "../shared/version";
+import { ISOLATION_NOT_MEASURED, ISOLATION_SENTENCES, isolationNotice, type Isolation } from "../shared/isolation";
 import { CHECK_TITLES, evaluate } from "../shared/verification";
 import { createWorkerClient, WorkerApiError, type FetchLike } from "./client";
 import { bunCommandRunner, type CommandRunner } from "./exec";
+import { cleanup } from "./cleanup";
+import { loadCredential, type TokenStore } from "./credential";
 import { createDocker, parseContainerList } from "./docker";
+import { createJournal } from "./journal";
+import { createKeychain } from "./keychain";
 import { collectFacts, describeHost } from "./facts";
+import { measureIsolation } from "./isolation";
 import { limitPath, readLimit, writeLimit } from "./limits";
-import { runLoop } from "./loop";
-import { acquireRunLock, deleteState, loadLastContact, loadState, saveLastContact, saveState, statePath } from "./state";
+import { CredentialRefused, runLoop } from "./loop";
+import {
+  clearStopped,
+  createLogSink,
+  createService,
+  findOnPath,
+  loadStopped,
+  logPath,
+  saveStopped,
+  SERVICE_ENV,
+} from "./service";
+import {
+  acquireRunLock,
+  deleteState,
+  loadLastContact,
+  loadLastIsolation,
+  loadLastReconciliation,
+  loadState,
+  saveLastContact,
+  saveLastIsolation,
+  saveLastReconciliation,
+  saveState,
+  statePath,
+} from "./state";
+import type { WakeClocks } from "./wake";
 
 export interface Io {
   runner: CommandRunner;
@@ -25,22 +55,37 @@ export interface Io {
   /** Aborted to stop `run` (Ctrl-C). */
   signal: AbortSignal;
   delayMs?: number;
+  clocks?: WakeClocks;
+  wakeEveryMs?: number;
+  /** The absolute path of this program, for the login service to start. */
+  program?: string;
+  /** Asks the person at the Mac before something is removed. */
+  confirm?: () => Promise<boolean>;
 }
 
 export const EXIT = { ok: 0, error: 1, refused: 2, checkFailed: 3 } as const;
 
 const USAGE = `Usage:
-  running-man-worker pair '<token>' [--ca-cert <file>] [--allow-insecure-loopback]
+  running-man-worker pair '<token>' [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
   running-man-worker check [--image <ref>] [--json]
   running-man-worker run
   running-man-worker status
   running-man-worker limit [<1-8>]
+  running-man-worker service install|uninstall|start|stop|status
+  running-man-worker service logs [-n <lines>]
+  running-man-worker cleanup [--yes]
   running-man-worker unpair
   running-man-worker --version`;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-async function pair(io: Io, token: string, caCert: string | undefined, allowInsecureLoopback: boolean): Promise<number> {
+async function pair(
+  io: Io,
+  token: string,
+  caCert: string | undefined,
+  allowInsecureLoopback: boolean,
+  store: TokenStore
+): Promise<number> {
   if (await loadState(io.home)) {
     io.err("This Mac is already paired. Run `running-man-worker unpair` first.");
     return EXIT.refused;
@@ -58,17 +103,45 @@ async function pair(io: Io, token: string, caCert: string | undefined, allowInse
     return EXIT.refused;
   }
 
+  const keychain = createKeychain(io.runner);
+  if (store === "keychain") {
+    // Looked at before the single-use code is spent.
+    const probe = `probe_${randomBytes(6).toString("hex")}`;
+    try {
+      await keychain.write(probe, probe);
+      await keychain.remove(probe);
+    } catch (error) {
+      io.err(`${message(error)}\nNothing was paired. To keep the token in a private file instead, add \`--token-store file\`.`);
+      return EXIT.refused;
+    }
+  }
+
   try {
     const host = await describeHost(io.runner);
     const paired = await client.pair({ code: payload.code, host });
-    await saveState(io.home, { url: payload.url, hostId: paired.hostId, token: paired.token, caCertPath });
+    const state = { url: payload.url, hostId: paired.hostId, caCertPath, tokenStore: store };
+    if (store === "keychain") await keychain.write(paired.hostId, paired.token);
+    await saveState(io.home, store === "file" ? { ...state, token: paired.token } : state);
     io.out(`Paired "${host.displayName}" (${host.chip}) with ${payload.url}.`);
+    io.out(`The credential is kept in ${store === "keychain" ? "the login Keychain" : statePath(io.home)}.`);
     io.out("Next: `running-man-worker check`, then `running-man-worker run`.");
     return EXIT.ok;
   } catch (error) {
     io.err(`Pairing failed: ${message(error)}`);
     return error instanceof WorkerApiError && error.status < 500 ? EXIT.refused : EXIT.error;
   }
+}
+
+/** Never FAIL: the result decides nothing. */
+const ISOLATION_MARKS = { isolated: "INFO", not_isolated: "WARN", unknown: "NOTE" } as const;
+const ISOLATION_TITLE = "Runners kept apart on the network";
+
+/** What `limit` and `status` say about more than one runner, from the latest measurement on this Mac. */
+async function isolationAdvice(io: Io, wanted: number): Promise<string | null> {
+  const notice = isolationNotice(await loadLastIsolation(io.home), wanted);
+  if (!notice) return null;
+  const how = notice.text === ISOLATION_NOT_MEASURED ? " `running-man-worker check` measures it." : "";
+  return `${notice.level === "warning" ? "Warning" : "Note"}: ${notice.text}${how}`;
 }
 
 async function check(io: Io, imageRef: string, asJson: boolean): Promise<number> {
@@ -78,31 +151,52 @@ async function check(io: Io, imageRef: string, asJson: boolean): Promise<number>
   }
   const facts = await collectFacts(io.runner, { imageRef, env: io.env, processArch: io.processArch });
   const verdict = evaluate(facts);
+  // Information, never a refusal: one runner at a time has nothing to be kept apart from.
+  let isolation: Isolation | null = null;
+  if (verdict.pass && facts.image.id) {
+    const now = io.clocks?.wall ?? Date.now;
+    isolation = await measureIsolation(createDocker(io.runner), { imageId: facts.image.id, now });
+    await saveLastIsolation(io.home, { ...isolation, at: now() }).catch(() => {});
+  }
   if (asJson) {
-    io.out(JSON.stringify(facts, null, 2));
+    io.out(JSON.stringify(isolation ? { ...facts, isolation } : facts, null, 2));
   } else {
     const marks = { pass: "PASS", fail: "FAIL", skipped: "SKIP" } as const;
     for (const result of verdict.checks) {
       io.out(`${marks[result.status]}  ${CHECK_TITLES[result.check]}: ${result.observed}${result.code ? ` [${result.code}]` : ""}`);
     }
+    if (isolation) {
+      io.out(`${ISOLATION_MARKS[isolation.result]}  ${ISOLATION_TITLE}: ${isolation.result.replace("_", " ")} (${isolation.observed})`);
+    }
     io.out(verdict.pass ? "Ready: this Mac can run a native linux/arm64 runner." : `Refused: ${verdict.reasons[0]!.message}`);
+    if (isolation && isolation.result !== "isolated") io.out(`${isolation.result === "not_isolated" ? "Warning" : "Note"}: ${ISOLATION_SENTENCES[isolation.result]}`);
   }
   return verdict.pass ? EXIT.ok : EXIT.checkFailed;
 }
 
 async function run(io: Io): Promise<number> {
-  const state = await loadState(io.home);
-  if (!state) {
-    io.err("This Mac is not paired. Start pairing in the dashboard.");
-    return EXIT.refused;
-  }
+  const asService = io.env[SERVICE_ENV] === "1";
+  const sink = asService ? createLogSink(io.home) : null;
+  const out = (line: string) => (sink ? sink.line(line) : io.out(line));
+  const err = (line: string) => (sink ? sink.line(line) : io.err(line));
+  /** Something starting again would not change. The service stays stopped, and says why. */
+  const hopeless = async (reason: string, code: number) => {
+    err(reason);
+    if (!asService) return code;
+    await saveStopped(io.home, { stoppedBecause: reason, at: Date.now() });
+    return EXIT.ok;
+  };
+
   let lock;
   try {
+    if (!(await loadState(io.home))) return await hopeless("This Mac is not paired. Start pairing in the dashboard.", EXIT.refused);
     lock = await acquireRunLock(io.home);
     if (!lock) {
-      io.err("`running-man-worker run` is already running on this Mac.");
+      err("`running-man-worker run` is already running on this Mac.");
       return EXIT.refused;
     }
+    const state = (await loadCredential(io.home, io.runner))!;
+    await clearStopped(io.home);
     const ca = state.caCertPath ? await Bun.file(state.caCertPath).text() : undefined;
     // A loopback http:// URL can only have been stored with the pairing flag.
     const client = createWorkerClient({
@@ -114,24 +208,105 @@ async function run(io: Io): Promise<number> {
     });
     await runLoop({
       client,
+      hostId: state.hostId,
+      sessionId: randomBytes(16).toString("base64url"),
+      journal: await createJournal(io.home, out),
       runner: io.runner,
       env: io.env,
       processArch: io.processArch,
-      log: io.out,
+      log: out,
       signal: io.signal,
       delayMs: io.delayMs,
+      clocks: io.clocks,
+      wakeEveryMs: io.wakeEveryMs,
       limit: () => readLimit(io.home),
-      // Only `status` reads this; failing to write it must not end the run.
+      // Only `status` reads these; failing to write them must not end the run.
       onContact: (ok, text) => saveLastContact(io.home, { at: Date.now(), ok, message: text }).catch(() => {}),
+      onReconciled: (cause) => saveLastReconciliation(io.home, { at: Date.now(), cause }).catch(() => {}),
+      onIsolation: (isolation) => saveLastIsolation(io.home, { ...isolation, at: Date.now() }).catch(() => {}),
     });
-    io.out("Stopped.");
+    out("Stopped.");
     return EXIT.ok;
   } catch (error) {
-    io.err(message(error));
+    if (error instanceof CredentialRefused) return hopeless(error.message, EXIT.error);
+    err(message(error));
     return EXIT.error;
   } finally {
     lock?.release();
+    await sink?.flush();
   }
+}
+
+async function cleanupCommand(io: Io, yes: boolean): Promise<number> {
+  const lock = await acquireRunLock(io.home);
+  if (!lock) {
+    io.err("`running-man-worker run` is running. Stop it first (Ctrl-C, or `service stop`).");
+    return EXIT.refused;
+  }
+  try {
+    const confirm = async () => yes || (await (io.confirm?.() ?? Promise.resolve(false)));
+    const result = await cleanup({ runner: io.runner, out: io.out, confirm });
+    return result === "done" ? EXIT.ok : result === "declined" ? EXIT.refused : EXIT.error;
+  } finally {
+    lock.release();
+  }
+}
+
+async function service(io: Io, action: string | undefined, lines: number): Promise<number> {
+  const agent = createService({ runner: io.runner, home: io.home });
+  try {
+    switch (action) {
+      case "install": {
+        if (!(await loadCredential(io.home, io.runner))) {
+          io.err("Pair this Mac first: the service would have nothing to do.");
+          return EXIT.refused;
+        }
+        const dockerDirectory = findOnPath("docker", io.env.PATH);
+        if (!dockerDirectory) {
+          io.err("`docker` is not on this terminal's PATH, so the service could not find it either. Nothing was installed.");
+          return EXIT.refused;
+        }
+        await agent.install({ program: io.program ?? process.execPath, dockerDirectory });
+        io.out("Installed. The worker starts now and at each login. It does not keep the Mac awake.");
+        io.out(`Log: ${logPath(io.home)}`);
+        return EXIT.ok;
+      }
+      case "uninstall":
+        await agent.uninstall();
+        io.out("Uninstalled: the service and its logs are removed. The pairing is kept.");
+        return EXIT.ok;
+      case "start":
+      case "stop":
+        if (!agent.installed()) {
+          io.err("The service is not installed. Run `running-man-worker service install`.");
+          return EXIT.refused;
+        }
+        if (action === "stop") io.out("Stopping. It removes its runners first.");
+        await agent[action]();
+        io.out(action === "start" ? "Started." : "Stopped.");
+        return EXIT.ok;
+      case "status":
+        await serviceStatus(io);
+        return EXIT.ok;
+      case "logs":
+        for (const line of await agent.logs(lines)) io.out(line);
+        return EXIT.ok;
+    }
+  } catch (error) {
+    io.err(message(error));
+    return EXIT.error;
+  }
+  io.err(USAGE);
+  return EXIT.refused;
+}
+
+async function serviceStatus(io: Io): Promise<void> {
+  const agent = createService({ runner: io.runner, home: io.home });
+  if (!agent.installed()) return io.out("Service: not installed");
+  io.out(`Service: installed, ${await agent.state().catch(() => "unknown")}`);
+  const stopped = await loadStopped(io.home);
+  if (stopped) io.out(`Stopped on ${new Date(stopped.at).toISOString()}: ${stopped.stoppedBecause}`);
+  io.out(`Log: ${logPath(io.home)}`);
 }
 
 async function limit(io: Io, value: string | undefined): Promise<number> {
@@ -142,38 +317,74 @@ async function limit(io: Io, value: string | undefined): Promise<number> {
     }
     await writeLimit(io.home, Number(value));
     io.out(`This Mac now allows at most ${value} runner(s) at once.`);
+    // Said, not enforced: how many run together is the Mac owner's decision.
+    const advice = await isolationAdvice(io, Number(value));
+    if (advice) io.err(advice);
     return EXIT.ok;
   }
   const current = await readLimit(io.home);
   if (current.warning) io.err(current.warning);
   io.out(`This Mac allows at most ${current.maxRunners} runner(s) at once.`);
   io.out(`Stored in: ${limitPath(io.home)}`);
+  const advice = await isolationAdvice(io, current.maxRunners);
+  if (advice) io.err(advice);
   return EXIT.ok;
 }
 
 async function localState(io: Io): Promise<void> {
   io.out(`Local maximum: ${(await readLimit(io.home)).maxRunners}`);
+  const isolation = await loadLastIsolation(io.home);
+  io.out(
+    isolation
+      ? `Runner isolation: ${isolation.result.replace("_", " ")} (${isolation.observed}; measured ${new Date(isolation.at).toISOString()})`
+      : "Runner isolation: not measured (`check` measures it)"
+  );
+  if (isolation && isolation.result !== "isolated") io.out(`  ${ISOLATION_SENTENCES[isolation.result]}`);
   const listed = await createDocker(io.runner).list();
   io.out(`Runner containers: ${listed.exitCode === 0 ? parseContainerList(listed.stdout).length : "unknown (the engine did not answer)"}`);
 }
 
 async function status(io: Io): Promise<number> {
-  const state = await loadState(io.home);
-  if (!state) {
+  const paired = await loadState(io.home);
+  if (!paired) {
     io.out("Not paired.");
     await localState(io);
+    await serviceStatus(io);
     return EXIT.ok;
   }
+  // Reading it moves a token an earlier version left in the file.
+  const problem = await loadCredential(io.home, io.runner).then(
+    () => null,
+    (error) => message(error)
+  );
+  const state = (await loadState(io.home))!;
   io.out(`Paired as ${state.hostId}`);
   io.out(`Server: ${state.url}`);
   io.out(`State file: ${statePath(io.home)}`);
+  io.out(`Credential store: ${state.tokenStore === "keychain" ? "login Keychain" : "private file"}`);
+  if (problem) io.out(`Credential problem: ${problem}`);
   const contact = await loadLastContact(io.home);
   io.out(
     contact
       ? `Last contact: ${new Date(contact.at).toISOString()} (${contact.ok ? "ok" : "failed"}: ${contact.message})`
       : "Last contact: never (`run` has not connected yet)"
   );
+  const reconciled = await loadLastReconciliation(io.home);
+  io.out(reconciled ? `Last reconciliation: ${new Date(reconciled.at).toISOString()} (${reconciled.cause})` : "Last reconciliation: never");
+  io.out(`Outcomes waiting to be sent: ${(await createJournal(io.home)).entries().length}`);
   await localState(io);
+  await serviceStatus(io);
+  return EXIT.ok;
+}
+
+async function unpair(io: Io): Promise<number> {
+  const state = await loadState(io.home);
+  if (state && state.tokenStore !== "file") await createKeychain(io.runner).remove(state.hostId);
+  await deleteState(io.home);
+  io.out("Local pairing removed. Also remove the Mac in the dashboard to revoke it on the server.");
+  if (createService({ runner: io.runner, home: io.home }).installed()) {
+    io.out("The login service is still installed: `running-man-worker service uninstall` removes it.");
+  }
   return EXIT.ok;
 }
 
@@ -190,6 +401,9 @@ export async function main(argv: string[], io: Io): Promise<number> {
         json: { type: "boolean" },
         version: { type: "boolean" },
         help: { type: "boolean" },
+        "token-store": { type: "string" },
+        yes: { type: "boolean" },
+        lines: { type: "string", short: "n" },
       },
     });
   } catch (error) {
@@ -207,9 +421,17 @@ export async function main(argv: string[], io: Io): Promise<number> {
     return EXIT.ok;
   }
   switch (command) {
-    case "pair":
-      if (!argument) break;
-      return pair(io, argument, values["ca-cert"], values["allow-insecure-loopback"] ?? false);
+    case "pair": {
+      const store = values["token-store"] ?? "keychain";
+      if (!argument || (store !== "keychain" && store !== "file")) break;
+      return pair(io, argument, values["ca-cert"], values["allow-insecure-loopback"] ?? false, store);
+    }
+    case "cleanup":
+      return cleanupCommand(io, values.yes ?? false);
+    case "service": {
+      const lines = Number(values.lines ?? 100);
+      return service(io, argument, Number.isSafeInteger(lines) && lines > 0 ? lines : 100);
+    }
     case "check":
       return check(io, values.image ?? DEFAULT_RUNNER_IMAGE, values.json ?? false);
     case "run":
@@ -220,9 +442,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
       if (positionals.length > 2) break;
       return limit(io, argument);
     case "unpair":
-      await deleteState(io.home);
-      io.out("Local pairing removed. Also remove the Mac in the dashboard to revoke it on the server.");
-      return EXIT.ok;
+      return unpair(io);
   }
   io.err(USAGE);
   return EXIT.refused;
@@ -239,6 +459,13 @@ if (import.meta.main) {
     out: (line) => console.log(line),
     err: (line) => console.error(line),
     signal: stop.signal,
+    confirm: async () => {
+      // Nothing has been removed yet, so Ctrl-C here simply leaves.
+      stop.signal.addEventListener("abort", () => process.exit(EXIT.refused), { once: true });
+      process.stdout.write("Remove these? Type yes: ");
+      for await (const line of console) return line.trim() === "yes";
+      return false;
+    },
   });
   process.exit(code);
 }

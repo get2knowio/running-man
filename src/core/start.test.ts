@@ -3,7 +3,7 @@ import { revokeHost } from "../db/hosts";
 import {
   claim,
   launch,
-  pairHost,
+  pairHost, pollMac,
   poll,
   ready,
   record,
@@ -48,6 +48,7 @@ describe("launch", () => {
     h.github.repos.push({ id: 3, fullName: "octo/private-repo", private: false });
     // The pool looks at the repository again once its last answer is a minute old.
     h.clock.advance(61_000);
+    await pollMac(h, token);
     const runner = await launch(h, token);
     expect(h.github.jitCalls).toMatchObject([{ repoFullName: "octo/renamed", name: runner.name }]);
     expect((await h.json(h.operator("GET", "/api/state"))).repo).toEqual({ id: 1, fullName: "octo/renamed" });
@@ -163,11 +164,12 @@ describe("retry cleanup", () => {
     await report(h, token, runner.id, { type: "cleanup", containerRemoved: false });
     // Not possible through the dashboard any more, but 002 left databases like this.
     revokeHost(h.db, hostId, h.clock.now());
-    const again = await pairHost(h);
+    const again = await pairHost(h, { handshake: false });
     const res = await h.operator("POST", `/api/runners/${runner.id}/cleanup`, {});
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ error: "host_not_paired", message: expect.stringContaining(`docker rm -f ${runner.name}`) });
     expect(await poll(h, again.token)).toEqual({ command: "none" });
-    expect((await record(h, runner.id)).runner.registrationRetired).toBe(true);
+    // It is the same Mac, so what it now lists, or rather does not, settles the container.
+    expect((await record(h, runner.id)).runner).toMatchObject({ registrationRetired: true, containerRemoved: true });
   });
 });

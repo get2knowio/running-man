@@ -5,6 +5,7 @@
  */
 import { effectiveCapacity, isSlotCount, planCapacity, type PlanRunner } from "../../shared/capacity";
 import { isValidImageRef } from "../../shared/labels";
+import { ownsRegistration } from "../../shared/reconcile";
 import type { RetireReason, StartCause } from "../../shared/snapshot";
 import { evaluateEngine, type EngineVerdict } from "../../shared/verification";
 import {
@@ -23,6 +24,8 @@ import { getRunner, isTerminal, listHostRunners, listSlotRunners, updateRunner, 
 import { getSettings } from "../db/settings";
 import type { ListedRunner } from "../github/client";
 import { POOL } from "./backoff";
+import { releaseHold } from "./hold";
+import { isSettled, launchGate } from "./reconcile";
 import { AppError, securityEvent, type Core } from "./context";
 import { cancelUnlaunched, repoName, requestCleanup, retireRegistration, yieldToJob } from "./lifecycle";
 import { errorMessage } from "./log";
@@ -172,12 +175,20 @@ async function confirmDrain(core: Core, host: Host, listing: Listing): Promise<v
   const capacity = getCapacity(core.db, host.id);
   if (capacity.enabled || capacity.drainRequestedAt === null) return;
 
+  const repoId = getSettings(core.db).repo?.id;
+  const listedHere = (runner: Runner) => runner.repoId === repoId;
   const fresh = listing && listing.at >= capacity.drainRequestedAt ? listing.runners : null;
   if (listing && fresh) {
     for (const runner of listHostRunners(core.db, host.id)) {
       // What changed since the listing was asked for, the next one tells.
       if (!isTerminal(runner.state) || runner.updatedAt > listing.at) continue;
-      if (fresh.some((r) => r.id === runner.githubRunnerId || r.name === runner.name)) {
+      // Ids and names mean something only in the runner's own repository, and this is not it.
+      if (!listedHere(runner)) {
+        await retireRegistration(core, runner.id);
+        continue;
+      }
+      const record = { name: runner.name, githubRunnerId: runner.githubRunnerId, claimed: runner.launchClaimedAt !== null };
+      if (fresh.some((r) => ownsRegistration(r, [record]) !== null)) {
         // Recorded as removed, but GitHub still has it: ask again.
         if (runner.registrationRetired === true) updateRunner(core.db, runner.id, { registrationRetired: false }, core.clock.now());
         await retireRegistration(core, runner.id);
@@ -212,8 +223,10 @@ async function confirmDrain(core: Core, host: Host, listing: Listing): Promise<v
     return;
   }
   const githubSaysEmpty =
-    fresh !== null && !fresh.some((listed) => runners.some((r) => r.githubRunnerId === listed.id || r.name === listed.name));
+    fresh !== null && !fresh.some((listed) => runners.some((r) => listedHere(r) && (r.githubRunnerId === listed.id || r.name === listed.name)));
   if (!allEnded || !allCleaned || !macSaysEmpty || !githubSaysEmpty || !isInContact(reported, now)) return;
+  // A Mac that is back but has not reconciled has not yet been heard out.
+  if (!isSettled(reported)) return;
   setDrainedConfirmed(core.db, host.id, now);
   appendCapacityEvent(core.db, host.id, "drained", now);
   core.log.info("drain_confirmed", { hostId: host.id });
@@ -235,6 +248,7 @@ function noteAccess(core: Core, host: Host): void {
   } else if (accessOk === true && recorded !== null) {
     appendCapacityEvent(core.db, host.id, "access_restored", now);
     core.log.info("access_restored", { hostId: host.id });
+    if (getCapacity(core.db, host.id).holdKind === "permission") releaseHold(core, host.id, "condition_changed");
   } else return;
   core.bus.publish();
 }
@@ -271,6 +285,9 @@ export async function runCapacityStep(core: Core, listing: Listing = null): Prom
     accessOk: core.access.current().accessOk,
     nextLaunchAt: capacity.nextLaunchAt,
     now: core.clock.now(),
+    gateClosed: launchGate(core, current) !== null,
+    held: capacity.holdKind !== null,
+    retryOnce: capacity.retryOf !== null,
     runners: listSlotRunners(core.db, host.id).map((runner) => toPlanRunner(core, runner)),
   });
   for (let i = 0; i < plan.launch; i++) {

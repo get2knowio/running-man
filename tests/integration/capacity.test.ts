@@ -227,6 +227,8 @@ describe("drain and resume", () => {
     expect(d.running()).toEqual([long!]);
     expect((await d.pool()).status).toBe("draining");
     expect(d.github().map((r) => r.name)).toEqual([long!]);
+    // The container goes first; what the Mac says about it arrives after.
+    await d.settle(async () => (await d.record(spare!)).state === "finished");
     expect((await d.record(spare!)).outcome).toBe("retired");
 
     await d.finishJob(long!);
@@ -291,7 +293,7 @@ describe("drain and resume", () => {
     await d.take(long!);
     await setCapacity(d.h, { enabled: false });
     d.restartServer();
-    await d.settle(() => d.mac.containers.size === 1);
+    await d.settle(async () => d.mac.containers.size === 1 && (await d.pool()).status !== "reconciling");
     expect((await d.pool()).status).toBe("draining");
     d.restartServer();
     await d.finishJob(long!);

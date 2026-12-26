@@ -1,8 +1,8 @@
+import { openDatabase } from "./schema";
+import { createHost } from "./hosts";
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
-import { getCapacity, listCapacityEvents, appendCapacityEvent, lowerTarget, setBackoff, setDesiredCapacity, setDrainedConfirmed } from "./capacity";
-import { createHost } from "./hosts";
-import { openDatabase } from "./schema";
+import { appendCapacityEvent, clearHold, getCapacity, listCapacityEvents, lowerTarget, setBackoff, setDesiredCapacity, setDrainedConfirmed, setHold } from "./capacity";
 
 let db: Database;
 let host: string;
@@ -63,5 +63,43 @@ describe("desired capacity", () => {
 
   test("event details refuse secret-like fields", () => {
     expect(() => appendCapacityEvent(db, host, "drained", 1, { token: "x" })).toThrow();
+  });
+});
+
+describe("holds", () => {
+  const image = { kind: "image" as const, code: "image_not_arm64", detail: "linux/amd64", imageId: "sha256:x" };
+  const setup = () => {
+    const db = openDatabase(":memory:");
+    const { hostId } = createHost(
+      db,
+      { displayName: "m", hardwareIdHash: "h", model: "m", chip: "c", osVersion: "o", hwArch: "arm64", workerVersion: "0.4.0" },
+      "op",
+      1
+    );
+    return { db, hostId, types: () => listCapacityEvents(db, hostId).map((e) => e.type) };
+  };
+
+  test("setting the same hold twice writes one event", () => {
+    const { db, hostId, types } = setup();
+    expect(setHold(db, hostId, image, 5)).toBe(true);
+    expect(setHold(db, hostId, image, 9)).toBe(false);
+    expect(getCapacity(db, hostId)).toMatchObject({ holdKind: "image", holdSince: 5, holdImageId: "sha256:x" });
+    expect(types()).toEqual(["hold_set"]);
+  });
+
+  test("clearing allows one retry and starts the back-off over", () => {
+    const { db, hostId, types } = setup();
+    setBackoff(db, hostId, 3, 100, "image_not_arm64: no");
+    setHold(db, hostId, image, 5);
+    expect(clearHold(db, hostId, "operator", 6, "alice")).toBe(true);
+    expect(clearHold(db, hostId, "operator", 7)).toBe(false);
+    expect(getCapacity(db, hostId)).toMatchObject({
+      holdKind: null,
+      retryOf: "image",
+      launchFailures: 0,
+      nextLaunchAt: null,
+      sameCodeFailures: 0,
+    });
+    expect(types()).toEqual(["hold_set", "hold_cleared"]);
   });
 });

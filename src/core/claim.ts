@@ -2,14 +2,15 @@
 import type { ClaimResponse } from "../../shared/protocol";
 import { evaluate, parseFacts } from "../../shared/verification";
 import { appendRunnerEvent, type SecurityEventKind } from "../db/events";
-import type { Host } from "../db/hosts";
+import { getHost, getPairedHost, type Host } from "../db/hosts";
 import { renameRepo } from "../db/settings";
-import { MISSING_REPOSITORY } from "../github/client";
+import { isHttpStatus, isRateLimited, MISSING_REPOSITORY } from "../github/client";
 import { claimLaunchTicket, getRunner, isTerminal, transition, updateRunner, type Runner } from "../db/runners";
 import { constantTimeEqual } from "../secrets";
 import { MUST_BE_PRIVATE } from "./access";
 import { AppError, githubUnavailable, securityEvent, type Core } from "./context";
 import { endRunner, failUnlaunched, logState, NEVER_LAUNCHED, retireRegistration } from "./lifecycle";
+import { launchGate } from "./reconcile";
 
 /**
  * Asks GitHub about the repository itself, for every launch: the pool started
@@ -45,7 +46,7 @@ export async function claimLaunch(
   core: Core,
   host: Host,
   runnerId: string,
-  request: { launchId?: unknown; verification?: unknown }
+  request: { sessionId?: unknown; launchId?: unknown; verification?: unknown }
 ): Promise<ClaimResponse> {
   const refuse = (status: 403 | 404 | 409 | 410, code: string, kind: SecurityEventKind, message: string) => {
     securityEvent(core, kind, { hostId: host.id, runnerId, detail: { error: code } });
@@ -65,6 +66,15 @@ export async function claimLaunch(
   if (now >= runner.launchExpiresAt || isTerminal(runner.state) || !claimLaunchTicket(core.db, runnerId, runner.launchId, now)) {
     failUnlaunched(core, runnerId, "launch_expired: The launch ticket was not claimed within 2 minutes.");
     throw refuse(410, "launch_expired", "claim_expired", "This launch configuration has expired.");
+  }
+
+  // Claimed by a process that has not said what it has, or not been checked since it did, so
+  // nothing is registered for it. Its own facts may have been measured before the Mac came back.
+  const reported = getHost(core.db, host.id)!;
+  if (launchGate(core, reported) !== null || request.sessionId !== reported.reconcileSession) {
+    failUnlaunched(core, runnerId, "launch_abandoned: The Mac had not finished reconciling, or had not been checked since, when it asked to start this runner.");
+    core.kick();
+    throw new AppError(409, "reconcile_required", "Reconcile before claiming a launch.");
   }
 
   const facts = parseFacts(request.verification);
@@ -98,9 +108,23 @@ export async function claimLaunch(
   logState(core, runnerId);
   core.bus.publish();
 
-  /** Stopped, retired or failed while GitHub was answering. */
+  /** Stopped, retired or failed, or the Mac revoked, while GitHub was answering. */
   const cancelled = async (registered: boolean): Promise<AppError | null> => {
     const after = getRunner(core.db, runnerId)!;
+    const unpaired = getPairedHost(core.db)?.id !== host.id;
+    if (unpaired) {
+      // Whatever was just registered is withdrawn, and nothing usable leaves the server.
+      updateRunner(
+        core.db,
+        runnerId,
+        registered ? { registrationRetired: false, containerRemoved: true } : NEVER_LAUNCHED,
+        core.clock.now()
+      );
+      if (isTerminal(after.state)) await retireRegistration(core, runnerId);
+      else await endRunner(core, runnerId, "failed", "host_revoked: The Mac was revoked while the launch was being authorised.");
+      securityEvent(core, "claim_after_revoke", { hostId: host.id, runnerId });
+      return new AppError(401, "unauthorized", "This Mac is no longer paired.");
+    }
     if (!isTerminal(after.state) && after.stopRequestedAt === null && after.retireRequestedAt === null) return null;
     updateRunner(core.db, runnerId, registered ? { registrationRetired: false, containerRemoved: true } : NEVER_LAUNCHED, core.clock.now());
     if (isTerminal(after.state)) await retireRegistration(core, runnerId);
@@ -137,7 +161,16 @@ export async function claimLaunch(
     const failure = githubUnavailable(core, error);
     // Without a configuration the Mac never starts a container.
     updateRunner(core.db, runnerId, { containerRemoved: true }, core.clock.now());
-    await endRunner(core, runnerId, "failed", "github_unavailable: GitHub did not issue a runner registration.");
+    // Being asked too often is not a refusal: waiting fixes it.
+    const refused = isHttpStatus(error, 401, 403, 404) && !isRateLimited(error);
+    await endRunner(
+      core,
+      runnerId,
+      "failed",
+      refused
+        ? "registration_refused: GitHub refused to register a runner for the repository."
+        : "github_unavailable: GitHub did not issue a runner registration."
+    );
     throw failure;
   }
   updateRunner(core.db, runnerId, { githubRunnerId: registration.runnerId }, core.clock.now());

@@ -66,6 +66,34 @@ GitHub App lacks the permissions this release needs: use **Settings →
 Re-create GitHub App**, and remove the Docker socket mount from your own Compose
 file.
 
+## Single machine: server and worker on the same Mac
+
+No DNS name, public address or second machine is needed. Caddy issues a
+certificate for `localhost` from its own authority. Install as above with
+`SITE_HOST=localhost` in `deploy/.env`, and add the override, which also keeps
+the ports off the network:
+
+```sh
+docker compose -f deploy/compose.yaml -f deploy/compose.single-machine.yaml up -d --build
+docker compose -f deploy/compose.yaml cp proxy:/data/caddy/pki/authorities/local/root.crt ./running-man-ca.crt
+sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain running-man-ca.crt
+```
+
+Open `https://localhost`, then pair with `--ca-cert ./running-man-ca.crt`. Keep
+that file where it is; the worker reads it at every start. The server runs only
+while the container engine does, so restarting the engine restarts both. This
+profile has not yet been run on a real Mac.
+
+## Remove
+
+```sh
+docker compose -f deploy/compose.yaml down -v   # deletes the data volume and Caddy's certificates
+rm deploy/.env
+```
+
+Do the Mac and GitHub steps first: see the
+[operator guide](../operator-guide.md#11-remove-everything).
+
 ## Using a different proxy
 
 Any authenticating reverse proxy works (Authelia, Authentik, oauth2-proxy,

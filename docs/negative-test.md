@@ -1,8 +1,8 @@
 # Negative test: an amd64-only image is refused
 
 Shows that Running Man refuses anything that is not native ARM64 **before** GitHub
-learns of a runner. Needs a working installation with a paired Mac running
-`running-man-worker run`.
+learns of a runner. Needs a working installation with a paired Mac whose worker
+is running.
 
 1. Open the repository's **Settings → Actions → Runners** in GitHub and keep it
    visible.
@@ -16,11 +16,13 @@ learns of a runner. Needs a working installation with a paired Mac running
    - GitHub's runner list never shows a runner for this attempt, during it or
      afterwards;
    - the runner record shows no GitHub runner id;
-   - the pool shows **failing**, with growing delays between attempts.
+   - after three identical failures the pool shows **needs action** and stops
+     trying until **Retry now**.
 5. Open the runner record, choose **Download redacted evidence** and save it as
    `specs/002-first-arm64-job/evidence/negative.json`.
 6. **Drain**, restore the image (`ghcr.io/actions/actions-runner:latest`), then
-   **Resume** if you want runners again.
+   **Resume** if you want runners again, and **Retry now** if the pool is still
+   held.
 
 The same refusal can be seen on the Mac alone, without the server:
 

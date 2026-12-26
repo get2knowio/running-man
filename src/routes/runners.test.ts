@@ -91,3 +91,12 @@ describe("worker poll and events", () => {
     expect(JSON.stringify(h.db.query("SELECT * FROM runner_events").all())).not.toContain("Q".repeat(100));
   });
 });
+
+describe("operator routes", () => {
+  test("none of them re-runs, restarts or re-queues a job", async () => {
+    const source = await Bun.file(new URL("./api.ts", import.meta.url)).text();
+    const paths = [...source.matchAll(/api\.(?:get|post|put|delete)\("([^"]+)"/g)].map((match) => match[1]!);
+    expect(paths).toContain("/host/revoke");
+    for (const path of paths) expect(path).not.toMatch(/rerun|re-run|restart|requeue|re-queue|dispatch/i);
+  });
+});

@@ -23,7 +23,7 @@ Running Man has two parts: a **server** (one container: dashboard, API, SQLite d
 - **The operator.** Anyone the deployment authenticates as an operator has full control. There is one role.
 - **The reverse proxy in front of the server.** Running Man has no login of its own. It trusts an identity header (`FORWARD_AUTH_HEADER`) injected by an authenticating proxy, and refuses every operator route unless `FORWARD_AUTH_ENABLED=true`. The proxy must terminate TLS, strip client-supplied copies of that header, and be the only network path to the app. If the app is reachable directly, anyone can forge the header. Setting `FORWARD_AUTH_SECRET` narrows this: operator requests must then also carry a shared secret that only the proxy knows.
 - **The server host and its data directory.** Whoever can read `DATA_DIR` and `APP_SECRET` can recover the GitHub App private key.
-- **The paired Mac and its user account.** The worker runs as that user, drives that user's Docker, and stores its host token in that user's home directory.
+- **The paired Mac and its user account.** The worker runs as that user, drives that user's Docker, and stores its host token in that user's login Keychain.
 - **GitHub**, and the **runner image** the operator selects. The image's contents run on the Mac.
 - **The workflows in the connected repository and everyone who can push to it.** A job is arbitrary code.
 
@@ -33,7 +33,7 @@ Running Man has two parts: a **server** (one container: dashboard, API, SQLite d
 - **Runner launches, from anything that is not the paired Mac.** The worker channel (`/worker/v1/`) is authenticated by the app with a per-host bearer token issued at pairing. Pairing codes are single-use and expire after 10 minutes; a launch ticket is single-use, expires after 2 minutes, and can only be claimed by the paired host. Refused attempts are recorded.
 - **Operator actions, from the worker channel.** Operator identity headers are never honoured on `/worker/v1/`, and the worker token grants nothing on operator routes.
 - **The "native ARM64" claim, from misconfiguration.** Architecture is measured on the Mac (host, engine, image, runner binary) and re-evaluated by the server. A start that fails verification makes no GitHub registration call.
-- **Concurrent runners, from each other, to the extent a container allows.** Each runner has its own container and its own private network; they share no mounts.
+- **Concurrent runners' files and credentials, from each other, to the extent a container allows.** Each runner has its own container and shares no mounts; none holds another's one-job configuration. Each also has its own network, but whether that keeps them apart **on the network** depends on the Mac's container engine: see "Concurrent runners on the network" below.
 - **The Mac owner's share, from the server.** The number of runners at once is limited by a setting on the Mac that no server or dashboard action can change, and the worker enforces it itself. It limits the count only, not CPU, memory or disk, and it does not protect against a tampered worker.
 - **The Mac, from a repository that stops being private.** A public repository cannot be connected, and every launch checks again. About once a minute the server also checks that the repository is still private and still accessible to the GitHub App; if GitHub says it is not, runners without a job are withdrawn and none is started until a check passes. This leaves a window: a job can still be taken until the change is noticed, up to about a minute, and longer while GitHub does not answer, while it refuses to remove the runner, or while the server is not running. A job that has started is allowed to finish.
 - **The server host, from runner workloads.** The server has no access to any container engine, on its own host or on the Mac.
@@ -42,6 +42,7 @@ Running Man has two parts: a **server** (one container: dashboard, API, SQLite d
 ### What it does not protect against
 
 - **Untrusted workflows.** Isolation is an ordinary container on the Mac's Docker engine. Do not connect a repository whose contributors you do not trust; public repositories are refused.
+- **Concurrent runners on the network, on an engine that routes between its networks.** Some container engines let a container on one user-defined network reach a container on another. On such an engine a job can open connections to whatever another job running at the same time listens on. Running Man does not prevent this and does not limit the number of runners because of it. It **measures** it: with each check the worker starts two throwaway containers on two networks and tries to connect from one to the other. An answer of any kind, a refused connection included, means reachable; only silence means kept apart. The result is shown in the dashboard and by `running-man-worker check` and `status`, and a warning is shown wherever more than one runner is asked for while the result is "can reach each other" (a quieter note while it could not be measured). The decision is the operator's: run one runner at a time, or more than one only for workflows that are trusted not to interfere with each other. The measurement is of the engine as it was at the last check, with the worker's own probe; it is not a guarantee about every protocol or about a later change of engine settings.
 - **A malicious or compromised Mac user, or a tampered worker.** The server re-evaluates the facts the worker reports, but it cannot verify that they were measured honestly. A local Docker socket that forwards to a remote engine also looks local.
 - **The job reading its own runner credential.** While the runner runs, its one-job configuration is in the container's environment, visible to the job and to `docker inspect` on the Mac. It is useless after that job.
 - **A direct network path to the server that bypasses the proxy**, unless `FORWARD_AUTH_SECRET` is set.
@@ -55,12 +56,18 @@ Running Man has two parts: a **server** (one container: dashboard, API, SQLite d
 | GitHub App private key | Server, SQLite under `DATA_DIR` | AES-256-GCM, key derived from `APP_SECRET` |
 | `APP_SECRET`, `FORWARD_AUTH_SECRET` | Server environment | Supplied by the operator; never stored by the app |
 | GitHub installation tokens | Server memory | Short-lived; never written to disk |
-| Host token | Mac, `~/.config/running-man/worker.json` (mode `0600`) | Plain file; the server stores only its SHA-256 hash |
+| Host token | Mac, the login Keychain; or `~/.config/running-man/worker.json` (mode `0600`) if paired with `--token-store file` | Encrypted by macOS at rest, or a plain file; the server stores only its SHA-256 hash |
 | Pairing codes | Server, hashed | Single use, 10 minutes |
 | One-job runner configuration | One HTTPS response, then the runner container's environment | Never stored, logged, or placed on a command line by Running Man |
 | Operator session cookie | Browser | `HttpOnly`, `SameSite=Lax`; created only from a proxy-authenticated request |
 
 The redacted evidence exports (one runner, or the pool) omit tokens and masks the repository name and host identifier. It keeps the runner name, which contains a short form of the Mac's hostname.
+
+The Keychain keeps the token out of files, backups of the home directory and command lines. It does not protect it from software running as the same user: that software can ask the Keychain for it, or drive the same Docker. Keychain storage has not yet been verified on a real Mac.
+
+**If a Mac is lost or no longer trusted**, use **Revoke** in the dashboard. The token is refused from then on, the pool stops and idle runners are withdrawn. A job already running on that Mac is beyond the server's reach until GitHub gives it up; containers stay on the Mac until removed there.
+
+**What Running Man will change** is limited by one ownership rule: a GitHub runner, container or network must match a record on this server. A name or a label alone is never enough.
 
 ### How to verify a release
 

@@ -2,7 +2,17 @@
  * What the operator is told (specs/003-mac-capacity-control/data-model.md
  * "Derived values"). Pure, so the words on screen cannot drift from the rules.
  */
-import type { JobResult, PoolStatus, RunnerDisplay, RunnerOutcome, RunnerState } from "./snapshot";
+import type {
+  Agreement,
+  ContactEpisode,
+  CountsView,
+  InterruptionCause,
+  JobResult,
+  PoolStatus,
+  RunnerDisplay,
+  RunnerOutcome,
+  RunnerState,
+} from "./snapshot";
 
 /** Times in server-written sentences are unambiguous rather than local. */
 const clockTime = (ms: number) => `${new Date(ms).toISOString().slice(11, 19)} UTC`;
@@ -24,6 +34,10 @@ export interface PoolStatusInput {
   holdSentence: string | null;
   /** What the operator has to put right before anything can start again. */
   needsAction: string | null;
+  /** Why nothing is being started although the Mac is in contact: it has not said what it has. */
+  reconciling?: string | null;
+  /** When an out-of-contact Mac's idle runners are, or were, withdrawn from GitHub. */
+  withdrawal?: { at: number; done: boolean } | null;
   now: number;
 }
 
@@ -33,8 +47,14 @@ const counts = ({ starting, idle, busy }: PoolStatusInput["actual"]) => `${start
 export function poolStatus(pool: PoolStatusInput): { status: PoolStatus; sentence: string } {
   if (!pool.inContact) {
     const last = pool.lastSeenAt === null ? "never" : clockTime(pool.lastSeenAt);
-    return { status: "offline", sentence: `Offline — last contact ${last}. Last known: ${counts(pool.actual)}. Not confirmed.` };
+    const withdrawal = pool.withdrawal
+      ? pool.withdrawal.done
+        ? ` Idle runners were withdrawn from GitHub at ${clockTime(pool.withdrawal.at)}.`
+        : ` Idle runners will be withdrawn from GitHub at ${clockTime(pool.withdrawal.at)}.`
+      : "";
+    return { status: "offline", sentence: `Offline — last contact ${last}. Last known: ${counts(pool.actual)}. Not confirmed.${withdrawal}` };
   }
+  if (pool.reconciling) return { status: "reconciling", sentence: pool.reconciling };
   if (!pool.enabled) {
     if (pool.drainedConfirmedAt !== null) {
       return { status: "drained", sentence: `Drained — nothing is running. Resume restores ${pool.target}.` };
@@ -104,3 +124,86 @@ export function jobResult(job: {
   if (job.jobRunId === null) return { known: false };
   return { known: true, runId: job.jobRunId, jobId: job.jobId, url: job.jobUrl, conclusion: job.jobConclusion };
 }
+
+/** Whether what the Mac last measured matches what was asked for (spec FR-010). */
+export function agreement(input: {
+  inContact: boolean;
+  reconciled: boolean;
+  desiredChangedAt: number;
+  inventoryAt: number | null;
+  containers: number | null;
+  wanted: number;
+}): Agreement {
+  if (!input.inContact || !input.reconciled) return "unconfirmed";
+  if (input.inventoryAt === null || input.containers === null || input.inventoryAt <= input.desiredChangedAt) return "pending";
+  return input.containers === input.wanted ? "confirmed" : "pending";
+}
+
+/** The three counts, each from its own source; one that is missing or out of date is null, never substituted. */
+export function countsView(input: {
+  active: number;
+  /** When a record of this host's runners last changed. */
+  changedAt: number;
+  now: number;
+  github: { owned: number; unrecognised: number; at: number } | null;
+  mac: { containers: number; at: number; ok: boolean } | null;
+}): CountsView {
+  const { active, changedAt, now } = input;
+  const github = input.github && input.github.at >= changedAt ? input.github : null;
+  const mac = input.mac && input.mac.ok && input.mac.at >= changedAt ? input.mac : null;
+  return {
+    records: { active, at: now },
+    github,
+    mac,
+    agree: github && mac ? active === github.owned && active === mac.containers : null,
+  };
+}
+
+const CAUSES: Record<ContactEpisode["cause"], string> = {
+  wake: "the Mac reported it was asleep",
+  network: "the Mac reported that the network or server was out of reach",
+  worker_restart: "the worker was restarted",
+  engine_restart: "the container engine stopped or restarted",
+  server_restart: "the server was restarted",
+  unknown: "no cause was reported",
+};
+
+const duration = (ms: number) => {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 1) return "under a minute";
+  if (minutes < 120) return `about ${minutes} min`;
+  return `about ${Math.round(minutes / 60)} h`;
+};
+
+/** One contact episode in plain words. */
+export function episodeSentence(episode: ContactEpisode): string {
+  const parts = [`Lost contact ${clockTime(episode.lostAt)}`];
+  if (episode.restoredAt === null) return `${parts[0]}; not back yet.`;
+  parts.push(
+    `back ${clockTime(episode.restoredAt)} after ${duration(episode.restoredAt - episode.lostAt)}: ${CAUSES[episode.cause]}`
+  );
+  const r = episode.reconciliation;
+  if (r) {
+    const done = [
+      `kept ${r.kept}`,
+      r.removed ? `removed ${r.removed} leftover${r.removed === 1 ? "" : "s"}` : "",
+      r.withdrawn ? `withdrew ${r.withdrawn} registration${r.withdrawn === 1 ? "" : "s"}` : "",
+      r.cancelled ? `cancelled ${r.cancelled} launch${r.cancelled === 1 ? "" : "es"}` : "",
+      r.interrupted ? `${r.interrupted} job${r.interrupted === 1 ? "" : "s"} interrupted` : "",
+      r.left ? `left ${r.left} unrecognised` : "",
+    ].filter(Boolean);
+    parts.push(done.join(", "));
+  }
+  return `${parts.join("; ")}.`;
+}
+
+export const INTERRUPTION_CAUSES: Record<InterruptionCause, string> = {
+  mac_sleep: "the Mac was asleep",
+  engine_restart: "the container engine restarted",
+  engine_stopped: "the container engine stopped",
+  worker_restart: "the worker was restarted",
+  container_lost: "the runner's container was lost",
+  contact_lost: "contact with the Mac was lost",
+  operator_stop: "an operator stopped the runner",
+  revoked: "the Mac was revoked",
+};

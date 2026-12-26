@@ -4,6 +4,7 @@ import type { RunnerRecord as Record_ } from '../../../shared/snapshot'
 import { CHECK_TITLES } from '../../../shared/verification'
 import { apiFetch, errorText } from '../api/client'
 import { formatTime } from '../components/format'
+import Interruption from '../components/Interruption'
 import JobResult from '../components/JobResult'
 import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed, OUTCOMES } from '../components/runnerState'
 import StatusBadge from '../components/StatusBadge'
@@ -63,6 +64,8 @@ export default function RunnerRecord() {
               <div className="card-body">
                 {runner.stateReason && <p className="message message-info message-flush">{runner.stateReason}</p>}
                 {runner.whatToDo && <p className="message message-info message-flush">{runner.whatToDo}</p>}
+                <Interruption interruption={runner.interruption} />
+                {runner.adopted && <p>The worker re-attached to this container after restarting.</p>}
                 {runner.contactLost && (
                   <p className="message message-warning message-flush">Contact with the Mac is lost; this may be out of date.</p>
                 )}

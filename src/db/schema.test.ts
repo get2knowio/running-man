@@ -22,7 +22,7 @@ const tables = (db: Database) =>
 
 const version = (db: Database) => db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
 
-const EXPECTED = ["capacity", "capacity_events", "github_app", "hosts", "pairing_codes", "runner_events", "runners", "security_events", "sessions", "settings"];
+const EXPECTED = ["capacity", "capacity_events", "github_app", "host_events", "hosts", "pairing_codes", "reconciliations", "runner_events", "runners", "security_events", "sessions", "settings"];
 
 describe("migrations", () => {
   test("create the current schema on a fresh database", () => {
@@ -121,5 +121,33 @@ describe("migrations", () => {
     );
     for (const target of [0, 9]) expect(() => db.run("INSERT INTO capacity (host_id, target) VALUES ('h', ?)", [target])).toThrow();
     db.run("INSERT INTO capacity (host_id, target) VALUES ('h', 8)");
+  });
+
+  test("upgrade a 003 database: everything is kept and nothing starts until the Mac reports", () => {
+    const db = new Database(":memory:");
+    migrate(db, 3);
+    db.run(
+      `INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, token_hash, paired_at, paired_by)
+       VALUES ('h', 'm', 'h', 'm', 'c', 'o', 'arm64', '0.3.0', 'hash', 1, 'op')`
+    );
+    db.run("INSERT INTO capacity (host_id, enabled, target, ever_enabled) VALUES ('h', 1, 3, 1)");
+    db.run(
+      `INSERT INTO runners (id, name, host_id, repo_id, repo_full_name, labels, runner_os, runner_arch, execution_method,
+        image_ref, state, launch_id, launch_issued_at, launch_expires_at, created_at, created_by, updated_at)
+       VALUES ('r', 'r', 'h', 1, 'o/r', '[]', 'linux', 'arm64', 'docker-container', 'img', 'busy', 'l', 1, 2, 1, 'op', 77)`
+    );
+    migrate(db);
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 5 });
+    expect(db.query("SELECT reconcile_state, token_hash, reconciled_at FROM hosts").get()).toEqual({
+      reconcile_state: "required",
+      token_hash: "hash",
+      reconciled_at: null,
+    });
+    expect(getCapacity(db, "h")).toMatchObject({ enabled: true, target: 3, holdKind: null, retryOf: null, sameCodeFailures: 0 });
+    expect(db.query("SELECT state, job_interrupted_at, job_may_be_interrupted FROM runners").get()).toEqual({
+      state: "busy",
+      job_interrupted_at: null,
+      job_may_be_interrupted: 0,
+    });
   });
 });

@@ -9,10 +9,13 @@ Apple Silicon Mac from a web dashboard, for one trusted private repository.
 - **Mac worker** (one executable): makes outbound HTTPS calls to the server, measures that the Mac and image are natively ARM64, and runs the container with the Mac's own Docker.
 - A runner is registered with GitHub only after those measurements pass, takes one job, and is removed. While the pool is started, a new one takes its place.
 - You choose how many runners to keep, up to a limit set on the Mac, and can **Drain** and **Resume** ([capacity](docs/capacity.md)).
+- After the Mac sleeps, or anything restarts, it asks the Mac what is really there before starting anything, and says when a job was interrupted. Nothing is re-run ([recovery](docs/recovery.md)).
 - This release is deliberately small: one operator, one repository, one Mac.
 - It is for **trusted workflows only**: a container is not a hardened sandbox.
 
 ## Get started
+
+The [operator guide](docs/operator-guide.md) goes from a clean machine to complete removal. In short:
 
 1. [Install the server](docs/deploy/standalone.md) with Docker Compose.
    Optional: [notes for deploying on Hola](docs/deploy/hola.md). Running Man does not require it.
@@ -20,7 +23,7 @@ Apple Silicon Mac from a web dashboard, for one trusted private repository.
 3. Add the [proof workflow](docs/proof-workflow/running-man-arm64.yml) to your repository, and try the [negative test](docs/negative-test.md).
 4. To run more than one at once, raise the Mac's limit and follow the [two-slot test](docs/two-slot-test.md).
 
-Live validation on real hardware is [still pending](specs/002-first-arm64-job/evidence/README.md).
+**Status: not yet qualified — see the [qualification report](specs/004-sleep-recovery-qualification/evidence/qualification-report.md).** The [qualification procedure](docs/qualification.md) has not been carried out.
 
 ## Environment variables
 

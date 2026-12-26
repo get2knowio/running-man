@@ -1,6 +1,6 @@
 /** The runner state machine (data-model.md). All transitions are guarded updates. */
 import type { Database, SQLQueryBindings } from "bun:sqlite";
-import type { RetireReason, RunnerState, StartCause } from "../../shared/snapshot";
+import type { InterruptionCause, RetireReason, RunnerState, StartCause } from "../../shared/snapshot";
 import type { Verdict, Facts } from "../../shared/verification";
 import { appendRunnerEvent, type RunnerEventType } from "./events";
 
@@ -56,6 +56,14 @@ export interface Runner {
   retireReason: RetireReason | null;
   cleanupRequestedAt: number | null;
   processExitCode: number | null;
+  /** A job this runner had taken did not get to conclude normally. */
+  jobInterruptedAt: number | null;
+  interruptionCause: InterruptionCause | null;
+  /** The runner was lost and no job could be matched. */
+  jobMayBeInterrupted: boolean;
+  adoptedAt: number | null;
+  /** The latest inventory that listed its container. */
+  lastConfirmedAt: number | null;
 }
 
 /** Property name -> column, for the fields that change after creation. */
@@ -82,6 +90,11 @@ const PATCHABLE = {
   retireReason: "retire_reason",
   cleanupRequestedAt: "cleanup_requested_at",
   processExitCode: "process_exit_code",
+  jobInterruptedAt: "job_interrupted_at",
+  interruptionCause: "interruption_cause",
+  jobMayBeInterrupted: "job_may_be_interrupted",
+  adoptedAt: "adopted_at",
+  lastConfirmedAt: "last_confirmed_at",
 } as const;
 
 export type RunnerPatch = Partial<Pick<Runner, keyof typeof PATCHABLE>>;
@@ -135,6 +148,11 @@ function toRunner(row: any): Runner {
     retireReason: row.retire_reason,
     cleanupRequestedAt: row.cleanup_requested_at,
     processExitCode: row.process_exit_code,
+    jobInterruptedAt: row.job_interrupted_at,
+    interruptionCause: row.interruption_cause,
+    jobMayBeInterrupted: row.job_may_be_interrupted === 1,
+    adoptedAt: row.adopted_at,
+    lastConfirmedAt: row.last_confirmed_at,
   };
 }
 
@@ -181,6 +199,9 @@ export function createRunner(db: Database, runner: NewRunner, now: number): Runn
   })();
   return getRunner(db, runner.id)!;
 }
+
+export const listAllRunners = (db: Database): Runner[] =>
+  db.query("SELECT * FROM runners ORDER BY created_at, rowid").all().map(toRunner);
 
 export function getRunner(db: Database, id: string): Runner | null {
   const row = db.query("SELECT * FROM runners WHERE id = ?").get(id);

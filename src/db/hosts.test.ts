@@ -1,7 +1,21 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { openDatabase } from "./schema";
-import { createHost, findHostByToken, getPairedHost, isInContact, recordHostReport, revokeHost, touchHost } from "./hosts";
+import {
+  completeHostReconciliation,
+  createHost,
+  findEarlierPairings,
+  findHostByToken,
+  getPairedHost,
+  isInContact,
+  isRevokedToken,
+  markAllReconcileRequired,
+  recordHostReport,
+  revokeHost,
+  setContactLost,
+  setReconcileState,
+  touchHost,
+} from "./hosts";
 import { getCapacity } from "./capacity";
 import { nativeFacts } from "../../shared/verification.fixtures";
 
@@ -62,5 +76,28 @@ describe("host reports", () => {
     // A worker that reports no limit cannot vouch for an older measurement either.
     recordHostReport(db, hostId, { maxRunners: null, inventory: { ok: false, runners: [] }, engine: null }, 3000);
     expect(getPairedHost(db)).toMatchObject({ maxRunners: null, engine: null, engineReportedAt: null });
+  });
+});
+
+describe("reconciliation and revocation columns", () => {
+  test("follow the pairing through contact loss, completion and revocation", () => {
+    const first = createHost(db, description, "op", 0);
+    expect(getPairedHost(db)!.reconcileState).toBe("required");
+    setReconcileState(db, first.hostId, "in_progress", "session-a");
+    completeHostReconciliation(db, first.hostId, 10);
+    expect(getPairedHost(db)).toMatchObject({ reconcileState: "complete", reconcileSession: "session-a", checkRequestedAt: 10 });
+    setContactLost(db, first.hostId, 100);
+    setContactLost(db, first.hostId, 200);
+    expect(getPairedHost(db)).toMatchObject({ contactLostAt: 100, reconcileState: "required" });
+    completeHostReconciliation(db, first.hostId, 300);
+    markAllReconcileRequired(db);
+    expect(getPairedHost(db)).toMatchObject({ contactLostAt: null, reconcileState: "required" });
+
+    revokeHost(db, first.hostId, 400, "revoked");
+    expect(isRevokedToken(db, first.token)!.id).toBe(first.hostId);
+    const second = createHost(db, description, "op", 500);
+    expect([...findEarlierPairings(db, description.hardwareIdHash)]).toEqual([first.hostId]);
+    revokeHost(db, second.hostId, 600);
+    expect(isRevokedToken(db, second.token)).toBeNull();
   });
 });

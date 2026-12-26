@@ -5,14 +5,23 @@ import { useAppState } from '../context/appStateStore'
 import ConfirmDialog from './ConfirmDialog'
 import { formatTime } from './format'
 import PairDialog from './PairDialog'
+import RevokeDialog from './RevokeDialog'
+
+/** Measured on the Mac with two throwaway containers; information, not a limit. */
+const ISOLATION_LABELS = {
+  isolated: 'runners cannot reach each other',
+  not_isolated: 'runners can reach each other',
+  unknown: 'could not be checked',
+} as const
 
 export default function HostCard() {
   const { snapshot, apply } = useAppState()
   const [offer, setOffer] = useState<PairingOffer | null>(null)
   const [confirming, setConfirming] = useState(false)
+  const [revoking, setRevoking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   if (!snapshot) return null
-  const { host, capacity, runners } = snapshot
+  const { host, capacity, runners, versions } = snapshot
   // A silent Mac may be unpaired although it never confirmed its containers gone.
   const drainFirst = Boolean(
     host && (capacity?.enabled || runners.some((runner) => runner.endedAt === null) || (runners.length > 0 && host.inContact)),
@@ -61,7 +70,7 @@ export default function HostCard() {
           <dl className="facts">
             <div><dt>Hardware</dt><dd>{host.chip} · {host.model} · {host.hwArch}</dd></div>
             <div><dt>macOS</dt><dd>{host.osVersion}</dd></div>
-            <div><dt>Worker</dt><dd>{host.workerVersion}</dd></div>
+            <div><dt>Worker</dt><dd>{host.workerVersion} · server {versions.server}</dd></div>
             <div><dt>Last contact</dt><dd>{host.lastSeenAt ? formatTime(host.lastSeenAt) : 'never'}</dd></div>
             <div>
               <dt>Architecture</dt>
@@ -82,28 +91,69 @@ export default function HostCard() {
               </dd>
             </div>
             <div><dt>Local maximum</dt><dd>{host.maxRunners}{host.maxRunnersKnown ? '' : ' (not reported)'}</dd></div>
+            <div>
+              <dt>Runner isolation</dt>
+              <dd>
+                {host.isolation === null
+                  ? 'not measured'
+                  : `${ISOLATION_LABELS[host.isolation.result]} · measured ${formatTime(host.isolation.at)}`}
+                {host.isolation?.observed && <div>{host.isolation.observed}</div>}
+              </dd>
+            </div>
+            <div>
+              <dt>Last check</dt>
+              <dd>
+                {host.lastCheck === null
+                  ? 'none yet'
+                  : `${host.lastCheck.pass ? 'native ARM64' : 'failed'} · ${host.lastCheck.imageRef} · ${formatTime(host.lastCheck.at)}`}
+                {host.lastCheck?.stale && ' · from before the Mac last came back'}
+                {host.lastCheck?.reasons.map((reason) => <div key={reason}>{reason}</div>)}
+              </dd>
+            </div>
           </dl>
+        )}
+        {host && !versions.match && (
+          <p className="message message-warning message-flush">
+            {versions.workerSupported
+              ? 'The worker and the server are different versions. Upgrade them together.'
+              : 'This worker is too old to be given anything to start. Update it to the server’s version.'}
+          </p>
         )}
         {host && !host.inContact && <p>Start <code>running-man-worker run</code> on the Mac.</p>}
         {drainFirst && (
           <p id="unpair-blocked">
             {macLost
-              ? 'If this Mac is not coming back, stop each of its runners. A few minutes later they are given up and it can be unpaired.'
+              ? 'If this Mac is not coming back, stop each of its runners. A few minutes later they are given up and it can be unpaired. Or use Revoke.'
               : 'Drain the pool first to unpair this Mac.'}
+          </p>
+        )}
+        {host && (
+          <p>
+            Unpair is the tidy way out: the pool is drained and the Mac has confirmed it is empty. Revoke ends the
+            pairing at once, whatever the Mac is doing, and cannot be undone.
           </p>
         )}
       </div>
       <div className="card-actions">
         {host ? (
-          <button type="button" className="button button-danger" disabled={drainFirst} aria-describedby={drainFirst ? 'unpair-blocked' : undefined} onClick={() => setConfirming(true)}>
-            Unpair
-          </button>
+          <>
+            <button type="button" className="button button-secondary" disabled={drainFirst} aria-describedby={drainFirst ? 'unpair-blocked' : undefined} onClick={() => setConfirming(true)}>
+              Unpair
+            </button>
+            <button type="button" className="button button-danger" onClick={() => setRevoking(true)}>Revoke</button>
+          </>
         ) : (
           <button type="button" className="button button-primary" onClick={pair}>Pair a Mac</button>
         )}
       </div>
       {/* The dialog closes itself once the Mac appears. */}
       {offer && !host && <PairDialog offer={offer} onClose={() => setOffer(null)} />}
+      {revoking && host && (
+        <RevokeDialog
+          busy={runners.filter((runner) => runner.state === 'busy' && runner.endedAt === null).map((runner) => runner.name)}
+          onClose={() => setRevoking(false)}
+        />
+      )}
       {confirming && host && (
         <ConfirmDialog
           title="Unpair this Mac?"

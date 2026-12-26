@@ -1,6 +1,6 @@
 # Data Model: Recover after Mac Sleep and Qualify the Installation
 
-Builds on [002's data model](../002-first-arm64-job/data-model.md) and [003's](../003-mac-capacity-control/data-model.md). Same database and conventions: SQLite (`bun:sqlite`), one file under `DATA_DIR`, integer millisecond timestamps (UTC), versioned migrations through `PRAGMA user_version`. Everything here is **migration 4** (3 → 4); it assumes migration 3 exists, which is 003's and is not yet written. Tables not mentioned are unchanged.
+Builds on [002's data model](../002-first-arm64-job/data-model.md) and [003's](../003-mac-capacity-control/data-model.md). Same database and conventions: SQLite (`bun:sqlite`), one file under `DATA_DIR`, integer millisecond timestamps (UTC), versioned migrations through `PRAGMA user_version`. Everything here is **migration 4** (3 → 4); it assumes migration 3 exists, which is 003's. Tables not mentioned are unchanged.
 
 ## Migration 4
 
@@ -22,7 +22,7 @@ In addition, independent of the migration, **every server start** runs step 5 ag
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `reconcile_state` | TEXT NOT NULL DEFAULT `required` | `required` (the Mac must reconcile before anything is launched) · `in_progress` (decisions sent, result awaited) · `waiting_for_github` (decisions incomplete because GitHub could not be listed) · `complete` |
+| `reconcile_state` | TEXT NOT NULL DEFAULT `required` | `required` (the Mac must reconcile before anything is launched) · `in_progress` (decisions sent, result awaited) · `waiting_for_github` (decisions incomplete because GitHub could not be listed) · `waiting_for_engine` (the Mac could not list its containers) · `complete` |
 | `reconcile_session` | TEXT NULL | The worker `sessionId` the last completed reconciliation belongs to. A poll with any other session is answered `resync` |
 | `reconciled_at` | INTEGER NULL | When the last reconciliation completed |
 | `contact_lost_at` | INTEGER NULL | Set when the reconciler first sees the host out of contact (value = its `last_seen_at`); cleared when a reconciliation completes. The start of the current contact episode and the base of the 10-minute withdrawal (research R5). Survives a server restart |
@@ -36,7 +36,7 @@ Unchanged: `revoked_at`, `token_hash`, `last_seen_at`, `hardware_id_hash` and 00
 
 Rules:
 
-- **Launch gate** (added to 003's fill rule): `reconcile_state = 'complete'` **and** `reconcile_session` equals the session of the latest poll **and** `last_check` passes for the configured `runner_image` with `last_check_at >= reconciled_at` **and** the worker version is at least 0.4.0. Otherwise nothing is launched and no claim is accepted; the reason is one of `reconciling`, `waiting_for_github`, `check_pending`, `worker_update_required`.
+- **Launch gate** (added to 003's fill rule): `reconcile_state = 'complete'` **and** `reconcile_session` equals the session of the latest poll **and** `last_check` passes for the configured `runner_image` with `last_check_at >= reconciled_at` **and** the worker version is at least 0.4.0. Otherwise nothing is launched and no claim is accepted; the reason is one of `reconciling`, `waiting_for_github`, `waiting_for_engine`, `check_pending`, `worker_update_required`. This includes `check_pending`: facts carried by a claim may have been measured before the Mac came back.
 - A host row with the same `hardware_id_hash` as the calling host and `revoked_at` set is "an earlier pairing of the same machine" for the ownership rule ([contracts/ownership.md](./contracts/ownership.md)).
 
 ### `runners` (extended)
@@ -69,12 +69,13 @@ Rules:
 | `hold_image_id` | TEXT NULL | For `image` holds: the image id that failed, so a different id can clear it |
 | `last_failure_code` | TEXT NULL | Code of the latest launch failure; with 003's `launch_failures` gives "same code three times" |
 | `same_code_failures` | INTEGER NOT NULL DEFAULT 0 | Consecutive launch failures carrying `last_failure_code` |
-| `retry_once` | INTEGER (bool) NOT NULL DEFAULT 0 | A hold was just cleared: exactly one launch may be attempted; a hold-class failure of that launch restores the hold at once |
+| `retry_of` | TEXT NULL | The kind of the hold just cleared: exactly one launch may be attempted; a hold-class failure of that launch restores the hold at once |
 
 Rules (research R9):
 
-- Set on: 3 consecutive launch failures with the same `image` or `architecture` code; a failing reconnect or preflight check (immediately); the access monitor reporting missing access (immediately, `permission`); 10 consecutive launch failures of any kind (`too_many_failures`).
-- Cleared by: `POST /api/capacity/retry`; a change of `settings.runner_image` or of the repository; access becoming OK; a passing preflight for an image id other than `hold_image_id`; a passing host/engine evaluation (for `architecture`). Clearing sets `retry_once`, zeroes 003's `launch_failures` and `next_launch_at`, and requests a preflight.
+- Set on: 3 consecutive launch failures with the same `image` or `architecture` code; a failing reconnect or preflight check (immediately); a `registration_refused` answer (immediately, `permission`). Missing access found by the access monitor is **not stored as a hold**: it is shown as a `permission` hold derived from 003's access state, with 003's FR-042 behaviour (idle runners withdrawn, automatic recovery); 10 consecutive launch failures of any kind (`too_many_failures`). Launches ended by an interruption (`launch_abandoned`, `launch_interrupted`, `withdrawn_while_offline`, `container_lost_while_offline`, `host_revoked`) are not failures and count towards neither the back-off nor a hold.
+- A preflight that could not read the image (`check_incomplete`) counts as a launch failure does, so waits grow and it ends in `too_many_failures`; an engine that is away is not counted.
+- Cleared by: `POST /api/capacity/retry`; a change of `settings.runner_image` or of the repository; access becoming OK; a passing preflight for an image id other than `hold_image_id`; a passing host/engine evaluation (for `architecture`). Clearing sets `retry_of`, zeroes 003's `launch_failures` and `next_launch_at`, and requests a preflight.
 - While `hold_kind` is set the control step launches nothing. Retirement, drain and everything about existing runners are unaffected.
 - Writes a `capacity_events` row (003 table): new types `hold_set { kind, code, detail }` and `hold_cleared { by: "operator" | "setting_changed" | "condition_changed" }`.
 
@@ -129,7 +130,7 @@ All under `~/.config/running-man/` unless stated, written with the private-file 
 | Keychain item | service `io.get2know.running-man.worker`, account = host id, secret = host token | login keychain; removed by `unpair` |
 | `journal.json` | `{ entries: [{ runnerId, event, at }] }` — outcomes not yet acknowledged | ≤ 200 entries; no secrets (research R2) |
 | `limits.json` | 003 | unchanged |
-| `service.json` | `{ stoppedBecause?: "not_paired" \| "credential_refused", at }` | why a service-started worker exited on purpose |
+| `service.json` | `{ stoppedBecause: <sentence>, at }` | why a service-started worker exited on purpose |
 | `~/Library/LaunchAgents/io.get2know.running-man.worker.plist` | the LaunchAgent | created by `service install`, removed by `service uninstall` |
 | `~/Library/Logs/running-man/worker.log`, `.log.1` | the worker's own lines | rotated at 5 MB at start; no secrets |
 
@@ -169,7 +170,7 @@ Pure functions in `shared/`, from rows.
 | Status | Condition | Shown as |
 | --- | --- | --- |
 | `offline` | as 003 | as 003, plus "Idle runners will be withdrawn from GitHub at <time>" or "were withdrawn at <time>" |
-| `reconciling` | in contact and the launch gate is closed for `reconciling`, `waiting_for_github`, `check_pending` or `worker_update_required` | "Back in contact — checking what is running before starting anything" (with the specific reason) |
+| `reconciling` | in contact and the launch gate is closed for `reconciling`, `waiting_for_github`, `waiting_for_engine` or `check_pending` (`worker_update_required` is shown as `needs_action` while enabled) | "Back in contact — checking what is running before starting anything" (with the specific reason) |
 | `draining`, `drained`, `stopped` | as 003 | |
 | `needs_action` | `enabled` and `hold_kind` set | "Not starting runners — <failed check>: <observed>. <Recovery action>." with **Retry now** |
 | `failing`, `busy`, `starting`, `idle` | as 003 | |
@@ -210,6 +211,7 @@ counts: { records:  { active, at },                         // non-terminal runn
 { …003…,
   versions: { server, worker, match, workerSupported },
   host: { …003…, reconcile: { state, reason, since }, lastCheck: { pass, imageRef, imageId, at, reasons[] } | null,
+          isolation: { result, observed, at } | null,           // 003 FR-036 (migration 5): measured on the Mac; a warning, never a limit
           revoked: null },
   capacity: { …003…, hold: { kind, code, detail, since, action, link? } | null,     // replaces 003's hold when a hold needs a person
               desired, confirmed, agreement },

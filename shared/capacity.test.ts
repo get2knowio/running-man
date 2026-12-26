@@ -126,3 +126,47 @@ describe("planCapacity", () => {
 test("the delay doubles from 10 seconds up to 5 minutes", () => {
   expect([0, 1, 2, 3, 4, 5, 6, 60].map(nextLaunchDelay)).toEqual([0, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000]);
 });
+
+describe("the gate and the hold", () => {
+  const input = (overrides: Partial<PlanInput> = {}): PlanInput => ({
+    enabled: true,
+    drainRequested: false,
+    target: 3,
+    localMax: 3,
+    hostInContact: true,
+    engineOk: true,
+    accessOk: true,
+    nextLaunchAt: null,
+    now: 0,
+    runners: [],
+    ...overrides,
+  });
+  const runner = (id: string, state: PlanInput["runners"][number]["state"]) => ({
+    id,
+    state,
+    containerRemoved: null,
+    createdAt: 1,
+    leaving: false,
+    renamed: false,
+  });
+
+  test.each([
+    ["the gate is closed", { gateClosed: true }, "reconciling"],
+    ["a hold is set", { held: true }, "needs_action"],
+    ["both", { gateClosed: true, held: true }, "needs_action"],
+  ] as const)("launches nothing while %s", (_name, overrides, hold) => {
+    expect(planCapacity(input(overrides))).toMatchObject({ launch: 0, hold, retire: [] });
+  });
+
+  test("a hold never retires anything or changes what drain does", () => {
+    const runners = [runner("a", "busy"), runner("b", "waiting")];
+    expect(planCapacity(input({ held: true, runners })).retire).toEqual([]);
+    expect(planCapacity(input({ held: true, enabled: false, drainRequested: true, runners })).retire).toEqual(["b"]);
+  });
+
+  test("after a hold is cleared, one launch at a time", () => {
+    expect(planCapacity(input({ retryOnce: true })).launch).toBe(1);
+    expect(planCapacity(input({ retryOnce: true, runners: [runner("a", "starting")] })).launch).toBe(0);
+    expect(planCapacity(input({ retryOnce: true, runners: [runner("a", "waiting")] })).launch).toBe(1);
+  });
+});

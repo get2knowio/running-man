@@ -16,6 +16,9 @@ export function capacityView(overrides: Partial<CapacityView> = {}): CapacityVie
     drainRequestedAt: null,
     drainedConfirmedAt: null,
     recentChanges: [],
+    desired: { enabled: false, target: 1, changedAt: 1, changedBy: 'alice' },
+    confirmed: { containers: 0, runners: [], engine: true, maxRunners: 1, at: 1 },
+    agreement: 'confirmed',
     ...overrides,
   }
 }
@@ -52,6 +55,9 @@ export function runnerView(overrides: Partial<RunnerView> = {}): RunnerView {
     outcome: null,
     whatToDo: null,
     job: { known: false },
+    interruption: null,
+    lastConfirmedAt: null,
+    adopted: false,
     ...overrides,
   }
 }
@@ -69,7 +75,7 @@ export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
       chip: 'Apple M2',
       osVersion: '15.1',
       hwArch: 'arm64',
-      workerVersion: '0.2.0',
+      workerVersion: '0.4.0',
       pairedAt: 1,
       lastSeenAt: 1,
       inContact: true,
@@ -77,10 +83,18 @@ export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
       maxRunnersKnown: true,
       architecture: { value: 'arm64', source: 'pairing', verifiedAt: 1 },
       engine: { available: true, observed: 'local, linux/aarch64', reason: null, reportedAt: 1 },
+      reconcile: { state: 'complete', reason: null, since: null },
+      lastCheck: null,
+      isolation: { result: 'isolated', observed: 'same network: connection refused (the peer answered); other network: no answer (timed out)', at: 1 },
     },
     capacity: capacityView(),
     runners: [],
     recentRunners: [],
+    versions: { server: '0.4.0', worker: '0.4.0', match: true, workerSupported: true },
+    counts: null,
+    contactEpisodes: [],
+    unrecognised: { containers: [], registrations: [] },
+    lastRevocation: null,
     ...overrides,
   }
 }

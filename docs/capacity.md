@@ -35,6 +35,38 @@ capacity again.
 
 It is a limit on the number of runners, not on CPU, memory or disk.
 
+## Can runners reach each other?
+
+Each runner gets its own container and its own network. Whether two runners can
+still reach each other over the network depends on the Mac's container engine:
+some engines route between their networks. Running Man does not guess from the
+engine's name. With every check the worker measures it: it starts two throwaway
+containers from the runner image on two networks and tries to connect from one
+to the other. Any answer, a refused connection included, means the other
+container was reached. Only silence means the engine keeps them apart.
+
+| Result | Meaning | What you see |
+| --- | --- | --- |
+| isolated | No answer across networks, while the same attempt within one network was answered. | Nothing. |
+| not isolated | The other container answered. | A warning wherever more than one runner is wanted or chosen. |
+| unknown | The probe could not be run or read. | A quieter note in the same places. |
+| not measured | The worker has not reported it: before its first check, or a worker that does not measure it. | The same quieter note. |
+
+The result **limits nothing**. Any capacity up to the local maximum is accepted
+whatever was measured, and nothing is lowered or refused because of it. The
+warning says what it means for you: on this Mac, jobs that run at the same time
+can open network connections to each other, so use more than one runner only for
+workflows you trust. One runner at a time has nothing to be kept apart from.
+
+The dashboard shows the result and what the probe saw under **Runner
+isolation** on the Mac's card. On the Mac, `running-man-worker check` and
+`running-man-worker status` show it, and `running-man-worker limit <n>` repeats
+the warning when `n` is more than 1. It is measured again after every
+reconciliation (worker start, wake, contact or engine restored) and whenever the
+image is checked, not for each runner. Switching the Docker context to another
+engine while the worker runs is not noticed until the next of those; restart
+the worker, or run `running-man-worker check`, after such a switch.
+
 ## What the pool says
 
 | Status | Meaning |

@@ -28,6 +28,6 @@
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
   },
-  "include": ["src/**/*", "shared/**/*", "worker/**/*", "tests/**/*"],
+  "include": ["src/**/*", "shared/**/*", "worker/**/*", "tests/**/*", "scripts/**/*"],
   "exclude": ["frontend", "node_modules"]
 }

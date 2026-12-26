@@ -1,0 +1,421 @@
+/**
+ * Reconcile before anything starts (research R4). The decisions are `decide`;
+ * everything here is its I/O, and the gate that stays shut until it is done.
+ */
+import { decide, type RunnerRecordView } from "../../shared/reconcile";
+import type { ContainerItem, ReconcileCause, ReconcileRequest, ReconcileResponse, ReconcileResult } from "../../shared/protocol";
+import type { ContactEpisode, InterruptionCause } from "../../shared/snapshot";
+import { supportsReconcile } from "../../shared/version";
+import { evaluate, evaluateEngine, evaluateHost, type Verdict } from "../../shared/verification";
+import { appendRunnerEvent, listRunnerEvents } from "../db/events";
+import { appendHostEvent, listHostEvents } from "../db/host-events";
+import {
+  completeHostReconciliation,
+  findEarlierPairings,
+  getHost,
+  recordHostReport,
+  setContactLost,
+  setReconcileState,
+  storeHostFacts,
+  type Host,
+} from "../db/hosts";
+import {
+  completeReconciliation as closeReconciliation,
+  createReconciliation,
+  getReconciliation,
+  latestReconciliation,
+  recordDecisions,
+  type ReconcileDecision,
+} from "../db/reconciliations";
+import { getRunner, isTerminal, listAllRunners, updateRunner, type Runner } from "../db/runners";
+import { getSettings } from "../db/settings";
+import type { ListedRunner } from "../github/client";
+import { applyLocalMaximum } from "./capacity";
+import { AppError, securityEvent, type Core } from "./context";
+import { applyVerdict } from "./hold";
+import { markInterrupted } from "./interrupted";
+import {
+  applyWorkerReport,
+  endRunner,
+  failUnlaunched,
+  repoName,
+  retireRegistration,
+} from "./lifecycle";
+import { errorMessage } from "./log";
+
+export type GateReason = "worker_update_required" | "reconciling" | "waiting_for_github" | "waiting_for_engine" | "check_pending";
+
+export const GATE_SENTENCES: Record<GateReason, string> = {
+  worker_update_required: "The worker on the Mac must be updated before it can be given anything to start.",
+  reconciling: "Reconciling: the Mac has not yet said what it has. Nothing will start until it has.",
+  waiting_for_github: "Reconciling: waiting for GitHub to be reachable. Nothing will start until then.",
+  waiting_for_engine: "Reconciling: waiting for the Mac to be able to list its containers. Nothing will start until then.",
+  check_pending: "Waiting for this Mac to pass the native ARM64 check of the runner image.",
+};
+
+/** The preflight that the gate asks for: of the configured image, and made since the Mac last came back. */
+export function preflight(core: Core, host: Host): { current: boolean; verdict: Verdict } | null {
+  const check = host.lastCheck;
+  if (!check) return null;
+  return {
+    current: check.imageRef === getSettings(core.db).runnerImage && host.lastCheckAt! >= (host.reconciledAt ?? Infinity),
+    verdict: evaluate(check.facts),
+  };
+}
+
+/** Why nothing may be started on this Mac, or null. */
+export function launchGate(core: Core, host: Host): GateReason | null {
+  if (!supportsReconcile(host.workerVersion)) return "worker_update_required";
+  if (host.reconcileState === "waiting_for_github" || host.reconcileState === "waiting_for_engine") return host.reconcileState;
+  if (host.reconcileState !== "complete") return "reconciling";
+  const check = preflight(core, host);
+  return check?.current && check.verdict.pass ? null : "check_pending";
+}
+
+/** Whether what the Mac says now can be relied on: it has been reconciled with, or cannot be. */
+export const isSettled = (host: Host) => host.reconcileState === "complete" || !supportsReconcile(host.workerVersion);
+
+/** Recorded once per episode. Lost again before it was reconciled, the Mac has to begin again. */
+export function noteContactLost(core: Core, host: Host): void {
+  if (host.lastSeenAt === null) return;
+  if (host.contactLostAt !== null) {
+    if (host.reconcileState === "required") return;
+    setReconcileState(core.db, host.id, "required");
+    core.bus.publish();
+    return;
+  }
+  setContactLost(core.db, host.id, host.lastSeenAt);
+  appendHostEvent(core.db, host.id, "contact_lost", core.clock.now(), { lastSeenAt: host.lastSeenAt });
+  core.log.warn("host_contact_lost", { hostId: host.id });
+  core.bus.publish();
+}
+
+const INTERRUPTION: Record<ReconcileCause, InterruptionCause> = {
+  start: "worker_restart",
+  wake: "mac_sleep",
+  contact_restored: "container_lost",
+  engine_restored: "engine_restart",
+  engine_stopped: "engine_stopped",
+  server_requested: "container_lost",
+};
+
+function episodeCause(core: Core, host: Host, cause: ReconcileCause): ContactEpisode["cause"] {
+  if (cause === "wake") return "wake";
+  if (cause === "contact_restored") return "network";
+  if (cause === "start") return "worker_restart";
+  if (cause === "engine_restored" || cause === "engine_stopped") return "engine_restart";
+  const restarted = listHostEvents(core.db, host.id, { since: host.contactLostAt! }).some((e) => e.type === "server_started");
+  return restarted ? "server_restart" : "unknown";
+}
+
+/** The Mac has reported that this runner's container ended. */
+export const hasExited = (core: Core, runnerId: string) =>
+  listRunnerEvents(core.db, runnerId).some((e) => e.type === "container_exited");
+
+/** An episode has one return, however many rounds it takes to reconcile. */
+function returnNoted(core: Core, host: Host): boolean {
+  const last = listHostEvents(core.db, host.id, { since: host.contactLostAt! }).findLast(
+    (e) => e.type === "contact_lost" || e.type === "contact_restored"
+  );
+  return last?.type === "contact_restored";
+}
+
+function recordView(core: Core, runner: Runner, listedRepoId: number | null): RunnerRecordView {
+  return {
+    id: runner.id,
+    name: runner.name,
+    hostId: runner.hostId,
+    githubRunnerId: runner.githubRunnerId,
+    inListedRepo: runner.repoId === listedRepoId,
+    claimed: runner.launchClaimedAt !== null,
+    state: runner.state,
+    stopRequested: runner.stopRequestedAt !== null,
+    // One that GitHub has seen online did start, even if the worker died before it could say so.
+    containerStarted:
+      runner.state === "waiting" ||
+      runner.state === "busy" ||
+      (runner.state === "starting" &&
+        listRunnerEvents(core.db, runner.id).some((e) => e.type === "container_started" || e.type === "adopted")),
+    hadJob: runner.state === "busy" || runner.jobId !== null,
+    withdrawn: runner.registrationRetired === true,
+    containerRemoved: runner.containerRemoved,
+  };
+}
+
+/** A runner whose container is not there any more, and how it came to that. */
+async function endLost(core: Core, runnerId: string, exit: ContainerItem | undefined, cause: InterruptionCause): Promise<void> {
+  const runner = getRunner(core.db, runnerId)!;
+  if (isTerminal(runner.state)) return;
+  // The Mac has said how it ended. GitHub may still be catching up, and the reconciler asks again.
+  if (hasExited(core, runnerId)) return;
+  if (exit?.exitCode !== undefined && exit.exitCode !== null) {
+    return applyWorkerReport(core, runnerId, { type: "container_exited", exitCode: exit.exitCode }, cause);
+  }
+  await markInterrupted(core, runnerId, cause);
+  const after = getRunner(core.db, runnerId)!;
+  if (after.jobConclusion === "success") return endRunner(core, runnerId, "finished", null);
+  return endRunner(
+    core,
+    runnerId,
+    "failed",
+    after.jobInterruptedAt !== null
+      ? "container_lost: The Mac no longer has the container, and its job did not finish."
+      : "container_lost_while_offline: The Mac no longer has the container."
+  );
+}
+
+function inventoryReport(core: Core, host: Host, request: { inventoryOk: boolean; containers: ContainerItem[] }) {
+  const running = request.containers.filter((c) => c.state === "running").map((c) => c.runnerId);
+  const current = getHost(core.db, host.id)!;
+  recordHostReport(
+    core.db,
+    host.id,
+    {
+      maxRunners: current.maxRunners,
+      inventory: { ok: request.inventoryOk, runners: [...new Set(running)].map((runnerId) => ({ runnerId, container: "running" as const })) },
+      engine: null,
+    },
+    core.clock.now()
+  );
+  const now = core.clock.now();
+  for (const runnerId of running) {
+    if (getRunner(core.db, runnerId)?.hostId === host.id) updateRunner(core.db, runnerId, { lastConfirmedAt: now }, now);
+  }
+}
+
+async function listing(core: Core): Promise<ListedRunner[] | null> {
+  const repo = getSettings(core.db).repo;
+  if (!repo) return [];
+  const at = core.clock.now();
+  try {
+    const runners = await core.github.listRunners(repo.fullName);
+    core.listing = { at, repoFullName: repo.fullName, runners };
+    return runners;
+  } catch (error) {
+    core.log.warn("runner_lookup_failed", { error: errorMessage(error) });
+    return null;
+  }
+}
+
+export async function beginReconciliation(core: Core, host: Host, request: ReconcileRequest): Promise<ReconcileResponse> {
+  const now = core.clock.now();
+  // Another round of one that is still open: why the Mac came back has not changed.
+  const previous = latestReconciliation(core.db, host.id);
+  const continued =
+    request.cause === "server_requested" &&
+    previous?.sessionId === request.sessionId &&
+    (previous.state === "in_progress" || previous.state === "waiting_for_github");
+  const reportedCause = continued ? (previous.cause as ReconcileCause) : request.cause;
+  const cause = INTERRUPTION[reportedCause];
+  storeHostFacts(core.db, host.id, request, now);
+  applyLocalMaximum(core, host, request.maxRunners);
+  inventoryReport(core, host, request);
+  if (host.workerVersion !== request.workerVersion) {
+    appendHostEvent(core.db, host.id, "worker_version_changed", now, { from: host.workerVersion, to: request.workerVersion });
+  }
+  if (host.contactLostAt !== null && !returnNoted(core, host)) {
+    appendHostEvent(core.db, host.id, "contact_restored", now, {
+      offlineMs: now - host.contactLostAt,
+      cause: episodeCause(core, host, reportedCause),
+      causeSource: "mac",
+    });
+  }
+  const record = createReconciliation(
+    core.db,
+    { hostId: host.id, sessionId: request.sessionId, cause: reportedCause, inventoryOk: request.inventoryOk },
+    now
+  );
+  setReconcileState(core.db, host.id, "in_progress", request.sessionId);
+  core.sent.clear();
+  core.bus.publish();
+  const superseded = () => {
+    if (getReconciliation(core.db, record.id)!.state === "superseded") {
+      throw new AppError(409, "superseded", "A newer reconciliation of this Mac has begun.");
+    }
+  };
+
+  // What happened while nobody could be told comes first.
+  let journalAccepted = 0;
+  for (const entry of request.journal) {
+    if (getRunner(core.db, entry.runnerId)?.hostId !== host.id) continue;
+    await applyWorkerReport(core, entry.runnerId, entry.event, cause);
+    journalAccepted++;
+  }
+
+  const listed = await listing(core);
+  superseded();
+  const runners = listAllRunners(core.db);
+  const listedRepoId = getSettings(core.db).repo?.id ?? null;
+  const earlierHostIds = findEarlierPairings(core.db, host.hardwareIdHash);
+  const decisions = decide({
+    hostId: host.id,
+    earlierHostIds,
+    records: runners.map((runner) => recordView(core, runner, listedRepoId)),
+    inventory: { ok: request.inventoryOk, containers: request.containers, networks: request.networks },
+    listing: listed,
+    launching: request.launching,
+  });
+
+  const log: ReconcileDecision[] = decisions.items.map((item) => ({
+    ...item,
+    item: request.containers.some((c) => c.runnerId === item.runnerId) ? "container" : "network",
+    done: item.action === "remove" ? null : true,
+  }));
+
+  for (const runnerId of decisions.cancel) {
+    const runner = getRunner(core.db, runnerId)!;
+    if (runner.state === "requested" || runner.state === "verifying") {
+      failUnlaunched(core, runnerId, "launch_abandoned: The launch had not been claimed when the Mac reported back.");
+    } else {
+      updateRunner(core.db, runnerId, { containerRemoved: true }, core.clock.now());
+      await endRunner(core, runnerId, "failed", "launch_interrupted: The Mac has no container for this launch.");
+    }
+    appendRunnerEvent(core.db, runnerId, "launch_cancelled", core.clock.now(), { reason: "reconciliation" });
+    log.push({ runnerId, item: "launch", action: "cancel", reason: "not in progress on the Mac", done: true });
+  }
+
+  for (const entry of decisions.end) {
+    if (entry.why === "registration_gone") {
+      await markInterrupted(core, entry.runnerId, cause);
+      if (getRunner(core.db, entry.runnerId)!.jobConclusion === "success") await endRunner(core, entry.runnerId, "finished", null);
+      else await endRunner(core, entry.runnerId, "failed", "runner_lost: GitHub no longer has this runner.");
+    } else {
+      const exit = request.containers.find((c) => c.runnerId === entry.runnerId && c.state === "exited");
+      await endLost(core, entry.runnerId, exit, cause);
+    }
+    log.push({ runnerId: entry.runnerId, item: "launch", action: "end", reason: entry.why, done: true });
+  }
+
+  const handled = new Set([...decisions.cancel, ...decisions.end.map((e) => e.runnerId)]);
+  for (const runnerId of decisions.withdraw) {
+    const done = handled.has(runnerId) ? getRunner(core.db, runnerId)!.registrationRetired === true : await withdrawEnded(core, runnerId);
+    log.push({ runnerId, item: "registration", action: "withdraw", reason: "the runner has ended", done });
+  }
+
+  superseded();
+  const state = listed === null ? "waiting_for_github" : "in_progress";
+  if (listed === null) setReconcileState(core.db, host.id, "waiting_for_github");
+  recordDecisions(core.db, record.id, { state, decisions: log, unrecognised: decisions.unrecognised });
+  core.log.info("reconcile_started", { hostId: host.id, cause: reportedCause, state });
+  core.bus.publish();
+  return {
+    reconciliationId: record.id,
+    state: state === "in_progress" && !request.inventoryOk ? "waiting_for_engine" : state,
+    decisions: decisions.items,
+    cancelled: decisions.cancel,
+    journalAccepted,
+  };
+}
+
+/** An ended runner GitHub still lists. One it says is busy is left and asked about again. */
+async function withdrawEnded(core: Core, runnerId: string): Promise<boolean> {
+  const runner = getRunner(core.db, runnerId)!;
+  updateRunner(core.db, runnerId, { registrationRetired: false }, core.clock.now());
+  if (runner.githubRunnerId === null) return retireRegistration(core, runnerId);
+  try {
+    if ((await core.github.retireIdleRunner(repoName(core, runner), runner.githubRunnerId)) === "busy") return false;
+  } catch (error) {
+    core.log.warn("retirement", { runnerId, outcome: "unknown", error: errorMessage(error) });
+    return false;
+  }
+  updateRunner(core.db, runnerId, { registrationRetired: true }, core.clock.now());
+  appendRunnerEvent(core.db, runnerId, "cleanup_registration", core.clock.now(), { retired: true });
+  return true;
+}
+
+export async function completeReconciliation(core: Core, host: Host, id: string, result: ReconcileResult): Promise<void> {
+  const record = getReconciliation(core.db, id);
+  if (!record) throw new AppError(404, "unknown_reconciliation", "No such reconciliation.");
+  if (record.hostId !== host.id) throw new AppError(403, "wrong_host", "That reconciliation belongs to another host.");
+  const open = record.state === "in_progress" || record.state === "waiting_for_github";
+  if (!open) {
+    securityEvent(core, "reconcile_replayed", { hostId: host.id, detail: { reconciliationId: id } });
+    throw new AppError(409, "superseded", "That reconciliation is no longer open.");
+  }
+  // The server restarted, or contact was lost again, since this one began.
+  const outdated = () => {
+    if (getHost(core.db, host.id)!.reconcileState !== "required") return;
+    throw new AppError(409, "superseded", "The Mac has to be reconciled with again.");
+  };
+  outdated();
+
+  inventoryReport(core, host, result);
+  const present = new Set([...result.containers].map((c) => c.runnerId));
+  const cause = INTERRUPTION[record.cause as ReconcileCause];
+  const decisions = record.decisions.map((decision) =>
+    decision.action === "remove" ? { ...decision, done: result.inventoryOk && !present.has(decision.runnerId) } : decision
+  );
+
+  if (result.inventoryOk) {
+    const now = core.clock.now();
+    for (const decision of decisions) {
+      const runner = getRunner(core.db, decision.runnerId);
+      if (!runner || decision.action !== "remove") continue;
+      if (!decision.done) updateRunner(core.db, runner.id, { containerRemoved: false }, now);
+      // Removed because the operator stopped it: the runner ends now.
+      else if (!isTerminal(runner.state) && runner.stopRequestedAt !== null) {
+        await applyWorkerReport(core, runner.id, { type: "container_exited", exitCode: 137 }, "operator_stop");
+      }
+    }
+    // Measured: what is not listed is gone.
+    const pairings = new Set([host.id, ...findEarlierPairings(core.db, host.hardwareIdHash)]);
+    for (const runner of listAllRunners(core.db)) {
+      if (!pairings.has(runner.hostId) || runner.containerRemoved === true || present.has(runner.id)) continue;
+      if (!isTerminal(runner.state) && !hasExited(core, runner.id)) continue;
+      updateRunner(core.db, runner.id, { containerRemoved: true, cleanupRequestedAt: null }, core.clock.now());
+      appendRunnerEvent(core.db, runner.id, "cleanup_container", core.clock.now(), { removed: true });
+    }
+    // A container said to be kept that is not there after all. A launch that so far
+    // has only its network has lost nothing.
+    for (const decision of decisions) {
+      if (decision.action !== "keep" || decision.item !== "container" || present.has(decision.runnerId)) continue;
+      await endLost(core, decision.runnerId, undefined, cause);
+    }
+  }
+
+  if (getReconciliation(core.db, id)!.state === "superseded") {
+    throw new AppError(409, "superseded", "A newer reconciliation of this Mac has begun.");
+  }
+  outdated();
+  // Without a list to begin with, nothing was concluded from what is missing and nothing was adopted.
+  if (!record.inventoryOk || !result.inventoryOk) {
+    setReconcileState(core.db, host.id, "waiting_for_engine");
+    core.bus.publish();
+    return;
+  }
+  // GitHub has not been heard: the gate stays shut and the reconciler asks for another round.
+  if (record.state === "waiting_for_github") return;
+
+  const now = core.clock.now();
+  if (!closeReconciliation(core.db, id, decisions, now)) throw new AppError(409, "superseded", "That reconciliation is no longer open.");
+  completeHostReconciliation(core.db, host.id, now);
+  const count = (action: ReconcileDecision["action"], done = false) =>
+    decisions.filter((d) => d.action === action && (!done || d.done)).length;
+  appendHostEvent(core.db, host.id, "reconciled", now, {
+    reconciliationId: id,
+    kept: count("keep"),
+    ended: count("end"),
+    interrupted: listAllRunners(core.db).filter((r) => r.hostId === host.id && (r.jobInterruptedAt ?? 0) >= record.startedAt).length,
+    removed: count("remove", true),
+    withdrawn: count("withdraw", true),
+    cancelled: count("cancel"),
+    left: count("leave"),
+  });
+  core.log.info("reconcile_completed", { hostId: host.id, cause: record.cause });
+  applyMachineVerdict(core, getHost(core.db, host.id)!);
+  core.bus.publish();
+  core.kick();
+}
+
+/** The host and engine as just measured. A failure holds before a single launch is tried. */
+export function applyMachineVerdict(core: Core, host: Host): void {
+  const facts = core.db.query<{ host_facts: string | null }, [string]>("SELECT host_facts FROM hosts WHERE id = ?").get(host.id)!;
+  if (!facts.host_facts || !host.engine) return;
+  const machine = evaluateHost(JSON.parse(facts.host_facts), []);
+  const engine = evaluateEngine(host.engine.facts, host.engine.errors);
+  const failed = [machine, engine].find((verdict) => !verdict.pass);
+  const reasons = failed ? [{ check: "host" as const, code: failed.code!, observed: failed.observed, message: failed.message }] : [];
+  // Passing releases an architecture hold only: the image was not looked at.
+  applyVerdict(core, host, { pass: !failed, reasons }, host.lastCheck?.facts.image.id ?? null);
+}
+

@@ -21,7 +21,14 @@ export type ReasonCode =
   | "repo_renamed"
   | "runner_access_missing"
   | "local_limit"
-  | "engine_unavailable";
+  | "engine_unavailable"
+  | "launch_abandoned"
+  | "launch_interrupted"
+  | "withdrawn_while_offline"
+  | "container_lost_while_offline"
+  | "host_revoked"
+  | "registration_refused"
+  | "too_many_failures";
 
 const WORKER = "Check that `running-man-worker run` is running on the Mac and can reach the server.";
 const NOTHING = "Nothing to do.";
@@ -55,7 +62,17 @@ export const WHAT_TO_DO: Record<ReasonCode, string> = {
   repo_renamed: "Nothing to do. The next attempt uses the new name.",
   local_limit: "The Mac declined because of its local maximum. Raise it on the Mac with `running-man-worker limit <n>`, or lower the capacity.",
   engine_unavailable: "Start the container engine on the Mac.",
+  launch_abandoned: NOTHING,
+  launch_interrupted: NOTHING,
+  withdrawn_while_offline: NOTHING,
+  container_lost_while_offline: NOTHING,
+  host_revoked: "On that Mac, run `running-man-worker service stop` and then `running-man-worker cleanup`.",
+  registration_refused: "Check the GitHub App's permissions for the repository (Settings lists them), then Retry now.",
+  too_many_failures: "Read the reason given here or on the latest failed runner, fix it, then Retry now.",
 };
+
+/** Where in GitHub a permission is put right. */
+export const PERMISSION_LINK = "https://github.com/settings/installations";
 
 /** The guidance for a stored `code: sentence` reason, or null for no or an unknown code. */
 export function whatToDo(reason: string | null): string | null {

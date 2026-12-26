@@ -1,0 +1,50 @@
+# The representative build. Copy this file to .github/workflows/ on the default
+# branch of the trusted repository, and the sample/ folder next to this file to
+# running-man-sample/ at the repository's root.
+# Change "running-man-mac" if you set a different deployment label.
+name: Running Man ARM64 build
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: The repository's own build command, instead of the sample
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: [self-hosted, linux, ARM64, running-man-mac]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Assert native Linux ARM64
+        run: |
+          echo "$RUNNER_NAME $RUNNER_OS $RUNNER_ARCH $(uname -s) $(uname -m)"
+          test "$(uname -s)" = "Linux"
+          test "$(uname -m)" = "aarch64"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        if: ${{ inputs.command == '' }}
+        with:
+          go-version: "stable"
+          cache: false
+      - name: Build and test the sample
+        if: ${{ inputs.command == '' }}
+        working-directory: running-man-sample
+        run: |
+          go version
+          go test ./...
+          go build -o sample .
+          ./sample
+          # Bytes 18-19 of an ELF header name the machine: b7 00 is AArch64.
+          machine=$(od -An -tx1 -j18 -N2 sample | tr -d ' ')
+          echo "ELF machine: $machine"
+          test "$machine" = "b700"
+      - name: Run the repository's own build
+        if: ${{ inputs.command != '' }}
+        env:
+          BUILD_COMMAND: ${{ inputs.command }}
+        run: bash -euo pipefail -c "$BUILD_COMMAND"

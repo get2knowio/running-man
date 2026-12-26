@@ -127,7 +127,7 @@ README.md, SECURITY.md           # UPDATE
 - **Drained is a confirmed fact with a timestamp**, cleared the moment any of its four conditions stops holding (R6). Offline outranks every other pool status.
 - **No command queue**: what the Mac should do is recomputed from rows on each poll; only a resend throttle is in memory (R7).
 - **One GitHub listing per tick** drives every runner's state and the drain confirmation (R10).
-- **Per-runner network** on the Mac; no mounts, no socket, no credentials beyond the runner's own one-job configuration (R8).
+- **Per-runner network** on the Mac; no mounts, no socket, no credentials beyond the runner's own one-job configuration (R8). Whether the networks keep runners apart is measured by a probe and shown as a warning; it never limits capacity (R8, revised).
 - **Migration 3 is additive plus one index drop**; the pool is created not enabled, so an upgrade starts nothing (data-model).
 - **Secrets**: nothing new is secret. The JIT config still exists only in one HTTP response and one child-process environment.
 
@@ -142,7 +142,7 @@ Listed in full in [research.md](./research.md) R13. In short: 002 FR-023 (Start 
 | 002's launch path has never run on a real Mac | Stated in spec, research R0 and evidence. This feature's live run is sequenced after 002's. Nothing in this plan re-implements that path, so a fix found live lands in one place. |
 | GitHub's answer to deleting a busy runner differs from what R5 assumes | Any answer other than "deleted" or "not found" is treated as "do not remove the container". The worker's own job check is a second, independent guard. Fake covers both; live step 8 and evidence table confirm. |
 | The job process is not visible through `docker top` on some engine | "Cannot tell" means decline. Worst case a drain waits for an idle runner to be stopped by the operator, which the dashboard says. |
-| Two bridge networks are not actually isolated on some engine | Live step 6 checks it explicitly; a failure is recorded and filed, not papered over. |
+| Two bridge networks are not actually isolated on some engine | Live step 6 checks it explicitly; a failure is recorded and filed, not papered over. **Happened** in the first live run (evidence/README.md): the worker now measures it with every check and the operator is warned; nothing is limited. |
 | Runaway launches (bad image, engine down) | Engine availability holds the fill; back-off with a 5-minute cap is persisted; a refused verification still makes no GitHub call (002). |
 | GitHub API budget with a standing pool | One listing per tick, batched job correlation, no calls when drained (R10). |
 | A lost Mac leaves capacity permanently "held" by unconfirmed containers | Intended and visible: the runner shows what is unconfirmed and offers Retry cleanup; when the worker returns its start-up orphan removal reports the truth. |

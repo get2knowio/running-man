@@ -58,3 +58,7 @@ platform needs to reach it.
 Whether the Mac trusts the host depends on how that Hola host's domain and TLS
 are set up. A certificate from a public CA needs nothing; for a self-signed one,
 pair with `--ca-cert` (see [standalone.md](./standalone.md#private-certificate-authority)).
+
+This recipe is the optional profile X of the
+[qualification](../qualification.md); it does not affect the result. Updating the
+catalog entry is issue #15, tracked for the other repository.

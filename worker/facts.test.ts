@@ -1,7 +1,8 @@
+import { createDocker } from "./docker";
 /** Facts built from recorded command output, one Mac configuration per refusal. */
 import { describe, expect, test } from "bun:test";
 import { evaluate, type RefusalCode } from "../shared/verification";
-import { collectFacts, describeHost } from "./facts";
+import { collectFacts, describeHost, measureImageId } from "./facts";
 import { FAKE_UUID, FakeMac } from "./testing";
 
 const IMAGE = "ghcr.io/actions/actions-runner:latest";
@@ -113,5 +114,15 @@ describe("describeHost", () => {
     expect(host).toMatchObject({ displayName: "Build-Mac.local", model: "Mac14,12", chip: "Apple M2", osVersion: "15.1", hwArch: "arm64" });
     expect(host.hardwareIdHash).toMatch(/^[0-9a-f]{64}$/);
     expect(JSON.stringify(host)).not.toContain(FAKE_UUID);
+  });
+});
+
+describe("measureImageId", () => {
+  test("inspects only, and says nothing when it cannot", async () => {
+    const mac = new FakeMac();
+    const docker = createDocker(mac);
+    expect(await measureImageId(docker, "ghcr.io/actions/actions-runner:latest")).toBe(mac.imageId);
+    expect(await measureImageId(docker, "absent:1")).toBeNull();
+    expect(mac.dockerCalls.map((call) => call[1])).toEqual(["image", "image"]);
   });
 });

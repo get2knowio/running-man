@@ -33,6 +33,18 @@ describe('RunnerList', () => {
     expect(screen.getByText(display, { selector: '.status' })).toBeInTheDocument()
   })
 
+  it('shows busy in a colour of its own, not the one of idle', () => {
+    show([runnerView({ display: 'idle' }), runnerView({ id: 'rnr_2', name: 'rm-two', state: 'busy', display: 'busy' })])
+    const idle = screen.getByText('idle', { selector: '.status' })
+    const busy = screen.getByText('busy', { selector: '.status' })
+    expect(busy).toHaveClass('status-busy')
+    expect(idle).toHaveClass('status-success')
+    expect(idle).not.toHaveClass('status-busy')
+    // No two states that can be seen side by side for a working runner share a colour.
+    const starting = 'status-warning'
+    expect(new Set([...busy.classList, ...idle.classList, starting]).size).toBe(4)
+  })
+
   it('never shows an offline runner as stopped', () => {
     show([runnerView({ display: 'offline', contactLost: true })])
     expect(screen.getByText(/contact with the mac is lost/i)).toBeInTheDocument()
@@ -112,5 +124,19 @@ describe('RunnerList', () => {
     act(() => source.emit('snapshot', snapshot({ runners: [runnerView({ display: 'busy' }), runnerView({ id: 'rnr_2', name: 'rm-two' })] })))
     expect(rows()).toHaveLength(2)
     expect(screen.getByText('busy', { selector: '.status' })).toBeInTheDocument()
+  })
+
+  it('says when what it shows was last confirmed, and badges a lost job', () => {
+    show([
+      runnerView({
+        state: 'busy',
+        display: 'offline',
+        contactLost: true,
+        lastConfirmedAt: 1,
+        interruption: { interrupted: true, cause: 'engine_restart', at: 2, run: { known: false, runsUrl: 'https://x.test/actions' } },
+      }),
+    ])
+    expect(screen.getByText(/last known offline, at/i)).toBeInTheDocument()
+    expect(screen.getByText('job interrupted')).toBeInTheDocument()
   })
 })

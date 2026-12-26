@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bringUp, createHarness, enable, pollMac, ready, report, setCapacity, view, type Harness } from "../../tests/support";
+import { bringUp, createHarness, enable, pollMac, ready, report, SESSION, setCapacity, view, type Harness } from "../../tests/support";
 import { listCapacityEvents } from "../db/capacity";
 import { getRunner, listHostRunners, updateRunner } from "../db/runners";
 import { runCapacityStep } from "./capacity";
@@ -81,7 +81,7 @@ describe("drain", () => {
     const { h, token, runner } = await draining();
     await removed(h, token, runner.id);
     h.clock.advance(1000);
-    await h.json(h.worker("/poll", { workerVersion: "0.3.0", maxRunners: 1, inventoryOk: false, runners: [] }, token));
+    await h.json(h.worker("/poll", { workerVersion: "0.4.0", sessionId: SESSION, maxRunners: 1, inventoryOk: false, runners: [] }, token));
     await h.reconciler.tick();
     expect((await capacity(h)).status).toBe("draining");
     expect((await capacity(h)).waitingFor).toContain("the Mac to be able to list its containers");
@@ -198,5 +198,28 @@ describe("drain", () => {
     await h.reconciler.tick();
     expect((await capacity(h)).status).toBe("draining");
     expect((await capacity(h)).waitingFor.join()).toContain("worker to be updated");
+  });
+
+  test("is not held up by another repository's runner that has the id of one of ours", async () => {
+    const { h, token, hostId } = await ready();
+    await enable(h, token);
+    const [runner] = await bringUp(h, token);
+    await setCapacity(h, { enabled: false });
+    await h.reconciler.tick();
+    await report(h, token, runner!.id, { type: "container_exited", exitCode: 0 });
+    await report(h, token, runner!.id, { type: "cleanup", containerRemoved: true });
+    // It ran for a repository used before this one. GitHub's ids are per repository.
+    h.db.run("UPDATE runners SET repo_id = 77, repo_full_name = 'octo/earlier-repo', registration_retired = 1");
+    const { githubRunnerId } = listHostRunners(h.db, hostId)[0]!;
+    h.github.addForeign("someone-elses", "octo/private-repo", githubRunnerId!);
+    h.github.deleteCalls.length = 0;
+    for (let i = 0; i < 3; i++) {
+      h.clock.advance(1000);
+      await pollMac(h, token);
+      await h.reconciler.tick();
+    }
+    expect((await capacity(h)).status).toBe("drained");
+    expect(h.github.deleteCalls).toEqual([]);
+    expect(h.github.runners.has(githubRunnerId!)).toBe(true);
   });
 });

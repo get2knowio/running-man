@@ -67,6 +67,8 @@ What the Mac reports about itself between starts. All new columns are NULL until
 | --- | --- | --- |
 | `max_runners` | INTEGER NULL | Local maximum as reported in the latest poll (1–8). NULL (older worker) is treated as 1 (FR-013) |
 | `max_runners_reported_at` | INTEGER NULL | |
+| `isolation` | TEXT (JSON) NULL | **Migration 5.** `{ result: "isolated" \| "not_isolated" \| "unknown", observed }`: whether two runners on this Mac could reach each other over the network, as the worker's probe last measured it (FR-036). NULL until a worker reports one; a worker that does not measure it leaves it NULL. Replaced only by a later measurement. Information for the operator: no capacity rule reads it |
+| `isolation_at` | INTEGER NULL | **Migration 5.** When that measurement arrived |
 | `engine` | TEXT (JSON) NULL | The measured `engine` facts from the latest poll that carried them, plus measurement errors. Observations only; the verdict is computed by the server on read (research R9) |
 | `engine_reported_at` | INTEGER NULL | |
 | `inventory` | TEXT (JSON) NULL | `{ ok: boolean, runners: [{ runnerId, container }] }` from the latest poll — which runner containers the Mac measured |

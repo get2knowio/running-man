@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { claim, enable, pollMac, ready, record, setCapacity, startAndDeliver, view, type Harness } from "../../tests/support";
+import { claim, enable, pollMac, ready, reconcileMac, record, SESSION, setCapacity, startAndDeliver, view, type Harness } from "../../tests/support";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { listSecurityEvents } from "../db/events";
 
@@ -59,7 +59,7 @@ describe("claim", () => {
     const { h, token, runner } = await started();
     const res = await h.worker(
       `/runners/${runner.id}/claim`,
-      { launchId: runner.launchId, verification: { pass: true, verdict: { pass: true } } },
+      { sessionId: SESSION, launchId: runner.launchId, verification: { pass: true, verdict: { pass: true } } },
       token
     );
     expect(res.status).toBe(422);
@@ -239,5 +239,29 @@ describe("claim", () => {
     await h.operator("POST", `/api/runners/${runner.id}/cleanup`, {});
     expect((await record(h, runner.id)).runner.registrationRetired).toBe(true);
     expect(h.github.runners.size).toBe(0);
+  });
+});
+
+describe("the launch gate at the claim", () => {
+  test("refuses a launch kept across a reconciliation until the preflight has passed again", async () => {
+    const { h, token, runner } = await started();
+    // The same worker process reconciles with the launch in progress; its facts may be older than that.
+    h.clock.advance(1000);
+    await reconcileMac(h, token, { launching: [runner.id] });
+    expect((await record(h, runner.id)).runner.state).toBe("verifying");
+    const res = await claim(h, token, runner);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "reconcile_required" });
+    expect(h.github.jitCalls).toHaveLength(0);
+    const after = (await record(h, runner.id)).runner;
+    expect(after).toMatchObject({ state: "failed", containerRemoved: true, registrationRetired: true });
+    expect(after.stateReason).toStartWith("launch_abandoned:");
+  });
+
+  test("refuses a worker that is too old to reconcile", async () => {
+    const { h, token, runner } = await started();
+    await h.worker("/poll", { workerVersion: "0.3.0" }, token);
+    expect((await claim(h, token, runner)).status).toBe(409);
+    expect(h.github.jitCalls).toHaveLength(0);
   });
 });

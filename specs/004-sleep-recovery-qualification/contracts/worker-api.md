@@ -1,6 +1,6 @@
 # Contract: Worker API — changes for recovery
 
-Extends [002's worker API](../../002-first-arm64-job/contracts/worker-api.md) and [003's changes](../../003-mac-capacity-control/contracts/worker-api.md). Path prefix (`/worker/v1`), bearer authentication, `pair`, `claim` and the events endpoint are unchanged unless listed. JSON in, JSON out; body limit 16 KiB. Nothing here ever carries a launch configuration.
+Extends [002's worker API](../../002-first-arm64-job/contracts/worker-api.md) and [003's changes](../../003-mac-capacity-control/contracts/worker-api.md). Path prefix (`/worker/v1`), bearer authentication, `pair`, `claim` and the events endpoint are unchanged unless listed. JSON in, JSON out; body limit 16 KiB, except `reconcile` and its `result`, which allow 64 KiB (the journal holds up to 200 entries). Nothing here ever carries a launch configuration.
 
 ## Authentication after revocation
 
@@ -57,7 +57,7 @@ Request:
 | `inventoryOk` | Whether listing containers and networks succeeded. `false` → the server concludes nothing from absences |
 | `containers`, `networks` | **Every** item on the Mac carrying the `running-man.runner` label, measured now. At most 64 entries each |
 | `launching` | Runner ids the worker is, at this moment, between `start` and a running container for. Empty after a worker restart |
-| `journal` | Outcomes not yet acknowledged, oldest first, each in the shape the events endpoint accepts. At most 200 |
+| `journal` | Outcomes not yet acknowledged, oldest first, each in the shape the events endpoint accepts. At most 200, and at most 24 KiB of them: the worker sends anything older through the events endpoint first. From noticing a sleep until this request is answered, outcomes travel only here, so that they are not applied without the cause |
 
 Response `200`:
 
@@ -77,6 +77,8 @@ Response `200`:
 
 - One decision per runner id found in `containers` or `networks`, by the table in [ownership.md](./ownership.md). `keep` → leave it running and watch it; `remove` → remove that runner's containers and networks, found by label; `leave` → do nothing.
 - `cancelled` → launches the worker must abandon if it still holds their `start`.
+- A worker older than 0.4.0 is never given `start`, but is still given `stop`, `retire` and `cleanup`.
+- `state` is `waiting_for_engine` when `inventoryOk` was `false`: the server concluded nothing from absences and waits for the Mac to list its containers.
 - `state` is `waiting_for_github` when GitHub could not be listed: decisions that need GitHub are `keep` for now and the worker should expect another `resync`.
 - Errors: `400 invalid_request`; `401`; `413 body_too_large`.
 
@@ -92,12 +94,14 @@ Response `200`:
 ```
 
 - `204`. The reconciliation is **complete** when every `remove` is reported removed and every `keep` is still present; the launch gate can then open (after the preflight). A failed removal leaves that runner needing cleanup and holding its slot (003), and does not keep the gate closed.
-- `409 superseded` — a newer reconciliation exists for this host, or this one is already complete; recorded as `reconcile_replayed`. The body is ignored.
+- `409 superseded` — a newer reconciliation exists for this host, or this one is already complete; recorded as `reconcile_replayed`. The body is ignored. Also when a new one has become due since this one began (the server restarted, or contact was lost again); that is not recorded as a replay.
 - `404 unknown_reconciliation`; `403 wrong_host`.
 
 ## `POST /worker/v1/checks`
 
-Body: `{ "imageRef": "…", "verification": { …the measured-facts object of 002's claim… }, "trigger": "requested" | "image_changed" }`
+Body: `{ "imageRef": "…", "verification": { …the measured-facts object of 002's claim… }, "trigger": "requested" | "image_changed", "isolation"?: { "result": "isolated" | "not_isolated" | "unknown", "observed": "…" } }`
+
+- `isolation` (003 FR-036, revised): whether two runners on this Mac could reach each other over the network, as the worker's probe measured it with this check. Sent only when the checks passed, because the probe runs the verified image. Left out otherwise, and by workers that do not measure it. When present and well-formed it replaces the host's stored measurement; when absent or malformed the stored one is kept and the check is processed as usual. It is recorded and shown, and **decides nothing**: no capacity is limited, lowered or refused because of it, whatever its value and also when it was never sent.
 
 - `204`. The server stores the facts on the host and evaluates them itself. A failure sets a hold immediately ([data-model.md](../data-model.md) `capacity.hold_*`); a pass may clear one.
 - `trigger: "image_changed"` is sent unprompted when the worker sees a different image id behind the last checked reference.
@@ -107,7 +111,7 @@ Body: `{ "imageRef": "…", "verification": { …the measured-facts object of 00
 
 Additionally refused, with nothing usable in the response:
 
-- `409 reconcile_required` — the host's reconciliation is not complete for this `sessionId` (the request body gains `sessionId`). The runner is failed with `launch_abandoned`; no GitHub call.
+- `409 reconcile_required` — the host's reconciliation is not complete for this `sessionId` (the request body gains `sessionId`), or no preflight has passed since. The runner is failed with `launch_abandoned`; no GitHub call.
 - If the host is revoked while GitHub is answering: the registration just created is withdrawn and the response is `401` (recorded as `claim_after_revoke`).
 
 ## `POST /worker/v1/runners/:id/events` — changes
@@ -119,7 +123,7 @@ Additionally refused, with nothing usable in the response:
 
 ## Ordering guarantees (additions to 002's three and 003's four)
 
-8. After a server start, after a loss of contact, and for a new worker session, the server derives no `start` and accepts no `claim` until a reconciliation for that session has completed.
+8. After a server start, after a loss of contact, and for a new worker session, the server derives no `start` and accepts no `claim` until a reconciliation for that session has completed and a preflight made since has passed. A poll already being held when that becomes due is answered `resync`.
 9. The server names a runner id in a `remove` decision, or in `stop` / `retire` / `cleanup`, only when the ownership rule holds for it.
 10. The Mac removes nothing at start-up on its own initiative; it removes only what a decision or command names, found through the label.
 11. An outcome the Mac has recorded is delivered eventually, however long contact is lost; it is removed from the journal only on a `2xx` or `4xx` answer.

@@ -1,7 +1,8 @@
 /** Bearer host token -> host. Operator identity headers are never read here. */
 import type { MiddlewareHandler } from "hono";
 import { securityEvent, type Core } from "../core/context";
-import { findHostByToken, isInContact, touchHost, type Host } from "../db/hosts";
+import { findHostByToken, getHost, isInContact, isRevokedToken, touchHost, type Host } from "../db/hosts";
+import { noteContactLost } from "../core/reconcile";
 
 export type WorkerEnv = { Variables: { host: Host } };
 
@@ -22,7 +23,9 @@ export function createWorkerAuth(core: Core): MiddlewareHandler<WorkerEnv> {
         recorded = 0;
       }
       if (recorded++ < BAD_TOKEN_RECORDS_PER_MINUTE) {
-        securityEvent(core, "worker_bad_token");
+        // Told apart in the records only: the answer is the same.
+        const revoked = match ? isRevokedToken(core.db, match[1]!) : null;
+        securityEvent(core, revoked ? "worker_revoked_token" : "worker_bad_token", { hostId: revoked?.id });
         const claim = /\/runners\/([^/]+)\/claim$/.exec(c.req.path);
         if (claim) securityEvent(core, "claim_unpaired", { runnerId: claim[1]!.slice(0, 80) });
       }
@@ -31,9 +34,12 @@ export function createWorkerAuth(core: Core): MiddlewareHandler<WorkerEnv> {
 
     const now = core.clock.now();
     const reconnected = !isInContact(host, now);
+    // Back after being out of contact: what it has is not known until it says.
+    if (reconnected) noteContactLost(core, host);
     touchHost(core.db, host.id, now);
     if (reconnected) core.bus.publish();
-    c.set("host", host);
+    // Read again: the loss of contact just noted is what a reconciliation answers.
+    c.set("host", getHost(core.db, host.id)!);
     return next();
   };
 }

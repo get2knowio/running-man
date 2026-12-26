@@ -7,11 +7,15 @@ import { AppError, githubUnavailable, type Core } from "../core/context";
 import { buildRunnerRecord, buildSnapshot } from "../core/snapshot";
 import { retryCleanup, stopRunner } from "../core/start";
 import { setDesired } from "../core/capacity";
-import { buildEvidence, buildPoolEvidence } from "../core/evidence";
+import { buildEvidence, buildPoolEvidence, buildQualificationEvidence } from "../core/evidence";
+import { releaseHold } from "../core/hold";
+import { revokeHost as revoke } from "../core/revoke";
+import { getCapacity } from "../db/capacity";
+import { requestCheck } from "../db/hosts";
 import { getPairedHost, isInContact, revokeHost } from "../db/hosts";
 import { createPairingCode } from "../db/pairing";
 import { getRunner } from "../db/runners";
-import { assertPoolDrained, assertUnpairable, setRepo, updateRunnerSettings } from "../db/settings";
+import { assertPoolDrained, assertUnpairable, getSettings, setRepo, updateRunnerSettings } from "../db/settings";
 import { MISSING_REPOSITORY } from "../github/client";
 import type { OperatorAuth, OperatorEnv } from "../middleware/auth";
 import { errorHandler } from "./errors";
@@ -132,7 +136,13 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
       });
     }
     const operator = c.get("session").userId;
+    const previous = getSettings(core.db).repo?.id;
     setRepo(core.db, repo, operator, core.clock.now());
+    const host = getPairedHost(core.db);
+    // Another repository is another matter for what permission or retries had held.
+    if (host && previous !== repo.id && ["permission", "too_many_failures"].includes(getCapacity(core.db, host.id).holdKind ?? "")) {
+      releaseHold(core, host.id, "setting_changed", operator);
+    }
     core.access.record(repo.id, access);
     core.log.info("repository_selected", { repoId: repo.id });
     core.bus.publish();
@@ -141,7 +151,16 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
 
   api.put("/settings", async (c) => {
     const body = await jsonBody(c.req.raw);
+    const image = getSettings(core.db).runnerImage;
     updateRunnerSettings(core.db, { deploymentLabel: body.deploymentLabel, runnerImage: body.runnerImage });
+    const host = getPairedHost(core.db);
+    if (host && getSettings(core.db).runnerImage !== image) {
+      if (["image", "architecture", "too_many_failures"].includes(getCapacity(core.db, host.id).holdKind ?? "")) {
+        releaseHold(core, host.id, "setting_changed", c.get("session").userId);
+      }
+      requestCheck(core.db, host.id, core.clock.now());
+      core.sent.delete(`check:${host.id}`);
+    }
     core.bus.publish();
     return c.json(snapshot(c.get("session").userId));
   });
@@ -162,12 +181,48 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   api.delete("/host", (c) => {
     const host = getPairedHost(core.db);
     if (host) {
-      assertUnpairable(core.db, isInContact(host, core.clock.now()));
+      try {
+        assertUnpairable(core.db, isInContact(host, core.clock.now()));
+      } catch (error) {
+        if (error instanceof Error) error.message += " Or use Revoke, which ends the pairing at once.";
+        throw error;
+      }
       revokeHost(core.db, host.id, core.clock.now());
       core.log.info("host_unpaired", { hostId: host.id });
       core.bus.publish();
     }
     return c.json(snapshot(c.get("session").userId));
+  });
+
+  api.post("/host/revoke", async (c) => {
+    const operator = c.get("session").userId;
+    const body = await jsonBody(c.req.raw);
+    if (body.confirm !== true) throw new AppError(400, "confirm_required", "Send `confirm: true`. A revoked Mac has to be paired again.");
+    await revoke(core, operator, { confirmBusy: body.confirmBusy === true });
+    return c.json(snapshot(operator));
+  });
+
+  api.post("/capacity/retry", async (c) => {
+    const operator = c.get("session").userId;
+    const host = getPairedHost(core.db);
+    if (!host) throw new AppError(409, "host_not_paired", "Pair a Mac first.");
+    if (releaseHold(core, host.id, "operator", operator)) {
+      requestCheck(core.db, host.id, core.clock.now());
+      core.sent.delete(`check:${host.id}`);
+    } else if (core.access.refusal()) {
+      // Held by what GitHub last said about the repository: ask again.
+      await core.access.askAgain();
+    } else throw new AppError(409, "no_hold", "Nothing is waiting for a retry.");
+    const body = snapshot(operator);
+    core.kick();
+    return c.json(body);
+  });
+
+  api.get("/evidence/qualification", (c) => {
+    const since = Number(c.req.query("since") ?? 0);
+    if (!Number.isSafeInteger(since) || since < 0) throw new AppError(400, "invalid_request", "since must be a time in milliseconds.");
+    c.header("Content-Disposition", 'attachment; filename="qualification-evidence.json"');
+    return c.json(buildQualificationEvidence(core, since, c.req.query("includeRepo") === "1"));
   });
 
   api.put("/capacity", async (c) => {

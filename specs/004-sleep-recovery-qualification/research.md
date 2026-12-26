@@ -138,7 +138,7 @@ The precise rule is its own contract: [contracts/ownership.md](./contracts/owner
   | `image` | `image_missing_arm64`, `image_not_arm64`, `runner_binary_not_arm64`, `emulation_required` | 3 consecutive failures with the same code → hold |
   | `architecture` | `host_not_apple_silicon`, `worker_translated`, `engine_remote`, `engine_not_arm64` | same; and immediately when the reconnect or preflight check (R10) fails |
   | `permission` | `runner_access_missing`, `repo_not_private`, GitHub 401/403/404 on registration | immediately, from the access monitor (`src/core/access.ts:34-43`) — no launch is attempted at all |
-  | `transient` | `github_unavailable`, `check_incomplete`, `launch_expired`, `launch_abandoned`, `start_failed`, `engine_unavailable`, `local_limit` | 003's back-off; after 10 consecutive failures → hold with `too_many_failures` |
+  | `transient` | `github_unavailable`, `check_incomplete`, `launch_expired`, `start_failed`, `engine_unavailable`, `local_limit` | 003's back-off; after 10 consecutive failures → hold with `too_many_failures` |
 
   Refusal codes are 002's (`shared/verification.ts:21-30`); the mapping lives in 003's `shared/reasons.ts` beside each code's "what to do" sentence.
 - **Three, not one**: `image_missing_arm64` is also what a failed pull on a flaky network produces (`worker/facts.ts:148-150`). Three identical results in a row, 10 s and 20 s apart, separates "the network hiccupped" from "this image has no ARM64 variant".
@@ -242,3 +242,18 @@ Neither earlier directory is edited. These are the points where this feature's b
 ## R18 — Deferred, to be filed as issues
 
 Filed by task with `gh api repos/get2knowio/running-man/issues` (`gh issue create` is not available in this environment): an opt-in keep-awake setting while a job runs; signing, notarising and publishing checksums for the worker and image; automatic worker updates; notifications for lost contact, interrupted jobs and holds; a configurable offline-withdrawal period; running the worker with no user logged in; qualifying the optional Hola recipe against a live Hola host (related to #15, which stays in its own repository). Already filed and delivered here: #13 (Keychain), #14 (login service). Already filed and settled by this feature's live run: #16.
+
+## Corrections made at implementation
+
+003's code differed in places from the design documents this research read. Where they conflicted the spec's requirements were followed:
+
+- 003 already has pool status `needs_action`, withdrawal of idle runners and automatic recovery when access is lost (FR-042). Those are kept; the access monitor's refusals are shown as a `permission` hold but not stored as one (R9).
+- Endings caused by an interruption are not launch failures.
+- The column is `capacity.retry_of`, not `retry_once`; there is an additional reconcile state, `waiting_for_engine`; the reconcile body limit is 64 KiB.
+- A busy runner whose registration is missing but whose container runs is kept (`contracts/ownership.md`).
+- `findJobsTakenDuringGap` is part of `markInterrupted`; Docker listing is `list` and `networks` with parsers rather than one `inventory()`.
+- **Retry now** against an access refusal asks GitHub about access again.
+- The plist sets `AbandonProcessGroup`, so that a crashed worker's `docker run` is not sent SIGTERM and its container can be adopted; `StandardOutPath` is `/dev/null`, since the worker writes its own log. `service install`, `uninstall` and `stop` wait up to 70 s for the worker to end. A plist installed earlier changes only when `service install` is run again.
+- An outcome learnt after a sleep is sent inside the reconciliation, not ahead of it, which would lose its cause.
+- **Retry now** against an access refusal keeps the refusal while GitHub does not answer.
+- Assumed and unverified: a launch's `docker run` returns when its container disappears.

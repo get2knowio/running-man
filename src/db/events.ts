@@ -1,5 +1,8 @@
 /** Append-only runner timeline and security refusals, with a redaction guard. */
 import type { Database } from "bun:sqlite";
+import { scrubText } from "../../shared/scrub";
+
+export { scrubText };
 
 export type RunnerEventType =
   | "requested"
@@ -21,7 +24,11 @@ export type RunnerEventType =
   | "retire_yielded_to_job"
   | "retired"
   | "declined"
-  | "cleanup_requested";
+  | "cleanup_requested"
+  | "adopted"
+  | "job_interrupted"
+  | "withdrawn_offline"
+  | "launch_cancelled";
 
 export type SecurityEventKind =
   | "claim_unpaired"
@@ -32,7 +39,10 @@ export type SecurityEventKind =
   | "pair_expired"
   | "pair_reused"
   | "worker_bad_token"
-  | "repository_untrusted";
+  | "repository_untrusted"
+  | "worker_revoked_token"
+  | "reconcile_replayed"
+  | "claim_after_revoke";
 
 export interface RunnerEvent {
   id: number;
@@ -52,12 +62,6 @@ export interface SecurityEvent {
 }
 
 const SECRET_KEY = /token|secret|jit|passw|private_?key|authorization|credential|cookie/i;
-const SECRET_VALUE = /\bgh[oprsu]_[A-Za-z0-9]+|\bgithub_pat_[A-Za-z0-9_]+|rmpair1\.[A-Za-z0-9_-]+|[A-Za-z0-9+/_=-]{100,}/g;
-
-/** Masks anything that looks like a credential in free text. */
-export function scrubText(text: string): string {
-  return text.replace(SECRET_VALUE, "[redacted]");
-}
 
 function guard(value: unknown): unknown {
   if (typeof value === "string") return scrubText(value);

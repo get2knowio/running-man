@@ -1,6 +1,6 @@
 /** Desired capacity of one host's runner pool, and the record of its changes (FR-009, FR-038). */
 import type { Database } from "bun:sqlite";
-import type { CapacityEvent, CapacityEventType } from "../../shared/snapshot";
+import type { CapacityEvent, CapacityEventType, HoldKind } from "../../shared/snapshot";
 import { serialize } from "./events";
 
 export interface Capacity {
@@ -16,6 +16,16 @@ export interface Capacity {
   /** When the desired state last changed. */
   updatedAt: number;
   updatedBy: string;
+  holdKind: HoldKind | null;
+  holdCode: string | null;
+  holdDetail: string | null;
+  holdSince: number | null;
+  /** The image id an image hold failed on, so that another one can clear it. */
+  holdImageId: string | null;
+  lastFailureCode: string | null;
+  sameCodeFailures: number;
+  /** The kind of the hold just cleared, while its one retry is out. */
+  retryOf: HoldKind | null;
 }
 
 /** `updated_by` when the Mac's limit, not the operator, changed the target. */
@@ -36,6 +46,14 @@ export function getCapacity(db: Database, hostId: string): Capacity {
     lastFailureReason: row.last_failure_reason,
     updatedAt: row.updated_at,
     updatedBy: row.updated_by,
+    holdKind: row.hold_kind,
+    holdCode: row.hold_code,
+    holdDetail: row.hold_detail,
+    holdSince: row.hold_since,
+    holdImageId: row.hold_image_id,
+    lastFailureCode: row.last_failure_code,
+    sameCodeFailures: row.same_code_failures,
+    retryOf: row.retry_of,
   };
 }
 
@@ -130,7 +148,63 @@ export function setBackoff(db: Database, hostId: string, failures: number, nextA
 }
 
 export function clearBackoff(db: Database, hostId: string): void {
-  db.run("UPDATE capacity SET launch_failures = 0, next_launch_at = NULL, last_failure_reason = NULL WHERE host_id = ?", [hostId]);
+  db.run(
+    `UPDATE capacity SET launch_failures = 0, next_launch_at = NULL, last_failure_reason = NULL, last_failure_code = NULL,
+       same_code_failures = 0 WHERE host_id = ?`,
+    [hostId]
+  );
+}
+
+export function setFailureCode(db: Database, hostId: string, code: string, sameCode: number): void {
+  db.run("UPDATE capacity SET last_failure_code = ?, same_code_failures = ? WHERE host_id = ?", [code, sameCode, hostId]);
+}
+
+export interface Hold {
+  kind: HoldKind;
+  code: string;
+  detail: string | null;
+  imageId?: string | null;
+}
+
+/** Setting the hold that is already set records nothing. Returns whether it changed. */
+export function setHold(db: Database, hostId: string, hold: Hold, now: number): boolean {
+  return db.transaction(() => {
+    const before = getCapacity(db, hostId);
+    db.run("UPDATE capacity SET retry_of = NULL WHERE host_id = ?", [hostId]);
+    if (before.holdKind === hold.kind && before.holdCode === hold.code) return false;
+    db.run(
+      "UPDATE capacity SET hold_kind = ?, hold_code = ?, hold_detail = ?, hold_since = ?, hold_image_id = ? WHERE host_id = ?",
+      [hold.kind, hold.code, hold.detail, now, hold.imageId ?? null, hostId]
+    );
+    appendCapacityEvent(db, hostId, "hold_set", now, { kind: hold.kind, code: hold.code, detail: hold.detail });
+    return true;
+  })();
+}
+
+/** Clears a hold and allows one launch; the back-off starts over. */
+export function clearHold(
+  db: Database,
+  hostId: string,
+  by: "operator" | "setting_changed" | "condition_changed",
+  now: number,
+  operator: string | null = null
+): boolean {
+  return db.transaction(() => {
+    const before = getCapacity(db, hostId);
+    if (before.holdKind === null) return false;
+    db.run(
+      `UPDATE capacity SET hold_kind = NULL, hold_code = NULL, hold_detail = NULL, hold_since = NULL, hold_image_id = NULL,
+         retry_of = ? WHERE host_id = ?`,
+      [before.holdKind, hostId]
+    );
+    clearBackoff(db, hostId);
+    appendCapacityEvent(db, hostId, "hold_cleared", now, { by, kind: before.holdKind }, operator);
+    return true;
+  })();
+}
+
+export function clearRetry(db: Database, hostId: string): void {
+  db.run("UPDATE capacity SET retry_of = NULL WHERE host_id = ?", [hostId]);
 }
 
 export function setDrainedConfirmed(db: Database, hostId: string, at: number | null): void {

@@ -52,11 +52,17 @@ export interface PlanInput {
   accessOk: boolean | null;
   nextLaunchAt: number | null;
   now: number;
+  /** The launch gate: true until the Mac has reconciled and passed its checks. */
+  gateClosed?: boolean;
+  /** A failure retrying cannot fix is waiting for a person or a change. */
+  held?: boolean;
+  /** A hold was just cleared: one launch at a time until one succeeds. */
+  retryOnce?: boolean;
   /** Every runner of the host that occupies a slot. */
   runners: PlanRunner[];
 }
 
-export type HoldCode = "host_offline" | "engine_unavailable" | "access_unavailable" | "backoff";
+export type HoldCode = "host_offline" | "reconciling" | "needs_action" | "engine_unavailable" | "access_unavailable" | "backoff";
 
 export interface Plan {
   launch: number;
@@ -69,8 +75,12 @@ export interface Plan {
 /** Runners that have not yet become available go first. `busy` is never retired. */
 const RETIRE_RANK: Partial<Record<RunnerState, number>> = { requested: 0, verifying: 1, starting: 2, waiting: 3 };
 
-export function holdReason(input: Pick<PlanInput, "hostInContact" | "engineOk" | "accessOk" | "nextLaunchAt" | "now">): HoldCode | null {
+export function holdReason(
+  input: Pick<PlanInput, "hostInContact" | "engineOk" | "accessOk" | "nextLaunchAt" | "now" | "gateClosed" | "held">
+): HoldCode | null {
   if (!input.hostInContact) return "host_offline";
+  if (input.held) return "needs_action";
+  if (input.gateClosed) return "reconciling";
   if (input.engineOk === false) return "engine_unavailable";
   if (input.accessOk !== true) return "access_unavailable";
   if (input.nextLaunchAt !== null && input.now < input.nextLaunchAt) return "backoff";
@@ -106,6 +116,10 @@ export function planCapacity(input: PlanInput): Plan {
 
   const hold = input.enabled ? holdReason(input) : null;
   const occupied = input.runners.filter(occupiesSlot).length;
-  const launch = input.enabled && hold === null ? Math.max(0, effective - occupied) : 0;
+  let launch = input.enabled && hold === null ? Math.max(0, effective - occupied) : 0;
+  if (input.retryOnce) {
+    const starting = input.runners.some((r) => !r.leaving && ["requested", "verifying", "starting"].includes(r.state));
+    launch = starting ? 0 : Math.min(launch, 1);
+  }
   return { launch, retire, lowerTargetTo, hold };
 }

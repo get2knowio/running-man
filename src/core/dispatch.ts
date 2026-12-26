@@ -5,12 +5,15 @@
  */
 import { effectiveCapacity } from "../../shared/capacity";
 import type { InventoryEntry, PollResponse } from "../../shared/protocol";
+import { CHECK_RESEND_MS } from "../../shared/recovery";
+import { supportsReconcile } from "../../shared/version";
 import { getCapacity } from "../db/capacity";
-import { listRunnerEvents } from "../db/events";
 import { getHost, type Host } from "../db/hosts";
 import { getRunner, isTerminal, listActiveRunners, listSlotRunners, transition, type Runner } from "../db/runners";
+import { getSettings } from "../db/settings";
 import type { Core } from "./context";
 import { logState } from "./lifecycle";
+import { hasExited, launchGate } from "./reconcile";
 
 /** A Mac still polling this long after a command was sent did not get it. Repeating these is harmless. */
 const RESEND_MS = 10_000;
@@ -23,9 +26,6 @@ function once(core: Core, command: "stop" | "retire" | "cleanup", runnerId: stri
   core.sent.set(key, now);
   return { command, runnerId };
 }
-
-const hasExited = (core: Core, runnerId: string) =>
-  listRunnerEvents(core.db, runnerId).some((event) => event.type === "container_exited");
 
 function stopCommand(core: Core, host: Host, active: Runner[], inventory: InventoryEntry[]): PollResponse | null {
   for (const runner of active) {
@@ -66,11 +66,26 @@ function cleanupCommand(core: Core, host: Host): PollResponse | null {
   return null;
 }
 
+/** A preflight that is wanted and has not been answered. */
+function checkCommand(core: Core, host: Host): PollResponse | null {
+  const now = core.clock.now();
+  if (host.checkRequestedAt === null || now < host.checkRequestedAt) return null;
+  if (!supportsReconcile(host.workerVersion) || host.reconcileState !== "complete") return null;
+  const key = `check:${host.id}`;
+  const sentAt = core.sent.get(key);
+  if (sentAt !== undefined && now - sentAt < CHECK_RESEND_MS) return null;
+  core.sent.set(key, now);
+  return { command: "check", imageRef: getSettings(core.db).runnerImage };
+}
+
 function startCommand(core: Core, host: Host, active: Runner[]): PollResponse | null {
+  if (launchGate(core, host) !== null) return null;
   const capacity = getCapacity(core.db, host.id);
   if (!capacity.enabled && capacity.drainRequestedAt !== null) return null;
   // A pool never started still delivers a runner that was under way at the upgrade.
   if (capacity.enabled) {
+    // One already asked for when the hold was set would only fail the same way.
+    if (capacity.holdKind !== null) return null;
     const allowed = effectiveCapacity(true, capacity.target, host.maxRunners);
     if (listSlotRunners(core.db, host.id).length > allowed) return null;
   }
@@ -103,6 +118,7 @@ export function nextCommand(core: Core, pairedHost: Host, inventory: InventoryEn
     stopCommand(core, host, active, inventory) ??
     retireCommand(core, host, active) ??
     cleanupCommand(core, host) ??
+    checkCommand(core, host) ??
     startCommand(core, host, active) ?? { command: "none" }
   );
 }

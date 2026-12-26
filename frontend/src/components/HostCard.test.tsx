@@ -13,6 +13,23 @@ afterEach(cleanup)
 
 const show = (value: Snapshot) => render(<WithState initial={value}><HostCard /></WithState>)
 
+describe('runner isolation', () => {
+  it.each([
+    [{ result: 'isolated', observed: 'other network: no answer (timed out)', at: 1 } as const, /runners cannot reach each other · measured/],
+    [{ result: 'not_isolated', observed: 'other network: connection refused (the peer answered)', at: 1 } as const, /runners can reach each other · measured/],
+    [{ result: 'unknown', observed: 'docker network create: failed', at: 1 } as const, /could not be checked · measured/],
+  ])('shows what was measured and what was seen', (isolation, text) => {
+    render(<WithState initial={snapshot({ host: { ...snapshot().host!, isolation } })}><HostCard /></WithState>)
+    expect(screen.getByText(text)).toBeInTheDocument()
+    expect(screen.getByText(isolation.observed)).toBeInTheDocument()
+  })
+
+  it('says when nothing was measured', () => {
+    render(<WithState initial={snapshot({ host: { ...snapshot().host!, isolation: null } })}><HostCard /></WithState>)
+    expect(screen.getByText('Runner isolation').nextElementSibling).toHaveTextContent('not measured')
+  })
+})
+
 describe('HostCard', () => {
   it('shows the one-time command and its expiry', async () => {
     vi.mocked(apiFetch).mockResolvedValue({ command: "running-man-worker pair 'rmpair1.abc'", token: 'rmpair1.abc', expiresAt: 0 })
@@ -94,5 +111,34 @@ describe('HostCard', () => {
     expect(screen.getByText(/verified by a runner/)).toBeInTheDocument()
     expect(screen.getByText(/unavailable · amd64 · The engine is not ARM64/)).toBeInTheDocument()
     expect(screen.getByText('1 (not reported)')).toBeInTheDocument()
+  })
+})
+
+describe('HostCard revocation and checks', () => {
+  it('revokes only once the word is typed, and offers it whatever state the Mac is in', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(snapshot({ host: null }))
+    show(snapshot({ host: { ...snapshot().host!, inContact: false }, runners: [runnerView({ state: 'busy' })] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+    const dialog = screen.getByRole('alertdialog')
+    expect(dialog).toHaveTextContent('A job is running on rm-build-mac-abc123')
+    const confirm = within(dialog).getByRole('button', { name: 'Revoke' })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'REVOKE' } })
+    fireEvent.click(confirm)
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'No Mac paired' })).toBeInTheDocument())
+    expect(apiFetch).toHaveBeenCalledWith('/api/host/revoke', { method: 'POST', body: JSON.stringify({ confirm: true, confirmBusy: true }) })
+  })
+
+  it('warns about a version mismatch and shows the last check', () => {
+    show(snapshot({
+      versions: { server: '0.4.0', worker: '0.3.0', match: false, workerSupported: false },
+      host: {
+        ...snapshot().host!,
+        lastCheck: { pass: false, imageRef: 'img:1', imageId: null, at: 1, reasons: ['The image is not ARM64.'], stale: true },
+      },
+    }))
+    expect(screen.getByText(/too old to be given anything to start/)).toBeInTheDocument()
+    expect(screen.getByText(/failed · img:1/)).toHaveTextContent('from before the Mac last came back')
+    expect(screen.getByText('The image is not ARM64.')).toBeInTheDocument()
   })
 })

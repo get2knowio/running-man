@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { evaluate, evaluateEngine, parseFacts, type Facts, type RefusalCode } from "./verification";
+import { evaluate, evaluateHost, evaluateEngine, parseFacts, type Facts, type RefusalCode } from "./verification";
 import { nativeFacts } from "./verification.fixtures";
 
 type Change = (facts: Facts) => void;
@@ -137,5 +137,21 @@ describe("evaluateEngine", () => {
       pass: false,
       code: "check_incomplete",
     });
+  });
+});
+
+describe("evaluateHost", () => {
+  const native = nativeFacts("image").host;
+
+  test("passes a native Apple Silicon Mac", () => {
+    expect(evaluateHost(native, [])).toMatchObject({ pass: true, code: null });
+  });
+
+  test.each([
+    ["an Intel Mac", { ...native, hwOptionalArm64: null, unameM: "x86_64", processArch: "x64" }, "host_not_apple_silicon"],
+    ["a translated worker", { ...native, procTranslated: "1", unameM: "x86_64", processArch: "x64" }, "worker_translated"],
+    ["garbled facts", { ...native, hwOptionalArm64: null, unameM: null }, "check_incomplete"],
+  ])("refuses %s", (_name, host, code) => {
+    expect(evaluateHost(host, [])).toMatchObject({ pass: false, code });
   });
 });
