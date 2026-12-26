@@ -18,13 +18,13 @@ describe('ConnectionCard', () => {
   })
 
   it('states what access is missing instead of showing it as ready', () => {
-    show(snapshot({ github: { appCreated: true, connected: true, owner: 'octo', accessOk: false, missing: ['Administration: read and write'] } }))
+    show(snapshot({ github: { appCreated: true, connected: true, owner: 'octo', accessOk: false, missing: ['Administration: read and write'], installations: { count: 1, approvalPending: false } } }))
     expect(screen.getByRole('alert')).toHaveTextContent('Administration: read and write')
     expect(screen.queryByText('connected, runner access OK')).not.toBeInTheDocument()
   })
 
   it('points at setup when nothing is connected', () => {
-    show(snapshot({ repo: null, github: { appCreated: false, connected: false, owner: null, accessOk: null, missing: [] } }))
+    show(snapshot({ repo: null, github: { appCreated: false, connected: false, owner: null, accessOk: null, missing: [], installations: { count: 0, approvalPending: false } } }))
     expect(screen.getByRole('heading', { name: 'No repository connected' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Set up GitHub' })).toHaveAttribute('href', '/settings')
   })

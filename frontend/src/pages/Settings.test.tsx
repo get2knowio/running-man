@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { apiFetch } from '../api/client'
-import { capacityView, runnerView, snapshot } from '../test/fixtures'
+import { capacityView, cloudView, installationsView, runnerView, snapshot } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import Settings from './Settings'
 
@@ -47,5 +47,71 @@ describe('Settings', () => {
     await screen.findByRole('option', { name: 'octo/private-repo' })
     expect(screen.getAllByText(text).length).toBeGreaterThan(0)
     for (const name of ['Use this repository', 'Save']) expect(screen.getByRole('button', { name })).toBeDisabled()
+  })
+
+  it('keeps one way to save the runner settings and one repository picker, whatever the new sections show', async () => {
+    await show([{ id: 1, fullName: 'octo/private-repo' }])
+    expect(screen.getAllByRole('combobox')).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(1)
+    // Re-creating the App is still offered, as the last resort.
+    expect(screen.getByRole('link', { name: 'Re-create GitHub App' })).toHaveAttribute('href', '/github-app/new?recreate=1')
+    expect(screen.getByText('Installed on octo.')).toBeInTheDocument()
+  })
+})
+
+describe('Settings with the cloud sections', () => {
+  const REPOS = [
+    { id: 1, fullName: 'octo/private-repo', installationId: 7, account: 'octo' },
+    { id: 20, fullName: 'alice/personal-private', installationId: 8, account: 'alice' },
+  ]
+  const answers = (overrides: Record<string, unknown> = {}) => (path: string) => {
+    const table: Record<string, unknown> = { '/api/github/repos': REPOS, '/api/cloud': cloudView(), '/api/github/installations': installationsView(), ...overrides }
+    return path in table ? table[path] : snapshot()
+  }
+
+  async function showAll(overrides: Record<string, unknown> = {}) {
+    vi.mocked(apiFetch).mockImplementation(async (path) => answers(overrides)(path as string))
+    render(<WithState initial={snapshot()}><Settings /></WithState>)
+    await screen.findByRole('heading', { name: 'Cloud destinations' })
+    await screen.findByRole('list', { name: 'Installations' })
+  }
+
+  it('shows installations, destinations, budgets and usage sources', async () => {
+    await showAll()
+    for (const name of ['GitHub App installations', 'Repository', 'Runner', 'Cloud destinations', 'The line in a workflow', 'Budgets', 'Usage sources']) {
+      expect(screen.getByRole('heading', { name })).toBeInTheDocument()
+    }
+    expect(screen.getAllByRole('note', { name: 'Limits of the switch' })[0]).toHaveTextContent('not a security boundary')
+    expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(1)
+  })
+
+  it('shows each repository under its account, and names the installation only when the choice is on another one', async () => {
+    await showAll()
+    const picker = screen.getByRole('combobox', { name: /Private repository/ })
+    expect(within(picker).getByRole('group', { name: 'Account octo' })).toHaveTextContent('octo/private-repo')
+    expect(within(picker).getByRole('group', { name: 'Account alice' })).toHaveTextContent('alice/personal-private')
+    save()
+    await saved(1)
+    fireEvent.change(picker, { target: { value: '20' } })
+    save()
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/github/repo', { method: 'PUT', body: JSON.stringify({ repoId: 20, installationId: 8 }) }))
+  })
+
+  it('when the switch of the repository being left is on, says what that means and changes only on a second, explicit choice', async () => {
+    await showAll()
+    const { ApiError } = await vi.importActual<typeof import('../api/client')>('../api/client')
+    vi.mocked(apiFetch).mockImplementation(async (path, options) => {
+      if (path === '/api/github/repo' && !String(options?.body).includes('leaveVariable')) throw new ApiError(409, 'cloud_switch_on', 'The switch is on.')
+      return answers()(path as string)
+    })
+    fireEvent.change(screen.getByRole('combobox', { name: /Private repository/ }), { target: { value: '20' } })
+    save()
+    const warning = await screen.findByText(/The cloud switch of the repository you are leaving does not read "own runners"\./)
+    expect(warning).toHaveClass('message-warning')
+    expect(warning).toHaveTextContent('Running Man will no longer watch or change it')
+    expect(screen.queryByText('Saved.')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Change repository and leave the variable as it is' }))
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/github/repo', { method: 'PUT', body: JSON.stringify({ repoId: 20, installationId: 8, leaveVariable: true }) }))
+    expect(await screen.findByText('Saved.')).toBeInTheDocument()
   })
 })

@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import type { Snapshot } from '../../../shared/snapshot'
-import { apiFetch, errorText } from '../api/client'
+import { ApiError, apiFetch, errorText } from '../api/client'
+import CloudSettings from '../components/CloudSettings'
+import InstallationsSection from '../components/InstallationsSection'
 import Topbar from '../components/Topbar'
 import TrustedNotice from '../components/TrustedNotice'
 import { useAppState } from '../context/appStateStore'
@@ -8,6 +10,9 @@ import { useAppState } from '../context/appStateStore'
 interface Repo {
   id: number
   fullName: string
+  /** The installation that gives access to it, and the account that installation is on. */
+  installationId?: number
+  account?: string
 }
 
 /** Why the repository, label and image cannot change now, or null. */
@@ -22,6 +27,7 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
   const [choice, setChoice] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  const [leave, setLeave] = useState<string | null>(null)
 
   useEffect(() => {
     apiFetch<Repo[]>('/api/github/repos').then(setRepos).catch((e) => setError(errorText(e)))
@@ -33,15 +39,29 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
   const reason = lockedReason(snapshot)
   const locked = reason !== null
 
-  async function save(event: FormEvent) {
-    event.preventDefault()
+  // The installation the connected repository is reached through; sent only when the choice is on another one.
+  const inUse = repos?.find((repo) => repo.id === snapshot.repo?.id)?.installationId
+  const chosen = wanted ?? repos?.[0]
+  const accounts = [...new Set((repos ?? []).map((repo) => repo.account).filter((account): account is string => Boolean(account)))]
+
+  async function save(event: FormEvent | null, leaveVariable = false) {
+    event?.preventDefault()
     setError(null)
     setSaved(false)
+    const other = chosen?.installationId !== undefined && inUse !== undefined && chosen.installationId !== inUse
     try {
-      onSaved(await apiFetch<Snapshot>('/api/github/repo', { method: 'PUT', body: JSON.stringify({ repoId: selected }) }))
+      onSaved(
+        await apiFetch<Snapshot>('/api/github/repo', {
+          method: 'PUT',
+          body: JSON.stringify({ repoId: selected, ...(other ? { installationId: chosen!.installationId } : {}), ...(leaveVariable ? { leaveVariable: true } : {}) }),
+        })
+      )
+      setLeave(null)
       setSaved(true)
     } catch (e) {
-      setError(errorText(e))
+      // The switch of the repository being left is not on own runners: the operator decides whether to leave it so.
+      if (e instanceof ApiError && (e.code === 'cloud_switch_on' || e.code === 'cloud_state_unknown')) setLeave(e.code)
+      else setError(errorText(e))
     }
   }
 
@@ -50,11 +70,26 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
       <h2 className="section-title">Repository</h2>
       {error && <p className="message message-error message-flush" role="alert">{error}</p>}
       {saved && <p className="message message-info message-flush" role="alert">Saved.</p>}
+      {leave && (
+        <div className="message message-warning message-flush" role="alert">
+          {leave === 'cloud_switch_on'
+            ? 'The cloud switch of the repository you are leaving does not read "own runners". Its workflows will keep sending new jobs there, and Running Man will no longer watch or change it.'
+            : 'Running Man cannot read the cloud switch of the repository you are leaving right now, so it cannot say where its new jobs go.'}{' '}
+          Switch back to your own runners on the dashboard first, or leave the variable as it is.
+          <div><button type="button" className="button button-warning" onClick={() => save(null, true)}>Change repository and leave the variable as it is</button></div>
+        </div>
+      )}
       <TrustedNotice />
       <label className="field">
         <span>Private repository</span>
         <select className="input" value={selected ?? ''} disabled={!repos?.length || locked} onChange={(e) => setChoice(Number(e.target.value))}>
-          {repos?.map((repo) => <option key={repo.id} value={repo.id}>{repo.fullName}</option>)}
+          {accounts.length > 1
+            ? accounts.map((account) => (
+                <optgroup key={account} label={`Account ${account}`}>
+                  {repos?.filter((repo) => repo.account === account).map((repo) => <option key={repo.id} value={repo.id}>{repo.fullName}</option>)}
+                </optgroup>
+              ))
+            : repos?.map((repo) => <option key={repo.id} value={repo.id}>{repo.fullName}</option>)}
         </select>
         <small>
           {reason !== null
@@ -117,34 +152,24 @@ export default function Settings() {
       <main className="form-page">
         <p className="eyebrow">System / settings</p>
         <h1 className="page-title">Settings.</h1>
-        <p className="page-lede">Connect GitHub once, choose one private repository, and set what the runner looks like.</p>
+        <p className="page-lede">Connect GitHub once, choose one private repository, set what the runner looks like, and define where else new jobs may go.</p>
         <div className="form-layout">
           <div className="form-card">
             {!snapshot && <div className="form-section">Loading…</div>}
             {snapshot && github && (
               <>
-                <section className="form-section" aria-label="GitHub App">
-                  <h2 className="section-title">GitHub App</h2>
-                  <p>
-                    {github.connected ? `Installed on ${github.owner ?? 'your account'}.` : 'Not installed.'}
-                  </p>
-                  {github.connected ? (
-                    <a href="/github-app/new?recreate=1" className="button button-secondary">Re-create GitHub App</a>
-                  ) : (
-                    <a href="/github-app/new" className="button button-primary">
-                      {github.appCreated ? 'Install GitHub App' : 'Create and install GitHub App'}
-                    </a>
-                  )}
-                </section>
+                <InstallationsSection connected={github.connected} appCreated={github.appCreated} owner={github.owner} />
                 {github.connected && <RepositoryPicker snapshot={snapshot} onSaved={apply} />}
                 <RunnerSettings snapshot={snapshot} onSaved={apply} />
+                {github.connected && snapshot.repo && <CloudSettings stamp={`${snapshot.repo.id}:${snapshot.cloud?.access ?? ''}:${snapshot.settings.deploymentLabel}`} />}
               </>
             )}
           </div>
           <aside className="form-aside">
             <h2>Credentials stay here</h2>
             <p>The App's private key is encrypted on this server. The Mac only ever receives a single-use configuration for one runner.</p>
-            <p>An App created by an earlier version of Running Man lacks runner permissions: re-create it.</p>
+            <p>A read-only token for GitHub's billing figures and a credential for a usage address can be stored too. Both are encrypted here, tried once before they are kept, and never shown again.</p>
+            <p>An App created before 0.5.0 lacks the permission for the cloud switch. It can be added in GitHub without re-creating the App: see GitHub App installations.</p>
           </aside>
         </div>
       </main>
