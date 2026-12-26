@@ -1,0 +1,4048 @@
+[
+  {
+    "function": "evaluate",
+    "source": "shared/verification.ts#evaluate",
+    "cases": [
+      {
+        "name": "native Apple Silicon, arm64 engine and image",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": true,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": []
+        }
+      },
+      {
+        "name": "an Intel Mac",
+        "input": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": "x86_64",
+            "procTranslated": null,
+            "processArch": "x64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "fail",
+              "code": "host_not_apple_silicon",
+              "observed": "hw.optional.arm64=unknown, uname -m=x86_64, chip=Apple M2",
+              "message": "This Mac is not running natively on Apple Silicon (hw.optional.arm64=unknown, uname -m=x86_64, chip=Apple M2)."
+            },
+            {
+              "check": "worker",
+              "status": "fail",
+              "code": "worker_translated",
+              "observed": "sysctl.proc_translated=unknown, process.arch=x64",
+              "message": "The worker is not a native ARM64 process (sysctl.proc_translated=unknown, process.arch=x64). Install the darwin-arm64 build and do not run it under Rosetta."
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "host_not_apple_silicon",
+              "check": "host",
+              "observed": "hw.optional.arm64=unknown, uname -m=x86_64, chip=Apple M2",
+              "message": "This Mac is not running natively on Apple Silicon (hw.optional.arm64=unknown, uname -m=x86_64, chip=Apple M2)."
+            },
+            {
+              "code": "worker_translated",
+              "check": "worker",
+              "observed": "sysctl.proc_translated=unknown, process.arch=x64",
+              "message": "The worker is not a native ARM64 process (sysctl.proc_translated=unknown, process.arch=x64). Install the darwin-arm64 build and do not run it under Rosetta."
+            }
+          ]
+        }
+      },
+      {
+        "name": "an Intel Mac that answers 0",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "0",
+            "unameM": "x86_64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "fail",
+              "code": "host_not_apple_silicon",
+              "observed": "hw.optional.arm64=0, uname -m=x86_64, chip=Apple M2",
+              "message": "This Mac is not running natively on Apple Silicon (hw.optional.arm64=0, uname -m=x86_64, chip=Apple M2)."
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "host_not_apple_silicon",
+              "check": "host",
+              "observed": "hw.optional.arm64=0, uname -m=x86_64, chip=Apple M2",
+              "message": "This Mac is not running natively on Apple Silicon (hw.optional.arm64=0, uname -m=x86_64, chip=Apple M2)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "the worker under Rosetta",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "x86_64",
+            "procTranslated": "1",
+            "processArch": "x64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=x86_64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "fail",
+              "code": "worker_translated",
+              "observed": "sysctl.proc_translated=1, process.arch=x64",
+              "message": "The worker is not a native ARM64 process (sysctl.proc_translated=1, process.arch=x64). Install the darwin-arm64 build and do not run it under Rosetta."
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "worker_translated",
+              "check": "worker",
+              "observed": "sysctl.proc_translated=1, process.arch=x64",
+              "message": "The worker is not a native ARM64 process (sysctl.proc_translated=1, process.arch=x64). Install the darwin-arm64 build and do not run it under Rosetta."
+            }
+          ]
+        }
+      },
+      {
+        "name": "an x64 worker process on Apple Silicon",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "x64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "fail",
+              "code": "worker_translated",
+              "observed": "sysctl.proc_translated=0, process.arch=x64",
+              "message": "The worker is not a native ARM64 process (sysctl.proc_translated=0, process.arch=x64). Install the darwin-arm64 build and do not run it under Rosetta."
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "worker_translated",
+              "check": "worker",
+              "observed": "sysctl.proc_translated=0, process.arch=x64",
+              "message": "The worker is not a native ARM64 process (sysctl.proc_translated=0, process.arch=x64). Install the darwin-arm64 build and do not run it under Rosetta."
+            }
+          ]
+        }
+      },
+      {
+        "name": "uname missing on Apple Silicon",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": null,
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "hw.optional.arm64=1, uname -m=unknown, chip=Apple M2",
+              "message": "The \"Host is Apple Silicon\" check could not be completed (observed: hw.optional.arm64=1, uname -m=unknown, chip=Apple M2)."
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "check_incomplete",
+              "check": "host",
+              "observed": "hw.optional.arm64=1, uname -m=unknown, chip=Apple M2",
+              "message": "The \"Host is Apple Silicon\" check could not be completed (observed: hw.optional.arm64=1, uname -m=unknown, chip=Apple M2)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "nothing known about the host",
+        "input": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": null,
+            "procTranslated": null,
+            "processArch": null,
+            "chip": null
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "hw.optional.arm64=unknown, uname -m=unknown, chip=unknown",
+              "message": "The \"Host is Apple Silicon\" check could not be completed (observed: hw.optional.arm64=unknown, uname -m=unknown, chip=unknown)."
+            },
+            {
+              "check": "worker",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "sysctl.proc_translated=unknown, process.arch=unknown",
+              "message": "The \"Worker runs natively\" check could not be completed (observed: sysctl.proc_translated=unknown, process.arch=unknown)."
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "check_incomplete",
+              "check": "host",
+              "observed": "hw.optional.arm64=unknown, uname -m=unknown, chip=unknown",
+              "message": "The \"Host is Apple Silicon\" check could not be completed (observed: hw.optional.arm64=unknown, uname -m=unknown, chip=unknown)."
+            },
+            {
+              "code": "check_incomplete",
+              "check": "worker",
+              "observed": "sysctl.proc_translated=unknown, process.arch=unknown",
+              "message": "The \"Worker runs natively\" check could not be completed (observed: sysctl.proc_translated=unknown, process.arch=unknown)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "uname says arm64 and the sysctl is absent",
+        "input": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "hw.optional.arm64=unknown, uname -m=arm64, chip=Apple M2",
+              "message": "The \"Host is Apple Silicon\" check could not be completed (observed: hw.optional.arm64=unknown, uname -m=arm64, chip=Apple M2)."
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "check_incomplete",
+              "check": "host",
+              "observed": "hw.optional.arm64=unknown, uname -m=arm64, chip=Apple M2",
+              "message": "The \"Host is Apple Silicon\" check could not be completed (observed: hw.optional.arm64=unknown, uname -m=arm64, chip=Apple M2)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "proc_translated not reported",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": null,
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "sysctl.proc_translated=unknown, process.arch=arm64",
+              "message": "The \"Worker runs natively\" check could not be completed (observed: sysctl.proc_translated=unknown, process.arch=arm64)."
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "check_incomplete",
+              "check": "worker",
+              "observed": "sysctl.proc_translated=unknown, process.arch=arm64",
+              "message": "The \"Worker runs natively\" check could not be completed (observed: sysctl.proc_translated=unknown, process.arch=arm64)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "a remote engine by context",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "tcp://10.0.0.5:2376",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "fail",
+              "code": "engine_remote",
+              "observed": "context=desktop-linux, endpoint=tcp://10.0.0.5:2376, DOCKER_HOST=unset",
+              "message": "The container engine is not local to this Mac (context=desktop-linux, endpoint=tcp://10.0.0.5:2376, DOCKER_HOST=unset)."
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "engine_remote",
+              "check": "engine_location",
+              "observed": "context=desktop-linux, endpoint=tcp://10.0.0.5:2376, DOCKER_HOST=unset",
+              "message": "The container engine is not local to this Mac (context=desktop-linux, endpoint=tcp://10.0.0.5:2376, DOCKER_HOST=unset)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "a remote engine by DOCKER_HOST",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": "ssh://build@elsewhere",
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "fail",
+              "code": "engine_remote",
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=ssh://build@elsewhere",
+              "message": "The container engine is not local to this Mac (context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=ssh://build@elsewhere)."
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "engine_remote",
+              "check": "engine_location",
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=ssh://build@elsewhere",
+              "message": "The container engine is not local to this Mac (context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=ssh://build@elsewhere)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "a local DOCKER_HOST",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": "unix:///var/run/docker.sock",
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": true,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unix:///var/run/docker.sock",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": []
+        }
+      },
+      {
+        "name": "no endpoint reported",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": null,
+            "endpoint": null,
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "context=unknown, endpoint=unknown, DOCKER_HOST=unset",
+              "message": "The \"Container engine is local\" check could not be completed (observed: context=unknown, endpoint=unknown, DOCKER_HOST=unset)."
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "check_incomplete",
+              "check": "engine_location",
+              "observed": "context=unknown, endpoint=unknown, DOCKER_HOST=unset",
+              "message": "The \"Container engine is local\" check could not be completed (observed: context=unknown, endpoint=unknown, DOCKER_HOST=unset)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "an amd64 engine",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "x86_64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "fail",
+              "code": "engine_not_arm64",
+              "observed": "linux/x86_64",
+              "message": "The container engine is not native ARM64 Linux (it reports linux/x86_64)."
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "engine_not_arm64",
+              "check": "engine_architecture",
+              "observed": "linux/x86_64",
+              "message": "The container engine is not native ARM64 Linux (it reports linux/x86_64)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "an engine that reports arm64",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "arm64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": true,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": []
+        }
+      },
+      {
+        "name": "a Windows engine",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "windows",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "fail",
+              "code": "engine_not_arm64",
+              "observed": "windows/aarch64",
+              "message": "The container engine is not native ARM64 Linux (it reports windows/aarch64)."
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "engine_not_arm64",
+              "check": "engine_architecture",
+              "observed": "windows/aarch64",
+              "message": "The container engine is not native ARM64 Linux (it reports windows/aarch64)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "an engine that reports no platform",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": null,
+            "architecture": null,
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "unknown/unknown",
+              "message": "The \"Engine is native ARM64 Linux\" check could not be completed (observed: unknown/unknown)."
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "check_incomplete",
+              "check": "engine_architecture",
+              "observed": "unknown/unknown",
+              "message": "The \"Engine is native ARM64 Linux\" check could not be completed (observed: unknown/unknown)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "no arm64 image to pull",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": false,
+            "id": null,
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": null,
+            "architecture": null,
+            "pullError": "no matching manifest for linux/arm64"
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "fail",
+              "code": "image_missing_arm64",
+              "observed": "no linux/arm64 image for ghcr.io/actions/actions-runner:latest: no matching manifest for linux/arm64",
+              "message": "No linux/arm64 image is available for ghcr.io/actions/actions-runner:latest (no matching manifest for linux/arm64)."
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "image_missing_arm64",
+              "check": "image",
+              "observed": "no linux/arm64 image for ghcr.io/actions/actions-runner:latest: no matching manifest for linux/arm64",
+              "message": "No linux/arm64 image is available for ghcr.io/actions/actions-runner:latest (no matching manifest for linux/arm64)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "an amd64 image",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "amd64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "fail",
+              "code": "image_not_arm64",
+              "observed": "linux/amd64",
+              "message": "Image ghcr.io/actions/actions-runner:latest is linux/amd64, not linux/arm64."
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "image_not_arm64",
+              "check": "image",
+              "observed": "linux/amd64",
+              "message": "Image ghcr.io/actions/actions-runner:latest is linux/amd64, not linux/arm64."
+            }
+          ]
+        }
+      },
+      {
+        "name": "an image that was not inspected",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": null,
+            "id": null,
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "ghcr.io/actions/actions-runner:latest: not inspected",
+              "message": "The \"Image is linux/arm64\" check could not be completed (observed: ghcr.io/actions/actions-runner:latest: not inspected)."
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "check_incomplete",
+              "check": "image",
+              "observed": "ghcr.io/actions/actions-runner:latest: not inspected",
+              "message": "The \"Image is linux/arm64\" check could not be completed (observed: ghcr.io/actions/actions-runner:latest: not inspected)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "an image absent with no pull error",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": false,
+            "id": null,
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "ghcr.io/actions/actions-runner:latest: not inspected",
+              "message": "The \"Image is linux/arm64\" check could not be completed (observed: ghcr.io/actions/actions-runner:latest: not inspected)."
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "check_incomplete",
+              "check": "image",
+              "observed": "ghcr.io/actions/actions-runner:latest: not inspected",
+              "message": "The \"Image is linux/arm64\" check could not be completed (observed: ghcr.io/actions/actions-runner:latest: not inspected)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "an image with no id",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": null,
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "ghcr.io/actions/actions-runner:latest: platform=linux/arm64, id=unknown",
+              "message": "The \"Image is linux/arm64\" check could not be completed (observed: ghcr.io/actions/actions-runner:latest: platform=linux/arm64, id=unknown)."
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "check_incomplete",
+              "check": "image",
+              "observed": "ghcr.io/actions/actions-runner:latest: platform=linux/arm64, id=unknown",
+              "message": "The \"Image is linux/arm64\" check could not be completed (observed: ghcr.io/actions/actions-runner:latest: platform=linux/arm64, id=unknown)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "an amd64 runner program",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "3e 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "fail",
+              "code": "runner_binary_not_arm64",
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=3e 00",
+              "message": "The runner program in the image is not an ARM64 build (ELF e_machine 3e 00, expected b7 00)."
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "runner_binary_not_arm64",
+              "check": "runner_binary",
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=3e 00",
+              "message": "The runner program in the image is not an ARM64 build (ELF e_machine 3e 00, expected b7 00)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "a runner program that was not read",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": null,
+            "containerUnameM": "aarch64",
+            "elfMachine": null
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "unknown: e_machine=unknown",
+              "message": "The \"Runner program is ARM64\" check could not be completed (observed: unknown: e_machine=unknown)."
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "check_incomplete",
+              "check": "runner_binary",
+              "observed": "unknown: e_machine=unknown",
+              "message": "The \"Runner program is ARM64\" check could not be completed (observed: unknown: e_machine=unknown)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "a container that reports x86_64",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "x86_64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "fail",
+              "code": "emulation_required",
+              "observed": "container uname -m=x86_64",
+              "message": "Running this image would rely on emulation (container uname -m=x86_64, expected aarch64)."
+            }
+          ],
+          "reasons": [
+            {
+              "code": "emulation_required",
+              "check": "emulation",
+              "observed": "container uname -m=x86_64",
+              "message": "Running this image would rely on emulation (container uname -m=x86_64, expected aarch64)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "a container that reports nothing",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": null,
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "container uname -m=unknown",
+              "message": "The \"No emulation\" check could not be completed (observed: container uname -m=unknown)."
+            }
+          ],
+          "reasons": [
+            {
+              "code": "check_incomplete",
+              "check": "emulation",
+              "observed": "container uname -m=unknown",
+              "message": "The \"No emulation\" check could not be completed (observed: container uname -m=unknown)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "a command that failed turns a pass into incomplete",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": [
+            {
+              "check": "engine_architecture",
+              "message": "docker info: Cannot connect to the Docker daemon"
+            }
+          ]
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "docker info: Cannot connect to the Docker daemon",
+              "message": "The \"Engine is native ARM64 Linux\" check could not be completed (observed: docker info: Cannot connect to the Docker daemon)."
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "check_incomplete",
+              "check": "engine_architecture",
+              "observed": "docker info: Cannot connect to the Docker daemon",
+              "message": "The \"Engine is native ARM64 Linux\" check could not be completed (observed: docker info: Cannot connect to the Docker daemon)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "a failed host command",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": [
+            {
+              "check": "host",
+              "message": "uname -m: exit code 1"
+            }
+          ]
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "uname -m: exit code 1",
+              "message": "The \"Host is Apple Silicon\" check could not be completed (observed: uname -m: exit code 1)."
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "check_incomplete",
+              "check": "host",
+              "observed": "uname -m: exit code 1",
+              "message": "The \"Host is Apple Silicon\" check could not be completed (observed: uname -m: exit code 1)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "dependent checks are skipped after a failure",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "x86_64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": null,
+            "id": null,
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": null,
+            "containerUnameM": null,
+            "elfMachine": null
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "fail",
+              "code": "engine_not_arm64",
+              "observed": "linux/x86_64",
+              "message": "The container engine is not native ARM64 Linux (it reports linux/x86_64)."
+            },
+            {
+              "check": "image",
+              "status": "skipped",
+              "code": null,
+              "observed": "not measured",
+              "message": "Not measured because an earlier check failed."
+            },
+            {
+              "check": "runner_binary",
+              "status": "skipped",
+              "code": null,
+              "observed": "not measured",
+              "message": "Not measured because an earlier check failed."
+            },
+            {
+              "check": "emulation",
+              "status": "skipped",
+              "code": null,
+              "observed": "not measured",
+              "message": "Not measured because an earlier check failed."
+            }
+          ],
+          "reasons": [
+            {
+              "code": "engine_not_arm64",
+              "check": "engine_architecture",
+              "observed": "linux/x86_64",
+              "message": "The container engine is not native ARM64 Linux (it reports linux/x86_64)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "an image error after an engine failure is still reported",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "x86_64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": null,
+            "id": null,
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": [
+            {
+              "check": "image",
+              "message": "docker image inspect: boom"
+            }
+          ]
+        },
+        "expected": {
+          "pass": false,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "fail",
+              "code": "engine_not_arm64",
+              "observed": "linux/x86_64",
+              "message": "The container engine is not native ARM64 Linux (it reports linux/x86_64)."
+            },
+            {
+              "check": "image",
+              "status": "fail",
+              "code": "check_incomplete",
+              "observed": "docker image inspect: boom",
+              "message": "The \"Image is linux/arm64\" check could not be completed (observed: docker image inspect: boom)."
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": [
+            {
+              "code": "engine_not_arm64",
+              "check": "engine_architecture",
+              "observed": "linux/x86_64",
+              "message": "The container engine is not native ARM64 Linux (it reports linux/x86_64)."
+            },
+            {
+              "code": "check_incomplete",
+              "check": "image",
+              "observed": "docker image inspect: boom",
+              "message": "The \"Image is linux/arm64\" check could not be completed (observed: docker image inspect: boom)."
+            }
+          ]
+        }
+      },
+      {
+        "name": "non-ASCII in what was observed",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2 — Größe ✓"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": true,
+          "checks": [
+            {
+              "check": "host",
+              "status": "pass",
+              "code": null,
+              "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2 — Größe ✓",
+              "message": "Host is Apple Silicon"
+            },
+            {
+              "check": "worker",
+              "status": "pass",
+              "code": null,
+              "observed": "sysctl.proc_translated=0, process.arch=arm64",
+              "message": "Worker runs natively"
+            },
+            {
+              "check": "engine_location",
+              "status": "pass",
+              "code": null,
+              "observed": "context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset",
+              "message": "Container engine is local"
+            },
+            {
+              "check": "engine_architecture",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/aarch64",
+              "message": "Engine is native ARM64 Linux"
+            },
+            {
+              "check": "image",
+              "status": "pass",
+              "code": null,
+              "observed": "linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "message": "Image is linux/arm64"
+            },
+            {
+              "check": "runner_binary",
+              "status": "pass",
+              "code": null,
+              "observed": "/home/runner/bin/Runner.Listener: e_machine=b7 00",
+              "message": "Runner program is ARM64"
+            },
+            {
+              "check": "emulation",
+              "status": "pass",
+              "code": null,
+              "observed": "container uname -m=aarch64",
+              "message": "No emulation"
+            }
+          ],
+          "reasons": []
+        }
+      }
+    ]
+  },
+  {
+    "function": "parseFacts",
+    "source": "shared/verification.ts#parseFacts",
+    "cases": [
+      {
+        "name": "a complete object",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        },
+        "expected": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "image": {
+            "ref": "ghcr.io/actions/actions-runner:latest",
+            "present": true,
+            "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "repoDigests": [
+              "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "os": "linux",
+            "architecture": "arm64",
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": "/home/runner/bin/Runner.Listener",
+            "containerUnameM": "aarch64",
+            "elfMachine": "b7 00"
+          },
+          "errors": []
+        }
+      },
+      {
+        "name": "nothing",
+        "input": null,
+        "expected": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": null,
+            "procTranslated": null,
+            "processArch": null,
+            "chip": null
+          },
+          "engine": {
+            "contextName": null,
+            "endpoint": null,
+            "dockerHostEnv": null,
+            "osType": null,
+            "architecture": null,
+            "serverVersion": null
+          },
+          "image": {
+            "ref": null,
+            "present": null,
+            "id": null,
+            "repoDigests": [],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": null,
+            "containerUnameM": null,
+            "elfMachine": null
+          },
+          "errors": []
+        }
+      },
+      {
+        "name": "a string",
+        "input": "facts",
+        "expected": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": null,
+            "procTranslated": null,
+            "processArch": null,
+            "chip": null
+          },
+          "engine": {
+            "contextName": null,
+            "endpoint": null,
+            "dockerHostEnv": null,
+            "osType": null,
+            "architecture": null,
+            "serverVersion": null
+          },
+          "image": {
+            "ref": null,
+            "present": null,
+            "id": null,
+            "repoDigests": [],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": null,
+            "containerUnameM": null,
+            "elfMachine": null
+          },
+          "errors": []
+        }
+      },
+      {
+        "name": "an array",
+        "input": [
+          1,
+          2
+        ],
+        "expected": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": null,
+            "procTranslated": null,
+            "processArch": null,
+            "chip": null
+          },
+          "engine": {
+            "contextName": null,
+            "endpoint": null,
+            "dockerHostEnv": null,
+            "osType": null,
+            "architecture": null,
+            "serverVersion": null
+          },
+          "image": {
+            "ref": null,
+            "present": null,
+            "id": null,
+            "repoDigests": [],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": null,
+            "containerUnameM": null,
+            "elfMachine": null
+          },
+          "errors": []
+        }
+      },
+      {
+        "name": "an empty object",
+        "input": {},
+        "expected": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": null,
+            "procTranslated": null,
+            "processArch": null,
+            "chip": null
+          },
+          "engine": {
+            "contextName": null,
+            "endpoint": null,
+            "dockerHostEnv": null,
+            "osType": null,
+            "architecture": null,
+            "serverVersion": null
+          },
+          "image": {
+            "ref": null,
+            "present": null,
+            "id": null,
+            "repoDigests": [],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": null,
+            "containerUnameM": null,
+            "elfMachine": null
+          },
+          "errors": []
+        }
+      },
+      {
+        "name": "wrong types everywhere",
+        "input": {
+          "host": {
+            "hwOptionalArm64": 1,
+            "unameM": true,
+            "chip": ""
+          },
+          "engine": [],
+          "image": {
+            "present": "yes",
+            "repoDigests": "x",
+            "id": 5
+          },
+          "runnerBinary": null,
+          "errors": "none"
+        },
+        "expected": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": null,
+            "procTranslated": null,
+            "processArch": null,
+            "chip": null
+          },
+          "engine": {
+            "contextName": null,
+            "endpoint": null,
+            "dockerHostEnv": null,
+            "osType": null,
+            "architecture": null,
+            "serverVersion": null
+          },
+          "image": {
+            "ref": null,
+            "present": null,
+            "id": null,
+            "repoDigests": [],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": null,
+            "containerUnameM": null,
+            "elfMachine": null
+          },
+          "errors": [
+            {
+              "check": "host",
+              "message": "unreadable error list"
+            }
+          ]
+        }
+      },
+      {
+        "name": "an oversized field",
+        "input": {
+          "host": {
+            "chip": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        },
+        "expected": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": null,
+            "procTranslated": null,
+            "processArch": null,
+            "chip": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          "engine": {
+            "contextName": null,
+            "endpoint": null,
+            "dockerHostEnv": null,
+            "osType": null,
+            "architecture": null,
+            "serverVersion": null
+          },
+          "image": {
+            "ref": null,
+            "present": null,
+            "id": null,
+            "repoDigests": [],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": null,
+            "containerUnameM": null,
+            "elfMachine": null
+          },
+          "errors": []
+        }
+      },
+      {
+        "name": "too many digests and odd ones",
+        "input": {
+          "image": {
+            "repoDigests": [
+              "d0",
+              "d1",
+              "d2",
+              "d3",
+              "d4",
+              "d5",
+              "d6",
+              "d7",
+              "d8",
+              "d9",
+              "d10",
+              "d11",
+              7,
+              ""
+            ]
+          }
+        },
+        "expected": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": null,
+            "procTranslated": null,
+            "processArch": null,
+            "chip": null
+          },
+          "engine": {
+            "contextName": null,
+            "endpoint": null,
+            "dockerHostEnv": null,
+            "osType": null,
+            "architecture": null,
+            "serverVersion": null
+          },
+          "image": {
+            "ref": null,
+            "present": null,
+            "id": null,
+            "repoDigests": [
+              "d0",
+              "d1",
+              "d2",
+              "d3",
+              "d4",
+              "d5",
+              "d6",
+              "d7",
+              "d8",
+              "d9"
+            ],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": null,
+            "containerUnameM": null,
+            "elfMachine": null
+          },
+          "errors": []
+        }
+      },
+      {
+        "name": "odd digests among the first ten",
+        "input": {
+          "image": {
+            "repoDigests": [
+              "a",
+              7,
+              "",
+              "b"
+            ]
+          }
+        },
+        "expected": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": null,
+            "procTranslated": null,
+            "processArch": null,
+            "chip": null
+          },
+          "engine": {
+            "contextName": null,
+            "endpoint": null,
+            "dockerHostEnv": null,
+            "osType": null,
+            "architecture": null,
+            "serverVersion": null
+          },
+          "image": {
+            "ref": null,
+            "present": null,
+            "id": null,
+            "repoDigests": [
+              "a",
+              "b"
+            ],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": null,
+            "containerUnameM": null,
+            "elfMachine": null
+          },
+          "errors": []
+        }
+      },
+      {
+        "name": "errors with unknown checks and missing messages",
+        "input": {
+          "errors": [
+            {
+              "check": "nonsense",
+              "message": "m"
+            },
+            {
+              "check": "image"
+            },
+            5,
+            {
+              "check": "emulation",
+              "message": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+            }
+          ]
+        },
+        "expected": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": null,
+            "procTranslated": null,
+            "processArch": null,
+            "chip": null
+          },
+          "engine": {
+            "contextName": null,
+            "endpoint": null,
+            "dockerHostEnv": null,
+            "osType": null,
+            "architecture": null,
+            "serverVersion": null
+          },
+          "image": {
+            "ref": null,
+            "present": null,
+            "id": null,
+            "repoDigests": [],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": null,
+            "containerUnameM": null,
+            "elfMachine": null
+          },
+          "errors": [
+            {
+              "check": "host",
+              "message": "m"
+            },
+            {
+              "check": "image",
+              "message": "unreported error"
+            },
+            {
+              "check": "host",
+              "message": "unreported error"
+            },
+            {
+              "check": "emulation",
+              "message": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+            }
+          ]
+        }
+      },
+      {
+        "name": "more than twenty errors",
+        "input": {
+          "errors": [
+            {
+              "check": "host",
+              "message": "e0"
+            },
+            {
+              "check": "host",
+              "message": "e1"
+            },
+            {
+              "check": "host",
+              "message": "e2"
+            },
+            {
+              "check": "host",
+              "message": "e3"
+            },
+            {
+              "check": "host",
+              "message": "e4"
+            },
+            {
+              "check": "host",
+              "message": "e5"
+            },
+            {
+              "check": "host",
+              "message": "e6"
+            },
+            {
+              "check": "host",
+              "message": "e7"
+            },
+            {
+              "check": "host",
+              "message": "e8"
+            },
+            {
+              "check": "host",
+              "message": "e9"
+            },
+            {
+              "check": "host",
+              "message": "e10"
+            },
+            {
+              "check": "host",
+              "message": "e11"
+            },
+            {
+              "check": "host",
+              "message": "e12"
+            },
+            {
+              "check": "host",
+              "message": "e13"
+            },
+            {
+              "check": "host",
+              "message": "e14"
+            },
+            {
+              "check": "host",
+              "message": "e15"
+            },
+            {
+              "check": "host",
+              "message": "e16"
+            },
+            {
+              "check": "host",
+              "message": "e17"
+            },
+            {
+              "check": "host",
+              "message": "e18"
+            },
+            {
+              "check": "host",
+              "message": "e19"
+            },
+            {
+              "check": "host",
+              "message": "e20"
+            },
+            {
+              "check": "host",
+              "message": "e21"
+            },
+            {
+              "check": "host",
+              "message": "e22"
+            },
+            {
+              "check": "host",
+              "message": "e23"
+            },
+            {
+              "check": "host",
+              "message": "e24"
+            }
+          ]
+        },
+        "expected": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": null,
+            "procTranslated": null,
+            "processArch": null,
+            "chip": null
+          },
+          "engine": {
+            "contextName": null,
+            "endpoint": null,
+            "dockerHostEnv": null,
+            "osType": null,
+            "architecture": null,
+            "serverVersion": null
+          },
+          "image": {
+            "ref": null,
+            "present": null,
+            "id": null,
+            "repoDigests": [],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": null,
+            "containerUnameM": null,
+            "elfMachine": null
+          },
+          "errors": [
+            {
+              "check": "host",
+              "message": "e0"
+            },
+            {
+              "check": "host",
+              "message": "e1"
+            },
+            {
+              "check": "host",
+              "message": "e2"
+            },
+            {
+              "check": "host",
+              "message": "e3"
+            },
+            {
+              "check": "host",
+              "message": "e4"
+            },
+            {
+              "check": "host",
+              "message": "e5"
+            },
+            {
+              "check": "host",
+              "message": "e6"
+            },
+            {
+              "check": "host",
+              "message": "e7"
+            },
+            {
+              "check": "host",
+              "message": "e8"
+            },
+            {
+              "check": "host",
+              "message": "e9"
+            },
+            {
+              "check": "host",
+              "message": "e10"
+            },
+            {
+              "check": "host",
+              "message": "e11"
+            },
+            {
+              "check": "host",
+              "message": "e12"
+            },
+            {
+              "check": "host",
+              "message": "e13"
+            },
+            {
+              "check": "host",
+              "message": "e14"
+            },
+            {
+              "check": "host",
+              "message": "e15"
+            },
+            {
+              "check": "host",
+              "message": "e16"
+            },
+            {
+              "check": "host",
+              "message": "e17"
+            },
+            {
+              "check": "host",
+              "message": "e18"
+            },
+            {
+              "check": "host",
+              "message": "e19"
+            }
+          ]
+        }
+      },
+      {
+        "name": "unknown keys are dropped",
+        "input": {
+          "host": {
+            "unameM": "arm64",
+            "extra": 1
+          },
+          "extra": true
+        },
+        "expected": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": "arm64",
+            "procTranslated": null,
+            "processArch": null,
+            "chip": null
+          },
+          "engine": {
+            "contextName": null,
+            "endpoint": null,
+            "dockerHostEnv": null,
+            "osType": null,
+            "architecture": null,
+            "serverVersion": null
+          },
+          "image": {
+            "ref": null,
+            "present": null,
+            "id": null,
+            "repoDigests": [],
+            "os": null,
+            "architecture": null,
+            "pullError": null
+          },
+          "runnerBinary": {
+            "path": null,
+            "containerUnameM": null,
+            "elfMachine": null
+          },
+          "errors": []
+        }
+      }
+    ]
+  },
+  {
+    "function": "evaluateEngine",
+    "source": "shared/verification.ts#evaluateEngine",
+    "cases": [
+      {
+        "name": "a local arm64 engine",
+        "input": {
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": true,
+          "code": null,
+          "observed": "local, linux/aarch64",
+          "message": "The container engine is available."
+        }
+      },
+      {
+        "name": "an engine that does not answer",
+        "input": {
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": null,
+            "architecture": null,
+            "serverVersion": null
+          },
+          "errors": [
+            {
+              "check": "engine_architecture",
+              "message": "docker info: Cannot connect"
+            }
+          ]
+        },
+        "expected": {
+          "pass": false,
+          "code": "check_incomplete",
+          "observed": "docker info: Cannot connect",
+          "message": "The \"Engine is native ARM64 Linux\" check could not be completed (observed: docker info: Cannot connect)."
+        }
+      },
+      {
+        "name": "a remote engine",
+        "input": {
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "tcp://1.2.3.4:2375",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "code": "engine_remote",
+          "observed": "context=desktop-linux, endpoint=tcp://1.2.3.4:2375, DOCKER_HOST=unset",
+          "message": "The container engine is not local to this Mac (context=desktop-linux, endpoint=tcp://1.2.3.4:2375, DOCKER_HOST=unset)."
+        }
+      },
+      {
+        "name": "an amd64 engine",
+        "input": {
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "x86_64",
+            "serverVersion": "29.1.0"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "code": "engine_not_arm64",
+          "observed": "linux/x86_64",
+          "message": "The container engine is not native ARM64 Linux (it reports linux/x86_64)."
+        }
+      },
+      {
+        "name": "an unrelated error is ignored",
+        "input": {
+          "engine": {
+            "contextName": "desktop-linux",
+            "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+            "dockerHostEnv": null,
+            "osType": "linux",
+            "architecture": "aarch64",
+            "serverVersion": "29.1.0"
+          },
+          "errors": [
+            {
+              "check": "host",
+              "message": "x"
+            }
+          ]
+        },
+        "expected": {
+          "pass": true,
+          "code": null,
+          "observed": "local, linux/aarch64",
+          "message": "The container engine is available."
+        }
+      }
+    ]
+  },
+  {
+    "function": "evaluateHost",
+    "source": "shared/verification.ts#evaluateHost",
+    "cases": [
+      {
+        "name": "a native Mac",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": true,
+          "code": null,
+          "observed": "hw.optional.arm64=1, uname -m=arm64, chip=Apple M2",
+          "message": "This Mac runs natively on Apple Silicon."
+        }
+      },
+      {
+        "name": "under Rosetta",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "x86_64",
+            "procTranslated": "1",
+            "processArch": "x64",
+            "chip": "Apple M2"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "code": "worker_translated",
+          "observed": "sysctl.proc_translated=1, process.arch=x64",
+          "message": "The worker is not a native ARM64 process (sysctl.proc_translated=1, process.arch=x64). Install the darwin-arm64 build and do not run it under Rosetta."
+        }
+      },
+      {
+        "name": "an Intel Mac",
+        "input": {
+          "host": {
+            "hwOptionalArm64": null,
+            "unameM": "x86_64",
+            "procTranslated": null,
+            "processArch": "x64",
+            "chip": "Intel"
+          },
+          "errors": []
+        },
+        "expected": {
+          "pass": false,
+          "code": "host_not_apple_silicon",
+          "observed": "hw.optional.arm64=unknown, uname -m=x86_64, chip=Intel",
+          "message": "This Mac is not running natively on Apple Silicon (hw.optional.arm64=unknown, uname -m=x86_64, chip=Intel)."
+        }
+      },
+      {
+        "name": "a failed command",
+        "input": {
+          "host": {
+            "hwOptionalArm64": "1",
+            "unameM": "arm64",
+            "procTranslated": "0",
+            "processArch": "arm64",
+            "chip": "Apple M2"
+          },
+          "errors": [
+            {
+              "check": "worker",
+              "message": "sysctl: exit code 1"
+            }
+          ]
+        },
+        "expected": {
+          "pass": false,
+          "code": "check_incomplete",
+          "observed": "sysctl: exit code 1",
+          "message": "The \"Worker runs natively\" check could not be completed (observed: sysctl: exit code 1)."
+        }
+      }
+    ]
+  }
+]

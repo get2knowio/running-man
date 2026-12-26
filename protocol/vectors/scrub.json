@@ -1,0 +1,294 @@
+[
+  {
+    "function": "scrubText",
+    "source": "shared/scrub.ts#scrubText",
+    "cases": [
+      {
+        "name": "nothing secret",
+        "input": "Start requested: rm-build-mac-ab12cd. Checking this Mac...",
+        "expected": "Start requested: rm-build-mac-ab12cd. Checking this Mac..."
+      },
+      {
+        "name": "empty",
+        "input": "",
+        "expected": ""
+      },
+      {
+        "name": "an installation token",
+        "input": "token ghs_abcDEF123456 was used",
+        "expected": "token [redacted] was used"
+      },
+      {
+        "name": "a token of several parts",
+        "input": "ghs_abc123.def-456.ghi_789 end",
+        "expected": "[redacted] end"
+      },
+      {
+        "name": "a token inside a word is left",
+        "input": "xghs_abc123",
+        "expected": "xghs_abc123"
+      },
+      {
+        "name": "a personal token",
+        "input": "github_pat_11ABCDEFG0_abcdef",
+        "expected": "[redacted]"
+      },
+      {
+        "name": "a pairing token",
+        "input": "paste rmpair1.eyJ1cmwiOiJodHRwczovL3gifQ here",
+        "expected": "paste [redacted] here"
+      },
+      {
+        "name": "a host token",
+        "input": "Authorization for rmh_kkkkkkkkkkkkkkkkkkkkkkkk refused",
+        "expected": "Authorization for [redacted] refused"
+      },
+      {
+        "name": "a short host-token look-alike is left",
+        "input": "rmh_short",
+        "expected": "rmh_short"
+      },
+      {
+        "name": "a bearer header",
+        "input": "Authorization: Bearer tttttttttttttttttttttttttttttt",
+        "expected": "Authorization: [redacted]"
+      },
+      {
+        "name": "a bearer header with several spaces",
+        "input": "Bearer    Zz09._~+/=-Zz09._~+/=-Zz09._~+/=-",
+        "expected": "[redacted]"
+      },
+      {
+        "name": "a short bearer is left",
+        "input": "Bearer abc",
+        "expected": "Bearer abc"
+      },
+      {
+        "name": "a private key header",
+        "input": "-----BEGIN RSA PRIVATE KEY-----",
+        "expected": "[redacted]"
+      },
+      {
+        "name": "a bare private key header",
+        "input": "-----BEGIN PRIVATE KEY-----",
+        "expected": "[redacted]"
+      },
+      {
+        "name": "a launch configuration",
+        "input": "jit=A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2 done",
+        "expected": "[redacted] done"
+      },
+      {
+        "name": "exactly one hundred",
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "expected": "[redacted]"
+      },
+      {
+        "name": "ninety-nine is left",
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      {
+        "name": "a rule of dashes is left",
+        "input": "------------------------------------------------------------------------------------------------------------------------",
+        "expected": "------------------------------------------------------------------------------------------------------------------------"
+      },
+      {
+        "name": "a rule of equals signs is left",
+        "input": "======================================================================================================================================================",
+        "expected": "======================================================================================================================================================"
+      },
+      {
+        "name": "dashes then letters",
+        "input": "--------------------------------------------------------------------------------------------------------------abc",
+        "expected": "[redacted]"
+      },
+      {
+        "name": "dashes, a break, then a long run",
+        "input": "-------------------------------------------------- yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+        "expected": "-------------------------------------------------- [redacted]"
+      },
+      {
+        "name": "two secrets on one line",
+        "input": "ghs_one1 and A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2 and ghp_two2",
+        "expected": "[redacted] and [redacted] and [redacted]"
+      },
+      {
+        "name": "a token followed by a long run",
+        "input": "ghs_ab.QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ",
+        "expected": "[redacted]"
+      },
+      {
+        "name": "a long run holding a token prefix",
+        "input": "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQghs_RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR",
+        "expected": "[redacted]"
+      },
+      {
+        "name": "non-ASCII around a token",
+        "input": "é ghs_abc123 ü — ✓",
+        "expected": "é [redacted] ü — ✓"
+      },
+      {
+        "name": "a token after a non-ASCII letter",
+        "input": "éghs_abc123",
+        "expected": "é[redacted]"
+      },
+      {
+        "name": "url-safe base64 of 100",
+        "input": "-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_ab",
+        "expected": "[redacted]"
+      },
+      {
+        "name": "several lines",
+        "input": "first ghs_aaa111\nsecond zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\nthird",
+        "expected": "first [redacted]\nsecond [redacted]\nthird"
+      }
+    ]
+  },
+  {
+    "function": "holdsSecret",
+    "source": "shared/scrub.ts#holdsSecret",
+    "cases": [
+      {
+        "name": "nothing secret",
+        "input": "Start requested: rm-build-mac-ab12cd. Checking this Mac...",
+        "expected": false
+      },
+      {
+        "name": "empty",
+        "input": "",
+        "expected": false
+      },
+      {
+        "name": "an installation token",
+        "input": "token ghs_abcDEF123456 was used",
+        "expected": true
+      },
+      {
+        "name": "a token of several parts",
+        "input": "ghs_abc123.def-456.ghi_789 end",
+        "expected": true
+      },
+      {
+        "name": "a token inside a word is left",
+        "input": "xghs_abc123",
+        "expected": false
+      },
+      {
+        "name": "a personal token",
+        "input": "github_pat_11ABCDEFG0_abcdef",
+        "expected": true
+      },
+      {
+        "name": "a pairing token",
+        "input": "paste rmpair1.eyJ1cmwiOiJodHRwczovL3gifQ here",
+        "expected": true
+      },
+      {
+        "name": "a host token",
+        "input": "Authorization for rmh_kkkkkkkkkkkkkkkkkkkkkkkk refused",
+        "expected": true
+      },
+      {
+        "name": "a short host-token look-alike is left",
+        "input": "rmh_short",
+        "expected": false
+      },
+      {
+        "name": "a bearer header",
+        "input": "Authorization: Bearer tttttttttttttttttttttttttttttt",
+        "expected": true
+      },
+      {
+        "name": "a bearer header with several spaces",
+        "input": "Bearer    Zz09._~+/=-Zz09._~+/=-Zz09._~+/=-",
+        "expected": true
+      },
+      {
+        "name": "a short bearer is left",
+        "input": "Bearer abc",
+        "expected": false
+      },
+      {
+        "name": "a private key header",
+        "input": "-----BEGIN RSA PRIVATE KEY-----",
+        "expected": true
+      },
+      {
+        "name": "a bare private key header",
+        "input": "-----BEGIN PRIVATE KEY-----",
+        "expected": true
+      },
+      {
+        "name": "a launch configuration",
+        "input": "jit=A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2 done",
+        "expected": true
+      },
+      {
+        "name": "exactly one hundred",
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "expected": true
+      },
+      {
+        "name": "ninety-nine is left",
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "expected": false
+      },
+      {
+        "name": "a rule of dashes is left",
+        "input": "------------------------------------------------------------------------------------------------------------------------",
+        "expected": false
+      },
+      {
+        "name": "a rule of equals signs is left",
+        "input": "======================================================================================================================================================",
+        "expected": false
+      },
+      {
+        "name": "dashes then letters",
+        "input": "--------------------------------------------------------------------------------------------------------------abc",
+        "expected": true
+      },
+      {
+        "name": "dashes, a break, then a long run",
+        "input": "-------------------------------------------------- yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+        "expected": true
+      },
+      {
+        "name": "two secrets on one line",
+        "input": "ghs_one1 and A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2A1b2 and ghp_two2",
+        "expected": true
+      },
+      {
+        "name": "a token followed by a long run",
+        "input": "ghs_ab.QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ",
+        "expected": true
+      },
+      {
+        "name": "a long run holding a token prefix",
+        "input": "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQghs_RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR",
+        "expected": true
+      },
+      {
+        "name": "non-ASCII around a token",
+        "input": "é ghs_abc123 ü — ✓",
+        "expected": true
+      },
+      {
+        "name": "a token after a non-ASCII letter",
+        "input": "éghs_abc123",
+        "expected": true
+      },
+      {
+        "name": "url-safe base64 of 100",
+        "input": "-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_ab",
+        "expected": true
+      },
+      {
+        "name": "several lines",
+        "input": "first ghs_aaa111\nsecond zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\nthird",
+        "expected": true
+      }
+    ]
+  }
+]

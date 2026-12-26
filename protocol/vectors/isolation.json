@@ -1,0 +1,381 @@
+[
+  {
+    "function": "classifyConnect",
+    "source": "shared/isolation.ts#classifyConnect",
+    "cases": [
+      {
+        "name": "connected",
+        "input": "exit=0\n",
+        "expected": {
+          "outcome": "reached",
+          "observed": "connected"
+        }
+      },
+      {
+        "name": "refused",
+        "input": "172.30.0.2: connect: Connection refused\nline 1: /dev/tcp/172.30.0.2/9: Connection refused\nexit=1\n",
+        "expected": {
+          "outcome": "reached",
+          "observed": "connection refused (the peer answered)"
+        }
+      },
+      {
+        "name": "refused, in capitals",
+        "input": "CONNECTION REFUSED\nexit=1\n",
+        "expected": {
+          "outcome": "reached",
+          "observed": "connection refused (the peer answered)"
+        }
+      },
+      {
+        "name": "no route",
+        "input": "bash: connect: No route to host\nexit=1\n",
+        "expected": {
+          "outcome": "blocked",
+          "observed": "no route to the peer"
+        }
+      },
+      {
+        "name": "network unreachable",
+        "input": "connect: Network is unreachable\nexit=1",
+        "expected": {
+          "outcome": "blocked",
+          "observed": "no route to the peer"
+        }
+      },
+      {
+        "name": "timed out",
+        "input": "exit=124\n",
+        "expected": {
+          "outcome": "blocked",
+          "observed": "no answer (timed out)"
+        }
+      },
+      {
+        "name": "timed out, with a leading zero",
+        "input": "exit=0124\n",
+        "expected": {
+          "outcome": "blocked",
+          "observed": "no answer (timed out)"
+        }
+      },
+      {
+        "name": "another exit",
+        "input": "bash: something else\nexit=2\n",
+        "expected": {
+          "outcome": "unclear",
+          "observed": "exit 2: bash: something else"
+        }
+      },
+      {
+        "name": "another exit with nothing said",
+        "input": "exit=7",
+        "expected": {
+          "outcome": "unclear",
+          "observed": "exit 7"
+        }
+      },
+      {
+        "name": "did not run",
+        "input": "docker: Error response from daemon: boom\n",
+        "expected": {
+          "outcome": "unclear",
+          "observed": "the attempt did not run: docker: Error response from daemon: boom"
+        }
+      },
+      {
+        "name": "empty",
+        "input": "",
+        "expected": {
+          "outcome": "unclear",
+          "observed": "the attempt did not run"
+        }
+      },
+      {
+        "name": "exit not on its own line",
+        "input": "status exit=0 ok\n",
+        "expected": {
+          "outcome": "unclear",
+          "observed": "the attempt did not run: status exit=0 ok"
+        }
+      },
+      {
+        "name": "exit with trailing spaces",
+        "input": "exit=0   \n",
+        "expected": {
+          "outcome": "reached",
+          "observed": "connected"
+        }
+      },
+      {
+        "name": "two exit lines",
+        "input": "exit=1\nexit=0\n",
+        "expected": {
+          "outcome": "unclear",
+          "observed": "exit 1"
+        }
+      },
+      {
+        "name": "a long last line",
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nexit=3\n",
+        "expected": {
+          "outcome": "unclear",
+          "observed": "exit 3: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      {
+        "name": "windows line ends",
+        "input": "Connection refused\r\nexit=1\r\n",
+        "expected": {
+          "outcome": "reached",
+          "observed": "connection refused (the peer answered)"
+        }
+      }
+    ]
+  },
+  {
+    "function": "judgeIsolation",
+    "source": "shared/isolation.ts#judgeIsolation",
+    "cases": [
+      {
+        "name": "blocked across, reached within",
+        "input": {
+          "same": "172.30.0.2: connect: Connection refused\nline 1: /dev/tcp/172.30.0.2/9: Connection refused\nexit=1\n",
+          "other": "exit=124\n"
+        },
+        "expected": {
+          "result": "isolated",
+          "observed": "same network: connection refused (the peer answered); other network: no answer (timed out)"
+        }
+      },
+      {
+        "name": "reached across",
+        "input": {
+          "same": "172.30.0.2: connect: Connection refused\nline 1: /dev/tcp/172.30.0.2/9: Connection refused\nexit=1\n",
+          "other": "172.30.0.2: connect: Connection refused\nline 1: /dev/tcp/172.30.0.2/9: Connection refused\nexit=1\n"
+        },
+        "expected": {
+          "result": "not_isolated",
+          "observed": "same network: connection refused (the peer answered); other network: connection refused (the peer answered)"
+        }
+      },
+      {
+        "name": "connected across",
+        "input": {
+          "same": "exit=0\n",
+          "other": "exit=0\n"
+        },
+        "expected": {
+          "result": "not_isolated",
+          "observed": "same network: connected; other network: connected"
+        }
+      },
+      {
+        "name": "no route across",
+        "input": {
+          "same": "172.30.0.2: connect: Connection refused\nline 1: /dev/tcp/172.30.0.2/9: Connection refused\nexit=1\n",
+          "other": "bash: connect: No route to host\nexit=1\n"
+        },
+        "expected": {
+          "result": "isolated",
+          "observed": "same network: connection refused (the peer answered); other network: no route to the peer"
+        }
+      },
+      {
+        "name": "the control did not reach",
+        "input": {
+          "same": "exit=124\n",
+          "other": "exit=124\n"
+        },
+        "expected": {
+          "result": "unknown",
+          "observed": "same network: no answer (timed out); other network: no answer (timed out)"
+        }
+      },
+      {
+        "name": "the attempt did not run",
+        "input": {
+          "same": "",
+          "other": "exit=124\n"
+        },
+        "expected": {
+          "result": "unknown",
+          "observed": "same network: the attempt did not run; other network: no answer (timed out)"
+        }
+      },
+      {
+        "name": "unclear across",
+        "input": {
+          "same": "172.30.0.2: connect: Connection refused\nline 1: /dev/tcp/172.30.0.2/9: Connection refused\nexit=1\n",
+          "other": "odd\nexit=5\n"
+        },
+        "expected": {
+          "result": "unknown",
+          "observed": "same network: connection refused (the peer answered); other network: exit 5: odd"
+        }
+      }
+    ]
+  },
+  {
+    "function": "parseIsolation",
+    "source": "shared/isolation.ts#parseIsolation",
+    "cases": [
+      {
+        "name": "isolated",
+        "input": {
+          "result": "isolated",
+          "observed": "same network: x; other network: y"
+        },
+        "expected": {
+          "result": "isolated",
+          "observed": "same network: x; other network: y"
+        }
+      },
+      {
+        "name": "not isolated with extra keys",
+        "input": {
+          "result": "not_isolated",
+          "observed": "o",
+          "at": 5,
+          "engine": {
+            "contextName": "c"
+          }
+        },
+        "expected": {
+          "result": "not_isolated",
+          "observed": "o"
+        }
+      },
+      {
+        "name": "unknown with no words",
+        "input": {
+          "result": "unknown"
+        },
+        "expected": {
+          "result": "unknown",
+          "observed": ""
+        }
+      },
+      {
+        "name": "an unknown result",
+        "input": {
+          "result": "maybe",
+          "observed": "o"
+        },
+        "expected": null
+      },
+      {
+        "name": "not an object",
+        "input": "isolated",
+        "expected": null
+      },
+      {
+        "name": "null",
+        "input": null,
+        "expected": null
+      },
+      {
+        "name": "an array",
+        "input": [],
+        "expected": null
+      },
+      {
+        "name": "observed of another type",
+        "input": {
+          "result": "isolated",
+          "observed": 5
+        },
+        "expected": {
+          "result": "isolated",
+          "observed": ""
+        }
+      },
+      {
+        "name": "a long observation",
+        "input": {
+          "result": "unknown",
+          "observed": "oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo"
+        },
+        "expected": {
+          "result": "unknown",
+          "observed": "oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo"
+        }
+      }
+    ]
+  },
+  {
+    "function": "isolationNotice",
+    "source": "shared/isolation.ts#isolationNotice",
+    "cases": [
+      {
+        "name": "one runner, nothing measured",
+        "input": {
+          "isolation": null,
+          "wanted": 1
+        },
+        "expected": null
+      },
+      {
+        "name": "two runners, nothing measured",
+        "input": {
+          "isolation": null,
+          "wanted": 2
+        },
+        "expected": {
+          "level": "note",
+          "text": "Whether runners on this Mac can reach each other over the network has not been measured. Until it is, use more than one at a time only for workflows you trust."
+        }
+      },
+      {
+        "name": "two runners, isolated",
+        "input": {
+          "isolation": {
+            "result": "isolated",
+            "observed": "o"
+          },
+          "wanted": 2
+        },
+        "expected": null
+      },
+      {
+        "name": "two runners, not isolated",
+        "input": {
+          "isolation": {
+            "result": "not_isolated",
+            "observed": "o"
+          },
+          "wanted": 2
+        },
+        "expected": {
+          "level": "warning",
+          "text": "Runners on this Mac's container engine can reach each other over the network. Use more than one at a time only for workflows you trust."
+        }
+      },
+      {
+        "name": "eight runners, unknown",
+        "input": {
+          "isolation": {
+            "result": "unknown",
+            "observed": "o"
+          },
+          "wanted": 8
+        },
+        "expected": {
+          "level": "note",
+          "text": "Whether runners on this Mac can reach each other over the network could not be checked. Until it can, use more than one at a time only for workflows you trust."
+        }
+      },
+      {
+        "name": "one runner, not isolated",
+        "input": {
+          "isolation": {
+            "result": "not_isolated",
+            "observed": "o"
+          },
+          "wanted": 1
+        },
+        "expected": null
+      }
+    ]
+  }
+]

@@ -1,0 +1,10 @@
+[package]
+name = "rm-app"
+description = "The menu bar interface. Not built yet: its tasks wait for the evaluation gate (specs/007, T084 onward)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

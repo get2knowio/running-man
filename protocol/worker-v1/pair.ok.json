@@ -1,0 +1,32 @@
+{
+  "name": "pair.ok",
+  "description": "A fresh code: the Mac gets its id and its credential.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/pair",
+    "headers": {
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "code": "<PAIRING_CODE>",
+      "host": {
+        "displayName": "Build-Mac.local",
+        "hardwareIdHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "model": "Mac14,12",
+        "chip": "Apple M2",
+        "osVersion": "15.1",
+        "hwArch": "arm64",
+        "workerVersion": "<VERSION>"
+      }
+    }
+  },
+  "response": {
+    "status": 201,
+    "body": {
+      "hostId": "<HOST_ID>",
+      "token": "<HOST_TOKEN>",
+      "deploymentLabel": "running-man-mac"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "events.retire_declined",
+  "description": "The Mac will not retire a runner whose job is running.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/runners/<RUNNER_1>/events",
+    "headers": {
+      "authorization": "Bearer <HOST_TOKEN>",
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "type": "retire_declined",
+      "reason": "job_running"
+    }
+  },
+  "response": {
+    "status": 204,
+    "body": null
+  }
+}
