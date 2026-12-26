@@ -802,7 +802,9 @@ name = "rm-platform"
 version = "0.4.0"
 dependencies = [
  "async-trait",
+ "getrandom 0.3.4",
  "rm-protocol",
+ "rm-testing",
  "rusqlite",
  "tokio",
  "tokio-util",
