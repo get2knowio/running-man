@@ -6,7 +6,7 @@ import { FakeMac } from "./testing";
 const IMAGE = "sha256:" + "a".repeat(64);
 const NOW = 1_700_000_000_000;
 
-const probe = (mac: FakeMac, now = NOW) => measureIsolation(createDocker(mac), { imageId: IMAGE, now: () => now, tag: "t1" });
+const probe = (mac: FakeMac, now = NOW) => measureIsolation(createDocker(mac), { imageId: IMAGE, now: () => now, tag: "t1", platform: "linux/arm64" });
 const nothingLeft = (mac: FakeMac) => {
   expect(mac.probeContainers.size).toBe(0);
   expect(mac.probeNetworks.size).toBe(0);

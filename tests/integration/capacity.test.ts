@@ -120,7 +120,11 @@ async function deployment(limit = 2) {
     });
   };
   const start = async (target: number) => {
-    await until(async () => (await pool()).localMax === limit && (await view(current)).host!.inContact);
+    // Until its worker has said what it offers and what it allows, there is nothing to enable.
+    await until(async () => {
+      const shown = await view(current);
+      return shown.capacity?.localMax === limit && shown.host!.inContact;
+    });
     return setCapacity(current, { enabled: true, target });
   };
 

@@ -73,8 +73,12 @@ async function deployment(mac = new FakeMac()) {
     });
   /** The dashboard's Start; harmless to repeat. */
   const start = async () => {
-    // The pool starts nothing for a Mac it has not heard from.
-    await until(async () => (await view(harness)).host?.inContact === true);
+    // The pool starts nothing for a Mac it has not heard from, and there is nothing to enable
+    // until its worker has said what it offers.
+    await until(async () => {
+      const shown = await view(harness);
+      return shown.host?.inContact === true && shown.capacity !== null;
+    });
     return setCapacity(harness, { enabled: true });
   };
   const startPool = async (): Promise<string> => {
