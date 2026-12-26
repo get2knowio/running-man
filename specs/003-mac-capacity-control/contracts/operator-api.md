@@ -1,0 +1,53 @@
+# Contract: Operator API — changes for capacity control
+
+Extends [002's operator API](../../002-first-arm64-job/contracts/operator-api.md). Authentication, error shape (`{ "error": "<code>", "message": "<human text>" }`), the JSON content-type rule and every route not listed here are unchanged.
+
+## New
+
+| Method & path | Purpose | Success | Notable errors |
+| --- | --- | --- | --- |
+| `PUT /api/capacity` `{ enabled?: boolean, target?: number }` | Set desired state. The one request behind **Start**, **Resume**, **Drain** and the capacity control | `200 Snapshot` | `400 invalid_request` (neither field, or wrong types) · `422 invalid_target` (not a whole number 1–8) · `422 above_local_maximum { max }` · `409 host_not_paired` · `409 repo_not_selected` (only when `enabled: true`) |
+| `GET /api/capacity/evidence?since=<ms>` | Redacted pool evidence for the two-slot test ([data-model.md](../data-model.md)) | `200` JSON, `Content-Disposition: attachment` | `409 host_not_paired` |
+
+### `PUT /api/capacity` semantics
+
+| Dashboard action | Body |
+| --- | --- |
+| **Start** (pool never started) | `{ "enabled": true }` |
+| Change capacity | `{ "target": n }` |
+| **Drain** | `{ "enabled": false }` |
+| **Resume** | `{ "enabled": true }` |
+
+- **Declarative and idempotent**: the body states what should be true. Sending the same body again, or from another tab, returns `200` with the same snapshot, writes no event and changes nothing (FR-010).
+- **Starts nothing itself**: the response never contains a newly created runner. Runners appear afterwards, through the snapshot stream, as the control step closes the gap.
+- `target` is validated against the Mac's last reported local maximum (1 if it has never reported one). On `422 above_local_maximum` nothing is saved; `max` is the limit and the message says it is set on the Mac with `running-man-worker limit`.
+- `target` may be changed while drained; it changes what **Resume** restores (FR-007).
+- `enabled: false` is accepted in every state, including while the Mac is offline or GitHub is unreachable (FR-011).
+- `enabled: true` and `target` are accepted while the Mac is offline; the snapshot then reports status `offline` and nothing starts until contact resumes.
+- `enabled: true` does not call GitHub. Lost repository access shows up as a held fill with its reason, not as a refused request.
+- Both fields may be sent together; `target` is applied first.
+- A request that changes the desired state clears the launch back-off (FR-020). A request that changes nothing does not, so repeated clicks cannot cause repeated launch attempts. To retry at once, Drain and Resume.
+
+## Changed
+
+| Method & path | Change |
+| --- | --- |
+| `GET /api/state`, `GET /api/events` | Snapshot shape per [data-model.md](../data-model.md): `capacity`, `runners[]`, extended `host`; `activeRunner` removed |
+| `PUT /api/github/repo`, `PUT /api/settings`, `DELETE /api/host` | `409 runner_active` is joined by `409 capacity_enabled` ("Drain the pool first"). Both must be clear: pool not enabled **and** no runner occupying a slot (FR-035) |
+| `POST /api/pairing` (indirect) | Pairing a Mac also creates its `capacity` row: not enabled, target 1 |
+| `GET /api/runners/:id` | Record gains start cause, retirement, process exit code, and `job: { known: false }` instead of `null` |
+| `POST /api/runners/:id/cleanup` | Same contract; the request is now saved with the runner and survives a server restart |
+| `POST /api/runners/:id/stop` | Unchanged contract (FR-034). While the pool is started the stopped runner's slot is refilled |
+
+## Removed
+
+| Method & path | Replaced by |
+| --- | --- |
+| `POST /api/runners` (**Start one runner**, 002 FR-023) | `PUT /api/capacity { "enabled": true }` |
+
+## Guarantees
+
+- No response contains a GitHub token, a JIT config, a host token or the encrypted key (as in 002).
+- No operator route creates a GitHub registration; registration still happens only inside a successful claim.
+- There is no route that sets or overrides the Mac's local maximum (FR-012).
+- The snapshot never reports `status: "drained"`, and never reports a runner's container as removed, unless the conditions in [research.md](../research.md) R6 were met by a report that arrived after the fact it confirms (FR-025).
