@@ -123,6 +123,9 @@ Upgrade the server and the worker to the same release, server first.
    `running-man-worker service install` again.
 4. **Resume**.
 
+Coming from 0.2, which has no **Drain**: instead of step 1, wait until no runner
+is active and stop the worker with Ctrl-C. After step 3, click **Start**.
+
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
