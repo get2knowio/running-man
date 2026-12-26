@@ -246,6 +246,18 @@ describe("PUT /api/cloud/switch", () => {
     expect(h.github.writes()).toEqual([]);
   });
 
+  test("refuses a reading time later than any reading there was: it cannot stand for what the operator was shown", async () => {
+    const h = await cloudHarness();
+    const id = await addDestination(h);
+    h.clock.advance(10_000);
+    h.github.changeOutside(VARIABLE, '["changed","meanwhile"]');
+    for (const shownReadingAt of [Number.MAX_SAFE_INTEGER, h.clock.now() + 60_000]) {
+      expect(await error(await choose(h, id, { shownReadingAt, confirm: ["replaces_unrecognised"] }))).toMatchObject({ status: 409, error: "state_changed" });
+    }
+    expect(h.github.writes()).toEqual([]);
+    expect(h.github.variable()).toBe('["changed","meanwhile"]');
+  });
+
   test("refuses with 502 and writes nothing when GitHub cannot be read first", async () => {
     const h = await cloudHarness();
     const id = await addDestination(h);

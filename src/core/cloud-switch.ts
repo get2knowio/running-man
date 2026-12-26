@@ -308,11 +308,12 @@ export function requestSwitch(core: Core, request: SwitchRequest): Promise<void>
     }
 
     // What GitHub holds now, against what the operator was looking at.
-    const hadReading = getCloudSettings(core.db).goodAt !== null;
+    const readBefore = getCloudSettings(core.db).goodAt;
     const read = await readNow(core, { priority: "operator" });
     if (!read.ok) throw new AppError(502, "github_unavailable", "GitHub could not be asked what the variable holds, so nothing was changed.");
-    const shown = typeof request.shownReadingAt === "number" ? request.shownReadingAt : null;
-    if (shown === null || !hadReading || changedAfter(core.db, shown)) {
+    const shown = typeof request.shownReadingAt === "number" && Number.isFinite(request.shownReadingAt) ? request.shownReadingAt : null;
+    // A time later than any reading there was could not have been shown: it would pass every comparison.
+    if (shown === null || readBefore === null || shown > readBefore || changedAfter(core.db, shown)) {
       appendCloudEvent(core.db, { at: now, type: "switch_refused", cause: "operator", by: request.by, detail: { target: request.target, reason: "state_changed" } });
       core.bus.publish();
       throw new AppError(409, "state_changed", "This changed while you were looking. Nothing was written; check the state shown now and choose again.");
