@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { generateKeyPairSync } from "crypto";
+import { createCipheriv, createHash, generateKeyPairSync, randomBytes } from "crypto";
 import { openDatabase } from "../db/schema";
-import { createCredentialStore } from "./credentials";
+import { createCredentialStore, createSecretBox } from "./credentials";
 
 const { privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -88,5 +88,140 @@ describe("GitHub App credentials", () => {
     credentials.saveApp("42", "my-app", privateKey);
     credentials.saveInstallation(7, "owner");
     await expect(credentials.installationToken()).rejects.toThrow();
+  });
+});
+
+describe("the secret box", () => {
+  // The format the App's key has been kept in since 0.4.0: AES-256-GCM, key = SHA-256(APP_SECRET), base64url(iv | tag | text).
+  function sealedBy040(appSecret: string, value: string): string {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", createHash("sha256").update(appSecret).digest(), iv);
+    const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64url");
+  }
+
+  test("opens what 0.4.0 sealed, and the App's key is still sealed that way", async () => {
+    expect(createSecretBox("right-secret").open(sealedBy040("right-secret", "a private key"))).toBe("a private key");
+    const { db, credentials, requests } = store();
+    credentials.saveApp("42", "my-app", privateKey);
+    const stored = db.query<{ private_key: string }, []>("SELECT private_key FROM github_app").get()!.private_key;
+    expect(createSecretBox("right-secret").open(stored)).toBe(privateKey);
+    // A key written by 0.4.0's code signs requests in this release.
+    db.run("UPDATE github_app SET private_key = ?", [sealedBy040("right-secret", privateKey)]);
+    credentials.saveInstallation(7, "owner");
+    await credentials.installationToken();
+    expect(requests).toHaveLength(1);
+  });
+
+  test("the same text seals differently each time, and never appears in what is stored", () => {
+    const box = createSecretBox("s");
+    const first = box.seal("usage-credential");
+    expect(box.seal("usage-credential")).not.toBe(first);
+    expect(first).not.toContain("usage-credential");
+    expect(box.open(first)).toBe("usage-credential");
+  });
+
+  test("a tampered value, or another APP_SECRET, does not open", () => {
+    const box = createSecretBox("s");
+    const sealed = box.seal("usage-credential");
+    const bytes = Buffer.from(sealed, "base64url");
+    bytes[bytes.length - 1]! ^= 1;
+    expect(() => box.open(bytes.toString("base64url"))).toThrow();
+    expect(() => createSecretBox("other").open(sealed)).toThrow();
+  });
+
+  test("the store offers the same box for the other secrets kept at rest", () => {
+    const { credentials } = store();
+    expect(createSecretBox("right-secret").open(credentials.box.seal("x"))).toBe("x");
+  });
+});
+
+describe("installations of the App", () => {
+  function multi(respond: (path: string, method: string) => Response | null = () => null) {
+    const db = openDatabase(":memory:");
+    const requests: Array<{ path: string; method: string }> = [];
+    let minted = 0;
+    const credentials = createCredentialStore({
+      db,
+      appSecret: "s",
+      clock: { now: () => 1_000_000 },
+      fetch: async (url, init) => {
+        const path = new URL(url).pathname + new URL(url).search;
+        const method = init?.method ?? "GET";
+        requests.push({ path, method });
+        const custom = respond(path, method);
+        if (custom) return custom;
+        return Response.json({ token: `token-${++minted}-for-${path.split("/")[3]}`, expires_at: new Date(1_000_000 + 3_600_000).toISOString(), permissions: {} });
+      },
+    });
+    credentials.saveApp("42", "my-app", privateKey);
+    credentials.saveInstallation(7, "owner");
+    return { db, credentials, requests };
+  }
+
+  test("each installation has its own cached token; the one in use is the default", async () => {
+    const { credentials, requests } = multi();
+    const inUse = await credentials.installationToken();
+    const other = await credentials.installationToken(9);
+    expect(inUse.token).toContain("for-7");
+    expect(other.token).toContain("for-9");
+    expect((await credentials.installationToken(7)).token).toBe(inUse.token);
+    expect((await credentials.installationToken(9)).token).toBe(other.token);
+    expect(requests.map((request) => request.path)).toEqual(["/app/installations/7/access_tokens", "/app/installations/9/access_tokens"]);
+  });
+
+  test("forgetting drops every cached token", async () => {
+    const { credentials, requests } = multi();
+    await credentials.installationToken();
+    await credentials.installationToken(9);
+    credentials.forgetToken();
+    await credentials.installationToken();
+    await credentials.installationToken(9);
+    expect(requests).toHaveLength(4);
+  });
+
+  test("a suspended or deleted installation is an answer, not a throw", async () => {
+    for (const status of [401, 403, 404]) {
+      const { credentials } = multi(() => Response.json({ message: "Not Found" }, { status }));
+      expect(await credentials.tokenFor(9)).toEqual({ ok: false, failure: "gone" });
+    }
+    const down = multi(() => Response.json({ message: "x" }, { status: 502 }));
+    expect(await down.credentials.tokenFor(9)).toEqual({ ok: false, failure: "unreachable" });
+    const fine = multi();
+    expect(await fine.credentials.tokenFor(9)).toMatchObject({ ok: true, token: { token: expect.stringContaining("for-9") } });
+  });
+
+  test("lists every installation with its account, kind, selection, permissions and whether it is suspended", async () => {
+    const { credentials, requests } = multi((path) =>
+      path.startsWith("/app/installations?")
+        ? Response.json([
+            { id: 7, account: { login: "octo" }, target_type: "Organization", repository_selection: "selected", permissions: { administration: "write" }, suspended_at: null, html_url: "https://github.com/organizations/octo/settings/installations/7" },
+            { id: 9, account: { login: "alice" }, target_type: "User", repository_selection: "all", permissions: {}, suspended_at: "2026-12-01T00:00:00Z", html_url: "https://github.com/settings/installations/9" },
+          ])
+        : null
+    );
+    expect(await credentials.listInstallations()).toEqual([
+      { id: 7, account: "octo", accountType: "Organization", repositorySelection: "selected", permissions: { administration: "write" }, suspended: false, htmlUrl: "https://github.com/organizations/octo/settings/installations/7" },
+      { id: 9, account: "alice", accountType: "User", repositorySelection: "all", permissions: {}, suspended: true, htmlUrl: "https://github.com/settings/installations/9" },
+    ]);
+    expect(requests).toEqual([{ path: "/app/installations?per_page=100&page=1", method: "GET" }]);
+  });
+
+  test("reads the App's owner and the permissions it requests", async () => {
+    const { credentials } = multi((path) =>
+      path === "/app" ? Response.json({ slug: "my-app", owner: { login: "octo", type: "Organization" }, permissions: { administration: "write", actions_variables: "write" } }) : null
+    );
+    expect(await credentials.appInfo()).toEqual({ slug: "my-app", owner: "octo", ownerType: "Organization", permissions: { administration: "write", actions_variables: "write" } });
+  });
+
+  test("using an installation accepts it; replacing the App forgets the installations of the old one", () => {
+    const { db, credentials } = multi();
+    expect(credentials.installationId()).toBe(7);
+    expect(db.query("SELECT id, account_login, accepted_by FROM github_installations").all()).toEqual([{ id: 7, account_login: "owner", accepted_by: "operator" }]);
+    expect(credentials.created()).toEqual({ public: null, owner: null });
+    credentials.saveApp("43", "other-app", privateKey, { public: false, owner: "octo" });
+    expect(credentials.installationId()).toBeNull();
+    expect(db.query("SELECT id FROM github_installations").all()).toEqual([]);
+    expect(credentials.created()).toEqual({ public: false, owner: "octo" });
   });
 });

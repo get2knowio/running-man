@@ -8,6 +8,9 @@ const FIXED_LABELS = ["self-hosted", "linux", "ARM64"] as const;
 // Starts with an alphanumeric so it can never be read as a command-line flag.
 const IMAGE_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._\/:@-]{0,254}$/;
 
+/** The form every runner label must have, whoever's runner it names. */
+export const isValidLabelForm = (label: unknown): label is string => typeof label === "string" && LABEL_PATTERN.test(label);
+
 export function isValidDeploymentLabel(label: unknown): label is string {
   if (typeof label !== "string" || !LABEL_PATTERN.test(label)) return false;
   return !FIXED_LABELS.some((fixed) => fixed.toLowerCase() === label.toLowerCase());

@@ -3,6 +3,7 @@
  * followed by the capacity step, independent of any connected browser.
  * Everything it needs is in the database, so it resumes where it left off.
  */
+import { cloudTick } from "./cloud-guards";
 import { getCapacity } from "../db/capacity";
 import { appendRunnerEvent, listRunnerEvents } from "../db/events";
 import { getPairedHost, isInContact, setReconcileState, type Host } from "../db/hosts";
@@ -367,6 +368,8 @@ export function createReconciler(core: Core) {
         } catch (error) {
           core.log.error("reconcile_failed", { error: errorMessage(error) });
         }
+        // The cloud switch and spend: after the pool, apart from it, and never in its way.
+        await cloudTick(core);
       } while (again);
       running = null;
     })();

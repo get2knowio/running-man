@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { DEFAULT_VARIABLE_NAME } from "../../shared/cloud";
+import { buildLabels } from "../../shared/labels";
 
 interface Workflow {
   on: Record<string, unknown>;
@@ -34,5 +36,27 @@ describe("example workflows", () => {
     expect(script).toContain('test "$machine" = "b700"');
     // The optional command reaches the shell as data, not as part of the script.
     expect(script).not.toContain("inputs.command");
+  });
+
+  test("the switch workflow reads the variable with the own-runner labels as its fallback, and asserts nothing about where it ran", () => {
+    const text = readFileSync(join(directory, "running-man-switch.yml"), "utf8");
+    const workflow = Bun.YAML.parse(text) as unknown as { on: Record<string, unknown>; permissions: Record<string, string>; jobs: Record<string, { "runs-on": string; steps: { uses?: string; run?: string }[] }> };
+    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+    expect(workflow.permissions).toEqual({});
+    const jobs = Object.values(workflow.jobs);
+    expect(jobs).toHaveLength(1);
+    const line = jobs[0]!["runs-on"];
+    const match = /^\$\{\{ fromJSON\(vars\.([A-Z_][A-Z0-9_]*) \|\| '(.*)'\) \}\}$/.exec(line);
+    expect(match).not.toBeNull();
+    expect(match![1]).toBe(DEFAULT_VARIABLE_NAME);
+    // The fallback is exactly what a runner of the default deployment label registers with.
+    expect(JSON.parse(match![2]!)).toEqual(buildLabels("running-man-mac"));
+    // The same line the dashboard gives the operator to copy.
+    expect(`runs-on: ${line}`).toBe(`runs-on: \${{ fromJSON(vars.${DEFAULT_VARIABLE_NAME} || '${JSON.stringify(buildLabels("running-man-mac"))}') }}`);
+    const script = jobs[0]!.steps.map((step) => step.run ?? "").join("\n");
+    for (const name of ["RUNNER_NAME", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "uname -s) $(uname -m"]) expect(script).toContain(name);
+    // A destination may be another architecture: the job prints, and tests nothing.
+    expect(script).not.toMatch(/\btest\b|\[\[|exit 1/);
+    expect(jobs[0]!.steps.every((step) => step.uses === undefined)).toBe(true);
   });
 });

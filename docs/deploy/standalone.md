@@ -66,6 +66,19 @@ GitHub App lacks the permissions this release needs: use **Settings →
 Re-create GitHub App**, and remove the Docker socket mount from your own Compose
 file.
 
+### Upgrading to 0.5.0
+
+Nothing to change in `.env` or the Compose file: the cloud switch added no
+environment variable. The database is migrated on start and nothing is written
+to GitHub. `APP_SECRET` now also encrypts two optional credentials (a read-only
+GitHub token for billing figures, and a credential for a usage address), so
+keep it as before: without it they cannot be read and must be entered again.
+
+The App of an earlier release lacks "Variables: Read and write". Add it in
+GitHub without re-creating the App; see
+[cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
+aid, not a security boundary.
+
 ## Single machine: server and worker on the same Mac
 
 No DNS name, public address or second machine is needed. Caddy issues a

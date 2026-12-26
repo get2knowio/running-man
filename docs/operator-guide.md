@@ -26,6 +26,7 @@ repository permissions:
 | Administration | Read and write | GitHub offers no narrower permission for registering, listing and removing self-hosted runners. |
 | Actions | Read | To find which job a runner took and how it ended. Nothing is ever started, cancelled or re-run. |
 | Metadata | Read | Required of every App; used to check that the repository is still private. |
+| Variables | Read and write | For the cloud switch: one Actions variable is read, set and removed. See [chapter 12](#12-cloud-runners-and-spend). |
 
 The App's private key stays on the server.
 
@@ -132,6 +133,13 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.5.0: the upgrade changes nothing in GitHub and nothing on the Mac,
+and the worker protocol is unchanged. No variable is created and no destination
+exists until you define one. The App of an earlier release lacks the permission
+for the cloud switch; add it in GitHub without re-creating the App, as
+[chapter 12](#12-cloud-runners-and-spend) describes. Until then everything else
+works as before.
+
 ## 11. Remove everything
 
 In this order:
@@ -152,3 +160,41 @@ In this order:
    uninstall the App from the repository and delete it (*Settings → Developer
    settings → GitHub Apps*). Remove the workflows you added.
 4. Server host: [remove the server](./deploy/standalone.md#remove).
+
+## 12. Cloud runners and spend
+
+By default every job runs on your own runners and nothing goes anywhere else.
+When you need more capacity you can send the **new** jobs of the connected
+repository to GitHub's hosted runners or to another provider's, see which is on
+and since when, and switch back. The full guide is
+[cloud-runners.md](./cloud-runners.md); in short:
+
+1. **Move a workflow** to the line Settings shows under *The line in a
+   workflow*. It reads one Actions variable and falls back to your own runners'
+   labels. [Moving an existing workflow](./cloud-runners.md#moving-an-existing-workflow).
+2. **Grant the permission** "Variables: Read and write" to the App, without
+   re-creating it. [The permission](./cloud-runners.md#the-permission).
+3. **Define destinations** in Settings: a name, labels, the architecture as you
+   declare it, optionally a rate and a budget.
+   [Destinations](./cloud-runners.md#destinations).
+4. **Switch** on the dashboard, with a switch-back time.
+   [Switching](./cloud-runners.md#switching).
+5. **Set budgets and usage sources** in Settings and read the **Spend** page.
+   [Spend](./cloud-runners.md#spend).
+
+What to keep in mind:
+
+- The switch is **routing, not a security boundary**: a workflow can name a
+  cloud label directly.
+- A change affects only **jobs queued afterwards**. Running Man cannot move,
+  cancel or re-run a job.
+- The dashboard shows what GitHub holds, never what was last asked for. A
+  change made in GitHub directly is shown and followed, not undone.
+- **Spend figures lag**, and the budget action is **not a cap**.
+- A destination's architecture is **declared by you, not measured**.
+- Never create an organization variable with the switch variable's name.
+- This release covers one connected repository and the account that owns it.
+
+**Status: not yet accepted** — see the
+[acceptance report](../specs/006-cloud-runners/evidence/acceptance-report.md).
+No live check has been carried out.

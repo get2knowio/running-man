@@ -3,7 +3,11 @@
  * implementation is below; tests use the in-memory fake in fake.ts.
  */
 import { Octokit } from "@octokit/rest";
-import { GITHUB_TIMEOUT_MS, type CredentialStore } from "./credentials";
+import { variableAccessOf } from "../../shared/cloud";
+import type { ListedJob } from "../db/jobs";
+import { GITHUB_TIMEOUT_MS, type AppInfo, type CredentialStore, type InstallationInfo } from "./credentials";
+
+export type { AppInfo, InstallationInfo, ListedJob };
 
 export interface RepoInfo {
   id: number;
@@ -39,11 +43,61 @@ export interface JobMatch {
   conclusion: string | null;
 }
 
+/** Why a request of 006 did not succeed. Never GitHub's own message text. */
+export type GitHubFailure = "not_permitted" | "rate_limited" | "gone" | "unreachable";
+/** `truncated`: GitHub had more than the one page that was asked for, so `value` is not all there is. */
+export type GitHubResult<T> = { ok: true; value: T; truncated?: true } | { ok: false; failure: GitHubFailure };
+
+/** An Actions variable as GitHub holds it. GitHub does not say who changed it. */
+export interface VariableValue {
+  value: string;
+  updatedAt: number | null;
+}
+
+export interface ListedRun {
+  id: number;
+  runAttempt: number;
+  status: string;
+  createdAt: number;
+}
+
+export type RunFilter = { status: "queued" | "in_progress" } | { completedSince: number };
+
+/** One line of GitHub's billing usage report, as reported. */
+export interface BillingUsageItem {
+  date: string;
+  product: string;
+  sku: string;
+  quantity: number;
+  unitType: string;
+  grossAmount: number;
+  discountAmount: number;
+  netAmount: number;
+  repositoryName: string | null;
+}
+
 export interface GitHubPort {
-  listPrivateRepos(): Promise<RepoInfo[]>;
+  /** Of the installation in use, unless another is named. */
+  listPrivateRepos(installationId?: number): Promise<RepoInfo[]>;
   /** A repository the connection can access, or null. */
-  getRepo(repoId: number): Promise<RepoInfo | null>;
-  checkRunnerAccess(repoFullName: string): Promise<AccessResult>;
+  getRepo(repoId: number, installationId?: number): Promise<RepoInfo | null>;
+  checkRunnerAccess(repoFullName: string, installationId?: number): Promise<AccessResult>;
+  // ── Cloud switch, job observation, spend and installations (006: contracts/github-port.md) ──
+  /** The installation's level for Actions variables, from its token. `refresh` asks GitHub for a new token first. */
+  variableAccess(options?: { refresh?: boolean }): Promise<GitHubResult<"none" | "read" | "write">>;
+  /** Null when the variable does not exist. */
+  getVariable(repoFullName: string, name: string): Promise<GitHubResult<VariableValue | null>>;
+  /** Changes the variable, creating it when it does not exist. */
+  setVariable(repoFullName: string, name: string, value: string): Promise<GitHubResult<null>>;
+  /** A variable that is already gone counts as done. */
+  deleteVariable(repoFullName: string, name: string): Promise<GitHubResult<null>>;
+  listRuns(repoFullName: string, filter: RunFilter): Promise<GitHubResult<ListedRun[]>>;
+  listRunJobs(repoFullName: string, runId: number): Promise<GitHubResult<ListedJob[]>>;
+  /** Needs the optional Organization permission "Administration: read". */
+  organizationBillingUsage(org: string, year: number, month: number): Promise<GitHubResult<BillingUsageItem[]>>;
+  /** With the App's own credentials. */
+  listInstallations(): Promise<GitHubResult<InstallationInfo[]>>;
+  getApp(): Promise<GitHubResult<AppInfo>>;
   /** Creates the registration immediately: call only after verification passed. */
   generateJitConfig(repoFullName: string, runner: { name: string; labels: string[] }): Promise<JitRegistration>;
   getRunner(repoFullName: string, runnerId: number): Promise<RunnerStatus | null>;
@@ -92,8 +146,22 @@ function split(fullName: string): { owner: string; repo: string } {
   return { owner, repo };
 }
 
+/** A failure class for a request that threw. The error's text goes nowhere. */
+export function failureOf(error: unknown): GitHubFailure {
+  if (error instanceof InstallationRevokedError) return "gone";
+  if (isRateLimited(error) || isHttpStatus(error, 429)) return "rate_limited";
+  if (isHttpStatus(error, 403)) return "not_permitted";
+  if (isHttpStatus(error, 401, 404, 410)) return "gone";
+  return "unreachable";
+}
+
+const time = (value: unknown): number | null => {
+  const ms = typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(ms) ? ms : null;
+};
+
 export function createOctokitGitHub(
-  credentials: Pick<CredentialStore, "installationToken" | "forgetToken">,
+  credentials: Pick<CredentialStore, "installationToken" | "forgetToken"> & Partial<Pick<CredentialStore, "listInstallations" | "appInfo">>,
   options: { fetch?: typeof fetch; timeoutMs?: number } = {}
 ): GitHubPort {
   const { fetch: fetchImpl = fetch, timeoutMs = GITHUB_TIMEOUT_MS } = options;
@@ -101,8 +169,8 @@ export function createOctokitGitHub(
     fetch: (url: string, init?: RequestInit) => fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }),
   };
 
-  async function client() {
-    const { token, permissions } = await credentials.installationToken().catch((error) => {
+  async function client(installationId?: number) {
+    const { token, permissions } = await credentials.installationToken(installationId).catch((error) => {
       if (isHttpStatus(error, 401, 403, 404) && !isRateLimited(error)) throw new InstallationRevokedError(error.message);
       throw error;
     });
@@ -130,8 +198,28 @@ export function createOctokitGitHub(
     }
   }
 
-  async function listRepos(): Promise<RepoInfo[]> {
-    const { octokit } = await client();
+  /** One request of 006 as an answer: its value, or the class of what went wrong. */
+  async function attempt<T>(run: (octokit: Octokit) => Promise<T>): Promise<GitHubResult<T>> {
+    try {
+      const { octokit } = await client();
+      return { ok: true, value: await run(octokit) };
+    } catch (error) {
+      // A token that outlived its installation or its permissions: the next request asks for a new one.
+      if (isHttpStatus(error, 401)) credentials.forgetToken();
+      return { ok: false, failure: failureOf(error) };
+    }
+  }
+
+  /** The same for one page of a listing: marked when GitHub says there is more than the page holds. */
+  async function attemptPage<T>(run: (octokit: Octokit) => Promise<{ value: T[]; total: unknown }>): Promise<GitHubResult<T[]>> {
+    const result = await attempt(run);
+    if (!result.ok) return result;
+    const { value, total } = result.value;
+    return typeof total === "number" && total > value.length ? { ok: true, value, truncated: true } : { ok: true, value };
+  }
+
+  async function listRepos(installationId?: number): Promise<RepoInfo[]> {
+    const { octokit } = await client(installationId);
     const repos: RepoInfo[] = [];
     for (let page = 1; page <= MAX_REPO_PAGES; page++) {
       const { data } = await octokit.request("GET /installation/repositories", { per_page: 100, page });
@@ -171,24 +259,25 @@ export function createOctokitGitHub(
   }
 
   return {
-    listPrivateRepos: async () => (await listRepos()).filter((repo) => repo.private),
+    listPrivateRepos: async (installationId) => (await listRepos(installationId)).filter((repo) => repo.private),
 
-    getRepo: (repoId) =>
+    getRepo: (repoId, installationId) =>
       unlessRevoked(null, async () => {
-        const repos = await listRepos();
+        const repos = await listRepos(installationId);
         const found = repos.find((repo) => repo.id === repoId);
         // Missing from a partial list is not the same as out of reach.
         if (!found && repos.length >= MAX_REPO_PAGES * 100) throw new Error("The installation has more repositories than can be listed.");
         return found ?? null;
       }),
 
-    checkRunnerAccess: (repoFullName) =>
+    // Blind to the Variables permission on purpose: its absence must never fail "runner access" (FR-025).
+    checkRunnerAccess: (repoFullName, installationId) =>
       unlessRevoked({ ok: false, missing: [MISSING_REPOSITORY] }, async () => {
         // Permissions may have been approved since the cached token was issued.
-        let { octokit, permissions } = await client();
+        let { octokit, permissions } = await client(installationId);
         if (permissions.administration !== undefined && permissions.administration !== "write") {
           credentials.forgetToken();
-          ({ octokit, permissions } = await client());
+          ({ octokit, permissions } = await client(installationId));
         }
         const missing: string[] = [];
         const probe = async (route: "GET /repos/{owner}/{repo}/actions/runners" | "GET /repos/{owner}/{repo}/actions/runs", label: string) => {
@@ -317,5 +406,134 @@ export function createOctokitGitHub(
       if (wanted.size) await scanForJobs(octokit, repoFullName, wanted, found, seen);
       return found;
     },
+
+    async variableAccess(options = {}) {
+      try {
+        if (options.refresh) credentials.forgetToken();
+        const { permissions } = await client();
+        return { ok: true, value: variableAccessOf(permissions) };
+      } catch (error) {
+        return { ok: false, failure: failureOf(error) };
+      }
+    },
+
+    getVariable: (repoFullName, name) =>
+      attempt(async (octokit) => {
+        try {
+          const { data } = await octokit.request("GET /repos/{owner}/{repo}/actions/variables/{name}", { ...split(repoFullName), name });
+          return { value: String(data.value ?? ""), updatedAt: time(data.updated_at) };
+        } catch (error) {
+          if (isHttpStatus(error, 404)) return null;
+          throw error;
+        }
+      }),
+
+    setVariable: (repoFullName, name, value) =>
+      attempt(async (octokit) => {
+        try {
+          await octokit.request("PATCH /repos/{owner}/{repo}/actions/variables/{name}", { ...split(repoFullName), name, value });
+        } catch (error) {
+          if (!isHttpStatus(error, 404)) throw error;
+          await octokit.request("POST /repos/{owner}/{repo}/actions/variables", { ...split(repoFullName), name, value });
+        }
+        return null;
+      }),
+
+    deleteVariable: (repoFullName, name) =>
+      attempt(async (octokit) => {
+        try {
+          await octokit.request("DELETE /repos/{owner}/{repo}/actions/variables/{name}", { ...split(repoFullName), name });
+        } catch (error) {
+          if (!isHttpStatus(error, 404)) throw error;
+        }
+        return null;
+      }),
+
+    listRuns: (repoFullName, filter) =>
+      attemptPage(async (octokit) => {
+        const { data } = await octokit.request("GET /repos/{owner}/{repo}/actions/runs", {
+          ...split(repoFullName),
+          ...("status" in filter
+            ? { status: filter.status, per_page: 50 }
+            : { status: "completed" as const, created: `>=${new Date(filter.completedSince).toISOString()}`, per_page: 50 }),
+        });
+        const runs = data.workflow_runs.map((run) => ({
+          id: Number(run.id),
+          runAttempt: Number(run.run_attempt ?? 1),
+          status: String(run.status ?? ""),
+          createdAt: time(run.created_at) ?? 0,
+        }));
+        return { value: runs, total: data.total_count };
+      }),
+
+    listRunJobs: (repoFullName, runId) =>
+      attemptPage(async (octokit) => {
+        const { data } = await octokit.request("GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", {
+          ...split(repoFullName),
+          run_id: runId,
+          per_page: 100,
+        });
+        const jobs = data.jobs.map(
+          (job): ListedJob => ({
+            id: Number(job.id),
+            runId: Number(job.run_id),
+            runAttempt: Number(job.run_attempt ?? 1),
+            workflowName: job.workflow_name ?? null,
+            htmlUrl: job.html_url ?? null,
+            labels: Array.isArray(job.labels) ? job.labels.map(String) : [],
+            status: String(job.status),
+            conclusion: job.conclusion ?? null,
+            createdAt: time(job.created_at) ?? time(job.started_at) ?? 0,
+            startedAt: time(job.started_at),
+            completedAt: time(job.completed_at),
+            // A job no runner has taken is listed with a runner id of 0 and empty names, or with nulls.
+            runnerId: job.runner_id || null,
+            runnerName: job.runner_name || null,
+            runnerGroupName: job.runner_group_name || null,
+          })
+        );
+        return { value: jobs, total: data.total_count };
+      }),
+
+    organizationBillingUsage: (org, year, month) =>
+      attempt(async (octokit) => {
+        const { data } = await octokit.request("GET /organizations/{org}/settings/billing/usage", { org, year, month });
+        const items = (data as { usageItems?: Array<Record<string, unknown>> }).usageItems ?? [];
+        return items.map(billingItem);
+      }),
+
+    async listInstallations() {
+      try {
+        if (!credentials.listInstallations) return { ok: false, failure: "unreachable" };
+        return { ok: true, value: await credentials.listInstallations() };
+      } catch (error) {
+        return { ok: false, failure: failureOf(error) };
+      }
+    },
+
+    async getApp() {
+      try {
+        if (!credentials.appInfo) return { ok: false, failure: "unreachable" };
+        return { ok: true, value: await credentials.appInfo() };
+      } catch (error) {
+        return { ok: false, failure: failureOf(error) };
+      }
+    },
+  };
+}
+
+/** One usage item as GitHub's billing interface writes it. Shared with the supplied-token route. */
+export function billingItem(item: Record<string, unknown>): BillingUsageItem {
+  const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : NaN);
+  return {
+    date: String(item.date ?? ""),
+    product: String(item.product ?? ""),
+    sku: String(item.sku ?? ""),
+    quantity: number(item.quantity),
+    unitType: String(item.unitType ?? ""),
+    grossAmount: number(item.grossAmount),
+    discountAmount: number(item.discountAmount),
+    netAmount: number(item.netAmount),
+    repositoryName: typeof item.repositoryName === "string" && item.repositoryName !== "" ? item.repositoryName : null,
   };
 }

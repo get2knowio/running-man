@@ -1,0 +1,199 @@
+import { useEffect, useState } from 'react'
+import type { PermissionComparison, PermissionGroup } from '../../../shared/cloud'
+import { errorText } from '../api/client'
+import { cloudApi, isInstallationsView, type CloudApi, type InstallationsView, type InstallationView } from '../api/cloud'
+import { formatTime } from './format'
+
+const GROUPS: Array<[PermissionGroup, string]> = [
+  ['runners', 'Needed for runners'],
+  ['switch', 'Needed for the cloud switch'],
+  ['spend', 'Optional, for reading spend through the App'],
+]
+
+function permissionText(permission: PermissionComparison): string {
+  switch (permission.status) {
+    case 'granted':
+      return 'granted'
+    case 'approval_pending':
+      return 'requested by the App; this account has not approved it yet'
+    case 'not_requested':
+      return permission.group === 'spend' ? 'not requested by the App (it is optional and off by default)' : 'not requested by the App yet'
+    case 'not_applicable':
+      return 'does not apply: only an organization has it'
+  }
+}
+
+function Installation({ installation, onAccept }: { installation: InstallationView; onAccept: () => void }) {
+  const pending = installation.permissions.some((permission) => permission.status === 'approval_pending')
+  return (
+    <li>
+      <strong>{installation.account}</strong> · {installation.accountType === 'Organization' ? 'organization' : installation.accountType === 'User' ? 'personal account' : 'kind of account not known'} ·{' '}
+      {installation.repositorySelection === 'all' ? 'all repositories' : 'selected repositories'} ·{' '}
+      <strong>{installation.inUse ? 'in use' : installation.suspended ? 'suspended, not in use' : installation.accepted ? 'accepted, not in use' : 'not in use'}</strong>
+      {!installation.accepted && !installation.inUse && (
+        <>
+          {' '}
+          <button type="button" className="button button-secondary table-action" onClick={onAccept}>This is mine: accept {installation.account}</button>
+          <div>Running Man asks GitHub nothing about this installation's repositories until you accept it as yours.</div>
+        </>
+      )}
+      {GROUPS.map(([group, title]) => {
+        const list = installation.permissions.filter((permission) => permission.group === group)
+        return (
+          <div key={group}>
+            {title}:
+            <ul>
+              {list.map((permission) => (
+                <li key={permission.key}>{permission.label}: {permissionText(permission)}</li>
+              ))}
+            </ul>
+          </div>
+        )
+      })}
+      {pending && (
+        <p className="message message-warning message-flush">
+          {installation.account} must approve the permissions the App now requests. Until then this installation keeps its present permissions.{' '}
+          {installation.settingsUrl && <a href={installation.settingsUrl} target="_blank" rel="noreferrer">Review the request on the installation's page in GitHub</a>}
+        </p>
+      )}
+    </li>
+  )
+}
+
+/** The GitHub App and every account it is installed on. Re-creating the App is the last resort. */
+/** What GitHub's redirect back to Settings means, in words. Nothing is acted on because of it. */
+const RETURNED: Record<string, string> = {
+  github_app_installed: 'The App was installed on another account. It is listed below and is not used until you accept it as yours.',
+  github_app_updated: 'GitHub reports a change to an installation. The permissions below are as GitHub reports them now.',
+}
+
+export default function InstallationsSection({
+  api = cloudApi,
+  connected,
+  appCreated,
+  owner,
+  search = window.location.search,
+}: {
+  api?: CloudApi
+  connected: boolean
+  appCreated: boolean
+  owner: string | null
+  /** The query string GitHub's redirect came back with. */
+  search?: string
+}) {
+  const returned = Object.keys(RETURNED).find((key) => new URLSearchParams(search).get(key) === '1')
+  const [view, setView] = useState<InstallationsView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!appCreated) return
+    let current = true
+    api
+      .getInstallations()
+      .then((loaded) => current && isInstallationsView(loaded) && setView(loaded))
+      .catch((e) => current && setError(errorText(e)))
+    return () => {
+      current = false
+    }
+  }, [api, appCreated])
+
+  async function accept(id: number) {
+    setError(null)
+    try {
+      const next = await api.acceptInstallation(id)
+      if (isInstallationsView(next)) setView(next)
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }
+
+  if (!connected) {
+    return (
+      <section className="form-section" aria-label="GitHub App">
+        <h2 className="section-title">GitHub App</h2>
+        <p>Not installed.</p>
+        <a href="/github-app/new" className="button button-primary">{appCreated ? 'Install GitHub App' : 'Create and install GitHub App'}</a>
+      </section>
+    )
+  }
+
+  const app = view?.app
+  const missing = view?.installations.find((installation) => installation.inUse)?.permissions.filter((permission) => permission.status === 'not_requested' && permission.group !== 'spend') ?? []
+
+  return (
+    <section className="form-section" aria-label="GitHub App">
+      <h2 className="section-title">GitHub App installations</h2>
+      <p>{`Installed on ${owner ?? 'your account'}.`}</p>
+      {returned && <p className="message message-info message-flush" role="status">{RETURNED[returned]}</p>}
+      {error && <p className="message message-error message-flush" role="alert">{error}</p>}
+      {view && (
+        <>
+          <p>
+            The App {app?.slug ? <strong>{app.slug}</strong> : ''} is owned by {app?.owner ? <strong>{app.owner}</strong> : 'an account GitHub did not name'}
+            {app?.ownerType ? ` (${app.ownerType === 'Organization' ? 'an organization' : 'a personal account'})` : ''}.
+            {view.readAt !== null && ` As GitHub listed it ${formatTime(view.readAt)}${view.fresh ? '' : '; GitHub could not be asked again just now'}.`}
+          </p>
+          <ul aria-label="Installations">
+            {view.installations.map((installation) => (
+              <Installation key={installation.id} installation={installation} onAccept={() => accept(installation.id)} />
+            ))}
+          </ul>
+          {view.gone.length > 0 && (
+            <p className="message message-warning message-flush">
+              No longer installed, and never used: {view.gone.map((entry) => entry.account).join(', ')}.
+            </p>
+          )}
+          <p>Only the installation that covers the connected repository is in use. Every other one is listed and never acted on.</p>
+
+          {missing.length > 0 && (
+            <div className="message message-warning message-flush" role="note" aria-label="Adding a permission">
+              The App does not request: {missing.map((permission) => permission.label).join('; ')}. It can be added without re-creating the App:
+              <ul>
+                <li>
+                  Only the App's owner ({app?.owner ?? 'the owning account'}) can change its permissions, in GitHub, under the App's settings → Permissions &amp; events.{' '}
+                  {app?.links.permissions && (
+                    <>
+                      <a href={app.links.permissions.url} target="_blank" rel="noreferrer">Open the App's permissions</a> (Running Man built this address from the owner and the App's name; GitHub did not confirm it).
+                    </>
+                  )}
+                </li>
+                <li>Each account where the App is installed must then approve the request, on its installation page (linked above once the request exists).</li>
+                <li>Until then each installation keeps its present permissions, and everything that works today keeps working.</li>
+                <li>Running Man shows the permission as granted once GitHub reports it.</li>
+              </ul>
+            </div>
+          )}
+
+          <h3 className="section-title">Another account</h3>
+          <div><a href={app?.links.install ?? '/github-app/install'} className="button button-secondary">Install on another account</a></div>
+          <p>
+            {app?.createdPublic === true
+              ? 'This App was created as installable by any account. Others can install it too; such installations give them nothing in this Running Man, which uses only an installation you accepted.'
+              : app?.createdPublic === false
+                ? `This App was created as installable only by ${app.owner ?? 'the account that owns it'}.`
+                : `Running Man does not know whether this App may be installed outside ${app?.owner ?? 'the account that owns it'}: it was created by an earlier release. The App's settings in GitHub say so under Advanced ("Make public" is offered when it is restricted).`}
+          </p>
+          {app?.createdPublic !== true && (
+            <div role="note" aria-label="Installing an App restricted to its owner">
+              If GitHub does not offer the other account, the App is restricted to its owner. There are three ways forward:
+              <ul>
+                <li>Make the App installable by any account, in the App's settings in GitHub. This cannot be undone once another account has installed it.</li>
+                <li>Move the App to the organization (transfer of ownership, in the App's settings in GitHub).</li>
+                <li>Re-create the App, either as installable by any account or owned by the organization.</li>
+              </ul>
+              Only the App's owner can do the first two, in GitHub. Running Man cannot do them.
+              {app?.links.settings && (
+                <>
+                  {' '}<a href={app.links.settings.url} target="_blank" rel="noreferrer">Open the App's settings</a> (address built by Running Man; not confirmed by GitHub).
+                </>
+              )}
+            </div>
+          )}
+        </>
+      )}
+      <h3 className="section-title">Last resort</h3>
+      <p>Re-creating replaces the App, its key and every installation. Use it only when the paths above do not work. The pool must be drained and every runner removed first.</p>
+      <a href="/github-app/new?recreate=1" className="button button-secondary">Re-create GitHub App</a>
+    </section>
+  )
+}

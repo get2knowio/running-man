@@ -1,4 +1,8 @@
+import type { CloudSummary, CloudView, DestinationView, SpendView, DestinationSpend, StateView } from '../../../shared/cloud-view'
+import { PERMISSIONS_NEEDED, type PermissionComparison } from '../../../shared/cloud'
+import type { Figure } from '../../../shared/spend'
 import type { CapacityView, RunnerView, Snapshot } from '../../../shared/snapshot'
+import type { CloudApi, InstallationsView } from '../api/cloud'
 
 export function capacityView(overrides: Partial<CapacityView> = {}): CapacityView {
   return {
@@ -65,7 +69,7 @@ export function runnerView(overrides: Partial<RunnerView> = {}): RunnerView {
 export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
   return {
     operator: 'alice',
-    github: { appCreated: true, connected: true, owner: 'octo', accessOk: true, missing: [] },
+    github: { appCreated: true, connected: true, owner: 'octo', accessOk: true, missing: [], installations: { count: 1, approvalPending: false } },
     repo: { id: 1, fullName: 'octo/private-repo' },
     settings: { deploymentLabel: 'running-man-mac', runnerImage: 'ghcr.io/actions/actions-runner:latest' },
     host: {
@@ -95,6 +99,206 @@ export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     contactEpisodes: [],
     unrecognised: { containers: [], registrations: [] },
     lastRevocation: null,
+    cloud: cloudSummary(),
     ...overrides,
   }
+}
+
+export const NOW = 1_700_000_000_000
+
+export function stateView(overrides: Partial<StateView> = {}): StateView {
+  return {
+    kind: 'own',
+    current: { kind: 'own', explicit: false, labels: null },
+    changedOutside: false,
+    changedBy: null,
+    since: NOW - 3_600_000,
+    sinceFrom: 'observed',
+    durationMs: 3_600_000,
+    readingAt: NOW - 20_000,
+    attemptAt: NOW - 20_000,
+    stale: false,
+    error: null,
+    ...overrides,
+  }
+}
+
+export function cloudSummary(overrides: Partial<CloudSummary> = {}): CloudSummary {
+  return {
+    access: 'write',
+    state: stateView(),
+    pending: null,
+    switchBack: null,
+    warnings: [],
+    availability: { ownCanTakeWork: true, reason: null, idle: 1, waiting: 0, oldestWaitingSince: null },
+    unserved: 0,
+    spend: { period: '2023-11', totalMicros: null, budgetMicros: null, includesEstimate: false, incomplete: false, readAt: null },
+    ...overrides,
+  }
+}
+
+export function destinationView(overrides: Partial<DestinationView> = {}): DestinationView {
+  return {
+    id: 'dst_hosted',
+    name: 'GitHub-hosted',
+    kind: 'github_hosted',
+    labels: ['ubuntu-24.04-arm'],
+    declaredArch: 'arm64',
+    rateMicrosPerMinute: 5_000,
+    budgetMicros: null,
+    included: { kind: 'none', value: null },
+    usageSource: 'github_billing',
+    usageUrl: null,
+    credential: { configured: false, savedBy: null, savedAt: null },
+    on: false,
+    ...overrides,
+  }
+}
+
+export const permissions = (statuses: Partial<Record<string, PermissionComparison['status']>> = {}): PermissionComparison[] =>
+  PERMISSIONS_NEEDED.map((need) => ({ ...need, status: statuses[need.key] ?? (need.group === 'spend' ? 'not_requested' : 'granted') }))
+
+export function cloudView(overrides: Partial<CloudView> = {}): CloudView {
+  return {
+    ...cloudSummary(),
+    at: NOW,
+    repository: 'octo/private-repo',
+    variableName: 'RUNNING_MAN_RUNS_ON',
+    workflowLine: `runs-on: \${{ fromJSON(vars.RUNNING_MAN_RUNS_ON || '["self-hosted","linux","ARM64","running-man-mac"]') }}`,
+    ownLabels: ['self-hosted', 'linux', 'ARM64', 'running-man-mac'],
+    ownMeasuredArch: 'arm64',
+    permissions: permissions(),
+    pendingDetail: null,
+    switchBackDetail: null,
+    destinations: [destinationView()],
+    unservedJobs: [],
+    notRouted: [],
+    observation: { completeSince: NOW - 86_400_000, behindSince: null, requestsThisHour: 42, requestsLimit: 600 },
+    budget: { totalMicros: null, thresholds: [50, 80, 100], action: 'warn', comparisonDestinationId: null },
+    githubUsage: { via: 'none', account: 'octo', accountType: 'Organization', tokenConfigured: false, tokenScopes: null, tokenSavedBy: null, tokenSavedAt: null, excludedSkus: [] },
+    events: [],
+    ...overrides,
+  }
+}
+
+export function figure(overrides: Partial<Figure> = {}): Figure {
+  return {
+    basis: 'reported',
+    minutes: 1240,
+    valueMicros: 3_100_000,
+    billedMicros: 0,
+    coveredMicros: 3_100_000,
+    readAt: NOW - 600_000,
+    appliesAt: NOW - 900_000,
+    source: 'github_billing',
+    old: false,
+    enteredBy: null,
+    rateMicrosPerMinute: null,
+    ...overrides,
+  }
+}
+
+export function destinationSpend(overrides: Partial<DestinationSpend> = {}): DestinationSpend {
+  return {
+    id: 'dst_hosted',
+    name: 'GitHub-hosted',
+    kind: 'github_hosted',
+    removed: false,
+    figure: figure(),
+    usageSource: 'github_billing',
+    account: 'octo',
+    failure: null,
+    estimate: { jobs: 12, minutes: 96, rateMicrosPerMinute: 5_000, valueMicros: 480_000, observedAt: NOW - 60_000 },
+    budgetMicros: 5_000_000,
+    budgetLeftMicros: 1_900_000,
+    allowance: null,
+    byCategory: null,
+    byRepository: null,
+    byWorkflow: null,
+    observedByWorkflow: [],
+    toKnow: null,
+    ...overrides,
+  }
+}
+
+export function spendView(overrides: Partial<SpendView> = {}): SpendView {
+  return {
+    at: NOW,
+    period: '2023-11',
+    current: true,
+    periods: ['2023-11', '2023-10', '2023-09'],
+    currency: 'USD',
+    repository: 'octo/private-repo',
+    destinations: [destinationSpend()],
+    total: { valueMicros: 3_100_000, billedMicros: 0, minutes: 1240, basis: 'reported', includesEstimate: false, incomplete: false, estimatedParts: [], unknownParts: [] },
+    budgets: [],
+    thresholds: [50, 80, 100],
+    action: 'warn',
+    crossed: [],
+    ownRunners: { jobs: 40, minutes: 310, comparison: null, savingMicros: null, basis: 'estimate', completeSince: NOW - 86_400_000, behindSince: null, observedAt: NOW - 60_000 },
+    ...overrides,
+  }
+}
+
+export function installationsView(overrides: Partial<InstallationsView> = {}): InstallationsView {
+  return {
+    readAt: NOW,
+    fresh: true,
+    app: {
+      slug: 'running-man-test',
+      owner: 'octo',
+      ownerType: 'Organization',
+      createdPublic: null,
+      links: {
+        install: '/github-app/install',
+        settings: { url: 'https://github.com/organizations/octo/settings/apps/running-man-test', confirmed: false },
+        permissions: { url: 'https://github.com/organizations/octo/settings/apps/running-man-test/permissions', confirmed: false },
+      },
+    },
+    installations: [
+      { id: 7, account: 'octo', accountType: 'Organization', repositorySelection: 'selected', suspended: false, inUse: true, accepted: true, permissions: permissions(), settingsUrl: 'https://github.com/organizations/octo/settings/installations/7' },
+    ],
+    gone: [],
+    ...overrides,
+  }
+}
+
+/** A stand-in for the server: answers with what it was given, and remembers each call. */
+export function fakeCloudApi(start: { view?: CloudView; spend?: SpendView; installations?: InstallationsView } = {}) {
+  const calls: Array<[keyof CloudApi, ...unknown[]]> = []
+  const state = { view: start.view ?? cloudView(), spend: start.spend ?? spendView(), installations: start.installations ?? installationsView() }
+  /** Set to make the next call of a method fail with this. */
+  const failures = new Map<keyof CloudApi, unknown>()
+  const answer = <T,>(name: keyof CloudApi, args: unknown[], value: () => T): Promise<T> => {
+    calls.push([name, ...args])
+    if (failures.has(name)) {
+      const failure = failures.get(name)
+      failures.delete(name)
+      return Promise.reject(failure)
+    }
+    return Promise.resolve(value())
+  }
+  const view = (name: keyof CloudApi) => (...args: unknown[]) => answer(name, args, () => state.view)
+  const api: CloudApi = {
+    getCloud: view('getCloud'),
+    refresh: view('refresh'),
+    switchTo: view('switchTo'),
+    setSwitchBack: view('setSwitchBack'),
+    getEvents: (...args) => answer('getEvents', args, () => ({ events: state.view.events })),
+    createDestination: view('createDestination'),
+    updateDestination: view('updateDestination'),
+    removeDestination: view('removeDestination'),
+    saveCredential: view('saveCredential'),
+    removeCredential: view('removeCredential'),
+    enterReading: view('enterReading'),
+    setBudget: view('setBudget'),
+    setGithubUsage: view('setGithubUsage'),
+    setVariableName: view('setVariableName'),
+    getSpend: (...args) => answer('getSpend', args, () => state.spend),
+    getInstallations: (...args) => answer('getInstallations', args, () => state.installations),
+    acceptInstallation: (...args) => answer('acceptInstallation', args, () => state.installations),
+    getRepos: (...args) => answer('getRepos', args, () => [{ id: 1, fullName: 'octo/private-repo', installationId: 7, account: 'octo' }]),
+    chooseRepo: (...args) => answer('chooseRepo', args, () => snapshot()),
+  }
+  return { api, calls, state, failures, called: (name: keyof CloudApi) => calls.filter(([method]) => method === name).map(([, ...args]) => args) }
 }

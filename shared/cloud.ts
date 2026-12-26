@@ -1,0 +1,295 @@
+/**
+ * The cloud switch, as pure functions (contracts/switch-variable.md). No I/O.
+ *
+ * Everything here compares label *sets* with configured sets. Nothing reads a
+ * provider, an operating system or an architecture out of a label or a name.
+ */
+
+export const DEFAULT_VARIABLE_NAME = "RUNNING_MAN_RUNS_ON";
+/** After this long without a good reading the state is unknown. */
+export const UNKNOWN_AFTER_MS = 5 * 60_000;
+/** A stored value is cut here; a cut value is always unrecognised. */
+export const VALUE_LIMIT = 4096;
+/** How much of an unrecognised value a confirmation or an export shows. */
+export const VALUE_SHOWN = 200;
+export const READ_EVERY_MS = 60_000;
+export const UNSERVED_AFTER_MS = 2 * 60_000;
+export const NOT_PICKING_UP_AFTER_MS = 5 * 60_000;
+export const ON_WITHOUT_SWITCH_BACK_MS = 24 * 60 * 60_000;
+export const SWITCH_BACK_MIN_MS = 5 * 60_000;
+export const SWITCH_BACK_MAX_MS = 30 * 24 * 60 * 60_000;
+export const SWITCH_BACK_DEFAULT_MINUTES = 240;
+export const MAX_LABELS = 10;
+export const MAX_LABEL_LENGTH = 64;
+
+export type Access = "unknown" | "none" | "read" | "write";
+export type DeclaredArch = "arm64" | "x64" | "unstated";
+export type DestinationKind = "github_hosted" | "provider";
+
+/** What the switch functions need to know of a destination. */
+export interface DestinationLabels {
+  id: string;
+  labels: string[];
+  declaredArch: DeclaredArch;
+}
+
+const key = (label: string) => label.toLowerCase();
+
+/** Equal as sets, without regard to order, letter case or repetition. */
+export function sameLabelSet(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a.map(key));
+  const right = new Set(b.map(key));
+  if (left.size !== right.size) return false;
+  for (const label of left) if (!right.has(label)) return false;
+  return true;
+}
+
+export type Unusable = "not_json" | "not_a_list" | "empty_list" | "too_many" | "not_text" | "label_too_long";
+
+export type ParsedValue = { kind: "labels"; labels: string[] } | { kind: "unusable"; why: Unusable };
+
+/** A value workflows can hand to `runs-on`: a JSON array of 1 to 10 non-empty strings of at most 64 characters. */
+export function parseVariableValue(value: string): ParsedValue {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return { kind: "unusable", why: "not_json" };
+  }
+  if (!Array.isArray(parsed)) return { kind: "unusable", why: "not_a_list" };
+  if (parsed.length === 0) return { kind: "unusable", why: "empty_list" };
+  if (parsed.length > MAX_LABELS) return { kind: "unusable", why: "too_many" };
+  if (!parsed.every((label) => typeof label === "string" && label.trim() !== "")) return { kind: "unusable", why: "not_text" };
+  if (parsed.some((label: string) => label.length > MAX_LABEL_LENGTH)) return { kind: "unusable", why: "label_too_long" };
+  return { kind: "labels", labels: parsed as string[] };
+}
+
+/** What one good reading of the variable says. */
+export type SwitchState =
+  | { kind: "own"; explicit: boolean }
+  | { kind: "destination"; destinationId: string }
+  | { kind: "unrecognised"; usable: boolean };
+
+export type UnknownReason = "permission" | "never_read" | "github_unreachable" | "rate_limited" | "installation_gone" | "repository_gone";
+
+export type DerivedState =
+  | (SwitchState & { stale: boolean })
+  | { kind: "unknown"; reason: UnknownReason; lastKnown: SwitchState | null; stale: true };
+
+/** The latest attempt and the latest good reading, as stored. */
+export interface VariableReading {
+  goodAt: number | null;
+  goodPresent: boolean | null;
+  goodValue: string | null;
+  goodTruncated: boolean;
+  readingOk: boolean;
+  readingAccess: Access;
+  readingError: string | null;
+  now: number;
+}
+
+/** Rows 3 to 8 of the state table: what a value that was read means. */
+export function stateOfValue(
+  present: boolean,
+  value: string | null,
+  truncated: boolean,
+  ownLabels: readonly string[],
+  destinations: readonly DestinationLabels[]
+): SwitchState {
+  if (!present || value === null) return { kind: "own", explicit: false };
+  // GitHub hands workflows the empty string, and the workflow's fallback applies.
+  if (!truncated && value.trim() === "") return { kind: "own", explicit: false };
+  if (truncated) return { kind: "unrecognised", usable: false };
+  const parsed = parseVariableValue(value);
+  if (parsed.kind === "unusable") return { kind: "unrecognised", usable: false };
+  if (sameLabelSet(parsed.labels, ownLabels)) return { kind: "own", explicit: true };
+  const destination = destinations.find((candidate) => sameLabelSet(parsed.labels, candidate.labels));
+  if (destination) return { kind: "destination", destinationId: destination.id };
+  return { kind: "unrecognised", usable: true };
+}
+
+const UNKNOWN_REASONS: readonly string[] = ["permission", "github_unreachable", "rate_limited", "installation_gone", "repository_gone"];
+
+/** The only producer of the switch's state. First matching row of the contract's table wins. */
+export function deriveState(
+  reading: VariableReading,
+  ownLabels: readonly string[],
+  destinations: readonly DestinationLabels[]
+): DerivedState {
+  const lastKnown =
+    reading.goodAt === null
+      ? null
+      : stateOfValue(reading.goodPresent === true, reading.goodValue, reading.goodTruncated, ownLabels, destinations);
+  if (reading.readingAccess === "none") return { kind: "unknown", reason: "permission", lastKnown, stale: true };
+  if (reading.goodAt === null || lastKnown === null || reading.now - reading.goodAt > UNKNOWN_AFTER_MS) {
+    const reason =
+      !reading.readingOk && reading.readingError && UNKNOWN_REASONS.includes(reading.readingError)
+        ? (reading.readingError as UnknownReason)
+        : reading.goodAt === null
+          ? "never_read"
+          : "github_unreachable";
+    return { kind: "unknown", reason, lastKnown, stale: true };
+  }
+  return { ...lastKnown, stale: !reading.readingOk };
+}
+
+/** `own`, `dst:<id>` or `unrecognised`: kept only to notice a change. */
+export function stateKey(state: SwitchState): string {
+  if (state.kind === "own") return "own";
+  return state.kind === "destination" ? `dst:${state.destinationId}` : "unrecognised";
+}
+
+export const isOwn = (state: { kind: string }) => state.kind === "own";
+
+/** What a job asked for: the own runners, a destination, or neither. By set equality only. */
+export function classifyLabels(
+  labels: readonly string[],
+  ownLabels: readonly string[],
+  destinations: readonly DestinationLabels[]
+): string {
+  if (sameLabelSet(labels, ownLabels)) return "own";
+  const destination = destinations.find((candidate) => sameLabelSet(labels, candidate.labels));
+  return destination ? `dst:${destination.id}` : "other";
+}
+
+/**
+ * Whether a job's labels are what the switch held when it was queued.
+ * `held` is the label list in the variable then, null when it was absent or unusable.
+ */
+export function wasRouted(labels: readonly string[], ownLabels: readonly string[], held: readonly string[] | null): boolean {
+  if (sameLabelSet(labels, ownLabels)) return true;
+  return held !== null && sameLabelSet(labels, held);
+}
+
+// ── Confirmations ────────────────────────────────────────────────────────────
+
+export type ArchBasis = "measured" | "declared";
+
+export type Confirmation =
+  | {
+      code: "architecture_changes";
+      from: { arch: string; basis: ArchBasis };
+      to: { arch: DeclaredArch; basis: "declared" };
+    }
+  | { code: "architecture_unstated" }
+  | { code: "replaces_unrecognised"; value: string }
+  | { code: "over_budget"; budgets: string[] };
+
+export type ConfirmationCode = Confirmation["code"];
+
+/** `aarch64` and `arm64` are one architecture; so are `x86_64`, `amd64` and `x64`. Of a measurement, never of a label. */
+export function normaliseArch(arch: string | null | undefined): "arm64" | "x64" | null {
+  const text = (arch ?? "").toLowerCase();
+  if (text === "arm64" || text === "aarch64") return "arm64";
+  if (text === "x64" || text === "x86_64" || text === "amd64") return "x64";
+  return null;
+}
+
+export interface ConfirmationContext {
+  current: SwitchState | { kind: "unknown" };
+  /** The value GitHub holds, when the state is unrecognised. */
+  currentValue: string | null;
+  target: "own" | DestinationLabels;
+  destinations: readonly DestinationLabels[];
+  /** As measured on the Mac; never from a label. Null when no Mac has reported. */
+  ownMeasuredArch: string | null;
+  /** Budgets whose action fired this period and that the operator has not overridden: `total` or a destination id. */
+  actedBudgets: readonly string[];
+}
+
+/** What the operator must confirm before a change (FR-008, FR-018, FR-043). */
+export function confirmationsFor(context: ConfirmationContext): Confirmation[] {
+  const { current, target } = context;
+  const needed: Confirmation[] = [];
+  if (target !== "own") {
+    if (target.declaredArch === "unstated") needed.push({ code: "architecture_unstated" });
+    else {
+      const leaving =
+        current.kind === "destination" ? context.destinations.find((candidate) => candidate.id === current.destinationId) : undefined;
+      const from: { arch: string; basis: ArchBasis } | null = leaving
+        ? leaving.declaredArch === "unstated"
+          ? null
+          : { arch: leaving.declaredArch, basis: "declared" }
+        : normaliseArch(context.ownMeasuredArch)
+          ? { arch: normaliseArch(context.ownMeasuredArch)!, basis: "measured" }
+          : null;
+      if (from && from.arch !== target.declaredArch) {
+        needed.push({ code: "architecture_changes", from, to: { arch: target.declaredArch, basis: "declared" } });
+      }
+    }
+  }
+  if (current.kind === "unrecognised") {
+    needed.push({ code: "replaces_unrecognised", value: (context.currentValue ?? "").slice(0, VALUE_SHOWN) });
+  }
+  if (target !== "own") {
+    const budgets = context.actedBudgets.filter((budget) => budget === "total" || budget === target.id);
+    if (budgets.length) needed.push({ code: "over_budget", budgets });
+  }
+  return needed;
+}
+
+// ── Permissions ──────────────────────────────────────────────────────────────
+
+export type PermissionGroup = "runners" | "switch" | "spend";
+export type PermissionStatus = "granted" | "approval_pending" | "not_requested" | "not_applicable";
+
+export interface PermissionNeed {
+  group: PermissionGroup;
+  key: string;
+  level: "read" | "write";
+  /** As GitHub words it on the App's permissions page. */
+  label: string;
+  organizationsOnly?: boolean;
+}
+
+/** What this release uses, and nothing more. */
+export const PERMISSIONS_NEEDED: readonly PermissionNeed[] = [
+  { group: "runners", key: "administration", level: "write", label: "Repository permissions → Administration: Read and write" },
+  { group: "runners", key: "actions", level: "read", label: "Repository permissions → Actions: Read-only" },
+  { group: "runners", key: "metadata", level: "read", label: "Repository permissions → Metadata: Read-only" },
+  { group: "switch", key: "actions_variables", level: "write", label: "Repository permissions → Variables: Read and write" },
+  {
+    group: "spend",
+    key: "organization_administration",
+    level: "read",
+    label: "Organization permissions → Administration: Read-only",
+    organizationsOnly: true,
+  },
+];
+
+const RANK: Record<string, number> = { read: 1, write: 2, admin: 3 };
+const holds = (granted: string | undefined, level: "read" | "write") => (RANK[granted ?? ""] ?? 0) >= RANK[level]!;
+
+export interface PermissionComparison extends PermissionNeed {
+  status: PermissionStatus;
+}
+
+/**
+ * Granted (by this installation) against requested (by the App) against needed (by this release).
+ * `requested` is null when the App's own registration could not be read.
+ */
+export function comparePermissions(
+  granted: Record<string, string>,
+  requested: Record<string, string> | null,
+  accountType: "User" | "Organization" | null
+): PermissionComparison[] {
+  return PERMISSIONS_NEEDED.map((need) => {
+    let status: PermissionStatus;
+    if (need.organizationsOnly && accountType !== "Organization") status = "not_applicable";
+    else if (holds(granted[need.key], need.level)) status = "granted";
+    else if (requested && holds(requested[need.key], need.level)) status = "approval_pending";
+    else status = "not_requested";
+    return { ...need, status };
+  });
+}
+
+/** The level an installation holds for the Variables permission. */
+export function variableAccessOf(permissions: Record<string, string>): Exclude<Access, "unknown"> {
+  const level = permissions.actions_variables;
+  return level === "write" || level === "admin" ? "write" : level === "read" ? "read" : "none";
+}
+
+/** Letters, digits and `_`; not starting with a digit or with `GITHUB_`; at most 100 characters. */
+export function isValidVariableName(name: unknown): name is string {
+  return typeof name === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(name) && !/^github_/i.test(name);
+}

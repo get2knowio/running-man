@@ -7,6 +7,7 @@ import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Settings from './pages/Settings'
 import RunnerRecord from './pages/RunnerRecord'
+import Spend from './pages/Spend'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -16,6 +17,7 @@ createRoot(document.getElementById('root')!).render(
         <Route element={<SignedIn />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/spend" element={<Spend />} />
           <Route path="/runners/:id" element={<RunnerRecord />} />
         </Route>
       </Routes>

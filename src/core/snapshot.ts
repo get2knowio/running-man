@@ -1,3 +1,5 @@
+import { cloudSummary, type PoolFacts } from "./cloud-view";
+import { installationsSummary } from "./installations";
 import { effectiveCapacity, holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
 import { PERMISSION_LINK, WHAT_TO_DO, whatToDo } from "../../shared/reasons";
@@ -132,7 +134,7 @@ function architecture(core: Core, host: Host): HostView["architecture"] {
   return { value: host.hwArch, source: "pairing", verifiedAt: host.pairedAt };
 }
 
-function hostView(core: Core): HostView | null {
+export function hostView(core: Core): HostView | null {
   const host = getPairedHost(core.db);
   if (!host) return null;
   const verdict = engineVerdict(host);
@@ -214,7 +216,7 @@ function needsAction(refusal: AccessRefusal, slots: Runner[]): string {
   return parts.join(" ");
 }
 
-function capacityView(core: Core): CapacityView | null {
+export function capacityView(core: Core): CapacityView | null {
   const host = getPairedHost(core.db);
   if (!host) return null;
   const capacity = getCapacity(core.db, host.id);
@@ -443,6 +445,11 @@ function lastRevocation(core: Core): RevocationView | null {
   };
 }
 
+/** What the cloud view takes from the pool: its state as shown, and the architecture measured on the Mac. */
+export function poolFacts(core: Core): PoolFacts {
+  return { capacity: capacityView(core), measuredArch: hostView(core)?.architecture.value ?? null };
+}
+
 export function buildSnapshot(core: Core, operator: string): Snapshot {
   const github = core.credentials.status();
   const settings = getSettings(core.db);
@@ -465,7 +472,9 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
       connected: github.installed,
       owner: github.owner,
       ...core.access.current(),
+      installations: installationsSummary(core),
     },
+    cloud: cloudSummary(core, poolFacts(core)),
     repo: settings.repo,
     settings: { deploymentLabel: settings.deploymentLabel, runnerImage: settings.runnerImage },
     host: hostView(core),
