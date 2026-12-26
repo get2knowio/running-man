@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHarness, record, selectRepo, startOne } from "../tests/support";
 import { cli, pairingToken } from "./harness";
 import { MAX_RECONCILE_BODY_BYTES } from "../shared/protocol";
+import { RUNNER_LABEL_KEY } from "./docker";
 import { createJournal } from "./journal";
 import { EXIT, main } from "./main";
 import { until } from "./testing";
@@ -145,14 +146,16 @@ describe("run and reconciliation", () => {
     const appeared = new Promise<void>((resolve) => (started = resolve));
     c.mac.run = async (argv, options) => {
       // The container appears just after the containers were listed without it.
-      if (holding && argv[1] === "run" && argv.includes("--name")) {
+      if (holding && argv[1] === "run" && argv.some((a) => a.startsWith(`${RUNNER_LABEL_KEY}=`))) {
         await new Promise<void>((resolve) => (release = resolve));
         const running = run(argv, options);
         started();
         return running;
       }
       const result = await run(argv, options);
-      if (holding && argv[1] === "network" && argv[2] === "ls" && !argv.some((a) => a.includes("running-man.runner="))) {
+      // Only the listing of every runner's networks, which ends what a reconciliation measures.
+      // The isolation probe lists networks too, by its own mark, and is nothing to wait for.
+      if (holding && argv[1] === "network" && argv[2] === "ls" && argv.includes(`label=${RUNNER_LABEL_KEY}`)) {
         holding = false;
         release();
         await appeared;
