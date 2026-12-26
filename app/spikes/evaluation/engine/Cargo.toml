@@ -1,0 +1,26 @@
+[package]
+name = "eval-engine"
+description = "The evaluation gate's throw-away engine: one subcommand per macOS assumption (E-09 to E-12, E-16, E-17)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+eval-native.workspace = true
+rm-protocol.workspace = true
+rm-platform.workspace = true
+rm-engine.workspace = true
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt", "time", "macros", "sync", "net"] }
+tokio-util = { version = "0.7", default-features = false }
+
+[dev-dependencies]
+rm-testing.workspace = true
+tokio = { version = "1", features = ["test-util"] }
+
+[lints]
+workspace = true

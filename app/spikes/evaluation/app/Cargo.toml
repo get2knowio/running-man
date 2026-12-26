@@ -1,0 +1,46 @@
+[package]
+name = "eval-app"
+description = "The evaluation gate's throw-away menu bar app: an egui window and a tray-icon status item (E-01 to E-08, E-13)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# `--renderer wgpu` (Metal), for E-08 if the default renderer is poor. Off by default: it is a large build.
+wgpu = ["eframe/wgpu"]
+
+[dependencies]
+eval-native.workspace = true
+rm-protocol.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+
+# The status item and what AppKit knows exist on macOS only.
+[target.'cfg(target_os = "macos")'.dependencies]
+# AccessKit is what gives the window an accessibility tree for VoiceOver (E-07).
+eframe = { version = "0.38", default-features = false, features = ["accesskit"] }
+tray-icon = { version = "0.29", default-features = false }
+winit = { version = "0.30", default-features = false }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSAccessibilityProtocols",
+  "NSAppearance",
+  "NSApplication",
+  "NSButton",
+  "NSControl",
+  "NSResponder",
+  "NSRunningApplication",
+  "NSScreen",
+  "NSStatusBarButton",
+  "NSStatusItem",
+  "NSView",
+] }
+
+# So that the window's code is compiled, linted and linked where the tests run.
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["x11"] }
+
+[lints]
+workspace = true
