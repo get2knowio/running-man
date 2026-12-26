@@ -101,3 +101,14 @@ Every successful change writes one change-record entry. No route ever returns a 
 2. `GET` routes never contact GitHub or a usage source on the caller's behalf except `GET /api/github/installations` and `GET /api/github/repos`; everything else is served from the last readings.
 3. With no write access to variables, no route writes to GitHub and every route of 0.4.0 behaves as in 0.4.0.
 4. A response that includes a figure worked out by Running Man marks it `basis: "estimate"` with the rate and minutes used.
+
+## Corrections made during implementation
+
+1. **There is no CSRF header in this application** and none was added: operator requests are authenticated by the proxy's identity header exactly as in 0.4.0. Nothing in this feature depends on one.
+2. **Errors not listed above**: `422 installation_not_accepted` (a repository of an installation the operator has not accepted), `404 unknown_installation`, `404 unknown_destination`, `409 not_applicable` (a switch-back time while new jobs go to own runners, or before the switch was ever read). `destination_limit` is `409`, as the table says.
+3. **`PUT /api/cloud/variable-name`** is refused with `409 cloud_switch_on` unless the last reading is own runners, and with `409 cloud_state_unknown` when the state cannot be told; it is allowed when the switch has never been read (nothing can be on that Running Man put there).
+4. **`PUT /api/github/repo`** takes `installationId` only to choose a repository of another accepted installation, and `leaveVariable: true` to leave a repository whose switch is not on own runners (`409 cloud_switch_on` or `409 cloud_state_unknown` without it). Leaving a repository is done by choosing another; `repoId: null` is `400`.
+5. **`PUT /api/cloud/github-usage`**: moving away from `token` removes the stored token. One change-record entry is written per request: `credential_saved` when a token was stored, otherwise `usage_source_changed`.
+6. **`/github-app/installed`**: with `setup_action=update` and no state of ours (GitHub's return after a permission was approved) it redirects to `/settings?github_app_updated=1` and acts on nothing. A further installation of an existing App redirects to `/settings?github_app_installed=1`; it is listed and not used until accepted.
+7. **`GET /api/cloud/evidence`** takes `since` (milliseconds) and `includeNames=1`.
+8. **Confirmations of a switch** are named by the server: the first request answers `409 confirmation_required` with `needed` and `details`, and the dashboard asks for exactly those. The dashboard does not compute them itself.

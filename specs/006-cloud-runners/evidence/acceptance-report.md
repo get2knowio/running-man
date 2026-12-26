@@ -1,6 +1,6 @@
 # Acceptance Report: Cloud Runner Switch and Spend Against a Budget
 
-> **Summary: NOT YET ACCEPTED.** The feature is not implemented and no acceptance run has been carried out. Every live row below reads **LIVE VALIDATION PENDING**. This file is the template the run fills in.
+> **Summary: NOT YET ACCEPTED.** The feature is implemented and its simulated checks (section 3) were run on 2026-12-26. No acceptance run has been carried out against GitHub, a Mac or a provider. Every live row below reads **LIVE VALIDATION PENDING**. No simulated row stands in for a live one.
 
 Status values: `PASSED` · `FAILED` · `BLOCKED` (could not be carried out — give the reason) · `PENDING` (not yet attempted). A row is **live** if it was observed on a real installation against GitHub and **simulated** if it comes from the automated suite running against stand-ins. A simulated row never changes the status of a live row.
 
@@ -57,21 +57,21 @@ Job links are written as `<owner>/<repo>/actions/runs/<id>`.
 
 ## 3. Simulated checks
 
-Filled in from the automated suite when the feature is implemented. Until then: **none run.**
+Filled in from the automated suite run of 2026-12-26 (Linux x86_64, Bun 1.4.5; counts in [README.md](./README.md)). Every row is **simulated**: a fake GitHub, fake usage sources, a controllable clock.
 
 | Id | What the suite shows | Where | Status |
 | --- | --- | --- | --- |
-| S-01 | The nine acceptance steps of User Story 9, in order, against the fakes | `tests/integration/cloud-acceptance.test.ts` | PENDING |
-| S-02 | State table of the switch variable, every row | `shared/cloud.test.ts` | PENDING |
-| S-03 | An unrecognised value survives every tick; only the three stated paths replace it | `tests/integration/cloud.test.ts` | PENDING |
-| S-04 | No forbidden request to GitHub in the whole suite | `tests/integration/cloud.test.ts` | PENDING |
-| S-05 | Switch-back: due, overdue, after restart | `src/core/cloud-guards.test.ts` | PENDING |
-| S-06 | Budget action once per budget per period; estimate-based action says so | `src/core/cloud-guards.test.ts`, `src/core/spend.test.ts` | PENDING |
-| S-07 | Every figure has source, basis and reading time; a failed reading is never zero | `src/core/spend.test.ts` | PENDING |
-| S-08 | At most 600 requests an hour; the variable reading starves last | `src/core/request-budget.test.ts` | PENDING |
-| S-09 | Without the permission every 0.4.0 suite passes unchanged | whole suite | PENDING |
-| S-10 | No credential in any response, log, change record or export | `tests/integration/security.test.ts` | PENDING |
-| S-11 | Upgrade from a 0.4.0 database writes nothing to GitHub | `tests/integration/upgrade.test.ts` | PENDING |
+| S-01 | The nine acceptance steps of User Story 9, in order, against the fakes | `tests/integration/cloud-acceptance.test.ts` | PASSED (simulated) 2026-12-26 |
+| S-02 | State table of the switch variable, every row | `shared/cloud.test.ts` | PASSED (simulated) 2026-12-26 |
+| S-03 | An unrecognised value survives every tick; only the three stated paths replace it | `tests/integration/cloud.test.ts` | PASSED (simulated) 2026-12-26 |
+| S-04 | No forbidden request to GitHub in the whole suite | `tests/integration/cloud.test.ts` | PASSED (simulated) 2026-12-26 |
+| S-05 | Switch-back: due, overdue, after restart | `src/core/cloud-guards.test.ts` | PASSED (simulated) 2026-12-26 |
+| S-06 | Budget action once per budget per period; estimate-based action says so | `src/core/cloud-guards.test.ts`, `src/core/spend.test.ts` | PASSED (simulated) 2026-12-26 |
+| S-07 | Every figure has source, basis and reading time; a failed reading is never zero | `src/core/spend.test.ts` | PASSED (simulated) 2026-12-26 |
+| S-08 | At most 600 requests an hour, also over a simulated day with jobs queued; the variable reading starves last | `src/core/request-budget.test.ts`, `tests/integration/cloud.test.ts` | PASSED (simulated) 2026-12-26 |
+| S-09 | Without the permission every 0.4.0 suite passes unchanged | whole suite | PASSED (simulated) 2026-12-26, with the two exceptions in section 5 |
+| S-10 | No credential in any response, log, change record or export | `tests/integration/security.test.ts` | PASSED (simulated) 2026-12-26 |
+| S-11 | Upgrade from a 0.4.0 database writes nothing to GitHub | `tests/integration/upgrade.test.ts` | PASSED (simulated) 2026-12-26 |
 
 ## 4. Blocked checks
 
@@ -83,4 +83,6 @@ For each *finding* row: what was observed, and which line of `research.md`, `doc
 
 | Check | Finding | Corrected where |
 | --- | --- | --- |
-| — | — | — |
+| S-09 (simulated) | One test of the whole suite fails: `worker/loop-recovery.test.ts` "a launch whose container appears while the Mac is being listed is not lost sight of". It fails the same way without this feature, is timing-sensitive, and `worker/` is unchanged here. | Not corrected here; fixed separately. |
+| S-09 (simulated) | A few assertions of earlier suites were changed because the feature deliberately changes what they describe (manifest permissions, repository list entries, the client's route list, the version). None concerns runners, capacity, draining, recovery or the worker protocol. | Listed in [README.md](./README.md) "Automated test run". |
+| design (simulated) | Corrections to the design documents found while building. | `data-model.md`, `contracts/operator-api.md`, `contracts/github-port.md`: "Corrections made during implementation". |

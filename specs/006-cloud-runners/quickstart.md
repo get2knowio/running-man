@@ -19,7 +19,8 @@ Expected: all green, including every suite of 002–004 **without edits to their
 
 | What | Where |
 | --- | --- |
-| The state table of [contracts/switch-variable.md](./contracts/switch-variable.md), row by row; label-set comparison; job classification; minutes; budgets; permission comparison | `shared/cloud.test.ts` |
+| The state table of [contracts/switch-variable.md](./contracts/switch-variable.md), row by row; label-set comparison; job classification; permission comparison | `shared/cloud.test.ts` |
+| Minutes, figures, totals, budgets and thresholds as pure rules | `shared/spend.test.ts` |
 | The neutral usage format, field by field | `shared/usage-format.test.ts` |
 | Migration 6 from a 0.4.0 database; nothing is written to GitHub by an upgrade | `src/db/schema.test.ts`, `tests/integration/upgrade.test.ts` |
 | Choose, read back, unconfirmed, refused; outside change; unrecognised left alone; own = absent | `src/core/cloud-switch.test.ts`, `tests/integration/cloud.test.ts` |
@@ -97,5 +98,5 @@ Follow [evidence/README.md](./evidence/README.md): save the export, run `bun scr
 
 | Section | Status |
 | --- | --- |
-| A. Automated | Not yet run — the feature is not implemented. |
+| A. Automated | Run on 2026-12-26 — **simulated only**. Counts in [evidence/README.md](./evidence/README.md). |
 | B. Live acceptance | **LIVE VALIDATION PENDING** — every row. |

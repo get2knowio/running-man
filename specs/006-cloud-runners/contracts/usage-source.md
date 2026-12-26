@@ -36,6 +36,7 @@ A source never returns an estimate. A failure never becomes a reading of zero (F
 | Mapping | `minutes` = Σ quantity · `valueMicros` = Σ gross amount · `billedMicros` = Σ net amount · `coveredMicros` = Σ discount amount · `byCategory` = per SKU · `byRepository` = per repository name · `byWorkflow` = `null` (GitHub's interface does not report it). |
 | Rejected as `inconsistent` | An item whose gross − discount differs from net by more than one micro-dollar per item, or any negative figure. |
 | Basis shown | reported — "GitHub billing, account `<name>`". |
+| `appliesAt` | The time of the reading: GitHub's interface gives no "as of" time. |
 
 A credential route is shown as working only after a reading through it has succeeded.
 
@@ -89,7 +90,7 @@ Nothing is read. The destination's spend is "unknown — not reported" and only 
 
 ## The estimate (not a source)
 
-Computed by `shared/cloud.ts`, never stored as a reading: observed job minutes for the destination in the connected repository this period × the destination's declared rate. Always shown with the word "estimate", the rate, the minutes, and "connected repository only" (FR-040).
+Computed by `shared/spend.ts`, never stored as a reading: observed job minutes for the destination in the connected repository this period × the destination's declared rate. Always shown with the word "estimate", the rate, the minutes, and "connected repository only" (FR-040).
 
 ## Credentials
 

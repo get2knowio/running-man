@@ -45,3 +45,8 @@ A test asserts that the fake recorded none of the forbidden calls across the who
 - Installations with `account`, `target_type`, `repository_selection`, `permissions`, `suspended`; the App's `owner` and requested `permissions`.
 - Organization billing usage items per month; switches for `not_permitted` and `unreachable` per method.
 - A log of every request, by method, for the request-budget and "never makes" tests.
+
+## Corrections made during implementation
+
+1. `listInstallations` and `getApp` are on `GitHubPort` and delegate to the credential store, which holds the App's key and signs as the App; they are not installation-token requests.
+2. Workflow runs are listed one page at a time (50 runs) and a run's jobs one page (100 jobs). A repository with more than 50 runs queued or in progress at once, or a run with more than 100 jobs, is observed incompletely; the availability card then counts fewer waiting jobs than GitHub holds. Following further pages within the request budget is deferred work.

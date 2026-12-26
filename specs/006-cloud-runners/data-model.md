@@ -34,7 +34,7 @@ What the operator has accepted. The live list always comes from GitHub; this tab
 | --- | --- | --- |
 | `id` | INTEGER PRIMARY KEY | GitHub's installation id. |
 | `account_login` | TEXT NOT NULL | As GitHub reported it when accepted. |
-| `account_type` | TEXT NOT NULL | `CHECK (account_type IN ('User','Organization'))` — GitHub's `target_type`, stored as read. |
+| `account_type` | TEXT, nullable | `CHECK (account_type IS NULL OR account_type IN ('User','Organization'))` — GitHub's `target_type`, stored as read. `NULL` for the installation seeded by the migration, whose kind is not known until GitHub is next asked (the migration contacts nothing). |
 | `accepted_at` | INTEGER NOT NULL | |
 | `accepted_by` | TEXT NOT NULL | Operator identity, or `'upgrade'`. |
 | `gone_at` | INTEGER, nullable | First time GitHub's list no longer contained it. A gone installation is never used. |
@@ -172,7 +172,7 @@ One row per job attempt of the connected repository that the observer has seen.
 | `html_url` | TEXT | |
 | `labels` | TEXT NOT NULL | JSON array, exactly as GitHub lists them (at most 20 kept). |
 | `asked_for` | TEXT NOT NULL | `own`, `dst:<id>` or `other` — `classifyLabels` applied **when first observed** and never re-derived, so later edits of destinations do not rewrite history. |
-| `routed` | INTEGER, nullable | 1 = the labels are what the switch held when the job was queued (or the own-runner labels while it read `own`); 0 = not routed by the switch (FR-022); `NULL` = the state at that time is not known. |
+| `routed` | INTEGER, nullable | 1 = the labels are what the switch held when the job was queued (or the own-runner labels while it read `own`); 0 = not routed by the switch (FR-022); `NULL` = the state at that time is not known. A job stays `NULL` until a good reading at or after its creation time exists (an outside change may not have been read yet when the job is first seen); it is settled then, or left `NULL` when no such reading arrives within 15 minutes. |
 | `status` | TEXT NOT NULL | `CHECK (status IN ('queued','in_progress','completed'))`; anything else GitHub returns is stored as `queued` only if no runner is assigned, otherwise ignored. |
 | `conclusion` | TEXT, nullable | |
 | `created_at` | INTEGER NOT NULL | When the job was queued (research 4.8). |
@@ -273,3 +273,21 @@ cloud: {
 - `access`: the permission comparison for the installation in use.
 
 Never included: any token, credential, usage address, account or repository name (unless `includeNames=1`), operator identity, or GitHub's raw error text.
+
+## Corrections made during implementation
+
+Where the build found this document incomplete or wrong. The text above was changed where a single sentence was at fault; the rest is recorded here.
+
+1. **Reading times are strictly increasing.** `cloud_settings.good_at` is `max(clock, previous good_at + 1)`, so two readings in the same millisecond are still ordered and a second switch request that was shown the older one is refused as `state_changed`. `reading_attempt_at` keeps the clock time. `good_at` may therefore be 1 ms after the clock.
+2. **`github_installations.account_type` is nullable** (see the table).
+3. **`job_observations.routed` is settled late** (see the table).
+4. **`Figure.enteredBy`** was added to the figure of the spend view: who entered a figure of basis `entered`; `null` otherwise.
+5. **The estimate is computed in `shared/spend.ts`**, with the rest of the spend rules, not in `shared/cloud.ts`.
+6. **`appliesAt` of a GitHub billing reading is the time it was read**: GitHub's interface gives no "as of" time.
+7. **Coverage of own-runner minutes** (`complete_since`): set when the observer first completes a pass over the connected repository; reset when the repository changes or when the observer has been behind for more than the look-back window, so that minutes are never presented as complete across a gap.
+8. **`access_changed` is not recorded for the first reading** (unknown → none/read/write): there was no earlier access to change from.
+9. **Redacted evidence**: without `includeNames`, a variable value and a previous value appear only as their lengths (`valueLength`, `previousValueLength`), since a value is a list of labels and labels can name a provider or an account.
+10. **An accepted installation that GitHub lists again is no longer marked gone.** GitHub does not reuse installation ids, so the same id is the same installation.
+11. **"A cloud destination would help"** needs at least one defined destination (see Availability).
+12. **Destinations are listed in the order they were created** (`created_at`, then row order): ids are random and must not decide the order.
+13. **Events of one switch.** A switch through the dashboard writes `switch_requested` and then `switch_confirmed` (or `switch_unconfirmed` / `switch_refused`), and `overbudget_confirmed` first when the operator confirmed a reached budget. `switch_confirmed` and the automatic switch-back carry `previousValue` when the state replaced was unrecognised.

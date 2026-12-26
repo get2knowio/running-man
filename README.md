@@ -25,12 +25,35 @@ The [operator guide](docs/operator-guide.md) goes from a clean machine to comple
 
 **Status: not yet qualified — see the [qualification report](specs/004-sleep-recovery-qualification/evidence/qualification-report.md).** The [qualification procedure](docs/qualification.md) has not been carried out.
 
+## Cloud runners and spend
+
+From 0.5.0 the dashboard can send the new jobs of the connected repository to
+GitHub's hosted runners or to another provider's, and back, and reports what
+that cost against a budget. It does so by setting and removing one Actions
+variable that your workflows read in `runs-on`; own runners are the state in
+which the variable does not exist. See [docs/cloud-runners.md](docs/cloud-runners.md).
+
+- The switch is a routing aid, **not a security boundary**: a workflow can name
+  a cloud label directly. A change affects only jobs queued afterwards.
+- It needs one more App permission, "Variables: Read and write", which covers
+  every Actions variable of the repositories the App is installed on. Running
+  Man reads, sets and removes only the one variable. It can be added to an
+  existing App without re-creating it, and everything else works without it.
+- Destinations, labels, rates and budgets are what you declare. No provider is
+  built in.
+- Spend figures lag, every figure is shown with its basis (reported, entered by
+  hand, estimate or unknown), and the budget action is not a cap.
+- A read-only token for GitHub's billing figures and a credential for a usage
+  address may be stored: encrypted with `APP_SECRET`, write-only, never logged.
+
+**Status: not yet accepted — see the [acceptance report](specs/006-cloud-runners/evidence/acceptance-report.md).** No live check has been carried out.
+
 ## Environment variables
 
 | Variable | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `APP_URL` | Yes | — | Browser-visible `https://` URL of the dashboard (GitHub App callbacks). |
-| `APP_SECRET` | Yes | — | Stable random secret that encrypts the GitHub App private key at rest. |
+| `APP_SECRET` | Yes | — | Stable random secret that encrypts the GitHub App private key and any stored usage credential at rest. |
 | `WORKER_URL` | No | `APP_URL` | URL the Mac uses to reach the server; embedded in pairing tokens. Must be `https://` (loopback `http://` allowed for development). |
 | `FORWARD_AUTH_ENABLED` | Yes | `false` | Must be `true` to trust the proxy-injected operator identity. Otherwise every operator route is refused. |
 | `FORWARD_AUTH_HEADER` | No | `Remote-User` | Header carrying the operator identity. |
@@ -40,6 +63,8 @@ The [operator guide](docs/operator-guide.md) goes from a clean machine to comple
 | `PORT` | No | `3000` | Listen port. |
 | `DATA_DIR` | No | `/app/data` | Directory holding the SQLite database. |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn` or `error`. |
+
+The cloud switch added no environment variable.
 
 Your proxy must authenticate the operator for everything except `/worker/v1/` and
 `/health`, strip client-supplied identity headers, and be the only path to the app.
