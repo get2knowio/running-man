@@ -85,6 +85,7 @@ export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
       engine: { available: true, observed: 'local, linux/aarch64', reason: null, reportedAt: 1 },
       reconcile: { state: 'complete', reason: null, since: null },
       lastCheck: null,
+      isolation: { result: 'isolated', observed: 'same network: connection refused (the peer answered); other network: no answer (timed out)', at: 1 },
     },
     capacity: capacityView(),
     runners: [],

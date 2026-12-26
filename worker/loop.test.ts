@@ -6,7 +6,7 @@ import { cli, pairingToken } from "./harness";
 import { EXIT, main } from "./main";
 import { getPairedHost } from "../src/db/hosts";
 import { launchGate } from "../src/core/reconcile";
-import { loadLastContact, loadState } from "./state";
+import { loadLastContact, loadLastIsolation, loadState } from "./state";
 import { FakeMac, until } from "./testing";
 
 /** Until the worker has reconciled and passed the preflight, nothing may be started. */
@@ -175,11 +175,15 @@ describe("run", () => {
 
   test("leaves a marked container it has no record of, and says so", async () => {
     const mac = new FakeMac();
-    mac.place({ name: "rm-old-abcdef", runnerId: "rnr_old" });
+    const placed = mac.place({ name: "rm-old-abcdef", runnerId: "rnr_old" });
     const { c, finish } = await running(mac);
     await finish();
     expect(mac.containers.size).toBe(1);
-    expect(mac.dockerCalls.filter((call) => call[1] === "rm")).toHaveLength(0);
+    // The isolation probe removes its own container, by id; nothing else is removed.
+    const removed = mac.dockerCalls.filter((call) => call[1] === "rm").map((call) => call.at(-1));
+    expect(removed).not.toContain(placed.id);
+    expect(removed).not.toContain(placed.name);
+    expect(removed.every((id) => /^p\d+$/.test(id!))).toBe(true);
     expect(c.output()).toContain("Left alone");
   });
 
@@ -382,6 +386,30 @@ describe("run with several runners", () => {
     expect(context.mac.runnerRuns).toHaveLength(2);
     expect(context.mac.containers.size).toBe(2);
   }
+
+  test("reports that runners can reach each other, warns, and still runs as many as were asked for", async () => {
+    const mac = new FakeMac();
+    mac.crossNetwork = "refused";
+    const { h, c, finish } = await pooled(2, mac);
+    expect((await view(h)).host!.isolation).toMatchObject({ result: "not_isolated" });
+    expect((await view(h)).capacity).toMatchObject({ target: 2, effective: 2 });
+    expect(mac.runnerRuns).toHaveLength(2);
+    expect(c.output()).toContain("can reach each other over the network");
+    expect((await loadLastIsolation(c.io.home))?.result).toBe("not_isolated");
+    // A probe is not a runner: nothing of it was counted, reported or left.
+    expect(present(mac)).toHaveLength(2);
+    expect(mac.probeContainers.size + mac.probeNetworks.size).toBe(0);
+    await finish();
+  });
+
+  test("measures isolation with the checks, not with each launch", async () => {
+    const { mac, finish } = await pooled(2);
+    const probes = mac.dockerCalls.filter((call) => call[1] === "run" && call.includes("-d"));
+    // One check since the worker started, two launches.
+    expect(probes).toHaveLength(1);
+    expect(mac.runnerRuns).toHaveLength(2);
+    await finish();
+  });
 
   test("declines a start beyond the limit without claiming it", async () => {
     const context = await twoUp();

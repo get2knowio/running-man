@@ -1,6 +1,6 @@
 # Qualification Report: Running Man single-Mac ARM64 MVP
 
-> **Summary: NOT YET QUALIFIED.** No live check has been carried out. Every live row below reads **PENDING**. This file is the template the qualification run fills in ([quickstart.md](../quickstart.md) section B).
+> **Summary: NOT YET QUALIFIED.** No qualification run has been carried out. Every live row below reads **PENDING**, except Q-07, which records one two-slot run as the operator reported it (not verified by us) and reads **FAILED** on isolation between runners. This file is the template the qualification run fills in ([quickstart.md](../quickstart.md) section B).
 
 Status values: `PASSED` · `FAILED` · `BLOCKED` (could not be carried out — give the reason) · `PENDING` (not yet attempted). A row is **live** if it was observed on a real installation and **simulated** if it comes from the automated suite running against stand-ins. A simulated row never changes the status of a live one.
 
@@ -37,7 +37,7 @@ Job links are written as `<owner>/<repo>/actions/runs/<id>`. **G / D / R** are t
 | Q-04 | Smoke job (002 quickstart B) — issue #16 | proof workflow passes on the named runner: Linux / ARM64 / aarch64; counts equal | — | — | — | live | **PENDING** | 002 SC-001 |
 | Q-05 | amd64-only image refused (002 quickstart C) — issue #16 | refused with the image reason; zero runners in GitHub | — | — | — | live | **PENDING** | 002 SC-004 |
 | Q-06 | Representative trusted ARM64 build after the smoke job | native build and tests pass; AArch64 build product | — | — | — | live | **PENDING** | SC-016 |
-| Q-07 | Two-slot behaviour (003 quickstart B, steps 1–13) | as 003's evidence table | — | — | — | live | **PENDING** | 003 SC-001…SC-013 |
+| Q-07 | Two-slot behaviour (003 quickstart B, steps 1–13) | as 003's evidence table | **Reported by the operator, not verified by us** (2026-12-25, 0.4.0 from `6f8fef4`, OrbStack, server on the same Mac; details in 003 `evidence/README.md`). Steps 2–5 and 7–12 as expected; step 13 ended drained, done by freezing the worker (`SIGSTOP`/`SIGCONT`) instead of Wi-Fi off. **Step 6 failed on network isolation**: a connection from one runner container to the other was refused at once, so the other answered. Not attempted, still **PENDING**: the `422 above_local_maximum` refusal (step 1) and the count of host token and server address in a runner's environment (step 6) | — | — | live | **FAILED** (step 6, isolation between runners, on this engine); steps 1 and 6 partly **PENDING** | 003 SC-001…SC-013 |
 | Q-08 | Sleep 3 min with two idle runners | offline ≤ 90 s with last-known state; same two runners kept; G=D=R=2 | — | — | — | live | **PENDING** | SC-001, SC-007 |
 | Q-09 | Sleep 30 min with two idle runners | withdrawn at 10 min; leftovers removed first; two new runners ≤ 3 min; never > 2 | — | — | — | live | **PENDING** | SC-002 |
 | Q-10 | Sleep 1 min during a job | job survives on the same runner, `success` | — | — | — | live | **PENDING** | SC-003 |

@@ -101,6 +101,8 @@ button:disabled { cursor: not-allowed; }
 .status-danger { color: var(--danger); background: #fae8e5; }
 .status-warning { color: var(--warning); background: #fff0d7; }
 .status-muted { color: #666b64; background: #e8e9e3; }
+/* Filled, and another hue: at work, and not to be taken for idle at a glance. White on --info is 5.6:1. */
+.status-busy { color: #fff; background: var(--info); }
 .empty-state, .loading-state { min-height: 360px; display: grid; place-items: center; padding: 3rem; text-align: center; border: 1px dashed #b9bbb3; border-radius: var(--radius); }
 .empty-state h2 { margin: 0; font-size: clamp(1.7rem, 4vw, 2.8rem); letter-spacing: -.045em; }
 .empty-state p { max-width: 470px; color: var(--muted); line-height: 1.6; }

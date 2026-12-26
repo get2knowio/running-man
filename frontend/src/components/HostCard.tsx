@@ -7,6 +7,13 @@ import { formatTime } from './format'
 import PairDialog from './PairDialog'
 import RevokeDialog from './RevokeDialog'
 
+/** Measured on the Mac with two throwaway containers; information, not a limit. */
+const ISOLATION_LABELS = {
+  isolated: 'runners cannot reach each other',
+  not_isolated: 'runners can reach each other',
+  unknown: 'could not be checked',
+} as const
+
 export default function HostCard() {
   const { snapshot, apply } = useAppState()
   const [offer, setOffer] = useState<PairingOffer | null>(null)
@@ -84,6 +91,15 @@ export default function HostCard() {
               </dd>
             </div>
             <div><dt>Local maximum</dt><dd>{host.maxRunners}{host.maxRunnersKnown ? '' : ' (not reported)'}</dd></div>
+            <div>
+              <dt>Runner isolation</dt>
+              <dd>
+                {host.isolation === null
+                  ? 'not measured'
+                  : `${ISOLATION_LABELS[host.isolation.result]} · measured ${formatTime(host.isolation.at)}`}
+                {host.isolation?.observed && <div>{host.isolation.observed}</div>}
+              </dd>
+            </div>
             <div>
               <dt>Last check</dt>
               <dd>

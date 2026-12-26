@@ -6,6 +6,7 @@ import { homedir } from "os";
 import { DEFAULT_RUNNER_IMAGE, isValidImageRef } from "../shared/labels";
 import { decodePairingToken, isLoopbackUrl } from "../shared/protocol";
 import { VERSION } from "../shared/version";
+import { ISOLATION_NOT_MEASURED, ISOLATION_SENTENCES, isolationNotice, type Isolation } from "../shared/isolation";
 import { CHECK_TITLES, evaluate } from "../shared/verification";
 import { createWorkerClient, WorkerApiError, type FetchLike } from "./client";
 import { bunCommandRunner, type CommandRunner } from "./exec";
@@ -15,6 +16,7 @@ import { createDocker, parseContainerList } from "./docker";
 import { createJournal } from "./journal";
 import { createKeychain } from "./keychain";
 import { collectFacts, describeHost } from "./facts";
+import { measureIsolation } from "./isolation";
 import { limitPath, readLimit, writeLimit } from "./limits";
 import { CredentialRefused, runLoop } from "./loop";
 import {
@@ -31,9 +33,11 @@ import {
   acquireRunLock,
   deleteState,
   loadLastContact,
+  loadLastIsolation,
   loadLastReconciliation,
   loadState,
   saveLastContact,
+  saveLastIsolation,
   saveLastReconciliation,
   saveState,
   statePath,
@@ -128,6 +132,18 @@ async function pair(
   }
 }
 
+/** Never FAIL: the result decides nothing. */
+const ISOLATION_MARKS = { isolated: "INFO", not_isolated: "WARN", unknown: "NOTE" } as const;
+const ISOLATION_TITLE = "Runners kept apart on the network";
+
+/** What `limit` and `status` say about more than one runner, from the latest measurement on this Mac. */
+async function isolationAdvice(io: Io, wanted: number): Promise<string | null> {
+  const notice = isolationNotice(await loadLastIsolation(io.home), wanted);
+  if (!notice) return null;
+  const how = notice.text === ISOLATION_NOT_MEASURED ? " `running-man-worker check` measures it." : "";
+  return `${notice.level === "warning" ? "Warning" : "Note"}: ${notice.text}${how}`;
+}
+
 async function check(io: Io, imageRef: string, asJson: boolean): Promise<number> {
   if (!isValidImageRef(imageRef)) {
     io.err("That is not a valid image reference.");
@@ -135,14 +151,25 @@ async function check(io: Io, imageRef: string, asJson: boolean): Promise<number>
   }
   const facts = await collectFacts(io.runner, { imageRef, env: io.env, processArch: io.processArch });
   const verdict = evaluate(facts);
+  // Information, never a refusal: one runner at a time has nothing to be kept apart from.
+  let isolation: Isolation | null = null;
+  if (verdict.pass && facts.image.id) {
+    const now = io.clocks?.wall ?? Date.now;
+    isolation = await measureIsolation(createDocker(io.runner), { imageId: facts.image.id, now });
+    await saveLastIsolation(io.home, { ...isolation, at: now() }).catch(() => {});
+  }
   if (asJson) {
-    io.out(JSON.stringify(facts, null, 2));
+    io.out(JSON.stringify(isolation ? { ...facts, isolation } : facts, null, 2));
   } else {
     const marks = { pass: "PASS", fail: "FAIL", skipped: "SKIP" } as const;
     for (const result of verdict.checks) {
       io.out(`${marks[result.status]}  ${CHECK_TITLES[result.check]}: ${result.observed}${result.code ? ` [${result.code}]` : ""}`);
     }
+    if (isolation) {
+      io.out(`${ISOLATION_MARKS[isolation.result]}  ${ISOLATION_TITLE}: ${isolation.result.replace("_", " ")} (${isolation.observed})`);
+    }
     io.out(verdict.pass ? "Ready: this Mac can run a native linux/arm64 runner." : `Refused: ${verdict.reasons[0]!.message}`);
+    if (isolation && isolation.result !== "isolated") io.out(`${isolation.result === "not_isolated" ? "Warning" : "Note"}: ${ISOLATION_SENTENCES[isolation.result]}`);
   }
   return verdict.pass ? EXIT.ok : EXIT.checkFailed;
 }
@@ -196,6 +223,7 @@ async function run(io: Io): Promise<number> {
       // Only `status` reads these; failing to write them must not end the run.
       onContact: (ok, text) => saveLastContact(io.home, { at: Date.now(), ok, message: text }).catch(() => {}),
       onReconciled: (cause) => saveLastReconciliation(io.home, { at: Date.now(), cause }).catch(() => {}),
+      onIsolation: (isolation) => saveLastIsolation(io.home, { ...isolation, at: Date.now() }).catch(() => {}),
     });
     out("Stopped.");
     return EXIT.ok;
@@ -289,17 +317,29 @@ async function limit(io: Io, value: string | undefined): Promise<number> {
     }
     await writeLimit(io.home, Number(value));
     io.out(`This Mac now allows at most ${value} runner(s) at once.`);
+    // Said, not enforced: how many run together is the Mac owner's decision.
+    const advice = await isolationAdvice(io, Number(value));
+    if (advice) io.err(advice);
     return EXIT.ok;
   }
   const current = await readLimit(io.home);
   if (current.warning) io.err(current.warning);
   io.out(`This Mac allows at most ${current.maxRunners} runner(s) at once.`);
   io.out(`Stored in: ${limitPath(io.home)}`);
+  const advice = await isolationAdvice(io, current.maxRunners);
+  if (advice) io.err(advice);
   return EXIT.ok;
 }
 
 async function localState(io: Io): Promise<void> {
   io.out(`Local maximum: ${(await readLimit(io.home)).maxRunners}`);
+  const isolation = await loadLastIsolation(io.home);
+  io.out(
+    isolation
+      ? `Runner isolation: ${isolation.result.replace("_", " ")} (${isolation.observed}; measured ${new Date(isolation.at).toISOString()})`
+      : "Runner isolation: not measured (`check` measures it)"
+  );
+  if (isolation && isolation.result !== "isolated") io.out(`  ${ISOLATION_SENTENCES[isolation.result]}`);
   const listed = await createDocker(io.runner).list();
   io.out(`Runner containers: ${listed.exitCode === 0 ? parseContainerList(listed.stdout).length : "unknown (the engine did not answer)"}`);
 }

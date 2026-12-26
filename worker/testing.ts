@@ -49,6 +49,11 @@ export class FakeMac implements CommandRunner {
   /** Make the next `docker run` of a runner fail like the daemon would. */
   runFailure: string | null = null;
   private counter = 0;
+  /** What an attempt to reach a container on another network meets. Within one network the peer always answers. */
+  crossNetwork: "timeout" | "refused" | "connected" | "no_route" = "timeout";
+  /** Isolation-probe networks and containers, by id, with the stamp they were marked with. */
+  probeNetworks = new Map<string, string>();
+  probeContainers = new Map<string, { stamp: string; network: string }>();
   private waiting = new Map<string, Array<(code: number) => void>>();
   /** Login Keychain items by `service account`. */
   keychain = new Map<string, string>();
@@ -198,6 +203,39 @@ export class FakeMac implements CommandRunner {
       }
       image.local = "arm64";
       return ok("Pulled\n");
+    }
+    const probeStamp = args.find((a) => a.startsWith("running-man.probe="))?.slice("running-man.probe=".length);
+    const probeFilter = args.includes("label=running-man.probe");
+    if (command === "run" && probeStamp !== undefined) {
+      const network = args[args.indexOf("--network") + 1]!;
+      if (!this.probeNetworks.has(network)) return failed(`docker: Error response from daemon: network ${network} not found`, 125);
+      if (args.includes("-d")) {
+        const id = `p${++this.counter}`;
+        this.probeContainers.set(id, { stamp: probeStamp, network });
+        return ok(`${id}\n`);
+      }
+      const address = args[args.length - 2]!;
+      const peer = [...this.probeContainers.values()][0];
+      const met = peer?.network === network ? "refused" : this.crossNetwork;
+      const refused = `${address}: connect: Connection refused\n${address}: line 1: /dev/tcp/${address}/9: Connection refused\n`;
+      const noRoute = `${address}: connect: No route to host\n${address}: line 1: /dev/tcp/${address}/9: No route to host\n`;
+      return ok({ refused: `${refused}exit=1\n`, connected: "exit=0\n", timeout: "exit=124\n", no_route: `${noRoute}exit=1\n` }[met]);
+    }
+    if (command === "inspect") return this.probeContainers.has(args[args.length - 1]!) ? ok("172.30.0.2\n") : failed("Error: No such object");
+    if (command === "ps" && probeFilter) return ok([...this.probeContainers].map(([id, c]) => `${id}\t${c.stamp}\n`).join(""));
+    if (command === "rm" && this.probeContainers.delete(args[args.length - 1]!)) return ok();
+    if (command === "network" && args[1] === "create" && probeStamp !== undefined) {
+      this.probeNetworks.set(args[args.length - 1]!, probeStamp);
+      return ok(`${args[args.length - 1]}\n`);
+    }
+    if (command === "network" && args[1] === "rm" && this.probeNetworks.has(args[args.length - 1]!)) {
+      const inUse = [...this.probeContainers.values()].some((c) => c.network === args[args.length - 1]);
+      if (inUse) return failed("Error response from daemon: network has active endpoints");
+      this.probeNetworks.delete(args[args.length - 1]!);
+      return ok();
+    }
+    if (command === "network" && args[1] === "ls" && probeFilter) {
+      return ok([...this.probeNetworks].map(([id, stamp]) => `${id}\t${stamp}\n`).join(""));
     }
     if (command === "run" && args.includes("--entrypoint")) {
       return ok(`path=/home/runner/bin/Runner.Listener\nuname=${this.binary.uname}\nelf=${this.binary.elf}\n`);

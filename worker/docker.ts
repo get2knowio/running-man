@@ -16,7 +16,21 @@ export const RUNNER_ENTRY_SCRIPT = "/home/runner/run.sh";
 /** The process the Actions runner starts for each job. */
 export const JOB_PROCESS = "Runner.Worker";
 
-/** One private network per runner, so job containers cannot reach each other. */
+/**
+ * Marks the throwaway containers and networks of the isolation probe, with the time
+ * they were made. Never the runner mark: a probe is not a runner and holds no slot.
+ */
+export const PROBE_LABEL_KEY = "running-man.probe";
+/** A port nothing listens on: an answer of any kind shows that the peer was reached. */
+export const PROBE_PORT = 9;
+export const PROBE_CONNECT_SECONDS = 3;
+/** The peer ends by itself, should the worker be stopped before it removes it. */
+const PROBE_PEER_SECONDS = 60;
+
+/**
+ * One network per runner. Whether that keeps runners apart depends on the engine,
+ * which is why it is measured (worker/isolation.ts) and not assumed.
+ */
 export const networkName = (runnerId: string) => `rm-${runnerId}`;
 
 const PROBE_SCRIPT = [
@@ -26,6 +40,9 @@ const PROBE_SCRIPT = [
   `echo "uname=$(uname -m)"`,
   `echo "elf=$(od -An -tx1 -j18 -N2 "$p")"`,
 ].join("; ");
+
+/** Address and port arrive as arguments, never spliced into the script. */
+const CONNECT_SCRIPT = `timeout ${PROBE_CONNECT_SECONDS} bash -c '</dev/tcp/$0/$1' "$1" "$2" 2>&1; echo "exit=$?"`;
 
 export function createDocker(runner: CommandRunner) {
   const docker = (args: string[], env?: Record<string, string>): Promise<CommandResult> =>
@@ -95,6 +112,51 @@ export function createDocker(runner: CommandRunner) {
       ]),
 
     top: (nameOrId: string) => docker(["top", nameOrId]),
+
+    // The isolation probe: two networks, one idle container, short-lived attempts to reach it.
+    probeNetworkCreate: (name: string, stamp: number) => docker(["network", "create", "--label", `${PROBE_LABEL_KEY}=${stamp}`, name]),
+    probePeer: (network: string, stamp: number, imageId: string) =>
+      docker([
+        "run",
+        "-d",
+        "--rm",
+        "--platform",
+        PLATFORM,
+        "--label",
+        `${PROBE_LABEL_KEY}=${stamp}`,
+        "--network",
+        network,
+        "--entrypoint",
+        "/bin/sh",
+        imageId,
+        "-c",
+        `sleep ${PROBE_PEER_SECONDS}`,
+      ]),
+    containerAddress: (containerId: string) =>
+      docker(["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", containerId]),
+    probeConnect: (network: string, stamp: number, imageId: string, address: string) =>
+      docker([
+        "run",
+        "--rm",
+        "--platform",
+        PLATFORM,
+        "--label",
+        `${PROBE_LABEL_KEY}=${stamp}`,
+        "--network",
+        network,
+        "--entrypoint",
+        "/bin/sh",
+        imageId,
+        "-c",
+        CONNECT_SCRIPT,
+        "probe",
+        address,
+        String(PROBE_PORT),
+      ]),
+    probeContainers: () =>
+      docker(["ps", "-a", "--filter", `label=${PROBE_LABEL_KEY}`, "--format", `{{.ID}}\t{{.Label "${PROBE_LABEL_KEY}"}}`]),
+    probeNetworks: () =>
+      docker(["network", "ls", "--filter", `label=${PROBE_LABEL_KEY}`, "--format", `{{.ID}}\t{{.Label "${PROBE_LABEL_KEY}"}}`]),
   };
 }
 
@@ -123,6 +185,10 @@ export function parseContainerList(stdout: string): ContainerItem[] {
 
 export const parseNetworkList = (stdout: string): NetworkItem[] =>
   rows(stdout).map(([networkId, runnerId]) => ({ networkId: networkId!, runnerId: runnerId ?? "" }));
+
+/** Probe containers or networks as listed: the id, and when the probe that made it began. */
+export const parseProbeList = (stdout: string): Array<{ id: string; stamp: number | null }> =>
+  rows(stdout).map(([id, stamp]) => ({ id: id!, stamp: /^\d+$/.test(stamp ?? "") ? Number(stamp) : null }));
 
 /** Whether `docker top` shows a job executing; "unknown" when its output cannot be read. */
 export function jobProcess(result: CommandResult): "running" | "none" | "unknown" {

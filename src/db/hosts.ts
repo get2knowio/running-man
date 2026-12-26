@@ -2,6 +2,7 @@
 import type { Database } from "bun:sqlite";
 import type { EngineReport, HostDescription, InventoryEntry, ParsedPoll } from "../../shared/protocol";
 import { HOST_TOKEN_PREFIX } from "../../shared/scrub";
+import type { Isolation } from "../../shared/isolation";
 import type { Facts } from "../../shared/verification";
 import { hashSecret, randomId, randomSecret } from "../secrets";
 
@@ -48,6 +49,8 @@ export interface Host {
   /** When a preflight is wanted; not before then. */
   checkRequestedAt: number | null;
   revokeReason: "unpaired" | "revoked" | null;
+  /** The latest measurement of whether runners here can reach each other; null when none was ever reported. */
+  isolation: (Isolation & { at: number }) | null;
 }
 
 interface HostRow {
@@ -77,6 +80,8 @@ interface HostRow {
   last_check_at: number | null;
   check_requested_at: number | null;
   revoke_reason: "unpaired" | "revoked" | null;
+  isolation: string | null;
+  isolation_at: number | null;
 }
 
 const toHost = (row: HostRow): Host => ({
@@ -106,6 +111,7 @@ const toHost = (row: HostRow): Host => ({
   lastCheckAt: row.last_check_at,
   checkRequestedAt: row.check_requested_at,
   revokeReason: row.revoke_reason,
+  isolation: row.isolation && row.isolation_at !== null ? { ...JSON.parse(row.isolation), at: row.isolation_at } : null,
 });
 
 export const isInContact = (host: Host, now: number) => host.lastSeenAt !== null && now - host.lastSeenAt <= CONTACT_WINDOW_MS;
@@ -249,6 +255,11 @@ export function storeCheck(db: Database, id: string, check: LastCheck, now: numb
     again,
     id,
   ]);
+}
+
+/** Kept until the next measurement: a check that could not get as far as measuring it says nothing about it. */
+export function storeIsolation(db: Database, id: string, isolation: Isolation, now: number): void {
+  db.run("UPDATE hosts SET isolation = ?, isolation_at = ? WHERE id = ?", [JSON.stringify(isolation), now, id]);
 }
 
 /** The measurements a reconciliation carried. */

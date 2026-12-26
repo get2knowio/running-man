@@ -1,9 +1,10 @@
 /** The early native-ARM64 check: measured on the Mac, judged here (research R10). Never a substitute for a launch's own. */
 import { CHECK_RESEND_MS, classify } from "../../shared/recovery";
 import type { ChecksRequest } from "../../shared/protocol";
+import { parseIsolation } from "../../shared/isolation";
 import { evaluate, parseFacts } from "../../shared/verification";
 import { appendHostEvent } from "../db/host-events";
-import { storeCheck, requestCheck, type Host } from "../db/hosts";
+import { storeCheck, storeIsolation, requestCheck, type Host } from "../db/hosts";
 import { getSettings } from "../db/settings";
 import { AppError, type Core } from "./context";
 import { applyVerdict, isImageUnread, noteCheckPassed, noteUnreadImage } from "./hold";
@@ -28,6 +29,14 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
   else if (reason && classify(reason.code) === "transient") again = now + CHECK_RESEND_MS;
   storeCheck(core.db, host.id, { imageRef, facts, trigger }, now, again);
   core.sent.delete(`check:${host.id}`);
+  // Recorded and shown; it decides nothing. How many runners run together is the operator's choice.
+  const isolation = parseIsolation(body.isolation);
+  if (isolation) {
+    storeIsolation(core.db, host.id, isolation, now);
+    if (isolation.result !== host.isolation?.result) {
+      core.log[isolation.result === "isolated" ? "info" : "warn"]("isolation_measured", { hostId: host.id, result: isolation.result });
+    }
+  }
 
   if (before && facts.image.id && before !== facts.image.id) {
     appendHostEvent(core.db, host.id, "image_changed", now, { from: before, to: facts.image.id });
@@ -35,6 +44,7 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
   appendHostEvent(core.db, host.id, verdict.pass ? "check_passed" : "check_failed", now, {
     imageRef,
     imageId: facts.image.id,
+    ...(isolation ? { isolation: isolation.result } : {}),
     ...(verdict.pass ? {} : { code: verdict.reasons[0]!.code, observed: verdict.reasons[0]!.observed }),
   });
   core.log[verdict.pass ? "info" : "warn"]("preflight", { hostId: host.id, pass: verdict.pass, code: verdict.reasons[0]?.code });

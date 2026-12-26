@@ -227,6 +227,8 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
     // Nothing starts after the upgrade until an updated worker has said what it has.
     `UPDATE hosts SET reconcile_state = 'required' WHERE revoked_at IS NULL`,
   ],
+  // 5: whether runners on the Mac can reach each other, as measured. Information only.
+  [`ALTER TABLE hosts ADD COLUMN isolation TEXT`, `ALTER TABLE hosts ADD COLUMN isolation_at INTEGER`],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

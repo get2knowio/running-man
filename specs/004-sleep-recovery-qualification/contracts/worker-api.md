@@ -99,7 +99,9 @@ Response `200`:
 
 ## `POST /worker/v1/checks`
 
-Body: `{ "imageRef": "…", "verification": { …the measured-facts object of 002's claim… }, "trigger": "requested" | "image_changed" }`
+Body: `{ "imageRef": "…", "verification": { …the measured-facts object of 002's claim… }, "trigger": "requested" | "image_changed", "isolation"?: { "result": "isolated" | "not_isolated" | "unknown", "observed": "…" } }`
+
+- `isolation` (003 FR-036, revised): whether two runners on this Mac could reach each other over the network, as the worker's probe measured it with this check. Sent only when the checks passed, because the probe runs the verified image. Left out otherwise, and by workers that do not measure it. When present and well-formed it replaces the host's stored measurement; when absent or malformed the stored one is kept and the check is processed as usual. It is recorded and shown, and **decides nothing**: no capacity is limited, lowered or refused because of it, whatever its value and also when it was never sent.
 
 - `204`. The server stores the facts on the host and evaluates them itself. A failure sets a hold immediately ([data-model.md](../data-model.md) `capacity.hold_*`); a pass may clear one.
 - `trigger: "image_changed"` is sent unprompted when the worker sees a different image id behind the last checked reference.

@@ -3,6 +3,8 @@ import { createHarness } from "../tests/support";
 import { jobProcess } from "./docker";
 import { cli } from "./harness";
 import { EXIT, main } from "./main";
+import { loadLastIsolation } from "./state";
+import { ISOLATION_SENTENCES } from "../shared/isolation";
 
 describe("check", () => {
   test("prints one line per check with its observed value and exits 0", async () => {
@@ -26,7 +28,47 @@ describe("check", () => {
     const c = cli(createHarness());
     await main(["check", "--json"], c.io);
     const facts = JSON.parse(c.out.join("\n"));
-    expect(Object.keys(facts)).toEqual(["host", "engine", "image", "runnerBinary", "errors"]);
+    expect(Object.keys(facts)).toEqual(["host", "engine", "image", "runnerBinary", "errors", "isolation"]);
+    expect(facts.isolation.result).toBe("isolated");
+  });
+
+  test("shows the measured isolation as information, and what it made is gone", async () => {
+    const c = cli(createHarness());
+    expect(await main(["check"], c.io)).toBe(EXIT.ok);
+    expect(c.output()).toContain("INFO  Runners kept apart on the network: isolated (same network: connection refused (the peer answered); other network: no answer (timed out))");
+    expect(c.output()).not.toMatch(/Warning|Note:/);
+    expect(c.mac.probeContainers.size + c.mac.probeNetworks.size).toBe(0);
+    expect(await loadLastIsolation(c.io.home)).toMatchObject({ result: "isolated", at: c.mac.clocks.wall() });
+  });
+
+  test("runners that can reach each other are a warning, never a failed check", async () => {
+    const c = cli(createHarness());
+    c.mac.crossNetwork = "refused";
+    expect(await main(["check"], c.io)).toBe(EXIT.ok);
+    expect(c.out.filter((line) => line.startsWith("PASS"))).toHaveLength(7);
+    expect(c.output()).not.toContain("FAIL");
+    expect(c.output()).toContain("WARN  Runners kept apart on the network: not isolated");
+    expect(c.output()).toContain("Ready");
+    expect(c.output()).toContain(`Warning: ${ISOLATION_SENTENCES.not_isolated}`);
+    expect((await loadLastIsolation(c.io.home))?.result).toBe("not_isolated");
+  });
+
+  test("an isolation that could not be measured is a note, never a failed check", async () => {
+    const c = cli(createHarness());
+    c.mac.failures.set("docker network create", "no free address range");
+    expect(await main(["check"], c.io)).toBe(EXIT.ok);
+    expect(c.output()).toContain("NOTE  Runners kept apart on the network: unknown (docker network create: no free address range)");
+    expect(c.output()).toContain(`Note: ${ISOLATION_SENTENCES.unknown}`);
+  });
+
+  test("isolation is not measured with an image that failed its checks, and what was known stays", async () => {
+    const c = cli(createHarness());
+    await main(["check"], c.io);
+    c.mac.images["amd64/ubuntu:24.04"] = { local: null, remote: ["amd64"] };
+    const before = c.mac.dockerCalls.length;
+    expect(await main(["check", "--image", "amd64/ubuntu:24.04"], c.io)).toBe(EXIT.checkFailed);
+    expect(c.mac.dockerCalls.slice(before).some((call) => call.join(" ").includes("running-man.probe"))).toBe(false);
+    expect((await loadLastIsolation(c.io.home))?.result).toBe("isolated");
   });
 
   test("contacts no server", async () => {

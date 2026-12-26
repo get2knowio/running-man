@@ -158,6 +158,7 @@ function hostView(core: Core): HostView | null {
     },
     reconcile: reconcileView(core, host),
     lastCheck: lastCheck(core, host),
+    isolation: host.isolation,
   };
 }
 

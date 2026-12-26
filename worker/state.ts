@@ -2,6 +2,7 @@
 import { Database } from "bun:sqlite";
 import { chmod, mkdir, readFile, rm, writeFile, rename } from "fs/promises";
 import { join } from "path";
+import { parseIsolation, type Isolation } from "../shared/isolation";
 
 export interface WorkerState {
   url: string;
@@ -69,6 +70,18 @@ const reconciliationPath = (home: string) => join(directory(home), "last-reconci
 export const loadLastReconciliation = (home: string) => readJson<{ at: number; cause: string }>(reconciliationPath(home));
 export const saveLastReconciliation = (home: string, value: { at: number; cause: string }) =>
   writePrivate(home, reconciliationPath(home), value);
+
+/** The latest isolation measurement, for `limit` and `status`. About this Mac, not about a pairing. */
+export interface LastIsolation extends Isolation {
+  at: number;
+}
+const isolationPath = (home: string) => join(directory(home), "isolation.json");
+export async function loadLastIsolation(home: string): Promise<LastIsolation | null> {
+  const stored = await readJson<LastIsolation>(isolationPath(home)).catch(() => null);
+  const parsed = parseIsolation(stored);
+  return parsed && typeof stored?.at === "number" ? { ...parsed, at: stored.at } : null;
+}
+export const saveLastIsolation = (home: string, value: LastIsolation) => writePrivate(home, isolationPath(home), value);
 
 export async function deleteState(home: string): Promise<void> {
   for (const path of [statePath(home), contactPath(home), reconciliationPath(home), join(directory(home), "journal.json")]) {

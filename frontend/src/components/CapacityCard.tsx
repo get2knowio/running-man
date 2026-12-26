@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { isolationNotice } from '../../../shared/isolation'
 import type { CapacityEvent, Snapshot } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
@@ -96,6 +97,9 @@ export default function CapacityCard() {
   const { actual } = capacity
   const target = choice ?? Math.min(capacity.target, capacity.localMax)
 
+  // Said about what is wanted and about what is being chosen. A warning only: the operator decides.
+  const isolation = isolationNotice(host.isolation, Math.max(capacity.target, target))
+
   function save(event: FormEvent) {
     event.preventDefault()
     send({ target })
@@ -165,6 +169,15 @@ export default function CapacityCard() {
           </label>
           <button type="submit" className="button button-secondary" disabled={sending || target === capacity.target}>Set capacity</button>
         </form>
+        {isolation && (
+          <p
+            className={`message ${isolation.level === 'warning' ? 'message-warning' : 'message-info'} message-flush`}
+            role="note"
+            aria-label="Runner isolation"
+          >
+            {isolation.text}
+          </p>
+        )}
         {!capacity.enabled && blocked && <p id="start-blocked">{blocked}</p>}
         {capacity.recentChanges.length > 0 && (
           <>

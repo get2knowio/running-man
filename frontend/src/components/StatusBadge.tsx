@@ -3,7 +3,7 @@ import type { PoolStatus, RunnerDisplay } from '../../../shared/snapshot'
 const BADGES: Record<RunnerDisplay | PoolStatus, string> = {
   starting: 'status-warning',
   idle: 'status-success',
-  busy: 'status-success',
+  busy: 'status-busy',
   draining: 'status-warning',
   reconciling: 'status-warning',
   offline: 'status-danger',

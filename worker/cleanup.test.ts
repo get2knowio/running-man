@@ -32,6 +32,19 @@ describe("cleanup", () => {
     expect(mac.dockerCalls.filter((c) => c[1] === "rm")).toEqual([["docker", "rm", "-f", "c1"]]);
   });
 
+  test("removes what an isolation probe that was cut short left behind", async () => {
+    const mac = new FakeMac();
+    mac.probeNetworks.set("rm-probe-x-a", "1700000000000");
+    mac.probeNetworks.set("rm-probe-x-b", "1700000000000");
+    mac.probeContainers.set("p9", { stamp: "1700000000000", network: "rm-probe-x-a" });
+    const { result, text } = await run(mac);
+    expect(result).toBe("done");
+    expect(text).toContain("container p9  isolation probe");
+    expect(text).toContain("network   rm-probe-x-a  isolation probe");
+    expect(text).toContain("Removed 1 container(s) and 2 network(s).");
+    expect(mac.probeContainers.size + mac.probeNetworks.size).toBe(0);
+  });
+
   test("removes nothing unless confirmed", async () => {
     const mac = marked();
     expect((await run(mac, false)).result).toBe("declined");

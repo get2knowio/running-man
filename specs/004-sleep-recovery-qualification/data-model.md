@@ -211,6 +211,7 @@ counts: { records:  { active, at },                         // non-terminal runn
 { …003…,
   versions: { server, worker, match, workerSupported },
   host: { …003…, reconcile: { state, reason, since }, lastCheck: { pass, imageRef, imageId, at, reasons[] } | null,
+          isolation: { result, observed, at } | null,           // 003 FR-036 (migration 5): measured on the Mac; a warning, never a limit
           revoked: null },
   capacity: { …003…, hold: { kind, code, detail, since, action, link? } | null,     // replaces 003's hold when a hold needs a person
               desired, confirmed, agreement },

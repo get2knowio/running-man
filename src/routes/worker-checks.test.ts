@@ -8,6 +8,70 @@ import { getSettings } from "../db/settings";
 
 const imageRef = (db: Parameters<typeof getSettings>[0]) => getSettings(db).runnerImage;
 
+describe("isolation", () => {
+  const NOT_ISOLATED = { result: "not_isolated", observed: "same network: connection refused; other network: connection refused" } as const;
+
+  test("is stored as measured and shown, with the time", async () => {
+    const { h, token, hostId } = await ready();
+    expect((await view(h)).host!.isolation).toBeNull();
+    h.clock.advance(1000);
+    expect((await checkImage(h, token, imageRef(h.db), undefined, NOT_ISOLATED)).status).toBe(204);
+    expect((await view(h)).host!.isolation).toEqual({ ...NOT_ISOLATED, at: h.clock.now() });
+    expect(listHostEvents(h.db, hostId).at(-1)).toMatchObject({ type: "check_passed", detail: { isolation: "not_isolated" } });
+    expect(h.logs.some((line) => line.includes("isolation_measured") && line.includes("not_isolated"))).toBe(true);
+  });
+
+  test("changes nothing about capacity: two are accepted and started where runners can reach each other", async () => {
+    const { h, token } = await ready();
+    await checkImage(h, token, imageRef(h.db), undefined, NOT_ISOLATED);
+    await pollMac(h, token, 2);
+    const res = await h.operator("PUT", "/api/capacity", { enabled: true, target: 2 });
+    expect(res.status).toBe(200);
+    await h.reconciler.tick();
+    expect((await view(h)).capacity).toMatchObject({ enabled: true, target: 2, effective: 2, localMax: 2, occupied: 2, hold: null });
+    expect(getCapacity(h.db, getPairedHost(h.db)!.id).target).toBe(2);
+  });
+
+  test.each([
+    ["could not be measured", { result: "unknown", observed: "docker network create: no free address range" }],
+    ["was never reported", undefined],
+  ])("changes nothing about capacity when it %s", async (_name, isolation) => {
+    const { h, token } = await ready();
+    await checkImage(h, token, imageRef(h.db), undefined, isolation);
+    await pollMac(h, token, 3);
+    expect((await h.operator("PUT", "/api/capacity", { enabled: true, target: 3 })).status).toBe(200);
+    await h.reconciler.tick();
+    expect((await view(h)).capacity).toMatchObject({ target: 3, effective: 3, occupied: 3 });
+  });
+
+  test("a check that did not measure it keeps what was measured before", async () => {
+    const { h, token } = await ready();
+    await checkImage(h, token, imageRef(h.db), undefined, NOT_ISOLATED);
+    const at = h.clock.now();
+    h.clock.advance(5000);
+    const away = nativeFacts(imageRef(h.db));
+    away.engine = { ...away.engine, osType: null, architecture: null };
+    await checkImage(h, token, imageRef(h.db), away);
+    expect((await view(h)).host!.isolation).toEqual({ ...NOT_ISOLATED, at });
+  });
+
+  test("anything that is not a measurement is ignored, and the check itself still counts", async () => {
+    const { h, token } = await ready();
+    for (const bad of [{ result: "fine" }, "isolated", 7, null]) {
+      expect((await checkImage(h, token, imageRef(h.db), undefined, bad)).status).toBe(204);
+    }
+    expect((await view(h)).host!.isolation).toBeNull();
+    expect((await view(h)).host!.lastCheck).toMatchObject({ pass: true });
+  });
+
+  test("the pool evidence carries the measured result", async () => {
+    const { h, token } = await ready();
+    expect((await h.json(h.operator("GET", "/api/capacity/evidence?since=0"))).host.runnerIsolation).toBeNull();
+    await checkImage(h, token, imageRef(h.db), undefined, NOT_ISOLATED);
+    expect((await h.json(h.operator("GET", "/api/capacity/evidence?since=0"))).host.runnerIsolation).toBe("not_isolated");
+  });
+});
+
 describe("checks", () => {
   test("a failing check holds the pool with no launch attempt, and a passing one releases it", async () => {
     const { h, token, hostId } = await ready();

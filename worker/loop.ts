@@ -23,11 +23,13 @@ import {
 import { VERSION } from "../shared/version";
 import { WAKE_EVERY_MS } from "../shared/recovery";
 import { evaluate, evaluateEngine, type Facts } from "../shared/verification";
+import { ISOLATION_SENTENCES, type Isolation } from "../shared/isolation";
 import { createBackoff } from "./backoff";
 import { WorkerApiError, type WorkerClient } from "./client";
 import { createDocker, jobProcess, parseContainerList, parseNetworkList } from "./docker";
 import type { CommandResult, CommandRunner } from "./exec";
 import { collectFacts, measureEngine, measureHost, measureImageId } from "./facts";
+import { measureIsolation } from "./isolation";
 import type { Journal } from "./journal";
 import type { Limit } from "./limits";
 import { createWakeDetector, systemClocks, type WakeClocks } from "./wake";
@@ -48,6 +50,8 @@ export interface LoopDeps {
   delayMs?: number;
   onContact?: (ok: boolean, message: string) => void | Promise<void>;
   onReconciled?: (cause: ReconcileCause) => void | Promise<void>;
+  /** Whether runners here can reach each other, each time it has been measured. */
+  onIsolation?: (isolation: Isolation) => void | Promise<void>;
   /** The Mac owner's limit, read before every poll and every start. */
   limit?: () => Promise<Limit>;
   /** For pacing measurements and noticing sleep. */
@@ -120,6 +124,8 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   let askedAgain: string | null = null;
   let measuring = false;
   let lastImage: { ref: string; id: string | null; at: number } | null = null;
+  /** The last isolation result that was said in the log. */
+  let isolationSaid: Isolation["result"] | null = null;
   /** Ended to cut short whatever is being waited for, after a sleep. */
   let interrupt = new AbortController();
   /** Requests under way, so that no outcome is sent twice at once. */
@@ -526,16 +532,25 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     checking = measuring = true;
     void (async () => {
       let verification: Facts;
+      let isolation: Isolation | undefined;
       let begun: number;
       // Measured on both sides of a sleep or a reconciliation, it would pass for one made since.
       do {
         begun = era;
         verification = await collectFacts(deps.runner, { imageRef, env: deps.env, processArch: deps.processArch });
+        // With the checks and from the image they verified; never for each launch.
+        const imageId = verification.image.id;
+        isolation = evaluate(verification).pass && imageId && !signal.aborted ? await measureIsolation(docker, { imageId, now }) : undefined;
         noticeSleep();
       } while (begun !== era && !signal.aborted);
       measuring = false;
       lastImage = { ref: imageRef, id: verification.image.id, at: now() };
-      await client.checks({ imageRef, verification, trigger });
+      if (isolation) {
+        if (isolation.result !== isolationSaid) log(`${ISOLATION_SENTENCES[isolation.result]} (${isolation.observed})`);
+        isolationSaid = isolation.result;
+        await deps.onIsolation?.(isolation);
+      }
+      await client.checks({ imageRef, verification, trigger, ...(isolation ? { isolation } : {}) });
     })()
       .catch((error) => log(`Could not send the image check: ${message(error)}`))
       .finally(() => {

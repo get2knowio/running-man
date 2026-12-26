@@ -1,4 +1,5 @@
 /** The dashboard snapshot (data-model.md). Types only; contains no secrets. */
+import type { Isolation } from "./isolation";
 import type { CheckResult, Facts, Reason } from "./verification";
 
 export type RunnerState = "requested" | "verifying" | "starting" | "waiting" | "busy" | "finished" | "failed";
@@ -215,6 +216,11 @@ export interface HostView {
     /** It predates the last time the Mac came back. */
     stale: boolean;
   } | null;
+  /**
+   * Whether runners on this Mac can reach each other over the network, as last measured there.
+   * null when never reported. Shown as a warning; it limits nothing.
+   */
+  isolation: (Isolation & { at: number }) | null;
 }
 
 export interface Snapshot {

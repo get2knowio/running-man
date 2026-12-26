@@ -7,7 +7,7 @@ Extends [002's operator API](../../002-first-arm64-job/contracts/operator-api.md
 | Method & path | Purpose | Success | Notable errors |
 | --- | --- | --- | --- |
 | `PUT /api/capacity` `{ enabled?: boolean, target?: number }` | Set desired state. The one request behind **Start**, **Resume**, **Drain** and the capacity control | `200 Snapshot` | `400 invalid_request` (neither field, or wrong types) · `422 invalid_target` (not a whole number 1–8) · `422 above_local_maximum { max }` · `409 host_not_paired` · `409 repo_not_selected` (only when `enabled: true`) |
-| `GET /api/capacity/evidence?since=<ms>` | Redacted pool evidence for the two-slot test ([data-model.md](../data-model.md)) | `200` JSON, `Content-Disposition: attachment` | `409 host_not_paired` |
+| `GET /api/capacity/evidence?since=<ms>` | Redacted pool evidence for the two-slot test ([data-model.md](../data-model.md)); `host.runnerIsolation` is the Mac's latest measured result (`isolated`, `not_isolated`, `unknown`) or `null` | `200` JSON, `Content-Disposition: attachment` | `409 host_not_paired` |
 
 ### `PUT /api/capacity` semantics
 
@@ -21,6 +21,7 @@ Extends [002's operator API](../../002-first-arm64-job/contracts/operator-api.md
 - **Declarative and idempotent**: the body states what should be true. Sending the same body again, or from another tab, returns `200` with the same snapshot, writes no event and changes nothing (FR-010).
 - **Starts nothing itself**: the response never contains a newly created runner. Runners appear afterwards, through the snapshot stream, as the control step closes the gap.
 - `target` is validated against the Mac's last reported local maximum (1 if it has never reported one). On `422 above_local_maximum` nothing is saved; `max` is the limit and the message says it is set on the Mac with `running-man-worker limit`.
+- `target` is **not** validated against the measured isolation between runners (FR-036): any value up to the local maximum is accepted whether the Mac reported `isolated`, `not_isolated`, `unknown` or nothing. The snapshot carries `host.isolation`, from which the dashboard warns.
 - `target` may be changed while drained; it changes what **Resume** restores (FR-007).
 - `enabled: false` is accepted in every state, including while the Mac is offline or GitHub is unreachable (FR-011).
 - `enabled: true` and `target` are accepted while the Mac is offline; the snapshot then reports status `offline` and nothing starts until contact resumes.

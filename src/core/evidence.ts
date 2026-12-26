@@ -138,7 +138,15 @@ export function buildPoolEvidence(core: Core, host: Host, since: number) {
   return scrub({
     generatedAt: new Date(core.clock.now()).toISOString(),
     since,
-    host: { id: host.id, chip: host.chip, osVersion: host.osVersion, workerVersion: host.workerVersion, localMaximum: host.maxRunners },
+    host: {
+      id: host.id,
+      chip: host.chip,
+      osVersion: host.osVersion,
+      workerVersion: host.workerVersion,
+      localMaximum: host.maxRunners,
+      // Measured on the Mac; null when it never reported one.
+      runnerIsolation: host.isolation?.result ?? null,
+    },
     peakConcurrent: peakConcurrent(core, runners),
     capacityEvents: events.map(({ at, type, by, detail }) => ({ at, type, by, detail })),
     runners: runners.map((runner) => ({

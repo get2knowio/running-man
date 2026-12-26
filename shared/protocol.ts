@@ -3,6 +3,7 @@
  * (specs/002-first-arm64-job/contracts/worker-api.md). No I/O.
  */
 import { isSlotCount } from "./capacity";
+import type { Isolation } from "./isolation";
 import { parseFacts, type Facts, type Reason } from "./verification";
 
 export const PAIRING_TOKEN_PREFIX = "rmpair1.";
@@ -332,6 +333,11 @@ export interface ChecksRequest {
   imageRef: string;
   verification: Facts;
   trigger: "requested" | "image_changed";
+  /**
+   * Whether runners on this Mac can reach each other, when it was measured: only once the
+   * image has been verified. Left out otherwise, and by workers that do not measure it.
+   */
+  isolation?: Isolation;
 }
 
 const record = (input: unknown) => (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;

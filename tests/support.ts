@@ -172,8 +172,9 @@ export async function reconcileMac(h: Harness, token: string, mac: MacState = {}
   return response;
 }
 
-export const checkImage = (h: Harness, token: string, imageRef: string, facts = nativeFacts(imageRef)) =>
-  h.worker("/checks", { imageRef, verification: facts, trigger: "requested" }, token);
+/** Without `isolation`, as a worker that does not measure it. */
+export const checkImage = (h: Harness, token: string, imageRef: string, facts = nativeFacts(imageRef), isolation?: unknown) =>
+  h.worker("/checks", { imageRef, verification: facts, trigger: "requested", ...(isolation === undefined ? {} : { isolation }) }, token);
 
 /** Answers `resync` and `check` until the server has something else to say. */
 async function settle(h: Harness, token: string, body: Record<string, unknown>, mac: MacState): Promise<any> {

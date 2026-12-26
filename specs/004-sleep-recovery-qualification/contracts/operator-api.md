@@ -29,7 +29,7 @@ Extends [002's operator API](../../002-first-arm64-job/contracts/operator-api.md
 
 | Method & path | Change |
 | --- | --- |
-| `GET /api/state`, `GET /api/events` | Snapshot additions per [data-model.md](../data-model.md): `versions`, `host.reconcile`, `host.lastCheck`, `capacity.hold` / `desired` / `confirmed` / `agreement`, `counts`, `contactEpisodes`, `unrecognised`, `lastRevocation`; pool statuses `reconciling` and `needs_action` |
+| `GET /api/state`, `GET /api/events` | Snapshot additions per [data-model.md](../data-model.md): `versions`, `host.reconcile`, `host.lastCheck`, `host.isolation` (003 FR-036: `{ result, observed, at }` or `null`; shown as a warning next to the capacity control when more than one runner is wanted and the result is `not_isolated`, as a note when `unknown` or `null`), `capacity.hold` / `desired` / `confirmed` / `agreement`, `counts`, `contactEpisodes`, `unrecognised`, `lastRevocation`; pool statuses `reconciling` and `needs_action` |
 | `PUT /api/capacity` (003) | Unchanged contract. Accepted in every contact state; while the Mac is offline or reconciling the snapshot's `agreement` is `unconfirmed`. A request that changes the desired state does **not** clear a hold (003 cleared the back-off this way); only **Retry now**, a relevant settings change, or the condition changing does |
 | `PUT /api/settings`, `PUT /api/github/repo` | Changing the runner image or the repository clears a matching hold and requests a preflight |
 | `DELETE /api/host` (**Unpair**) | Unchanged: 003's condition (drained and confirmed empty) still applies. The error message now points to **Revoke** for a Mac that cannot be drained |

@@ -13,6 +13,23 @@ afterEach(cleanup)
 
 const show = (value: Snapshot) => render(<WithState initial={value}><HostCard /></WithState>)
 
+describe('runner isolation', () => {
+  it.each([
+    [{ result: 'isolated', observed: 'other network: no answer (timed out)', at: 1 } as const, /runners cannot reach each other · measured/],
+    [{ result: 'not_isolated', observed: 'other network: connection refused (the peer answered)', at: 1 } as const, /runners can reach each other · measured/],
+    [{ result: 'unknown', observed: 'docker network create: failed', at: 1 } as const, /could not be checked · measured/],
+  ])('shows what was measured and what was seen', (isolation, text) => {
+    render(<WithState initial={snapshot({ host: { ...snapshot().host!, isolation } })}><HostCard /></WithState>)
+    expect(screen.getByText(text)).toBeInTheDocument()
+    expect(screen.getByText(isolation.observed)).toBeInTheDocument()
+  })
+
+  it('says when nothing was measured', () => {
+    render(<WithState initial={snapshot({ host: { ...snapshot().host!, isolation: null } })}><HostCard /></WithState>)
+    expect(screen.getByText('Runner isolation').nextElementSibling).toHaveTextContent('not measured')
+  })
+})
+
 describe('HostCard', () => {
   it('shows the one-time command and its expiry', async () => {
     vi.mocked(apiFetch).mockResolvedValue({ command: "running-man-worker pair 'rmpair1.abc'", token: 'rmpair1.abc', expiresAt: 0 })

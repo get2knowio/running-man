@@ -244,7 +244,7 @@ Someone with a suitable Mac follows a written procedure — two slots, three que
 
 **Isolation**
 
-- **FR-036**: Runners that exist at the same time MUST be isolated from each other: no shared workspace, no shared storage, and no network path from one job container to another.
+- **FR-036**: Runners that exist at the same time MUST share no workspace and no storage, and each MUST be given its own network. Whether a network path from one job container to another then exists depends on the Mac's container engine, so it MUST be **measured on the Mac** (never inferred from the engine's name) and reported: an attempt to connect from a container on one network to a container on another, where any answer — a refused connection included — counts as reachable and only silence as not reachable. The result (isolated, not isolated, unknown) MUST be shown to the operator and on the Mac. Where it is "not isolated", a warning MUST be shown wherever more than one runner is wanted or chosen, and a quieter note where it is unknown or was never reported. The result MUST NOT limit, lower or refuse capacity: how many runners run together is the operator's decision. *(Revised 2026-12-26 after the first live run found an engine that routes between its networks; before, this required that no network path exist.)*
 - **FR-037**: No job container may receive the Mac's pairing credential, any long-lived GitHub credential, another runner's launch configuration, or access to the Mac's container-engine control channel.
 
 **Records**
@@ -292,7 +292,7 @@ Someone with a suitable Mac follows a written procedure — two slots, three que
 - **SC-010**: Lowering capacity from 2 to 1 with one busy and one idle runner removes the idle runner within 1 minute and the busy runner's job completes.
 - **SC-011**: For every failed start in the documented failure cases (wrong image platform, container engine unavailable, Mac limit reached, GitHub access lost), an operator can tell from the dashboard alone what to fix.
 - **SC-012**: For every ended runner the dashboard shows the runner's own outcome and the job's result as two separate facts, and shows "unknown" for the job in 100% of cases where no job could be matched.
-- **SC-013**: An inspection of two job containers running at the same time finds no shared files, no network reachability from one to the other, and no pairing credential, long-lived GitHub credential or container-engine control channel in either.
+- **SC-013**: An inspection of two job containers running at the same time finds no shared files, and no pairing credential, long-lived GitHub credential or container-engine control channel in either. Network reachability from one to the other is measured and reported, and the inspection by hand agrees with the measurement: either none (isolated), or the operator is warned that runners on this Mac can reach each other wherever more than one is wanted. A refused connection is reachability.
 - **SC-014**: After the one-time setup from 002, the operator performs Start, a capacity change, Drain and Resume entirely from the dashboard, with no terminal use and no edit to any workflow file.
 - **SC-015**: Redacted evidence for each step of the two-slot test is saved with the feature, or each step is explicitly marked "live validation pending".
 - **SC-016**: After the repository is made public with GitHub reachable, no idle runner of the pool is left registered 90 seconds later, with no dashboard open, and no running job was interrupted.
@@ -306,7 +306,7 @@ Someone with a suitable Mac follows a written procedure — two slots, three que
 - **"In contact" keeps its 002 meaning**: the Mac has been heard from within the last 60 seconds.
 - **Job assignment is entirely GitHub's**: Running Man does not look at the job queue, does not start runners in response to queued jobs, and does not choose which job a runner takes. Capacity is a standing number, not a reaction to demand.
 - **Workflows are not edited**: jobs target the same four labels as in 002 (`self-hosted`, `linux`, `ARM64` and the deployment-specific label).
-- **Trusted workflows only** (002): the repository is private and its contributors trusted. Isolation between concurrent job containers is the isolation a container engine gives separate containers on separate networks; stronger sandboxing is out of scope.
+- **Trusted workflows only** (002): the repository is private and its contributors trusted. Isolation between concurrent job containers is whatever the Mac's container engine gives separate containers on separate networks, which on some engines does not include the network; that part is measured and the operator warned (FR-036), not enforced. Stronger sandboxing is out of scope.
 - **All runners in the pool use the same verified runner image and labels**, as configured in 002's settings.
 - **Recently ended runners** means the most recent twenty, as in 002; full history stays on the server for later reporting.
 - **An in-progress job is never interrupted by the system on its own initiative**; only the operator's explicit, confirmed stop of a busy runner (002) or a failure on the Mac can do that.

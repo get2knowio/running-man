@@ -109,13 +109,38 @@ credential is refused) it stops and `service status` says why. The log is
 ## What it does with Docker
 
 Only `context inspect`, `info`, `image inspect`, `pull --platform linux/arm64`,
-`run`, `ps` and `rm -f`, plus five more:
+`run`, `ps` and `rm -f`, plus six more:
 
-- `network create` and `network rm`: one private network per runner, so
-  concurrent job containers cannot reach each other;
+- `network create` and `network rm`: one network per runner. Whether that keeps
+  concurrent job containers from reaching each other depends on the engine,
+  which is why it is measured (below);
 - `network ls`: to find networks left over from an earlier run;
 - `top`: to see whether a job is executing before removing an idle runner;
-- `wait`: to watch a container again after the worker restarts.
+- `wait`: to watch a container again after the worker restarts;
+- `inspect`: to read the address of the isolation probe's own container.
+
+### The isolation probe
+
+With every check (`running-man-worker check`, and the checks `run` makes after
+it starts, wakes or reconnects) the worker measures whether two runners could
+reach each other. It creates two networks named `rm-probe-…`, starts one idle
+container from the verified runner image on the first (it ends by itself after a
+minute), and tries a TCP connection to it for three seconds, once from the same
+network and once from the other. A connection or a "connection refused" means
+reachable; no answer means kept apart. Everything it made is removed again, by
+id, also when the probe fails. Probe containers and networks carry the label
+`running-man.probe`, never the runner label: they are not runners, hold no
+slot and are never reported as one. Whatever a probe that was cut short leaves
+behind is removed by the next probe (after five minutes) and by
+`running-man-worker cleanup`. The probe mounts nothing, is not privileged and
+is given no credential.
+
+`check` prints the result as `INFO`, `WARN` or `NOTE`, never as `FAIL`, and its
+exit code does not depend on it. `status` shows the latest result and when it
+was measured. `limit <n>` with `n` above 1 prints a warning when the latest
+result is "not isolated", and a note when there is none or it could not be
+measured; the limit is set either way. See
+[capacity.md](capacity.md#can-runners-reach-each-other).
 
 No host paths or sockets are mounted and nothing is privileged. The runner's
 one-job configuration is passed to the container in its

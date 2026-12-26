@@ -46,9 +46,29 @@ Note the time before step 1: it is the `since` value of step 14.
      prints nothing for either;
    - `docker inspect -f '{{json .NetworkSettings.Networks}}' <container>` shows a
      different `rm-<id>` network for each;
-   - `docker exec <a> sh -c 'ping -c 2 -W 2 <ip of b> || echo unreachable'`
-     prints `unreachable` (without `ping`:
-     `timeout 3 bash -c '</dev/tcp/<ip of b>/22' || echo unreachable`);
+   - network reachability, measured and then cross-checked by hand:
+     - `running-man-worker check` prints a line `Runners kept apart on the
+       network: …`, and the Mac's card in the dashboard shows the same under
+       **Runner isolation**;
+     - by hand:
+       `docker exec <a> bash -c 'timeout 3 bash -c "</dev/tcp/<ip of b>/22"; echo "exit=$?"'`.
+       Read it like this: `exit=0`, or any line saying `Connection refused`,
+       means **reachable** (b answered; nothing listening on the port is still an
+       answer). Only `exit=124` with no such line (three seconds of silence), or
+       `No route to host`, means **unreachable**. Do not use
+       `… || echo unreachable`: a refused connection also fails, and would be
+       read as unreachable.
+
+     Expected is one of two outcomes, and the hand check must agree with what
+     was measured:
+     - **isolated**: the hand check is silent (`exit=124`), `check` prints
+       `INFO … isolated`, and the dashboard shows no warning;
+     - **not isolated**: the hand check is answered, `check` prints
+       `WARN … not isolated`, and the dashboard shows the warning that runners
+       on this Mac's container engine can reach each other, next to the capacity
+       control, while capacity is above 1. Both runners keep running: the
+       warning limits nothing. Record this outcome as the isolation requirement
+       **not met on this engine**;
    - `docker exec <a> env | grep -c -e rmh_ -e '<server hostname>'` prints `0`: no
      Running Man token and no server URL. Do not paste the raw output of
      `docker exec <a> env` anywhere: it holds the runner's one-job configuration.
