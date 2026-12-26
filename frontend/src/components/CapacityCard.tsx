@@ -88,7 +88,7 @@ export default function CapacityCard() {
             <h2 id="capacity-title" className="card-title">No runners</h2>
           </div>
         </div>
-        <div className="card-body"><p>Pair a Mac first.</p></div>
+        <div className="card-body"><p>Pair a runner host first.</p></div>
       </section>
     )
   }

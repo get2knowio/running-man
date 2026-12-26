@@ -29,9 +29,11 @@ repository permissions:
 
 The App's private key stays on the server.
 
-## 3. Pair the Mac
+## 3. Pair the runner host
 
-Install the worker and pair it: [Mac worker](./mac-worker.md), steps 1 to 3. The
+The runner host is your Apple Silicon Mac. It runs Linux ARM64 jobs in Docker,
+not macOS jobs. Install the worker and pair it (**Pair a runner host** in the
+dashboard): [Mac worker](./mac-worker.md), steps 1 to 3. The
 server and the worker should be the same version; the dashboard shows both.
 
 ## 4. Start the worker after login
