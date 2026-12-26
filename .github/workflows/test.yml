@@ -125,9 +125,75 @@ jobs:
           TMPDIR: /tmp
         run: cargo test --locked
 
+  # The evaluation gate's build (specs/007-worker-menu-bar-app, quickstart B):
+  # the engine and the throw-away spike in release mode, on Apple Silicon, as
+  # one workflow artefact, so that the gate can be run on a Mac without
+  # installing Rust. Everything in it is UNSIGNED: ad-hoc signatures, not
+  # notarized, not a release. Removed with app/spikes/evaluation/ when the gate
+  # is closed (T011); the engine's release build then returns to `macos`.
+  evaluation:
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target
+            app/spikes/evaluation/target
+          key: cargo-evaluation-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/Cargo.lock', 'app/spikes/evaluation/Cargo.lock', 'app/rust-toolchain.toml') }}
+
+      - name: Install the pinned toolchain
+        working-directory: app
+        run: rustup toolchain install || rustup show
+
+      - name: Refuse any runner that is not Apple Silicon
+        run: test "$(uname -m)" = arm64
+
       - name: Build the engine
         working-directory: app
         run: cargo build --locked --release -p rm-cli
+
+      - name: Check the spike
+        working-directory: app/spikes/evaluation
+        env:
+          TMPDIR: /tmp
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+      - name: Build the spike
+        working-directory: app/spikes/evaluation
+        env:
+          RM_EVAL_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: cargo build --locked --release
+
+      - name: Bundle, with and without the hardened runtime
+        working-directory: app/spikes/evaluation
+        run: |
+          ./bundle.sh --out dist
+          ./make-dmg.sh --out dist
+          ./bundle.sh --runtime --out dist-runtime
+          ditto -c -k --keepParent "dist-runtime/Running Man Evaluation.app" dist/Running-Man-Evaluation-hardened-runtime-UNSIGNED.zip
+          ditto -c -k ../../target/release/running-man-worker dist/running-man-worker-darwin-arm64-UNSIGNED.zip
+          (cd dist && shasum -a 256 ./*.dmg ./*.zip > SHA256SUMS && cat SHA256SUMS)
+
+      # Archives, not the bundle itself: an uploaded artefact loses its executable bits.
+      - name: Upload the UNSIGNED evaluation build
+        uses: actions/upload-artifact@v4
+        with:
+          name: running-man-evaluation-UNSIGNED-macos-arm64
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            app/spikes/evaluation/dist/*.dmg
+            app/spikes/evaluation/dist/*.zip
+            app/spikes/evaluation/dist/SHA256SUMS
 
   # Built, not supported: the workspace must compile, and what both systems
   # share must pass. The engine's own tests on Windows wait for its platform
