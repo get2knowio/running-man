@@ -162,6 +162,8 @@ describe("installing the App on a further account (006)", () => {
       { id: 8, account_login: "alice", account_type: "User", gone_at: null },
     ]);
     expect(h.db.query("SELECT type, cause FROM cloud_events").all()).toEqual([{ type: "installation_accepted", cause: "system" }]);
+    // Accepted by whoever was signed in when GitHub came back, not by a placeholder.
+    expect(h.db.query("SELECT accepted_by FROM github_installations WHERE id = 8").get()).toEqual({ accepted_by: "alice" });
   });
 
   test("an installation that is not this App's is refused, and nothing is accepted", async () => {

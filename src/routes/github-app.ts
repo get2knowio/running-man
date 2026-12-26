@@ -180,9 +180,11 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
       // Asked with the App's own credentials: an installation of another App is not found.
       const { owner, accountType } = await credentials.resolveInstallation(installationId);
       const now = core.clock.now();
+      // Whoever is signed in here started the installation and is the one accepting it.
+      const by = (c as unknown as { get(key: "session"): { userId?: string } | undefined }).get("session")?.userId ?? "operator";
       if (inUse === null || inUse === installationId) {
-        credentials.saveInstallation(installationId, owner, accountType);
-      } else if (acceptInstallation(core.db, { id: installationId, account: owner ?? "", accountType }, "operator", now)) {
+        credentials.saveInstallation(installationId, owner, accountType, by);
+      } else if (acceptInstallation(core.db, { id: installationId, account: owner ?? "", accountType }, by, now)) {
         // A further account. The installation in use and the connected repository stay as they are.
         appendCloudEvent(core.db, { at: now, type: "installation_accepted", cause: "system", detail: { installationId, account: owner, accountType, via: "installed" } });
       }
