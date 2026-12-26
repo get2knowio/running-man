@@ -2,9 +2,13 @@
 
 > **Summary: NOT CARRIED OUT.** Every item reads **PENDING**. Nothing about macOS in this feature's design has been observed. No task of [tasks.md](../tasks.md) marked with a gate item may start until that item has a result and a decision (spec FR-070 to FR-072); §4 lists them.
 
-**Who**: a person with an Apple Silicon Mac paired with the 0.4.0 worker, a second display, and about half a day. **With what**: the evaluation spike (`app/spikes/evaluation/`, tasks T008–T010) — a throw-away menu bar app with the candidate libraries and a throw-away engine — not product code. **Procedure**: [quickstart.md](../quickstart.md) section B.
+**Who**: a person, or an assistant session with the owner at hand, on an Apple Silicon Mac paired with the 0.4.0 worker; a second display for E-05; about half a day. **With what**: the evaluation spike (`app/spikes/evaluation/`, tasks T008–T010) — a throw-away menu bar app with the candidate libraries and a throw-away engine — not product code. **Procedure**: [quickstart.md](../quickstart.md) section B.
 
 Status values: `GO` · `NO-GO` (the design changes: say how) · `GO WITH LIMITS` (say which) · `PENDING`.
+
+**What needs what** (the procedure marks each step): the Mac must **sleep** only for E-06 and the full E-12 — both optional, done last, never during a job; if declined they stay `PENDING — declined` and the tasks that depend on them rest on simulation. E-12 has a part that needs no sleep (one reading of the system's two clocks). **E-11 stops the installed 0.4.0 service** until it is restored and is likewise optional. E-01 (visual half), E-04, E-05 and E-07 need a person at the screen. Everything else is read from the spike's own output and leaves the 0.4.0 pairing, Keychain item, login item and jobs alone.
+
+**The spike as delivered** (tasks T008–T010): tested with fakes on Linux; its macOS-only code type-checked for `aarch64-apple-darwin`; **never run on a Mac** by its authors. A step that does not behave as the procedure says is itself a finding for this record.
 
 ## 1. What was used
 
@@ -17,6 +21,7 @@ Status values: `GO` · `NO-GO` (the design changes: say how) · `GO WITH LIMITS`
 | Displays | PENDING |
 | Container engine and version | PENDING |
 | Old worker version installed | PENDING |
+| How the build was obtained (built on this Mac / the `evaluation` CI artefact, run id) | PENDING |
 | Spike commit | PENDING |
 | Crate versions (from `Cargo.lock`) | PENDING |
 | Rust toolchain | PENDING |
@@ -69,4 +74,30 @@ Status values: `GO` · `NO-GO` (the design changes: say how) · `GO WITH LIMITS`
 
 ## 5. Evidence
 
-Screenshots (menu bar only, no window content with identifiers), `top` / `powermetrics` excerpts and the spike's own output go in `evidence/evaluation/`. Run `bun scripts/scan-evidence.ts specs/007-worker-menu-bar-app/evidence` before committing.
+Screenshots (menu bar only, no window content with identifiers), `top` / `powermetrics` excerpts and the spike's own output (`eval-app.log`, each `eval-engine` run) go in `evidence/evaluation/`. The spike prints the credential's length and the first eight hex digits of its SHA-256, never its value; do not add output of any other tool that reads the Keychain. Run `bun scripts/scan-evidence.ts specs/007-worker-menu-bar-app/evidence` before committing.
+
+## 6. Record sheet
+
+One block per item, filled in from quickstart B. Copy the spike's lines verbatim; write `not done` or `declined` rather than leaving a field out. `By` is who observed it: the session's output, or a named person's eyes.
+
+| # | Step | Needs | What to write down | Recorded | By |
+| --- | --- | --- | --- | --- | --- |
+| — | B.1 | — | `eval-engine environment` output; way 1 or way 2; for way 2 the `SHA256SUMS` check and `xattr -l` listing | PENDING | PENDING |
+| E-01 | B.3 no. 1 | eyes | `activation policy:` line, bundled and bare; Dock / switcher: appeared at any moment? | PENDING | PENDING |
+| E-02 | B.3 no. 2 | eyes for the visual half | largest `drawn N ms` of eight; menu choice arrived; glyph and first line seen to change | PENDING | PENDING |
+| E-03 | B.3 no. 3 | — | `OPENED 20 times; had the keyboard focus a moment later: K of 20`; item survived every close | PENDING | PENDING |
+| E-04 | B.3 no. 4 | eyes, hands | appearance names logged; per setting: eight legible and distinct, colour and grey; screenshot files | PENDING | PENDING |
+| E-05 | B.3 no. 5 | hands, second display | `displays attached` / `separate Spaces` lines; item on each menu bar; window after unplugging | PENDING | PENDING |
+| E-06 | B.5 | **sleep** (optional) | `WOKE:` line; seconds to the first new state line; menu and window usable; which of the three sleeps were done | PENDING | PENDING |
+| E-07 | B.3 no. 7 | hands | words spoken for the item, each menu item, each control; keyboard-only result; the `window:` lines | PENDING | PENDING |
+| E-08 | B.3 no. 8 | 20 min | both `MEASURED` blocks; `top` averages if taken; renderer | PENDING | PENDING |
+| E-09 | B.4 no. 9 | — | per context (Terminal, launch agent, SSH if available; linker-signed and `codesign`-signed copy): result, exit code, `took`, dialogs; same length and hash prefix everywhere; `--direct`: what happened or `not done` | PENDING | PENDING |
+| E-10 | B.4 no. 10 | — | part A result; part B the old worker's message and exit code; part C both results | PENDING | PENDING |
+| E-11 | B.4 no. 11 | **stops the 0.4.0 service** (optional) | both pids; restart seen, and how soon; container survived; background-item notice's words; restore `byte for byte: yes`; worker in contact | PENDING | PENDING |
+| E-12 | B.4 no. 12a; B.5 | part b: **sleep** (optional) | a: `apart` against `pmset -g log`. b: the `SLEPT:` line and its neighbours | PENDING | PENDING |
+| E-13 | B.4 no. 13 | owner for the browser download | the four path lines per place run from; what macOS did with a browser download, or `not done` | PENDING | PENDING |
+| E-14 | B.4 no. 14 | — | `flags` line; each child command worked; window opened | PENDING | PENDING |
+| E-15 | B.4 no. 15 | eyes | opened with no warning: yes / no and the words; `spctl --assess` output | PENDING | PENDING |
+| E-16 | B.4 no. 16 | owner for the second account | path length; both modes; same-user line; removed; second account refused, or `not done` | PENDING | PENDING |
+| E-17 | B.4 no. 17 | 10 min | calls and failures; least / median / most; client processor time; containers still running; engine CPU from Activity Monitor | PENDING | PENDING |
+| — | B.6 | — | `cleanup` output; `running-man-worker status` afterwards | PENDING | PENDING |
