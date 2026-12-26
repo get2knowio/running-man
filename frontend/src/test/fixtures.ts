@@ -235,7 +235,7 @@ export function spendView(overrides: Partial<SpendView> = {}): SpendView {
     thresholds: [50, 80, 100],
     action: 'warn',
     crossed: [],
-    ownRunners: { jobs: 40, minutes: 310, comparison: null, savingMicros: null, basis: 'estimate', completeSince: NOW - 86_400_000, observedAt: NOW - 60_000 },
+    ownRunners: { jobs: 40, minutes: 310, comparison: null, savingMicros: null, basis: 'estimate', completeSince: NOW - 86_400_000, behindSince: null, observedAt: NOW - 60_000 },
     ...overrides,
   }
 }

@@ -77,7 +77,7 @@ export function warningText(warning: CloudWarning): string {
         warning.acted ? 'New jobs were switched back to your own runners.' : warning.canAct ? 'Nothing was switched.' : 'Running Man may not change the variable, so nothing was switched.'
       } Figures lag: this is not a cap.`
     case 'observation_behind':
-      return `Jobs have not been looked at fully since ${formatTime(warning.since)}. Waiting jobs, own-runner minutes and estimates may be behind.`
+      return `Jobs have not been looked at fully since ${formatTime(warning.since)}. Waiting jobs, own-runner minutes and estimates are incomplete until they have been.`
   }
 }
 
@@ -141,4 +141,13 @@ export function eventText(event: CloudEventView, names: (id: string) => string):
     default:
       return withWho(event.type.replaceAll('_', ' '))
   }
+}
+
+/** How far the figures worked out from observed jobs can be relied on: never "complete" while jobs are not all being looked at. */
+export function observationText(completeSince: number | null, behindSince: number | null): string {
+  if (completeSince === null) return 'Not observed yet.'
+  if (behindSince !== null) {
+    return `Incomplete: jobs have not all been looked at since ${formatTime(behindSince)}, so some may be missing. Jobs before ${formatTime(completeSince)} were not observed either.`
+  }
+  return `Complete since ${formatTime(completeSince)}; incomplete before that: jobs before then were not all observed.`
 }

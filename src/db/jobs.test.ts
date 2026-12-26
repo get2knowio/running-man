@@ -80,6 +80,17 @@ describe("observed jobs", () => {
     expect(queuedJobs(db, REPO)).toEqual([]);
   });
 
+  test("a job no runner ever took is not charged a minute, though GitHub stamps a start on it", () => {
+    const db = openDatabase(":memory:");
+    // As GitHub lists them: skipped, and cancelled while waiting, both with a start time equal to the end.
+    upsertJob(db, REPO, job(1, { status: "completed", conclusion: "skipped", startedAt: T0, completedAt: T0 }), T0, own, null);
+    upsertJob(db, REPO, job(2, { status: "completed", conclusion: "cancelled", startedAt: T0 + MIN, completedAt: T0 + MIN }), T0 + MIN, own, null);
+    // One a runner did take, cancelled while it ran, used its minutes.
+    upsertJob(db, REPO, job(3, { status: "completed", conclusion: "cancelled", startedAt: T0, completedAt: T0 + 90_000, runnerId: 12, runnerName: "r" }), T0 + 2 * MIN, own, null);
+    expect([1, 2, 3].map((id) => getJob(db, id)!.minutes)).toEqual([null, null, 2]);
+    expect(minutesAskedFor(db, REPO, "2026-12", "own")).toEqual({ jobs: 1, minutes: 2 });
+  });
+
   test("own-runner minutes count only jobs matched to a runner record, and a match is kept", () => {
     const db = openDatabase(":memory:");
     const done = { status: "completed", conclusion: "success", startedAt: T0, completedAt: T0 + 5 * MIN, runnerId: 7, runnerName: "rm-looks-like-ours" };

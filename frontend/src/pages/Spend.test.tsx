@@ -48,6 +48,18 @@ describe('the spend page', () => {
     expect(screen.getByText(/Total across destinations: \$0\.24\. Part of it is an estimate\./)).toBeInTheDocument()
   })
 
+  it('says since when an estimate is complete, and says incomplete while jobs are not all being looked at', async () => {
+    const estimated = {
+      destinations: [destinationSpend({ id: 'dst_p', name: 'Provider A', kind: 'provider', usageSource: 'none', account: null, budgetMicros: null, budgetLeftMicros: null, figure: figure({ basis: 'estimate', minutes: 96, valueMicros: 240_000, billedMicros: null, coveredMicros: null, source: 'observed', rateMicrosPerMinute: 2_500 }) })],
+    }
+    await show(estimated)
+    expect(row('Provider A')).toHaveTextContent(/as you declared\. Complete since .*; incomplete before that: jobs before then were not all observed\./)
+    cleanup()
+    await show({ ...estimated, ownRunners: { ...spendView().ownRunners, behindSince: NOW - 600_000 } })
+    expect(row('Provider A')).toHaveTextContent(/as you declared\. Incomplete: jobs have not all been looked at since /)
+    expect(row('Provider A').textContent).not.toContain('Complete since')
+  })
+
   it('shows unknown as unknown, never as zero, with what would make it known', async () => {
     await show({
       destinations: [

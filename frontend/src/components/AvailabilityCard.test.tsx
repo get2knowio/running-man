@@ -55,7 +55,10 @@ describe('the availability card', () => {
     expect(within(waiting[0]!).getByRole('link', { name: 'open in GitHub' })).toHaveAttribute('href', 'https://github.com/octo/private-repo/actions/runs/9/job/1')
     expect(waiting[1]).toHaveTextContent('A job · asked for labels nobody here serves (macos-99) · waiting 3 minutes')
     expect(screen.getByRole('list', { name: 'Jobs the switch did not route' })).toHaveTextContent('legacy')
-    expect(screen.getByText(/behind since .*120 of at most 600 requests to GitHub used this hour\./)).toBeInTheDocument()
+    // Behind is not complete: the word shown is "incomplete", never "complete since".
+    const note = screen.getByText(/120 of at most 600 requests to GitHub used this hour\./)
+    expect(note).toHaveTextContent(/Incomplete: jobs have not all been looked at since /)
+    expect(note.textContent).not.toMatch(/complete since/i)
   })
 
   it('shows nothing without a connected repository', () => {

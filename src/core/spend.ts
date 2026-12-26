@@ -202,6 +202,7 @@ export function buildSpendView(core: Core, period = periodOf(core.clock.now())):
       savingMicros: rate === null ? null : own.minutes * rate,
       basis: "estimate",
       completeSince: settings.observerCompleteSince,
+      behindSince: period === current ? settings.observerBehindSince : null,
       observedAt,
     },
   };

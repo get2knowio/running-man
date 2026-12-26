@@ -11,7 +11,14 @@ describe('what the own runners did', () => {
   it('counts jobs and whole minutes, and says since when the count is complete', () => {
     render(<SavingsCard own={own} repository="octo/private-repo" />)
     expect(screen.getByRole('heading', { name: '40 jobs, 310 minutes' })).toBeInTheDocument()
-    expect(screen.getByText(/each rounded up to a whole minute\. Complete since .*; jobs before that were not observed\./)).toBeInTheDocument()
+    expect(screen.getByText(/each rounded up to a whole minute\. Complete since .*; incomplete before that: jobs before then were not all observed\./)).toBeInTheDocument()
+  })
+
+  it('never calls the count complete while jobs are not all being looked at: it says incomplete, and since when', () => {
+    render(<SavingsCard own={{ ...own, behindSince: NOW - 600_000 }} repository="octo/private-repo" />)
+    const text = screen.getByText(/each rounded up to a whole minute\./).textContent!
+    expect(text).toMatch(/Incomplete: jobs have not all been looked at since .*, so some may be missing\. Jobs before .* were not observed either\./)
+    expect(text).not.toContain('Complete since')
   })
 
   it('shows no money without a rate to compare with, and says how to get one', () => {

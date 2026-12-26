@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { addDestination, choose, cloudHarness, cloudReady, HOSTED, OWN_LABELS, PROVIDER, run, takeElsewhere, takeWithOwnRunner, VARIABLE } from "../../tests/cloud-support";
+import { addDestination, choose, cloud, cloudHarness, cloudReady, HOSTED, OWN_LABELS, PROVIDER, run, spend, takeElsewhere, takeWithOwnRunner, VARIABLE } from "../../tests/cloud-support";
 import { bringUp, createHarness, enable, selectRepo } from "../../tests/support";
 import { getCloudSettings } from "../db/cloud";
 import { getJob, ownRunnerTotals, queuedJobs } from "../db/jobs";
@@ -180,6 +180,49 @@ describe("the job observer", () => {
     const settings = getCloudSettings(h.db);
     expect(settings.observerCompleteSince).toBeGreaterThan(h.clock.now() - MIN);
     expect(settings.observerBehindSince).toBeNull();
+  });
+
+  test("a run with more jobs than one listing holds is not shown as complete: the figures are complete only from then on", async () => {
+    const h = await cloudHarness();
+    await run(h, 10 * MIN);
+    const since = getCloudSettings(h.db).observerCompleteSince!;
+    // A matrix of 101 jobs in one run: GitHub hands over one page of 100.
+    const first = h.github.queueJob(OWN_LABELS);
+    const runId = h.github.workflowJobs.get(first)!.runId;
+    const rest = Array.from({ length: 100 }, () => h.github.queueJob(OWN_LABELS, { runId }));
+    await run(h, MIN);
+    expect(queuedJobs(h.db, REPO)).toHaveLength(100);
+    expect(getJob(h.db, rest.at(-1)!)).toBeNull();
+    let settings = getCloudSettings(h.db);
+    expect(settings.observerCompleteSince).toBeGreaterThan(since);
+    expect(settings.observerBehindSince).not.toBeNull();
+    const view = await cloud(h);
+    expect(view.warnings).toContainEqual({ code: "observation_behind", since: settings.observerBehindSince! });
+    expect(view.observation).toMatchObject({ completeSince: settings.observerCompleteSince, behindSince: settings.observerBehindSince });
+    expect((await spend(h)).ownRunners).toMatchObject({ completeSince: settings.observerCompleteSince, behindSince: settings.observerBehindSince });
+
+    // Every time the run is looked at while it is cut short, "complete since" moves on.
+    const moved = settings.observerCompleteSince!;
+    await run(h, MIN);
+    expect(getCloudSettings(h.db).observerCompleteSince).toBeGreaterThan(moved);
+
+    // Once the run is over and no listing is cut short any more, observation is no longer behind, and "complete since" stays put.
+    for (const id of [first, ...rest]) h.github.complete(id);
+    h.github.workflowJobs.delete(rest.at(-1)!);
+    await run(h, 2 * MIN);
+    settings = getCloudSettings(h.db);
+    const settled = settings.observerCompleteSince;
+    expect(settings.observerBehindSince).toBeNull();
+    await run(h, 10 * MIN);
+    expect(getCloudSettings(h.db).observerCompleteSince).toBe(settled);
+  });
+
+  test("more waiting runs than one listing holds leaves observation behind", async () => {
+    const h = await cloudHarness();
+    h.github.runsPage = 3;
+    for (let n = 0; n < 4; n++) h.github.queueJob(OWN_LABELS);
+    await run(h, MIN);
+    expect(getCloudSettings(h.db).observerBehindSince).not.toBeNull();
   });
 
   test("a restart with nothing missed keeps the figures complete from where they were", async () => {

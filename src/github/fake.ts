@@ -99,6 +99,9 @@ export class FakeGitHub implements GitHubPort {
   workflowJobs = new Map<number, FakeJob>();
   /** By `org/YYYY-MM`. */
   billing = new Map<string, BillingUsageItem[]>();
+  /** How many runs and how many jobs of a run one listing holds, as the real port asks GitHub for them. */
+  runsPage = 50;
+  jobsPage = 100;
   /** Methods GitHub currently refuses for want of a permission. */
   notPermitted = new Set<keyof GitHubPort>();
   /** Every request, in order, by method. */
@@ -279,7 +282,9 @@ export class FakeGitHub implements GitHubPort {
     if (refused) return refused;
     const runs = [...this.workflowRuns.values()].filter((run) => run.repoFullName === repoFullName);
     const wanted = "status" in filter ? runs.filter((run) => run.status === filter.status) : runs.filter((run) => run.status === "completed" && run.createdAt >= filter.completedSince);
-    return { ok: true, value: wanted.map(({ repoFullName: _repo, ...run }) => run) };
+    // One page, as the real port asks for it: what does not fit is not there, and the answer says so.
+    const page = wanted.slice(0, this.runsPage).map(({ repoFullName: _repo, ...run }) => run);
+    return wanted.length > page.length ? { ok: true, value: page, truncated: true } : { ok: true, value: page };
   }
 
   async listRunJobs(repoFullName: string, runId: number): Promise<GitHubResult<ListedJob[]>> {
@@ -287,7 +292,8 @@ export class FakeGitHub implements GitHubPort {
     const refused = this.refusal("listRunJobs");
     if (refused) return refused;
     const jobs = [...this.workflowJobs.values()].filter((job) => job.repoFullName === repoFullName && job.runId === runId);
-    return { ok: true, value: jobs.map(({ repoFullName: _repo, ...job }) => ({ ...job, labels: [...job.labels] })) };
+    const page = jobs.slice(0, this.jobsPage).map(({ repoFullName: _repo, ...job }) => ({ ...job, labels: [...job.labels] }));
+    return jobs.length > page.length ? { ok: true, value: page, truncated: true } : { ok: true, value: page };
   }
 
   async organizationBillingUsage(org: string, year: number, month: number): Promise<GitHubResult<BillingUsageItem[]>> {

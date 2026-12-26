@@ -1,5 +1,5 @@
 import type { OwnRunnerSpend } from '../../../shared/cloud-view'
-import { formatTime } from './format'
+import { observationText } from './cloudText'
 import { formatMinutes, formatMoney, formatRate } from './money'
 
 /** What the own runners did this period, and what that would have cost elsewhere. Always an estimate. */
@@ -17,7 +17,7 @@ export default function SavingsCard({ own, repository }: { own: OwnRunnerSpend; 
       <div className="card-body">
         <p>
           Jobs of {repository ?? 'the connected repository'} that ran on runners this server started, each rounded up to a whole minute.
-          {own.completeSince !== null ? ` Complete since ${formatTime(own.completeSince)}; jobs before that were not observed.` : ' Not observed yet.'}
+          {' '}{observationText(own.completeSince, own.behindSince)}
         </p>
         {own.savingMicros !== null && own.comparison ? (
           <p role="status">

@@ -45,7 +45,8 @@ export interface JobMatch {
 
 /** Why a request of 006 did not succeed. Never GitHub's own message text. */
 export type GitHubFailure = "not_permitted" | "rate_limited" | "gone" | "unreachable";
-export type GitHubResult<T> = { ok: true; value: T } | { ok: false; failure: GitHubFailure };
+/** `truncated`: GitHub had more than the one page that was asked for, so `value` is not all there is. */
+export type GitHubResult<T> = { ok: true; value: T; truncated?: true } | { ok: false; failure: GitHubFailure };
 
 /** An Actions variable as GitHub holds it. GitHub does not say who changed it. */
 export interface VariableValue {
@@ -207,6 +208,14 @@ export function createOctokitGitHub(
       if (isHttpStatus(error, 401)) credentials.forgetToken();
       return { ok: false, failure: failureOf(error) };
     }
+  }
+
+  /** The same for one page of a listing: marked when GitHub says there is more than the page holds. */
+  async function attemptPage<T>(run: (octokit: Octokit) => Promise<{ value: T[]; total: unknown }>): Promise<GitHubResult<T[]>> {
+    const result = await attempt(run);
+    if (!result.ok) return result;
+    const { value, total } = result.value;
+    return typeof total === "number" && total > value.length ? { ok: true, value, truncated: true } : { ok: true, value };
   }
 
   async function listRepos(installationId?: number): Promise<RepoInfo[]> {
@@ -441,29 +450,30 @@ export function createOctokitGitHub(
       }),
 
     listRuns: (repoFullName, filter) =>
-      attempt(async (octokit) => {
+      attemptPage(async (octokit) => {
         const { data } = await octokit.request("GET /repos/{owner}/{repo}/actions/runs", {
           ...split(repoFullName),
           ...("status" in filter
             ? { status: filter.status, per_page: 50 }
             : { status: "completed" as const, created: `>=${new Date(filter.completedSince).toISOString()}`, per_page: 50 }),
         });
-        return data.workflow_runs.map((run) => ({
+        const runs = data.workflow_runs.map((run) => ({
           id: Number(run.id),
           runAttempt: Number(run.run_attempt ?? 1),
           status: String(run.status ?? ""),
           createdAt: time(run.created_at) ?? 0,
         }));
+        return { value: runs, total: data.total_count };
       }),
 
     listRunJobs: (repoFullName, runId) =>
-      attempt(async (octokit) => {
+      attemptPage(async (octokit) => {
         const { data } = await octokit.request("GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", {
           ...split(repoFullName),
           run_id: runId,
           per_page: 100,
         });
-        return data.jobs.map(
+        const jobs = data.jobs.map(
           (job): ListedJob => ({
             id: Number(job.id),
             runId: Number(job.run_id),
@@ -476,11 +486,13 @@ export function createOctokitGitHub(
             createdAt: time(job.created_at) ?? time(job.started_at) ?? 0,
             startedAt: time(job.started_at),
             completedAt: time(job.completed_at),
-            runnerId: job.runner_id ?? null,
-            runnerName: job.runner_name ?? null,
-            runnerGroupName: job.runner_group_name ?? null,
+            // A job no runner has taken is listed with a runner id of 0 and empty names, or with nulls.
+            runnerId: job.runner_id || null,
+            runnerName: job.runner_name || null,
+            runnerGroupName: job.runner_group_name || null,
           })
         );
+        return { value: jobs, total: data.total_count };
       }),
 
     organizationBillingUsage: (org, year, month) =>

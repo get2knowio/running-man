@@ -101,7 +101,10 @@ export function upsertJob(
 ): void {
   const status = statusOf(job);
   if (!status) return;
-  const completed = status === "completed" && job.startedAt !== null && job.completedAt !== null;
+  // GitHub stamps a start on a job that was skipped or cancelled before any runner took it: such a job used no minutes.
+  const taken = job.runnerId !== null || job.runnerName !== null;
+  const ran = job.conclusion !== "skipped" && (taken || job.conclusion !== "cancelled");
+  const completed = status === "completed" && ran && job.startedAt !== null && job.completedAt !== null;
   const minutes = completed ? jobMinutes(job.startedAt!, job.completedAt!) : null;
   const period = status === "completed" && job.completedAt !== null ? periodOf(job.completedAt) : null;
   const existing = db.query<{ own_runner: string | null }, [number]>("SELECT own_runner FROM job_observations WHERE job_id = ?").get(job.id);

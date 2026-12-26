@@ -1,5 +1,6 @@
 import type { DestinationSpend, SpendView } from '../../../shared/cloud-view'
 import type { UsageFailure } from '../../../shared/spend'
+import { observationText } from './cloudText'
 import { formatTime } from './format'
 import { BASIS, formatMinutes, formatMoney, formatRate } from './money'
 
@@ -25,7 +26,7 @@ const TO_KNOW: Record<string, string> = {
   choose_how_github_figures_are_read: "To know it: choose how GitHub's figures are read, in Settings → Usage sources.",
 }
 
-function Figure({ entry, repository }: { entry: DestinationSpend; repository: string | null }) {
+function Figure({ entry, repository, observed }: { entry: DestinationSpend; repository: string | null; observed: string }) {
   const { figure } = entry
   if (figure.basis === 'unknown') {
     return (
@@ -42,7 +43,7 @@ function Figure({ entry, repository }: { entry: DestinationSpend; repository: st
       {figure.minutes !== null && ` · ${formatMinutes(figure.minutes)}`}
       {figure.basis === 'estimate' ? (
         <div>
-          Estimate: {formatMinutes(figure.minutes ?? 0)} observed in {repository ?? 'the connected repository'} only, each job rounded up to a whole minute, times {formatRate(figure.rateMicrosPerMinute ?? 0)} as you declared.
+          Estimate: {formatMinutes(figure.minutes ?? 0)} observed in {repository ?? 'the connected repository'} only, each job rounded up to a whole minute, times {formatRate(figure.rateMicrosPerMinute ?? 0)} as you declared. {observed}
         </div>
       ) : (
         <div>
@@ -74,7 +75,7 @@ export default function SpendTable({ view }: { view: SpendView }) {
             <tr key={entry.id}>
               <th scope="row">{entry.name}{entry.removed ? ' (removed)' : ''}</th>
               <td>
-                <Figure entry={entry} repository={view.repository} />
+                <Figure entry={entry} repository={view.repository} observed={observationText(view.ownRunners.completeSince, view.ownRunners.behindSince)} />
                 {entry.failure && (
                   <p className="message message-warning message-flush">
                     The latest reading failed at {formatTime(entry.failure.at)}: {FAILURE[entry.failure.failure]}. {entry.figure.basis === 'reported' ? 'The figure above is the last good one.' : 'A failed reading is never shown as zero.'}
@@ -98,7 +99,7 @@ export default function SpendTable({ view }: { view: SpendView }) {
               <td>
                 {entry.figure.basis !== 'estimate' && entry.figure.basis !== 'unknown' && entry.estimate.valueMicros !== null && (
                   <div>
-                    Beside it, an estimate from the jobs observed in {view.repository ?? 'the connected repository'} only: {formatMoney(entry.estimate.valueMicros)} for {formatMinutes(entry.estimate.minutes)}. Not added to the figure.
+                    Beside it, an estimate from the jobs observed in {view.repository ?? 'the connected repository'} only: {formatMoney(entry.estimate.valueMicros)} for {formatMinutes(entry.estimate.minutes)}. Not added to the figure. {observationText(view.ownRunners.completeSince, view.ownRunners.behindSince)}
                   </div>
                 )}
                 {entry.byCategory && entry.byCategory.length > 0 && (

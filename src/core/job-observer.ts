@@ -89,6 +89,7 @@ export async function observeJobs(core: Core): Promise<void> {
   let behind = false;
   let seen = false;
   let listed = true;
+  let incomplete = false;
 
   // Runs that are waiting or running, and runs with a job last seen unfinished.
   const open = new Set(unfinishedRunIds(core.db, repo.id));
@@ -103,7 +104,7 @@ export async function observeJobs(core: Core): Promise<void> {
       listed = false;
       continue;
     }
-    if (runs.value.length >= PAGE) behind = true;
+    if (runs.truncated || runs.value.length >= PAGE) behind = true;
     for (const run of runs.value) open.add(run.id);
   }
 
@@ -121,7 +122,7 @@ export async function observeJobs(core: Core): Promise<void> {
           if (!runIsComplete(core.db, repo.id, run.id, run.runAttempt)) runtime.sweepBacklog.add(run.id);
         }
         // Complete from here when this is the first sweep, when the last one is too long ago, or when GitHub had more than a page.
-        const gap = settings.observerSweptTo === null || now - settings.observerSweptTo > GAP_MS || runs.value.length >= PAGE;
+        const gap = settings.observerSweptTo === null || now - settings.observerSweptTo > GAP_MS || runs.truncated === true || runs.value.length >= PAGE;
         writeCloud(core.db, { observerSweptTo: now, ...(gap || settings.observerCompleteSince === null ? { observerCompleteSince: now } : {}) });
       }
     }
@@ -154,6 +155,13 @@ export async function observeJobs(core: Core): Promise<void> {
     runtime.sweepBacklog.delete(runId);
     record(core, repo.id, jobs.value, now);
     seen = true;
+    // More jobs than one listing holds: the rest were not seen, so the figures are not complete up to here.
+    if (jobs.truncated) incomplete = true;
+  }
+  if (incomplete) {
+    behind = true;
+    writeCloud(core.db, { observerCompleteSince: now });
+    core.log.warn("cloud_observation_incomplete", { reason: "more_jobs_than_one_listing" });
   }
   for (const runId of runtime.runListedAt.keys()) if (!open.has(runId)) runtime.runListedAt.delete(runId);
   settleRouting(core, repo.id, now);

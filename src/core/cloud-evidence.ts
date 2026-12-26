@@ -134,6 +134,7 @@ export function buildCloudEvidence(core: Core, since: number, includeNames: bool
       savingMicros: spend.ownRunners.savingMicros,
       basis: "estimate",
       completeSince: spend.ownRunners.completeSince,
+      behindSince: spend.ownRunners.behindSince,
     },
     jobs: repo
       ? listJobsSince(core.db, repo.id, since).map((job) => ({

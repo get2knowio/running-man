@@ -393,6 +393,27 @@ describe("the switch variable, runs, jobs and billing (006)", () => {
     expect(calls.every((call) => call.method === "GET")).toBe(true);
   });
 
+  test("a listing GitHub has more of than one page holds says so, and a job no runner took has no runner", async () => {
+    const waiting = { id: 6, run_id: 5, labels: ["x"], status: "queued", conclusion: null, created_at: "2026-12-26T10:00:00Z", started_at: "2026-12-26T10:00:00Z", completed_at: null, runner_id: 0, runner_name: "", runner_group_id: 0, runner_group_name: "" };
+    const { github, restore } = setup006(({ path }) =>
+      path.includes("/jobs")
+        ? Response.json({ total_count: 101, jobs: [waiting] })
+        : Response.json({ total_count: 51, workflow_runs: [{ id: 5, run_attempt: 1, status: "queued", created_at: "2026-12-26T10:00:00Z" }] })
+    );
+    const jobs = await github.listRunJobs("o/r", 5);
+    const runs = await github.listRuns("o/r", { status: "queued" });
+    restore();
+    expect(jobs).toMatchObject({ ok: true, truncated: true, value: [{ id: 6, runnerId: null, runnerName: null, runnerGroupName: null }] });
+    expect(runs).toMatchObject({ ok: true, truncated: true, value: [{ id: 5 }] });
+  });
+
+  test("a listing that holds everything is not marked", async () => {
+    const { github, restore } = setup006(({ path }) => (path.includes("/jobs") ? Response.json({ total_count: 0, jobs: [] }) : Response.json({ total_count: 0, workflow_runs: [] })));
+    const answers = [await github.listRunJobs("o/r", 5), await github.listRuns("o/r", { status: "queued" })];
+    restore();
+    for (const answer of answers) expect("truncated" in answer).toBe(false);
+  });
+
   test("reads an organization's billing usage for a month", async () => {
     const { github, calls, restore } = setup006(() =>
       Response.json({

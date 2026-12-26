@@ -2,6 +2,7 @@ import type { CloudView, OwnReason } from '../../../shared/cloud-view'
 import { cloudApi, type CloudApi } from '../api/cloud'
 import { useAppState } from '../context/appStateStore'
 import { useCloud } from '../context/useCloud'
+import { observationText } from './cloudText'
 import { formatTime } from './format'
 import UnservedJobs from './UnservedJobs'
 
@@ -54,9 +55,7 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
               <UnservedJobs jobs={detail.notRouted} title="Jobs the switch did not route" empty="None." />
             )}
             <p>
-              Jobs are those of {detail.repository} only
-              {detail.observation.completeSince ? `, complete since ${formatTime(detail.observation.completeSince)}` : ', not yet observed'}
-              {detail.observation.behindSince ? `; behind since ${formatTime(detail.observation.behindSince)}` : ''}. {detail.observation.requestsThisHour} of at most {detail.observation.requestsLimit} requests to GitHub used this hour.
+              Jobs are those of {detail.repository} only. {observationText(detail.observation.completeSince, detail.observation.behindSince)} {detail.observation.requestsThisHour} of at most {detail.observation.requestsLimit} requests to GitHub used this hour.
             </p>
           </>
         )}

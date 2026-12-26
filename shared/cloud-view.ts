@@ -194,6 +194,8 @@ export interface OwnRunnerSpend {
   savingMicros: number | null;
   basis: "estimate";
   completeSince: number | null;
+  /** Since when jobs have not all been looked at; null while observation keeps up. Figures from observed jobs are incomplete meanwhile. */
+  behindSince: number | null;
   observedAt: number | null;
 }
 
