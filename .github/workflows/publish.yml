@@ -1,12 +1,22 @@
 name: Publish Docker Image
 
+# Builds and publishes one tagged version: the image, then the worker binary on
+# the release. Runs when a release is published by hand, and is called by
+# release.yml (a release created by a workflow does not trigger this one).
 on:
   release:
     types:
       - published
+  workflow_call:
+    inputs:
+      tag:
+        description: The release tag to build, e.g. v0.4.0
+        required: true
+        type: string
 
 env:
   REGISTRY: ghcr.io
+  TAG: ${{ inputs.tag || github.event.release.tag_name }}
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
@@ -15,6 +25,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -46,6 +58,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -66,10 +80,9 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=ref,event=branch
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}},value=${{ env.TAG }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }}
+            type=raw,value=latest,enable=${{ !contains(env.TAG, '-') }}
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v5
@@ -91,6 +104,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -104,5 +119,4 @@ jobs:
       - name: Upload release asset
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
         run: gh release upload "$TAG" dist/running-man-worker --clobber --repo "$GITHUB_REPOSITORY"
