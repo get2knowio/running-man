@@ -1,0 +1,45 @@
+# Validation Evidence
+
+**No increment is accepted, and none is implemented.** These documents were written with the design on 2026-12-27. No automated suite for this feature exists yet and no live check has been performed. The acceptance run needs two GitHub accounts (an organization and a personal account), a GitHub App on each, at least three private repositories in the organization, and two paired hosts — none of which were available where this feature was specified and planned.
+
+| What | Where | Status |
+| --- | --- | --- |
+| Acceptance report, increment A — two Apps, an organization target, a personal-account target, two hosts | [acceptance-report-a.md](./acceptance-report-a.md) | Every row **LIVE VALIDATION PENDING** |
+| Acceptance reports, increments B, C and D | written when each is planned (tasks T076, T083, T088) | not yet written |
+| Procedure | [quickstart.md](../quickstart.md) section B | — |
+| Upgrade from 0.6.1; a 0.6.1 worker unchanged | A-01, A-02 | **LIVE VALIDATION PENDING** |
+| A second App beside the first | A-03 | **LIVE VALIDATION PENDING** |
+| Organization-level registration with the organization permission; a runner group created on the owner's plan | A-04, A-05 | **LIVE VALIDATION PENDING** |
+| **The boundary: an unserved repository of the same organization is never served** | A-06 | **LIVE VALIDATION PENDING** |
+| Several repositories on one idle runner; which repository a runner served | A-07, A-08, A-09 | **LIVE VALIDATION PENDING** |
+| What GitHub answers when a busy organization runner is withdrawn | A-10 | **LIVE VALIDATION PENDING** |
+| A personal-account repository beside the organization; shares; no slot; capacity never exceeded | A-11 to A-14 | **LIVE VALIDATION PENDING** |
+| One App suspended leaves the other serving; return without the operator | A-15, A-16, A-17 | **LIVE VALIDATION PENDING** |
+| Requests against GitHub's allowance | A-18 | **LIVE VALIDATION PENDING** |
+| The narrower permission set; GitHub's choice among idle runners | A-19, A-20 | **LIVE VALIDATION PENDING** |
+| The group changed outside; a member turned public | A-21, A-22 | **LIVE VALIDATION PENDING** |
+| Drain over two targets; savings per repository; removal; redacted export | A-23 to A-26 | **LIVE VALIDATION PENDING** |
+
+Simulated results, once the feature is implemented, come from the automated suite driving the same sequences against an in-memory GitHub that models organizations, runner groups and several Apps, stand-in workers and a controllable clock. They show that the logic does what the design says. They do not show that GitHub's runner groups, permissions, limits or listings behave as the design read them, and no simulated row may stand in for a live one.
+
+## What the design read but could not try
+
+Kept here so that nobody mistakes the design's confidence for knowledge. Sources and marks are in [research.md](../research.md) (R13 lists them with what happens if each is otherwise).
+
+- That an organization on the owner's plan can create a runner group through the API: GitHub's documents disagree about plans. **A-05.**
+- That a just-in-time runner registered in a group for selected repositories is offered jobs of those repositories only. The whole organization model rests on it. **A-06.**
+- That Organization "Self-hosted runners: Read and write" alone is enough to register organization runners, and that the App manifest accepts it. **A-04, A-19.**
+- That writing a group's whole member list needs no further permission. **A-07.**
+- That a job's runner id is the id the registration returned, at organization level as at repository level. **A-09.**
+- What GitHub answers when a runner that is running a job is removed at organization level. **A-10.**
+- Whether runners already registered still receive jobs while their App's installation is suspended. **A-15.**
+- How many requests the design really spends, and whether registering runners meets a secondary limit. **A-18.**
+- Which idle runner GitHub chooses among several of one group. **A-20.**
+
+## When a run is made
+
+1. Fill section 1 of the report (what was tested) before anything else — with placeholders, never real account, repository or host names.
+2. Carry out the checks in the order of [quickstart.md](../quickstart.md); write "Actual" as observed, not as expected. **Run A-05 and A-06 before putting real work on an organization target.**
+3. Export the redacted evidence from the dashboard; save it here; run `bun scripts/scan-evidence.ts specs/*/evidence` before committing.
+4. Correct the product's wording and the guides wherever a **Finding** row came out differently from what the design read, then mark it.
+5. Only then change the report's summary line.
