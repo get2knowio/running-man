@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { InstallationsView } from '../api/cloud'
+import type { AppView, InstallationsView } from '../api/cloud'
 import { fakeCloudApi, installationsView, permissions } from '../test/fixtures'
 import InstallationsSection from './InstallationsSection'
 
@@ -42,12 +42,12 @@ describe('the GitHub App installations', () => {
     expect(screen.queryByLabelText(/^Owned by organization/)).toBeNull()
   })
 
-  it('re-creating takes the organization too, next to the button', async () => {
+  it('adding another App takes the organization too, next to the button', async () => {
     await show()
     const field = screen.getByLabelText(/^Owned by organization/)
     fireEvent.change(field, { target: { value: 'my-org' } })
-    const recreate = screen.getByRole('link', { name: 'Re-create GitHub App' })
-    expect(recreate).toHaveAttribute('href', '/github-app/new?recreate=1&owner=my-org')
+    const recreate = screen.getByRole('link', { name: 'Add another GitHub App' })
+    expect(recreate).toHaveAttribute('href', '/github-app/new?add=1&owner=my-org')
     // Still the last thing on the page, after the field that belongs to it.
     expect(field.compareDocumentPosition(recreate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
@@ -56,7 +56,7 @@ describe('the GitHub App installations', () => {
     await show()
     fireEvent.change(screen.getByLabelText(/^Owned by organization/), { target: { value: name } })
     expect(screen.getByRole('alert')).toHaveTextContent('That is not the name of a GitHub organization')
-    const recreate = screen.getByRole('link', { name: 'Re-create GitHub App' })
+    const recreate = screen.getByRole('link', { name: 'Add another GitHub App' })
     expect(recreate).not.toHaveAttribute('href')
     expect(recreate).toHaveAttribute('aria-disabled', 'true')
     fireEvent.change(screen.getByLabelText(/^Owned by organization/), { target: { value: 'my-org' } })
@@ -70,7 +70,7 @@ describe('the GitHub App installations', () => {
     expect(items[1]).toHaveTextContent('alice · personal account · all repositories · not in use')
     expect(items[2]).toHaveTextContent('third · personal account · all repositories · accepted, not in use')
     expect(items[3]).toHaveTextContent('fourth · personal account · all repositories · suspended, not in use')
-    expect(screen.getByText('Only the installation that covers the connected repository is in use. Every other one is listed and never acted on.')).toBeInTheDocument()
+    expect(screen.getByText('An installation is acted on only once you accepted it as yours and chose repositories of it to serve.')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'GitHub App' })).toHaveTextContent('The App running-man-test is owned by octo (an organization).')
   })
 
@@ -171,7 +171,7 @@ describe('the GitHub App installations', () => {
     expect(note).toHaveTextContent('Make the App installable by any account')
     expect(note).toHaveTextContent('This cannot be undone once another account has installed it.')
     expect(note).toHaveTextContent('Move the App to the organization')
-    expect(note).toHaveTextContent('Re-create the App, either as installable by any account or owned by the organization.')
+    expect(note).toHaveTextContent('Add another GitHub App, owned by the organization. The App you have is kept.')
     expect(note).toHaveTextContent("Only the App's owner can do the first two, in GitHub. Running Man cannot do them.")
   })
 
@@ -190,25 +190,27 @@ describe('the GitHub App installations', () => {
     expect(screen.getByText(/GitHub could not be asked again just now/)).toBeInTheDocument()
   })
 
-  it('keeps re-creating the App available, last and worded as the last resort', async () => {
+  it('offers adding another App last, and says that it changes nothing about the one there is', async () => {
     await show({ installations: [{ ...installationsView().installations[0]!, permissions: permissions({ actions_variables: 'not_requested' }) }] })
-    const recreate = screen.getByRole('link', { name: 'Re-create GitHub App' })
-    expect(recreate).toHaveAttribute('href', '/github-app/new?recreate=1')
-    expect(screen.getByRole('heading', { name: 'Last resort' })).toBeInTheDocument()
-    expect(screen.getByText(/Use it only when the paths above do not work\./)).toBeInTheDocument()
+    const recreate = screen.getByRole('link', { name: 'Add another GitHub App' })
+    expect(recreate).toHaveAttribute('href', '/github-app/new?add=1')
+    expect(screen.getByRole('heading', { name: 'Another GitHub App' })).toBeInTheDocument()
+    expect(screen.getByText(/Adding an App changes nothing about another: each keeps its key, its installations and its runners\./)).toBeInTheDocument()
+    // The App there is cannot be replaced from here any more.
+    expect(screen.queryByText(/Re-creat/)).toBeNull()
     // After every other path on the page.
     for (const earlier of [screen.getByRole('note', { name: 'Adding a permission' }), screen.getByRole('link', { name: 'Install on another account' })]) {
       expect(earlier.compareDocumentPosition(recreate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     }
   })
 
-  it('still shows the last resort when GitHub cannot list the installations', async () => {
+  it('still offers another App when GitHub cannot list the installations', async () => {
     const fake = fakeCloudApi()
     fake.failures.set('getInstallations', new Error('GitHub could not be asked.'))
     render(<InstallationsSection api={fake.api} connected appCreated owner="octo" />)
     expect(await screen.findByRole('alert')).toHaveTextContent('GitHub could not be asked.')
     expect(screen.getByText('Installed on octo.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Re-create GitHub App' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add another GitHub App' })).toBeInTheDocument()
   })
 
   it('says what a return from GitHub means, and acts on nothing because of it', async () => {
@@ -220,5 +222,50 @@ describe('the GitHub App installations', () => {
     cleanup()
     render(<InstallationsSection api={fakeCloudApi().api} connected appCreated owner="octo" search="?github_app_updated=1" />)
     expect(await screen.findByRole('status')).toHaveTextContent('GitHub reports a change to an installation.')
+  })
+
+  describe('several Apps', () => {
+    const app = (overrides: Partial<AppView>): AppView => ({
+      ref: 'app_1', slug: 'running-man-test', owner: 'octo', ownerType: 'Organization', primary: true, targets: 1, installations: 1,
+      links: { install: '/github-app/install?app=app_1', settings: null, permissions: null },
+      ...overrides,
+    })
+    const two = [app({}), app({ ref: 'app_2', slug: 'running-man-acme', owner: 'acme', primary: false, targets: 0, installations: 0, links: { install: '/github-app/install?app=app_2', settings: null, permissions: null } })]
+
+    it('lists every stored App on one line each, with its own install link', async () => {
+      await show({ apps: two })
+      const rows = within(screen.getByRole('list', { name: 'GitHub Apps' })).getAllByRole('listitem')
+      expect(rows.map((row) => row.textContent)).toEqual([
+        expect.stringContaining('running-man-test · owned by octo · 1 installation · serves the primary repository'),
+        expect.stringContaining('running-man-acme · owned by acme · 0 installations · serves nothing'),
+      ])
+      expect(within(rows[1]!).getByRole('link', { name: 'Install on an account' })).toHaveAttribute('href', '/github-app/install?app=app_2')
+    })
+
+    it('an App that serves something cannot be removed; one that serves nothing can, and its key is said to be erased', async () => {
+      const fake = fakeCloudApi({ installations: installationsView({ apps: two }) })
+      render(<InstallationsSection api={fake.api} connected appCreated owner="octo" />)
+      await screen.findByRole('list', { name: 'GitHub Apps' })
+      expect(screen.queryByRole('button', { name: 'Remove running-man-test' })).toBeNull()
+      fake.state.installations = installationsView({ apps: [two[0]!] })
+      fireEvent.click(screen.getByRole('button', { name: 'Remove running-man-acme' }))
+      expect(await screen.findByText(/running-man-acme is removed here and its key erased\. It still exists in GitHub/)).toBeInTheDocument()
+      expect(fake.called('removeApp')).toEqual([['app_2']])
+      expect(within(screen.getByRole('list', { name: 'GitHub Apps' })).getAllByRole('listitem')).toHaveLength(1)
+    })
+
+    it('says what the server said when it refuses to remove an App', async () => {
+      const fake = fakeCloudApi({ installations: installationsView({ apps: two }) })
+      fake.failures.set('removeApp', new Error('Repositories are served through this GitHub App. Stop serving them first.'))
+      render(<InstallationsSection api={fake.api} connected appCreated owner="octo" />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Remove running-man-acme' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Stop serving them first.')
+    })
+
+    it('the organization permission is its own group, and missing it is said without asking for a new App', async () => {
+      await show({ installations: [{ ...installationsView().installations[0]!, permissions: permissions({ organization_self_hosted_runners: 'not_requested' }) }] })
+      expect(screen.getByText(/Needed to serve an organization from one runner group/)).toBeInTheDocument()
+      expect(screen.getByRole('note', { name: 'Adding a permission' })).toHaveTextContent('It can be added without re-creating the App')
+    })
   })
 })

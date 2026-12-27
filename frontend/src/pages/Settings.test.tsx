@@ -91,7 +91,7 @@ describe('Settings', () => {
     expect(screen.getAllByRole('combobox')).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(1)
     // Re-creating the App is still offered, as the last resort.
-    expect(screen.getByRole('link', { name: 'Re-create GitHub App' })).toHaveAttribute('href', '/github-app/new?recreate=1')
+    expect(screen.getByRole('link', { name: 'Add another GitHub App' })).toHaveAttribute('href', '/github-app/new?add=1')
     expect(screen.getByText('Installed on octo.')).toBeInTheDocument()
   })
 })
@@ -115,7 +115,7 @@ describe('Settings with the cloud sections', () => {
 
   it('shows installations, destinations, budgets and usage sources', async () => {
     await showAll()
-    for (const name of ['GitHub App installations', 'Repository', 'Runner', 'Cloud destinations', 'The line in a workflow', 'Budgets', 'Usage sources']) {
+    for (const name of ['GitHub App installations', 'Primary repository', 'Runner', 'Cloud destinations', 'The line in a workflow', 'Budgets', 'Usage sources']) {
       expect(screen.getByRole('heading', { name })).toBeInTheDocument()
     }
     expect(screen.getAllByRole('note', { name: 'Limits of the switch' })[0]).toHaveTextContent('not a security boundary')

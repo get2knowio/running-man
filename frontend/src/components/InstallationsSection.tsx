@@ -9,6 +9,7 @@ import More from './More'
 
 const GROUPS: Array<[PermissionGroup, string]> = [
   ['runners', 'Needed for runners'],
+  ['organization', 'Needed to serve an organization from one runner group'],
   ['switch', 'Needed for the cloud switch'],
   ['heartbeat', 'Optional, for the availability heartbeat'],
   ['spend', 'Optional, for reading spend through the App'],
@@ -25,7 +26,9 @@ function permissionText(permission: PermissionComparison): string {
         ? 'not requested by the App (it is optional and off by default)'
         : permission.group === 'heartbeat'
           ? 'not requested by the App (it is optional: only the availability heartbeat, which is off by default, uses it)'
-          : 'not requested by the App yet'
+          : permission.group === 'organization'
+            ? 'not requested by the App yet (until it is, each repository of the organization is served on its own)'
+            : 'not requested by the App yet'
     case 'not_applicable':
       return 'does not apply: only an organization has it'
   }
@@ -38,7 +41,7 @@ function Installation({ installation, onAccept }: { installation: InstallationVi
     <li>
       <strong>{installation.account}</strong> · {installation.accountType === 'Organization' ? 'organization' : installation.accountType === 'User' ? 'personal account' : 'kind of account not known'} ·{' '}
       {installation.repositorySelection === 'all' ? 'all repositories' : 'selected repositories'} ·{' '}
-      <strong>{installation.inUse ? 'in use' : installation.suspended ? 'suspended, not in use' : installation.accepted ? 'accepted, not in use' : 'not in use'}</strong>
+      <strong>{installation.inUse ? 'in use for the primary repository' : installation.suspended ? 'suspended, not in use' : installation.accepted ? 'accepted, not in use' : 'not in use'}</strong>
       {!installation.accepted && !installation.inUse && (
         <>
           {' '}
@@ -71,7 +74,6 @@ function Installation({ installation, onAccept }: { installation: InstallationVi
   )
 }
 
-/** The GitHub App and every account it is installed on. Re-creating the App is the last resort. */
 /** What GitHub's redirect back to Settings means, in words. Nothing is acted on because of it. */
 const RETURNED: Record<string, string> = {
   github_app_installed: 'The App was installed on another account. It is listed below and is not used until you accept it as yours.',
@@ -98,6 +100,7 @@ export default function InstallationsSection({
   const returned = Object.keys(RETURNED).find((key) => new URLSearchParams(search).get(key) === '1')
   const [view, setView] = useState<InstallationsView | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [removed, setRemoved] = useState<string | null>(null)
 
   useEffect(() => {
     if (!appCreated) return
@@ -115,6 +118,19 @@ export default function InstallationsSection({
     setError(null)
     try {
       const next = await api.acceptInstallation(id)
+      if (isInstallationsView(next)) setView(next)
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }
+
+  /** Forgets an App here: its key is erased. The server refuses while anything is served through it. */
+  async function remove(ref: string, slug: string) {
+    setError(null)
+    try {
+      await api.removeApp(ref)
+      setRemoved(`${slug} is removed here and its key erased. It still exists in GitHub until its owner deletes it there.`)
+      const next = await api.getInstallations()
       if (isInstallationsView(next)) setView(next)
     } catch (e) {
       setError(errorText(e))
@@ -163,7 +179,7 @@ export default function InstallationsSection({
               No longer installed, and never used: {view.gone.map((entry) => entry.account).join(', ')}.
             </p>
           )}
-          <p className="note">Only the installation that covers the connected repository is in use. Every other one is listed and never acted on.</p>
+          <p className="note">An installation is acted on only once you accepted it as yours and chose repositories of it to serve.</p>
 
           {(missing.length > 0 || heartbeat) && (
             <div className="message message-warning message-flush" role="note" aria-label="Adding a permission">
@@ -209,7 +225,7 @@ export default function InstallationsSection({
               <ul>
                 <li>Make the App installable by any account, in the App's settings in GitHub. This cannot be undone once another account has installed it.</li>
                 <li>Move the App to the organization (transfer of ownership, in the App's settings in GitHub).</li>
-                <li>Re-create the App, either as installable by any account or owned by the organization.</li>
+                <li>Add another GitHub App, owned by the organization. The App you have is kept.</li>
               </ul>
               Only the App's owner can do the first two, in GitHub. Running Man cannot do them.
               {app?.links.settings && (
@@ -222,11 +238,33 @@ export default function InstallationsSection({
           </More>
         </>
       )}
+      {view?.apps && view.apps.length > 0 && (
+        <>
+          <h3 className="section-title">GitHub Apps</h3>
+          {removed && <p className="message message-info message-flush" role="status">{removed}</p>}
+          <ul aria-label="GitHub Apps" className="plain-list">
+            {view.apps.map((stored) => (
+              <li key={stored.ref} className="app-row">
+                <span>
+                  <strong>{stored.slug}</strong> · owned by {stored.owner ?? 'an account GitHub did not name'} · {stored.installations} {stored.installations === 1 ? 'installation' : 'installations'} ·{' '}
+                  {stored.primary ? 'serves the primary repository' : stored.targets > 0 ? `serves ${stored.targets} ${stored.targets === 1 ? 'account' : 'accounts'}` : 'serves nothing'}
+                </span>
+                <span className="row-actions">
+                  <a href={stored.links.install} className="button button-secondary table-action">Install on an account</a>
+                  {!stored.primary && stored.targets === 0 && (
+                    <button type="button" className="button button-danger table-action" aria-label={`Remove ${stored.slug}`} onClick={() => remove(stored.ref, stored.slug)}>Remove</button>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <details className="more more-section">
-        <summary><h3 className="section-title">Last resort</h3></summary>
+        <summary><h3 className="section-title">Another GitHub App</h3></summary>
         <div className="more-form">
-          <p>Re-creating replaces the App, its key and every installation. Use it only when the paths above do not work. The pool must be drained and every runner removed first.</p>
-          <NewAppLink recreate label="Re-create GitHub App" className="button button-secondary" />
+          <p>For an account the App you have cannot be installed on. Adding an App changes nothing about another: each keeps its key, its installations and its runners.</p>
+          <NewAppLink add label="Add another GitHub App" className="button button-secondary" />
         </div>
       </details>
     </section>
@@ -237,7 +275,7 @@ export default function InstallationsSection({
  * The link that starts the App's creation, with the organization that is to own it, if any. The name is
  * checked here by the rule the server applies, so that a name it would refuse is never sent.
  */
-function NewAppLink({ recreate = false, label, className }: { recreate?: boolean; label: string; className: string }) {
+function NewAppLink({ add = false, label, className }: { add?: boolean; label: string; className: string }) {
   const [owner, setOwner] = useState('')
   const name = owner.trim()
   const invalid = name !== '' && !isOrganizationName(name)
@@ -267,7 +305,7 @@ function NewAppLink({ recreate = false, label, className }: { recreate?: boolean
         </p>
       )}
       <a
-        href={invalid ? undefined : newAppPath({ recreate, owner: name })}
+        href={invalid ? undefined : newAppPath({ add, owner: name })}
         className={className}
         aria-disabled={invalid || undefined}
         role={invalid ? 'link' : undefined}

@@ -163,6 +163,8 @@ export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     pool: { hosts: hosts.length, hostCeiling: 16, runners: { wanted: 0, idle: 0, busy: 0 } },
     runners: [],
     recentRunners: [],
+    targets: [],
+    notServed: [],
     versions: { server: '0.6.0' },
     lastRevocation: null,
     cloud: cloudSummary(),
@@ -384,6 +386,7 @@ export function fakeCloudApi(start: { view?: CloudView; spend?: SpendView; insta
     acceptInstallation: (...args) => answer('acceptInstallation', args, () => state.installations),
     getRepos: (...args) => answer('getRepos', args, () => [{ id: 1, fullName: 'octo/private-repo', installationId: 7, account: 'octo' }]),
     chooseRepo: (...args) => answer('chooseRepo', args, () => snapshot()),
+    removeApp: (...args) => answer('removeApp', args, () => ({})),
   }
   return { api, calls, state, failures, called: (name: keyof CloudApi) => calls.filter(([method]) => method === name).map(([, ...args]) => args) }
 }
