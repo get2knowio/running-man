@@ -26,8 +26,18 @@ chapter. An optional recipe for one hosting platform is in
 ## 2. Connect GitHub
 
 In the dashboard: **Settings → Create and install GitHub App**, install it on the
-private repository, and select that repository. GitHub should show exactly these
-repository permissions:
+private repository, and select that repository.
+
+**If the repository belongs to an organization**, type the organization's name
+under **Owned by organization** before you click (from 0.6.1). The App is then
+created under that organization instead of under your own account. A private
+App can be installed only on the account that owns it, so this is how the App
+stays private and can still be installed on the organization. You must be
+allowed to create Apps in the organization. Leave the field empty to create the
+App under your own account. The same field is next to **Re-create GitHub App**,
+which is refused, as before, while any runner is active.
+
+GitHub should show exactly these repository permissions:
 
 | Permission | Level | Why |
 | --- | --- | --- |
@@ -162,6 +172,8 @@ environment variable is new. What you may notice:
   404; it waits and asks again, and stops only when GitHub says the workflow
   cannot be dispatched or does not find it twice in a row. A ref typed as
   `refs/heads/<branch>` is read as the branch; a tag is refused.
+- Settings takes the organization that is to own the GitHub App, at creation
+  and at re-creation; nothing changes for an App that exists.
 - The pairing dialog takes extra labels; a label an earlier release let you
   choose and 0.6.0 reserved is shown with a warning on its host's card.
 - Workers: the Linux x64 worker has a

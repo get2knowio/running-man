@@ -337,6 +337,13 @@ installation that covers the connected repository is in use.
   be undone once another account has installed it) or move the App to the
   organization, both in the App's settings in GitHub. Running Man can do
   neither. Re-creating the App is the last resort.
+- **To keep the App private**, create it under the organization that is to
+  install it: a private App can be installed on its owner's account, and an
+  organization can be that owner. In Settings, type the organization's name
+  under **Owned by organization**, next to **Create and install GitHub App**
+  at first creation or next to **Re-create GitHub App** later (from 0.6.1;
+  re-creating needs the pool drained and every runner removed). Left empty,
+  the App is created under your own account, as before.
 - Others may install a public App. That gives them nothing in your Running
   Man: an installation is never used until an operator here accepts it.
 - Connecting a repository of another account while the switch of the present

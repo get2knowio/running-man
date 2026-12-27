@@ -1,3 +1,4 @@
+import { isOrganizationName, newAppPath } from '../../../shared/organization'
 import { useEffect, useState } from 'react'
 import type { PermissionComparison, PermissionGroup } from '../../../shared/cloud'
 import { errorText } from '../api/client'
@@ -121,7 +122,9 @@ export default function InstallationsSection({
       <section className="form-section" aria-label="GitHub App">
         <h2 className="section-title">GitHub App</h2>
         <p>Not installed.</p>
-        <a href="/github-app/new" className="button button-primary">{appCreated ? 'Install GitHub App' : 'Create and install GitHub App'}</a>
+        {appCreated
+          ? <a href="/github-app/new" className="button button-primary">Install GitHub App</a>
+          : <NewAppLink label="Create and install GitHub App" className="button button-primary" />}
       </section>
     )
   }
@@ -213,7 +216,52 @@ export default function InstallationsSection({
       )}
       <h3 className="section-title">Last resort</h3>
       <p>Re-creating replaces the App, its key and every installation. Use it only when the paths above do not work. The pool must be drained and every runner removed first.</p>
-      <a href="/github-app/new?recreate=1" className="button button-secondary">Re-create GitHub App</a>
+      <NewAppLink recreate label="Re-create GitHub App" className="button button-secondary" />
     </section>
+  )
+}
+
+/**
+ * The link that starts the App's creation, with the organization that is to own it, if any. The name is
+ * checked here by the rule the server applies, so that a name it would refuse is never sent.
+ */
+function NewAppLink({ recreate = false, label, className }: { recreate?: boolean; label: string; className: string }) {
+  const [owner, setOwner] = useState('')
+  const name = owner.trim()
+  const invalid = name !== '' && !isOrganizationName(name)
+  return (
+    <>
+      <label className="field">
+        <span>Owned by organization</span>
+        <input
+          className="input"
+          value={owner}
+          onChange={(e) => setOwner(e.target.value)}
+          placeholder="your own account"
+          maxLength={39}
+          autoCapitalize="none"
+          spellCheck={false}
+          aria-invalid={invalid}
+        />
+        <small>
+          Optional. Owned by an organization, the App can stay private and still be installed on that organization: a private App
+          can be installed only on the account that owns it. You must be allowed to create Apps in that organization. Leave empty
+          to create it under your own account.
+        </small>
+      </label>
+      {invalid && (
+        <p className="message message-error message-flush" role="alert">
+          That is not the name of a GitHub organization: letters, digits and hyphens, at most 39, starting with a letter or digit.
+        </p>
+      )}
+      <a
+        href={invalid ? undefined : newAppPath({ recreate, owner: name })}
+        className={className}
+        aria-disabled={invalid || undefined}
+        role={invalid ? 'link' : undefined}
+      >
+        {label}
+      </a>
+    </>
   )
 }

@@ -1,4 +1,5 @@
 /** The GitHub App manifest flow: create the App, then install it. Operator only. */
+import { ORGANIZATION } from "../../shared/organization";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { randomBytes } from "crypto";
@@ -23,8 +24,6 @@ const STATE_COOKIE = "rm_github_app_state";
 export const APP_PERMISSIONS = { administration: "write", actions: "read", metadata: "read", actions_variables: "write" } as const;
 
 const CREATED_COOKIE = "rm_github_app_created";
-/** A GitHub organization's login. */
-const ORGANIZATION = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
 export function appManifest(baseUrl: string, isPublic: boolean) {
   const host = new URL(baseUrl).host;

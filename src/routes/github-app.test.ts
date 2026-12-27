@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { APP_URL, createHarness, launch, ready, report, TEST_PRIVATE_KEY, startOne } from "../../tests/support";
+import { newAppPath } from "../../shared/organization";
 import { appManifest } from "./github-app";
 
 const asOperator = { "Remote-User": "alice" };
@@ -186,6 +187,32 @@ describe("installing the App on a further account (006)", () => {
     expect(update.headers.get("location")).toBe("/settings?github_app_updated=1");
     expect(h.db.query("SELECT id FROM github_installations").all()).toEqual([{ id: 7 }]);
     expect(h.credentials.installationId()).toBe(7);
+  });
+
+  test("re-creating under an organization, as the Settings page asks for it: the form goes to that organization, and the owner is kept with the App", async () => {
+    const h = createHarness({ fetch: async () => Response.json({ id: 9, slug: "my-app", pem: TEST_PRIVATE_KEY }, { status: 201 }) });
+    const start = await h.app.request(newAppPath({ recreate: true, owner: "my-org" }), { headers: asOperator });
+    expect(start.status).toBe(200);
+    expect(await start.text()).toContain('action="https://github.com/organizations/my-org/settings/apps/new');
+    const state = stateCookie(start);
+    const created = /rm_github_app_created=([^;]+)/.exec(start.headers.get("set-cookie")!)![1]!;
+    const res = await h.app.request(`/github-app/created?code=c&state=${state}`, { headers: { ...asOperator, Cookie: `rm_github_app_state=${state}; rm_github_app_created=${created}` } });
+    expect(res.status).toBe(302);
+    expect(h.credentials.created()).toMatchObject({ owner: "my-org" });
+  });
+
+  test("re-creating under an organization is refused like any re-creating while a runner is active, and no form is shown", async () => {
+    const { h, token } = await ready();
+    await launch(h, token);
+    const res = await h.app.request(newAppPath({ recreate: true, owner: "my-org" }), { headers: asOperator });
+    expect(res.status).toBe(409);
+    expect(await res.text()).not.toContain("<form");
+  });
+
+  test.each(["..%2Fevil", "two%20words", "-lead", "x".repeat(40)])("re-creating with owner=%s is refused before any form is shown", async (owner) => {
+    const res = await createHarness().app.request(`/github-app/new?recreate=1&owner=${owner}`, { headers: asOperator });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "invalid_request" });
   });
 
   test("the App can be registered under an organization, and what was asked for is remembered", async () => {
