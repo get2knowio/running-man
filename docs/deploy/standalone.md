@@ -188,7 +188,7 @@ docker compose -f deploy/compose.yaml cp proxy:/data/caddy/pki/authorities/local
 Pair the Mac with the extra flag (the path is remembered):
 
 ```sh
-running-man-worker pair '<token from the dashboard>' --ca-cert ./running-man-ca.crt
+running-man-worker pair --ca-cert ./running-man-ca.crt     # paste the code from the dashboard when it asks
 ```
 
 Your browser needs to trust the same certificate. The worker refuses plain

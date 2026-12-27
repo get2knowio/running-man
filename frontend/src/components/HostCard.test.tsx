@@ -389,3 +389,19 @@ describe('HostCard revocation and checks', () => {
     expect(screen.getByText('The image is not ARM64.')).toBeInTheDocument()
   })
 })
+
+describe('removing a host from the machine (009)', () => {
+  it('names the one command for that kind of machine, behind More', () => {
+    show(snapshot({ hosts: [hostView({ name: 'mac-1' })] }))
+    const mac = within(card('mac-1')).getByText('Remove it from the machine').closest('details')!
+    expect(mac.open).toBe(false)
+    expect(mac).toHaveTextContent('On the machine, running-man-worker remove does all of it')
+    expect(mac).not.toHaveTextContent('sudo')
+    cleanup()
+    show(snapshot({ hosts: [linuxHost({ name: 'rack-1' })] }))
+    const linux = within(card('rack-1')).getByText('Remove it from the machine').closest('details')!
+    expect(linux).toHaveTextContent('sudo running-man-worker remove')
+    expect(linux).toHaveTextContent('the worker’s own user')
+    expect(linux).toHaveTextContent('Docker is left as it is.')
+  })
+})

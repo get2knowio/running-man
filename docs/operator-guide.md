@@ -56,6 +56,16 @@ host** in the dashboard, where you may give the host a name and a label):
 [Mac worker](./mac-worker.md), steps 1 to 3. The server and each worker should
 be the same version; the dashboard shows both for every host.
 
+From 0.8.0 the dialog shows **one line to paste on the machine** that does all of
+it — fetches the setup script from this project's GitHub release, checks it against
+the SHA-256 your server states, installs and pairs the worker, and starts its
+service: [Mac](./mac-worker.md#the-short-way-one-command-from-080),
+[Linux](./linux-worker.md#the-short-way-one-command-from-080). On Linux it asks for
+your password once and gives the worker a user of its own in the `docker` group;
+anyone who can use Docker on a machine can take control of it, so use the machine
+for runners only. To move a host to your server's version later:
+`running-man-worker update` on that machine.
+
 Replacing a self-hosted runner you already have? Give the host the label your
 workflows already use — as its own label, or as an extra label that several
 hosts share — and they need no change:
@@ -230,6 +240,10 @@ card, and the dashboard's addresses for scripts changed
 ## 11. Remove everything
 
 In this order:
+
+A host set up with the one line (0.8.0): on the machine, `running-man-worker remove`
+(`sudo running-man-worker remove` on Linux). It drains, waits, unpairs and removes
+what setup made, and replaces steps 1 and 2 for that host.
 
 1. Dashboard: for every host, **Drain**, wait for **drained**, then **Unpair**.
 2. On each Mac (for a Linux host: [remove](./linux-worker.md#remove)):

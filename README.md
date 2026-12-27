@@ -29,11 +29,14 @@ The [operator guide](docs/operator-guide.md) goes from a clean machine to comple
 
 1. [Install the server](docs/deploy/standalone.md) with Docker Compose.
    Optional: [notes for deploying on Hola](docs/deploy/hola.md). Running Man does not require it.
-2. Set up a worker on each host: [Mac](docs/mac-worker.md), [Linux](docs/linux-worker.md). Pairing more hosts: [runner hosts](docs/hosts.md).
+2. Set up each host with the one line the dashboard shows under **Pair a runner host** (from 0.8.0): it fetches the setup script from this project's GitHub release, verifies it, installs and pairs the worker, and starts its service. What it does, and the way by hand: [Mac](docs/mac-worker.md), [Linux](docs/linux-worker.md). Pairing more hosts: [runner hosts](docs/hosts.md).
+   On Linux the worker runs as its own user in the `docker` group; anyone who can use Docker on a machine can take control of it, so use a runner host for runners only ([security](SECURITY.md)).
 3. Add the proof workflow for what your host offers ([ARM64](docs/proof-workflow/running-man-arm64.yml), [x64](docs/proof-workflow/running-man-x64.yml)) to your repository, and try the [negative test](docs/negative-test.md).
 4. To run more than one at once on a host, raise that host's limit and follow the [two-slot test](docs/two-slot-test.md).
 
 **Status: not yet qualified — see the [qualification report](specs/004-sleep-recovery-qualification/evidence/qualification-report.md).** The [qualification procedure](docs/qualification.md) has not been carried out.
+
+**Host setup, update and removal (0.8.0): not yet accepted — see the [acceptance report](specs/009-host-setup/evidence/acceptance-report-a.md).** No live check has been carried out on a real host under `systemd`, on a Mac, or against a published release.
 
 **Several hosts (0.6.0): not yet accepted — see the [acceptance report](specs/008-runner-host-pool/evidence/acceptance-report-a.md).** No live check has been carried out: two real hosts have not been paired at once, the Linux worker has not run on a real machine, and how GitHub chooses among hosts that share labels has not been observed.
 
