@@ -1,0 +1,68 @@
+# Acceptance Report A: One Command to Add, Repair and Remove a Host (increment A)
+
+> **Summary: NOT YET ACCEPTED.** Increment A is designed and not implemented. No acceptance run on real machines has been carried out: every live row below reads **LIVE VALIDATION PENDING**. No simulated row stands in for a live one.
+
+Status values: `PASSED` · `FAILED` · `BLOCKED` (could not be carried out — give the reason) · `PENDING` (not yet attempted). A row is **live** if it was observed on real machines against a published release and GitHub, and **simulated** if it comes from the automated suite running against stand-ins.
+
+**Required** rows must be `PASSED` for the increment to be accepted. **Finding** rows record a fact the design could not verify; any outcome is acceptable provided the product's wording, the unit and the guides are corrected to match it, and the row then reads `PASSED` with the finding written in "Actual".
+
+## 1. What was tested
+
+| Item | Value |
+| --- | --- |
+| Date(s) of the run | PENDING |
+| Carried out by | PENDING |
+| Release tag; server version from `/health` | PENDING |
+| Linux host: machine, processor model and flags, operating system, architecture **as setup measured them**, engine, `systemd` version | PENDING |
+| Mac host: model, macOS, engine | PENDING |
+| The mirror used for altered assets, if any | PENDING |
+| The versions used for A-17 to A-19 | PENDING |
+| Browser | PENDING |
+
+## 2. Live checks
+
+Job links are written as `<owner>/<repo>/actions/runs/<id>`. Procedures: [quickstart.md](../quickstart.md).
+
+| Id | Check | Expected | Actual | Job link (redacted) | Class | Status | Spec |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A-01 | One pasted line on a fresh Linux x64 machine with a container engine | Every step reports a result in the contract's order; the host is serving within 5 minutes, image download apart; the only thing typed is the administrator's password, asked once at the terminal after the reasons were printed | | | Required | **LIVE VALIDATION PENDING** | US1, US10.1, SC-001, FR-028, FR-038 |
+| A-02 | What exists after setup | The account `running-man`, not able to log in, in the `docker` group; the program root and state owned by it; the credential file `0600`; the unit enabled and active, running the worker as that account | | | Required | **LIVE VALIDATION PENDING** | US1.3, FR-035, FR-036 |
+| A-03 | Reboot, five times | Serving again within 3 minutes of the engine being up, nobody logged in, nothing typed, 5 of 5; nothing started before the host reported what it holds | | | Required | **LIVE VALIDATION PENDING** | US1.5, SC-003, FR-027 |
+| A-04 | A job on the new host | Runs there and finishes with its own result | | | Required | **LIVE VALIDATION PENDING** | US10.1 |
+| A-05 | The same line a second time; then a line with a new code | Every step `already`; no file, account or record changed; no pairing request sent; the new code still unused | | | Required | **LIVE VALIDATION PENDING** | US3.6, US10.2, SC-004, FR-026, FR-030 |
+| A-06 | A worker asset altered by one byte | Stops at the checksum; the download is deleted; no downloaded byte was run; the machine is as before | | | Required | **LIVE VALIDATION PENDING** | US3.3, US10.3, SC-005, FR-014 |
+| A-07 | A script altered by one byte | The command's own check stops; the script is not run | | | Required | **LIVE VALIDATION PENDING** | US3.4, SC-005, FR-015 |
+| A-08 | No container engine | Refused before anything is fetched, saying that Running Man does not install one; the machine is as before | | | Required | **LIVE VALIDATION PENDING** | US3.1, FR-021 |
+| A-09 | A used code; an expired code | Refused at pairing, saying which; the account, directories and program this run created are gone | | | Required | **LIVE VALIDATION PENDING** | US3.5, SC-006, FR-029 |
+| A-10 | Where the code and the credential were visible | The process list never showed the code; the credential is only in its file (Linux) or the Keychain (Mac); neither is in the output, the journal or the log | | | Required | **LIVE VALIDATION PENDING** | US1.7, SC-007, FR-023, FR-024 |
+| A-11 | One pasted line on an Apple Silicon Mac | A serving host; no password asked; nothing written outside the user's home | | | Required | **LIVE VALIDATION PENDING** | US2.1, SC-002, FR-042 |
+| A-12 | Restart the Mac and log in | Serving again within 3 minutes of login, nothing typed; setup said that an unattended Mac needs automatic login | | | Required | **LIVE VALIDATION PENDING** | US2.2, SC-003, FR-043 |
+| A-13 | A Mac paired by hand with a 0.6.0 worker: the line without a code | The same host on the dashboard, on the new version; its maximum, its per-runner limits and its records kept; no pairing request sent | | | Required | **LIVE VALIDATION PENDING** | US2.5, FR-031 |
+| A-14 | Removal on a Linux host | No service, unit, credential, state, program, account, runner container or network of Running Man's; GitHub lists none of its registrations; the host's records remain on the dashboard; a second run reports nothing to remove | | | Required | **LIVE VALIDATION PENDING** | US4.1, US4.4, US10.6, SC-008, FR-052, FR-056 |
+| A-15 | Removal while a job runs | Names the job and waits; the job finishes with its own result; then removal completes | | | Required | **LIVE VALIDATION PENDING** | US4.2, FR-053 |
+| A-16 | Removal with the server unreachable | The machine is cleaned; the last line says to revoke the host on the dashboard | | | Required | **LIVE VALIDATION PENDING** | US4.3, FR-055 |
+| A-17 | Update on the host to a newer published version | Fetched, verified, self-tested, switched; confirmed after the first accepted contact; two versions kept; pairing and limits untouched | | | Required | **LIVE VALIDATION PENDING** | US5.1, US5.6, FR-046, FR-048, FR-049 |
+| A-18 | A new worker that passes the self-test and does not stay up | The previous version is serving again within 5 minutes with nothing typed; `update status` says rolled back and why | | | Required | **LIVE VALIDATION PENDING** | US5.4, SC-009, FR-047 |
+| A-19 | A new worker that starts and cannot reach the server | After three minutes it puts the previous version back itself; the host reports the roll-back when the server is reachable again | | | Required | **LIVE VALIDATION PENDING** | US5.5, SC-009, FR-047 |
+| A-20 | The Linux x64 worker on a processor without AVX2; the oldest processor tried | It runs. Record the processor's model and flags; record any machine on which setup refused and what it said | | | Finding | **LIVE VALIDATION PENDING** | SC-010, FR-017, research R3 |
+| A-21 | `systemd` as the design read it | `ExecStartPre=` runs at every automatic restart; after `kill -9` of the worker a job's container is still running and is adopted; a deliberate stop is not restarted | | | Finding | **LIVE VALIDATION PENDING** | FR-036, research R6 |
+| A-22 | `launchd` as the design read it | The launcher runs at each relaunch; record the interval between relaunches | | | Finding | **LIVE VALIDATION PENDING** | FR-043, research R4, R6 |
+| A-23 | The fetched worker on a Mac | It runs as fetched, or after setup signed it ad hoc; record which; nobody was told to disable a security setting | | | Finding | **LIVE VALIDATION PENDING** | FR-044, research R6 |
+| A-24 | The unit's hardening lines | `docker` works under them; record any line that had to be removed | | | Finding | **LIVE VALIDATION PENDING** | research R6 |
+| A-25 | The release as published | Five assets; `SHA256SUMS` lists four files; `gh attestation verify` passes for each; record the host the downloads are finally served from | | | Finding | **LIVE VALIDATION PENDING** | FR-012, FR-018, research R2 |
+| A-26 | A Linux ARM64 machine, if one is available | As A-01, with the ARM64 worker and offering | | | Finding | **LIVE VALIDATION PENDING** | US1.8 |
+| A-27 | Setup from two carried files on a machine with no route to GitHub | The same steps from the verified worker onward; a serving host | | | Finding | **LIVE VALIDATION PENDING** | FR-034 |
+| A-28 | Evidence | Saved redacted; the credential scan reports zero findings; every check is marked live or simulated | | | Required | **LIVE VALIDATION PENDING** | US10.7, FR-060 |
+| A-29 | The limits setup proposed, against what the machine has | Runners × processors each ≤ processors; runners × memory each ≤ memory less the reserve; setup said what it set and from which figures | | | Required | **LIVE VALIDATION PENDING** | FR-058, SC-018 |
+
+## 3. Simulated checks
+
+None yet: the increment is not implemented. When it is, this section lists, per requirement, the suite that covers it (see [quickstart.md](../quickstart.md) section A), and says again that no simulated row stands in for a live one.
+
+## 4. Findings and corrections
+
+None yet.
+
+## 5. Evidence saved
+
+None yet. Saved files must pass `bun scripts/scan-evidence.ts specs/*/evidence`.
