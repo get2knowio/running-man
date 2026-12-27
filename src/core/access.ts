@@ -26,14 +26,24 @@ export interface AccessMonitor {
   invalidate(): void;
 }
 
-export function createAccessMonitor(deps: CoreDeps, bus: Bus): AccessMonitor {
+/** One repository to answer for, other than the primary one (0.7.0): reached through its own installation. */
+export interface AccessSite {
+  selected(): { id: number; fullName: string } | null;
+  installationId: number;
+  renamed(found: { id: number; fullName: string }): void;
+  /** Whether GitHub answered at all, either way. */
+  answered?(ok: boolean): void;
+}
+
+export function createAccessMonitor(deps: CoreDeps, bus: Bus, site?: AccessSite): AccessMonitor {
   let last: { repoId: number; result: AccessResult; at: number } | null = null;
   let askedAt = -Infinity;
   let asking: Promise<void> | null = null;
   /** Counts what was learned elsewhere, which an answer already under way must not overwrite. */
   let learned = 0;
 
-  const selected = () => (deps.credentials.status().installed ? getSettings(deps.db).repo : null);
+  const selected = site ? site.selected : () => (deps.credentials.status().installed ? getSettings(deps.db).repo : null);
+  const installationId = site?.installationId;
 
   function save(repoId: number, result: AccessResult) {
     const changed = !last || last.repoId !== repoId || JSON.stringify(last.result) !== JSON.stringify(result);
@@ -55,16 +65,19 @@ export function createAccessMonitor(deps: CoreDeps, bus: Bus): AccessMonitor {
     askedAt = deps.clock.now();
     try {
       // The pool starts runners without asking again, so look at the repository itself here too.
-      const found = await deps.github.getRepo(repo.id);
+      const found = await deps.github.getRepo(repo.id, installationId);
+      site?.answered?.(true);
       if (!found) return answer({ ok: false, missing: [MISSING_REPOSITORY] });
       if (!found.private) return answer({ ok: false, missing: [MUST_BE_PRIVATE] });
       // Renamed since it was selected; the old name may belong to another repository by now.
       if (found.fullName !== repo.fullName) {
-        renameRepo(deps.db, found);
+        if (site) site.renamed(found);
+        else renameRepo(deps.db, found);
         bus.publish();
       }
-      answer(await deps.github.checkRunnerAccess(found.fullName));
+      answer(await deps.github.checkRunnerAccess(found.fullName, installationId));
     } catch (error) {
+      site?.answered?.(false);
       deps.log.warn("access_check_failed", { error: errorMessage(error) });
       // The repository may have turned public since: an old yes must not start runners.
       if (last?.result.ok && deps.clock.now() - last.at >= UNKNOWN_AFTER_MS) {

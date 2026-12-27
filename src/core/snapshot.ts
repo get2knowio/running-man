@@ -44,6 +44,12 @@ import { getSettings } from "../db/settings";
 import type { AccessRefusal } from "./access";
 import { engineVerdict, whereMaximumIsSet } from "./capacity";
 import type { Core } from "./context";
+import { needsAttention, RESTORABLE, targetText } from "../../shared/targets";
+import type { NotServedView, TargetView } from "../../shared/snapshot";
+import { queuedJobs } from "../db/jobs";
+import { getTarget, listRepositories, listTargets } from "../db/targets";
+import { listActiveRunners } from "../db/runners";
+import { isPrimaryTarget, targetStatus } from "./targets";
 import { repoName } from "./lifecycle";
 import { hostMaximum, isLaunchable, offeringStates, sharesOf, type OfferingState } from "./offerings";
 import { GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
@@ -98,6 +104,7 @@ export function runnerView(core: Core, runner: Runner): RunnerView {
     startCause: runner.startCause,
     retireRequestedAt: runner.retireRequestedAt,
     retireReason: runner.retireReason,
+    target: targetOfRunner(core, runner),
     processExitCode: runner.processExitCode,
     outcome: runnerOutcome(runner),
     whatToDo: cleanupLeft
@@ -581,7 +588,71 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
     },
     runners: hosts.flatMap((host) => listSlotRunners(core.db, host.id).map((runner) => runnerView(core, runner))),
     recentRunners: listEndedRunners(core.db, RECENT_LIMIT).map((runner) => runnerView(core, runner)),
+    targets: targetsView(core),
+    notServed: notServedView(core),
   };
+}
+
+function targetOfRunner(core: Core, runner: Runner): RunnerView["target"] {
+  const target = runner.targetId === null ? null : getTarget(core.db, runner.targetId);
+  if (!target) return null;
+  const repository = target.kind === "organization" ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
+  return { id: target.id, account: target.account, kind: target.kind, repository: repository || null };
+}
+
+/** Every target, in its stable order: what the compact table shows. */
+export function targetsView(core: Core): TargetView[] {
+  const primaryId = getSettings(core.db).repo?.id ?? null;
+  const active = listActiveRunners(core.db);
+  return listTargets(core.db).map((target) => {
+    const status = targetStatus(core, target);
+    const text = targetText(status.state, target.kind);
+    const repositories = listRepositories(core.db, target.id);
+    const mine = active.filter((runner) => runner.targetId === target.id && runner.retireRequestedAt === null);
+    const rate = core.github.rateOf(isPrimaryTarget(core, target) ? undefined : target.installationId);
+    return {
+      id: target.id,
+      kind: target.kind,
+      account: target.account,
+      accountType: target.accountType,
+      appRef: target.appRef,
+      primary: repositories.some((repo) => repo.repoId === primaryId),
+      repositories: repositories.map((repo) => ({ id: repo.repoId, fullName: repo.fullName, primary: repo.repoId === primaryId })),
+      group: target.runnerGroupId !== null ? { id: target.runnerGroupId, name: target.runnerGroupName ?? "" } : null,
+      fallback: target.fallbackReason,
+      state: status.state,
+      label: text.label,
+      line: text.line,
+      detail: status.detail,
+      attention: needsAttention(status.state),
+      restorable: RESTORABLE.includes(status.state),
+      paused: target.pausedAt !== null,
+      min: target.min,
+      max: target.max,
+      runners: {
+        idle: mine.filter((runner) => runner.state === "waiting").length,
+        busy: mine.filter((runner) => runner.state === "busy").length,
+        starting: mine.filter((runner) => runner.state !== "waiting" && runner.state !== "busy").length,
+      },
+      waiting: repositories.reduce((sum, repo) => sum + queuedJobs(core.db, repo.repoId).filter((job) => job.labels.some((label) => label.toLowerCase() === "self-hosted")).length, 0),
+      rate: rate ? { remaining: rate.remaining, limit: rate.limit, resetAt: rate.resetAt } : null,
+      delayedUntil: target.nextLaunchAt !== null && target.nextLaunchAt > core.clock.now() ? target.nextLaunchAt : null,
+    };
+  });
+}
+
+const NOT_SERVED_FOR_MS = 7 * 24 * 60 * 60_000;
+
+function notServedView(core: Core): NotServedView[] {
+  return core.db
+    .query<{ repo_id: number; repo_full_name: string; removed_reason: "became_public" | "out_of_reach"; removed_at: number }, [number]>(
+      `SELECT repo_id, repo_full_name, removed_reason, removed_at FROM target_repositories r
+       WHERE removed_at > ? AND removed_reason IN ('became_public', 'out_of_reach')
+         AND NOT EXISTS (SELECT 1 FROM target_repositories live WHERE live.repo_id = r.repo_id AND live.removed_at IS NULL)
+       ORDER BY removed_at DESC`
+    )
+    .all(core.clock.now() - NOT_SERVED_FOR_MS)
+    .map((row) => ({ repoId: row.repo_id, fullName: row.repo_full_name, reason: row.removed_reason, at: row.removed_at }));
 }
 
 export function buildRunnerRecord(core: Core, id: string): RunnerRecord | null {

@@ -26,6 +26,8 @@ import { goodReadings, insertFailure, insertReading, lastAttemptAt, latestFailur
 import type { Core } from "./context";
 import { connectedRepo, currentState } from "./cloud-switch";
 
+import type { AllRepositoriesSpend } from "../../shared/cloud-view";
+import { listEverServed } from "../db/targets";
 export const READ_USAGE_EVERY_MS = 60 * 60_000;
 /** A source is never asked more often than this, whoever asks. */
 export const READ_USAGE_AT_MOST_EVERY_MS = 60_000;
@@ -204,6 +206,36 @@ export function buildSpendView(core: Core, period = periodOf(core.clock.now())):
       savingMicros: rate === null ? null : line.minutes * rate,
     }));
 
+  // Every repository served now or earlier, with its own completeness (0.7.0).
+  const ever = listEverServed(core.db);
+  let all: AllRepositoriesSpend | undefined;
+  if (ever.length > 1) {
+    const line = (totals: { jobs: number; minutes: number }) => ({ jobs: totals.jobs, minutes: totals.minutes, savingMicros: rate === null ? null : totals.minutes * rate });
+    const repositories = ever
+      .map((entry) => {
+        const primary = entry.repoId === repo?.id;
+        return {
+          ...line(ownRunnerTotals(core.db, entry.repoId, period)),
+          repoId: entry.repoId,
+          repository: entry.fullName,
+          account: entry.fullName.split("/")[0]!,
+          primary,
+          served: entry.removedAt === null,
+          completeSince: primary ? settings.observerCompleteSince : entry.observerCompleteSince,
+          behindSince: period !== current ? null : primary ? settings.observerBehindSince : entry.observerBehindSince,
+        };
+      })
+      // A repository that is no longer served stays for the periods it has figures in.
+      .filter((entry) => entry.served || entry.jobs > 0);
+    const sum = (lines: Array<{ jobs: number; minutes: number }>) => line({ jobs: lines.reduce((n, entry) => n + entry.jobs, 0), minutes: lines.reduce((n, entry) => n + entry.minutes, 0) });
+    all = {
+      repositories,
+      accounts: [...Map.groupBy(repositories, (entry) => entry.account)].map(([account, lines]) => ({ account, ...sum(lines) })),
+      total: sum(repositories),
+      incomplete: repositories.some((entry) => entry.served && (entry.completeSince === null || entry.behindSince !== null)),
+    };
+  }
+
   return {
     at: now,
     period,
@@ -227,6 +259,7 @@ export function buildSpendView(core: Core, period = periodOf(core.clock.now())):
       completeSince: settings.observerCompleteSince,
       behindSince: period === current ? settings.observerBehindSince : null,
       observedAt,
+      ...(all ? { all } : {}),
     },
   };
 }

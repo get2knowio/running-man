@@ -119,6 +119,10 @@ export function getTarget(db: Database, id: string): Target | null {
 export const listRepositories = (db: Database, targetId: string): ServedRepository[] =>
   db.query<any, [string]>("SELECT * FROM target_repositories WHERE target_id = ? AND removed_at IS NULL ORDER BY added_at, repo_id").all(targetId).map(toRepo);
 
+/** Whether any repository but this one is served. */
+export const servesOthers = (db: Database, repoId: number): boolean =>
+  db.query<unknown, [number]>("SELECT 1 FROM target_repositories WHERE removed_at IS NULL AND repo_id != ? LIMIT 1").get(repoId) !== null;
+
 /** Every repository served now, across targets. */
 export const listServed = (db: Database): ServedRepository[] =>
   db

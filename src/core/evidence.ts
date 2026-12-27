@@ -3,6 +3,7 @@
  * (003 data-model.md). Built from an explicit list of fields, then scrubbed
  * again as a whole.
  */
+import { getTarget, listEverServed, listRepositories, type Target } from "../db/targets";
 import { listCapacityEvents, SYSTEM_ACTORS as LIMIT_ACTORS } from "../db/capacity";
 import { listRunnerEvents, listSecurityEvents, scrubText } from "../db/events";
 import { contactEpisodes, listHostEvents } from "../db/host-events";
@@ -63,7 +64,8 @@ const offeringsOf = (core: Core, host: Host) =>
     measured: offering.measured,
   }));
 
-function scrubber(people: Array<string | null | undefined>, repoNames: string[], includeRepo: boolean): Scrub {
+function scrubber(people: Array<string | null | undefined>, names: Array<string | null>, includeRepo: boolean): Scrub {
+  const repoNames = names.filter((name): name is string => Boolean(name));
   const identities = new Set(people.filter((v): v is string => Boolean(v) && !SYSTEM_ACTORS.has(v as string)));
   // Image references repeat the name in lowercase.
   const repos = [...new Set(repoNames)].map((name) => new RegExp(name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"), "gi"));
@@ -169,6 +171,13 @@ function peakConcurrent(core: Core, runners: Runner[]): number {
   return peak;
 }
 
+/** Every repository ever served: none of their names leaves in a record. */
+const servedNames = (core: Core): string[] => listEverServed(core.db).map((served) => served.fullName);
+const listEveryTarget = (core: Core): Target[] =>
+  core.db.query<{ id: string }, []>("SELECT id FROM targets ORDER BY position, created_at, id").all().flatMap(({ id }) => getTarget(core.db, id) ?? []);
+/** A target is "target-1", "target-2", … in the order it was first served. */
+const targetPlaceholders = (core: Core): Map<string, string> => new Map(listEveryTarget(core).map((target, index) => [target.id, `target-${index + 1}`]));
+
 /** The redacted record of one host's pool since `since` (003 data-model.md "Redacted pool evidence"; 008: of one host, by a replacement name). */
 export function buildPoolEvidence(core: Core, host: Host, since: number, includeLabels = false) {
   const all = listHostRunners(core.db, host.id);
@@ -178,9 +187,10 @@ export function buildPoolEvidence(core: Core, host: Host, since: number, include
   const scrub = scrubber(
     [host.pairedBy, ...events.map((e) => e.by), ...runners.flatMap((r) => [r.createdBy, r.stopRequestedBy])],
     // An event can quote a runner older than `since`.
-    [...all.map((r) => r.repoFullName), ...(repo ? [repo.fullName] : [])],
+    [...all.flatMap((r) => [r.repoFullName, r.jobRepoFullName]), ...(repo ? [repo.fullName] : []), ...servedNames(core)],
     false
   );
+  const targetNames = targetPlaceholders(core);
   return scrub({
     generatedAt: new Date(core.clock.now()).toISOString(),
     since,
@@ -199,10 +209,20 @@ export function buildPoolEvidence(core: Core, host: Host, since: number, include
       // Measured on the host; null when it never reported one.
       runnerIsolation: host.isolation?.result ?? null,
     },
+    // Each account served, by a placeholder: neither its name nor its repositories' names (0.7.0).
+    targets: listEveryTarget(core).map((target) => ({
+      target: targetNames.get(target.id),
+      kind: target.kind,
+      repositories: listRepositories(core.db, target.id).length,
+      minimum: target.min,
+      maximum: target.max,
+      removed: target.removedAt !== null,
+    })),
     peakConcurrent: peakConcurrent(core, runners),
     capacityEvents: events.map(({ at, type, by, offering, detail }) => ({ at, type, by, offering, detail })),
     runners: runners.map((runner) => ({
       name: runner.name,
+      target: runner.targetId === null ? null : (targetNames.get(runner.targetId) ?? null),
       offering: runner.offering,
       operatingSystem: runner.runnerOs,
       architecture: runner.runnerArch,
@@ -241,7 +261,7 @@ export function buildQualificationEvidence(core: Core, since: number, includeRep
       ...hosts.flatMap((h) => listHostEvents(core.db, h.id).map((e) => (typeof e.detail.by === "string" ? e.detail.by : null))),
       ...runners.flatMap((r) => [r.createdBy, r.stopRequestedBy]),
     ],
-    [...runners.map((r) => r.repoFullName), ...(repo ? [repo.fullName] : [])],
+    [...runners.flatMap((r) => [r.repoFullName, r.jobRepoFullName]), ...(repo ? [repo.fullName] : []), ...servedNames(core)],
     includeRepo
   );
 

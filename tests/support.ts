@@ -64,6 +64,8 @@ export function createHarness(options: HarnessOptions = {}) {
     credentials.saveInstallation(7, "octo");
   }
   github.inUse = () => credentials.installationId() ?? FAKE_INSTALLATION;
+  // Installations the fake lists without naming an App are the first App's.
+  github.primaryAppRef = () => credentials.apps()[0]?.id;
   const server = createApp({
     config,
     db,

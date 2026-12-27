@@ -665,7 +665,8 @@ export class FakeGitHub implements GitHubPort {
     this.note("listInstallations");
     if (this.unreachable || this.failing.has("listInstallations")) return { ok: false, failure: "unreachable" };
     const ref = appRef ?? this.primaryAppRef();
-    const further = ref !== undefined && this.appsByRef.has(ref);
+    // An App that is not the first one has only the installations that name it.
+    const further = ref !== undefined && (this.appsByRef.has(ref) || (appRef !== undefined && this.primaryAppRef() !== undefined && appRef !== this.primaryAppRef()));
     const mine = this.installations.filter((entry) => (entry.appRef === undefined ? !further : entry.appRef === ref));
     return { ok: true, value: mine.map((entry) => ({ ...entry, ...(ref === undefined ? {} : { appRef: ref }), permissions: { ...entry.permissions } })) };
   }

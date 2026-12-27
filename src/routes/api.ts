@@ -40,6 +40,7 @@ import {
   CapacityEnabledError,
   getSettings,
   RunnerActiveError,
+  setPrimaryRepo,
   setRepo,
   updateRunnerSettings,
 } from "../db/settings";
@@ -47,7 +48,10 @@ import { MISSING_REPOSITORY } from "../github/client";
 import type { OperatorAuth, OperatorEnv } from "../middleware/auth";
 import { stateKey } from "../../shared/cloud";
 import { currentState, rederive } from "../core/cloud-switch";
-import { acceptInstallation, installationsView, refreshInstallations, usableInstallations } from "../core/installations";
+import { acceptInstallation, appsView, installationsView, refreshInstallations, usableInstallations } from "../core/installations";
+import { restoreGroup, serveRepositories, syncPrimaryTarget, unserveRepository } from "../core/targets";
+import { appendTargetEvent, getTarget, listServed, SERVED_CEILING, targetOfRepo, updateTarget, type TargetPatch } from "../db/targets";
+import { isValidMax, isValidMin } from "../../shared/targets";
 import { appendCloudEvent } from "../db/cloud-events";
 import { clearReadings, getCloudSettings, listDestinations } from "../db/cloud";
 import { registerCloudRoutes } from "./cloud";
@@ -174,7 +178,18 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     for (const installation of installations) {
       try {
         const found = await core.github.listPrivateRepos(installation.id === inUse ? undefined : installation.id);
-        repos.push(...found.map((repo) => ({ ...repo, installationId: installation.id, account: installation.account })));
+        repos.push(
+          ...found.map((repo) => {
+            // What is served already, and through which target (0.7.0). Public repositories are never listed: they are never served.
+            const target = targetOfRepo(core.db, repo.id);
+            return {
+              ...repo,
+              installationId: installation.id,
+              account: installation.account,
+              ...(target ? { served: true, targetId: target.id, primary: getSettings(core.db).repo?.id === repo.id } : {}),
+            };
+          })
+        );
       } catch (error) {
         // One account that does not answer does not hide the others, unless it is the one in use.
         if (installation.id === inUse) throw githubUnavailable(core, error);
@@ -190,10 +205,16 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     const { repoId } = body;
     if (!Number.isSafeInteger(repoId)) throw new AppError(400, "invalid_request", "repoId must be a number.");
     requireConnection();
-    assertPoolDrained(core.db);
+    // With several repositories served, this only says which of them is the primary one: no pool is touched (0.7.0).
+    const several = listServed(core.db).length > 1;
+    const servedBy = several ? targetOfRepo(core.db, repoId as number) : null;
+    if (several && !servedBy) {
+      throw new AppError(409, "not_served", "Several repositories are served. Add this one to the served repositories first; then it can be made the primary one.");
+    }
+    if (!several) assertPoolDrained(core.db);
     const operator = c.get("session").userId;
     const inUse = core.credentials.installationId()!;
-    const installationId = body.installationId === undefined ? inUse : body.installationId;
+    const installationId = servedBy ? servedBy.installationId : body.installationId === undefined ? inUse : body.installationId;
     if (!Number.isSafeInteger(installationId)) throw new AppError(400, "invalid_request", "installationId must be a number.");
     let moveTo: { id: number; account: string; accountType: "User" | "Organization" | null } | null = null;
     if (installationId !== inUse) {
@@ -256,7 +277,10 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
       }
     }
     if (moveTo) core.credentials.saveInstallation(moveTo.id, moveTo.account, moveTo.accountType, operator);
-    setRepo(core.db, repo, operator, core.clock.now());
+    if (several) setPrimaryRepo(core.db, repo, operator, core.clock.now());
+    else setRepo(core.db, repo, operator, core.clock.now());
+    // The connected repository is one served repository, and its target is kept in step.
+    syncPrimaryTarget(core, operator);
     // What was read was read in the repository that was left.
     if (leaving || moveTo) clearReadings(core.db);
     // Another repository is another matter for what permission or retries had held, on every host.
@@ -265,6 +289,100 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     core.access.record(repo.id, access);
     core.log.info("repository_selected", { repoId: repo.id });
     core.bus.publish();
+    return c.json(snapshot(operator));
+  });
+
+  // ── Several repositories (0.7.0) ───────────────────────────────────────────
+
+  // Every stored App. Never a key.
+  api.get("/github/apps", async (c) => {
+    if (!core.credentials.status().created) throw new AppError(409, "github_not_connected", "Create the GitHub App first.");
+    await refreshInstallations(core);
+    return c.json(appsView(core));
+  });
+
+  // Forgets an App here: its key is erased. Refused while anything is served through it. The App still exists at GitHub.
+  api.delete("/github/apps/:ref", (c) => {
+    const ref = c.req.param("ref");
+    const app = appsView(core).find((entry) => entry.ref === ref);
+    if (!app) throw new AppError(404, "unknown_app", "No such GitHub App is stored here.");
+    if (app.primary || app.targets > 0) {
+      throw new AppError(409, "app_in_use", "Repositories are served through this GitHub App. Stop serving them first.");
+    }
+    const operator = c.get("session").userId;
+    core.credentials.removeApp(ref, operator);
+    core.cloud.installations = null;
+    core.log.info("github_app_removed", { appRef: ref });
+    core.bus.publish();
+    return c.json({ removed: ref, stillAtGitHub: app.links.settings?.url ?? null, snapshot: snapshot(operator) });
+  });
+
+  // Which repositories are served. Adding derives the targets; removing withdraws idle runners and lets a running job finish.
+  api.put("/served-repositories", async (c) => {
+    const body = await jsonBody(c.req.raw);
+    requireConnection();
+    const add = body.add ?? [];
+    const remove = body.remove ?? [];
+    const whole = (value: unknown) => Number.isSafeInteger(value) && (value as number) > 0;
+    if (
+      !Array.isArray(add) ||
+      !Array.isArray(remove) ||
+      add.length + remove.length === 0 ||
+      add.length > SERVED_CEILING ||
+      !add.every((item) => item !== null && typeof item === "object" && whole((item as { installationId?: unknown }).installationId) && whole((item as { repoId?: unknown }).repoId)) ||
+      !remove.every(whole)
+    ) {
+      throw new AppError(400, "invalid_request", "add is a list of { installationId, repoId }; remove is a list of repository ids.");
+    }
+    const operator = c.get("session").userId;
+    // The first repository ever served is connected as 0.6.x connected it: it becomes the primary one.
+    if (!getSettings(core.db).repo && add.length) {
+      throw new AppError(409, "no_primary_repository", "Connect the first repository in Settings; further repositories are added here.");
+    }
+    await refreshInstallations(core);
+    for (const repoId of remove as number[]) await unserveRepository(core, repoId, operator);
+    const result = await serveRepositories(core, add as Array<{ installationId: number; repoId: number }>, operator);
+    return c.json({ ...result, snapshot: snapshot(operator) });
+  });
+
+  // A target's standing minimum and maximum, per host offering, and whether it is paused.
+  api.put("/targets/:id", async (c) => {
+    const target = getTarget(core.db, c.req.param("id"));
+    if (!target || target.removedAt !== null) throw new AppError(404, "unknown_target", "No such target.");
+    const body = await jsonBody(c.req.raw);
+    const patch: TargetPatch = {};
+    const operator = c.get("session").userId;
+    if (body.min !== undefined) {
+      if (!isValidMin(body.min)) throw new AppError(400, "invalid_request", "min is a whole number from 0 to 8.");
+      patch.min = body.min;
+    }
+    if (body.max !== undefined) {
+      if (!isValidMax(body.max)) throw new AppError(400, "invalid_request", "max is a whole number from 1 to 8, or null for none.");
+      patch.max = body.max;
+    }
+    const max = patch.max !== undefined ? patch.max : target.max;
+    if (max !== null && (patch.min ?? target.min) > max) throw new AppError(400, "invalid_request", "min cannot be more than max.");
+    if (body.paused !== undefined) {
+      if (typeof body.paused !== "boolean") throw new AppError(400, "invalid_request", "paused is true or false.");
+      if (body.paused !== (target.pausedAt !== null)) {
+        patch.pausedAt = body.paused ? core.clock.now() : null;
+        patch.pausedBy = body.paused ? operator : null;
+      }
+    }
+    if (!Object.keys(patch).length && body.min === undefined && body.max === undefined && body.paused === undefined) {
+      throw new AppError(400, "invalid_request", "Nothing to change: give min, max or paused.");
+    }
+    updateTarget(core.db, target.id, patch);
+    appendTargetEvent(core.db, target.id, "changed", core.clock.now(), operator, { min: patch.min, max: patch.max, paused: body.paused });
+    core.bus.publish();
+    core.kick();
+    return c.json(snapshot(operator));
+  });
+
+  // Puts an organization's runner group back as Running Man wrote it. Never done without being asked.
+  api.post("/targets/:id/group/restore", async (c) => {
+    const operator = c.get("session").userId;
+    await restoreGroup(core, c.req.param("id"), operator);
     return c.json(snapshot(operator));
   });
 

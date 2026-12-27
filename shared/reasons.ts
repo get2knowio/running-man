@@ -29,7 +29,15 @@ export type ReasonCode =
   | "container_lost_while_offline"
   | "host_revoked"
   | "registration_refused"
-  | "too_many_failures";
+  | "too_many_failures"
+  // 0.7.0: why nothing was registered for one target. No other target, and no host, is held up by it.
+  | "target_removed"
+  | "group_changed"
+  | "group_missing"
+  | "permission_missing"
+  | "suspended"
+  | "unreachable"
+  | "target_unreachable";
 
 const WORKER = "Check that `running-man-worker run` is running on the host and can reach the server.";
 const NOTHING = "Nothing to do.";
@@ -79,6 +87,13 @@ export const WHAT_TO_DO: Record<ReasonCode, string> = {
   host_revoked: "On that host, run `running-man-worker service stop` and then `running-man-worker cleanup`.",
   registration_refused: "Check the GitHub App's permissions for the repository (Settings lists them), then Retry now.",
   too_many_failures: "Read the reason given here or on the latest failed runner, fix it, then Retry now.",
+  target_removed: NOTHING,
+  group_changed: "On the dashboard, open the organization under Serving and choose Put back. Until then nothing is registered for it.",
+  group_missing: "On the dashboard, open the organization under Serving and choose Put back: the runner group is created again.",
+  permission_missing: "An owner of the organization approves “Self-hosted runners: Read and write” for the GitHub App (Settings lists what is granted).",
+  suspended: "Unsuspend or reinstall the GitHub App on that account in GitHub. Other accounts keep being served.",
+  target_unreachable: "Once GitHub answers for that account again, the registration is removed by itself. Until then it is listed as not confirmed removed.",
+  unreachable: "Nothing to do here: runners are registered again once GitHub answers for that account.",
 };
 
 /** Where in GitHub a permission is put right. */

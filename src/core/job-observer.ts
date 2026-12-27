@@ -6,7 +6,11 @@ import { classifyLabels, wasRouted } from "../../shared/cloud";
 import { heldChanges } from "../db/cloud-events";
 import { getCloudSettings, listDestinations, writeCloud } from "../db/cloud";
 import { forgetUnfinished, runIsComplete, setRouted, unfinishedRunIds, unroutedSince, upsertJob, type ListedJob } from "../db/jobs";
+import { listServed, listTargets, servedRepository, servesOthers, writeObserver } from "../db/targets";
 import type { Core } from "./context";
+import { errorMessage } from "./log";
+import type { RequestBudget } from "./request-budget";
+import { budgetOf, targetStatus } from "./targets";
 import { connectedRepo, heldLabels, ownSetsOf } from "./cloud-switch";
 
 export const OBSERVE_EVERY_MS = 60_000;
@@ -39,15 +43,33 @@ function ownRunner(core: Core, repoId: number, githubRunnerId: number | null): s
   if (githubRunnerId === null) return null;
   return (
     core.db
-      .query<{ id: string }, [number, number]>("SELECT id FROM runners WHERE github_runner_id = ? AND repo_id = ? ORDER BY created_at DESC LIMIT 1")
+      .query<{ id: string }, [number, number]>(
+        // A runner of an organization's group (0.7.0) has no repository of its own: it is ours for a job of a repository its group serves.
+        `SELECT id FROM runners WHERE github_runner_id = ?1
+           AND (repo_id = ?2 OR (repo_id = 0 AND target_id IN (SELECT target_id FROM target_repositories WHERE repo_id = ?2)))
+         ORDER BY created_at DESC LIMIT 1`
+      )
       .get(githubRunnerId, repoId)?.id ?? null
   );
+}
+
+/** One repository to watch: the primary one with the cursors 0.6.x kept, any other served one with its own (0.7.0). */
+interface Site {
+  repo: { id: number; fullName: string };
+  /** Undefined: the installation in use, as 0.6.x asked. */
+  installationId: number | undefined;
+  primary: boolean;
+  budget: RequestBudget;
+  every: number;
+  memory: { observedAt: number | null; sweptAt: number | null; runListedAt: Map<number, number>; sweepBacklog: Set<number> };
+  cursors(): { observerSweptTo: number | null; observerCompleteSince: number | null; observerBehindSince: number | null };
+  write(patch: { observerSweptTo?: number | null; observerCompleteSince?: number | null; observerBehindSince?: number | null }): void;
 }
 
 /** How long after a job is first seen its routing may still be settled by a later reading. */
 const SETTLE_WITHIN_MS = 15 * 60_000;
 
-function record(core: Core, repoId: number, jobs: readonly ListedJob[], now: number): void {
+function record(core: Core, repoId: number, jobs: readonly ListedJob[], now: number, site?: Site): void {
   const own = ownSetsOf(core);
   const destinations = listDestinations(core.db);
   const readAt = getCloudSettings(core.db).goodAt;
@@ -59,11 +81,17 @@ function record(core: Core, repoId: number, jobs: readonly ListedJob[], now: num
       now,
       () => {
         // A change made in GitHub is known only once it has been read: until a reading follows the job, its routing is not told.
-        const held = readAt !== null && readAt >= job.createdAt ? heldAt(core, job.createdAt) : { known: false as const };
+        // The switch variable is the primary repository's: of any other repository's jobs, routing is not told.
+        const held = site?.primary !== false && readAt !== null && readAt >= job.createdAt ? heldAt(core, job.createdAt) : { known: false as const };
         return { askedFor: classifyLabels(job.labels, own, destinations), routed: held.known ? wasRouted(job.labels, own, held.held) : null };
       },
       ownRunner(core, repoId, job.runnerId)
     );
+    // Which repository a runner of an organization's group served is learned from the job it took.
+    const mine = ownRunner(core, repoId, job.runnerId);
+    if (mine !== null && site) {
+      core.db.run("UPDATE runners SET job_repo_id = ?, job_repo_full_name = ? WHERE id = ? AND repo_id = 0 AND job_repo_id IS NULL", [repoId, site.repo.fullName, mine]);
+    }
   }
 }
 
@@ -79,12 +107,78 @@ function settleRouting(core: Core, repoId: number, now: number): void {
 }
 
 /** One look, at most once a minute. Makes no request when no repository is connected. */
-export async function observeJobs(core: Core): Promise<void> {
+export function observeJobs(core: Core): Promise<void> {
   const repo = connectedRepo(core);
-  if (!repo) return;
-  const runtime = core.cloud;
+  if (!repo) return Promise.resolve();
+  const primary = observeSite(core, {
+    repo,
+    installationId: undefined,
+    primary: true,
+    budget: core.requests,
+    every: OBSERVE_EVERY_MS,
+    memory: core.cloud,
+    cursors: () => getCloudSettings(core.db),
+    write: (patch) => writeCloud(core.db, patch),
+  });
+  // With only the connected repository served, this is all there is, as in 0.6.x.
+  if (!servesOthers(core.db, repo.id)) return primary;
+  // The other repositories are looked at whether or not the primary one could be.
+  return primary.then(
+    () => observeServed(core, repo.id),
+    async (error) => {
+      await observeServed(core, repo.id);
+      throw error;
+    }
+  );
+}
+
+/**
+ * The other served repositories (0.7.0), each within the request budget of its own installation: the more
+ * repositories an installation serves, the less often each is looked at. One that fails is logged and the next has its turn.
+ */
+async function observeServed(core: Core, primaryRepoId: number): Promise<void> {
+  const served = listServed(core.db).filter((entry) => entry.repoId !== primaryRepoId);
+  if (!served.length) return;
+  const targets = new Map(listTargets(core.db).map((target) => [target.id, target]));
+  const perInstallation = new Map<number, number>();
+  const primaryInstallation = core.credentials.installationId();
+  if (primaryInstallation !== null) perInstallation.set(primaryInstallation, 1);
+  for (const entry of served) {
+    const id = targets.get(entry.targetId)?.installationId;
+    if (id !== undefined) perInstallation.set(id, (perInstallation.get(id) ?? 0) + 1);
+  }
+  for (const id of core.targets.observers.keys()) if (!served.some((entry) => entry.repoId === id)) core.targets.observers.delete(id);
+  for (const entry of served) {
+    const target = targets.get(entry.targetId);
+    if (!target) continue;
+    // An account whose App is suspended, or that does not answer, is not asked for its jobs either.
+    const state = targetStatus(core, target).state;
+    if (state === "suspended" || state === "unreachable" || state === "removing") continue;
+    let memory = core.targets.observers.get(entry.repoId);
+    if (!memory) core.targets.observers.set(entry.repoId, (memory = { observedAt: null, sweptAt: null, runListedAt: new Map(), sweepBacklog: new Set() }));
+    try {
+      await observeSite(core, {
+        repo: { id: entry.repoId, fullName: entry.fullName },
+        installationId: target.installationId,
+        primary: false,
+        budget: budgetOf(core, target.installationId),
+        every: OBSERVE_EVERY_MS * (perInstallation.get(target.installationId) ?? 1),
+        memory,
+        cursors: () => servedRepository(core.db, entry.repoId) ?? { observerSweptTo: null, observerCompleteSince: null, observerBehindSince: null },
+        write: (patch) => writeObserver(core.db, entry.repoId, patch),
+      });
+    } catch (error) {
+      core.log.warn("job_observation_failed", { repoId: entry.repoId, error: errorMessage(error) });
+    }
+  }
+}
+
+async function observeSite(core: Core, site: Site): Promise<void> {
+  const { repo, installationId } = site;
+  const requests = site.budget;
+  const runtime = site.memory;
   const now = core.clock.now();
-  if (runtime.observedAt !== null && now - runtime.observedAt < OBSERVE_EVERY_MS) return;
+  if (runtime.observedAt !== null && now - runtime.observedAt < site.every) return;
   runtime.observedAt = now;
   let behind = false;
   let seen = false;
@@ -94,11 +188,11 @@ export async function observeJobs(core: Core): Promise<void> {
   // Runs that are waiting or running, and runs with a job last seen unfinished.
   const open = new Set(unfinishedRunIds(core.db, repo.id));
   for (const status of ["queued", "in_progress"] as const) {
-    if (!core.requests.charge("runs")) {
+    if (!requests.charge("runs")) {
       behind = true;
       continue;
     }
-    const runs = await core.github.listRuns(repo.fullName, { status });
+    const runs = await core.github.listRuns(repo.fullName, { status }, installationId);
     if (!runs.ok) {
       behind = true;
       listed = false;
@@ -109,12 +203,12 @@ export async function observeJobs(core: Core): Promise<void> {
   }
 
   // Completed runs, every five minutes: each is taken once.
-  const settings = getCloudSettings(core.db);
+  const settings = site.cursors();
   if (runtime.sweptAt === null || now - runtime.sweptAt >= SWEEP_EVERY_MS) {
     const from = settings.observerSweptTo ?? now;
-    if (!core.requests.charge("sweep")) behind = true;
+    if (!requests.charge("sweep")) behind = true;
     else {
-      const runs = await core.github.listRuns(repo.fullName, { completedSince: from - SWEEP_OVERLAP_MS });
+      const runs = await core.github.listRuns(repo.fullName, { completedSince: from - SWEEP_OVERLAP_MS }, installationId);
       if (!runs.ok) behind = true;
       else {
         runtime.sweptAt = now;
@@ -123,7 +217,7 @@ export async function observeJobs(core: Core): Promise<void> {
         }
         // Complete from here when this is the first sweep, when the last one is too long ago, or when GitHub had more than a page.
         const gap = settings.observerSweptTo === null || now - settings.observerSweptTo > GAP_MS || runs.truncated === true || runs.value.length >= PAGE;
-        writeCloud(core.db, { observerSweptTo: now, ...(gap || settings.observerCompleteSince === null ? { observerCompleteSince: now } : {}) });
+        site.write({ observerSweptTo: now, ...(gap || settings.observerCompleteSince === null ? { observerCompleteSince: now } : {}) });
       }
     }
   }
@@ -137,11 +231,11 @@ export async function observeJobs(core: Core): Promise<void> {
   ];
   if (turns.length > RUNS_PER_TICK) behind = true;
   for (const { runId, priority } of turns.slice(0, RUNS_PER_TICK)) {
-    if (!core.requests.charge(priority)) {
+    if (!requests.charge(priority)) {
       behind = true;
       continue;
     }
-    const jobs = await core.github.listRunJobs(repo.fullName, runId);
+    const jobs = await core.github.listRunJobs(repo.fullName, runId, installationId);
     if (!jobs.ok) {
       // A run that no longer exists has nothing more to say, and its jobs are waiting for nothing.
       if (jobs.failure === "gone" && listed) {
@@ -153,21 +247,23 @@ export async function observeJobs(core: Core): Promise<void> {
     }
     runtime.runListedAt.set(runId, now);
     runtime.sweepBacklog.delete(runId);
-    record(core, repo.id, jobs.value, now);
+    record(core, repo.id, jobs.value, now, site);
     seen = true;
     // More jobs than one listing holds: the rest were not seen, so the figures are not complete up to here.
     if (jobs.truncated) incomplete = true;
   }
   if (incomplete) {
     behind = true;
-    writeCloud(core.db, { observerCompleteSince: now });
+    site.write({ observerCompleteSince: now });
     core.log.warn("cloud_observation_incomplete", { reason: "more_jobs_than_one_listing" });
   }
   for (const runId of runtime.runListedAt.keys()) if (!open.has(runId)) runtime.runListedAt.delete(runId);
-  settleRouting(core, repo.id, now);
+  if (site.primary) settleRouting(core, repo.id, now);
 
-  const stored = getCloudSettings(core.db).observerBehindSince;
-  if (behind && stored === null) writeCloud(core.db, { observerBehindSince: now });
-  if (!behind && stored !== null) writeCloud(core.db, { observerBehindSince: null });
+  const stored = site.cursors().observerBehindSince;
+  if (behind && stored === null) site.write({ observerBehindSince: now });
+  if (!behind && stored !== null) site.write({ observerBehindSince: null });
+  // A job now waiting, or one that was taken, changes what the allocation wants: it looks again now rather than at its next tick.
+  if (seen && !site.primary) core.kick();
   if (seen || behind !== (stored !== null)) core.bus.publish();
 }

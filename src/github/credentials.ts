@@ -158,6 +158,14 @@ export function createCredentialStore({
     const apps = liveApps();
     return apps.length === 1 ? apps[0]! : null;
   }
+  /** Asked on every pass, so it is one read: how many Apps are stored, and the installation in use with its account. */
+  const inUse = () =>
+    db
+      .query<{ apps: number; id: number | null; owner: string | null }, []>(
+        `SELECT (SELECT COUNT(*) FROM github_apps WHERE removed_at IS NULL) AS apps, s.primary_installation_id AS id, i.account_login AS owner
+         FROM settings s LEFT JOIN github_installations i ON i.id = s.primary_installation_id WHERE s.id = 1`
+      )
+      .get() ?? { apps: 0, id: null, owner: null };
   /** The App of the primary repository; the first stored when there is none yet. */
   const primaryApp = (): GitHubAppRow | null => {
     const id = primaryInstallation();
@@ -206,12 +214,8 @@ export function createCredentialStore({
   return {
     /** The primary repository's connection, as 0.6.x knew "the App": created, installed, and on whose account. */
     status(): GitHubAppStatus {
-      const id = primaryInstallation();
-      return {
-        created: liveApps().length > 0,
-        installed: id !== null && primaryApp() !== null,
-        owner: id !== null ? (installationRow(id)?.account_login || null) : null,
-      };
+      const { apps, id, owner } = inUse();
+      return { created: apps > 0, installed: id !== null && apps > 0, owner: id !== null ? owner || null : null };
     },
 
     slug: (): string | null => primaryApp()?.slug ?? null,
@@ -220,7 +224,10 @@ export function createCredentialStore({
     box,
 
     /** The installation in use for the primary repository. */
-    installationId: (): number | null => (primaryApp() ? primaryInstallation() : null),
+    installationId: (): number | null => {
+      const { apps, id } = inUse();
+      return apps > 0 ? id : null;
+    },
 
     /** What was asked of GitHub when this release created the App; null for an App of an earlier release. */
     created(): { public: boolean | null; owner: string | null } {

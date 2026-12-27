@@ -13,6 +13,8 @@ import { endRunner, failUnlaunched, logState, NEVER_LAUNCHED, retireRegistration
 import { archOfOffering } from "./offerings";
 import { launchGate } from "./reconcile";
 
+import { getTarget } from "../db/targets";
+import { isPrimaryTarget, placeOfTarget, registrationRefusal } from "./targets";
 /**
  * Asks GitHub about the repository itself, for every launch: the pool started
  * this runner on an answer that may be minutes old, and since then the repository
@@ -137,9 +139,12 @@ export async function claimLaunch(
     return refuse(410, "launch_expired", "claim_expired", "The launch was cancelled.");
   };
 
+  // Asked of the runner's own target: the primary repository as 0.6.x asked, an organization's group read afresh.
+  const target = runner.targetId === null ? null : getTarget(core.db, runner.targetId);
+  const elsewhere = target !== null && !isPrimaryTarget(core, target);
   let refusal;
   try {
-    refusal = await repositoryRefusal(core, runner);
+    refusal = elsewhere ? await registrationRefusal(core, target, runner) : await repositoryRefusal(core, runner);
   } catch (error) {
     const failure = githubUnavailable(core, error);
     updateRunner(core.db, runnerId, NEVER_LAUNCHED, core.clock.now());
@@ -158,7 +163,10 @@ export async function claimLaunch(
 
   let registration;
   try {
-    registration = await core.github.generateJitConfig(runner.repoFullName, { name: runner.name, labels: runner.labels });
+    registration = await core.github.generateJitConfig(elsewhere ? placeOfTarget(core, target, runner.repoFullName) : runner.repoFullName, {
+      name: runner.name,
+      labels: runner.labels,
+    });
   } catch (error) {
     const failure = githubUnavailable(core, error);
     // Without a configuration the host never starts a container.
