@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { events } from "../../tests/cloud-support";
 import { createHarness, selectRepo, view, type Harness } from "../../tests/support";
 import type { HeartbeatView } from "../../shared/heartbeat";
+import { heartbeatSetting } from "../core/heartbeat";
 import { refreshInstallations } from "../core/installations";
+import { appendCloudEvent } from "../db/cloud-events";
 import { latestHeartbeat } from "../db/heartbeat";
 
 const FILE = "runner-heartbeat.yml";
@@ -168,6 +170,28 @@ describe("validation: nothing but a plain workflow file name ever reaches GitHub
   test.each([5, 10, 60])("accepts an interval of %p minutes", async (intervalMinutes) => {
     const h = await connected();
     expect((await put(h, { enabled: true, workflow: FILE, ref: "main", intervalMinutes })).status).toBe(200);
+  });
+
+  test("a branch typed in full, refs/heads/<branch>, is stored and shown as the branch (#81)", async () => {
+    const h = await connected();
+    expect((await shownBy(put(h, { enabled: true, workflow: FILE, ref: "refs/heads/release/1.x" }))).setting).toMatchObject({ ref: "release/1.x", refIsDefault: false });
+    expect(heartbeatEvents(h).at(-1)?.detail).toMatchObject({ ref: "release/1.x" });
+  });
+
+  test.each(["refs/tags/v1.2.3", "refs/pull/7/merge", "refs/remotes/origin/main", "refs/heads/", "refs/heads/a..b"])("refuses %s: the ref must be a branch, by its name (#81)", async (ref) => {
+    const h = await connected();
+    const refused = await error(await put(h, { enabled: true, workflow: FILE, ref }));
+    expect(refused).toMatchObject({ status: 422, error: "invalid_heartbeat", field: "ref", message: expect.stringContaining("branch") });
+    expect(heartbeatEvents(h)).toEqual([]);
+  });
+
+  test("a setting 0.6.0 stored as refs/heads/<branch> is read as the branch, without anyone saving again (#81)", async () => {
+    const h = await connected();
+    await put(h, { enabled: true, workflow: FILE, ref: "main" });
+    const { repoId } = heartbeatEvents(h).at(-1)!.detail as { repoId: number };
+    appendCloudEvent(h.core.db, { at: h.clock.now(), type: "heartbeat_changed", cause: "operator", by: "alice", detail: { repoId, enabled: true, workflow: FILE, ref: "refs/heads/trunk", refIsDefault: false, intervalMinutes: 10, label: null } });
+    expect(latestHeartbeat(h.db)).toMatchObject({ repoId, enabled: true, ref: "trunk" });
+    expect(heartbeatSetting(h.core)).toMatchObject({ enabled: true, ref: "trunk" });
   });
 
   test.each([

@@ -245,6 +245,12 @@ export interface HostView {
   deploymentLabel: string;
   /** Labels its runners carry besides, as the operator listed them. Other hosts may carry the same ones. */
   extraLabels: string[];
+  /**
+   * Those of its labels, its own or an extra one, that Running Man now assigns to every runner of a
+   * kind (`self-hosted`, `linux`, `ARM64`, …). The form refuses such a label today; one chosen before
+   * 0.6.0 was carried over by the upgrade as it was, and is shown with a warning, never renamed.
+   */
+  reservedLabels: string[];
   /** For each extra label: who else carries it, and whether a job naming it alone can land on more than one architecture. */
   sharedLabels: SharedLabelView[];
   /** How it registered. */
@@ -286,6 +292,11 @@ export interface HostView {
     pass: boolean;
     imageRef: string;
     imageId: string | null;
+    /**
+     * The user that image is configured to run as, read from the image by the host's worker. Empty:
+     * the image names none (root). null: not reported (a worker before 0.6.1 never does).
+     */
+    imageUser: string | null;
     at: number;
     reasons: string[];
     /** It predates the last time the host came back. */
@@ -350,4 +361,6 @@ export interface PairingOffer {
   name: string | null;
   /** The label the host's runners will carry, unless another host takes it first. */
   deploymentLabel: string;
+  /** The extra labels its runners will carry from the first one on; none unless they were asked for. */
+  extraLabels: string[];
 }

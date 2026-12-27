@@ -4,7 +4,7 @@
  * machine's own: `linux/arm64` or `linux/amd64`, and nothing else. No mounts, no --privileged.
  */
 import type { ContainerItem, NetworkItem } from "../shared/protocol";
-import { cpusetFor, type RunnerLimits } from "../shared/resources";
+import { cpusetFor, MIN_PIDS_LIMIT, parseCpuset, type RunnerLimits } from "../shared/resources";
 import { RUNNER_BINARY_PATH } from "../shared/verification";
 import type { CommandResult, CommandRunner } from "./exec";
 
@@ -58,6 +58,23 @@ const PROBE_SCRIPT = [
 /** Address and port arrive as arguments, never spliced into the script. */
 const CONNECT_SCRIPT = `timeout ${PROBE_CONNECT_SECONDS} bash -c '</dev/tcp/$0/$1' "$1" "$2" 2>&1; echo "exit=$?"`;
 
+/**
+ * How the isolation probe's containers are started: as a runner is when it is hardened, whatever
+ * `hardening` is set to, with the smallest process limit there is. Each is one shell that sleeps or opens
+ * one TCP connection: none of that needs a capability, a new privilege, or more than a few processes.
+ */
+export const PROBE_CONFINEMENT: readonly string[] = ["--pids-limit", String(MIN_PIDS_LIMIT), "--security-opt", "no-new-privileges", "--cap-drop", "ALL"];
+
+/**
+ * The probe that reads the runner program's header keeps its capabilities: it decides whether a host may
+ * launch at all, and it reads a file as the image's user. Where that user is root and the program lies in
+ * a directory only its owner may enter, root reads it by a capability (DAC_OVERRIDE) and by nothing else.
+ * Measured on a real engine (Docker 29, Linux x64): with `--cap-drop ALL` that probe finds no program in
+ * such an image, and a host that 0.6.0 verified, with hardening off, would refuse every launch. It has no
+ * network and no mount, and runs `od`: the process limit and no-new-privileges are what it is given.
+ */
+export const HEADER_PROBE_CONFINEMENT: readonly string[] = PROBE_CONFINEMENT.slice(0, 4);
+
 export function createDocker(runner: CommandRunner) {
   const docker = (args: string[], env?: Record<string, string>): Promise<CommandResult> =>
     runner.run(["docker", ...args], env ? { env } : undefined);
@@ -70,7 +87,7 @@ export function createDocker(runner: CommandRunner) {
 
     /** A throwaway, network-less container that reads the runner program's header. */
     probe: (imageId: string, platform: string) =>
-      docker(["run", "--rm", "--platform", named(platform), "--network", "none", "--entrypoint", "/bin/sh", imageId, "-c", PROBE_SCRIPT]),
+      docker(["run", "--rm", "--platform", named(platform), "--network", "none", ...HEADER_PROBE_CONFINEMENT, "--entrypoint", "/bin/sh", imageId, "-c", PROBE_SCRIPT]),
 
     /** The one disposable runner. The JIT config travels in the child environment only. */
     runRunner: (launch: {
@@ -131,6 +148,9 @@ export function createDocker(runner: CommandRunner) {
         `{{.ID}}\t{{.Label "${RUNNER_LABEL_KEY}"}}\t{{.State}}\t{{.Label "${HOST_LABEL_KEY}"}}\t{{.Status}}\t{{.Label "${SLOT_LABEL_KEY}"}}`,
       ]),
 
+    /** The CPUs each of these containers is pinned to, as the engine holds them: one line each, the id and `HostConfig.CpusetCpus`. */
+    cpusets: (containerIds: string[]) => docker(["inspect", "--format", "{{.Id}}\t{{.HostConfig.CpusetCpus}}", ...containerIds]),
+
     /** By id, found through the label: never by name. */
     remove: (containerId: string) => docker(["rm", "-f", containerId]),
     /** Blocks until a kept container ends, and prints its exit code. */
@@ -164,6 +184,7 @@ export function createDocker(runner: CommandRunner) {
         `${PROBE_LABEL_KEY}=${stamp}`,
         "--network",
         network,
+        ...PROBE_CONFINEMENT,
         "--entrypoint",
         "/bin/sh",
         imageId,
@@ -182,6 +203,7 @@ export function createDocker(runner: CommandRunner) {
         `${PROBE_LABEL_KEY}=${stamp}`,
         "--network",
         network,
+        ...PROBE_CONFINEMENT,
         "--entrypoint",
         "/bin/sh",
         imageId,
@@ -224,6 +246,32 @@ export function parseContainerList(stdout: string): ContainerItem[] {
 /** The slots held by the containers listed, running or not. One without the mark holds none. */
 export const parseSlots = (stdout: string): number[] =>
   rows(stdout).flatMap((parts) => (/^\d{1,4}$/.test(parts[5] ?? "") ? [Number(parts[5])] : []));
+
+/** Every container listed, with the slot it is marked with: null for one without the mark. */
+export const parseHeldSlots = (stdout: string): Array<{ containerId: string; slot: number | null }> =>
+  rows(stdout).map((parts) => ({ containerId: parts[0]!, slot: /^\d{1,4}$/.test(parts[5] ?? "") ? Number(parts[5]) : null }));
+
+/**
+ * What `cpusets` printed, by container id as the engine wrote it (in full). A container the engine did
+ * not answer for, or whose line cannot be read, is not in it.
+ */
+export function parseCpusets(stdout: string): Map<string, number[]> {
+  const read = new Map<string, number[]>();
+  for (const line of stdout.split("\n")) {
+    const [id, cpuset = ""] = line.trim().split("\t");
+    const cpus = id && /^[0-9a-z]{1,64}$/.test(id) ? parseCpuset(cpuset) : null;
+    if (id && cpus) read.set(id, cpus);
+  }
+  return read;
+}
+
+/** What the engine said of the container listed under this id: the list gives the start of the id, the engine all of it. */
+export function cpusOf(read: Map<string, number[]>, containerId: string): number[] | null {
+  const exact = read.get(containerId);
+  if (exact) return exact;
+  const matches = [...read].filter(([id]) => id.startsWith(containerId));
+  return matches.length === 1 ? matches[0]![1] : null;
+}
 
 export const parseNetworkList = (stdout: string): NetworkItem[] =>
   rows(stdout).map(([networkId, runnerId]) => ({ networkId: networkId!, runnerId: runnerId ?? "" }));

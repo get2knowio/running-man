@@ -344,6 +344,9 @@ describe("saving the setting never brings a dispatch forward", () => {
     const p = await pool(["mac"]);
     await save(p.h, { workflow: "no-such-workflow.yml" });
     await pass(p, 5_000);
+    // One 404 is not believed; the second, a minute later, stops it.
+    expect(await heartbeat(p.h)).toMatchObject({ status: "not_dispatching", reason: "workflow_unconfirmed", everyHost: true });
+    await pass(p, 60_000);
     expect(await heartbeat(p.h)).toMatchObject({ status: "stopped", reason: "workflow_missing", everyHost: true });
     await save(p.h);
     await pass(p, 5_000);

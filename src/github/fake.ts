@@ -6,7 +6,7 @@ import {
   type AppInfo,
   type BillingUsageItem,
   type DispatchResult,
-  type GitHubFailure,
+  type GitHubRefusal,
   type GitHubPort,
   type GitHubResult,
   type InstallationInfo,
@@ -31,6 +31,8 @@ export interface FakeRun extends ListedRun {
   branch?: string;
   conclusion?: string | null;
   updatedAt?: number;
+  /** What started it. A run of a workflow file is a dispatched one unless the test says otherwise. */
+  event?: string;
 }
 
 /** A workflow file in a repository, as far as dispatching cares. */
@@ -149,11 +151,12 @@ export class FakeGitHub implements GitHubPort {
   }
 
   /** The answer of a 006 method that is switched to fail, or null to go on. */
-  private refusal(method: keyof GitHubPort): { ok: false; failure: GitHubFailure } | null {
+  private refusal(method: keyof GitHubPort): GitHubRefusal | null {
     if (this.unreachable || this.failing.has(method)) return { ok: false, failure: "unreachable" };
     if (this.notPermitted.has(method)) return { ok: false, failure: "not_permitted" };
     const installation = this.installation(this.inUse());
-    if (!installation || installation.suspended) return { ok: false, failure: "gone" };
+    // No token is issued for an installation that is suspended or gone: the credential, not the thing asked for.
+    if (!installation || installation.suspended) return { ok: false, failure: "gone", credential: true };
     return null;
   }
 
@@ -264,7 +267,7 @@ export class FakeGitHub implements GitHubPort {
     // Read from the installation's token: no request of the rate limit, so not in the log.
     if (this.unreachable || this.failing.has("variableAccess")) return { ok: false, failure: "unreachable" };
     const installation = this.installation(this.inUse());
-    if (!installation || installation.suspended) return { ok: false, failure: "gone" };
+    if (!installation || installation.suspended) return { ok: false, failure: "gone", credential: true };
     return { ok: true, value: this.variableLevel() };
   }
 
@@ -349,7 +352,7 @@ export class FakeGitHub implements GitHubPort {
       .filter((run) => !filter.status || (run.status === "completed" && run.conclusion === filter.status))
       .sort((a, b) => b.createdAt - a.createdAt || b.id - a.id)
       .slice(0, 1);
-    return { ok: true, value: newest.map((run) => ({ id: run.id, status: run.status, conclusion: run.conclusion ?? null, createdAt: run.createdAt, updatedAt: run.updatedAt ?? run.createdAt })) };
+    return { ok: true, value: newest.map((run) => ({ id: run.id, status: run.status, conclusion: run.conclusion ?? null, event: run.event ?? "workflow_dispatch", createdAt: run.createdAt, updatedAt: run.updatedAt ?? run.createdAt })) };
   }
 
   async dispatchWorkflow(repoFullName: string, workflowFile: string, ref: string): Promise<DispatchResult> {
@@ -411,7 +414,7 @@ export class FakeGitHub implements GitHubPort {
   }
 
   /** A job enters GitHub's queue asking for these labels: in a new run, or as a later job of an existing one. */
-  queueJob(labels: string[], options: { repoFullName?: string; runId?: number; workflowName?: string; workflowFile?: string; branch?: string } = {}): number {
+  queueJob(labels: string[], options: { repoFullName?: string; runId?: number; workflowName?: string; workflowFile?: string; branch?: string; event?: string } = {}): number {
     const repoFullName = options.repoFullName ?? "octo/private-repo";
     const at = this.now();
     let runId = options.runId;
@@ -423,7 +426,7 @@ export class FakeGitHub implements GitHubPort {
         status: "queued",
         createdAt: at,
         repoFullName,
-        ...(options.workflowFile ? { workflowFile: options.workflowFile, branch: options.branch ?? "main", conclusion: null, updatedAt: at } : {}),
+        ...(options.workflowFile ? { workflowFile: options.workflowFile, branch: options.branch ?? "main", conclusion: null, updatedAt: at, event: options.event ?? "workflow_dispatch" } : {}),
       });
     }
     const id = this.nextJobId++;

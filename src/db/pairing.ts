@@ -14,13 +14,15 @@ export interface PairingCode {
   /** What the operator chose for the host this code will pair; null: the machine's own name, or the next free label. */
   name: string | null;
   deploymentLabel: string | null;
+  /** The extra labels the operator chose for that host; none unless chosen. */
+  extraLabels: string[];
 }
 
 export function createPairingCode(
   db: Database,
   operator: string,
   now: number,
-  host: { name?: string | null; deploymentLabel?: string | null } = {}
+  host: { name?: string | null; deploymentLabel?: string | null; extraLabels?: readonly string[] } = {}
 ): { code: string; expiresAt: number } {
   const code = randomSecret(CODE_BYTES);
   const expiresAt = now + PAIRING_TTL_MS;
@@ -28,8 +30,8 @@ export function createPairingCode(
     // Only the newest unused code stays valid.
     db.run("UPDATE pairing_codes SET expires_at = ? WHERE used_at IS NULL AND expires_at > ?", [now, now]);
     db.run(
-      "INSERT INTO pairing_codes (id, code_hash, created_at, created_by, expires_at, name, deployment_label) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [randomId("pair"), hashSecret(code), now, operator, expiresAt, host.name ?? null, host.deploymentLabel ?? null]
+      "INSERT INTO pairing_codes (id, code_hash, created_at, created_by, expires_at, name, deployment_label, extra_labels) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [randomId("pair"), hashSecret(code), now, operator, expiresAt, host.name ?? null, host.deploymentLabel ?? null, JSON.stringify(host.extraLabels ?? [])]
     );
   })();
   return { code, expiresAt };
@@ -38,9 +40,9 @@ export function createPairingCode(
 export function findPairingCode(db: Database, code: string): PairingCode | null {
   const row = db
     .query<
-      { id: string; created_by: string; expires_at: number; used_at: number | null; name: string | null; deployment_label: string | null },
+      { id: string; created_by: string; expires_at: number; used_at: number | null; name: string | null; deployment_label: string | null; extra_labels: string },
       [string]
-    >("SELECT id, created_by, expires_at, used_at, name, deployment_label FROM pairing_codes WHERE code_hash = ?")
+    >("SELECT id, created_by, expires_at, used_at, name, deployment_label, extra_labels FROM pairing_codes WHERE code_hash = ?")
     .get(hashSecret(code));
   return row
     ? {
@@ -50,6 +52,7 @@ export function findPairingCode(db: Database, code: string): PairingCode | null 
         usedAt: row.used_at,
         name: row.name,
         deploymentLabel: row.deployment_label,
+        extraLabels: JSON.parse(row.extra_labels),
       }
     : null;
 }

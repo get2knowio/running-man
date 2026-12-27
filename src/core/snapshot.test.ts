@@ -72,7 +72,7 @@ describe("snapshot", () => {
       const snapshot = singleHostView(buildSnapshot(h.core, "a"));
       return { server: snapshot.versions.server, ...snapshot.host!.worker };
     };
-    expect(versions()).toEqual({ server: "0.6.0", version: "0.4.0", match: false, supported: true });
+    expect(versions()).toEqual({ server: VERSION, version: "0.4.0", match: false, supported: true });
     await h.worker("/poll", { workerVersion: VERSION }, token);
     expect(versions()).toMatchObject({ version: VERSION, match: true, supported: true });
     await h.worker("/poll", { workerVersion: "0.3.0" }, token);

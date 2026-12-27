@@ -7,10 +7,14 @@ import {
   describeRunnerLimits,
   formatBytes,
   freeSlot,
+  imageUserText,
   isRootUser,
+  parseCpuset,
   parseMemory,
   parseRunnerLimits,
+  placeSlot,
   reportsRunnerLimits,
+  type HeldSlot,
   type RunnerLimits,
 } from "./resources";
 
@@ -45,6 +49,68 @@ describe("cpusets", () => {
     expect(freeSlot([1])).toBe(0);
     expect(freeSlot([0, 2, 1, 0])).toBe(3);
     expect(freeSlot([0, 2])).toBe(1);
+  });
+});
+
+describe("the slot for the next runner, when --cpus changed while runners are up (#77)", () => {
+  /** Every CPU a set of held containers has, and those of the slot chosen for the next one. */
+  const overlap = (held: HeldSlot[], cpus: number) => {
+    const slot = placeSlot(held, cpus);
+    const next = parseCpuset(cpusetFor(slot, cpus))!;
+    const taken = held.flatMap((one) => one.cpus ?? []);
+    return { slot, shared: next.filter((cpu) => taken.includes(cpu)) };
+  };
+
+  test("with no CPU limit it is the lowest slot nobody holds, whatever anybody is pinned to", () => {
+    expect(placeSlot([], null)).toBe(0);
+    expect(placeSlot([{ slot: 0, cpus: [0, 1] }, { slot: 2, cpus: null }], null)).toBe(1);
+    expect(placeSlot([{ slot: null, cpus: [0, 1] }], null)).toBe(0);
+  });
+
+  test("with nothing changed it is the lowest free slot, as before", () => {
+    expect(placeSlot([], 4)).toBe(0);
+    expect(placeSlot([{ slot: 0, cpus: [0, 1, 2, 3] }], 4)).toBe(1);
+    expect(placeSlot([{ slot: 1, cpus: [4, 5, 6, 7] }], 4)).toBe(0);
+    expect(placeSlot([{ slot: 0, cpus: [0, 1, 2, 3] }, { slot: 2, cpus: [8, 9, 10, 11] }], 4)).toBe(1);
+  });
+
+  test("2 CPUs raised to 4 while slot 1 runs on CPUs 2-3: slot 0 would now be 0-3, so the next runner is given slot 2, CPUs 8-11", () => {
+    const held = [{ slot: 1, cpus: [2, 3] }];
+    expect(overlap(held, 4)).toEqual({ slot: 2, shared: [] });
+  });
+
+  test("2 CPUs raised to 4 while slot 0 runs on CPUs 0-1: slot 1, CPUs 4-7", () => {
+    expect(overlap([{ slot: 0, cpus: [0, 1] }], 4)).toEqual({ slot: 1, shared: [] });
+  });
+
+  test("4 CPUs lowered to 2 while slot 0 runs on CPUs 0-3: slot 1 would now be 2-3, so the next runner is given slot 2, CPUs 4-5", () => {
+    expect(overlap([{ slot: 0, cpus: [0, 1, 2, 3] }], 2)).toEqual({ slot: 2, shared: [] });
+  });
+
+  test.each([1, 2, 3, 4, 6])("whatever the old sizes were, the next runner of %p CPUs shares no CPU with anybody", (cpus) => {
+    const held = [
+      { slot: 0, cpus: [0, 1, 2] },
+      { slot: 3, cpus: [6, 7] },
+      { slot: 1, cpus: [12] },
+      { slot: null, cpus: [20, 21] },
+    ];
+    const { slot, shared } = overlap(held, cpus);
+    expect(shared).toEqual([]);
+    expect([0, 1, 3]).not.toContain(slot);
+  });
+
+  test("a container the engine did not answer for is taken to hold its slot's CPUs at the present size; one pinned to none holds only its slot", () => {
+    expect(placeSlot([{ slot: 1, cpus: null }], 4)).toBe(0);
+    expect(placeSlot([{ slot: 0, cpus: null }, { slot: 1, cpus: [2, 3] }], 4)).toBe(2);
+    expect(placeSlot([{ slot: 0, cpus: [] }], 4)).toBe(1);
+  });
+
+  test("what the engine says a container is pinned to is read as a list of CPUs", () => {
+    expect(parseCpuset("0-3")).toEqual([0, 1, 2, 3]);
+    expect(parseCpuset("4")).toEqual([4]);
+    expect(parseCpuset("0-1,4")).toEqual([0, 1, 4]);
+    expect(parseCpuset("")).toEqual([]);
+    for (const text of ["a", "3-1", "1-", "-1", "0-3;rm", "1 2"]) expect(parseCpuset(text)).toBeNull();
   });
 });
 
@@ -126,6 +192,14 @@ describe("sizes and words", () => {
   test("root is told from the configured user, with or without a group", () => {
     for (const user of ["", "0", "root", "0:0", "root:root", "0:123"]) expect(isRootUser(user)).toBe(true);
     for (const user of ["runner", "1001", "1001:123", "runner:docker", "rooty"]) expect(isRootUser(user)).toBe(false);
+  });
+
+  test("the image's user is said beside the hardening, with what hardening means for root (#76)", () => {
+    expect(imageUserText("runner", true)).toBe("runner (not root)");
+    expect(imageUserText("1001:123", false)).toBe("1001:123 (not root)");
+    expect(imageUserText("", true)).toBe("root (the image names no user); hardening takes root's capabilities away");
+    expect(imageUserText("root", false)).toBe('root ("root"); hardening is off, so it keeps root\'s usual capabilities');
+    expect(imageUserText("0:0", null)).toBe('root ("0:0")');
   });
 });
 

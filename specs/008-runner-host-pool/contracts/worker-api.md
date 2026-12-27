@@ -87,7 +87,7 @@ Request gains `offering`. The body's measured facts are unchanged in shape; `hos
 | image | `linux` / `arm64` | `linux` / `amd64` |
 | runner program | ELF machine `b7 00` | ELF machine `3e 00` |
 
-Any level that disagrees is a refusal with a reason code and a sentence naming what was measured. Existing ARM64 codes keep their names; the new ones are `engine_not_native`, `image_missing_native`, `image_not_native`, `runner_binary_not_native`, `host_arch_unsupported`, each carrying `expected` and `observed`.
+Any level that disagrees is a refusal with a reason code and a sentence naming what was measured. Existing ARM64 codes keep their names; the new ones are `engine_not_native`, `image_missing_native`, `image_not_native`, `runner_binary_not_native`, `host_arch_unsupported`, each carrying `expected` and `observed`. From 0.6.1, `engine_not_permitted`: an engine check whose command said the engine refused this user ("permission denied while trying to connect to the docker API"). It is worked out from the same facts on each side, never sent: a server or worker that does not know it says `check_incomplete` for them.
 
 ## `POST /worker/v1/reconcile`, `/reconcile/:id/result`, `/runners/:id/events`, `/runners/:id/claim`
 

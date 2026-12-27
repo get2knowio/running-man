@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { HEARTBEAT_STOPS, heartbeatReasonText, isValidHeartbeatLabel, isValidInterval, isValidRef, isValidWorkflowFile, type HeartbeatReason } from "./heartbeat";
+import { HEARTBEAT_STOPS, branchOfRef, heartbeatReasonText, isValidHeartbeatLabel, isValidInterval, isValidRef, isValidWorkflowFile, type HeartbeatReason } from "./heartbeat";
 
 describe("a workflow file name", () => {
   test.each(["runner-heartbeat.yml", "heartbeat.yaml", "a.yml", "A_b.c-d.yml", "9.yaml"])("%s is one", (name) => {
@@ -27,6 +27,18 @@ describe("a ref", () => {
   test.each(["", "a b", "a..b", "-a", "/a", "a/", "a//b", "a.", "a.lock", "a?b", "a&b", "a#b", "a:b", "a~1", "a^", "a\n"])("%p is not", (ref) => expect(isValidRef(ref)).toBe(false));
 });
 
+describe("the branch a typed ref names (#81)", () => {
+  test("a branch written out in full is the branch; a short name is itself", () => {
+    expect(branchOfRef("refs/heads/main")).toBe("main");
+    expect(branchOfRef("refs/heads/release/1.x")).toBe("release/1.x");
+    expect(branchOfRef("main")).toBe("main");
+    expect(branchOfRef("heads/main")).toBe("heads/main");
+    expect(branchOfRef("refs-and-more")).toBe("refs-and-more");
+  });
+
+  test.each(["refs/tags/v1", "refs/pull/7/merge", "refs/remotes/origin/main", "refs/main", "refs"])("%s names no branch", (ref) => expect(branchOfRef(ref)).toBeNull());
+});
+
 describe("an interval", () => {
   test("is a whole number of minutes from 5 to 60", () => {
     expect([5, 10, 60].every(isValidInterval)).toBe(true);
@@ -48,6 +60,7 @@ describe("reasons", () => {
   const all: HeartbeatReason[] = [
     "not_paired", "not_in_contact", "reconciling", "pool_off", "draining", "held", "all_busy", "nothing_offered", "label_unmatched",
     "run_in_progress", "last_run_failed", "github_unreachable", "rate_limited", "request_budget", "permission_missing", "workflow_missing", "not_dispatchable",
+    "credential_refused", "access_refused", "workflow_unconfirmed",
   ];
 
   test("each has words of its own", () => {
@@ -56,6 +69,14 @@ describe("reasons", () => {
     expect(texts.every((text) => text.length > 5 && !text.includes("_"))).toBe(true);
     expect(heartbeatReasonText("all_busy")).toBe("no host has an idle runner");
     expect(heartbeatReasonText("not_dispatchable")).toContain("422");
+  });
+
+  test("a refused credential is not said to be a missing workflow, nor a passing 404 a stop (#79)", () => {
+    expect(heartbeatReasonText("credential_refused")).toBe("GitHub does not accept the App's credential: the installation may be suspended or removed");
+    expect(heartbeatReasonText("credential_refused")).not.toContain("workflow");
+    expect(heartbeatReasonText("access_refused")).toContain("403");
+    expect(heartbeatReasonText("workflow_unconfirmed")).toBe("GitHub did not find the workflow just now; asking again");
+    for (const reason of ["credential_refused", "access_refused", "workflow_unconfirmed"] as const) expect(HEARTBEAT_STOPS).not.toContain(reason);
   });
 
   test("a reason of the hosts' own is one phrase about all of them, however many there are", () => {

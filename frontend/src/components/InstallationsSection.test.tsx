@@ -24,6 +24,45 @@ describe('the GitHub App installations', () => {
     expect(fake.calls).toEqual([])
   })
 
+  it('at first creation, takes the organization that is to own the App and starts the creation under it', () => {
+    render(<InstallationsSection api={fakeCloudApi().api} connected={false} appCreated={false} owner={null} />)
+    const field = screen.getByLabelText(/^Owned by organization/)
+    expect(field).toHaveAttribute('placeholder', 'your own account')
+    expect(screen.getByText(/a private App can be installed only on the account that owns it/)).toBeInTheDocument()
+    expect(screen.getByText(/Leave empty to create it under your own account\./)).toBeInTheDocument()
+    fireEvent.change(field, { target: { value: '  my-org ' } })
+    expect(screen.getByRole('link', { name: 'Create and install GitHub App' })).toHaveAttribute('href', '/github-app/new?owner=my-org')
+    fireEvent.change(field, { target: { value: '' } })
+    expect(screen.getByRole('link', { name: 'Create and install GitHub App' })).toHaveAttribute('href', '/github-app/new')
+  })
+
+  it('once the App exists and is only to be installed, asks for no owner: the App already has one', () => {
+    render(<InstallationsSection api={fakeCloudApi().api} connected={false} appCreated owner={null} />)
+    expect(screen.getByRole('link', { name: 'Install GitHub App' })).toHaveAttribute('href', '/github-app/new')
+    expect(screen.queryByLabelText(/^Owned by organization/)).toBeNull()
+  })
+
+  it('re-creating takes the organization too, next to the button', async () => {
+    await show()
+    const field = screen.getByLabelText(/^Owned by organization/)
+    fireEvent.change(field, { target: { value: 'my-org' } })
+    const recreate = screen.getByRole('link', { name: 'Re-create GitHub App' })
+    expect(recreate).toHaveAttribute('href', '/github-app/new?recreate=1&owner=my-org')
+    // Still the last thing on the page, after the field that belongs to it.
+    expect(field.compareDocumentPosition(recreate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it.each(['two words', '-lead', '../evil', 'org?recreate=0', 'a/b'])('a name the server would refuse (%s) is said to be none, and leads nowhere', async (name) => {
+    await show()
+    fireEvent.change(screen.getByLabelText(/^Owned by organization/), { target: { value: name } })
+    expect(screen.getByRole('alert')).toHaveTextContent('That is not the name of a GitHub organization')
+    const recreate = screen.getByRole('link', { name: 'Re-create GitHub App' })
+    expect(recreate).not.toHaveAttribute('href')
+    expect(recreate).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.change(screen.getByLabelText(/^Owned by organization/), { target: { value: 'my-org' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('lists every installation with its account, kind, selection and whether it is in use', async () => {
     await show({ installations: [installationsView().installations[0]!, OTHER, { ...OTHER, id: 9, account: 'third', accepted: true }, { ...OTHER, id: 10, account: 'fourth', accepted: true, suspended: true }] })
     const items = within(screen.getByRole('list', { name: 'Installations' })).getAllByRole('listitem').filter((item) => item.parentElement?.getAttribute('aria-label') === 'Installations')

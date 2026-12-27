@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { APP_URL, createHarness, launch, ready, report, TEST_PRIVATE_KEY, startOne } from "../../tests/support";
-import { appManifest } from "./github-app";
+import { newAppPath } from "../../shared/organization";
+import { APP_NAME_LIMIT, appManifest, appName } from "./github-app";
 
 const asOperator = { "Remote-User": "alice" };
 
@@ -188,6 +189,32 @@ describe("installing the App on a further account (006)", () => {
     expect(h.credentials.installationId()).toBe(7);
   });
 
+  test("re-creating under an organization, as the Settings page asks for it: the form goes to that organization, and the owner is kept with the App", async () => {
+    const h = createHarness({ fetch: async () => Response.json({ id: 9, slug: "my-app", pem: TEST_PRIVATE_KEY }, { status: 201 }) });
+    const start = await h.app.request(newAppPath({ recreate: true, owner: "my-org" }), { headers: asOperator });
+    expect(start.status).toBe(200);
+    expect(await start.text()).toContain('action="https://github.com/organizations/my-org/settings/apps/new');
+    const state = stateCookie(start);
+    const created = /rm_github_app_created=([^;]+)/.exec(start.headers.get("set-cookie")!)![1]!;
+    const res = await h.app.request(`/github-app/created?code=c&state=${state}`, { headers: { ...asOperator, Cookie: `rm_github_app_state=${state}; rm_github_app_created=${created}` } });
+    expect(res.status).toBe(302);
+    expect(h.credentials.created()).toMatchObject({ owner: "my-org" });
+  });
+
+  test("re-creating under an organization is refused like any re-creating while a runner is active, and no form is shown", async () => {
+    const { h, token } = await ready();
+    await launch(h, token);
+    const res = await h.app.request(newAppPath({ recreate: true, owner: "my-org" }), { headers: asOperator });
+    expect(res.status).toBe(409);
+    expect(await res.text()).not.toContain("<form");
+  });
+
+  test.each(["..%2Fevil", "two%20words", "-lead", "x".repeat(40)])("re-creating with owner=%s is refused before any form is shown", async (owner) => {
+    const res = await createHarness().app.request(`/github-app/new?recreate=1&owner=${owner}`, { headers: asOperator });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "invalid_request" });
+  });
+
   test("the App can be registered under an organization, and what was asked for is remembered", async () => {
     const h = createHarness({ connected: false, env: { GITHUB_APP_PUBLIC: "true" }, fetch: async () => Response.json({ id: 9, slug: "my-app", pem: TEST_PRIVATE_KEY }, { status: 201 }) });
     const start = await h.app.request("/github-app/new?owner=my-org", { headers: asOperator });
@@ -203,5 +230,47 @@ describe("installing the App on a further account (006)", () => {
     // An owner that is not a GitHub account name is refused before any form is shown.
     const bad = await createHarness({ connected: false }).app.request("/github-app/new?owner=..%2Fevil", { headers: asOperator });
     expect(bad.status).toBe(400);
+  });
+});
+
+describe("the suggested App name", () => {
+  test("names the owner and a short form of the address, whole, within GitHub's limit", () => {
+    expect(appName("https://running-man.lab.example.org", "my-org")).toBe("Running Man (my-org lab)");
+    expect(appName("https://running-man.lab.example.org")).toBe("Running Man (lab.example.org)");
+    expect(appName("http://localhost:3000")).toBe("Running Man (localhost:3000)");
+    expect(appName("https://ci.example.org", "octo")).toBe("Running Man (octo ci.example.org)");
+  });
+
+  test("never exceeds the limit and never loses its closing bracket", () => {
+    const cases: [string, string][] = [
+      ["https://running-man.a-very-long-subdomain-name.example.org", "an-organization-with-a-long-name"],
+      ["https://a-very-long-subdomain-name-indeed.example.org", ""],
+      ["https://running-man.lab.example.org", "my-org"],
+    ];
+    for (const [url, owner] of cases) {
+      const name = appName(url, owner);
+      expect(name.length).toBeLessThanOrEqual(APP_NAME_LIMIT);
+      expect(name.endsWith(")")).toBe(true);
+    }
+  });
+
+  test("has only what a name suggested before had: letters, digits, hyphens, dots, a port's colon, spaces and the brackets; no slash", () => {
+    const owners = ["", "my-org", "octo", "x".repeat(39), "an-organization-with-a-long-name", "exactly-nineteen-ch", "twenty-characters-ab"];
+    const urls = ["https://running-man.lab.example.org", "https://ci.example.org", "http://localhost:3000", "https://running-man.a-very-long-subdomain-name.example.org", "https://x.org"];
+    for (const owner of owners) {
+      for (const url of urls) {
+        const name = appName(url, owner);
+        expect(name).toMatch(/^Running Man \([A-Za-z0-9.:-]+( [A-Za-z0-9.:-]+)?\)$/);
+        expect(name.length).toBeLessThanOrEqual(APP_NAME_LIMIT);
+        // The owner comes first and whole, as far as there is room.
+        if (owner) expect(name.startsWith(`Running Man (${owner.slice(0, 20)}`)).toBe(true);
+      }
+    }
+  });
+
+  test("two owners of one address are suggested different names", () => {
+    const url = "https://running-man.lab.example.org";
+    expect(appName(url, "my-org")).not.toBe(appName(url));
+    expect(appManifest(url, false, "my-org").name).toBe("Running Man (my-org lab)");
   });
 });

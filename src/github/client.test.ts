@@ -298,18 +298,19 @@ describe("the switch variable, runs, jobs and billing (006)", () => {
 
   test("failures come back as a class, never as GitHub's words", async () => {
     const secretValue = '["do-not-log-me"]';
-    const cases: Array<[() => Response, string]> = [
+    const cases: Array<[() => Response, string, true?]> = [
       [() => Response.json({ message: "Resource not accessible by integration: secret words" }, { status: 403 }), "not_permitted"],
       [() => Response.json({ message: "secret words" }, { status: 403, headers: { "retry-after": "60" } }), "rate_limited"],
       [() => Response.json({ message: "secret words" }, { status: 403, headers: { "x-ratelimit-remaining": "0" } }), "rate_limited"],
       [() => Response.json({ message: "secret words" }, { status: 429 }), "rate_limited"],
-      [() => Response.json({ message: "secret words" }, { status: 401 }), "gone"],
+      // A 401 is about the credential; a 404 is about what was asked for.
+      [() => Response.json({ message: "secret words" }, { status: 401 }), "gone", true],
       [() => Response.json({ message: "secret words" }, { status: 500 }), "unreachable"],
       [() => {
         throw new Error("socket closed: secret words");
       }, "unreachable"],
     ];
-    for (const [respond, failure] of cases) {
+    for (const [respond, failure, credential] of cases) {
       const { github, lines, restore } = setup006(respond);
       const results = [
         await github.getVariable("o/r", "RUNNING_MAN_RUNS_ON"),
@@ -320,7 +321,7 @@ describe("the switch variable, runs, jobs and billing (006)", () => {
         await github.organizationBillingUsage("o", 2026, 12),
       ];
       restore();
-      for (const result of results) expect(result).toEqual({ ok: false, failure } as never);
+      for (const result of results) expect(result).toEqual((credential ? { ok: false, failure, credential } : { ok: false, failure }) as never);
       expect(JSON.stringify(results)).not.toContain("secret words");
       // No value in any log line.
       expect(lines.join("\n")).not.toContain("do-not-log-me");
@@ -334,8 +335,8 @@ describe("the switch variable, runs, jobs and billing (006)", () => {
       },
       forgetToken: () => {},
     });
-    expect(await github.getVariable("o/r", "X")).toEqual({ ok: false, failure: "gone" });
-    expect(await github.variableAccess()).toEqual({ ok: false, failure: "gone" });
+    expect(await github.getVariable("o/r", "X")).toEqual({ ok: false, failure: "gone", credential: true });
+    expect(await github.variableAccess()).toEqual({ ok: false, failure: "gone", credential: true });
   });
 
   test("lists waiting runs, completed runs since a time, and a run's jobs with what they asked for", async () => {
@@ -495,11 +496,11 @@ describe("the availability heartbeat (0.6.0)", () => {
 
   test("the newest run of the one workflow on the branch: one run a request", async () => {
     const { github, calls } = setupHeartbeat(() =>
-      Response.json({ total_count: 40, workflow_runs: [{ id: 5, status: "completed", conclusion: "success", created_at: "2026-12-27T12:00:00Z", updated_at: "2026-12-27T12:00:30Z" }] })
+      Response.json({ total_count: 40, workflow_runs: [{ id: 5, status: "completed", conclusion: "success", event: "workflow_dispatch", created_at: "2026-12-27T12:00:00Z", updated_at: "2026-12-27T12:00:30Z" }] })
     );
     expect(await github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toEqual({
       ok: true,
-      value: [{ id: 5, status: "completed", conclusion: "success", createdAt: Date.parse("2026-12-27T12:00:00Z"), updatedAt: Date.parse("2026-12-27T12:00:30Z") }],
+      value: [{ id: 5, status: "completed", conclusion: "success", event: "workflow_dispatch", createdAt: Date.parse("2026-12-27T12:00:00Z"), updatedAt: Date.parse("2026-12-27T12:00:30Z") }],
     });
     await github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "release/1.x", status: "success" });
     expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([`GET ${RUNS}?branch=main&per_page=1`, `GET ${RUNS}?branch=release%2F1.x&status=success&per_page=1`]);
@@ -509,7 +510,7 @@ describe("the availability heartbeat (0.6.0)", () => {
     const none = setupHeartbeat(() => Response.json({ total_count: 0, workflow_runs: [] }));
     expect(await none.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toEqual({ ok: true, value: [] });
     const queued = setupHeartbeat(() => Response.json({ total_count: 1, workflow_runs: [{ id: 6, status: "queued", conclusion: null, created_at: "2026-12-27T12:00:00Z", updated_at: "2026-12-27T12:00:00Z" }] }));
-    expect(await queued.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toMatchObject({ value: [{ status: "queued", conclusion: null }] });
+    expect(await queued.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toMatchObject({ value: [{ status: "queued", conclusion: null, event: "" }] });
   });
 
   test("dispatching is one POST to the one workflow, with the ref and nothing else", async () => {
@@ -560,6 +561,15 @@ describe("the availability heartbeat (0.6.0)", () => {
     expect(await github.dispatchWorkflow("o/r", "x.yml", "main&x=1")).toEqual({ ok: false, failure: "not_dispatchable" });
     expect(await github.listWorkflowRuns("o/r", "x.yml", { branch: "a b" })).toEqual({ ok: false, failure: "gone" });
     expect(calls).toEqual([]);
+  });
+
+  test("a 401 is told apart from a 404: the credential was refused, not the workflow missing (#79)", async () => {
+    const unauthorized = setupHeartbeat(() => refused(401, "Bad credentials: secret-detail"));
+    expect(await unauthorized.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toEqual({ ok: false, failure: "gone", credential: true });
+    expect(await unauthorized.github.dispatchWorkflow("o/r", "runner-heartbeat.yml", "main")).toEqual({ ok: false, failure: "gone", credential: true });
+    const absent = setupHeartbeat(() => refused(404, "Not Found: secret-detail"));
+    expect(await absent.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toEqual({ ok: false, failure: "gone" });
+    expect(await absent.github.dispatchWorkflow("o/r", "runner-heartbeat.yml", "main")).toEqual({ ok: false, failure: "gone" });
   });
 
   test("GitHub's 422 is its own answer: no workflow_dispatch trigger on that ref, or no such ref", async () => {

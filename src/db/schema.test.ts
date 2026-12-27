@@ -1,4 +1,4 @@
-import { LINUX_ARM64 } from "../../shared/offerings";
+import { isReservedLabel, LINUX_ARM64 } from "../../shared/offerings";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "fs";
@@ -346,7 +346,7 @@ describe("migration 7 (a pool of hosts)", () => {
   test("the one Mac keeps its pairing, its name, the installation's label, its limit and its place in the reconciliation", () => {
     const db = v050();
     migrate(db);
-    expect(version(db)).toBe(7);
+    expect(version(db)).toBe(SCHEMA_VERSION);
     expect(
       db.query("SELECT id, name, deployment_label, kind, os, token_hash, revoked_at, max_runners, reconcile_state, reconciled_at, offerings_reported_at FROM hosts ORDER BY paired_at, id").all()
     ).toEqual([
@@ -360,6 +360,18 @@ describe("migration 7 (a pool of hosts)", () => {
     ]);
     // The installation's label stays as the default for the next host.
     expect(db.query("SELECT deployment_label FROM settings").get()).toEqual({ deployment_label: "mini" });
+  });
+
+  test.each(["linux", "ARM64", "self-hosted"])("a label that 0.6.0 reserves (%s) is carried over letter for letter: the upgrade renames nothing (#69)", (label) => {
+    const db = v050();
+    db.run("UPDATE settings SET deployment_label = ?", [label]);
+    migrate(db);
+    expect(isReservedLabel(label)).toBe(true);
+    expect(db.query("SELECT id, deployment_label FROM hosts ORDER BY paired_at, id").all()).toEqual([
+      { id: "gone", deployment_label: label },
+      { id: "h", deployment_label: label },
+    ]);
+    expect(db.query("SELECT deployment_label FROM settings").get()).toEqual({ deployment_label: label });
   });
 
   test("its worker never reported offerings: it has the one it could always verify, implied; a revoked host has none", () => {
@@ -432,12 +444,39 @@ describe("migration 7 (a pool of hosts)", () => {
     migrate(empty, 6);
     migrate(empty);
     migrate(empty);
-    expect(version(empty)).toBe(7);
+    expect(version(empty)).toBe(SCHEMA_VERSION);
     expect(empty.query("SELECT COUNT(*) AS n FROM host_offerings").get()).toEqual({ n: 0 });
     const columns = (db: Database, table: string) => db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map((r) => r.name).sort();
     const fresh = openDatabase(":memory:");
     for (const table of ["hosts", "capacity", "host_offerings", "runners", "capacity_events", "pairing_codes", "job_observations"]) {
       expect(columns(empty, table)).toEqual(columns(fresh, table));
     }
+  });
+});
+
+describe("migration 8 (0.6.1: extra labels chosen with a pairing)", () => {
+  test("adds one column to pairing codes, empty for every code there is, and changes no other table", () => {
+    const db = new Database(":memory:");
+    db.run("PRAGMA foreign_keys=ON");
+    migrate(db, 7);
+    db.run("INSERT INTO pairing_codes (id, code_hash, created_at, created_by, expires_at, name, deployment_label) VALUES ('p', 'c', 9, 'op', 99, 'studio', 'studio-arm')");
+    const tables = () =>
+      JSON.stringify(db.query("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name <> 'pairing_codes' ORDER BY name").all());
+    const before = tables();
+    migrate(db);
+    expect(SCHEMA_VERSION).toBe(8);
+    expect(db.query("SELECT id, name, deployment_label, extra_labels FROM pairing_codes").all()).toEqual([{ id: "p", name: "studio", deployment_label: "studio-arm", extra_labels: "[]" }]);
+    expect(tables()).toBe(before);
+  });
+
+  test("a 0.6.0 server opened on the migrated database still writes a pairing code: the column has a default", () => {
+    const db = new Database(":memory:");
+    migrate(db);
+    // The statement 0.6.0 runs, which does not name the new column.
+    db.run("INSERT INTO pairing_codes (id, code_hash, created_at, created_by, expires_at, name, deployment_label) VALUES ('p', 'c', 9, 'op', 99, NULL, 'x')");
+    expect(db.query("SELECT extra_labels FROM pairing_codes").get()).toEqual({ extra_labels: "[]" });
+    // And its own migrations find nothing to do.
+    migrate(db, 7);
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
   });
 });

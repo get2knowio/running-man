@@ -56,7 +56,13 @@ export default function HeartbeatSettings({ snapshot, onSaved }: { snapshot: Sna
     event.preventDefault()
     const minutes = Number(interval)
     void send(
-      () => apiFetch<Snapshot>('/api/heartbeat', { method: 'PUT', body: JSON.stringify({ enabled, workflow: workflow.trim(), ref: ref.trim(), intervalMinutes: interval.trim() === '' ? HEARTBEAT_INTERVAL_DEFAULT : minutes, label: typed }) }),
+      async () => {
+        const next = await apiFetch<Snapshot>('/api/heartbeat', { method: 'PUT', body: JSON.stringify({ enabled, workflow: workflow.trim(), ref: ref.trim(), intervalMinutes: interval.trim() === '' ? HEARTBEAT_INTERVAL_DEFAULT : minutes, label: typed }) })
+        // The ref as the server keeps it: "refs/heads/main" typed here is stored, and shown, as "main".
+        const kept = next.heartbeat?.setting
+        if (kept) setRef(kept.refIsDefault ? '' : kept.ref)
+        return next
+      },
       enabled ? 'Saved. Saving dispatches nothing by itself: the workflow is dispatched when a host has an idle runner and both the last successful run and the last dispatch are older than the interval.' : 'Saved. The heartbeat is off.'
     )
   }

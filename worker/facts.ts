@@ -8,6 +8,7 @@ import type { OfferingArch } from "../shared/offerings";
 import { createDocker, type Docker } from "./docker";
 import type { CommandResult, CommandRunner } from "./exec";
 import { enginePlatform, PLATFORMS, type Platform } from "./platform";
+import { imageUserOf } from "./resources";
 
 // On macOS, where these have always been (worker/platform/darwin.ts).
 export { describeHost, measureHost } from "./platform/darwin";
@@ -106,6 +107,7 @@ async function measureImage(docker: Docker, ref: string, arch: OfferingArch, err
     image.repoDigests = Array.isArray(parsed.RepoDigests) ? parsed.RepoDigests.slice(0, 5) : [];
     image.os = textOrNull(parsed.Os);
     image.architecture = textOrNull(parsed.Architecture);
+    image.user = imageUserOf(parsed);
   }
 
   await inspect();

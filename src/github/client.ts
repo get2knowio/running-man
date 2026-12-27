@@ -47,7 +47,16 @@ export interface JobMatch {
 /** Why a request of 006 did not succeed. Never GitHub's own message text. */
 export type GitHubFailure = "not_permitted" | "rate_limited" | "gone" | "unreachable";
 /** `truncated`: GitHub had more than the one page that was asked for, so `value` is not all there is. */
-export type GitHubResult<T> = { ok: true; value: T; truncated?: true } | { ok: false; failure: GitHubFailure };
+export type GitHubResult<T> = { ok: true; value: T; truncated?: true } | GitHubRefusal;
+/**
+ * `credential`: set on a `gone` that is about who is asking and not about what was asked for. GitHub did
+ * not accept the token (401), or issues none for the installation (suspended, uninstalled or deleted).
+ */
+export interface GitHubRefusal<F = GitHubFailure> {
+  ok: false;
+  failure: F;
+  credential?: true;
+}
 
 /** An Actions variable as GitHub holds it. GitHub does not say who changed it. */
 export interface VariableValue {
@@ -68,13 +77,15 @@ export interface WorkflowRun {
   /** `queued`, `in_progress`, `completed`, or another of GitHub's words for a run that has not finished. */
   status: string;
   conclusion: string | null;
+  /** What started it, in GitHub's word: `workflow_dispatch` for a run a dispatch started, `push`, `schedule` and so on. */
+  event: string;
   createdAt: number;
   /** For a completed run: about when it finished. */
   updatedAt: number;
 }
 
 /** Why a dispatch did not happen. `not_dispatchable` is GitHub's 422: no `workflow_dispatch` trigger on that ref, or no such ref. */
-export type DispatchResult = { ok: true } | { ok: false; failure: GitHubFailure | "not_dispatchable" };
+export type DispatchResult = { ok: true } | GitHubRefusal<GitHubFailure | "not_dispatchable">;
 
 export type RunFilter = { status: "queued" | "in_progress" } | { completedSince: number };
 
@@ -177,6 +188,12 @@ export function failureOf(error: unknown): GitHubFailure {
   return "unreachable";
 }
 
+/** The same as an answer, saying when it was the credential that GitHub turned down. */
+export function refusalOf(error: unknown): GitHubRefusal {
+  const failure = failureOf(error);
+  return failure === "gone" && (error instanceof InstallationRevokedError || isHttpStatus(error, 401)) ? { ok: false, failure, credential: true } : { ok: false, failure };
+}
+
 const time = (value: unknown): number | null => {
   const ms = typeof value === "string" ? Date.parse(value) : NaN;
   return Number.isFinite(ms) ? ms : null;
@@ -228,7 +245,7 @@ export function createOctokitGitHub(
     } catch (error) {
       // A token that outlived its installation or its permissions: the next request asks for a new one.
       if (isHttpStatus(error, 401)) credentials.forgetToken();
-      return { ok: false, failure: failureOf(error) };
+      return refusalOf(error);
     }
   }
 
@@ -435,7 +452,7 @@ export function createOctokitGitHub(
         const { permissions } = await client();
         return { ok: true, value: variableAccessOf(permissions) };
       } catch (error) {
-        return { ok: false, failure: failureOf(error) };
+        return refusalOf(error);
       }
     },
 
@@ -545,6 +562,7 @@ export function createOctokitGitHub(
           id: Number(run.id),
           status: String(run.status ?? ""),
           conclusion: run.conclusion ?? null,
+          event: String(run.event ?? ""),
           createdAt: time(run.created_at) ?? 0,
           updatedAt: time(run.updated_at) ?? time(run.created_at) ?? 0,
         }));
@@ -566,7 +584,7 @@ export function createOctokitGitHub(
         if (isHttpStatus(error, 422)) return { ok: false, failure: "not_dispatchable" };
         // A token says what was granted when it was issued: the next attempt asks for a new one.
         if (isHttpStatus(error, 401, 403) && !isRateLimited(error)) credentials.forgetToken();
-        return { ok: false, failure: failureOf(error) };
+        return refusalOf(error);
       }
     },
 

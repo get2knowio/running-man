@@ -22,7 +22,7 @@ import {
   type EngineCapacity,
   type RunnerLimits,
 } from "../shared/resources";
-import { checkTitle, evaluateNative, isLinuxHost } from "../shared/verification";
+import { checkTitle, ENGINE_NOT_PERMITTED, evaluateNative, isEnginePermissionRefusal, isLinuxHost } from "../shared/verification";
 import { offeringKey } from "../shared/offerings";
 import { createWorkerClient, WorkerApiError, type FetchLike } from "./client";
 import { bunCommandRunner, type CommandRunner } from "./exec";
@@ -159,6 +159,18 @@ async function pair(
       io.err(`${message(error)}\nNothing was paired. To keep the token in a private file instead, add \`--token-store file\`.`);
       return EXIT.refused;
     }
+  }
+
+  // Also before the code is spent: the credential would be stored in the home of a user who cannot run a runner.
+  // An engine that is stopped or absent is another matter, and can be put right after pairing.
+  const info = await createDocker(io.runner).info();
+  const said = `${info.stderr}\n${info.stdout}`;
+  if (info.exitCode !== 0 && isEnginePermissionRefusal(said)) {
+    io.err(
+      `${ENGINE_NOT_PERMITTED}\nNothing was paired, and the pairing command has not been used: run it again as that user. ` +
+        "The credential is kept in the home of the user who pairs, so pair as the user the worker will run as."
+    );
+    return EXIT.refused;
   }
 
   try {

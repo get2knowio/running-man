@@ -86,6 +86,16 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.6.1
+
+A patch to 0.6.0. Nothing to change in `.env` or the Compose file. **The
+database is migrated on start: one column is added** (to the pairing codes, for
+the extra labels typed in the pairing dialog). It has a default, so a 0.6.0
+server can still open the database if you go back. Nothing is written to GitHub.
+Server and workers may be upgraded in either order. What changes for the
+operator is listed in the
+[operator guide](../operator-guide.md#10-upgrade).
+
 ### Upgrading to 0.6.0
 
 Nothing to change in `.env` or the Compose file: the pool of hosts added no

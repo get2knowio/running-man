@@ -24,6 +24,8 @@ export interface FakeContainer {
   hostId?: string;
   /** The slot mark, as labelled. */
   slot?: string;
+  /** What it was started with as `--cpuset-cpus`; undefined when it was pinned to no CPUs. */
+  cpuset?: string;
   /** Set once it has stopped but is still listed. */
   exited?: number;
   exit: (code: number) => void;
@@ -113,7 +115,7 @@ export class FakeMac implements CommandRunner {
   }
 
   /** A container that is on the Mac before the worker starts. */
-  place(container: { name: string; runnerId: string; hostId?: string; exited?: number; slot?: string }) {
+  place(container: { name: string; runnerId: string; hostId?: string; exited?: number; slot?: string; cpuset?: string }) {
     const placed: FakeContainer = { id: `c${++this.counter}`, exit: () => {}, ...container };
     this.containers.set(container.name, placed);
     return placed;
@@ -242,6 +244,13 @@ export class FakeMac implements CommandRunner {
       const noRoute = `${address}: connect: No route to host\n${address}: line 1: /dev/tcp/${address}/9: No route to host\n`;
       return ok({ refused: `${refused}exit=1\n`, connected: "exit=0\n", timeout: "exit=124\n", no_route: `${noRoute}exit=1\n` }[met]);
     }
+    if (command === "inspect" && args.includes("{{.Id}}\t{{.HostConfig.CpusetCpus}}")) {
+      // As the engine does: a line for each container it has, and an error for one it has not.
+      const asked = args.slice(args.indexOf("--format") + 2);
+      const found = asked.flatMap((id) => [...this.containers.values()].filter((c) => c.id === id));
+      const lines = found.map((c) => `${c.id}\t${c.cpuset ?? ""}\n`).join("");
+      return found.length === asked.length ? ok(lines) : { exitCode: 1, stdout: lines, stderr: "Error response from daemon: No such object" };
+    }
     if (command === "inspect") return this.probeContainers.has(args[args.length - 1]!) ? ok("172.30.0.2\n") : failed("Error: No such object");
     if (command === "ps" && probeFilter) return ok([...this.probeContainers].map(([id, c]) => `${id}\t${c.stamp}\n`).join(""));
     if (command === "rm" && this.probeContainers.delete(args[args.length - 1]!)) return ok();
@@ -273,6 +282,7 @@ export class FakeMac implements CommandRunner {
           runnerId,
           hostId: label("running-man.host"),
           slot: label("running-man.slot"),
+          ...(args.includes("--cpuset-cpus") ? { cpuset: args[args.indexOf("--cpuset-cpus") + 1]! } : {}),
           exit: (code) => resolve({ exitCode: code, stdout: "", stderr: "" }),
         });
       });

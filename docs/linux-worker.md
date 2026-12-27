@@ -48,7 +48,8 @@ user of its own, on a machine you would trust with the workflows you run.
 
 Download the one for the machine's architecture from a
 [release](https://github.com/get2knowio/running-man/releases) —
-`running-man-worker-linux-x64` or `running-man-worker-linux-arm64` — and check
+`running-man-worker-linux-x64` (or `-x64-baseline`, see below) or
+`running-man-worker-linux-arm64` — and check
 it against `SHA256SUMS` from the same release:
 
 ```sh
@@ -56,7 +57,32 @@ sha256sum -c SHA256SUMS --ignore-missing
 sudo install -m 0755 running-man-worker-linux-x64 /usr/local/bin/running-man-worker
 ```
 
-Or build all three from a checkout with [Bun](https://bun.sh/), on any machine:
+**Which x64 build.** `running-man-worker-linux-x64` needs a CPU with AVX2,
+which x86-64 processors have had since about 2013. On a machine without it the
+program stops at once with `Illegal instruction` and prints nothing else. Ask
+the machine:
+
+```sh
+grep -c avx2 /proc/cpuinfo
+```
+
+`0` means no AVX2: install `running-man-worker-linux-x64-baseline` instead, the
+same worker built for any x86-64 CPU (from 0.6.1). Anything else is the number
+of CPUs that have it, and the ordinary build is the one to use.
+
+A **virtual machine** has the CPU its hypervisor shows it, not the one the
+hardware has. A generic virtual CPU type (for example QEMU's `qemu64` or
+`kvm64`, or `x86-64-v2`) hides AVX2 on hardware that has it, and the count is
+`0`. Either use the baseline build, or give the virtual machine the host's CPU
+type (`host`) or one of the `x86-64-v3` level or newer. The count above, taken
+inside the virtual machine, is what decides; the name of the hardware does not.
+
+The two builds behave the same; the baseline one may be a little slower at the
+worker's own work, which is small, and makes no difference to the jobs: those
+run in the runner's container, not in the worker. The ARM64 build has no such
+split.
+
+Or build all of them from a checkout with [Bun](https://bun.sh/), on any machine:
 `bun install --frozen-lockfile && bun run build:worker`.
 
 ## 2. Check the machine
@@ -83,6 +109,22 @@ running-man-worker pair 'rmpair1....'
 ```
 
 Add `--ca-cert <file>` if your server uses a private certificate authority.
+
+**Pair as the user the worker will run as.** The credential is stored in the
+home of whoever runs `pair`, and `run` reads it from the home of whoever runs
+`run`. If the service runs as `runningman`, open a shell as that user first:
+
+```sh
+sudo -iu runningman
+running-man-worker check
+running-man-worker pair 'rmpair1....'
+```
+
+Paired as yourself or as root, the service finds no pairing and says the machine
+is not paired. From 0.6.1 `pair` also refuses, **without using up the pairing
+command**, when the container engine refuses the user who runs it
+([troubleshooting](#troubleshooting)); the same command then works as the right
+user until it expires.
 
 **Serving the same label as another host.** To have this machine take the jobs
 a Mac (or another runner you are replacing) already serves under one label,
@@ -180,6 +222,36 @@ chosen, jobs that count CPUs — is in the
 [Mac guide](./mac-worker.md#what-each-runner-is-given), and applies here
 unchanged. Like the Linux worker as a whole, this has not yet been run on a real
 engine.
+
+## Troubleshooting
+
+**`permission denied while trying to connect to the docker API` —
+`[engine_not_permitted]`.** Reported by the operator from a Linux host, where
+`check` was run as a user outside the `docker` group. The engine is running and
+does not let this user use it. Before 0.6.1 `check` showed this as
+`[check_incomplete]` with a general refusal; from 0.6.1 `check`, `pair` and
+`run` name it and say what to do, and the host's card on the dashboard shows the
+same sentence while the worker's service is refused. One of:
+
+- **Run the command as the user the worker runs as**, who is allowed:
+  `sudo -iu <service user>`, then `running-man-worker check`. This is the usual
+  answer when you logged in as yourself and the service has a user of its own.
+- **Let this user use the engine**: `sudo usermod -aG docker <user>`, then start
+  a new login (a group is taken up at login; `newgrp docker` does it for one
+  shell), and for the service `sudo systemctl restart running-man-worker`. In
+  the unit above, `SupplementaryGroups=docker` does this for the service without
+  changing the user. Remember that whoever may use Docker controls the machine:
+  give it to the worker's own user, not to everyone.
+
+The worker goes on running while it is refused, and starts runners once the
+engine accepts it; nothing has to be restarted on the server. A 0.6.0 server
+shows the same refusal of a 0.6.1 worker as `check_incomplete`, as before.
+
+**`Illegal instruction` as soon as the worker starts.** The CPU, or the virtual
+CPU, has no AVX2: use the [baseline build](#1-get-the-worker).
+
+**The service says the machine is not paired.** It was paired as another user:
+[pair as the user the worker runs as](#3-pair).
 
 ## Commands
 

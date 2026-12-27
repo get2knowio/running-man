@@ -26,11 +26,9 @@ export function heartbeatRemedy(heartbeat: HeartbeatView): string {
     case 'permission_missing':
       return heartbeat.permission === 'approval_pending'
         ? 'The App requests "Actions: Read and write", and the account where it is installed has not approved it yet: approve it in Settings → GitHub App installations. Nothing is dispatched until then.'
-        : heartbeat.permission === 'granted'
-          ? 'GitHub refused although the installation is listed with "Actions: Read and write". Check that the App is still installed on the repository, then use "Try again" in Settings.'
-          : 'Dispatching a workflow needs the GitHub App permission "Actions: Read and write" on the repository. Settings → Availability heartbeat says what that permission also allows and how to add it. Nothing is dispatched until then.'
+        : 'Dispatching a workflow needs the GitHub App permission "Actions: Read and write" on the repository. Settings → Availability heartbeat says what that permission also allows and how to add it. Nothing is dispatched until then.'
     case 'workflow_missing':
-      return `GitHub answered 404 for ${file}: there is no such file under .github/workflows, or the App can no longer read the repository's workflow runs. Put the name right in Settings, or add the workflow, then use "Try again".`
+      return `GitHub answered 404 for ${file} twice in a row: there is no such file under .github/workflows, or the App can no longer read the repository's workflow runs. Put the name right in Settings, or add the workflow, then use "Try again".`
     case 'not_dispatchable':
       return `GitHub answered 422: ${file} has no workflow_dispatch trigger on ${ref}, or ${ref} does not exist. Add "workflow_dispatch:" under "on:" in the workflow on that ref, then use "Try again" in Settings.`
     default:

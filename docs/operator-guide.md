@@ -26,8 +26,18 @@ chapter. An optional recipe for one hosting platform is in
 ## 2. Connect GitHub
 
 In the dashboard: **Settings → Create and install GitHub App**, install it on the
-private repository, and select that repository. GitHub should show exactly these
-repository permissions:
+private repository, and select that repository.
+
+**If the repository belongs to an organization**, type the organization's name
+under **Owned by organization** before you click (from 0.6.1). The App is then
+created under that organization instead of under your own account. A private
+App can be installed only on the account that owns it, so this is how the App
+stays private and can still be installed on the organization. You must be
+allowed to create Apps in the organization. Leave the field empty to create the
+App under your own account. The same field is next to **Re-create GitHub App**,
+which is refused, as before, while any runner is active.
+
+GitHub should show exactly these repository permissions:
 
 | Permission | Level | Why |
 | --- | --- | --- |
@@ -150,6 +160,30 @@ is active and stop the worker with Ctrl-C. After step 3, click **Start**.
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
+
+Coming to 0.6.1 from 0.6.0: a patch. Upgrade the server and the workers in
+either order; a 0.6.0 worker works with a 0.6.1 server and the other way round.
+**The database is migrated on start, by one added column** (`extra_labels` on
+the pairing codes, with a default); nothing else is changed, nothing is written
+to GitHub, and a 0.6.0 server can still open the database if you go back. No
+environment variable is new. What you may notice:
+
+- The availability heartbeat no longer stops for good on a passing 401, 403 or
+  404; it waits and asks again, and stops only when GitHub says the workflow
+  cannot be dispatched or does not find it twice in a row. A ref typed as
+  `refs/heads/<branch>` is read as the branch; a tag is refused.
+- Settings takes the organization that is to own the GitHub App, at creation
+  and at re-creation; nothing changes for an App that exists.
+- The pairing dialog takes extra labels; a label an earlier release let you
+  choose and 0.6.0 reserved is shown with a warning on its host's card.
+- Workers: the Linux x64 worker has a
+  [baseline build](./linux-worker.md#1-get-the-worker) for CPUs without AVX2;
+  an engine that refuses the worker's user is named (`engine_not_permitted`) with
+  what to do; the worker's own probe containers are started with a process
+  limit and no new privileges, the isolation probe's without capabilities; after `--cpus` is
+  changed while runners are up, the next runner gets CPUs that nobody holds.
+- On a Mac, replacing the binary can make macOS ask again whether the worker may
+  use the [local network](./mac-worker.md#macos-asks-whether-the-worker-may-use-the-local-network).
 
 Coming to 0.6.0, the [availability heartbeat](#14-availability-heartbeat) is
 there and off: nothing about it changes anything until you turn it on. It has no

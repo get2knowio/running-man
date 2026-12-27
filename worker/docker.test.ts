@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_RUNNER_LIMITS, type RunnerLimits } from "../shared/resources";
-import { createDocker, ENGINE_PLATFORMS, JIT_CONFIG_ENV, parseContainerList, parseNetworkList, parseSlots } from "./docker";
+import { cpusOf, createDocker, ENGINE_PLATFORMS, HEADER_PROBE_CONFINEMENT, PROBE_CONFINEMENT, JIT_CONFIG_ENV, parseContainerList, parseCpusets, parseHeldSlots, parseNetworkList, parseSlots } from "./docker";
 import { FakeMac } from "./testing";
 
 describe("docker commands", () => {
@@ -126,6 +126,7 @@ function everyCommand(platform: string, limits: RunnerLimits = { cpus: 2, memory
     probe: () => docker.probe("sha256:abc", platform),
     runRunner: () => docker.runRunner({ name: "rm-a-b", runnerId: "rnr_a", hostId: "host_a", imageId: "sha256:abc", jitConfig: "SECRET-JIT", platform, slot: 1, limits }),
     list: () => (docker.list(), docker.list("rnr_a")),
+    cpusets: () => docker.cpusets(["c1", "c2"]),
     remove: () => docker.remove("c1"),
     wait: () => docker.wait("c1"),
     networkCreate: () => docker.networkCreate("rnr_a"),
@@ -142,6 +143,32 @@ function everyCommand(platform: string, limits: RunnerLimits = { cpus: 2, memory
   for (const call of Object.values(calls)) void call();
   return { mac, names: Object.keys(calls), all: Object.keys(docker) };
 }
+
+describe("the CPUs each container is pinned to (#77)", () => {
+  test("are asked of the engine for the containers listed, in one command that reads and changes nothing", async () => {
+    const mac = new FakeMac();
+    await createDocker(mac).cpusets(["abc", "def"]);
+    expect(mac.dockerCalls).toEqual([["docker", "inspect", "--format", "{{.Id}}\t{{.HostConfig.CpusetCpus}}", "abc", "def"]]);
+  });
+
+  test("are read by container id; a container pinned to none holds none, and a line that cannot be read is left out", () => {
+    const full = "abc123abc123" + "0".repeat(52);
+    const read = parseCpusets(`${full}\t0-3\ndef456def456\t\nghi789\tsome\n\nError: No such object: gone\n`);
+    expect([...read]).toEqual([[full, [0, 1, 2, 3]], ["def456def456", []]]);
+    // The list gives the start of the id, the engine all of it.
+    expect(cpusOf(read, "abc123abc123")).toEqual([0, 1, 2, 3]);
+    expect(cpusOf(read, "def456def456")).toEqual([]);
+    expect(cpusOf(read, "ghi789")).toBeNull();
+    expect(cpusOf(read, "zzz")).toBeNull();
+  });
+
+  test("every container listed is read with its slot, also one without the mark", () => {
+    expect(parseHeldSlots("abc\trnr_a\trunning\thost_1\tUp 3 minutes\t1\nghi\trnr_c\trunning\thost_1\tUp 3 minutes\t\n")).toEqual([
+      { containerId: "abc", slot: 1 },
+      { containerId: "ghi", slot: null },
+    ]);
+  });
+});
 
 describe("every engine command the worker can build (008 contracts/worker-cli.md)", () => {
   /** Never, in any command: what would let a job reach the machine, another container, or a secret on a command line. */
@@ -172,11 +199,38 @@ describe("every engine command the worker can build (008 contracts/worker-cli.md
     const [mac, loose] = [everyCommand(platform).mac, everyCommand(platform, UNLIMITED).mac];
     expect(mac.dockerCalls.length).toBeGreaterThan(20);
     const confined = (argv: string[]) => argv.filter((argument) => argument in CONFINING);
-    // Only the runner itself is confined, and with all of them; with hardening off and no limits, the process limit stays.
-    const runs = mac.dockerCalls.filter((argv) => confined(argv).length > 0);
-    expect(runs).toHaveLength(1);
-    expect(confined(runs[0]!).sort()).toEqual(Object.keys(CONFINING).sort());
-    expect(loose.dockerCalls.flatMap(confined)).toEqual(["--pids-limit"]);
+    const isRunner = (argv: string[]) => argv.includes("--name");
+    const starts = (calls: string[][]) => calls.filter((argv) => argv[1] === "run");
+    // Nothing but a `docker run` carries any of them, and every `docker run` is confined: the runner and the three probes.
+    expect(mac.dockerCalls.filter((argv) => confined(argv).length > 0)).toEqual(starts(mac.dockerCalls));
+    expect(starts(mac.dockerCalls)).toHaveLength(4);
+    // The runner with all of them; with hardening off and no limits, only its process limit stays.
+    expect(starts(mac.dockerCalls).filter(isRunner).map((argv) => confined(argv).sort())).toEqual([Object.keys(CONFINING).sort()]);
+    expect(starts(loose.dockerCalls).filter(isRunner).map(confined)).toEqual([["--pids-limit"]]);
+    // The isolation probe's containers are started as a hardened runner is, whatever the runner's hardening is set to (#75).
+    const hardening = (argv: string[]) => argv.filter((argument, index) => ["--security-opt", "--cap-drop"].includes(argument) || ["--security-opt", "--cap-drop"].includes(argv[index - 1]!));
+    const hardenedRunner = starts(mac.dockerCalls).find(isRunner)!;
+    expect(hardening(hardenedRunner)).toEqual(["--security-opt", "no-new-privileges", "--cap-drop", "ALL"]);
+    for (const calls of [mac.dockerCalls, loose.dockerCalls]) {
+      const probes = starts(calls).filter((argv) => !isRunner(argv));
+      expect(probes).toHaveLength(3);
+      // The one that reads the runner program's header has no network; the other two are the isolation probe's.
+      const isHeader = (argv: string[]) => argv[argv.indexOf("--network") + 1] === "none";
+      expect(probes.filter(isHeader)).toHaveLength(1);
+      for (const probe of probes) {
+        const confinement = isHeader(probe) ? HEADER_PROBE_CONFINEMENT : PROBE_CONFINEMENT;
+        const at = probe.indexOf("--pids-limit");
+        expect(probe.slice(at, at + confinement.length)).toEqual([...confinement]);
+        expect(probe[at + 1]).toBe("64");
+        // Before the entrypoint and the image: options of the engine, not arguments of the probe's script.
+        expect(probe[at + confinement.length]).toBe("--entrypoint");
+        // The header probe gates every launch and reads a file as the image's user, root included: it keeps
+        // its capabilities, as in 0.6.0, and is given the process limit and no-new-privileges.
+        expect(hardening(probe)).toEqual(isHeader(probe) ? ["--security-opt", "no-new-privileges"] : hardening(hardenedRunner));
+      }
+    }
+    expect([...PROBE_CONFINEMENT]).toEqual(["--pids-limit", "64", "--security-opt", "no-new-privileges", "--cap-drop", "ALL"]);
+    expect([...HEADER_PROBE_CONFINEMENT]).toEqual(["--pids-limit", "64", "--security-opt", "no-new-privileges"]);
     for (const argv of [...mac.dockerCalls, ...loose.dockerCalls]) {
       for (const argument of argv) for (const forbidden of FORBIDDEN) expect(argument).not.toMatch(forbidden);
       argv.forEach((argument, index) => {

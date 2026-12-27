@@ -27,9 +27,29 @@ describe("collectFacts", () => {
     expect(facts.runnerBinary).toEqual({ path: "/home/runner/bin/Runner.Listener", containerUnameM: "aarch64", elfMachine: "b7 00" });
     expect(pulled(mac)).toHaveLength(0);
     const probe = ran(mac)[0]!;
-    expect(probe.slice(0, 10)).toEqual([
-      "docker", "run", "--rm", "--platform", "linux/arm64", "--network", "none", "--entrypoint", "/bin/sh", "sha256:" + "a".repeat(64),
+    // A process limit and no new privilege (#75). Its capabilities stay: as root, in an image whose runner
+    // directory only its owner may enter, the header is read by one, and this probe decides whether a host launches.
+    expect(probe.slice(0, 14)).toEqual([
+      "docker", "run", "--rm", "--platform", "linux/arm64", "--network", "none",
+      "--pids-limit", "64", "--security-opt", "no-new-privileges",
+      "--entrypoint", "/bin/sh", "sha256:" + "a".repeat(64),
     ]);
+    expect(probe).not.toContain("--cap-drop");
+  });
+
+  test.each([
+    ["an ordinary user", "runner", "runner"],
+    ["a user and group by number", "1001:123", "1001:123"],
+    ["no USER at all, which the engine runs as root", undefined, ""],
+    ["root", "root", "root"],
+  ] as const)("reads the user the image runs as from the image inspection it makes anyway: %s (#76)", async (_name, configured, user) => {
+    const mac = new FakeMac();
+    mac.imageUser = configured;
+    const { facts } = await measure(mac);
+    expect(facts.image.user).toBe(user);
+    // No container and no command more than before: one inspection of the image, and the one probe.
+    expect(mac.dockerCalls.filter((call) => call[1] === "image")).toHaveLength(1);
+    expect(ran(mac)).toHaveLength(1);
   });
 
   test("pulls linux/arm64 when the image is absent", async () => {
