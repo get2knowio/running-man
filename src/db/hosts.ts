@@ -266,7 +266,7 @@ export function storeIsolation(db: Database, id: string, isolation: Isolation, n
 export function storeHostFacts(
   db: Database,
   id: string,
-  report: { host: Facts["host"]; engine: { facts: Facts["engine"]; errors: Facts["errors"] }; maxRunners: number; workerVersion: string },
+  report: { host: Facts["host"]; engine: NonNullable<Host["engine"]>; maxRunners: number; workerVersion: string },
   now: number
 ): void {
   db.run(

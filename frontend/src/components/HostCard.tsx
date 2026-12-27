@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { runnerLimitsText } from '../../../shared/resources'
 import type { PairingOffer, Snapshot } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
@@ -91,6 +92,15 @@ export default function HostCard() {
               </dd>
             </div>
             <div><dt>Local maximum</dt><dd>{host.maxRunners}{host.maxRunnersKnown ? '' : ' (not reported)'}</dd></div>
+            <div>
+              <dt>Per runner</dt>
+              <dd>
+                {host.perRunner === null ? 'not reported by the worker (one before 0.5.1 never does)' : runnerLimitsText(host.perRunner)}
+                <div>
+                  Set on the Mac with <code>running-man-worker resources</code> and <code>running-man-worker hardening</code>; it cannot be changed here.
+                </div>
+              </dd>
+            </div>
             <div>
               <dt>Runner isolation</dt>
               <dd>

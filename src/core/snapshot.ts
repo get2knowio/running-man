@@ -158,6 +158,7 @@ export function hostView(core: Core): HostView | null {
       reason: verdict && !verdict.pass ? verdict.message : null,
       reportedAt: host.engineReportedAt,
     },
+    perRunner: host.engine?.perRunner ?? null,
     reconcile: reconcileView(core, host),
     lastCheck: lastCheck(core, host),
     isolation: host.isolation,
