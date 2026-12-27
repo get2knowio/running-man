@@ -25,10 +25,30 @@ export const APP_PERMISSIONS = { administration: "write", actions: "read", metad
 
 const CREATED_COOKIE = "rm_github_app_created";
 
-export function appManifest(baseUrl: string, isPublic: boolean) {
+/** GitHub's limit on a GitHub App's name. Names are unique across all of GitHub. */
+export const APP_NAME_LIMIT = 34;
+
+/**
+ * The name suggested to GitHub: "Running Man (<owner>/<where>)". The owner is part of it because one
+ * server address re-created under another account would otherwise suggest a name GitHub has already
+ * given out. The address is shortened label by label rather than cut, so the name never ends mid-word
+ * with its bracket missing. The operator can still change it on GitHub's page.
+ */
+export function appName(baseUrl: string, owner = ""): string {
   const host = new URL(baseUrl).host;
+  const labels = host.split(".");
+  const withoutOwn = labels.length > 1 && labels[0] === "running-man" ? labels.slice(1) : labels;
+  const room = APP_NAME_LIMIT - "Running Man ()".length;
+  const prefix = owner ? `${owner}/` : "";
+  const wheres = [host, withoutOwn.join("."), withoutOwn[0]!];
+  const where = wheres.find((candidate) => prefix.length + candidate.length <= room);
+  const qualifier = where !== undefined ? prefix + where : (prefix + withoutOwn[0]!).slice(0, room);
+  return `Running Man (${qualifier})`;
+}
+
+export function appManifest(baseUrl: string, isPublic: boolean, owner = "") {
   return {
-    name: `Running Man (${host})`.slice(0, 34),
+    name: appName(baseUrl, owner),
     url: baseUrl,
     redirect_url: `${baseUrl}/github-app/created`,
     setup_url: `${baseUrl}/github-app/installed`,
@@ -122,7 +142,7 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
       path: "/",
     });
     const base = owner ? `https://github.com/organizations/${encodeURIComponent(owner)}/settings/apps/new` : "https://github.com/settings/apps/new";
-    return c.html(manifestForm(`${base}?state=${encodeURIComponent(state)}`, appManifest(config.appUrl, config.githubAppPublic)));
+    return c.html(manifestForm(`${base}?state=${encodeURIComponent(state)}`, appManifest(config.appUrl, config.githubAppPublic, owner)));
   });
 
   // Installs the existing App on another account. The App itself is not touched.

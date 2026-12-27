@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { APP_URL, createHarness, launch, ready, report, TEST_PRIVATE_KEY, startOne } from "../../tests/support";
 import { newAppPath } from "../../shared/organization";
-import { appManifest } from "./github-app";
+import { APP_NAME_LIMIT, appManifest, appName } from "./github-app";
 
 const asOperator = { "Remote-User": "alice" };
 
@@ -230,5 +230,33 @@ describe("installing the App on a further account (006)", () => {
     // An owner that is not a GitHub account name is refused before any form is shown.
     const bad = await createHarness({ connected: false }).app.request("/github-app/new?owner=..%2Fevil", { headers: asOperator });
     expect(bad.status).toBe(400);
+  });
+});
+
+describe("the suggested App name", () => {
+  test("names the owner and a short form of the address, whole, within GitHub's limit", () => {
+    expect(appName("https://running-man.hola.example.org", "my-org")).toBe("Running Man (my-org/hola)");
+    expect(appName("https://running-man.hola.example.org")).toBe("Running Man (hola.example.org)");
+    expect(appName("http://localhost:3000")).toBe("Running Man (localhost:3000)");
+    expect(appName("https://ci.example.org", "octo")).toBe("Running Man (octo/ci.example.org)");
+  });
+
+  test("never exceeds the limit and never loses its closing bracket", () => {
+    const cases: [string, string][] = [
+      ["https://running-man.a-very-long-subdomain-name.example.org", "an-organization-with-a-long-name"],
+      ["https://a-very-long-subdomain-name-indeed.example.org", ""],
+      ["https://running-man.hola.example.org", "my-org"],
+    ];
+    for (const [url, owner] of cases) {
+      const name = appName(url, owner);
+      expect(name.length).toBeLessThanOrEqual(APP_NAME_LIMIT);
+      expect(name.endsWith(")")).toBe(true);
+    }
+  });
+
+  test("two owners of one address are suggested different names", () => {
+    const url = "https://running-man.hola.example.org";
+    expect(appName(url, "my-org")).not.toBe(appName(url));
+    expect(appManifest(url, false, "my-org").name).toBe("Running Man (my-org/hola)");
   });
 });
