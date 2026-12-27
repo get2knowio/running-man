@@ -249,6 +249,14 @@ describe('the GitHub App installations', () => {
       expect(screen.queryByRole('button', { name: 'Remove running-man-test' })).toBeNull()
       fake.state.installations = installationsView({ apps: [two[0]!] })
       fireEvent.click(screen.getByRole('button', { name: 'Remove running-man-acme' }))
+      // Asked first: the key cannot be had again. Cancel changes nothing.
+      const asked = screen.getByRole('alertdialog', { name: 'Remove running-man-acme?' })
+      expect(asked).toHaveTextContent('Its key is erased here and cannot be had again')
+      fireEvent.click(within(asked).getByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      expect(fake.called('removeApp')).toEqual([])
+      fireEvent.click(screen.getByRole('button', { name: 'Remove running-man-acme' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Remove and erase its key' }))
       expect(await screen.findByText(/running-man-acme is removed here and its key erased\. It still exists in GitHub/)).toBeInTheDocument()
       expect(fake.called('removeApp')).toEqual([['app_2']])
       expect(within(screen.getByRole('list', { name: 'GitHub Apps' })).getAllByRole('listitem')).toHaveLength(1)
@@ -259,6 +267,7 @@ describe('the GitHub App installations', () => {
       fake.failures.set('removeApp', new Error('Repositories are served through this GitHub App. Stop serving them first.'))
       render(<InstallationsSection api={fake.api} connected appCreated owner="octo" />)
       fireEvent.click(await screen.findByRole('button', { name: 'Remove running-man-acme' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Remove and erase its key' }))
       expect(await screen.findByRole('alert')).toHaveTextContent('Stop serving them first.')
     })
 

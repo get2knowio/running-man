@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { PermissionComparison, PermissionGroup } from '../../../shared/cloud'
 import { errorText } from '../api/client'
 import { cloudApi, isInstallationsView, type CloudApi, type InstallationsView, type InstallationView } from '../api/cloud'
+import ConfirmDialog from './ConfirmDialog'
 import { formatTime } from './format'
 import { HeartbeatPermissionCaveat } from './HeartbeatSettings'
 import More from './More'
@@ -101,6 +102,8 @@ export default function InstallationsSection({
   const [view, setView] = useState<InstallationsView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [removed, setRemoved] = useState<string | null>(null)
+  /** The App the operator asked to remove, until they confirm: its key cannot be had again. */
+  const [removing, setRemoving] = useState<{ ref: string; slug: string } | null>(null)
 
   useEffect(() => {
     if (!appCreated) return
@@ -252,12 +255,25 @@ export default function InstallationsSection({
                 <span className="row-actions">
                   <a href={stored.links.install} className="button button-secondary table-action">Install on an account</a>
                   {!stored.primary && stored.targets === 0 && (
-                    <button type="button" className="button button-danger table-action" aria-label={`Remove ${stored.slug}`} onClick={() => remove(stored.ref, stored.slug)}>Remove</button>
+                    <button type="button" className="button button-danger table-action" aria-label={`Remove ${stored.slug}`} onClick={() => setRemoving({ ref: stored.ref, slug: stored.slug })}>Remove</button>
                   )}
                 </span>
               </li>
             ))}
           </ul>
+          {removing && (
+            <ConfirmDialog
+              title={`Remove ${removing.slug}?`}
+              body="Its key is erased here and cannot be had again: to use this account later you add a new GitHub App. The App itself stays in GitHub until its owner deletes it there."
+              confirmLabel="Remove and erase its key"
+              onCancel={() => setRemoving(null)}
+              onConfirm={() => {
+                const { ref, slug } = removing
+                setRemoving(null)
+                void remove(ref, slug)
+              }}
+            />
+          )}
         </>
       )}
       <details className="more more-section">
