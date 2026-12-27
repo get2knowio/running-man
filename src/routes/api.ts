@@ -49,7 +49,7 @@ import type { OperatorAuth, OperatorEnv } from "../middleware/auth";
 import { stateKey } from "../../shared/cloud";
 import { currentState, rederive } from "../core/cloud-switch";
 import { acceptInstallation, appsView, installationsView, refreshInstallations, usableInstallations } from "../core/installations";
-import { restoreGroup, serveRepositories, syncPrimaryTarget, unserveRepository } from "../core/targets";
+import { changeServed, restoreGroup, syncPrimaryTarget } from "../core/targets";
 import { appendTargetEvent, getTarget, listServed, SERVED_CEILING, targetOfRepo, updateTarget, type TargetPatch } from "../db/targets";
 import { isValidMax, isValidMin } from "../../shared/targets";
 import { appendCloudEvent } from "../db/cloud-events";
@@ -340,8 +340,8 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
       throw new AppError(409, "no_primary_repository", "Connect the first repository in Settings; further repositories are added here.");
     }
     await refreshInstallations(core);
-    for (const repoId of remove as number[]) await unserveRepository(core, repoId, operator);
-    const result = await serveRepositories(core, add as Array<{ installationId: number; repoId: number }>, operator);
+    // Removals and additions are decided together and recorded together: a refused request changes nothing.
+    const result = await changeServed(core, { add: add as Array<{ installationId: number; repoId: number }>, remove: remove as number[] }, operator);
     return c.json({ ...result, snapshot: snapshot(operator) });
   });
 
@@ -349,6 +349,10 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   api.put("/targets/:id", async (c) => {
     const target = getTarget(core.db, c.req.param("id"));
     if (!target || target.removedAt !== null) throw new AppError(404, "unknown_target", "No such target.");
+    // What is being removed takes no new minimum, maximum or pause: it is on its way out.
+    if (target.removeRequestedAt !== null) {
+      throw new AppError(409, "target_removing", "This target is being removed: its last repository is no longer served. Nothing about it can be changed.");
+    }
     const body = await jsonBody(c.req.raw);
     const patch: TargetPatch = {};
     const operator = c.get("session").userId;

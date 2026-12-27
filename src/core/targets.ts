@@ -31,6 +31,7 @@ import {
   TARGET_CEILING,
   targetOfRepo,
   updateTarget,
+  type NewTarget,
   type Target,
 } from "../db/targets";
 import { ORG_RUNNERS_PERMISSION, type GitHubRefusal, type ListedRunner, type Place, type RepoInfo, type Where } from "../github/client";
@@ -429,22 +430,55 @@ async function createGroup(core: Core, installationId: number, org: string, repo
   return { id: created.value.id, name: created.value.name };
 }
 
+export interface ServedChange {
+  add: Array<{ installationId: number; repoId: number }>;
+  remove: number[];
+}
+
+type Step = (now: number) => void;
+
 /**
- * Starts serving these repositories. Only private repositories of accepted installations are taken;
- * anything else refuses the whole request before GitHub is written to.
+ * Changes which repositories are served: `PUT /api/served-repositories`.
+ *
+ * Everything that can refuse the request is decided first, for the removals and the additions alike, before
+ * anything is written here or at GitHub: a refused request changes nothing. Then GitHub is written to (a new
+ * runner group, or an existing group's members, one write for each group), and last everything is recorded
+ * here in ONE transaction. Should GitHub fail part of the way, what it had already accepted is recorded, in
+ * one transaction as well, so that what is written down never differs from what was written there; the rest
+ * of the request is not applied, and the request answers `github_unavailable`.
+ *
+ * Only private repositories of accepted installations are taken. Removing a repository withdraws its idle
+ * runners and lets a job in progress finish; a repository's own target goes when its last runner has; an
+ * organization's group loses the member now.
  */
-export async function serveRepositories(core: Core, wanted: Array<{ installationId: number; repoId: number }>, by: string): Promise<ServeResult> {
+export async function changeServed(core: Core, change: ServedChange, by: string): Promise<ServeResult> {
   const result: ServeResult = { added: [], removed: [] };
+  const unavailable = () => new AppError(502, "github_unavailable", "GitHub could not be reached or rejected the request.");
+
+  // ── What can refuse the request ────────────────────────────────────────────
+  const remove = [...new Set(change.remove)];
+  if (change.add.some((item) => remove.includes(item.repoId))) {
+    throw new AppError(400, "invalid_request", "A repository cannot be added and removed in the same request.");
+  }
+  const primary = getSettings(core.db).repo?.id;
+  const leaving = new Map<string, number[]>();
+  for (const repoId of remove) {
+    const target = targetOfRepo(core.db, repoId);
+    if (!target) throw new AppError(404, "not_served", "That repository is not served.");
+    if (primary === repoId) {
+      throw new AppError(409, "primary_repository", "This is the primary repository: the cloud switch, the budgets and the heartbeat act on it. Choose another primary repository first.");
+    }
+    leaving.set(target.id, [...(leaving.get(target.id) ?? []), repoId]);
+  }
   // A repository is served through one installation: the one it was first served through.
-  for (const item of wanted) {
+  for (const item of change.add) {
     const through = targetOfRepo(core.db, item.repoId);
     if (through && through.installationId !== item.installationId) {
       throw new AppError(409, "already_served", "That repository is already served through another GitHub App installation. Stop serving it there first.");
     }
   }
-  const fresh = wanted.filter((item) => !targetOfRepo(core.db, item.repoId));
-  if (!fresh.length) return result;
-  if (listServed(core.db).length + fresh.length > SERVED_CEILING) {
+  const fresh = change.add.filter((item, index) => !targetOfRepo(core.db, item.repoId) && change.add.findIndex((other) => other.repoId === item.repoId) === index);
+  if (listServed(core.db).length - remove.length + fresh.length > SERVED_CEILING) {
     throw new AppError(409, "too_many_repositories", `This release serves at most ${SERVED_CEILING} repositories.`);
   }
   const usable = usableInstallations(core);
@@ -460,92 +494,148 @@ export async function serveRepositories(core: Core, wanted: Array<{ installation
     chosen.push({ installationId: item.installationId, repo });
   }
 
-  const now = () => core.clock.now();
-  const add = (target: Target, repo: RepoInfo) => {
-    addRepository(core.db, target.id, { id: repo.id, fullName: repo.fullName }, by, now());
-    result.added.push({ repoId: repo.id, fullName: repo.fullName, targetId: target.id, kind: target.kind, fallback: target.fallbackReason });
-  };
-  const room = () => {
-    if (listTargets(core.db).length >= TARGET_CEILING) throw new AppError(409, "too_many_targets", `This release serves at most ${TARGET_CEILING} targets.`);
-  };
-
+  /** What is to be done for the repositories added through one installation. */
+  interface Plan {
+    base: Pick<NewTarget, "appRef" | "installationId" | "account" | "accountType">;
+    repos: RepoInfo[];
+    /** `extend` an organization's group that exists; create a `group`; or one target for each of the `repositories`. */
+    how: "extend" | "group" | "repositories";
+    existing: Target | null;
+    fallback: Target["fallbackReason"];
+  }
+  const plans: Plan[] = [];
   for (const [installationId, items] of Map.groupBy(chosen, (item) => item.installationId)) {
     const installation = getAccepted(core.db, installationId)!;
-    const appRef = core.credentials.appOf(installationId)!.id;
-    const base = { appRef, installationId, account: installation.account, accountType: installation.accountType };
+    const base = { appRef: core.credentials.appOf(installationId)!.id, installationId, account: installation.account, accountType: installation.accountType };
     const repos = items.map((item) => item.repo);
-    if (installation.accountType === "Organization") {
-      const existing = organizationTarget(core.db, installation.account);
-      if (existing && existing.removeRequestedAt === null) {
-        // The group is written with the token of the installation that created it, never with another App's.
-        if (existing.installationId !== installationId) {
-          throw new AppError(409, "already_served", `${installation.account} is already served through another GitHub App installation. Add its repositories through that one.`);
-        }
-        if (existing.holdCode !== null) throw new AppError(409, "target_held", "Put the organization's runner group back before adding a repository to it.");
-        // Read first: a group that was changed is not written over.
-        if (!(await readGroup(core, existing.id, 0))) {
-          throw new AppError(409, "target_held", "The organization's runner group could not be confirmed as Running Man left it. Nothing was added.");
-        }
-        const members = [...listRepositories(core.db, existing.id).map((repo) => repo.repoId), ...repos.map((repo) => repo.id)];
-        const written = await core.github.setRunnerGroupRepositories(installationId, installation.account, existing.runnerGroupId!, members);
-        if (!written.ok) throw new AppError(502, "github_unavailable", "GitHub could not be reached or rejected the request.");
-        for (const repo of repos) add(existing, repo);
-        updateTarget(core.db, existing.id, { groupWritten: members });
-        core.targets.groupReadAt.delete(existing.id);
-        continue;
-      }
-      // Repositories of this organization already served one by one stay as they are: one way per organization at a time.
-      const alreadyFallback = listTargets(core.db).find((target) => target.kind === "repository" && target.account === installation.account && target.fallbackReason !== null);
-      room();
-      const group = alreadyFallback ? alreadyFallback.fallbackReason! : await createGroup(core, installationId, installation.account, repos.map((repo) => repo.id));
-      if (typeof group !== "string") {
-        const target = createTarget(core.db, { ...base, kind: "organization" }, by, now());
-        updateTarget(core.db, target.id, { runnerGroupId: group.id, runnerGroupName: group.name, groupWritten: repos.map((repo) => repo.id) });
-        for (const repo of repos) add(getTarget(core.db, target.id)!, repo);
-        continue;
-      }
-      for (const repo of repos) {
-        room();
-        add(createTarget(core.db, { ...base, kind: "repository", fallbackReason: group }, by, now()), repo);
-      }
+    if (installation.accountType !== "Organization") {
+      plans.push({ base, repos, how: "repositories", existing: null, fallback: null });
       continue;
     }
-    for (const repo of repos) {
-      room();
-      add(createTarget(core.db, { ...base, kind: "repository" }, by, now()), repo);
+    const existing = organizationTarget(core.db, installation.account);
+    if (existing && existing.removeRequestedAt === null) {
+      // The group is written with the token of the installation that created it, never with another App's.
+      if (existing.installationId !== installationId) {
+        throw new AppError(409, "already_served", `${installation.account} is already served through another GitHub App installation. Add its repositories through that one.`);
+      }
+      if (existing.holdCode !== null) throw new AppError(409, "target_held", "Put the organization's runner group back before adding a repository to it.");
+      plans.push({ base, repos, how: "extend", existing, fallback: null });
+      continue;
+    }
+    // Repositories of this organization already served one by one stay as they are: one way per organization at a time.
+    const alreadyFallback = listTargets(core.db).find((target) => target.kind === "repository" && target.account === installation.account && target.fallbackReason !== null);
+    plans.push({ base, repos, how: alreadyFallback ? "repositories" : "group", existing: null, fallback: alreadyFallback?.fallbackReason ?? null });
+  }
+  const targetsNeeded = () => plans.reduce((sum, plan) => sum + (plan.how === "extend" ? 0 : plan.how === "group" ? 1 : plan.repos.length), 0);
+  const overCeiling = () => listTargets(core.db).length + targetsNeeded() > TARGET_CEILING;
+  const tooManyTargets = () => new AppError(409, "too_many_targets", `This release serves at most ${TARGET_CEILING} targets.`);
+  if (overCeiling()) throw tooManyTargets();
+  // Read first: a group that was changed is not written over.
+  for (const plan of plans) {
+    if (plan.how === "extend" && !(await readGroup(core, plan.existing!.id, 0))) {
+      throw new AppError(409, "target_held", "The organization's runner group could not be confirmed as Running Man left it. Nothing was added.");
     }
   }
-  core.bus.publish();
-  core.kick();
-  return result;
-}
 
-/**
- * Stops serving a repository. Its idle runners are withdrawn and a job in progress finishes;
- * a repository target goes when its last runner has; an organization's group loses the member now.
- */
-export async function unserveRepository(core: Core, repoId: number, by: string): Promise<void> {
-  const target = targetOfRepo(core.db, repoId);
-  if (!target) throw new AppError(404, "not_served", "That repository is not served.");
-  if (getSettings(core.db).repo?.id === repoId) {
-    throw new AppError(409, "primary_repository", "This is the primary repository: the cloud switch, the budgets and the heartbeat act on it. Choose another primary repository first.");
-  }
-  const now = core.clock.now();
-  if (target.kind === "organization") {
-    const left = listRepositories(core.db, target.id).filter((repo) => repo.repoId !== repoId).map((repo) => repo.repoId);
-    if (left.length && target.holdCode === null && target.runnerGroupId !== null) {
-      const written = await core.github.setRunnerGroupRepositories(target.installationId, target.account, target.runnerGroupId, left);
-      if (!written.ok) throw new AppError(502, "github_unavailable", "GitHub could not be reached or rejected the request.");
-      updateTarget(core.db, target.id, { groupWritten: left });
-    } else if (left.length) updateTarget(core.db, target.id, { groupWritten: left });
+  // ── Applying it ────────────────────────────────────────────────────────────
+  /** What to record, in the order of the request: `accepted` once GitHub took the step's write, `local` when the step asks nothing of GitHub. */
+  const accepted: Array<[number, Step]> = [];
+  const local: Array<[number, Step]> = [];
+  const record = (steps: Array<[number, Step]>) => {
+    if (!steps.length) return;
+    const now = core.clock.now();
+    core.db.transaction(() => {
+      for (const [, step] of steps.toSorted((a, b) => a[0] - b[0])) step(now);
+    })();
+    core.bus.publish();
+    core.kick();
+  };
+  const add = (target: Target, repo: RepoInfo, now: number) => {
+    addRepository(core.db, target.id, { id: repo.id, fullName: repo.fullName }, by, now);
+    result.added.push({ repoId: repo.id, fullName: repo.fullName, targetId: target.id, kind: target.kind, fallback: target.fallbackReason });
+  };
+  const drop = (repoId: number, now: number) => {
     removeRepository(core.db, repoId, by, "operator", now);
-    if (!left.length) updateTarget(core.db, target.id, { removeRequestedAt: now });
-  } else {
-    removeRepository(core.db, repoId, by, "operator", now);
-    updateTarget(core.db, target.id, { removeRequestedAt: now });
+    result.removed.push(repoId);
+  };
+
+  try {
+    // New groups first: whether an organization lets one be created is only learnt by asking for it.
+    const created: Array<{ plan: Plan; groupId: number }> = [];
+    for (const [index, plan] of plans.entries()) {
+      if (plan.how !== "group") continue;
+      const group = await createGroup(core, plan.base.installationId, plan.base.account, plan.repos.map((repo) => repo.id));
+      if (typeof group === "string") {
+        // The plan does not offer runner groups, or the organization refuses: its repositories are served one by one instead.
+        plan.how = "repositories";
+        plan.fallback = group;
+        if (!overCeiling()) continue;
+        // That needs more targets than there is room for. Nothing has been recorded: the groups just created are taken away again.
+        for (const { plan: other, groupId } of created) {
+          const deleted = await core.github.deleteRunnerGroup(other.base.installationId, other.base.account, groupId);
+          if (!deleted.ok) core.log.warn("runner_group_left_behind", { account: other.base.account, groupId });
+        }
+        accepted.length = 0;
+        throw tooManyTargets();
+      }
+      created.push({ plan, groupId: group.id });
+      accepted.push([
+        index,
+        (now) => {
+          const target = createTarget(core.db, { ...plan.base, kind: "organization" }, by, now);
+          updateTarget(core.db, target.id, { runnerGroupId: group.id, runnerGroupName: group.name, groupWritten: plan.repos.map((repo) => repo.id) });
+          for (const repo of plan.repos) add(getTarget(core.db, target.id)!, repo, now);
+        },
+      ]);
+    }
+
+    // Each existing group that loses or gains members is written once, with what it is to hold afterwards.
+    const groups = new Set([...leaving.keys(), ...plans.filter((plan) => plan.how === "extend").map((plan) => plan.existing!.id)]);
+    for (const targetId of groups) {
+      const target = getTarget(core.db, targetId)!;
+      const gone = leaving.get(targetId) ?? [];
+      const index = plans.findIndex((plan) => plan.how === "extend" && plan.existing!.id === targetId);
+      const added = index < 0 ? [] : plans[index]!.repos;
+      // Removals are recorded before additions, in the order they were asked for.
+      const order = index < 0 ? -1 : index;
+      if (target.kind !== "organization") {
+        local.push([order, (now) => (gone.forEach((repoId) => drop(repoId, now)), updateTarget(core.db, target.id, { removeRequestedAt: now }))]);
+        continue;
+      }
+      const members = [...listRepositories(core.db, target.id).map((repo) => repo.repoId).filter((repoId) => !gone.includes(repoId)), ...added.map((repo) => repo.id)];
+      const step: Step = (now) => {
+        for (const repoId of gone) drop(repoId, now);
+        for (const repo of added) add(target, repo, now);
+        // An organization whose last repository went is drained, and its group deleted with it.
+        updateTarget(core.db, target.id, members.length ? { groupWritten: members } : { removeRequestedAt: now });
+        if (added.length) core.targets.groupReadAt.delete(target.id);
+      };
+      // A held group is not written to: what it should hold is written down for when it is put back.
+      if (!members.length || (!added.length && (target.holdCode !== null || target.runnerGroupId === null))) {
+        local.push([order, step]);
+        continue;
+      }
+      const written = await core.github.setRunnerGroupRepositories(target.installationId, target.account, target.runnerGroupId!, members);
+      if (!written.ok) throw unavailable();
+      accepted.push([order, step]);
+    }
+  } catch (error) {
+    // What GitHub took is recorded: what is written down never differs from what was written there.
+    record(accepted);
+    throw error;
   }
-  core.bus.publish();
-  core.kick();
+
+  for (const [index, plan] of plans.entries()) {
+    if (plan.how !== "repositories") continue;
+    local.push([
+      index,
+      (now) => {
+        for (const repo of plan.repos) add(createTarget(core.db, { ...plan.base, kind: "repository", ...(plan.fallback ? { fallbackReason: plan.fallback } : {}) }, by, now), repo, now);
+      },
+    ]);
+  }
+  record([...accepted, ...local]);
+  return result;
 }
 
 /** Targets being removed go once nothing of theirs is left; an organization's group is deleted with them. */
