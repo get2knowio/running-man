@@ -62,9 +62,10 @@ with it. `docker compose down -v` deletes them.
 
 **Upgrading from the pool-based releases:** pools are removed and their data is
 not migrated. Remove any leftover pool runner containers yourself. The old
-GitHub App lacks the permissions this release needs: use **Settings →
-Re-create GitHub App**, and remove the Docker socket mount from your own Compose
-file.
+GitHub App lacks the permissions this release needs: add the permissions to it
+in GitHub, or (from 0.7.0, where an App is no longer re-created) use **Settings →
+Add another GitHub App** and remove the old one once nothing is served through
+it. Remove the Docker socket mount from your own Compose file.
 
 ### Upgrading to 0.5.1
 

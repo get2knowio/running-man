@@ -168,9 +168,12 @@ order, or stay, because the worker interface did not change. **The database is
 migrated on start (migration 9)**: the GitHub App moves, with its sealed key
 unchanged, into a table that can hold several; the connected repository becomes
 the first served repository and the **primary** one. Nothing is written to
-GitHub, no host is paired again, and runners that were running go on. Keep a copy
-of `DATA_DIR` if you may go back: a 0.6.x server was not written for the
-migrated database. What to know:
+GitHub, no host is paired again, and runners that were running go on. **Keep a copy
+of `DATA_DIR` from before the upgrade if you may go back.** A 0.6.x server
+started on the migrated database does not refuse it: it finds no GitHub App
+(the App was moved), registers nothing, and offers to create an App as on a
+first run. Do not create one there; stop it and put the copy back, or go
+forward to 0.7.0 again, which finds everything as it left it. What to know:
 
 - With only that one repository served, everything behaves as in 0.6.x.
 - **Re-create GitHub App is gone.** Add another App instead; the old address

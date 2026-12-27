@@ -36,7 +36,8 @@ own, registered with the repository, whatever account owns it.
 **The runner group is the boundary** for an organization. Running Man creates
 it restricted to selected repositories, with public repositories not allowed,
 and puts exactly the ticked repositories in it. It reads the group back before
-every registration and once a minute. If anyone changes it in GitHub (opens it
+every registration (a reading less than ten seconds old is used again) and once
+a minute. If anyone changes it in GitHub (opens it
 to all repositories, allows public ones, adds or removes a repository, deletes
 it), Running Man registers nothing more for that organization, withdraws its
 idle runners, lets running jobs finish, and says what differs. Only **Put the
