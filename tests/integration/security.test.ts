@@ -286,3 +286,52 @@ describe("a pool of hosts (008)", () => {
     expect(sources.filter((file) => platform.test(readFileSync(file, "utf8")))).toEqual([]);
   });
 });
+
+describe("setting up and removing a host (009)", () => {
+  const call = (h: Harness, method: string, path: string, token?: string, body?: unknown) =>
+    h.app.request(path, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+  test("hello and leave answer a host's own credential only, and a host can ask about itself alone", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const [a, b] = await pairHosts(h, ["mac", "linux-x64"]);
+    for (const token of [undefined, "nonsense", `${a!.token}x`]) {
+      expect((await call(h, "GET", "/worker/v1/hello", token)).status).toBe(401);
+      expect((await call(h, "POST", "/worker/v1/leave", token, { action: "unpair", force: true })).status).toBe(401);
+    }
+    // Neither request names a host: the credential is the only thing that says which.
+    expect(((await (await call(h, "GET", "/worker/v1/hello", a!.token)).json()) as { hostId: string }).hostId).toBe(a!.hostId);
+    expect(await (await call(h, "POST", "/worker/v1/leave", a!.token, { action: "unpair", hostId: b!.hostId })).json()).toEqual({ unpaired: true });
+    const hosts = (await h.json(h.operator("GET", "/api/state"))).hosts as Array<{ id: string }>;
+    expect(hosts.map((host) => host.id)).toEqual([b!.hostId]);
+    // The other host still serves, and the one that left is answered no more.
+    expect((await call(h, "GET", "/worker/v1/hello", b!.token)).status).toBe(200);
+    expect((await call(h, "GET", "/worker/v1/hello", a!.token)).status).toBe(401);
+  });
+
+  test("a host that holds a runner is not unpaired unless the request says the jobs may end", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const [host] = await pairHosts(h, ["mac"]);
+    const token = host!.token;
+    await enable(h, token, 1, 1, host!.hostId);
+    await bringUp(h, token);
+    const drained = (await (await call(h, "POST", "/worker/v1/leave", token, { action: "drain" })).json()) as { runners: number };
+    expect(drained.runners).toBeGreaterThan(0);
+    const refused = await call(h, "POST", "/worker/v1/leave", token, { action: "unpair" });
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { error: string }).error).toBe("not_drained");
+    expect(await (await call(h, "POST", "/worker/v1/leave", token, { action: "unpair", force: true })).json()).toEqual({ unpaired: true });
+    expect((await call(h, "GET", "/worker/v1/hello", token)).status).toBe(401);
+  });
+
+  test("the pairing offer is the operator's alone, and neither the token nor the setup line is logged or stored", async () => {
+    const h = createHarness();
+    expect((await h.app.request("/api/pairing", { method: "POST", body: "{}" })).status).toBe(401);
+    const offer = await h.json(h.operator("POST", "/api/pairing", {}));
+    expect(h.logs.join("\n")).not.toContain(offer.token);
+    const stored = JSON.stringify(h.db.query("SELECT * FROM pairing_codes").all());
+    expect(stored).not.toContain(offer.token);
+    expect(offer.command).not.toContain(offer.token);
+  });
+});
