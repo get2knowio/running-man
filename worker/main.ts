@@ -107,6 +107,9 @@ export interface Io {
 
 export const EXIT = { ok: 0, error: 1, refused: 2, checkFailed: 3 } as const;
 
+/** Commands that read or change the pairing: on a managed Linux host they are the service account's. */
+const AS_THE_ACCOUNT = new Set(["pair", "check", "run", "status", "unpair", "limit", "resources", "hardening", "cleanup", "update"]);
+
 const USAGE = `Usage:
   running-man-worker setup [--account <name>] [--max <1-8>] [--cpus <n>] [--memory <size>] [--ca-cert <file>] [--json]
   running-man-worker remove [--now] [--yes] [--keep-images] [--json]
@@ -814,6 +817,20 @@ export async function main(argv: string[], io: Io): Promise<number> {
   if (io.osPlatform === "linux") useConfigHome(io.home, io.env.XDG_CONFIG_HOME);
   const measured = platformOf(io);
   try {
+    // A managed Linux host keeps its pairing with the service account (009 FR-101). Someone else who asks is told
+    // whom to ask as, rather than "not paired" — or, worse, being paired a second time as the wrong user.
+    if (io.osPlatform === "linux" && command !== undefined && AS_THE_ACCOUNT.has(command) && !(command === "update" && argument !== undefined)) {
+      const install = await readInstall(systemPaths(io.root).programRoot);
+      if (install?.account && (await loadState(io.home)) === null) {
+        const who = (await io.runner.run(["id", "-un"])).stdout.trim();
+        if (who !== install.account) {
+          const words = argv.filter((word) => !word.startsWith("rmpair1.")).join(" ");
+          io.err(`This host's worker runs as its own user, \`${install.account}\`, which holds the pairing. Run: sudo -u ${install.account} running-man-worker ${words}`);
+          if (command === "pair") io.err("Or run `running-man-worker setup`, which pairs as that user by itself.");
+          return EXIT.refused;
+        }
+      }
+    }
     switch (command) {
       case "pair": {
         const store = values["token-store"];

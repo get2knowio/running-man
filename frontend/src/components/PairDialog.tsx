@@ -182,6 +182,7 @@ export default function PairDialog({ onClose }: { onClose: () => void }) {
       <More label="Without the code in the command">
         <p>This form asks for the code on the machine and does not show it as you paste it.</p>
         <pre className="command" aria-label="Setup command without the code">{setup.askOnMachine[machine]}</pre>
+        <p>The code to paste when it asks:</p>
         <pre className="command" aria-label="Pairing code">{offer.token}</pre>
       </More>
       <More label="A worker that is already on the machine">{byHand}</More>

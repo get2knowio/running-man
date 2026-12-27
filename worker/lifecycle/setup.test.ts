@@ -171,6 +171,26 @@ describe("setup on a Linux host, run from the operator's own login (FR-101)", ()
   });
 });
 
+describe("on a managed host, someone who is not the service account", () => {
+  test("is told whom to run the command as, instead of 'not paired' — and cannot pair a second time as the wrong user", async () => {
+    const h = createHarness();
+    const l = lifecycle(h);
+    await l.run(["setup", "--code-stdin"], { code: await pairingToken(h) });
+    for (const command of [["status"], ["check"], ["limit", "2"], ["update"]]) {
+      expect(await l.run(command, { program: l.installed() })).toBe(EXIT.refused);
+      expect(l.err.join("\n")).toBe(`This host's worker runs as its own user, \`running-man\`, which holds the pairing. Run: sudo -u running-man running-man-worker ${command.join(" ")}`);
+    }
+    const code = await pairingToken(h);
+    expect(await l.run(["pair", code], { program: l.installed() })).toBe(EXIT.refused);
+    expect(l.err.join("\n")).toContain("Run: sudo -u running-man running-man-worker pair\n");
+    expect(l.err.join("\n")).not.toContain(code);
+    expect(await hostsOf(h)).toHaveLength(1);
+    // The account itself is answered.
+    expect(await l.run(["status"], { as: "service" })).toBe(EXIT.ok);
+    expect(l.out.join("\n")).toContain("Can update itself: yes");
+  });
+});
+
 describe("setup refuses, and leaves nothing half-installed", () => {
   const nothingLeft = (l: ReturnType<typeof lifecycle>) => {
     expect(existsSync(join(l.root, "opt/running-man"))).toBe(false);

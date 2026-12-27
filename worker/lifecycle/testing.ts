@@ -103,6 +103,7 @@ export class FakeLinuxHost extends FakeLinux implements Machine {
   protected override system(path: string, args: string[]): CommandResult {
     if (path === "id") {
       if (args[0] === "-u") return ok(`${this.uid}\n`);
+      if (args[0] === "-un") return ok(`${this.uid === "0" ? "root" : this.asAccount ? [...this.accounts.keys()][0] : "operator"}\n`);
       const account = this.accounts.get(args[1]!);
       return account ? ok(`${[...account.groups].join(" ")}\n`) : failed(`id: '${args[1]}': no such user`);
     }

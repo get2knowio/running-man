@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, readlinkSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { VERSION } from "../../shared/version";
 import { createHarness } from "../../tests/support";
@@ -7,6 +7,7 @@ import { pairingToken } from "../harness";
 import { EXIT } from "../main";
 import { directory } from "../state";
 import { sha256 } from "./release";
+import { until } from "../testing";
 import { FakeMacHost, lifecycle, programBytes } from "./testing";
 import { confirmUpdate, EXIT_RESTART, guard, installReport, overdue, readUpdate, restartRequested, type UpdateRecord } from "./update";
 
@@ -200,5 +201,50 @@ describe("update on a Mac", () => {
     expect(await l.run(["update", "--to", NEXT, "--from", from], { program: l.installed() })).toBe(EXIT.ok);
     expect(readlinkSync(join(root, "current"))).toBe(`versions/${NEXT}`);
     expect(readlinkSync(join(root, "known-good"))).toBe(`versions/${VERSION}`);
+  });
+});
+
+describe("the service, after `update` switched the program", () => {
+  test("ends with an error at its next contact, so that the service manager starts it again on the new version", async () => {
+    const { l } = await installed();
+    const { requestRestart } = await import("./update");
+    // A request left from before this start is answered by the start itself.
+    await requestRestart(l.serviceHome, Date.now());
+    const contact = join(directory(l.serviceHome), "last-contact.json");
+    rmSync(contact);
+    const run = l.run(["run"], { as: "service" });
+    await until(async () => existsSync(contact));
+    expect(await restartRequested(l.serviceHome)).toBe(false);
+    await requestRestart(l.serviceHome, Date.now());
+    expect(await run).toBe(EXIT_RESTART);
+    expect(l.out.join("\n")).toContain("Starting again on the version that was switched in.");
+    expect(await restartRequested(l.serviceHome)).toBe(false);
+  });
+
+  test("the new worker confirms the update at its first accepted contact and goes on running", async () => {
+    const { l, root } = await installed();
+    const { place, point } = await import("./layout");
+    await place(root, "0.7.9", l.program);
+    await point(root, "known-good", "0.7.9");
+    writeRecord(l.serviceHome, { id: "u1", from: "0.7.9", to: VERSION, state: "switched", switchedAt: Date.now(), starts: 1 });
+    const run = l.run(["run"], { as: "service" });
+    await until(async () => (await readUpdate(l.serviceHome))?.state === "confirmed");
+    expect(readlinkSync(join(root, "known-good"))).toBe(`versions/${VERSION}`);
+    l.stop.abort();
+    expect(await run).toBe(EXIT.ok);
+    expect(l.out.join("\n")).toContain(`Update confirmed: 0.7.9 → ${VERSION}.`);
+  });
+
+  test("a new worker whose credential the server refuses puts the previous version back and asks for another start", async () => {
+    const { h, l, root } = await installed();
+    const { place, point } = await import("./layout");
+    await place(root, "0.7.9", l.program);
+    await point(root, "known-good", "0.7.9");
+    writeRecord(l.serviceHome, { id: "u1", from: "0.7.9", to: VERSION, state: "switched", switchedAt: Date.now(), starts: 1 });
+    const [host] = (await h.json(h.operator("GET", "/api/state"))).hosts;
+    await h.operator("POST", `/api/hosts/${host.id}/revoke`, { confirm: true });
+    expect(await l.run(["run"], { as: "service" })).toBe(EXIT_RESTART);
+    expect(readlinkSync(join(root, "current"))).toBe("versions/0.7.9");
+    expect(await readUpdate(l.serviceHome)).toMatchObject({ state: "rolled_back", cause: "refused_by_server" });
   });
 });
