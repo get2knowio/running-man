@@ -6,10 +6,39 @@ export function databasePath(dataDir: string): string {
   return join(dataDir, "running-man.db");
 }
 
-/** Opens (creating if needed) and migrates a database. `":memory:"` for tests. */
+/**
+ * The database was written by a release newer than this one. An older server does not know what the newer one
+ * moved or renamed (migration 9 moved the GitHub App out of the table 0.6.x reads), so it must not guess:
+ * it refuses to start, and changes nothing.
+ */
+export class DatabaseNewerError extends Error {
+  constructor(
+    readonly databaseVersion: number,
+    readonly serverVersion: number
+  ) {
+    super(
+      `This database is at schema version ${databaseVersion}, written by a newer Running Man; this server knows schema version ${serverVersion} and will not open it. ` +
+        "Run the newer server, or restore the copy of DATA_DIR taken before the upgrade. Nothing in the database was changed."
+    );
+    this.name = "DatabaseNewerError";
+  }
+}
+
+const versionOf = (db: Database): number => db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
+
+/**
+ * Opens (creating if needed) and migrates a database. `":memory:"` for tests.
+ * Throws `DatabaseNewerError`, having written nothing, when the database is newer than this server.
+ */
 export function openDatabase(path: string): Database {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { create: true });
+  // Read before anything is set or written: a database of a newer release is left exactly as it was found.
+  const found = versionOf(db);
+  if (found > SCHEMA_VERSION) {
+    db.close();
+    throw new DatabaseNewerError(found, SCHEMA_VERSION);
+  }
   db.run("PRAGMA journal_mode=WAL");
   db.run("PRAGMA foreign_keys=ON");
   migrate(db);
@@ -557,7 +586,8 @@ export const SCHEMA_VERSION = MIGRATIONS.length;
 
 /** `upTo` is for tests of the upgrade path. */
 export function migrate(db: Database, upTo = MIGRATIONS.length): void {
-  const current = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
+  const current = versionOf(db);
+  if (current > MIGRATIONS.length) throw new DatabaseNewerError(current, MIGRATIONS.length);
   for (let version = current; version < upTo; version++) {
     db.transaction(() => {
       for (const statement of MIGRATIONS[version]!) db.run(statement);

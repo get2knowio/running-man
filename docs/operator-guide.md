@@ -169,11 +169,25 @@ migrated on start (migration 9)**: the GitHub App moves, with its sealed key
 unchanged, into a table that can hold several; the connected repository becomes
 the first served repository and the **primary** one. Nothing is written to
 GitHub, no host is paired again, and runners that were running go on. **Keep a copy
-of `DATA_DIR` from before the upgrade if you may go back.** A 0.6.x server
-started on the migrated database does not refuse it: it finds no GitHub App
-(the App was moved), registers nothing, and offers to create an App as on a
-first run. Do not create one there; stop it and put the copy back, or go
-forward to 0.7.0 again, which finds everything as it left it. What to know:
+of `DATA_DIR` from before the upgrade if you may go back**: restoring that copy
+is the only way back to 0.6.x.
+
+What a 0.6.x server does if it is started on the migrated database, exactly:
+it does **not** refuse it, because no release before 0.7.0 looks at how new a
+database is. It finds no GitHub App (the App was moved to a table it does not
+read), so it registers nothing and **shows the first-run screen, offering to
+create a GitHub App**. **Do not create an App there.** Stop that server, then
+either put the copy of `DATA_DIR` from before the upgrade back and start 0.6.x
+on it, or start 0.7.0 again, which finds everything as it left it.
+
+From 0.7.0 on this cannot happen silently again: a server started on a database
+that a **newer** release has migrated **refuses to start**. It writes one line,
+`database_newer`, naming the database's schema version and the one it knows,
+and telling you to run the newer server or restore the copy of `DATA_DIR` taken
+before the upgrade; it exits with status 1 and changes nothing in the database.
+So from 0.7.0, going back across a release that migrates the database always
+means restoring the copy taken before that upgrade, even when the migration
+only adds something. What to know about 0.7.0 itself:
 
 - With only that one repository served, everything behaves as in 0.6.x.
 - **Re-create GitHub App is gone.** Add another App instead; the old address

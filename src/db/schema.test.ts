@@ -1,11 +1,11 @@
 import { isReservedLabel, LINUX_ARM64 } from "../../shared/offerings";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import { getCapacity } from "./capacity";
-import { migrate, openDatabase, SCHEMA_VERSION } from "./schema";
+import { DatabaseNewerError, migrate, openDatabase, SCHEMA_VERSION } from "./schema";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -480,5 +480,65 @@ describe("migration 8 (0.6.1: extra labels chosen with a pairing)", () => {
     // And its own migrations find nothing to do.
     migrate(db, 7);
     expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+  });
+});
+
+describe("a database of a newer release", () => {
+  /** A database as a later release would leave it: one migration further, with a table this release has never heard of. */
+  function newer(by = 1) {
+    const path = tempDb();
+    const db = openDatabase(path);
+    db.run("CREATE TABLE something_later (id INTEGER PRIMARY KEY, note TEXT)");
+    db.run("INSERT INTO something_later (note) VALUES ('kept')");
+    db.run(`PRAGMA user_version = ${SCHEMA_VERSION + by}`);
+    db.close();
+    return path;
+  }
+
+  test("is refused with one line naming both versions and what to do, and is left byte for byte as it was", () => {
+    const path = newer();
+    const before = readFileSync(path);
+    const files = readdirSync(dirname(path)).sort();
+    let refused: unknown;
+    try {
+      openDatabase(path);
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toBeInstanceOf(DatabaseNewerError);
+    const error = refused as DatabaseNewerError;
+    expect(error).toMatchObject({ databaseVersion: SCHEMA_VERSION + 1, serverVersion: SCHEMA_VERSION });
+    expect(error.message).not.toContain("\n");
+    expect(error.message).toContain(`schema version ${SCHEMA_VERSION + 1}`);
+    expect(error.message).toContain(`schema version ${SCHEMA_VERSION}`);
+    expect(error.message).toContain("Run the newer server, or restore the copy of DATA_DIR taken before the upgrade");
+    expect(readFileSync(path).equals(before)).toBe(true);
+    expect(readdirSync(dirname(path)).sort()).toEqual(files);
+    // The newer server finds everything as it left it.
+    const again = new Database(path);
+    expect(version(again)).toBe(SCHEMA_VERSION + 1);
+    expect(again.query("SELECT note FROM something_later").all()).toEqual([{ note: "kept" }]);
+    again.close();
+  });
+
+  test("is refused however much newer it is, and migrating it by hand is refused too", () => {
+    expect(() => openDatabase(newer(7))).toThrow(DatabaseNewerError);
+    const db = new Database(newer());
+    expect(() => migrate(db)).toThrow(DatabaseNewerError);
+    expect(version(db)).toBe(SCHEMA_VERSION + 1);
+    db.close();
+  });
+
+  test("a database of this release, and of every earlier one, is opened as before", () => {
+    const path = tempDb();
+    openDatabase(path).close();
+    expect(version(openDatabase(path))).toBe(SCHEMA_VERSION);
+    for (let from = 0; from < SCHEMA_VERSION; from++) {
+      const old = new Database(tempDb(), { create: true });
+      migrate(old, from);
+      migrate(old);
+      expect(version(old)).toBe(SCHEMA_VERSION);
+      old.close();
+    }
   });
 });

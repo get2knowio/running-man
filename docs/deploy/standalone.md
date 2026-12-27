@@ -67,6 +67,19 @@ in GitHub, or (from 0.7.0, where an App is no longer re-created) use **Settings 
 Add another GitHub App** and remove the old one once nothing is served through
 it. Remove the Docker socket mount from your own Compose file.
 
+### Upgrading to 0.7.0
+
+Nothing to change in `.env` or the Compose file. **Copy the `running-man-data`
+volume (or `DATA_DIR`) before you upgrade**: the database is migrated on start
+(migration 9: the GitHub App moves to a table that can hold several), and
+restoring that copy is the only way back to 0.6.x. A 0.6.x server started on
+the migrated database does not refuse it: it finds no GitHub App and shows the
+first-run screen. **Do not create an App there**; stop it and restore the copy,
+or start 0.7.0 again. From 0.7.0 on, a server started on a database that a
+newer release migrated refuses to start, with one line (`database_newer`) that
+names both schema versions, and changes nothing. The whole list is in the
+[operator guide](../operator-guide.md#10-upgrade).
+
 ### Upgrading to 0.5.1
 
 Nothing to change on the server: no new environment variable, no database
