@@ -8,7 +8,7 @@ import { heartbeatView } from "./heartbeat";
 import { installationsSummary } from "./installations";
 import { holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
-import { labelsOf } from "../../shared/offerings";
+import { isReservedLabel, labelsOf } from "../../shared/offerings";
 import { guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
 import { ownsRegistration, looksLikeOurs } from "../../shared/reconcile";
 import { OFFLINE_WITHDRAW_MS } from "../../shared/recovery";
@@ -182,6 +182,7 @@ export function hostView(core: Core, host: Host): HostView {
     name: host.name,
     deploymentLabel: host.deploymentLabel,
     extraLabels: host.extraLabels,
+    reservedLabels: [host.deploymentLabel, ...host.extraLabels].filter(isReservedLabel),
     sharedLabels: sharedLabels(core, host),
     kind: host.kind,
     os: host.os,

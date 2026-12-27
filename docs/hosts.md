@@ -200,6 +200,14 @@ upgrade writes nothing to GitHub and nothing on the Mac.
   a container — and its card says the offering was not reported by the worker.
   Upgrade it when convenient; the dashboard shows both versions.
 - The label is no longer in **Settings**: each host's label is on its card.
+- **A label that is reserved from 0.6.0.** A host's own label may no longer be
+  one Running Man gives to every runner of a kind (`self-hosted`, `linux`,
+  `macOS`, `windows`, `ARM64`, `ARM`, `X64`, `docker-container`, `tart-vm`). If
+  yours was one of these before the upgrade, it is **kept as it was**: nothing
+  is renamed, because your workflows name it. From 0.6.1 the host's card says so
+  with a warning. Such a host answers to every job meant for that whole kind of
+  runner. When your workflows name another label, drain the host and give it a
+  label of its own with **Rename or relabel**.
 - The dashboard's addresses changed with it (`/api/hosts/<id>/…`); a script that
   called `/api/host` or `/api/capacity` must be updated.
 

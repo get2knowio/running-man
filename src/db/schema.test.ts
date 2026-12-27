@@ -1,4 +1,4 @@
-import { LINUX_ARM64 } from "../../shared/offerings";
+import { isReservedLabel, LINUX_ARM64 } from "../../shared/offerings";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "fs";
@@ -360,6 +360,18 @@ describe("migration 7 (a pool of hosts)", () => {
     ]);
     // The installation's label stays as the default for the next host.
     expect(db.query("SELECT deployment_label FROM settings").get()).toEqual({ deployment_label: "mini" });
+  });
+
+  test.each(["linux", "ARM64", "self-hosted"])("a label that 0.6.0 reserves (%s) is carried over letter for letter: the upgrade renames nothing (#69)", (label) => {
+    const db = v050();
+    db.run("UPDATE settings SET deployment_label = ?", [label]);
+    migrate(db);
+    expect(isReservedLabel(label)).toBe(true);
+    expect(db.query("SELECT id, deployment_label FROM hosts ORDER BY paired_at, id").all()).toEqual([
+      { id: "gone", deployment_label: label },
+      { id: "h", deployment_label: label },
+    ]);
+    expect(db.query("SELECT deployment_label FROM settings").get()).toEqual({ deployment_label: label });
   });
 
   test("its worker never reported offerings: it has the one it could always verify, implied; a revoked host has none", () => {

@@ -34,6 +34,23 @@ describe('runner isolation', () => {
   })
 })
 
+describe('a label that an upgrade carried over although it is reserved now (#69)', () => {
+  it('warns on the host card, says that nothing was renamed, and what to do', () => {
+    show(snapshot({ hosts: [hostView({ deploymentLabel: 'linux', reservedLabels: ['linux'] })] }))
+    const warning = within(card('Build Mac')).getByRole('note', { name: 'Reserved label linux' })
+    expect(warning).toHaveClass('message-warning')
+    expect(warning).toHaveTextContent("This Mac's label linux is one Running Man itself gives to every runner of a kind")
+    expect(warning).toHaveTextContent('the upgrade kept it as it was: nothing was renamed')
+    expect(warning).toHaveTextContent('It could not be chosen today.')
+    expect(warning).toHaveTextContent('drain this Mac and give it one of its own with "Rename or relabel"')
+  })
+
+  it('says nothing for a host whose labels are its own', () => {
+    show(snapshot({ hosts: [hostView()] }))
+    expect(within(card('Build Mac')).queryByRole('note', { name: /Reserved label/ })).toBeNull()
+  })
+})
+
 describe('what each runner is given', () => {
   const GIB = 1024 ** 3
   const row = (name = 'Build Mac') => within(card(name)).getByText('Per runner').nextElementSibling!

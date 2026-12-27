@@ -103,6 +103,20 @@ export default function HostCard({ host }: { host: HostView }) {
       </div>
       {error && <div className="card-body"><p className="message message-error message-flush" role="alert">{error}</p></div>}
 
+      {host.reservedLabels.length > 0 && (
+        <div className="card-body">
+          {host.reservedLabels.map((label) => (
+            <p key={label} className="message message-warning message-flush" role="note" aria-label={`Reserved label ${label}`}>
+              This {noun}'s label <span className="mono">{label}</span> is one Running Man itself gives to every runner of a kind, so a
+              job that asks for <code>[self-hosted, {label}]</code> is meant for all such runners and not for this {noun} alone. It was
+              chosen before 0.6.0 reserved it, and the upgrade kept it as it was: nothing was renamed, because workflows may name it. It
+              could not be chosen today. When your workflows name another label, drain this {noun} and give it one of its own with
+              "Rename or relabel".
+            </p>
+          ))}
+        </div>
+      )}
+
       {mixed.length > 0 && (
         <div className="card-body">
           {mixed.map((shared) => (

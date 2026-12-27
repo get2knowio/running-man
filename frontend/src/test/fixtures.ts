@@ -104,6 +104,7 @@ export function hostView(overrides: Partial<HostView> & { capacity?: CapacityVie
     name: 'Build Mac',
     deploymentLabel: 'running-man-mac',
     extraLabels: [],
+    reservedLabels: [],
     sharedLabels: [],
     kind: 'paired',
     os: 'darwin',
