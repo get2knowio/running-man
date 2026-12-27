@@ -553,7 +553,13 @@ export function createOctokitGitHub(
     async dispatchWorkflow(repoFullName, workflowFile, ref) {
       if (!isValidWorkflowFile(workflowFile) || !isValidRef(ref)) return { ok: false, failure: "not_dispatchable" };
       try {
-        const { octokit } = await client();
+        let { octokit, permissions } = await client();
+        // "Actions: Read and write" may have been approved since the cached token was issued, and a token
+        // keeps what it was issued with: ask for a new one rather than be refused with the old.
+        if (permissions.actions !== undefined && permissions.actions !== "write") {
+          credentials.forgetToken();
+          ({ octokit, permissions } = await client());
+        }
         await octokit.request("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", { ...split(repoFullName), workflow_id: workflowFile, ref });
         return { ok: true };
       } catch (error) {

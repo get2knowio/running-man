@@ -518,6 +518,35 @@ describe("the availability heartbeat (0.6.0)", () => {
     expect(calls).toEqual([{ method: "POST", path: "/repos/o/r/actions/workflows/runner-heartbeat.yml/dispatches", body: { ref: "main" } }]);
   });
 
+  test("a cached token issued before the permission was approved is not used to dispatch: a new one is asked for first", async () => {
+    const calls: string[] = [];
+    // What the credential store holds: a token issued with "Actions: Read-only", until it is forgotten.
+    let held = { token: "issued-before", expiresAt: 0, permissions: { actions: "read" } };
+    let forgotten = 0;
+    const github = createOctokitGitHub(
+      {
+        installationToken: async () => held,
+        forgetToken: () => {
+          forgotten++;
+          held = { token: "issued-after", expiresAt: 0, permissions: { actions: "write" } };
+        },
+      },
+      {
+        fetch: (async (_url: string, init: RequestInit) => {
+          const sent = new Headers(init.headers).get("authorization")!;
+          calls.push(sent);
+          return sent.endsWith("issued-after") ? new Response(null, { status: 204 }) : Response.json({ message: "Resource not accessible by integration" }, { status: 403 });
+        }) as typeof fetch,
+      }
+    );
+    expect(await github.dispatchWorkflow("o/r", "runner-heartbeat.yml", "main")).toEqual({ ok: true });
+    expect(forgotten).toBe(1);
+    expect(calls).toEqual(["token issued-after"]);
+    // A token that already says it may write is used as it is.
+    expect(await github.dispatchWorkflow("o/r", "runner-heartbeat.yml", "main")).toEqual({ ok: true });
+    expect(forgotten).toBe(1);
+  });
+
   test.each([
     ["a path", "../../runners/5"],
     ["a folder", ".github/workflows/x.yml"],
