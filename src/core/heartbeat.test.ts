@@ -753,6 +753,79 @@ describe("a save while a tick is waiting for GitHub (#80)", () => {
   });
 });
 
+describe("the ref left empty follows the repository's default branch (#82)", () => {
+  const defaults = (h: Harness) => h.github.count("getDefaultBranch");
+
+  test("renamed: the next due heartbeat is dispatched on the new name, the setting shows it, and the change record says so", async () => {
+    const { h, token, running } = await idle();
+    await save(h, { ref: "" });
+    expect(defaults(h)).toBe(1);
+    await pass(h, token, 5_000, running);
+    expect(h.github.dispatches).toMatchObject([{ ref: "main" }]);
+    finish(h);
+    await pass(h, token, 5 * MIN, running);
+    h.github.defaultBranches.set(REPO, "trunk");
+    const before = requests(h);
+    await pass(h, token, 5 * MIN + 5_000, running);
+    expect(h.github.dispatches).toMatchObject([{ ref: "main" }, { ref: "trunk" }]);
+    // The look when due, the default branch, the dispatch: three, as at any due time with the ref left empty.
+    // The rename itself costs two more, once: a listing of the runs on the new name, and the default branch read again before the dispatch.
+    expect(requests(h) - before).toBe(5);
+    expect(await heartbeat(h)).toMatchObject({ status: "ok", setting: { ref: "trunk", refIsDefault: true, changedBy: "alice" } });
+    const followed = events(h).filter((event) => event.type === "heartbeat_changed").at(-1)!;
+    expect(followed).toMatchObject({ cause: "system", by: null, detail: { ref: "trunk", from: "main", followed: "default_branch", refIsDefault: true } });
+    expect(h.logs.some((line) => line.includes("heartbeat_default_branch_followed"))).toBe(true);
+  });
+
+  test("not renamed: one request more an interval than with a typed ref (four, not three), and no entry in the change record", async () => {
+    const { h, token, running } = await idle();
+    await save(h, { ref: "", intervalMinutes: 10 });
+    await pass(h, token, 5_000, running);
+    const entries = events(h).length;
+    for (let round = 0; round < 3; round++) {
+      finish(h);
+      const before = requests(h);
+      await pass(h, token, 10 * MIN, running, HALF);
+      expect(requests(h) - before).toBe(4);
+    }
+    expect(events(h)).toHaveLength(entries);
+  });
+
+  test("nothing is asked about the default branch while no heartbeat is due", async () => {
+    const { h, token, running } = await idle();
+    await save(h, { ref: "" });
+    await pass(h, token, 5_000, running);
+    finish(h);
+    const before = defaults(h);
+    await pass(h, token, 9 * MIN, running, HALF);
+    expect(defaults(h)).toBe(before);
+  });
+
+  test("a typed ref is used as typed, whatever the default branch is called, and the default branch is never asked for", async () => {
+    const { h, token, running } = await idle();
+    h.github.defaultBranches.set(REPO, "trunk");
+    await save(h, { ref: "main" });
+    await pass(h, token, 5_000, running);
+    finish(h);
+    await pass(h, token, 10 * MIN + 5_000, running);
+    expect(h.github.dispatches).toMatchObject([{ ref: "main" }, { ref: "main" }]);
+    expect(defaults(h)).toBe(0);
+    expect(await heartbeat(h)).toMatchObject({ setting: { ref: "main", refIsDefault: false } });
+  });
+
+  test("the default branch cannot be read: nothing is dispatched on a name that may be stale, and it is asked again", async () => {
+    const { h, token, running } = await idle();
+    await save(h, { ref: "" });
+    h.github.failing.add("getDefaultBranch");
+    await pass(h, token, 5_000, running);
+    expect(h.github.dispatches).toEqual([]);
+    expect(await heartbeat(h)).toMatchObject({ status: "not_dispatching", reason: "github_unreachable" });
+    h.github.failing.delete("getDefaultBranch");
+    await pass(h, token, MIN, running);
+    expect(h.github.dispatches).toMatchObject([{ ref: "main" }]);
+  });
+});
+
 describe("each heartbeat uses up one runner", () => {
   test("the pool's only runner takes the workflow and is gone; nothing is dispatched until its replacement is idle, and then the heartbeat goes on", async () => {
     const { h, token, runner } = await idle();

@@ -141,6 +141,7 @@ export function eventText(event: CloudEventView, names: (id: string) => string):
     case 'repository_left_with_variable':
       return withWho('Repository changed while the variable was left as it was')
     case 'heartbeat_changed':
+      if (detail.followed === 'default_branch') return `Availability heartbeat follows the default branch: ${detail.ref}, was ${detail.from}`
       return withWho(detail.enabled ? `Availability heartbeat on: ${detail.workflow} on ${detail.ref}, every ${detail.intervalMinutes} minutes${detail.label ? `, for hosts that carry ${detail.label}` : ''}` : 'Availability heartbeat turned off')
     default:
       return withWho(event.type.replaceAll('_', ' '))

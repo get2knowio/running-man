@@ -205,7 +205,7 @@ Settings → **Availability heartbeat**, as a signed-in operator:
 | --- | --- |
 | Dispatch the heartbeat workflow | On or off. Off by default. |
 | Workflow file | The file's name under `.github/workflows`, ending `.yml` or `.yaml`: letters, digits, `.`, `_` and `-`, with no folder. |
-| Ref | The branch to dispatch on, whose runs are looked at, by its name: `main`. `refs/heads/main` is taken as `main`, and stored and shown so. A tag or another full ref (`refs/tags/…`) is refused: the workflow's runs are looked up by branch. Leave it empty for the repository's default branch, which is read from GitHub when you save. If the default branch is renamed later, save again. |
+| Ref | The branch to dispatch on, whose runs are looked at, by its name: `main`. `refs/heads/main` is taken as `main`, and stored and shown so. A tag or another full ref (`refs/tags/…`) is refused: the workflow's runs are looked up by branch. Leave it empty for the repository's default branch: it is read from GitHub when you save and again before each dispatch, so if the default branch is renamed, or another branch is made the default, the next heartbeat is dispatched there, and the change record says that the heartbeat followed it. A branch you typed is used as typed. |
 | Interval | Minutes between heartbeats, 5 to 60. Default 10. |
 | Label the job asks for | Optional. The one label, besides `self-hosted`, that the workflow's job names. Set: only hosts whose runners carry it count. Empty: any host counts. The form says which hosts carry what you typed. See [above](#several-hosts-and-the-label). |
 
@@ -342,7 +342,9 @@ workflow of yours may act on by itself.
   idle meanwhile.
 - **Requests to GitHub:** when all is well, three an interval — one listing a
   minute after the dispatch, one listing when the next is due, and the dispatch.
-  A fourth when the newest run did not succeed. None at all while no runner
+  One more when the newest run did not succeed, and one more an interval when
+  **Ref** is left empty: the default branch is read before each dispatch (two
+  more, once, when it was renamed). None at all while no runner
   could take the workflow. They come out of the same 600-an-hour budget as job
   observation (shown on the Availability card); when that is spent the
   heartbeat waits.

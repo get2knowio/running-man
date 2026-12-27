@@ -7,7 +7,8 @@
  * those whose runners are registered with that label. One host that is in contact, started, not held
  * and not being reconciled, with an idle runner, is enough; the others may be drained or away.
  *
- * It asks GitHub little: two listings and one dispatch an interval when all is well, and nothing at all
+ * It asks GitHub little: two listings and one dispatch an interval when all is well (and the default
+ * branch before a dispatch, when the ref was left empty), and nothing at all
  * while no runner could take the workflow. It dispatches no other workflow, re-runs and cancels nothing.
  */
 import {
@@ -25,7 +26,7 @@ import {
 } from "../../shared/heartbeat";
 import { containsLabels, type PermissionStatus } from "../../shared/cloud";
 import type { OwnReason } from "../../shared/cloud-view";
-import { latestHeartbeat, saveHeartbeat } from "../db/heartbeat";
+import { latestHeartbeat, saveHeartbeat, saveHeartbeatBranch } from "../db/heartbeat";
 import type { GitHubFailure } from "../github/client";
 import { connectedRepo } from "./cloud-switch";
 import { hostAvailability, nearest, type PoolFacts } from "./cloud-view";
@@ -229,6 +230,22 @@ export async function heartbeatTick(core: Core, pool: () => PoolFacts): Promise<
   if (now < dueAt) {
     answered(core);
     return wait(core, run && run.conclusion !== "success" ? "last_run_failed" : null, dueAt);
+  }
+
+  if (setting.refIsDefault) {
+    // The ref was left empty: the default branch, as GitHub names it now. One request before each dispatch.
+    if (!core.requests.charge("heartbeat")) return wait(core, "request_budget", now + MINUTE_MS);
+    const branch = await core.github.getDefaultBranch(repo.fullName);
+    if (superseded()) return;
+    if (!branch.ok) return failed(core, branch, now);
+    if (branch.value !== setting.ref && isValidRef(branch.value)) {
+      // Renamed, or another branch was made the default. The setting follows it, and nothing is dispatched
+      // on the old name; the next tick reads the runs on the new one and dispatches there if it is due.
+      saveHeartbeatBranch(core.db, { ...setting, repoId: repo.id }, branch.value, now);
+      core.log.info("heartbeat_default_branch_followed");
+      core.bus.publish();
+      return wait(core, null, now);
+    }
   }
 
   if (!core.requests.charge("heartbeat")) return wait(core, "request_budget", now + MINUTE_MS);

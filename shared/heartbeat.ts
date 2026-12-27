@@ -61,7 +61,10 @@ export interface HeartbeatSetting {
   /** The one workflow file that is ever dispatched. */
   workflow: string;
   ref: string;
-  /** True when the ref was left empty and read from GitHub as the repository's default branch at that moment. */
+  /**
+   * True when the ref was left empty: `ref` is the repository's default branch as GitHub last named it,
+   * read when the setting was saved and again before each dispatch, so a renamed default branch is followed.
+   */
   refIsDefault: boolean;
   intervalMinutes: number;
   /**
