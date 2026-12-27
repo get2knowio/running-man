@@ -28,7 +28,8 @@ describe("check", () => {
     const c = cli(createHarness());
     await main(["check", "--json"], c.io);
     const facts = JSON.parse(c.out.join("\n"));
-    expect(Object.keys(facts)).toEqual(["host", "engine", "image", "runnerBinary", "errors", "isolation"]);
+    expect(Object.keys(facts)).toEqual(["host", "engine", "image", "runnerBinary", "errors", "isolation", "imageUser", "perRunner", "limitsRefusal"]);
+    expect(facts).toMatchObject({ imageUser: "runner", perRunner: { cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: true }, limitsRefusal: null });
     expect(facts.isolation.result).toBe("isolated");
   });
 

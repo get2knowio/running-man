@@ -21,6 +21,7 @@ export type ReasonCode =
   | "repo_renamed"
   | "runner_access_missing"
   | "local_limit"
+  | "runner_limits"
   | "engine_unavailable"
   | "launch_abandoned"
   | "launch_interrupted"
@@ -61,6 +62,8 @@ export const WHAT_TO_DO: Record<ReasonCode, string> = {
   runner_access_missing: "Approve the GitHub App's permissions for the repository again (Settings lists them), or Drain and connect another one.",
   repo_renamed: "Nothing to do. The next attempt uses the new name.",
   local_limit: "The Mac declined because of its local maximum. Raise it on the Mac with `running-man-worker limit <n>`, or lower the capacity.",
+  runner_limits:
+    "The Mac declined because of its per-runner limits. Run `running-man-worker check` on the Mac; change them with `running-man-worker resources`, or lower `running-man-worker limit`.",
   engine_unavailable: "Start the container engine on the Mac.",
   launch_abandoned: NOTHING,
   launch_interrupted: NOTHING,

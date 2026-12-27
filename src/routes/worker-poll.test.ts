@@ -32,6 +32,29 @@ describe("poll reports", () => {
     expect(published).toBeGreaterThan(0);
   });
 
+  test("stores what each runner is given and shows it; a worker that does not say shows as not reported", async () => {
+    const { h, token } = await ready();
+    const perRunner = { cpus: 4, memoryBytes: 8 * 1024 ** 3, pidsLimit: 4096, hardened: true };
+    // A worker before 0.5.1: an engine report with nothing about limits.
+    await pollMac(h, token, 2, [], { engine: engine() });
+    expect((await view(h)).host!.perRunner).toBeNull();
+    let published = 0;
+    h.core.bus.subscribe(() => published++);
+    await pollMac(h, token, 2, [], { engine: { ...engine(), perRunner } });
+    expect((await view(h)).host!.perRunner).toEqual(perRunner);
+    // The dashboard is told, and nothing is decided from it: it changes no capacity.
+    expect(published).toBeGreaterThan(0);
+    expect((await view(h)).capacity).toMatchObject({ localMax: 2 });
+    // A poll between engine reports says nothing new and takes nothing away.
+    await pollMac(h, token, 2);
+    expect((await view(h)).host!.perRunner).toEqual(perRunner);
+    await pollMac(h, token, 2, [], { engine: { ...engine(), perRunner: { ...perRunner, hardened: false } } });
+    expect((await view(h)).host!.perRunner).toEqual({ ...perRunner, hardened: false });
+    // Garbled, or gone back to an older worker: not reported, and the engine report itself still counts.
+    await pollMac(h, token, 2, [], { engine: { ...engine(), perRunner: { cpus: "all" } } });
+    expect((await view(h)).host).toMatchObject({ perRunner: null, engine: { available: true } });
+  });
+
   test("still accepts a 002 worker, taking its limit as one", async () => {
     const { h, token } = await ready();
     await pollMac(h, token, 3);

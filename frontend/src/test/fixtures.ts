@@ -87,6 +87,7 @@ export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
       maxRunnersKnown: true,
       architecture: { value: 'arm64', source: 'pairing', verifiedAt: 1 },
       engine: { available: true, observed: 'local, linux/aarch64', reason: null, reportedAt: 1 },
+      perRunner: { cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: true },
       reconcile: { state: 'complete', reason: null, since: null },
       lastCheck: null,
       isolation: { result: 'isolated', observed: 'same network: connection refused (the peer answered); other network: no answer (timed out)', at: 1 },

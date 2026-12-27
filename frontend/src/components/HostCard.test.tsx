@@ -30,6 +30,37 @@ describe('runner isolation', () => {
   })
 })
 
+describe('what each runner is given', () => {
+  const GIB = 1024 ** 3
+  const row = () => screen.getByText('Per runner').nextElementSibling!
+
+  it.each([
+    [{ cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true }, '4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes'],
+    [{ cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: true }, 'no CPU limit, no memory limit, 4096 processes; hardened: yes'],
+    [{ cpus: 1, memoryBytes: 512 * 1024 ** 2, pidsLimit: 512, hardened: false }, '1 CPU, 512 MiB, no swap, 512 processes; hardened: no'],
+  ])('shows what the Mac reported', (perRunner, text) => {
+    show(snapshot({ host: { ...snapshot().host!, perRunner } }))
+    expect(row()).toHaveTextContent(text)
+  })
+
+  it('says when an older worker did not report it', () => {
+    show(snapshot({ host: { ...snapshot().host!, perRunner: null, workerVersion: '0.5.0' } }))
+    expect(row()).toHaveTextContent('not reported by the worker (one before 0.5.1 never does)')
+  })
+
+  it('says that a worker which does report it cannot read its setting, and starts nothing', () => {
+    show(snapshot({ host: { ...snapshot().host!, perRunner: null, workerVersion: '0.5.1' } }))
+    expect(row()).toHaveTextContent('not reported: the worker cannot read its own setting, and starts no runner until it can. Run running-man-worker status on the Mac to see why.')
+  })
+
+  it('is read-only: it names the commands on the Mac and offers nothing to change', () => {
+    show(snapshot({ host: { ...snapshot().host!, perRunner: { cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true } } }))
+    expect(row()).toHaveTextContent('Set on the Mac with running-man-worker resources and running-man-worker hardening; it cannot be changed here.')
+    expect(row().querySelector('input, select, button, textarea')).toBeNull()
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Unpair', 'Revoke'])
+  })
+})
+
 describe('HostCard', () => {
   it('shows the one-time command and its expiry', async () => {
     vi.mocked(apiFetch).mockResolvedValue({ command: "running-man-worker pair 'rmpair1.abc'", token: 'rmpair1.abc', expiresAt: 0 })

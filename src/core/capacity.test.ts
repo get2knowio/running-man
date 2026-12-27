@@ -285,6 +285,31 @@ describe("the Mac's limit", () => {
     expect(getCapacity(h.db, hostId).launchFailures).toBe(1);
   });
 
+  test("a start declined for the Mac's per-runner limits says why, makes no GitHub call, and is held after ten in a row", async () => {
+    const { h, token, hostId } = await ready();
+    await enable(h, token);
+    const why = "Each runner is given 12 CPUs, but the container engine has 8.";
+    const { runner } = await pollMac(h, token);
+    await report(h, token, runner.id, { type: "declined", reason: "local_limit", detail: why });
+    const after = await record(h, runner.id);
+    expect(after.runner).toMatchObject({ state: "failed", containerRemoved: true, registrationRetired: true });
+    expect(after.runner.stateReason).toBe(`runner_limits: The Mac declined: ${why}`);
+    expect(after.runner.whatToDo).toContain("running-man-worker resources");
+    // Each attempt waits longer than the last, and after ten the pool stops trying by itself.
+    for (let failures = 2; failures <= 10; failures++) {
+      expect(getCapacity(h.db, hostId)).toMatchObject({ launchFailures: failures - 1, holdKind: null });
+      h.clock.advance(5 * 60 * 1000);
+      const next = await pollMac(h, token);
+      await report(h, token, next.runner.id, { type: "declined", reason: "local_limit", detail: why });
+    }
+    expect(getCapacity(h.db, hostId)).toMatchObject({ launchFailures: 10, holdKind: "too_many_failures" });
+    h.clock.advance(60 * 60 * 1000);
+    await h.reconciler.tick();
+    expect(h.db.query("SELECT count(*) AS n FROM runners").get()).toEqual({ n: 10 });
+    expect(h.github.jitCalls).toHaveLength(0);
+    expect(h.github.deleteCalls).toHaveLength(0);
+  });
+
   test("a lower limit lowers the saved target at once, and a higher one never raises it", async () => {
     const { h, token, hostId } = await ready();
     await enable(h, token, 3);
