@@ -8,7 +8,7 @@ import { createHarness, view } from "../tests/support";
 import { WHAT_TO_DO } from "../shared/reasons";
 import { classify } from "../shared/recovery";
 import { ENGINE_NOT_PERMITTED, evaluateEngine, evaluateNative, isEnginePermissionRefusal, parseFacts } from "../shared/verification";
-import { cli, pairingToken } from "./harness";
+import { cli, pairingToken, withCode } from "./harness";
 import { EXIT, main } from "./main";
 import { loadState } from "./state";
 import { FakeLinux, FakeMac, until } from "./testing";
@@ -92,7 +92,7 @@ describe("pair", () => {
       calls.push(new URL(url).pathname);
       return fetch(url, init);
     };
-    expect(await main(["pair", token], c.io)).toBe(EXIT.refused);
+    expect(await main(["pair"], withCode(c.io, token))).toBe(EXIT.refused);
     expect(calls).toEqual([]);
     expect(c.err.join("\n")).toContain(ENGINE_NOT_PERMITTED);
     expect(c.err.join("\n")).toContain("Nothing was paired, and the pairing command has not been used");
@@ -102,7 +102,7 @@ describe("pair", () => {
     expect(h.db.query("SELECT COUNT(*) AS n FROM hosts").get()).toEqual({ n: 0 });
 
     c.mac.failures.clear();
-    expect(await main(["pair", token], c.io)).toBe(EXIT.ok);
+    expect(await main(["pair"], withCode(c.io, token))).toBe(EXIT.ok);
     expect(h.db.query("SELECT COUNT(*) AS n FROM hosts").get()).toEqual({ n: 1 });
   });
 
@@ -110,7 +110,7 @@ describe("pair", () => {
     const h = createHarness();
     const c = cli(h, new FakeLinux("x64"));
     refuse(c.mac, STOPPED);
-    expect(await main(["pair", await pairingToken(h)], c.io)).toBe(EXIT.ok);
+    expect(await main(["pair"], withCode(c.io, await pairingToken(h)))).toBe(EXIT.ok);
     expect(await loadState(c.io.home)).not.toBeNull();
   });
 });
@@ -119,7 +119,7 @@ describe("run", () => {
   test("says it once with what to do, reports it to the server, and says when the engine can be used again", async () => {
     const h = createHarness();
     const c = cli(h, new FakeLinux("x64"));
-    expect(await main(["pair", await pairingToken(h)], c.io)).toBe(EXIT.ok);
+    expect(await main(["pair"], withCode(c.io, await pairingToken(h)))).toBe(EXIT.ok);
     refuse(c.mac);
     const engines: Array<{ errors: Array<{ message: string }> }> = [];
     const fetch = c.io.fetch!;

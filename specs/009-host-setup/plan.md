@@ -104,7 +104,7 @@ shared/
 └── snapshot.ts                  # A  PairingOffer.setup, settings.release; B worker.update, updateRun; C resources, proposal, runnerImage, attention
 
 worker/
-├── main.ts                      # A  setup, remove, update …, pair --code-stdin; C remote-settings
+├── main.ts                      # A  setup, remove, update …, pair (prompt) and pair --code-stdin, a code as an argument refused; C remote-settings
 ├── lifecycle/
 │   ├── report.ts                # A  NEW: the step reporter (plain lines and --json records)
 │   ├── setup.ts                 # A  NEW: S6–S14, the undo list
@@ -183,7 +183,7 @@ docs/                            # A  hosts.md, linux-worker.md, mac-worker.md, 
 
 | Earlier | Change |
 | --- | --- |
-| 002 FR-012 (pairing command) | The token is no longer an argument in what the dashboard shows; `pair '<token>'` still works |
+| 002 FR-012 (pairing command) | The token is no longer an argument in what the dashboard shows, and **`pair '<token>'` is refused** by a 0.8.0 worker without using the code (owner decision, 2026-12-27; spec Clarifications). The dialog of a server older than 0.8.0 still shows that line: with a 0.8.0 worker the operator runs `running-man-worker pair` and pastes only the code |
 | 003 FR-012 ("the maximum is set on the Mac by its owner and by nothing else") | Still stored and enforced on the host. From increment C the dashboard may *ask* a host to change it, only where that host accepts it (`remote-settings`), which hosts paired before this feature do not until their owner says so |
 | 004 (login service, `AbandonProcessGroup`) | The login item starts a launcher (guard, then the worker). Behaviour towards a dead worker's children unchanged |
 | 0.5.1 (per-runner limits, hardening) | Unchanged store and enforcement; setup proposes values; hardening and the process limit stay host-only |

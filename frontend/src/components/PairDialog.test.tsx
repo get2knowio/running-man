@@ -188,6 +188,10 @@ describe('pairing', () => {
       expect(within(dialog).getByLabelText('Setup command without the code').textContent).toBe(SETUP.askOnMachine.linux)
       expect(within(dialog).getByLabelText('Setup command without the code')).not.toHaveTextContent('rmpair1.abc')
       expect(dialog).toHaveTextContent('Run running-man-worker pair there and paste this code when it asks.')
+      // The by-hand command is the prompt form: the code is shown apart, and is in no line that is run but the setup line's environment.
+      expect(dialog).toHaveTextContent('typed after the command, other users of the machine could read it, and the worker refuses it')
+      expect(dialog.textContent).not.toMatch(/running-man-worker (pair|setup)[^.]*rmpair1\./)
+      for (const code of dialog.querySelectorAll('code')) expect(code.textContent).not.toContain('rmpair1.')
     })
 
     it('a server not built from a release says so and shows the code to paste, with no line to run', async () => {

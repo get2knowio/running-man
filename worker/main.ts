@@ -4,7 +4,7 @@ import { resolve } from "path";
 import { parseArgs } from "util";
 import { homedir } from "os";
 import { DEFAULT_RUNNER_IMAGE, isValidImageRef } from "../shared/labels";
-import { decodePairingToken, isLoopbackUrl } from "../shared/protocol";
+import { decodePairingToken, isLoopbackUrl, PAIRING_TOKEN_PREFIX } from "../shared/protocol";
 import { VERSION } from "../shared/version";
 import { isolationNotMeasured, isolationNotice, isolationSentences, type Isolation, type MachineNoun } from "../shared/isolation";
 import {
@@ -62,7 +62,7 @@ import {
   useConfigHome,
 } from "./state";
 import type { WakeClocks } from "./wake";
-import { LIFECYCLE } from "../shared/lifecycle";
+import { LIFECYCLE, sentence } from "../shared/lifecycle";
 import { isManagedProgram } from "./lifecycle/layout";
 import { pulledImagesPath, remove } from "./lifecycle/remove";
 import { programRootOf, setup } from "./lifecycle/setup";
@@ -115,7 +115,7 @@ const USAGE = `Usage:
   running-man-worker remove [--now] [--yes] [--keep-images] [--json]
   running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--from <directory>] [--wait] [--json]
   running-man-worker update status|rollback
-  running-man-worker pair --code-stdin [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
+  running-man-worker pair [--code-stdin] [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
   running-man-worker check [--image <ref>] [--json]
   running-man-worker run
   running-man-worker status
@@ -150,11 +150,6 @@ async function pair(
   allowInsecureLoopback: boolean,
   asked: TokenStore | undefined
 ): Promise<number> {
-  if (await loadState(io.home)) {
-    io.err(`This ${(await measured()).noun} is already paired. Run \`running-man-worker unpair\` first.`);
-    return EXIT.refused;
-  }
-
   let client;
   let payload;
   const caCertPath = caCert ? resolve(caCert) : undefined;
@@ -761,7 +756,19 @@ async function unpair(io: Io, platform: Platform): Promise<number> {
   return EXIT.ok;
 }
 
+/**
+ * A pairing code is never an argument (009 FR-023, the owner's decision of 2026-12-27): an argument is in the
+ * process list for every local user, and in the shell's history. `pair` and `setup` take no word after their
+ * name, and no command takes a word that is a pairing code, wherever it stands. Nothing is read from it.
+ */
+const refuseCodeAsArgument = (io: Io): number => {
+  io.err(sentence("code_as_argument"));
+  return EXIT.refused;
+};
+
 export async function main(argv: string[], io: Io): Promise<number> {
+  // Before the arguments are parsed, so that no message about a malformed command line can repeat the code.
+  if (argv.some((word) => word.includes(PAIRING_TOKEN_PREFIX))) return refuseCodeAsArgument(io);
   let parsed;
   try {
     parsed = parseArgs({
@@ -813,6 +820,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
     io.out(USAGE);
     return EXIT.ok;
   }
+  // Before anything is read, measured or sent: the refusal needs nothing, and the word is never used.
+  if ((command === "pair" || command === "setup") && positionals.length > 1) return refuseCodeAsArgument(io);
   // On Linux the state lives where the desktop specification says a user's configuration does.
   if (io.osPlatform === "linux") useConfigHome(io.home, io.env.XDG_CONFIG_HOME);
   const measured = platformOf(io);
@@ -824,8 +833,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
       if (install?.account && (await loadState(io.home)) === null) {
         const who = (await io.runner.run(["id", "-un"])).stdout.trim();
         if (who !== install.account) {
-          const words = argv.filter((word) => !word.startsWith("rmpair1.")).join(" ");
-          io.err(`This host's worker runs as its own user, \`${install.account}\`, which holds the pairing. Run: sudo -u ${install.account} running-man-worker ${words}`);
+          io.err(`This host's worker runs as its own user, \`${install.account}\`, which holds the pairing. Run: sudo -u ${install.account} running-man-worker ${argv.join(" ")}`);
           if (command === "pair") io.err("Or run `running-man-worker setup`, which pairs as that user by itself.");
           return EXIT.refused;
         }
@@ -835,10 +843,13 @@ export async function main(argv: string[], io: Io): Promise<number> {
       case "pair": {
         const store = values["token-store"];
         if (store !== undefined && store !== "keychain" && store !== "file") break;
-        // The token on standard input, or typed at a prompt that does not echo: never an argument (009 FR-023).
-        // The positional form of 0.6.x still works for scripts that use it.
-        let token = argument;
-        if (values["code-stdin"] || !token) token = (await io.readCode?.(values["code-stdin"] ? "stdin" : "prompt"))?.trim() || undefined;
+        // Said before a code is asked for: a machine that is paired has no use for one.
+        if (await loadState(io.home)) {
+          io.err(`This ${(await measured()).noun} is already paired. Run \`running-man-worker unpair\` first.`);
+          return EXIT.refused;
+        }
+        // The token on standard input, or typed at a prompt that does not echo. A word after `pair` was refused above.
+        const token = (await io.readCode?.(values["code-stdin"] ? "stdin" : "prompt"))?.trim() || undefined;
         if (!token) {
           if (values["code-stdin"]) {
             io.err("No pairing code arrived on standard input. Ask for a command in the dashboard.");
@@ -850,7 +861,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
       }
       case "setup": {
         const store = values["token-store"];
-        if (positionals.length > 1 || (store !== undefined && store !== "keychain" && store !== "file")) break;
+        if (store !== undefined && store !== "keychain" && store !== "file") break;
         const account = values.account ?? LIFECYCLE.account;
         if (!/^[a-z_][a-z0-9_-]{0,30}$/.test(account)) {
           io.err("`--account` is a user name: lower-case letters, digits, `-` and `_`.");

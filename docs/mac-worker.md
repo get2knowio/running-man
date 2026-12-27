@@ -91,7 +91,18 @@ running-man-worker pair        # asks for the code; it is not shown as you paste
 ```
 
 The code works once and expires after 10 minutes. Add `--ca-cert <file>` if your
-server uses a private certificate authority. The command prints the label this
+server uses a private certificate authority. From a script, pipe the code in
+instead: `running-man-worker pair --code-stdin < file-with-the-code`.
+
+**The code is never typed after the command.** From 0.8.0
+`running-man-worker pair '<code>'` — the form of releases before 0.8.0 — is refused before
+anything is sent: an argument can be read by other users of the Mac while the
+command runs, and is kept in the shell's history. The worker does not use the
+code and does not repeat it; treat that code as exposed and ask the dashboard
+for a new command, which makes the old one stop working. A server older than
+0.8.0 still shows the old line in its dialog: with a 0.8.0 worker, run
+`running-man-worker pair` and paste only the code (the part that begins
+`rmpair1.`). The command prints the label this
 host's runners carry. A Mac that is already paired with this server is refused,
 naming the host it is paired as: unpair that one first.
 

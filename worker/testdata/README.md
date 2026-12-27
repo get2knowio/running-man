@@ -16,6 +16,11 @@ git archive v0.5.1 | tar -x -C /tmp/rm-0.5.1 && ln -s "$PWD/node_modules" /tmp/r
 cp worker/darwin-transcript.ts /tmp/ && (cd /tmp/rm-0.5.1 && bun /tmp/darwin-transcript.ts /tmp/rm-0.5.1) > worker/testdata/darwin-cli-0.5.1.txt
 ```
 
+Both recordings were made when `pair` took the pairing code as an argument, which a worker from
+0.8.0 on refuses. The script hands the code to the worker it drives the way that worker takes it;
+against a release before 0.8.0, add `--code-as-argument` after the directory. The section's name
+is `pair <pairing>` either way.
+
 The 0.5.1 recording was made from commit `93e4a45` (the merge that released 0.5.1), with the
 script as it is here. The 0.5.0 recording was made the same way from `v0.5.0`, when the script
 ended at its fourteenth command; running today's script against 0.5.0 gives the same lines for

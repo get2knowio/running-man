@@ -67,7 +67,11 @@ can use Docker on a machine can take control of it**: use a runner host for runn
 
 By hand — a worker that is already on the machine, or a machine without `systemd` — the dialog
 shows `running-man-worker pair` and the code to paste when it asks
-([Mac](./mac-worker.md#3-pair), [Linux](./linux-worker.md#3-pair)); then `check`, and `run` or the
+([Mac](./mac-worker.md#3-pair), [Linux](./linux-worker.md#3-pair)). The code is never typed after
+the command: from 0.8.0 the worker refuses `running-man-worker pair '<code>'` without using the
+code, because an argument can be read by other users of the machine and stays in the shell's
+history. A server older than 0.8.0 still shows that line; with a 0.8.0 worker, run
+`running-man-worker pair` and paste only the code. Then then `check`, and `run` or the
 service ([Mac](./mac-worker.md#run-as-a-login-service), [Linux](./linux-worker.md#4-run-it-under-systemd)).
 
 The host appears on the dashboard with what it measured. Hosts that are already

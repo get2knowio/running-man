@@ -1,8 +1,9 @@
 /**
  * Writes `protocol/host-lifecycle/`: the host lifecycle contract in a form a program reads
  * (specs/009-host-setup/contracts/host-lifecycle.md). Steps, reason codes with their sentences,
- * constants, the asset each measured machine takes, the limits proposed from a measurement, and
- * the scenarios — what each procedure reports, step by step, on a given machine.
+ * constants, the asset each measured machine takes, the limits proposed from a measurement, the
+ * command lines refused for holding a pairing code, and the scenarios — what each procedure
+ * reports, step by step, on a given machine.
  *
  * Any implementation of the worker's lifecycle commands, in any language, is held to these files.
  * The TypeScript worker is, in `tests/integration/host-lifecycle.test.ts`.
@@ -196,6 +197,38 @@ export const SCENARIOS: Record<string, Scenario> = {
   },
 };
 
+/**
+ * Command lines that hold a pairing code, or any word after `pair` or `setup` (contract §2.1). Each is refused
+ * before the command reads, measures, runs or sends anything, whatever the machine is and holds: exit 2, the
+ * sentence of `code_as_argument` on standard error, nothing on standard output — no step record, with `--json`
+ * too — and the argument never said back. The code is not spent: the server was not asked.
+ */
+export interface CodeAsArgument {
+  name: string;
+  /** The command line, after the program's name. `<pairing code>` stands for a code the server would accept. */
+  command: string[];
+  /** Whether an acceptable code also waits on standard input. It must not be read. */
+  token: boolean;
+  exit: 2;
+  code: "code_as_argument";
+  steps: [];
+  after: string[];
+}
+const REFUSED_UNREAD = ["nothing-printed-but-the-sentence", "argument-not-repeated", "requests:0", "commands-run:0", "code-not-read", "not-paired", "hosts:0", "code-still-accepted"];
+const asArgument = (name: string, command: string[], token = false): CodeAsArgument => ({ name, command, token, exit: 2, code: "code_as_argument", steps: [], after: REFUSED_UNREAD });
+export const CODE_AS_ARGUMENT: CodeAsArgument[] = [
+  asArgument("pair, the form of releases before 0.8.0", ["pair", "<pairing code>"]),
+  asArgument("pair, the code after an option", ["pair", "--token-store", "file", "<pairing code>"]),
+  asArgument("pair, with a code on standard input as well", ["pair", "--code-stdin", "<pairing code>"], true),
+  asArgument("pair, a word that is not a code", ["pair", "a-word"]),
+  asArgument("setup", ["setup", "<pairing code>"]),
+  asArgument("setup, with a code on standard input as well", ["setup", "--code-stdin", "<pairing code>"], true),
+  asArgument("setup, machine-readable", ["setup", "--json", "<pairing code>"]),
+  asArgument("setup, a word that is not a code", ["setup", "a-word"]),
+  asArgument("a code as an option's value", ["pair", "--ca-cert", "<pairing code>"]),
+  asArgument("a code after another command", ["status", "<pairing code>"]),
+];
+
 const MACHINES: Array<{ name: string; measured: MeasuredMachine }> = [
   { name: "Linux x86-64 with AVX2", measured: { os: "Linux", arch: "x86_64", cpuFlags: [...BASELINE_FLAGS, "avx", "avx2"] } },
   { name: "Linux x86-64 without AVX2", measured: { os: "Linux", arch: "x86_64", cpuFlags: [...BASELINE_FLAGS] } },
@@ -224,6 +257,7 @@ export function files(): Record<string, unknown> {
     "reasons.json": Object.fromEntries((Object.keys(REASONS) as ReasonCode[]).sort().map((code) => [code, sentenceTemplate(code)])),
     "constants.json": { lifecycle: LIFECYCLE, proposal: PROPOSAL, rollbackCauses: ROLLBACK_CAUSES, releaseFiles: RELEASE_FILES, baselineFlags: BASELINE_FLAGS },
     "vectors/assets.json": MACHINES.map(({ name, measured }) => ({ name, measured, expect: assetFor(measured) })),
+    "vectors/code-as-argument.json": CODE_AS_ARGUMENT,
     "vectors/proposal.json": MEASUREMENTS.map((measured) => ({ measured, expect: propose(measured) })),
   };
   for (const [name, scenario] of Object.entries(SCENARIOS)) {

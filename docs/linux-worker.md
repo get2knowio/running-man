@@ -32,7 +32,7 @@ d=$(mktemp -d) && curl -fsSL -o "$d/install.sh" https://github.com/get2knowio/ru
 | `curl … install.sh` | fetches the setup script of your server's version **from this project's GitHub release**. Your Running Man server sends nothing that is run |
 | `echo "<sha256>  …" \| sha256sum -c -` | checks the script against the SHA-256 your server states; the script runs only if it matches |
 | `RUNNING_MAN_SUMS=…` | the SHA-256 of the release's `SHA256SUMS` as your server's image has it: the worker must match the release **and** your server |
-| `RUNNING_MAN_PAIR='…'` | the one-time pairing code. The script hands it to the worker on standard input. It is never an argument of any program and is never printed |
+| `RUNNING_MAN_PAIR='…'` | the one-time pairing code. The script hands it to the worker on standard input. It is never an argument of any program and is never printed. The line itself, like any typed line, stays in your shell's history, with a code that has been used by then; the dialog's **Without the code in the command** asks for the code on the machine instead |
 | `sh "$d/install.sh"` | runs the script |
 
 What then happens, in fourteen numbered steps it prints as it goes:
@@ -200,7 +200,18 @@ part of a command line:
 running-man-worker pair
 ```
 
-Add `--ca-cert <file>` if your server uses a private certificate authority.
+Add `--ca-cert <file>` if your server uses a private certificate authority. From a
+script, pipe the code in instead: `running-man-worker pair --code-stdin < file-with-the-code`.
+
+**The code is never typed after the command.** From 0.8.0
+`running-man-worker pair '<code>'` — the form of releases before 0.8.0 — is refused before
+anything is sent: an argument can be read by other users of the machine while the
+command runs, and is kept in the shell's history. The worker does not use the code
+and does not repeat it; treat that code as exposed and ask the dashboard for a new
+command, which makes the old one stop working. `setup` refuses a code typed after
+it the same way. A server older than 0.8.0 still shows the old line in its dialog:
+with a 0.8.0 worker, run `running-man-worker pair` and paste only the code (the
+part that begins `rmpair1.`).
 
 **Pair as the user the worker will run as.** The credential is stored in the
 home of whoever runs `pair`, and `run` reads it from the home of whoever runs
@@ -355,7 +366,7 @@ CPU, has no AVX2: use the [baseline build](#1-get-the-worker).
 | `running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--wait]` · `update status` · `update rollback` | Moves a managed host to a published version, verified; says what happened; goes back |
 | `running-man-worker remove [--now] [--keep-images]` | Drains, unpairs and removes what setup made |
 | `sudo running-man-worker service install\|uninstall\|start\|stop\|status\|logs` | The `systemd` service of a managed host |
-| `running-man-worker pair` | Pairs this machine, once; asks for the code, or reads it from standard input with `--code-stdin` |
+| `running-man-worker pair` | Pairs this machine, once; asks for the code, or reads it from standard input with `--code-stdin`. A code typed after `pair` (or after `setup`) is refused and not used |
 | `running-man-worker run` | Serves until stopped |
 | `running-man-worker status` | Pairing, last contact, the maximum, what each runner is given, what it offers |
 | `running-man-worker limit [<1-8>]` | Shows or sets this host's maximum |

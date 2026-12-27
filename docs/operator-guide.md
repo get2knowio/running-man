@@ -171,6 +171,30 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.8.0, pairing by hand: **the worker no longer takes the pairing code
+as an argument.** `running-man-worker pair '<code>'`, the line every release before
+0.8.0 showed, is refused by a 0.8.0 worker before anything is sent, with exit
+code 2: an argument can be read by other users of the machine while the command
+runs and stays in the shell's history, so the worker does not use the code, does
+not repeat it, and says to ask the dashboard for a new command. The accepted
+ways are `running-man-worker pair`, which asks for the code and does not show
+it, `running-man-worker pair --code-stdin`, which reads it from standard input,
+and `setup`, which takes it the same two ways. What this means between releases:
+
+- **A server older than 0.8.0 with a 0.8.0 worker:** the dialog still shows
+  `running-man-worker pair '<code>'`. Do not paste that line. Run
+  `running-man-worker pair` and paste only the code — the part between the
+  quotes, beginning `rmpair1.` — when it asks. (Add `--allow-insecure-loopback`
+  or `--ca-cert <file>` if the line had them.)
+- **A 0.8.0 server with an older worker:** the dialog shows
+  `running-man-worker pair` and the code apart. A worker before 0.8.0 has no
+  prompt and answers with its usage text; replace the worker first, or use the
+  one line the dialog shows, which fetches the 0.8.0 worker.
+- **A script that ran `pair '<code>'`** stops working with a 0.8.0 worker. Pipe
+  the code instead: `running-man-worker pair --code-stdin`.
+- Hosts that are already paired are not affected: nothing pairs again at an
+  upgrade.
+
 Coming to 0.6.2 from 0.6.1: only the web app's look changes (hosts as one
 table of rows that open, long explanations behind a disclosure). No migration;
 workers need no upgrade.

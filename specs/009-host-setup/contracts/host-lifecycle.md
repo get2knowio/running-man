@@ -81,6 +81,17 @@ One procedure for a new machine, a machine that is already a host (repair), and 
 
 **By hand, without the script** (a machine that cannot reach GitHub): `running-man-worker setup` run from a directory that holds the worker and `SHA256SUMS` performs `S1`, `S2`, then `S4` on itself, then `S6` onward. `S3` is `not_applicable`.
 
+### 2.1 Before any step: a pairing code is never an argument
+
+Owner decision, 2026-12-27. An implementation's `setup` and `pair` take the pairing code from standard input or from a prompt that does not show it, and from nowhere else. A command line that has any word after `pair` or `setup`, or a pairing code anywhere among its arguments, is refused **before `S1`**: before anything is read from the machine, run on it, or sent.
+
+- Exit code 2. No step record, in plain lines or with `--json`: standard output is empty.
+- Standard error is the sentence of `code_as_argument` (§5) and nothing else. The argument is never repeated, in whole or in part.
+- The argument is not decoded and not used; a code that also waits on standard input is not read; no request is made, so the server does not count the code as used. The sentence still tells the person to treat it as exposed and to ask for a new command.
+- It holds whatever the machine is and holds: a new machine, a managed host, a host paired by hand, any user.
+
+`vectors/code-as-argument.json` lists command lines and what must be true after each (§7). It applies to every implementation of the worker's command line, and to an app's own equivalent: a pairing code is never placed on the command line of any process it starts.
+
 ## 3. Update — `U1` to `U9`
 
 | # | Step | Does | Refuses with |
@@ -153,6 +164,7 @@ Identifiers are stable; sentences are the product's wording and live in `shared/
 | `engine_denied` | "The account <name> cannot use the container engine: <message>." |
 | `engine_remote`, `engine_not_native`, `nothing_offered` | the sentences of `check` in 0.6.0, unchanged |
 | `code_missing` | "No pairing code was given. Ask for a command in the dashboard." |
+| `code_as_argument` | Not a step's refusal: said before any step (§2.1). "A pairing code is never accepted on a command line. Nothing was sent to the server and nothing was paired. …", then why (other users of the machine can read an argument; the shell's history keeps it; treat the code as exposed and ask the dashboard for a new command) and the accepted ways, `pair`, `pair --code-stdin` and `setup`. The full text is in `reasons.json` |
 | `pairing_invalid`, `pairing_expired`, `pairing_used`, `machine_already_paired`, `host_ceiling`, `name_taken`, `label_taken` | the server's sentences of 0.6.0, unchanged |
 | `server_unreachable` | "Could not reach <url>: <message>." |
 | `credential_store_unusable` | the sentence of `pair` in 0.6.0 for the Keychain, unchanged |
@@ -197,6 +209,7 @@ protocol/host-lifecycle/
     ├── update.rollback.<cause>.json
     ├── remove.ok.json
     ├── remove.server-unreachable.json
+    ├── code-as-argument.json            # command lines refused before any step (§2.1), and what is true afterwards
     └── proposal.json                    # machine sizes → proposed maximum and limits
 ```
 

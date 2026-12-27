@@ -18,7 +18,7 @@ Answer (`201`, `Cache-Control: no-store`) — `PairingOffer` gains `setup`; `com
 
 ```jsonc
 {
-  "command": "running-man-worker pair --code-stdin",          // by hand; the token is pasted when asked
+  "command": "running-man-worker pair",                       // by hand; holds no token: the worker asks, and the token is pasted then. A 0.8.0 worker refuses a token as an argument
   "token": "rmpair1.…",
   "expiresAt": 1798400600000,
   "name": "mini-3",

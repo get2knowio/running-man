@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHarness, record, selectRepo, startOne } from "../tests/support";
-import { cli, pairingToken } from "./harness";
+import { cli, pairingToken, withCode } from "./harness";
 import { MAX_RECONCILE_BODY_BYTES } from "../shared/protocol";
 import { RUNNER_LABEL_KEY } from "./docker";
 import { randomBytes } from "crypto";
@@ -15,7 +15,7 @@ async function paired() {
   const h = createHarness({ pollHoldMs: 30 });
   await selectRepo(h);
   const c = cli(h);
-  expect(await main(["pair", await pairingToken(h)], c.io)).toBe(EXIT.ok);
+  expect(await main(["pair"], withCode(c.io, await pairingToken(h)))).toBe(EXIT.ok);
   return { h, c };
 }
 

@@ -103,7 +103,7 @@ Rules:
 - A `WORKER_URL` on loopback `http://` adds `RUNNING_MAN_SETUP_ARGS=--allow-insecure-loopback`, as the pairing command does today.
 - The token is single-quoted; its alphabet (`rmpair1.` and base64url) contains nothing a shell interprets, and a test holds that.
 - The kind chosen decides only which checksum program the line names.
-- The by-hand `running-man-worker pair --code-stdin` form is shown under "Without the script".
+- The by-hand form, `running-man-worker pair` with the code shown apart to paste at its prompt, is under "A worker that is already on the machine". No form the dialog shows has the code as an argument of a program; a 0.8.0 worker refuses one that does (worker-cli.md).
 - The response is `Cache-Control: no-store`; the dialog removes the command when the code is redeemed, as today.
 
 ## 4. What the checks prove — the sentence the dialog and the guides carry

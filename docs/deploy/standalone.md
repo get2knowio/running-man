@@ -86,6 +86,17 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.8.0: pairing by hand
+
+From 0.8.0 the pairing dialog shows `running-man-worker pair` and the code apart,
+and the worker refuses a pairing code typed as an argument
+(`running-man-worker pair '<code>'`, the line a server before 0.8.0 shows): an
+argument can be read by other users of the machine and stays in the shell's
+history. If the server is still older than 0.8.0 and the worker is 0.8.0, run
+`running-man-worker pair` and paste only the code when it asks. Hosts that are
+already paired are not affected. The cases, one by one, are in the
+[operator guide](../operator-guide.md#10-upgrade).
+
 ### Upgrading to 0.6.2
 
 Only the web app's look changes: the dashboard shows hosts as one table of rows
@@ -190,6 +201,9 @@ Pair the Mac with the extra flag (the path is remembered):
 ```sh
 running-man-worker pair --ca-cert ./running-man-ca.crt     # paste the code from the dashboard when it asks
 ```
+
+The code is pasted at the prompt, never typed after the command: from 0.8.0 the
+worker refuses it as an argument.
 
 Your browser needs to trust the same certificate. The worker refuses plain
 `http://` except to loopback for local development.

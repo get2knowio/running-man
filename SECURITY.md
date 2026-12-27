@@ -128,9 +128,18 @@ From 0.6.0, and only when an operator turns it on, Running Man dispatches one wo
 - **Downloading and verifying run without privileges.** Administrator rights are asked for once,
   after the worker has said what for: the service user, the program directory, the service.
 - **The pairing code is never an argument of any program and is never printed**; it reaches the
-  worker on standard input. In the pasted line it is in the environment of the script's own
-  process, readable by that user and by root while it runs. It works once and expires in ten
-  minutes. The host credential is never printed, logged, or on a command line; on Linux it is a
+  worker on standard input, or is typed at a prompt that does not show it. **From 0.8.0 the
+  worker refuses a code given as an argument** (`running-man-worker pair '<code>'`, the form of
+  releases before 0.8.0, and any word after `pair` or `setup`): it exits with 2 before it reads, runs or sends
+  anything, does not repeat the argument, and says to treat the code as exposed and ask the
+  dashboard for a new command. An argument is in the process list, where every user of the
+  machine can read it while the command runs, and in the shell's history. In the pasted one line
+  the code is not an argument: it is in the environment of the script's own process, readable by
+  that user and by root while it runs. **That line, with the code in it, is still kept in the
+  history of the shell it was pasted into**, as any typed line is; by then the code has been used.
+  The dialog's "Without the code in the command" form, and `running-man-worker pair`, keep the
+  code out of the history as well. It works once and expires in ten minutes; asking for another
+  makes it stop working. The host credential is never printed, logged, or on a command line; on Linux it is a
   file only the service user can read.
 - **On Linux the worker's user is in the `docker` group, and that group is root.** Anyone who can
   use Docker on a machine can take control of the machine: start a container that mounts the

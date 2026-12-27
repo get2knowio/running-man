@@ -7,7 +7,7 @@ import { createHarness, record, selectRepo, setCapacity, soleHost, view, type Ha
 import { launchGate } from "../src/core/reconcile";
 import { listSecurityEvents } from "../src/db/events";
 import { VERSION } from "../shared/version";
-import { cli, pairingToken } from "./harness";
+import { cli, pairingToken, withCode } from "./harness";
 import { EXIT, main } from "./main";
 import { resourcesPath } from "./resources";
 import { loadState, statePath } from "./state";
@@ -17,7 +17,7 @@ async function paired(machine: FakeMac, args: string[] = []) {
   const h: Harness = createHarness({ pollHoldMs: 30 });
   await selectRepo(h);
   const c = cli(h, machine);
-  expect(await main(["pair", await pairingToken(h), ...args], c.io)).toBe(EXIT.ok);
+  expect(await main(["pair", ...args], withCode(c.io, await pairingToken(h)))).toBe(EXIT.ok);
   return { h, c };
 }
 
@@ -252,7 +252,7 @@ describe("a Linux host, where it differs from a Mac", () => {
   test("there is no Keychain to ask for: the pairing is refused before the code is spent", async () => {
     const h = createHarness();
     const c = cli(h, new FakeLinux("x64"));
-    expect(await main(["pair", await pairingToken(h), "--token-store", "keychain"], c.io)).toBe(EXIT.refused);
+    expect(await main(["pair", "--token-store", "keychain"], withCode(c.io, await pairingToken(h)))).toBe(EXIT.refused);
     expect(c.output()).toContain("There is no login Keychain on this host");
     expect(await loadState(c.io.home)).toBeNull();
     expect((await view(h)).hosts).toEqual([]);
@@ -264,7 +264,7 @@ describe("a Linux host, where it differs from a Mac", () => {
     const c = cli(h, new FakeLinux("x64"));
     const config = mkdtempSync(join(tmpdir(), "rm-xdg-"));
     c.io.env.XDG_CONFIG_HOME = config;
-    expect(await main(["pair", await pairingToken(h)], c.io)).toBe(EXIT.ok);
+    expect(await main(["pair"], withCode(c.io, await pairingToken(h)))).toBe(EXIT.ok);
     expect(existsSync(join(config, "running-man", "worker.json"))).toBe(true);
     expect(existsSync(join(c.io.home, ".config"))).toBe(false);
     expect(JSON.parse(readFileSync(join(config, "running-man", "worker.json"), "utf8")).tokenStore).toBe("file");

@@ -5,8 +5,12 @@
  *
  * `root` is the source tree to drive: this one, or a checkout of another release when the
  * recorded transcript is made (see worker/testdata/README.md).
+ *
+ * The pairing code reaches `pair` the way the release takes it: read by the worker (0.8.0 on, where
+ * a code on the command line is refused), or as the argument a release before 0.8.0 expected
+ * (`codeAsArgument`). The transcript names the command `pair <pairing>` either way, as recorded.
  */
-export async function darwinTranscript(root: string): Promise<string[]> {
+export async function darwinTranscript(root: string, codeAsArgument = false): Promise<string[]> {
   const { createHarness, selectRepo } = await import(`${root}/tests/support`);
   const { cli, pairingToken } = await import(`${root}/worker/harness`);
   const { main } = await import(`${root}/worker/main`);
@@ -42,11 +46,12 @@ export async function darwinTranscript(root: string): Promise<string[]> {
     const mac = new FakeMac();
     change(mac);
     const c = cli(h, mac);
-    const run = async (argv: string[]) => {
+    const run = async (argv: string[], pairing?: string) => {
       c.out.length = 0;
       c.err.length = 0;
-      const code = await main(argv, c.io);
-      lines.push(`## ${name}: ${argv.map((argument) => (argument.startsWith("rmpair") ? "<pairing>" : argument)).join(" ")} -> ${code}`);
+      const code =
+        pairing === undefined ? await main(argv, c.io) : codeAsArgument ? await main([...argv, pairing], c.io) : await main(argv, { ...c.io, readCode: async () => pairing });
+      lines.push(`## ${name}: ${[...argv, ...(pairing === undefined ? [] : ["<pairing>"])].join(" ")} -> ${code}`);
       for (const line of c.out) lines.push(`out| ${scrub(line)}`);
       for (const line of c.err) lines.push(`err| ${scrub(line)}`);
     };
@@ -55,8 +60,8 @@ export async function darwinTranscript(root: string): Promise<string[]> {
     await run(["check", "--image", "amd64/ubuntu:24.04"]);
     await run(["limit"]);
     await run(["limit", "2"]);
-    await run(["pair", await pairingToken(h)]);
-    await run(["pair", "rmpair1.again"]);
+    await run(["pair"], await pairingToken(h));
+    await run(["pair"], "rmpair1.again");
     await run(["status"]);
     await run(["limit", "9"]);
     await run(["service", "status"]);
@@ -87,6 +92,7 @@ export async function darwinTranscript(root: string): Promise<string[]> {
 }
 
 if (import.meta.main) {
-  for (const line of await darwinTranscript(process.argv[2] ?? `${import.meta.dir}/..`)) console.log(line);
+  const [root, form] = process.argv.slice(2);
+  for (const line of await darwinTranscript(root ?? `${import.meta.dir}/..`, form === "--code-as-argument")) console.log(line);
   process.exit(0);
 }

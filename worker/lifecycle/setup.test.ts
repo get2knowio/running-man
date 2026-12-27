@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, readFileSync, readlinkSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
-import { LIFECYCLE, ROOT_EQUIVALENCE } from "../../shared/lifecycle";
+import { LIFECYCLE, ROOT_EQUIVALENCE, sentence } from "../../shared/lifecycle";
 import { VERSION } from "../../shared/version";
 import { createHarness } from "../../tests/support";
 import { pairingToken } from "../harness";
@@ -181,9 +181,14 @@ describe("on a managed host, someone who is not the service account", () => {
       expect(l.err.join("\n")).toBe(`This host's worker runs as its own user, \`running-man\`, which holds the pairing. Run: sudo -u running-man running-man-worker ${command.join(" ")}`);
     }
     const code = await pairingToken(h);
-    expect(await l.run(["pair", code], { program: l.installed() })).toBe(EXIT.refused);
+    expect(await l.run(["pair"], { program: l.installed(), code })).toBe(EXIT.refused);
     expect(l.err.join("\n")).toContain("Run: sudo -u running-man running-man-worker pair\n");
     expect(l.err.join("\n")).not.toContain(code);
+    expect(await hostsOf(h)).toHaveLength(1);
+    // With the code as an argument, that is what is refused, and first: it needs to know nothing of the host.
+    expect(await l.run(["pair", code], { program: l.installed() })).toBe(EXIT.refused);
+    expect(l.err.join("\n")).toBe(sentence("code_as_argument"));
+    expect(l.everything.join("\n")).not.toContain(code);
     expect(await hostsOf(h)).toHaveLength(1);
     // The account itself is answered.
     expect(await l.run(["status"], { as: "service" })).toBe(EXIT.ok);

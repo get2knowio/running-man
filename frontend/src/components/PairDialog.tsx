@@ -116,7 +116,11 @@ export default function PairDialog({ onClose }: { onClose: () => void }) {
   // A worker that is already on the machine: it asks for the code and does not show it.
   const byHand = (
     <>
-      <p>Run <code>{offer.command}</code> there and paste this code when it asks. The code is never part of a command.</p>
+      <p>
+        Run <code>{offer.command}</code> there and paste this code when it asks. The code is never part of a command: typed
+        after the command, other users of the machine could read it, and the worker refuses it. A worker older than 0.8.0
+        does not ask; replace it first.
+      </p>
       <pre className="command" aria-label="Pairing code">{offer.token}</pre>
     </>
   )

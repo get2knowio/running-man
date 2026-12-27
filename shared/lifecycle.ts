@@ -71,6 +71,16 @@ export const REASONS = {
     `The container engine does not run ${said(m, "arch")} natively (${said(m, "measured")}). Runners are never emulated.`,
   nothing_offered: () => "This machine and its engine cannot run a runner natively, so there is nothing to offer.",
   code_missing: () => "No pairing code was given. Ask for a command in the dashboard.",
+  // Not a step's refusal: said before any step, and before anything is sent (contract §2.1).
+  code_as_argument: () =>
+    [
+      "A pairing code is never accepted on a command line. Nothing was sent to the server and nothing was paired.",
+      "An argument can be read by other users of this machine while the command runs, and is kept in the shell's history. Treat the code as exposed: ask the dashboard for a new command, which makes the old code stop working.",
+      "Then give the new code one of these ways:",
+      `  running-man-worker pair               asks for the code and does not show it`,
+      `  running-man-worker pair --code-stdin  reads the code from standard input`,
+      `  running-man-worker setup              installs the worker as a service and pairs it; it takes the code the same two ways`,
+    ].join("\n"),
   pairing_invalid: (m: Measured) => said(m, "message", "This pairing code is not valid. Ask for a new command in the dashboard."),
   pairing_expired: (m: Measured) => said(m, "message", "This pairing code has expired. Ask for a new command in the dashboard."),
   pairing_used: (m: Measured) => said(m, "message", "This pairing code has already been used. Ask for a new command in the dashboard."),

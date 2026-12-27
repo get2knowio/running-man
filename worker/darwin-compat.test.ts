@@ -29,12 +29,14 @@ const ADDED_OUTPUT = [
 ];
 /**
  * Lines 0.8.0 says differently on purpose (009 FR-023): the usage text no longer shows the pairing
- * token as an argument, because an argument is readable in the process list.
+ * token as an argument, because an argument is readable in the process list and kept in the shell's
+ * history. From 0.8.0 the worker refuses a code given that way; the transcript's `pair <pairing>`
+ * sections hand it the code to read instead, and must say and exit with what 0.5.1 did.
  */
 const REWORDED = new Map([
   [
     "  running-man-worker pair '<token>' [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]",
-    "  running-man-worker pair --code-stdin [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]",
+    "  running-man-worker pair [--code-stdin] [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]",
   ],
 ]);
 /** Commands 0.6.0 may run on a Mac that 0.5.1 did not. */

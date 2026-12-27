@@ -48,6 +48,10 @@
       "asset"
     ]
   },
+  "code_as_argument": {
+    "template": "A pairing code is never accepted on a command line. Nothing was sent to the server and nothing was paired.\nAn argument can be read by other users of this machine while the command runs, and is kept in the shell's history. Treat the code as exposed: ask the dashboard for a new command, which makes the old code stop working.\nThen give the new code one of these ways:\n  running-man-worker pair               asks for the code and does not show it\n  running-man-worker pair --code-stdin  reads the code from standard input\n  running-man-worker setup              installs the worker as a service and pairs it; it takes the code the same two ways",
+    "placeholders": []
+  },
   "code_missing": {
     "template": "No pairing code was given. Ask for a command in the dashboard.",
     "placeholders": []

@@ -13,6 +13,7 @@ import { fitsMeasurement, propose } from "../../shared/proposal";
 import { assetFor } from "../../shared/release";
 import { VERSION } from "../../shared/version";
 import { pairingToken } from "../../worker/harness";
+import { main } from "../../worker/main";
 import { sha256 } from "../../worker/lifecycle/release";
 import { parseRecords } from "../../worker/lifecycle/report";
 import { FakeLinuxHost, FakeMacHost, lifecycle, programBytes } from "../../worker/lifecycle/testing";
@@ -62,6 +63,45 @@ describe("protocol/host-lifecycle", () => {
     for (const vector of read("vectors/proposal.json")) {
       expect(propose(vector.measured)).toEqual(vector.expect);
       if (vector.expect) expect(fitsMeasurement(vector.expect, vector.measured)).toBeNull();
+    }
+  });
+
+  test("a pairing code on the command line is refused before anything is read, run or sent, on every kind of machine", async () => {
+    const cases = read("vectors/code-as-argument.json") as Array<{ name: string; command: string[]; token: boolean; exit: number; code: ReasonCode; steps: unknown[]; after: string[] }>;
+    expect(cases.length).toBeGreaterThanOrEqual(8);
+    expect(new Set(cases.map((entry) => entry.command[0]))).toEqual(new Set(["pair", "setup", "status"]));
+    for (const entry of cases) {
+      for (const machine of [new FakeLinuxHost("x64"), new FakeMacHost()]) {
+        const h = createHarness();
+        await selectRepo(h);
+        const l = lifecycle(h, machine);
+        if (machine instanceof FakeLinuxHost) machine.mayUseEngine = true;
+        const code = await pairingToken(h);
+        const argument = entry.command.includes("<pairing code>") ? code : "a-word";
+        const requests: string[] = [];
+        let reads = 0;
+        const io = l.io();
+        const fetch = io.fetch!;
+        const exit = await main(entry.command.map((word) => word.replace("<pairing code>", code)), {
+          ...io,
+          fetch: async (url, init) => (requests.push(String(url)), fetch(url, init)),
+          readCode: async () => (reads++, entry.token ? code : null),
+        });
+        const facts: Record<string, () => unknown> = {
+          "nothing-printed-but-the-sentence": () => l.out.length === 0 && l.err.join("\n") === sentence(entry.code),
+          "argument-not-repeated": () => !l.everything.join("\n").includes(argument),
+          "requests:0": () => requests.length === 0,
+          "commands-run:0": () => machine.calls.length === 0 && l.escalations.length === 0,
+          "code-not-read": () => reads === 0,
+          "not-paired": async () => (await loadState(l.userHome)) === null && (await loadState(l.serviceHome)) === null,
+          "hosts:0": async () => (await h.json(h.operator("GET", "/api/state"))).hosts.length === 0,
+          // The accepted way, with the same code, then pairs: the refusal did not spend it.
+          "code-still-accepted": async () => (await main(["pair", "--code-stdin"], { ...l.io(), readCode: async () => code })) === 0,
+        };
+        expect({ [entry.name]: exit }).toEqual({ [entry.name]: entry.exit });
+        expect(entry.steps).toEqual([]);
+        for (const fact of entry.after) expect({ [`${entry.name}: ${fact}`]: await facts[fact]!() }).toEqual({ [`${entry.name}: ${fact}`]: true });
+      }
     }
   });
 

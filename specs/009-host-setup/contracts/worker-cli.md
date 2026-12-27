@@ -23,7 +23,7 @@ running-man-worker update rollback
 running-man-worker update status
 running-man-worker update guard            # run by the service before each start; not for people
 running-man-worker update selftest --expect <x.y.z>   # run by a worker on a staged one; not for people
-running-man-worker pair --code-stdin [...]             # the positional token stays, undocumented
+running-man-worker pair [--code-stdin] [...]           # asks for the code, or reads it from standard input; a code as an argument is refused
 running-man-worker remote-settings [on|off]            # increment C
 running-man-worker service install|uninstall|start|stop|status|logs   # now managed on Linux too
 ```
@@ -37,7 +37,9 @@ running-man-worker service install|uninstall|start|stop|status|logs   # now mana
 | `update status` | A | The running version, `known-good`, the last update's record and outcome | 0 |
 | `update guard` | A | §"The guard" of the lifecycle contract. Always exits 0 | 0 |
 | `update selftest` | A | Prints the version; reads the pairing and the credential; `GET /worker/v1/hello`. Prints one reason code on failure | 0, 2 |
-| `pair --code-stdin` | A | As `pair`, the token read from standard input | as `pair` |
+| `pair` | A | Pairs once. The token is typed at a prompt that does not echo it (or read from standard input when that is not a terminal). A machine that is already paired is told so before a code is asked for | 0, 2 refused, 1 failed |
+| `pair --code-stdin` | A | As `pair`, the token read from standard input; none there is refused ("No pairing code arrived on standard input. …") | as `pair` |
+| `pair <word>`, `setup <word>`, any command with a pairing code among its arguments | A | **Refused** with `code_as_argument` (below) | 2 |
 | `remote-settings` | C | Shows or sets whether this host accepts the dashboard's `configure` | 0, 2 |
 | `service …` on Linux | A | A `systemd` system unit (below). `install` and `uninstall` need the administrator and refuse otherwise with the command to run | as on macOS |
 
@@ -48,6 +50,19 @@ running-man-worker service install|uninstall|start|stop|status|logs   # now mana
 - The pairing token: standard input or a no-echo prompt only. `setup` and `pair --code-stdin` read at most 4 KiB, trim, validate with `decodePairingToken`, and keep it in one variable that is dropped after the request.
 - The host credential: as in 0.6.0 — from the pairing answer to the Keychain (through `/usr/bin/security`, the secret on its standard input) or the `0600` file. `setup` on Linux performs the pairing in a child running as the service account, so that the file is created by its owner and is never root's.
 - `--json` records and every printed line pass through `scrubText`.
+
+**A pairing code given as an argument is refused** (owner decision, 2026-12-27). `pair` and `setup` take no word after their name, and no command takes a word that contains a pairing code (`rmpair1.…`), as a word of its own or as an option's value. The check comes first: before the options are parsed (so that no message about a malformed command line can repeat the code), before the state directory is chosen, before the wrong-user answer of a managed host, before any command is run on the machine and before any request. Exit code 2; nothing on standard output, `--json` included; on standard error the sentence of `code_as_argument` and nothing else:
+
+```text
+A pairing code is never accepted on a command line. Nothing was sent to the server and nothing was paired.
+An argument can be read by other users of this machine while the command runs, and is kept in the shell's history. Treat the code as exposed: ask the dashboard for a new command, which makes the old code stop working.
+Then give the new code one of these ways:
+  running-man-worker pair               asks for the code and does not show it
+  running-man-worker pair --code-stdin  reads the code from standard input
+  running-man-worker setup              installs the worker as a service and pairs it; it takes the code the same two ways
+```
+
+The argument is never decoded, never sent and never repeated; a code waiting on standard input is not read. The server was not asked, so the code itself is not spent — the message still says to replace it, because it was exposed. **Compatibility:** this is the line the dialog of a server older than 0.8.0 shows (`running-man-worker pair '<token>'`); against such a server the operator runs `running-man-worker pair` and pastes only the code. The cases are `protocol/host-lifecycle/vectors/code-as-argument.json`; tests in `worker/pair.test.ts` and `tests/integration/host-lifecycle.test.ts`.
 
 A test starts every new command against a recording command runner and asserts that no argument vector, no environment passed to a child and no output line contains the token or the credential.
 
