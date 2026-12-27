@@ -3,7 +3,7 @@ import { MIN_RECONCILING_WORKER, supportsReconcile, VERSION } from "./version";
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.6.1");
+    expect(VERSION).toBe("0.6.2");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -36,6 +36,11 @@ describe("versions", () => {
     // What it adds to the wire is optional (the image's user among the facts); the reason `engine_not_permitted` is never sent.
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
     expect(supportsReconcile("0.6.0")).toBe(true);
+  });
+
+  test("0.6.2 changes how the web app looks and nothing else: nothing on the wire, no migration", () => {
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(supportsReconcile("0.6.1")).toBe(true);
   });
 
   test.each([
