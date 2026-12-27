@@ -66,7 +66,7 @@ export default function ServeDialog({ onClose, request = apiFetch }: { onClose: 
   }
 
   return (
-    <Modal label="Repositories to serve" wide>
+    <Modal label="Repositories to serve" wide onClose={onClose}>
       <form onSubmit={save}>
         <p>Private repositories only: a public repository is never served. Any repository you tick can run code on your hosts.</p>
         {error && <p className="message message-error message-flush" role="alert">{error}</p>}

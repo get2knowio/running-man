@@ -271,6 +271,7 @@ h3.section-title { font-size: 12.5px; }
 /* ── Dialogs ───────────────────────────────────────────────────────────────── */
 .modal-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 12px; background: rgba(20, 24, 29, .55); overflow-y: auto; }
 .modal { display: grid; gap: 8px; width: min(440px, 100%); padding: 14px 16px; color: var(--ink); background: var(--surface); border: 1px solid #b4bbc5; border-radius: 8px; box-shadow: 0 16px 48px rgba(20, 24, 29, .28); font-size: 12.5px; }
+.modal:focus { outline: none; }
 .modal-wide { width: min(600px, 100%); }
 .modal h3 { margin: 0; font-size: 14px; font-weight: 700; }
 .modal p { color: var(--ink-2); }
@@ -355,5 +356,14 @@ details[open] > .target-row { background: var(--surface-2); border-bottom: 1px s
 @container hosts (max-width: 819px) {
   .target-cols, .target-row { --cols: 12px minmax(80px, 1fr) minmax(100px, 1.4fr) minmax(110px, 1fr) 140px; }
   .target-cols > :nth-child(3), .target-row > :nth-child(3), .target-cols > :nth-child(6), .target-row > :nth-child(6), .target-cols > :nth-child(8), .target-row > :nth-child(8) { display: none; }
+}
+@container hosts (max-width: 560px) {
+  /* An account is two lines, as a host is: its name and state, then what is served and what it holds. */
+  .target-cols { display: none; }
+  .target-row { grid-template-columns: 12px minmax(0, 1fr) auto; row-gap: 2px; padding: 6px 12px; }
+  .target-row > :nth-child(2) { grid-column: 2; grid-row: 1; }
+  .target-row > :nth-child(7) { grid-column: 3; grid-row: 1; justify-self: end; }
+  .target-row > :nth-child(4) { grid-column: 2; grid-row: 2; }
+  .target-row > :nth-child(5) { grid-column: 3; grid-row: 2; justify-self: end; }
 }
 .app-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
