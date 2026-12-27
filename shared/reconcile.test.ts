@@ -158,6 +158,25 @@ describe("the decision table", () => {
     expect(result.withdraw).toEqual([]);
   });
 
+  test("withdraws nothing of another paired host, whose ended runner GitHub still lists", () => {
+    const mine = record({ id: "rnr_mine", name: "rm-mac-mine", githubRunnerId: 8, state: "failed" });
+    const theirs = record({ id: "rnr_theirs", name: "rm-other-theirs", hostId: "host_2", githubRunnerId: 9, state: "failed" });
+    const earlier = record({ id: "rnr_earlier", name: "rm-mac-earlier", hostId: "host_0", githubRunnerId: 10, state: "failed" });
+    const result = run({
+      earlierHostIds: new Set(["host_0"]),
+      records: [mine, theirs, earlier],
+      containers: [],
+      listing: [
+        { id: 8, name: mine.name },
+        { id: 9, name: theirs.name },
+        { id: 10, name: earlier.name },
+      ],
+    });
+    expect(result.withdraw).toEqual(["rnr_mine", "rnr_earlier"]);
+    // It is recognised as the installation's own all the same: not reported as a stranger.
+    expect(result.unrecognised.registrations).toEqual([]);
+  });
+
   test("never names, for any inputs, an item that fails the rule", () => {
     const states = ["requested", "verifying", "starting", "waiting", "busy", "finished", "failed"] as const;
     let seed = 7;
@@ -199,6 +218,8 @@ describe("the decision table", () => {
       }
       for (const runnerId of result.withdraw) {
         expect((listing ?? []).some((entry) => ownsRegistration(entry, records)?.id === runnerId)).toBe(true);
+        // Never the runner of another host that is still paired.
+        expect(records.find((r) => r.id === runnerId)!.hostId).not.toBe("host_other");
       }
     }
   });

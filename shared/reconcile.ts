@@ -148,8 +148,10 @@ export function decide(input: DecideInput): Decisions {
     } else decision("keep", listing === null ? "kept until GitHub can be asked" : "registered and running");
   }
 
+  // Only what this pairing, or an earlier one of the same machine, ran: another host's runner is its own host's to settle.
   const withdraw = [...owned.keys()].filter((runnerId) => {
     const record = byId.get(runnerId)!;
+    if (record.hostId !== hostId && !earlierHostIds.has(record.hostId)) return false;
     return ended(record) || cancel.includes(runnerId) || end.some((entry) => entry.runnerId === runnerId);
   });
   return { items, cancel, end, withdraw, unrecognised };
