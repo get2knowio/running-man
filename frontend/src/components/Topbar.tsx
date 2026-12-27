@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { Link, NavLink } from 'react-router-dom'
 import { useAppState } from '../context/appStateStore'
 
 export default function Topbar() {
@@ -11,14 +11,19 @@ export default function Topbar() {
 
   return (
     <header className="topbar">
-      <Link className="brand" to="/" aria-label="Running Man dashboard"><span className="brand-mark">RM</span><span>running-man</span></Link>
-      <nav className="nav-actions" aria-label="Account">
-        <span className="nav-user">{snapshot?.operator ?? 'Operator'}</span>
-        <Link to="/" className="button button-ghost button-text">Dashboard</Link>
-        <Link to="/spend" className="button button-ghost button-text">Spend</Link>
-        <Link to="/settings" className="button button-ghost button-text">Settings</Link>
-        <button type="button" onClick={logout} className="button button-ghost button-text">Sign out</button>
+      <Link className="brand" to="/" aria-label="Running Man dashboard">
+        <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
+        <span>running-man</span>
+      </Link>
+      <nav className="nav-main" aria-label="Pages">
+        <NavLink to="/" end className="nav-link">Dashboard</NavLink>
+        <NavLink to="/spend" className="nav-link">Spend</NavLink>
+        <NavLink to="/settings" className="nav-link">Settings</NavLink>
       </nav>
+      <div className="nav-actions">
+        <span className="nav-user">{snapshot?.operator ?? 'Operator'}</span>
+        <button type="button" onClick={logout} className="button button-ghost">Sign out</button>
+      </div>
     </header>
   )
 }

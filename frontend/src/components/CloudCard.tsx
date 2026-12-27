@@ -152,7 +152,7 @@ export default function CloudCard({ api = cloudApi }: { api?: CloudApi }) {
         <CloudLimits variableName={view.variableName} />
         {view.destinations.length === 0 && <p>No destination is defined. Define one in <Link to="/settings">Settings</Link>.</p>}
         {view.destinations.length > 0 && (
-          <ul aria-label="Destinations">
+          <ul aria-label="Destinations" className="plain-list">
             {view.destinations.map((destination) => (
               <li key={destination.id}>
                 <strong>{destination.name}</strong>{destination.on ? ' (on)' : ''} · <span className="mono">{destination.labels.join(', ')}</span> · {archText(destination)}{' '}
@@ -177,7 +177,7 @@ export default function CloudCard({ api = cloudApi }: { api?: CloudApi }) {
         {notOwn && !view.switchBackDetail && state.kind !== 'unknown' && (
           <button type="button" className="button button-secondary" disabled={!canChange || busy} onClick={() => act(() => api.setSwitchBack({ afterMinutes: 240 }))}>Switch back in 4 hours</button>
         )}
-        <button type="button" className="button button-ghost" disabled={busy} onClick={() => act(() => api.refresh())}>Check now</button>
+        <button type="button" className="button button-secondary" disabled={busy} onClick={() => act(() => api.refresh())}>Check now</button>
       </div>
       {target && (
         <SwitchDialog
