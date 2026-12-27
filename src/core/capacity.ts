@@ -26,7 +26,7 @@ import { appendRunnerEvent, listRunnerEvents } from "../db/events";
 import { getActiveHost, isInContact, type Host } from "../db/hosts";
 import { getRunner, isTerminal, listActiveRunners, listHostRunners, listSlotRunners, updateRunner, type Runner } from "../db/runners";
 import { getSettings } from "../db/settings";
-import type { ListedRunner } from "../github/client";
+import { placeKey, type ListedRunner, type Where } from "../github/client";
 import { POOL } from "./backoff";
 import { releaseHold } from "./hold";
 import { isSettled, launchGate } from "./reconcile";
@@ -48,6 +48,29 @@ export const WITHDRAW_RETRY_MS = 15_000;
 
 /** A listing of the repository's runners and when it was asked for; null when it could not be had. */
 export type Listing = { at: number; runners: ListedRunner[] } | null;
+/** The listing of any one place, asked for at most once in a pass. */
+export type ListingOf = (where: Where) => Promise<Listing>;
+
+/**
+ * The places other than the primary repository in which a drain of this offering has runners to see gone:
+ * each runner that was still there when the drain was asked for, and each whose registration is not yet
+ * recorded as removed. A target that has been removed altogether has nothing left to ask about.
+ */
+export function drainPlaces(core: Core, hostId: string, offering: string, drainRequestedAt: number): Array<{ key: string; where: Where; account: string; runners: Runner[] }> {
+  const primary = getSettings(core.db).repo?.id;
+  const places = new Map<string, { key: string; where: Where; account: string; runners: Runner[] }>();
+  for (const runner of listHostRunners(core.db, hostId, offering)) {
+    if (runner.repoId === primary || runner.targetId === null) continue;
+    if (isTerminal(runner.state) && runner.registrationRetired === true && (runner.endedAt ?? 0) < drainRequestedAt) continue;
+    const target = getTarget(core.db, runner.targetId);
+    if (!target || target.removedAt !== null) continue;
+    const where = placeOf(core, runner);
+    const key = placeKey(where);
+    if (!places.has(key)) places.set(key, { key, where, account: target.account, runners: [] });
+    places.get(key)!.runners.push(runner);
+  }
+  return [...places.values()];
+}
 
 /** What the host's engine report says, judged for the architecture the host offers. */
 export const engineVerdict = (core: Pick<Core, "db">, host: Host): EngineVerdict | null =>
@@ -273,31 +296,48 @@ function askAboutUnconfirmed(core: Core, host: Host): void {
  * and a report from the host, made afterwards, must both say nothing of this
  * offering is left. Only this host's report and this offering's runners count.
  */
-async function confirmDrain(core: Core, host: Host, offering: string, listing: Listing): Promise<void> {
+async function confirmDrain(core: Core, host: Host, offering: string, listing: Listing, listingOf?: ListingOf): Promise<void> {
   const capacity = getCapacity(core.db, host.id, offering);
   if (capacity.enabled || capacity.drainRequestedAt === null) return;
+  const requestedAt = capacity.drainRequestedAt;
 
   const repoId = getSettings(core.db).repo?.id;
   const listedHere = (runner: Runner) => runner.repoId === repoId;
-  const fresh = listing && listing.at >= capacity.drainRequestedAt ? listing.runners : null;
+  const fresh = listing && listing.at >= requestedAt ? listing.runners : null;
+  /**
+   * A terminal runner against the listing of its own place: still listed is asked about again, no longer listed is gone.
+   * Returns a promise only when GitHub is asked, so that nothing else waits a turn.
+   */
+  const settle = (runner: Runner, listed: ListedRunner[], at: number): Promise<unknown> | null => {
+    // What changed since the listing was asked for, the next one tells.
+    if (!isTerminal(runner.state) || runner.updatedAt > at) return null;
+    const record = { name: runner.name, githubRunnerId: runner.githubRunnerId, claimed: runner.launchClaimedAt !== null };
+    if (listed.some((r) => ownsRegistration(r, [record]) !== null)) {
+      // Recorded as removed, but GitHub still has it: ask again.
+      if (runner.registrationRetired === true) updateRunner(core.db, runner.id, { registrationRetired: false }, core.clock.now());
+      return retireRegistration(core, runner.id);
+    }
+    // Its removal failed, and GitHub no longer lists it: it is gone.
+    if (runner.registrationRetired !== true) updateRunner(core.db, runner.id, { registrationRetired: true }, core.clock.now());
+    return null;
+  };
   if (listing && fresh) {
+    // Ids and names mean something only in the runner's own place: the others are settled below, each against its own listing.
     for (const runner of listHostRunners(core.db, host.id, offering)) {
-      // What changed since the listing was asked for, the next one tells.
-      if (!isTerminal(runner.state) || runner.updatedAt > listing.at) continue;
-      // Ids and names mean something only in the runner's own repository, and this is not it.
-      if (!listedHere(runner)) {
-        await retireRegistration(core, runner.id);
-        continue;
-      }
-      const record = { name: runner.name, githubRunnerId: runner.githubRunnerId, claimed: runner.launchClaimedAt !== null };
-      if (fresh.some((r) => ownsRegistration(r, [record]) !== null)) {
-        // Recorded as removed, but GitHub still has it: ask again.
-        if (runner.registrationRetired === true) updateRunner(core.db, runner.id, { registrationRetired: false }, core.clock.now());
-        await retireRegistration(core, runner.id);
-      } else if (runner.registrationRetired !== true) {
-        // Its removal failed, and GitHub no longer lists it: it is gone.
-        updateRunner(core.db, runner.id, { registrationRetired: true }, core.clock.now());
-      }
+      const asked = listedHere(runner) ? settle(runner, fresh, listing.at) : null;
+      if (asked) await asked;
+    }
+  }
+  // Runners of other targets: each place answers for its own, and one that does not answer leaves the drain unconfirmed.
+  const elsewhere: Array<{ runners: Runner[]; listed: ListedRunner[] | null }> = [];
+  for (const place of drainPlaces(core, host.id, offering, requestedAt)) {
+    const theirs = listingOf ? await listingOf(place.where) : null;
+    const listed = theirs && theirs.at >= requestedAt ? theirs.runners : null;
+    elsewhere.push({ runners: place.runners, listed });
+    if (!theirs || !listed) continue;
+    for (const runner of place.runners) {
+      const asked = settle(getRunner(core.db, runner.id)!, listed, theirs.at);
+      if (asked) await asked;
     }
   }
 
@@ -327,7 +367,10 @@ async function confirmDrain(core: Core, host: Host, offering: string, listing: L
     return;
   }
   const githubSaysEmpty =
-    fresh !== null && !fresh.some((listed) => runners.some((r) => listedHere(r) && (r.githubRunnerId === listed.id || r.name === listed.name)));
+    fresh !== null &&
+    !fresh.some((listed) => runners.some((r) => listedHere(r) && (r.githubRunnerId === listed.id || r.name === listed.name))) &&
+    // Every other place a runner of this drain was registered in has answered since, and lists none of them.
+    elsewhere.every((place) => place.listed !== null && !place.listed.some((listed) => place.runners.some((r) => r.githubRunnerId === listed.id || r.name === listed.name)));
   if (!allEnded || !allCleaned || !hostSaysEmpty || !githubSaysEmpty || !isInContact(reported, now)) return;
   // A host that is back but has not reconciled has not yet been heard out.
   if (!isSettled(reported)) return;
@@ -379,7 +422,7 @@ const effectiveOf = (state: OfferingState, share: number): number =>
  * One pass for one host: lower, launch, retire, confirm, for each of its offerings.
  * Safe to run at any time. Reads and writes nothing of any other host.
  */
-export async function runCapacityStep(core: Core, hostId: string, listing: Listing = null, _listings?: ReadonlyMap<string, Listing>): Promise<void> {
+export async function runCapacityStep(core: Core, hostId: string, listing: Listing = null, listingOf?: ListingOf): Promise<void> {
   const host = getActiveHost(core.db, hostId);
   if (!host) return;
   // With nothing but the one connected repository, every decision below is 0.6.1's.
@@ -528,9 +571,10 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
       }
     }
 
-    // A drain of runners that are all of other targets has nothing to ask the primary repository's listing.
+    // A drain of runners that are all of other targets has nothing to ask the primary repository's listing:
+    // each of their own targets' listings is asked instead.
     const nothingListedHere = !single && !listHostRunners(core.db, host.id, key).some((runner) => runner.repoId === getSettings(core.db).repo?.id);
-    await confirmDrain(core, host, key, listing ?? (nothingListedHere ? { at: core.clock.now(), runners: [] } : null));
+    await confirmDrain(core, host, key, listing ?? (nothingListedHere ? { at: core.clock.now(), runners: [] } : null), listingOf);
     // The host may have been revoked while GitHub was asked.
     if (!getActiveHost(core.db, host.id)) return;
   }

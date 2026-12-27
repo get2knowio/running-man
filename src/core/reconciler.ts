@@ -400,7 +400,13 @@ export function createReconciler(core: Core) {
         core.log.error("targets_step_failed", { error: errorMessage(error) });
       }
     }
-    for (const host of hosts) await fenced(host, "capacity", () => runCapacityStep(core, host.id, listing, listings));
+    // A drain asks each place its runners were registered in; a place already listed in this pass is not asked twice.
+    const listingOf = async (where: Where): Promise<Listing> => {
+      const key = placeKey(where);
+      if (!listings.has(key)) listings.set(key, await list(where));
+      return listings.get(key) ?? null;
+    };
+    for (const host of hosts) await fenced(host, "capacity", () => runCapacityStep(core, host.id, listing, listingOf));
   }
 
   /** Never two passes at once; a call during a pass runs one more and waits for it. */

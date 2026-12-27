@@ -42,7 +42,8 @@ import {
 } from "../db/runners";
 import { getSettings } from "../db/settings";
 import type { AccessRefusal } from "./access";
-import { engineVerdict, whereMaximumIsSet } from "./capacity";
+import { drainPlaces, engineVerdict, whereMaximumIsSet } from "./capacity";
+import { listingTrouble } from "./listing";
 import type { Core } from "./context";
 import { needsAttention, RESTORABLE, targetText } from "../../shared/targets";
 import type { NotServedView, TargetView } from "../../shared/snapshot";
@@ -256,6 +257,17 @@ function waitingFor(core: Core, host: Host, offering: string, slots: Runner[]): 
   }
   if (listHostRunners(core.db, host.id, offering).some((r) => isTerminal(r.state) && r.registrationRetired !== true)) {
     waiting.push("GitHub to remove a runner registration");
+  }
+  // Runners of other accounts are confirmed gone by their own account's listing: one that GitHub refuses or does not answer for holds the drain.
+  const requestedAt = getCapacity(core.db, host.id, offering).drainRequestedAt;
+  for (const place of requestedAt === null ? [] : drainPlaces(core, host.id, offering, requestedAt)) {
+    const trouble = listingTrouble(core, place.where);
+    if (!trouble) continue;
+    waiting.push(
+      trouble.failure === "inaccessible"
+        ? `GitHub to let the runners of ${place.account} be listed: its App cannot see them, so they are not confirmed gone`
+        : `GitHub to answer for ${place.account}: until it does, its runners are not confirmed gone`
+    );
   }
   if (host.maxRunners === null) waiting.push("this host's worker to be updated: it cannot confirm that nothing is left");
   else if (host.inventory?.ok === false) waiting.push("the host to be able to list its containers");
