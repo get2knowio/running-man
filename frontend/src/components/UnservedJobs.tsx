@@ -25,11 +25,12 @@ const askedFor = (job: JobView) =>
 export default function UnservedJobs({ jobs, title, empty }: Props) {
   return (
     <>
-      <p id={`jobs-${title.replaceAll(' ', '-')}`}>{title}</p>
-      {jobs.length === 0 ? (
-        <p>{empty}</p>
-      ) : (
-        <ul aria-label={title}>
+      <p>
+        <span id={`jobs-${title.replaceAll(' ', '-')}`} className="list-label">{title}</span>
+        {jobs.length === 0 && <> <span>{empty}</span></>}
+      </p>
+      {jobs.length > 0 && (
+        <ul aria-label={title} className="plain-list">
           {jobs.map((job) => (
             <li key={job.jobId}>
               {job.workflowName ?? 'A job'} · asked for {askedFor(job)} (<span className="mono">{job.labels.join(', ')}</span>) · waiting {formatDuration(job.waitedMs)}
