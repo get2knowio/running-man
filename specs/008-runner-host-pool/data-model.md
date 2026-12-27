@@ -243,3 +243,10 @@ Increment A (0.6.0). Where a document and the code disagreed, or two documents d
 - **No protocol change**: the start command carries the runner's labels in the field it has always had; the worker does not read them. Nothing new is sent to, or expected from, a worker of any version.
 - **Limit**: 5 + 8 = 13 labels on a registration. GitHub's `generate-jitconfig` accepts 1 to 100 labels (as its REST reference describes the `labels` parameter; read, not tried — live check A-20).
 
+## The availability heartbeat (merged on 2026-12-27; first released in 0.6.0)
+
+- **Stored** where the single-host line stored it: the newest `heartbeat_changed` entry of `cloud_events` is the setting. No table, no column, nothing in migration 7. Its detail gains `label` (a label, or `null`); an entry without it, or with something that is not a label, is read as `null`.
+- **In memory only**, as before: the current reason, a stop, the next look, when this server last dispatched. A save resets all of it except when it last dispatched (FR-080).
+- **Snapshot**: `heartbeat.setting.label`, and `heartbeat.everyHost` beside `heartbeat.reason`. The reason is derived from the hosts as the snapshot already shows them (`hostAvailability` over the offerings whose `labels` contain the label); nothing is stored per host.
+- **Exports**: the label is withheld from the redacted cloud export unless names are asked for, as the workflow and the ref are.
+- **Permission**: `PERMISSIONS_NEEDED` keeps the optional group `heartbeat` (`actions: write`); the App manifest does not request it (FR-081).

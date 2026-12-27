@@ -17,6 +17,9 @@
 | One job labelled with a shared extra label runs on host A while B is drained, and on B while A is drained | A-21 | **LIVE VALIDATION PENDING** |
 | Two such jobs at once run one on each host | A-22 | **LIVE VALIDATION PENDING** |
 | Hosts of two architectures under one extra label: the warning, and which architecture each run landed on | A-23 | **LIVE VALIDATION PENDING** |
+| The heartbeat with two hosts: a dispatched tick is taken by a runner and the next is dispatched one interval later | A-24 | **LIVE VALIDATION PENDING** |
+| The heartbeat with one host drained goes on; with every host drained none is dispatched | A-25 | **LIVE VALIDATION PENDING** |
+| A new App holds Actions: Read-only; the permission is added for the heartbeat without re-creating the App | A-26 | **LIVE VALIDATION PENDING** |
 | Local host enabled without a command; jobs on both hosts | B-01 to B-06 | **LIVE VALIDATION PENDING** |
 | Limits, measured resources, refused capacity | B-07 to B-09 | **LIVE VALIDATION PENDING** |
 | A job cannot reach the engine, the server, its data or private addresses | B-10 to B-15 | **LIVE VALIDATION PENDING** |

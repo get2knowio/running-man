@@ -142,7 +142,7 @@ describe("an acceptance report cannot read accepted while a required check is pe
 
   test("report A: its summary says not accepted, and every live row is still pending", () => {
     const rows = liveRows(report);
-    expect(rows.map((row) => row.id)).toEqual(Array.from({ length: 23 }, (_, i) => `A-${String(i + 1).padStart(2, "0")}`));
+    expect(rows.map((row) => row.id)).toEqual(Array.from({ length: 26 }, (_, i) => `A-${String(i + 1).padStart(2, "0")}`));
     for (const row of rows) expect([row.id, row.status]).toEqual([row.id, "**LIVE VALIDATION PENDING**"]);
     const { accepted, pending } = summaryAllowed(report);
     expect(accepted).toBe(false);

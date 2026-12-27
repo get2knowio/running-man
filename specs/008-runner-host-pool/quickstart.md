@@ -29,6 +29,7 @@ Expected: all green, including the suites of 002–006 for one host — the auto
 | Availability per host; eligible hosts; "no host offers this"; savings per host | `src/core/cloud-view.test.ts`, `src/core/spend.test.ts`, `src/core/job-observer.test.ts` | A |
 | The Linux platform layer against recorded command output; the fixed command list with a platform per offering | `worker/platform/linux.test.ts`, `worker/docker.test.ts` | A |
 | The steps of User Story 5, in order | `tests/integration/pool-acceptance.test.ts` | A |
+| The heartbeat over hosts: one host enough; none able; the label; a save never brings a dispatch forward; upgrade | `tests/integration/heartbeat-pool.test.ts`, `src/core/heartbeat.test.ts`, `src/routes/heartbeat.test.ts`, `tests/integration/upgrade.test.ts` | A |
 | Extra labels: every refusal; drained only; registration labels; a Mac and a Linux x64 host sharing one — two jobs at once, each drained in turn; the switch, availability and the warning; the exports | `tests/integration/extra-labels.test.ts`, `src/db/hosts.test.ts`, `shared/labels.test.ts` | A |
 | What the measured resources carry; boundary findings to a hold, fail closed | `shared/resources.test.ts`, `shared/boundary.test.ts` | B |
 | Enrolment: every refusal; the credential exactly once; never logged | `tests/integration/local-host.test.ts` | B |
@@ -78,6 +79,14 @@ Needs two hosts; the checks say most with a Mac and a Linux x64 machine.
 2. A workflow with `runs-on: [self-hosted, team-ci]` whose first step prints `uname -m` and `echo "$RUNNER_ARCH"`. Drain host B; run it: it runs on host A. Resume B, drain A; run it: it runs on B (A-21).
 3. With both resumed and one idle runner on each, start two such jobs within a minute: one runs on each host (A-22).
 4. Hosts of different architectures: read the warning on both cards; run the job a few times and record which architecture each run printed (A-23).
+
+### Part 3c — The availability heartbeat with two hosts (A-24 to A-26; only if the heartbeat is used)
+
+Needs the two hosts of Part 3b under one extra label, and the heartbeat workflow of [docs/availability-heartbeat.md](../../docs/availability-heartbeat.md) with `runs-on: [self-hosted, <that label>]` on the default branch.
+
+1. Read the App's permissions in GitHub: Actions is Read-only. Turn the heartbeat on in Settings with the workflow file, an interval of 5 minutes and the label: Settings shows the notice and the line says the heartbeat is stopped. The App's owner adds "Actions: Read and write" and the account approves it; choose **Try again** (A-26).
+2. Watch the workflow's runs for three intervals: each dispatched tick is taken by a runner of one host and succeeds, and the next is dispatched one interval later (A-24).
+3. Drain one host: the ticks go on. Drain the other: none is dispatched, and the line reads "every host is drained among those that carry the label …". Resume one: the next tick is dispatched (A-25).
 
 ### Part 4 — Independence (A-05, A-06, A-09, A-10, A-11, A-13)
 

@@ -194,6 +194,20 @@
 - [x] T131 Update `README.md`, `docs/operator-guide.md`, `docs/mac-worker.md` and `docs/linux-worker.md`: two hosts under one label; mixed architectures and `RUNNER_ARCH`; replacing an existing runner by reusing its label, as a deployment label or as an extra label (FR-075, FR-067)
 - [x] T132 Update this feature's documents: spec (FR-071 to FR-076, the owner's decision), `data-model.md`, `contracts/labels.md`, `contracts/operator-api.md`, `quickstart.md`, and the evidence files with live checks A-20 to A-23, each **LIVE VALIDATION PENDING** (FR-046)
 
+### Phase 8c: The availability heartbeat over several hosts (merged from the single-host line on 2026-12-27; still increment A, 0.6.0, no migration)
+
+**Goal**: the heartbeat written for one Mac is dispatched while any one host can take it. **Independent test**: two stand-in hosts, one drained — it still dispatches; a label set and only the host without it idle — it does not; both out of contact — it does not.
+
+- [x] T133 Merge the heartbeat (setting, tick, routes, snapshot, GitHub port, dashboard line, Settings form, guide) into the pool, keeping version 0.6.0 and both sides' tests; documents say it arrives in 0.6.0 (FR-082)
+- [x] T134 In `src/core/heartbeat.ts` replace the single pool's condition by `hostsStanding`: one host that can take work is enough, over `hostAvailability` of every counted host; tests in `tests/integration/heartbeat-pool.test.ts` (FR-077)
+- [x] T135 Add `label` to `HeartbeatSetting` (`shared/heartbeat.ts`, `src/db/heartbeat.ts`, `PUT /api/heartbeat`): validated by `isValidHeartbeatLabel`, `422 invalid_heartbeat` with `field: "label"`, kept when left out, cleared by empty; counted hosts are those with an offering whose labels contain it; withheld from the redacted export unless names are asked for; tests in `src/routes/heartbeat.test.ts`, `shared/heartbeat.test.ts`, `tests/integration/heartbeat-pool.test.ts` (FR-078)
+- [x] T136 One reason across hosts: `everyHost` on `HeartbeatView`, `label_unmatched`, and the phrases of `heartbeatReasonText`; logged once when it changes; tests in `shared/heartbeat.test.ts` and `tests/integration/heartbeat-pool.test.ts` (FR-079)
+- [x] T137 `setHeartbeat` keeps when this server last dispatched, so that a save cannot dispatch inside the interval; tests in `tests/integration/heartbeat-pool.test.ts` "saving the setting never brings a dispatch forward" (FR-080)
+- [x] T138 `APP_PERMISSIONS` in `src/routes/github-app.ts` asks for `actions: read` again; the optional-permission notice in `frontend/src/components/InstallationsSection.tsx` appears only while the heartbeat is on; tests in `src/routes/github-app.test.ts` and `InstallationsSection.test.tsx` (FR-081)
+- [x] T139 [P] `HeartbeatLine.tsx`, `HeartbeatSettings.tsx`, `heartbeatText.ts`: "host" wording, the label field with which hosts carry what was typed, why to set it; tests beside each (FR-078, FR-079)
+- [x] T140 `tests/integration/upgrade.test.ts`: a 0.5.0 and a 0.5.1 database have the heartbeat off; a setting stored without a label is read after migration 7; the upgraded Mac's heartbeat is dispatched (FR-082)
+- [x] T141 Update `docs/availability-heartbeat.md` (hosts, the label, the permission), `README.md`, `docs/operator-guide.md`, `docs/deploy/standalone.md`, `SECURITY.md`, and this feature's documents with live checks A-24 to A-26, each **LIVE VALIDATION PENDING** (FR-046)
+
 **Checkpoint — increment A is releasable as 0.6.0.** Live acceptance: `quickstart.md` section B.
 
 ---
