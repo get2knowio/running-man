@@ -45,6 +45,9 @@ COPY --from=backend-deps /app/node_modules ./node_modules
 COPY src/ ./src/
 COPY shared/ ./shared/
 COPY package.json ./
+# The checksums of the files published with this version (009): the release workflow puts
+# SHA256SUMS here before the build. No script and no worker is copied into the image.
+COPY release/ ./release/
 
 # Copy frontend build output
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist

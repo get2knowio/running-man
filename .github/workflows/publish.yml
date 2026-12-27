@@ -1,33 +1,64 @@
 name: Publish Docker Image
 
-# Builds and publishes one tagged version: the image, then the worker binaries
-# (macOS ARM64, Linux x64, Linux ARM64) with their checksums on
-# the release. Runs when a release is published by hand, and is called by
-# release.yml (a release created by a workflow does not trigger this one).
+# Builds and publishes one version, for a release that is still a DRAFT:
+#   1. the workers (macOS ARM64, Linux x64, Linux x64 baseline, Linux ARM64), the setup script and
+#      their checksums, with a build attestation for each;
+#   2. the image, which carries that checksum file (release/SHA256SUMS) and nothing executable of the worker's;
+#   3. every file uploaded to the draft, and only then the release published.
+# Nothing is ever uploaded to a published release, so the repository's releases can be immutable.
+# Called by release.yml, or started by hand for a draft that a failed run left behind. It does not
+# run when a release is published in the GitHub interface, and it refuses one that is already published.
 on:
-  release:
-    types:
-      - published
   workflow_call:
     inputs:
       tag:
-        description: The release tag to build, e.g. v0.4.0
+        description: The tag of the draft release to build, e.g. v0.8.0
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag of the draft release to build, e.g. v0.8.0
         required: true
         type: string
 
 env:
   REGISTRY: ghcr.io
-  TAG: ${{ inputs.tag || github.event.release.tag_name }}
+  TAG: ${{ inputs.tag }}
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  # A draft has no tag yet: the commit it is for is read from the draft itself.
+  draft:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      ref: ${{ steps.draft.outputs.ref }}
+    steps:
+      - name: Find the draft and the commit it is for
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! found=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish --jq '[.isDraft, .targetCommitish] | @tsv'); then
+            echo "There is no release $TAG. release.yml creates the draft." >&2
+            exit 1
+          fi
+          if [ "$(printf '%s' "$found" | cut -f1)" != "true" ]; then
+            echo "$TAG is already published. A published release is never changed; raise the version." >&2
+            exit 1
+          fi
+          echo "ref=$(printf '%s' "$found" | cut -f2)" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: draft
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ needs.draft.outputs.ref }}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -50,8 +81,62 @@ jobs:
       - name: Run frontend tests
         run: cd frontend && bun run test
 
+  worker:
+    needs: [draft, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.draft.outputs.ref }}
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # darwin-arm64 keeps the name it has always had; the Linux ones say what they are for.
+      - name: Build the workers (darwin-arm64, linux-x64, linux-x64-baseline, linux-arm64)
+        run: bun run build:worker
+
+      # The setup script is published byte for byte as it is in the repository at this commit.
+      - name: Add the setup script
+        run: cp scripts/install.sh dist/install.sh
+
+      - name: Write the checksums
+        working-directory: dist
+        run: sha256sum running-man-worker running-man-worker-linux-x64 running-man-worker-linux-x64-baseline running-man-worker-linux-arm64 install.sh > SHA256SUMS
+
+      - name: Attest where the files were built
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/running-man-worker
+            dist/running-man-worker-linux-x64
+            dist/running-man-worker-linux-x64-baseline
+            dist/running-man-worker-linux-arm64
+            dist/install.sh
+
+      - name: Keep the files for the image and the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          if-no-files-found: error
+          path: |
+            dist/running-man-worker
+            dist/running-man-worker-linux-x64
+            dist/running-man-worker-linux-x64-baseline
+            dist/running-man-worker-linux-arm64
+            dist/install.sh
+            dist/SHA256SUMS
+
   publish:
-    needs: test
+    needs: [draft, worker]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -60,7 +145,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ needs.draft.outputs.ref }}
+
+      - name: Fetch the release files
+        uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: dist
+
+      # The image carries the checksums of what is published with it — and no copy of the script or a worker.
+      - name: Put the checksum file where the image is built from
+        run: cp dist/SHA256SUMS release/SHA256SUMS
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -97,36 +192,42 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  worker:
-    needs: test
+  # Last: every file goes onto the draft, the draft is looked at, and only then is it published.
+  release:
+    needs: [draft, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Fetch the release files
+        uses: actions/download-artifact@v4
         with:
-          ref: ${{ env.TAG }}
+          name: release-files
+          path: dist
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      # darwin-arm64 keeps the name it has always had; the Linux ones say what they are for.
-      - name: Build the workers (darwin-arm64, linux-x64, linux-x64-baseline, linux-arm64)
-        run: bun run build:worker
-
-      - name: Write the checksums
-        working-directory: dist
-        run: sha256sum running-man-worker running-man-worker-linux-x64 running-man-worker-linux-x64-baseline running-man-worker-linux-arm64 > SHA256SUMS
-
-      - name: Upload release assets
+      - name: Upload release assets to the draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload "$TAG" \
             dist/running-man-worker dist/running-man-worker-linux-x64 dist/running-man-worker-linux-x64-baseline \
-            dist/running-man-worker-linux-arm64 dist/SHA256SUMS \
+            dist/running-man-worker-linux-arm64 dist/install.sh dist/SHA256SUMS \
             --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Check that the draft holds exactly those files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          have=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | sort | join(" ")')
+          want="SHA256SUMS install.sh running-man-worker running-man-worker-linux-arm64 running-man-worker-linux-x64 running-man-worker-linux-x64-baseline"
+          if [ "$have" != "$want" ]; then
+            echo "The draft holds: $have" >&2
+            echo "It must hold:    $want" >&2
+            exit 1
+          fi
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

@@ -3,8 +3,11 @@
  * uploaded by the publish workflow, and the x64 worker is also built for CPUs without AVX2.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { RELEASE_FILES } from "../shared/release";
+import { VERSION } from "../shared/version";
 
 const root = join(import.meta.dir, "..");
 const scripts: Record<string, string> = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts;
@@ -24,13 +27,17 @@ describe("the worker binaries of a release", () => {
     expect(scripts["build:worker"]).toBe("bun run build:worker:darwin && bun run build:worker:linux");
   });
 
-  test("every binary the build writes is in SHA256SUMS and among the uploaded assets, and nothing else is", () => {
-    const names = built.map((entry) => entry.file);
+  test("every binary the build writes, and the setup script, is in SHA256SUMS and among the uploaded assets, and nothing else is", () => {
+    // 0.8.0 (009): the setup script is published and checksummed with the workers.
+    const names = [...built.map((entry) => entry.file), "install.sh"];
     const summed = publish.match(/sha256sum (.+) > SHA256SUMS/)![1]!.split(/\s+/);
     expect(summed).toEqual(names);
     const upload = publish.slice(publish.indexOf('gh release upload "$TAG"'), publish.indexOf("--clobber"));
     const uploaded = [...upload.matchAll(/dist\/(\S+)/g)].map((match) => match[1]!);
     expect(uploaded).toEqual([...names, "SHA256SUMS"]);
+    expect([...uploaded].sort()).toEqual([...RELEASE_FILES, "SHA256SUMS"].sort());
+    // What the workflow requires the draft to hold before it publishes it.
+    expect(publish.match(/want="(.+)"/)![1]!.split(" ")).toEqual([...RELEASE_FILES, "SHA256SUMS"].sort());
   });
 
   test("the guides name the baseline build and how to tell which one a machine needs", () => {
@@ -40,5 +47,64 @@ describe("the worker binaries of a release", () => {
       expect(text).toContain("grep -c avx2 /proc/cpuinfo");
     }
     expect(readFileSync(join(root, "docs/releasing.md"), "utf8")).toContain("| `running-man-worker-linux-x64-baseline` |");
+  });
+});
+
+describe("a release is complete before it is published (009)", () => {
+  const release = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");
+  const dockerfile = readFileSync(join(root, "Dockerfile"), "utf8");
+
+  test("release.yml creates a draft, and publish.yml no longer runs when a release is published by hand", () => {
+    expect(release).toMatch(/gh release create "\$TAG" --repo "\$GITHUB_REPOSITORY" --draft/);
+    const triggers = publish.slice(publish.indexOf("\non:"), publish.indexOf("\nenv:"));
+    expect(triggers).toContain("workflow_call:");
+    expect(triggers).toContain("workflow_dispatch:");
+    expect(triggers).not.toMatch(/^\s+release:/m);
+    expect(publish).not.toContain("github.event.release");
+    // A release that is already published is refused, not changed.
+    expect(publish).toContain("is already published");
+  });
+
+  test("the files are uploaded to the draft, checked, and only then is it published; nothing is uploaded afterwards", () => {
+    const upload = publish.indexOf('gh release upload "$TAG"');
+    const check = publish.indexOf("Check that the draft holds exactly those files");
+    const published = publish.indexOf('gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false');
+    expect(upload).toBeGreaterThan(-1);
+    expect(check).toBeGreaterThan(upload);
+    expect(published).toBeGreaterThan(check);
+    expect(publish.match(/gh release upload/g)).toHaveLength(1);
+    expect(publish.slice(published)).not.toMatch(/gh release (upload|create)|upload-artifact/);
+    // The image is built before the release is published, from the same checksum file.
+    expect(publish.indexOf("cp dist/SHA256SUMS release/SHA256SUMS")).toBeGreaterThan(publish.indexOf("sha256sum running-man-worker"));
+    expect(publish.indexOf("Build and push Docker image")).toBeLessThan(upload);
+  });
+
+  test("a draft has no tag: every checkout is of the commit the draft names", () => {
+    const refs = [...publish.matchAll(/^\s+ref: (\$.+)$/gm)].map((match) => match[1]).filter((ref) => !ref!.includes("steps.draft"));
+    expect(refs.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(refs)).toEqual(new Set(["${{ needs.draft.outputs.ref }}"]));
+  });
+
+  test("each published file but the checksum file has a build attestation, with no secret beyond the workflow's own token", () => {
+    const attested = publish.slice(publish.indexOf("actions/attest-build-provenance"), publish.indexOf("Keep the files for the image and the release"));
+    expect([...attested.matchAll(/dist\/(\S+)/g)].map((match) => match[1]!).sort()).toEqual([...RELEASE_FILES].sort());
+    expect(publish).toContain("id-token: write");
+    expect(publish).toContain("attestations: write");
+    expect(release).toContain("attestations: write");
+    expect([...`${publish}${release}`.matchAll(/secrets\.(\w+)/g)].map((match) => match[1])).toEqual(["GITHUB_TOKEN"]);
+  });
+
+  test("the image carries the checksum file and nothing executable of the worker's", () => {
+    expect(dockerfile).toContain("COPY release/ ./release/");
+    expect(dockerfile).not.toMatch(/COPY\s+(scripts|dist|worker)\b/);
+    // In a checkout the directory holds its explanation only: a development server states no checksum.
+    expect(readdirSync(join(root, "release"))).toEqual(["README.md"]);
+  });
+
+  test("the setup script names this version, and no route of the server answers with a script or the manifest", () => {
+    expect(readFileSync(join(root, "scripts/install.sh"), "utf8")).toContain(`\nVERSION="${VERSION}"\n`);
+    const sources = ["src/routes/api.ts", "src/routes/worker.ts", "src/server.ts", "src/app.ts"].filter((file) => existsSync(join(root, file))).map((file) => readFileSync(join(root, file), "utf8")).join("\n");
+    expect(sources).not.toMatch(/install\.sh|scripts\//);
+    expect(sources).not.toMatch(/text\/x-sh|application\/x-sh/);
   });
 });

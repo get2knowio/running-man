@@ -12,6 +12,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { sentence, stepLine, type ReasonCode, type StepRecord } from "../shared/lifecycle";
 import { VERSION } from "../shared/version";
+import { createHarness } from "../tests/support";
 
 const SCRIPT = join(import.meta.dir, "install.sh");
 /** The system's own tools, wherever the caller's PATH would have led. */
@@ -60,7 +61,7 @@ const goodRelease = (text = worker()): Record<string, string> => ({
   SHA256SUMS: ASSETS.map((asset) => `${sha(text)}  ${asset}\n`).join("") + `${sha(TEXT)}  install.sh\n`,
 });
 
-async function run(shell: string[], scene: Scene = {}, script = SCRIPT) {
+async function run(shell: string[], scene: Scene = {}, script = SCRIPT, line?: string) {
   const home = mkdtempSync(join(tmpdir(), "rm-install-"));
   const [bin, root, tmp] = [join(home, "bin"), join(home, "root"), join(home, "tmp")];
   for (const dir of [bin, tmp, join(root, "proc")]) mkdirSync(dir, { recursive: true });
@@ -78,7 +79,9 @@ async function run(shell: string[], scene: Scene = {}, script = SCRIPT) {
   release = scene.release === undefined ? goodRelease() : scene.release;
   served.length = 0;
   const record = join(home, "record");
-  const child = Bun.spawn([which(shell[0]!)!, ...shell.slice(1), script], {
+  // The dashboard's line starts the script with `sh`: here the shell under test.
+  if (line !== undefined) program("sh", `exec ${which(shell[0]!)} ${shell.slice(1).join(" ")} "$@"`);
+  const child = Bun.spawn(line === undefined ? [which(shell[0]!)!, ...shell.slice(1), script] : [which(shell[0]!)!, ...shell.slice(1), "-c", line], {
     env: { PATH: bin, HOME: home, TMPDIR: tmp, RECORD: record, RUNNING_MAN_ROOT: root, RUNNING_MAN_RELEASE_BASE: `http://127.0.0.1:${server.port}`, ...scene.env },
     stdin: "ignore",
     stdout: "pipe",
@@ -259,5 +262,65 @@ describe.each(SHELLS)("install.sh under %s %s", (...given) => {
       expect(result.left).toEqual([]);
       expect(result.record).toBeNull();
     }
+  });
+
+  describe("the line the dashboard shows", () => {
+    const offer = async (files: Record<string, string>) => {
+      const manifest = join(mkdtempSync(join(tmpdir(), "rm-manifest-")), "SHA256SUMS");
+      writeFileSync(manifest, files.SHA256SUMS!);
+      const h = createHarness({ env: { RELEASE_MANIFEST: manifest } });
+      const made = await h.json(h.operator("POST", "/api/pairing", {}));
+      // The line names the project's release; here the same path on this machine's file server.
+      const local = (text: string) => text.replace("https://github.com/get2knowio/running-man/releases/download", `http://127.0.0.1:${server.port}`);
+      return { token: made.token as string, setup: made.setup, line: local(made.setup.oneLine.linux), ask: local(made.setup.askOnMachine.linux) };
+    };
+
+    test("fetches the script, checks it against the checksum the server states, and only then runs it — to a paired worker's standard input", async () => {
+      const files: Record<string, string> = { ...goodRelease(), "install.sh": TEXT };
+      const { token, setup, line } = await offer(files);
+      expect(setup).toMatchObject({ available: true, version: VERSION, scriptSha256: sha(TEXT), sumsSha256: sha(files.SHA256SUMS!) });
+      expect(setup.scriptUrl).toBe(`https://github.com/get2knowio/running-man/releases/download/v${VERSION}/install.sh`);
+      // The line holds no address of the Running Man server: nothing executable comes from it.
+      expect(line).not.toContain("rm.example.com");
+      const result = await run(shell, { release: files }, SCRIPT, line);
+      expect(result.stderr).toBe("");
+      expect(result.exitCode).toBe(0);
+      expect(result.served).toEqual([`/v${VERSION}/install.sh`, `/v${VERSION}/SHA256SUMS`, `/v${VERSION}/running-man-worker-linux-x64`]);
+      expect(result.lines[3]).toContain("SHA256SUMS is the one this server was built with");
+      expect(result.record).toContain(`pair-in-env:unset\nstdin:${token}\n`);
+      expect(result.record).toContain("[--code-stdin]");
+      expect(result.record).not.toContain(`[${token}]`);
+      expect(result.stdout).not.toContain(token);
+    });
+
+    test("a script that is not the one the server's checksum names is never run", async () => {
+      const files: Record<string, string> = { ...goodRelease(), "install.sh": TEXT };
+      const { line } = await offer(files);
+      const result = await run(shell, { release: { ...files, "install.sh": `${TEXT}\necho tampered\n` } }, SCRIPT, line);
+      expect(result.exitCode).not.toBe(0);
+      expect(result.served).toEqual([`/v${VERSION}/install.sh`]);
+      expect(result.stdout).toBe("");
+      expect(result.record).toBeNull();
+    });
+
+    test("a release whose checksum file is not the one the server was built with is refused by the script", async () => {
+      const files: Record<string, string> = { ...goodRelease(), "install.sh": TEXT };
+      const { line } = await offer(files);
+      const other = goodRelease(worker() + "# rebuilt\n");
+      const result = await run(shell, { release: { ...other, "install.sh": TEXT } }, SCRIPT, line);
+      expect(result.exitCode).toBe(2);
+      expect(result.lines.at(-1)).toContain("[server_checksum_mismatch]");
+      expect(result.record).toBeNull();
+    });
+
+    test("the form without the token leaves the asking to the worker", async () => {
+      const files: Record<string, string> = { ...goodRelease(), "install.sh": TEXT };
+      const { token, ask } = await offer(files);
+      expect(ask).not.toContain(token);
+      expect(ask).not.toContain("RUNNING_MAN_PAIR");
+      const result = await run(shell, { release: files }, SCRIPT, ask);
+      expect(result.exitCode).toBe(0);
+      expect(result.record).not.toContain("--code-stdin");
+    });
   });
 });

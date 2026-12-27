@@ -51,7 +51,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+          # A draft: nothing is published, and no tag exists, until every file is on it (publish.yml).
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft \
             --target "$GITHUB_SHA" --title "$TAG" --generate-notes
 
   publish:
@@ -59,6 +60,9 @@ jobs:
     permissions:
       contents: write
       packages: write
+      # For the build attestations of the workers and the setup script.
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/publish.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
