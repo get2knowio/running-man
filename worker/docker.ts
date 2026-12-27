@@ -100,10 +100,13 @@ export function createDocker(runner: CommandRunner) {
           ...(launch.limits.memoryBytes === null
             ? []
             : ["--memory", String(launch.limits.memoryBytes), "--memory-swap", String(launch.limits.memoryBytes)]),
+          // Named as the entrypoint, not as the command: an image with an
+          // entrypoint of its own would otherwise receive this path as an argument.
+          "--entrypoint",
+          RUNNER_ENTRY_SCRIPT,
           "-e",
           JIT_CONFIG_ENV,
           launch.imageId,
-          RUNNER_ENTRY_SCRIPT,
         ],
         { [JIT_CONFIG_ENV]: launch.jitConfig }
       ),

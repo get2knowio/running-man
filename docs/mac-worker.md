@@ -247,6 +247,16 @@ other three, is picked up.
   and `resources --cpus <n> --memory <size>` sets the rest.
 - A locally built runner image that is not published anywhere works: the worker
   pulls an image only when it is absent, or present for another platform.
+- The image must hold the Actions runner at `/home/runner`, as GitHub's own
+  image does. The worker starts `/home/runner/run.sh` as the entrypoint and
+  passes the one-job configuration in the container's environment, so an
+  entrypoint the image defines for itself is not run, and whatever it set up
+  (an environment variable, for instance) has to come from the image or the
+  workflow instead.
+- The setup actions' caches are compressed with `zstd` when the runner has it.
+  GitHub's own runner image does not install `zstd` (read from its Dockerfile,
+  not run), so caches saved elsewhere may not be found. With hardening on a job
+  cannot install it either: use an image that includes it.
 
 ## Run as a login service
 
@@ -311,7 +321,8 @@ docker run --rm --name <name> --platform linux/arm64
   --security-opt no-new-privileges --cap-drop ALL
   --cpus 4 --cpuset-cpus 0-3
   --memory 8589934592 --memory-swap 8589934592
-  -e ACTIONS_RUNNER_INPUT_JITCONFIG <image id> /home/runner/run.sh
+  --entrypoint /home/runner/run.sh
+  -e ACTIONS_RUNNER_INPUT_JITCONFIG <image id>
 ```
 
 No host paths or sockets are mounted and nothing is privileged. The runner's

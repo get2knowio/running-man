@@ -250,7 +250,7 @@ export class FakeMac implements CommandRunner {
     if (command === "network" && args[1] === "ls" && probeFilter) {
       return ok([...this.probeNetworks].map(([id, stamp]) => `${id}\t${stamp}\n`).join(""));
     }
-    if (command === "run" && args.includes("--entrypoint")) {
+    if (command === "run" && args[args.indexOf("--entrypoint") + 1] === "/bin/sh") {
       return ok(`path=/home/runner/bin/Runner.Listener\nuname=${this.binary.uname}\nelf=${this.binary.elf}\n`);
     }
     if (command === "run") {

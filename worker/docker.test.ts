@@ -70,7 +70,7 @@ describe("the runner container", () => {
     "--label", "running-man.runner=rnr_a", "--label", "running-man.host=host_1", "--label", `running-man.slot=${slot}`,
     "--network", "rm-rnr_a",
   ];
-  const tail = ["-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", IMAGE, "/home/runner/run.sh"];
+  const tail = ["--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", IMAGE];
   const hardened = ["--security-opt", "no-new-privileges", "--cap-drop", "ALL"];
 
   test("by default is hardened, with a process limit and no CPU or memory limit", async () => {

@@ -73,10 +73,11 @@ describe("run", () => {
       "no-new-privileges",
       "--cap-drop",
       "ALL",
+      "--entrypoint",
+      "/home/runner/run.sh",
       "-e",
       "ACTIONS_RUNNER_INPUT_JITCONFIG",
       "sha256:" + "a".repeat(64),
-      "/home/runner/run.sh",
     ]);
     expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });
 
@@ -366,7 +367,7 @@ describe("run with several runners", () => {
         "docker", "run", "--rm", "--name", name, "--platform", "linux/arm64", "--label", `running-man.runner=${id}`,
         "--label", `running-man.host=${getPairedHost(h.db)!.id}`, "--label", expect.stringMatching(/^running-man\.slot=[01]$/),
         "--network", `rm-${id}`, "--pids-limit", "4096", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
-        "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64), "/home/runner/run.sh",
+        "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64),
       ]);
       expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });
       expect(mac.dockerCalls).toContainEqual(["docker", "network", "create", "--label", `running-man.runner=${id}`, `rm-${id}`]);
@@ -459,7 +460,7 @@ describe("run with several runners", () => {
     let checking = false;
     const run = mac.run.bind(mac);
     mac.run = async (argv, options) => {
-      if (argv[1] === "run" && argv.includes("--entrypoint")) {
+      if (argv[1] === "run" && argv[argv.indexOf("--entrypoint") + 1] === "/bin/sh") {
         checking = true;
         await held;
       }
@@ -611,7 +612,7 @@ describe("run with per-runner limits", () => {
         "--pids-limit", "4096", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
         "--cpus", "4", "--cpuset-cpus", ["0-3", "4-7"][slot]!,
         "--memory", "8589934592", "--memory-swap", "8589934592",
-        "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64), "/home/runner/run.sh",
+        "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64),
       ]);
       expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });
     });
@@ -640,7 +641,7 @@ describe("run with per-runner limits", () => {
       "docker", "run", "--rm", "--name", name, "--platform", "linux/arm64",
       "--label", `running-man.runner=${id}`, "--label", `running-man.host=${getPairedHost(h.db)!.id}`, "--label", "running-man.slot=0",
       "--network", `rm-${id}`, "--pids-limit", "4096",
-      "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64), "/home/runner/run.sh",
+      "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64),
     ]);
     await finish();
   });
