@@ -97,6 +97,13 @@ describe("evaluate", () => {
 });
 
 describe("parseFacts", () => {
+  test("the image's user is kept as read, the empty one included; anything else is left out (#76)", () => {
+    const withUser = (user: unknown) => parseFacts({ ...nativeFacts(), image: { ...nativeFacts().image, user } }).image;
+    expect(withUser("runner").user).toBe("runner");
+    expect(withUser("").user).toBe("");
+    for (const bad of [0, null, undefined, ["root"], "a\nb", "u".repeat(101)]) expect("user" in withUser(bad)).toBe(false);
+  });
+
   test.each([[undefined], [null], [1], ["facts"], [[]], [{}], [{ host: "arm64", errors: "none" }]])("fails closed on %p", (input) => {
     const verdict = evaluate(parseFacts(input));
     expect(verdict.pass).toBe(false);

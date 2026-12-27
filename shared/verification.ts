@@ -64,6 +64,12 @@ export interface Facts {
     os: string | null;
     architecture: string | null;
     pullError: string | null;
+    /**
+     * The user the image is configured to run as (`Config.User`), read from the image and never from
+     * its name. Empty: the image names none, and the engine runs it as root. Null or absent: not read
+     * (a worker before 0.6.1 does not send it).
+     */
+    user?: string | null;
   };
   runnerBinary: {
     path: string | null;
@@ -193,6 +199,8 @@ export function parseFacts(input: unknown): Facts {
       os: str(image.os),
       architecture: str(image.architecture),
       pullError: str(image.pullError),
+      // Empty is a value here: no USER in the image. Anything but plain text is not kept.
+      ...(typeof image.user === "string" && /^[\x20-\x7e]{0,100}$/.test(image.user) ? { user: image.user } : {}),
     },
     runnerBinary: {
       path: str(binary.path),

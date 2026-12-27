@@ -40,6 +40,29 @@ describe('what each runner is given', () => {
   /** A host whose worker is of the given version, as the server shows it. */
   const worker = (version: string) => ({ workerVersion: version, worker: { version, match: false, supported: true } })
 
+  describe("the runner image's user, next to the hardening (#76)", () => {
+    const check = (imageUser: string | null) => ({ pass: true, imageRef: 'ghcr.io/actions/actions-runner:latest', imageId: 'sha256:abc', imageUser, at: 1, reasons: [], stale: false })
+    const hardened = (on: boolean) => ({ cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: on })
+
+    it.each([
+      ['runner', true, 'hardened: yes', 'Runner image user: runner (not root) · read from ghcr.io/actions/actions-runner:latest'],
+      ['', true, 'hardened: yes', "Runner image user: root (the image names no user); hardening takes root's capabilities away"],
+      ['root', false, 'hardened: no', 'Runner image user: root ("root"); hardening is off, so it keeps root\'s usual capabilities'],
+    ])('shows %p as the worker read it from the image', (user, on, hardening, text) => {
+      show(snapshot({ hosts: [hostView({ perRunner: hardened(on), lastCheck: check(user) })] }))
+      expect(row()).toHaveTextContent(hardening)
+      expect(row()).toHaveTextContent(text)
+    })
+
+    it('says "not reported" for a worker that does not send it, and before any check', () => {
+      show(snapshot({ hosts: [hostView({ lastCheck: check(null) })] }))
+      expect(row()).toHaveTextContent('Runner image user: not reported')
+      cleanup()
+      show(snapshot({ hosts: [hostView({ lastCheck: null })] }))
+      expect(row()).toHaveTextContent('Runner image user: not reported')
+    })
+  })
+
   it.each([
     [{ cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true }, '4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes'],
     [{ cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: true }, 'no CPU limit, no memory limit, 4096 processes; hardened: yes'],
@@ -337,7 +360,7 @@ describe('HostCard revocation and checks', () => {
       hosts: [
         hostView({
           worker: { version: '0.3.0', match: false, supported: false },
-          lastCheck: { pass: false, imageRef: 'img:1', imageId: null, at: 1, reasons: ['The image is not ARM64.'], stale: true },
+          lastCheck: { pass: false, imageRef: 'img:1', imageId: null, imageUser: null, at: 1, reasons: ['The image is not ARM64.'], stale: true },
         }),
         linuxHost(),
       ],

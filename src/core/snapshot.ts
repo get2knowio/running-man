@@ -132,6 +132,7 @@ function lastCheck(core: Core, host: Host): HostView["lastCheck"] {
     pass: check.verdict.pass,
     imageRef: host.lastCheck!.imageRef,
     imageId: host.lastCheck!.facts.image.id,
+    imageUser: host.lastCheck!.facts.image.user ?? null,
     at: host.lastCheckAt!,
     reasons: check.verdict.reasons.map((r) => `${r.code}: ${r.message}`),
     stale: host.lastCheckAt! < (host.reconciledAt ?? Infinity),

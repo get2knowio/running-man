@@ -80,6 +80,17 @@ export async function measureCapacity(docker: Docker): Promise<EngineCapacity> {
 }
 
 /**
+ * `Config.User` of an inspected image. An image with no USER instruction has an empty or absent value:
+ * the engine runs it as root, and that is said as empty. Null when the image's configuration cannot be read.
+ */
+export function imageUserOf(inspected: Record<string, unknown>): string | null {
+  const config = inspected.Config;
+  if (typeof config !== "object" || config === null) return null;
+  const user = (config as Record<string, unknown>).User;
+  return user === undefined || user === null ? "" : typeof user === "string" ? user.slice(0, 100) : null;
+}
+
+/**
  * The user an image is configured to run as (`Config.User`), read from the image and
  * never from its name. Empty means root. Null when it cannot be read.
  */
@@ -88,11 +99,8 @@ export async function measureImageUser(docker: Docker, ref: string): Promise<str
   if (inspected.exitCode !== 0) return null;
   try {
     const parsed = JSON.parse(inspected.stdout);
-    const config = (Array.isArray(parsed) ? parsed[0] : parsed)?.Config;
-    if (typeof config !== "object" || config === null) return null;
-    const user = (config as Record<string, unknown>).User;
-    // An image with no USER instruction has an empty or absent value: the engine runs it as root.
-    return user === undefined || user === null ? "" : typeof user === "string" ? user.slice(0, 100) : null;
+    const image = Array.isArray(parsed) ? parsed[0] : parsed;
+    return typeof image === "object" && image !== null ? imageUserOf(image as Record<string, unknown>) : null;
   } catch {
     return null;
   }

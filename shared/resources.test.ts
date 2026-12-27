@@ -7,6 +7,7 @@ import {
   describeRunnerLimits,
   formatBytes,
   freeSlot,
+  imageUserText,
   isRootUser,
   parseCpuset,
   parseMemory,
@@ -191,6 +192,14 @@ describe("sizes and words", () => {
   test("root is told from the configured user, with or without a group", () => {
     for (const user of ["", "0", "root", "0:0", "root:root", "0:123"]) expect(isRootUser(user)).toBe(true);
     for (const user of ["runner", "1001", "1001:123", "runner:docker", "rooty"]) expect(isRootUser(user)).toBe(false);
+  });
+
+  test("the image's user is said beside the hardening, with what hardening means for root (#76)", () => {
+    expect(imageUserText("runner", true)).toBe("runner (not root)");
+    expect(imageUserText("1001:123", false)).toBe("1001:123 (not root)");
+    expect(imageUserText("", true)).toBe("root (the image names no user); hardening takes root's capabilities away");
+    expect(imageUserText("root", false)).toBe('root ("root"); hardening is off, so it keeps root\'s usual capabilities');
+    expect(imageUserText("0:0", null)).toBe('root ("0:0")');
   });
 });
 

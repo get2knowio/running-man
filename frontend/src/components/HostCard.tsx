@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { reportsRunnerLimits, runnerLimitsText } from '../../../shared/resources'
+import { imageUserText, reportsRunnerLimits, runnerLimitsText } from '../../../shared/resources'
 import type { HostView, Snapshot } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
@@ -167,6 +167,11 @@ export default function HostCard({ host }: { host: HostView }) {
                 : reportsRunnerLimits(host.worker.version)
                   ? `not reported: the worker cannot read its own setting, and starts no runner until it can. Run running-man-worker status on the ${noun} to see why.`
                   : 'not reported by the worker (one before 0.5.1 never does)'}
+              <div>
+                {host.lastCheck === null || host.lastCheck.imageUser === null
+                  ? 'Runner image user: not reported (a worker before 0.6.1 never does; otherwise, with the next check).'
+                  : `Runner image user: ${imageUserText(host.lastCheck.imageUser, host.perRunner?.hardened ?? null)} · read from ${host.lastCheck.imageRef}`}
+              </div>
               <div>
                 Set on the {noun} with <code>running-man-worker resources</code> and <code>running-man-worker hardening</code>; it cannot be changed here.
               </div>

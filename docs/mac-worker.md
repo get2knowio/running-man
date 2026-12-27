@@ -174,6 +174,14 @@ WARN  Image user: root (the image names no user); hardening takes root's capabil
 A root image is a warning, not a refusal. With hardening off it would be root in
 the container with Docker's default capabilities.
 
+From 0.6.1 the dashboard shows it too: the host's card says **Runner image
+user** under "Per runner", next to "hardened: yes/no", as the worker read it at
+its latest check ("runner (not root)", or "root (the image names no user)" with
+what hardening means for it). It is sent with the image check the worker makes
+anyway, from the same `docker image inspect`: no extra container, no extra
+command. A worker before 0.6.1 does not send it, and the card says "not
+reported".
+
 ### CPU, memory and processes
 
 Nothing is limited until you say so:

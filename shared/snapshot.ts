@@ -286,6 +286,11 @@ export interface HostView {
     pass: boolean;
     imageRef: string;
     imageId: string | null;
+    /**
+     * The user that image is configured to run as, read from the image by the host's worker. Empty:
+     * the image names none (root). null: not reported (a worker before 0.6.1 never does).
+     */
+    imageUser: string | null;
     at: number;
     reasons: string[];
     /** It predates the last time the host came back. */

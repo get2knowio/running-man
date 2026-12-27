@@ -35,6 +35,21 @@ describe("collectFacts", () => {
     ]);
   });
 
+  test.each([
+    ["an ordinary user", "runner", "runner"],
+    ["a user and group by number", "1001:123", "1001:123"],
+    ["no USER at all, which the engine runs as root", undefined, ""],
+    ["root", "root", "root"],
+  ] as const)("reads the user the image runs as from the image inspection it makes anyway: %s (#76)", async (_name, configured, user) => {
+    const mac = new FakeMac();
+    mac.imageUser = configured;
+    const { facts } = await measure(mac);
+    expect(facts.image.user).toBe(user);
+    // No container and no command more than before: one inspection of the image, and the one probe.
+    expect(mac.dockerCalls.filter((call) => call[1] === "image")).toHaveLength(1);
+    expect(ran(mac)).toHaveLength(1);
+  });
+
   test("pulls linux/arm64 when the image is absent", async () => {
     const mac = new FakeMac();
     mac.images[IMAGE]!.local = null;

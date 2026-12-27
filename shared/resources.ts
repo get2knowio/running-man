@@ -177,6 +177,17 @@ export function freeSlot(taken: Iterable<number>): number {
 /** Whether an image's configured user (`Config.User`) is root: empty, `0`, `root`, with or without a group. */
 export const isRootUser = (user: string): boolean => ["", "0", "root"].includes(user.split(":")[0]!.trim());
 
+/**
+ * The user the runner image runs as, in words, beside "hardened: yes/no": with hardening on, what a job
+ * can do depends on it. `hardened` null: the host has not said.
+ */
+export function imageUserText(user: string, hardened: boolean | null): string {
+  if (!isRootUser(user)) return `${user} (not root)`;
+  const named = user === "" ? "the image names no user" : `"${user}"`;
+  const effect = hardened === null ? "" : hardened ? "; hardening takes root's capabilities away" : "; hardening is off, so it keeps root's usual capabilities";
+  return `root (${named})${effect}`;
+}
+
 /** The first worker that says what each runner is given. */
 export const MIN_LIMITS_WORKER = [0, 5, 1] as const;
 

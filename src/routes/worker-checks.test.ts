@@ -7,6 +7,42 @@ import { getSettings } from "../db/settings";
 
 const imageRef = (db: Parameters<typeof getSettings>[0]) => getSettings(db).runnerImage;
 
+describe("the runner image's user (#76)", () => {
+  const shown = async (h: Parameters<typeof view>[0]) => (await view(h)).host!.lastCheck;
+
+  test.each([
+    ["an ordinary user", "runner"],
+    ["a numeric user and group", "1001:123"],
+    ["no USER in the image, which is root", ""],
+    ["root by name", "root"],
+  ])("is shown as the worker read it from the image: %s", async (_name, user) => {
+    const { h, token } = await ready();
+    const facts = nativeFacts(imageRef(h.db));
+    facts.image.user = user;
+    expect((await checkImage(h, token, imageRef(h.db), facts)).status).toBe(204);
+    expect(await shown(h)).toMatchObject({ pass: true, imageRef: imageRef(h.db), imageUser: user });
+  });
+
+  test("a worker before 0.6.1 says nothing about it, and that is shown as not reported, not as root", async () => {
+    const { h, token } = await ready();
+    const facts = nativeFacts(imageRef(h.db));
+    delete facts.image.user;
+    await checkImage(h, token, imageRef(h.db), facts);
+    expect(await shown(h)).toMatchObject({ pass: true, imageUser: null });
+  });
+
+  test.each([["a number", 0], ["a list", ["root"]], ["text with a control character", "runner\u0000"], ["text that is too long", "u".repeat(101)]])(
+    "%s is not a user: it is not kept, and the check itself still counts",
+    async (_name, user) => {
+      const { h, token } = await ready();
+      const facts = nativeFacts(imageRef(h.db)) as unknown as { image: Record<string, unknown> };
+      facts.image.user = user;
+      expect((await checkImage(h, token, imageRef(h.db), facts as never)).status).toBe(204);
+      expect(await shown(h)).toMatchObject({ pass: true, imageUser: null });
+    }
+  );
+});
+
 describe("isolation", () => {
   const NOT_ISOLATED = { result: "not_isolated", observed: "same network: connection refused; other network: connection refused" } as const;
 
