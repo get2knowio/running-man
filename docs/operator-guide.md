@@ -161,6 +161,10 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.6.2 from 0.6.1: only the web app's look changes (hosts as one
+table of rows that open, long explanations behind a disclosure). No migration;
+workers need no upgrade.
+
 Coming to 0.6.1 from 0.6.0: a patch. Upgrade the server and the workers in
 either order; a 0.6.0 worker works with a 0.6.1 server and the other way round.
 **The database is migrated on start, by one added column** (`extra_labels` on
