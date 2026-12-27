@@ -120,6 +120,71 @@ describe("recovery bodies", () => {
     expect(parseRunnerEvent({ type: "container_exited", exitCode: null })).toEqual({ type: "container_exited", exitCode: null });
     expect(parseRunnerEvent({ type: "container_exited" })).toBeNull();
     expect(parseRunnerEvent({ type: "rerun" })).toBeNull();
+    // 0.5.1: why the Mac declined, when it was not its local maximum. Optional both ways.
+    expect(parseRunnerEvent({ type: "declined", reason: "local_limit" })).toEqual({ type: "declined", reason: "local_limit" });
+    expect(parseRunnerEvent({ type: "declined", reason: "local_limit", detail: "x".repeat(500) })).toEqual({ type: "declined", reason: "local_limit", detail: "x".repeat(400) });
+    expect(parseRunnerEvent({ type: "declined", reason: "local_limit", detail: 7 })).toEqual({ type: "declined", reason: "local_limit" });
+    expect(parseRunnerEvent({ type: "declined", reason: "other", detail: "why" })).toBeNull();
+  });
+});
+
+describe("what each runner is given (0.5.1), in both directions", () => {
+  const perRunner = { cpus: 4, memoryBytes: 8 * 1024 ** 3, pidsLimit: 4096, hardened: true };
+  const engine = { measuredAgoMs: 5, facts: { architecture: "arm64", osType: "linux" }, errors: [] };
+  const poll = { workerVersion: "0.5.1", sessionId: "s".repeat(22), maxRunners: 2, inventoryOk: true, runners: [] };
+  const reconcile = {
+    workerVersion: "0.5.1",
+    sessionId: "s".repeat(22),
+    cause: "start",
+    gapMs: 0,
+    maxRunners: 2,
+    host: { hwOptionalArm64: "1" },
+    engine: { facts: { osType: "linux" }, errors: [] },
+    inventoryOk: true,
+    containers: [],
+    networks: [],
+    launching: [],
+    journal: [],
+  };
+
+  test("a 0.5.1 worker's poll and reconciliation carry it", () => {
+    expect(parsePollRequest({ ...poll, engine: { ...engine, perRunner } }).engine).toEqual({
+      measuredAgoMs: 5,
+      facts: expect.objectContaining({ architecture: "arm64", osType: "linux" }),
+      errors: [],
+      perRunner,
+    });
+    expect(parseReconcileRequest({ ...reconcile, engine: { ...reconcile.engine, perRunner } })!.engine.perRunner).toEqual(perRunner);
+  });
+
+  test("an older worker leaves it out, and everything else reads exactly as before", () => {
+    const parsed = parsePollRequest({ ...poll, workerVersion: "0.5.0", engine });
+    expect(parsed).toMatchObject({ workerVersion: "0.5.0", maxRunners: 2, maxRunnersInvalid: false, inventory: { ok: true, runners: [] } });
+    expect(parsed.engine).not.toBeNull();
+    // Absent, not null or a default: nothing is made up about a Mac that did not say.
+    expect("perRunner" in parsed.engine!).toBe(false);
+    const old = parseReconcileRequest({ ...reconcile, workerVersion: "0.5.0" })!;
+    expect(old).toMatchObject({ workerVersion: "0.5.0", cause: "start", maxRunners: 2, inventoryOk: true });
+    expect("perRunner" in old.engine).toBe(false);
+  });
+
+  test.each([[null], ["4 CPUs"], [{}], [{ ...perRunner, cpus: -1 }], [{ ...perRunner, hardened: "yes" }], [[perRunner]]])(
+    "one that is not valid (%p) is dropped, and the rest of the report is kept",
+    (bad) => {
+      const parsed = parsePollRequest({ ...poll, engine: { ...engine, perRunner: bad } });
+      expect("perRunner" in parsed.engine!).toBe(false);
+      expect(parsed.engine).toMatchObject({ measuredAgoMs: 5, facts: { architecture: "arm64" } });
+      expect(parsed).toMatchObject({ maxRunners: 2, inventory: { ok: true } });
+      const reconciled = parseReconcileRequest({ ...reconcile, engine: { ...reconcile.engine, perRunner: bad } });
+      expect(reconciled).not.toBeNull();
+      expect("perRunner" in reconciled!.engine).toBe(false);
+    }
+  );
+
+  test("only the engine report gains a part: a 0.5.1 body without it is a 0.5.0 body", () => {
+    // What a server before 0.5.1 reads of a report is every field but this one; it picks fields by name and ignores the rest.
+    const { perRunner: _dropped, ...asBefore } = parsePollRequest({ ...poll, engine: { ...engine, perRunner } }).engine!;
+    expect(asBefore).toEqual(parsePollRequest({ ...poll, engine }).engine!);
   });
 });
 

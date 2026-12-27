@@ -1,15 +1,35 @@
 # Recorded worker output
 
-`darwin-cli-0.5.0.txt` is what release 0.5.0's worker printed, and every command it ran, for the
-commands and the eight fake-Mac configurations of `worker/darwin-transcript.ts`. It was made by
-running that same script against a checkout of the 0.5.0 sources:
+Two recordings of what a released worker printed, and of every command it ran, on the eight
+fake-Mac configurations of `worker/darwin-transcript.ts`:
+
+- `darwin-cli-0.5.1.txt`: release 0.5.1, for all twenty-four commands of that script. This is
+  what `worker/darwin-compat.test.ts` holds the current worker to.
+- `darwin-cli-0.5.0.txt`: release 0.5.0, for the first fourteen commands of the script, which
+  were all of it when that recording was made. The same test holds the 0.5.1 recording to it, so
+  that what 0.5.1 changed on a Mac is listed in one place rather than taken on trust.
+
+Each was made by running the script against a checkout of that release's sources:
 
 ```sh
-git archive v0.5.0 | tar -x -C /tmp/rm-0.5.0 && ln -s "$PWD/node_modules" /tmp/rm-0.5.0/node_modules
-cp worker/darwin-transcript.ts /tmp/ && (cd /tmp/rm-0.5.0 && bun /tmp/darwin-transcript.ts /tmp/rm-0.5.0) > worker/testdata/darwin-cli-0.5.0.txt
+git archive v0.5.1 | tar -x -C /tmp/rm-0.5.1 && ln -s "$PWD/node_modules" /tmp/rm-0.5.1/node_modules
+cp worker/darwin-transcript.ts /tmp/ && (cd /tmp/rm-0.5.1 && bun /tmp/darwin-transcript.ts /tmp/rm-0.5.1) > worker/testdata/darwin-cli-0.5.1.txt
 ```
 
-It is a recording against the suite's fake Mac and fake engine, not against a real Mac.
-`worker/darwin-compat.test.ts` holds the current worker to it: on macOS the worker may say more
-than 0.5.0 did (what it offers; the label its runners carry) and may ask the machine which
-operating system it is, and nothing else may differ. Do not regenerate it from a later release.
+The 0.5.1 recording was made from commit `93e4a45` (the merge that released 0.5.1), with the
+script as it is here. The 0.5.0 recording was made the same way from `v0.5.0`, when the script
+ended at its fourteenth command; running today's script against 0.5.0 gives the same lines for
+those fourteen.
+
+They are recordings against the suite's fake Mac and fake engine, not against a real Mac.
+
+What may differ, and nothing else:
+
+- From 0.5.0 to 0.5.1: `status` and `check` say what each runner is given, `check` says which
+  user the image runs as (and reads it from the image), the usage text names `resources` and
+  `hardening`, and the container list asks for the slot label.
+- From 0.5.1 to now: the worker may say what it offers and the label its runners carry, and may
+  ask the machine which operating system it is.
+
+Do not regenerate either from a later release. When a release changes what a Mac's operator
+reads, record that release beside these and list what it changed in the test.

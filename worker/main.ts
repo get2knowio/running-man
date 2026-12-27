@@ -7,6 +7,21 @@ import { DEFAULT_RUNNER_IMAGE, isValidImageRef } from "../shared/labels";
 import { decodePairingToken, isLoopbackUrl } from "../shared/protocol";
 import { VERSION } from "../shared/version";
 import { isolationNotMeasured, isolationNotice, isolationSentences, type Isolation, type MachineNoun } from "../shared/isolation";
+import {
+  capacityNote,
+  capacityRefusal,
+  DEFAULT_PIDS_LIMIT,
+  describeRunnerLimits,
+  isCpuCount,
+  isMemoryBytes,
+  isPidsLimit,
+  isRootUser,
+  MAX_PIDS_LIMIT,
+  MIN_PIDS_LIMIT,
+  parseMemory,
+  type EngineCapacity,
+  type RunnerLimits,
+} from "../shared/resources";
 import { checkTitle, evaluateNative, isLinuxHost } from "../shared/verification";
 import { offeringKey } from "../shared/offerings";
 import { createWorkerClient, WorkerApiError, type FetchLike } from "./client";
@@ -21,6 +36,7 @@ import { archOf, collectFacts, measureEngine } from "./facts";
 import { measureIsolation } from "./isolation";
 import { limitPath, readLimit, writeLimit } from "./limits";
 import { CredentialRefused, runLoop } from "./loop";
+import { measureCapacity, measureImageUser, readResources, resourcesPath, writeResources } from "./resources";
 import {
   clearStopped,
   createLogSink,
@@ -79,6 +95,9 @@ const USAGE = `Usage:
   running-man-worker run
   running-man-worker status
   running-man-worker limit [<1-8>]
+  running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]
+  running-man-worker resources --clear
+  running-man-worker hardening [on|off]
   running-man-worker service install|uninstall|start|stop|status
   running-man-worker service logs [-n <lines>]
   running-man-worker cleanup [--yes]
@@ -173,6 +192,32 @@ async function isolationAdvice(io: Io, wanted: number, noun: MachineNoun): Promi
   return `${notice.level === "warning" ? "Warning" : "Note"}: ${notice.text}${how}`;
 }
 
+/** What stands in the way of starting a runner with the stored limits, as far as the engine can be asked now. */
+interface LimitsVerdict {
+  refusal: string | null;
+  note: string | null;
+  /** The engine said nothing at all, so nothing could be compared. The same is asked again before every start. */
+  unasked: boolean;
+  capacity: EngineCapacity | null;
+}
+
+async function limitsVerdict(io: Io, limits: RunnerLimits, slots: number): Promise<LimitsVerdict> {
+  if (limits.cpus === null && limits.memoryBytes === null) return { refusal: null, note: null, unasked: false, capacity: null };
+  const capacity = await measureCapacity(createDocker(io.runner));
+  const unasked = capacity.cpus === null && capacity.memoryBytes === null;
+  return {
+    refusal: unasked ? null : capacityRefusal(limits, slots, capacity),
+    note: capacityNote(limits, slots, capacity),
+    unasked,
+    capacity,
+  };
+}
+
+const UNASKED = "the container engine did not answer, so the per-runner limits could not be checked against what it has. They are checked before every start.";
+
+const HARDENING_OFF =
+  "Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.";
+
 async function check(io: Io, measured: Measured, imageRef: string, asJson: boolean): Promise<number> {
   if (!isValidImageRef(imageRef)) {
     io.err("That is not a valid image reference.");
@@ -191,9 +236,20 @@ async function check(io: Io, measured: Measured, imageRef: string, asJson: boole
     isolation = await measureIsolation(createDocker(io.runner), { imageId: facts.image.id, now, platform: enginePlatform(arch) });
     await saveLastIsolation(io.home, { ...isolation, at: now() }).catch(() => {});
   }
+  // Measured from the image itself, never read from its name.
+  const imageUser = facts.image.id ? await measureImageUser(createDocker(io.runner), facts.image.id) : null;
+  const stored = await readResources(io.home);
+  const fit = stored.problem ? null : await limitsVerdict(io, stored.limits, (await readLimit(io.home)).maxRunners);
+  const limitsRefusal = stored.problem ?? fit?.refusal ?? null;
   if (asJson) {
     const offerings = offered === null ? {} : { offerings: offered.map((offering) => offeringKey(offering)) };
-    io.out(JSON.stringify({ ...facts, ...(isolation ? { isolation } : {}), ...offerings }, null, 2));
+    io.out(
+      JSON.stringify(
+        { ...facts, ...(isolation ? { isolation } : {}), ...offerings, imageUser, perRunner: stored.problem ? null : stored.limits, limitsRefusal },
+        null,
+        2
+      )
+    );
   } else {
     const marks = { pass: "PASS", fail: "FAIL", skipped: "SKIP" } as const;
     for (const result of verdict.checks) {
@@ -202,12 +258,25 @@ async function check(io: Io, measured: Measured, imageRef: string, asJson: boole
     if (isolation) {
       io.out(`${ISOLATION_MARKS[isolation.result]}  ${ISOLATION_TITLE}: ${isolation.result.replace("_", " ")} (${isolation.observed})`);
     }
-    io.out(verdict.pass ? `Ready: this ${platform.noun} can run a native ${enginePlatform(arch)} runner.` : `Refused: ${verdict.reasons[0]!.message}`);
-    // What it reports to the server as offered: measured, never chosen.
+    if (facts.image.id) {
+      if (imageUser === null) io.out("NOTE  Image user: could not be read from the image");
+      else if (isRootUser(imageUser)) {
+        const effect = stored.limits.hardened ? "hardening takes root's capabilities away" : "hardening is off, so it keeps root's usual capabilities";
+        io.out(`WARN  Image user: root (${imageUser === "" ? "the image names no user" : `"${imageUser}"`}); ${effect}. An image with a non-root USER is safer.`);
+      } else io.out(`INFO  Image user: ${imageUser} (not root)`);
+    }
+    io.out(limitsRefusal ? `FAIL  Per-runner limits: ${limitsRefusal}` : `INFO  ${describeRunnerLimits(stored.limits)}`);
+    if (fit?.unasked) io.out(`Note: ${UNASKED}`);
+    if (!limitsRefusal && !stored.limits.hardened) io.out(`Note: ${HARDENING_OFF}`);
+    if (fit?.note && !limitsRefusal) io.out(`Note: ${fit.note}`);
+    // What it reports to the server as offered: measured, never chosen. Said before the verdict, which stays the last thing read.
     if (offered !== null) io.out(`Offers: ${offered.map((offering) => offeringKey(offering)).join(", ") || "nothing (this machine and its engine cannot run a runner natively)"}`);
+    if (!verdict.pass) io.out(`Refused: ${verdict.reasons[0]!.message}`);
+    else if (limitsRefusal) io.out("Refused: no runner is started with these per-runner limits.");
+    else io.out(`Ready: this ${platform.noun} can run a native ${enginePlatform(arch)} runner.`);
     if (isolation && isolation.result !== "isolated") io.out(`${isolation.result === "not_isolated" ? "Warning" : "Note"}: ${isolationSentences(platform.noun)[isolation.result]}`);
   }
-  return verdict.pass ? EXIT.ok : EXIT.checkFailed;
+  return verdict.pass && !limitsRefusal ? EXIT.ok : EXIT.checkFailed;
 }
 
 async function run(io: Io, platform: Platform): Promise<number> {
@@ -257,6 +326,7 @@ async function run(io: Io, platform: Platform): Promise<number> {
       clocks: io.clocks,
       wakeEveryMs: io.wakeEveryMs,
       limit: () => readLimit(io.home),
+      resources: () => readResources(io.home),
       // Only `status` reads these; failing to write them must not end the run.
       onContact: (ok, text) => saveLastContact(io.home, { at: Date.now(), ok, message: text }).catch(() => {}),
       onReconciled: (cause) => saveLastReconciliation(io.home, { at: Date.now(), cause }).catch(() => {}),
@@ -357,6 +427,14 @@ async function limit(io: Io, platform: Platform, value: string | undefined): Pro
       io.err("The limit is a whole number from 1 to 8. Nothing was changed.");
       return EXIT.refused;
     }
+    // More runners at once need more of the engine. Asked of the engine now, where it answers.
+    const stored = await readResources(io.home);
+    const fit = stored.problem ? null : await limitsVerdict(io, stored.limits, Number(value));
+    // Only what this change would cause: a limit that was already too much is for `resources` to say.
+    if (fit?.refusal && fit.capacity && fit.refusal !== capacityRefusal(stored.limits, (await readLimit(io.home)).maxRunners, fit.capacity)) {
+      io.err(`${fit.refusal} Nothing was changed.`);
+      return EXIT.refused;
+    }
     await writeLimit(io.home, Number(value));
     io.out(`This ${platform.noun} now allows at most ${value} runner(s) at once.`);
     // Said, not enforced: how many run together is the Mac owner's decision.
@@ -373,8 +451,95 @@ async function limit(io: Io, platform: Platform, value: string | undefined): Pro
   return EXIT.ok;
 }
 
+/** Prints the stored limits; false when they cannot be read. */
+async function showResources(io: Io): Promise<boolean> {
+  const stored = await readResources(io.home);
+  if (stored.problem) {
+    io.err(stored.problem);
+    return false;
+  }
+  io.out(describeRunnerLimits(stored.limits));
+  if (!stored.limits.hardened) io.out(HARDENING_OFF);
+  return true;
+}
+
+async function resources(io: Io, given: { cpus?: string; memory?: string; pids?: string; clear: boolean }): Promise<number> {
+  const setting = given.cpus !== undefined || given.memory !== undefined || given.pids !== undefined;
+  if (given.clear && setting) {
+    io.err("`--clear` removes the limits; it does not go with `--cpus`, `--memory` or `--pids`. Nothing was changed.");
+    return EXIT.refused;
+  }
+  const stored = await readResources(io.home);
+  if (!given.clear && !setting) {
+    if (!(await showResources(io))) return EXIT.error;
+    io.out(`Stored in: ${resourcesPath(io.home)}`);
+    return EXIT.ok;
+  }
+  // A file that cannot be read is replaced, not built on.
+  const next: RunnerLimits = { ...stored.limits };
+  if (given.clear) Object.assign(next, { cpus: null, memoryBytes: null, pidsLimit: DEFAULT_PIDS_LIMIT });
+  if (given.cpus !== undefined) {
+    const cpus = /^\d+$/.test(given.cpus) ? Number(given.cpus) : null;
+    if (!isCpuCount(cpus)) {
+      io.err("`--cpus` is a whole number of CPUs, 1 or more: each runner is pinned to its own. Nothing was changed.");
+      return EXIT.refused;
+    }
+    next.cpus = cpus;
+  }
+  if (given.memory !== undefined) {
+    const bytes = parseMemory(given.memory);
+    if (!isMemoryBytes(bytes)) {
+      io.err("`--memory` is a size such as 8g or 512m, of at least 6m. Nothing was changed.");
+      return EXIT.refused;
+    }
+    next.memoryBytes = bytes;
+  }
+  if (given.pids !== undefined) {
+    const pids = /^\d+$/.test(given.pids) ? Number(given.pids) : null;
+    if (!isPidsLimit(pids)) {
+      io.err(`\`--pids\` is a whole number from ${MIN_PIDS_LIMIT} to ${MAX_PIDS_LIMIT}. Nothing was changed.`);
+      return EXIT.refused;
+    }
+    next.pidsLimit = pids;
+  }
+  const slots = (await readLimit(io.home)).maxRunners;
+  const fit = await limitsVerdict(io, next, slots);
+  if (fit.refusal) {
+    io.err(`${fit.refusal} Nothing was changed.`);
+    return EXIT.refused;
+  }
+  await writeResources(io.home, next);
+  io.out(describeRunnerLimits(next));
+  io.out("It applies to runners started from now on; those already running keep what they were started with.");
+  if (fit.unasked) io.err(`Note: ${UNASKED}`);
+  if (fit.note) io.err(`Note: ${fit.note}`);
+  return EXIT.ok;
+}
+
+async function hardening(io: Io, value: string | undefined): Promise<number> {
+  if (value === undefined) return (await showResources(io)) ? EXIT.ok : EXIT.error;
+  if (value !== "on" && value !== "off") {
+    io.err("Hardening is `on` or `off`. Nothing was changed.");
+    return EXIT.refused;
+  }
+  const stored = await readResources(io.home);
+  const next = { ...stored.limits, hardened: value === "on" };
+  await writeResources(io.home, next);
+  io.out(
+    value === "on"
+      ? "Hardening is on: runners cannot gain privileges and have no capabilities. `sudo` does not work in them."
+      : HARDENING_OFF
+  );
+  // A file that could not be read is replaced, and whatever CPU or memory limit it was meant to hold is gone.
+  if (stored.problem) io.err(`Note: the stored limits could not be read and were replaced. ${describeRunnerLimits(next)}. Set CPU and memory again with \`running-man-worker resources\` if they were limited.`);
+  io.out("It applies to runners started from now on.");
+  return EXIT.ok;
+}
+
 async function localState(io: Io, noun: MachineNoun): Promise<void> {
   io.out(`Local maximum: ${(await readLimit(io.home)).maxRunners}`);
+  const stored = await readResources(io.home);
+  io.out(stored.problem ? `Per runner: unknown (${stored.problem})` : describeRunnerLimits(stored.limits));
   const isolation = await loadLastIsolation(io.home);
   io.out(
     isolation
@@ -456,6 +621,10 @@ export async function main(argv: string[], io: Io): Promise<number> {
         "token-store": { type: "string" },
         yes: { type: "boolean" },
         lines: { type: "string", short: "n" },
+        cpus: { type: "string" },
+        memory: { type: "string" },
+        pids: { type: "string" },
+        clear: { type: "boolean" },
       },
     });
   } catch (error) {
@@ -499,6 +668,14 @@ export async function main(argv: string[], io: Io): Promise<number> {
         return await limit(io, await measured(), argument);
       case "unpair":
         return await unpair(io, await measured());
+      // What each runner is given is kept in this machine's own files, the same way on macOS
+      // and on Linux: neither command asks the machine or its engine which it is.
+      case "resources":
+        if (positionals.length > 1) break;
+        return await resources(io, { cpus: values.cpus, memory: values.memory, pids: values.pids, clear: values.clear ?? false });
+      case "hardening":
+        if (positionals.length > 2) break;
+        return await hardening(io, argument);
     }
   } catch (error) {
     // Not macOS and not Linux, or not the operating system this program was built for: it does nothing.

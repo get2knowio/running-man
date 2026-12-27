@@ -34,6 +34,53 @@ describe('runner isolation', () => {
   })
 })
 
+describe('what each runner is given', () => {
+  const GIB = 1024 ** 3
+  const row = (name = 'Build Mac') => within(card(name)).getByText('Per runner').nextElementSibling!
+  /** A host whose worker is of the given version, as the server shows it. */
+  const worker = (version: string) => ({ workerVersion: version, worker: { version, match: false, supported: true } })
+
+  it.each([
+    [{ cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true }, '4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes'],
+    [{ cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: true }, 'no CPU limit, no memory limit, 4096 processes; hardened: yes'],
+    [{ cpus: 1, memoryBytes: 512 * 1024 ** 2, pidsLimit: 512, hardened: false }, '1 CPU, 512 MiB, no swap, 512 processes; hardened: no'],
+  ])('shows what the Mac reported', (perRunner, text) => {
+    show(snapshot({ hosts: [hostView({ perRunner })] }))
+    expect(row()).toHaveTextContent(text)
+  })
+
+  it('says when an older worker did not report it', () => {
+    show(snapshot({ hosts: [hostView({ perRunner: null, ...worker('0.5.0') })] }))
+    expect(row()).toHaveTextContent('not reported by the worker (one before 0.5.1 never does)')
+  })
+
+  it.each(['0.5.1', '0.6.0'])('says that a %s worker, which does report it, cannot read its setting, and starts nothing', (version) => {
+    show(snapshot({ hosts: [hostView({ perRunner: null, ...worker(version) })] }))
+    expect(row()).toHaveTextContent('not reported: the worker cannot read its own setting, and starts no runner until it can. Run running-man-worker status on the Mac to see why.')
+  })
+
+  it('is read-only: it names the commands on the Mac and offers nothing to change', () => {
+    show(snapshot({ hosts: [hostView({ perRunner: { cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true } })] }))
+    expect(row()).toHaveTextContent('Set on the Mac with running-man-worker resources and running-man-worker hardening; it cannot be changed here.')
+    expect(row().querySelector('input, select, button, textarea')).toBeNull()
+    // Every button of the card: capacity, the host's name and label, and leaving. None changes what a runner is given.
+    expect(within(card('Build Mac')).getAllByRole('button').map((button) => button.textContent)).toEqual(['Set capacity', 'Start', 'Rename or relabel', 'Unpair', 'Revoke'])
+  })
+
+  it('shows each host its own, and says where a Linux host sets it', () => {
+    const mac = { cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true }
+    const linux = { cpus: 2, memoryBytes: null, pidsLimit: 512, hardened: false }
+    show(snapshot({ hosts: [hostView({ perRunner: mac }), linuxHost({ perRunner: linux })] }))
+    expect(row('Build Mac')).toHaveTextContent('4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes')
+    expect(row('rack-01')).toHaveTextContent('2 CPUs, no memory limit, 512 processes; hardened: no')
+    expect(row('rack-01')).toHaveTextContent('Set on the host with running-man-worker resources and running-man-worker hardening; it cannot be changed here.')
+    cleanup()
+    show(snapshot({ hosts: [hostView({ perRunner: mac }), linuxHost({ perRunner: null })] }))
+    expect(row('Build Mac')).toHaveTextContent('4 CPUs, 8 GiB')
+    expect(row('rack-01')).toHaveTextContent('Run running-man-worker status on the host to see why.')
+  })
+})
+
 describe('HostCard', () => {
   it('shows the measured host, its label and whether it is in contact', () => {
     show(snapshot())

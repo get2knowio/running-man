@@ -22,6 +22,8 @@ export interface FakeContainer {
   /** Empty for a container that carries no mark. */
   runnerId: string;
   hostId?: string;
+  /** The slot mark, as labelled. */
+  slot?: string;
   /** Set once it has stopped but is still listed. */
   exited?: number;
   exit: (code: number) => void;
@@ -30,7 +32,9 @@ export interface FakeContainer {
 export class FakeMac implements CommandRunner {
   host = { hwOptionalArm64: "1" as string | null, unameM: "arm64", procTranslated: "0" as string | null, chip: "Apple M2" };
   endpoint = "unix:///Users/someone/.docker/run/docker.sock";
-  engine = { OSType: "linux", Architecture: "aarch64", ServerVersion: "29.1.0" };
+  engine: Record<string, unknown> = { OSType: "linux", Architecture: "aarch64", ServerVersion: "29.1.0", NCPU: 10, MemTotal: 16 * 1024 ** 3 };
+  /** `Config.User` of every image; undefined for an image built with no USER. */
+  imageUser: string | undefined = "runner";
   images: Record<string, FakeImage> = { "ghcr.io/actions/actions-runner:latest": { local: "arm64", remote: ["amd64", "arm64"] } };
   binary = { uname: "aarch64", elf: " b7 00" };
   /** The id of the local image, which a pull of a moved tag changes. */
@@ -109,7 +113,7 @@ export class FakeMac implements CommandRunner {
   }
 
   /** A container that is on the Mac before the worker starts. */
-  place(container: { name: string; runnerId: string; hostId?: string; exited?: number }) {
+  place(container: { name: string; runnerId: string; hostId?: string; exited?: number; slot?: string }) {
     const placed: FakeContainer = { id: `c${++this.counter}`, exit: () => {}, ...container };
     this.containers.set(container.name, placed);
     return placed;
@@ -196,10 +200,17 @@ export class FakeMac implements CommandRunner {
     if (command === "info") return ok(JSON.stringify(this.engine));
     if (command === "image") {
       const ref = args[args.length - 1]!;
-      const image = this.images[ref];
+      // By reference, or by the id of the local copy.
+      const image = ref === this.imageId ? Object.values(this.images).find((i) => i.local) : this.images[ref];
       if (!image?.local) return failed(`Error response from daemon: No such image: ${ref}`);
       return ok(
-        JSON.stringify({ Id: this.imageId, RepoDigests: [`${ref}@sha256:${"b".repeat(64)}`], Os: "linux", Architecture: image.local })
+        JSON.stringify({
+          Id: this.imageId,
+          RepoDigests: [`${ref}@sha256:${"b".repeat(64)}`],
+          Os: "linux",
+          Architecture: image.local,
+          Config: this.imageUser === undefined ? {} : { User: this.imageUser },
+        })
       );
     }
     if (command === "pull") {
@@ -247,7 +258,7 @@ export class FakeMac implements CommandRunner {
     if (command === "network" && args[1] === "ls" && probeFilter) {
       return ok([...this.probeNetworks].map(([id, stamp]) => `${id}\t${stamp}\n`).join(""));
     }
-    if (command === "run" && args.includes("--entrypoint")) {
+    if (command === "run" && args[args.indexOf("--entrypoint") + 1] === "/bin/sh") {
       return ok(`path=/home/runner/bin/Runner.Listener\nuname=${this.binary.uname}\nelf=${this.binary.elf}\n`);
     }
     if (command === "run") {
@@ -261,6 +272,7 @@ export class FakeMac implements CommandRunner {
           name,
           runnerId,
           hostId: label("running-man.host"),
+          slot: label("running-man.slot"),
           exit: (code) => resolve({ exitCode: code, stdout: "", stderr: "" }),
         });
       });
@@ -273,7 +285,7 @@ export class FakeMac implements CommandRunner {
           .map((c) => {
             const state = c.exited === undefined ? "running\t" : "exited\t";
             const status = c.exited === undefined ? "Up 5 minutes" : `Exited (${c.exited}) 1 minute ago`;
-            return `${c.id}\t${c.runnerId}\t${state.trim()}\t${c.hostId ?? ""}\t${status}\n`;
+            return `${c.id}\t${c.runnerId}\t${state.trim()}\t${c.hostId ?? ""}\t${status}\t${c.slot ?? ""}\n`;
           })
           .join("")
       );
@@ -342,7 +354,7 @@ export class FakeLinux extends FakeMac {
     this.files = { "/proc/cpuinfo": machine.cpuinfo, "/etc/os-release": machine.osRelease, "/etc/machine-id": machine.machineId };
     this.host = { hwOptionalArm64: null, unameM: machine.unameM, procTranslated: null, chip: machine.chip };
     this.endpoint = "unix:///var/run/docker.sock";
-    this.engine = { OSType: "linux", Architecture: machine.unameM, ServerVersion: "29.1.0" };
+    this.engine = { OSType: "linux", Architecture: machine.unameM, ServerVersion: "29.1.0", NCPU: 10, MemTotal: 16 * 1024 ** 3 };
     const image = arch === "x64" ? "amd64" : "arm64";
     this.images = { "ghcr.io/actions/actions-runner:latest": { local: image, remote: ["amd64", "arm64"] } };
     this.binary = arch === "x64" ? { uname: "x86_64", elf: " 3e 00" } : { uname: "aarch64", elf: " b7 00" };

@@ -1,5 +1,6 @@
 /** The dashboard snapshot (data-model.md). Types only; contains no secrets. */
 import type { Isolation } from "./isolation";
+import type { RunnerLimits } from "./resources";
 import type { CheckResult, Facts, Reason } from "./verification";
 import type { CloudSummary } from "./cloud-view";
 
@@ -258,6 +259,11 @@ export interface HostView {
   /** Measured: by the latest passing runner verification, else at pairing. */
   architecture: { value: string; source: "runner_verification" | "pairing"; verifiedAt: number; runnerId?: string };
   engine: { available: boolean | null; observed: string | null; reason: string | null; reportedAt: number | null };
+  /**
+   * What each runner on this host is given and whether it is hardened, as the host last reported it.
+   * Set on the host only. null when its worker has not said (one before 0.5.1 never does).
+   */
+  perRunner: RunnerLimits | null;
   reconcile: { state: "required" | "in_progress" | "waiting_for_github" | "complete"; reason: string | null; since: number | null };
   /** The latest preflight of this host. */
   lastCheck: {

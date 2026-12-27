@@ -26,15 +26,17 @@ import { WAKE_EVERY_MS } from "../shared/recovery";
 import { evaluateEngine, evaluateNative, type Facts } from "../shared/verification";
 import { normalizeArch, offeringKey, parseOffering, type OfferingArch } from "../shared/offerings";
 import { isolationSentences, type Isolation } from "../shared/isolation";
+import { capacityRefusal, cpusetFor, DEFAULT_RUNNER_LIMITS, freeSlot, isRootUser, type RunnerLimits } from "../shared/resources";
 import { createBackoff } from "./backoff";
 import { WorkerApiError, type WorkerClient } from "./client";
-import { createDocker, jobProcess, parseContainerList, parseNetworkList } from "./docker";
+import { createDocker, jobProcess, parseContainerList, parseNetworkList, parseSlots } from "./docker";
 import type { CommandResult, CommandRunner } from "./exec";
 import { collectFacts, measureEngine, measureImageId } from "./facts";
 import { enginePlatform, measureOfferings, PLATFORMS, type Platform } from "./platform";
 import { measureIsolation } from "./isolation";
 import type { Journal } from "./journal";
 import type { Limit } from "./limits";
+import { measureCapacity, measureImageUser, type StoredResources } from "./resources";
 import { createWakeDetector, systemClocks, type WakeClocks } from "./wake";
 
 export interface LoopDeps {
@@ -57,8 +59,10 @@ export interface LoopDeps {
   onReconciled?: (cause: ReconcileCause) => void | Promise<void>;
   /** Whether runners here can reach each other, each time it has been measured. */
   onIsolation?: (isolation: Isolation) => void | Promise<void>;
-  /** The Mac owner's limit, read before every poll and every start. */
+  /** The machine owner's limit, read before every poll and every start. */
   limit?: () => Promise<Limit>;
+  /** What the machine's owner has each runner given, read before every start and every report. */
+  resources?: () => Promise<StoredResources>;
   /** For pacing measurements and noticing sleep. */
   clocks?: WakeClocks;
   /** How often to look for a sleep; tests make this short. */
@@ -89,6 +93,11 @@ interface Launch {
   started: boolean;
   /** Its container is gone, or will never exist: it no longer counts towards the limit. */
   released: boolean;
+  /**
+   * The slot chosen for a container that the engine may not list yet. Only that gap is
+   * covered from here; a container that exists says which slot it holds itself.
+   */
+  slot: number | null;
   /** Resolves once the end of its container is in the journal. */
   exitKept: Promise<void>;
   keptExit: () => void;
@@ -104,6 +113,7 @@ function newLaunch(runnerId: string, name: string, up: boolean): Launch {
     containerRunning: up,
     started: up,
     released: false,
+    slot: null,
     exitKept: promise,
     keptExit: resolve,
     done: Promise.resolve(),
@@ -120,6 +130,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   const clocks = deps.clocks ?? systemClocks;
   const now = clocks.wall;
   const readLimit = deps.limit ?? (async (): Promise<Limit> => ({ maxRunners: DEFAULT_SLOTS }));
+  const readResources = deps.resources ?? (async (): Promise<StoredResources> => ({ limits: DEFAULT_RUNNER_LIMITS }));
   const launches = new Map<string, Launch>();
   let engineMeasuredAt: number | null = null;
   let limitWarning: string | undefined;
@@ -169,6 +180,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     if (said !== offeredSaid) log(`This ${machine} offers: ${said}.`);
     offeredSaid = said;
   }
+  /** The image and its user that were last said in the log. */
+  let imageUserSaid: string | null = null;
+  let resourcesProblem: string | undefined;
   /** The last isolation result that was said in the log. */
   let isolationSaid: Isolation["result"] | null = null;
   /** Ended to cut short whatever is being waited for, after a sleep. */
@@ -203,6 +217,40 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     if (current.warning && current.warning !== limitWarning) log(`Warning: ${current.warning}`);
     limitWarning = current.warning;
     return current.maxRunners;
+  }
+
+  /** What each runner is given, for the server to show; nothing when the setting cannot be read. */
+  async function perRunner(): Promise<{ perRunner?: RunnerLimits }> {
+    const current = await readResources();
+    if (current.problem && current.problem !== resourcesProblem) log(`Warning: ${current.problem}`);
+    resourcesProblem = current.problem;
+    return current.problem ? {} : { perRunner: current.limits };
+  }
+
+  /**
+   * The slot and limits for one container, or why it must not be started. The slots in
+   * use are read from the containers the engine lists, so that a worker that has just
+   * started sees what an earlier one left running.
+   */
+  async function place(self: Launch): Promise<{ slot: number; limits: RunnerLimits } | { refused: string }> {
+    const { limits, problem } = await readResources();
+    if (problem) return { refused: problem };
+    const limited = limits.cpus !== null || limits.memoryBytes !== null;
+    const capacity = limited ? await measureCapacity(docker) : null;
+    const refusal = capacity && capacityRefusal(limits, await maxRunners(), capacity);
+    if (refusal) return { refused: refusal };
+    const listed = await docker.list();
+    if (listed.exitCode !== 0) return { refused: "the containers already here cannot be listed, so no free slot can be chosen" };
+    // Nothing is awaited between choosing and marking: two launches cannot choose the same.
+    const reserved = [...launches.values()].flatMap((l) => (l.slot !== null && !l.released ? [l.slot] : []));
+    const slot = freeSlot([...parseSlots(listed.stdout), ...reserved]);
+    if (limits.cpus !== null && (slot + 1) * limits.cpus > capacity!.cpus!) {
+      return {
+        refused: `No CPUs are free for another runner: slot ${slot} would be CPUs ${cpusetFor(slot, limits.cpus)}, and the container engine has ${capacity!.cpus}. Runner containers already here hold the lower slots.`,
+      };
+    }
+    self.slot = slot;
+    return { slot, limits };
   }
 
   /** One request; false when it is worth another later. */
@@ -346,9 +394,15 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     if (self.stopRequested) return say("Stopped before launch.");
     // Looked at again: a first image pull takes minutes, in which the owner can lower
     // the limit, and a count the engine did not give is not a count below it.
+    let placed: { slot: number; limits: RunnerLimits } | null = null;
     if (evaluate(facts).pass) {
       const [limit, present] = [await maxRunners(), await occupying()];
       if (present === null || present.size > limit) return decline(start, limit, present === null);
+      // Before the claim as well: this machine knows its own limits, and a claim costs a GitHub
+      // registration. The slot chosen here is held by this launch until it ends.
+      const chosen = await place(self);
+      if ("refused" in chosen) return declineLimits(start, chosen.refused);
+      placed = chosen;
     }
 
     // Claim even after a local refusal: the server decides and records the reason.
@@ -373,7 +427,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       await report(start.id, { type: "start_failed", reason: reason.slice(-400) });
       return cleanUp(start.id, start.name, self);
     }
-    if (self.stopRequested) {
+    if (self.stopRequested || !placed) {
       await report(start.id, { type: "container_exited", exitCode: 0 });
       return cleanUp(start.id, start.name, self);
     }
@@ -382,7 +436,8 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     let result: CommandResult | null = null;
     self.containerRunning = true;
     const running = docker
-      .runRunner({ name: start.name, runnerId: start.id, hostId: deps.hostId, imageId, jitConfig, platform: enginePlatform(arch) })
+      // The platform is the one measured for this launch; the slot and limits are this host's own.
+      .runRunner({ name: start.name, runnerId: start.id, hostId: deps.hostId, imageId, jitConfig, platform: enginePlatform(arch), ...placed })
       .then((r) => (result = r));
 
     // `docker run` stays attached, so look for the container to report it started.
@@ -419,6 +474,13 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const why = uncounted ? "the containers already here cannot be counted" : `this ${machine} allows at most ${limit} runner(s) at once`;
     log(`${start.name}: Declined: ${why}.`);
     await report(start.id, { type: "declined", reason: "local_limit" });
+  }
+
+  /** Before `claim` too: what this machine's owner set, or what its engine has, does not allow another runner. */
+  async function declineLimits(start: StartRunner, why: string): Promise<void> {
+    log(`${start.name}: Declined: ${why}`);
+    // A server before 0.5.1 reads the reason and ignores the detail.
+    await report(start.id, { type: "declined", reason: "local_limit", detail: why.slice(0, 400) });
   }
 
   /**
@@ -546,7 +608,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         gapMs,
         maxRunners: await maxRunners(),
         host,
-        engine: { facts: engine, errors: errors.filter((e) => e.check.startsWith("engine")) },
+        engine: { facts: engine, errors: errors.filter((e) => e.check.startsWith("engine")), ...(await perRunner()) },
         ...found,
         launching,
         journal: sent,
@@ -623,6 +685,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       } while (begun !== era && !signal.aborted);
       measuring = false;
       lastImage = { ref: imageRef, id: verification.image.id, at: now(), offering };
+      if (verification.image.id) await sayImageUser(imageRef, verification.image.id);
       if (isolation) {
         if (isolation.result !== isolationSaid) log(`${isolationSentences(machine)[isolation.result]} (${isolation.observed})`);
         isolationSaid = isolation.result;
@@ -639,6 +702,24 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         askedAgain = null;
         if (again !== null && !signal.aborted) check(again.imageRef, "requested", again.offering);
       });
+  }
+
+  /** Read from the image, never from its name; said once for each image. */
+  async function sayImageUser(imageRef: string, imageId: string): Promise<void> {
+    const user = await measureImageUser(docker, imageId);
+    const said = `${imageId} ${user}`;
+    if (said === imageUserSaid) return;
+    imageUserSaid = said;
+    if (user === null) log(`Note: could not read which user ${imageRef} runs as.`);
+    else if (!isRootUser(user)) log(`${imageRef} runs as the user "${user}", not as root.`);
+    else {
+      const { limits } = await readResources();
+      log(
+        `Warning: ${imageRef} is configured to run as root. ` +
+          (limits.hardened ? "Hardening takes root's capabilities away in the container." : "Hardening is off, so it has root's usual capabilities in the container.") +
+          " An image with a non-root USER is safer."
+      );
+    }
   }
 
   /** Another image behind the same name is looked at before anything is started from it. */
@@ -724,7 +805,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     noteOfferings(hostFacts, facts, at);
     if (engineOk !== null && ok !== engineOk) owed = { cause: ok ? "engine_restored" : "engine_stopped", gapMs: 0 };
     engineOk = ok;
-    return { measuredAgoMs: Math.max(0, now() - at), facts, errors };
+    return { measuredAgoMs: Math.max(0, now() - at), facts, errors, ...(await perRunner()) };
   }
 
   async function stopAll(): Promise<void> {

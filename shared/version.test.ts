@@ -14,8 +14,15 @@ describe("versions", () => {
     expect(supportsReconcile("0.4.0")).toBe(true);
   });
 
-  test("0.6.0 asks nothing new of the worker either: a 0.4.0 or 0.5.0 worker, which reports no offerings, is still given runners to start", () => {
+  test("0.5.1 asks nothing new of the server or the worker: either may be upgraded first", () => {
+    // What each runner is given travels as an optional part of the engine report (shared/protocol.test.ts).
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(supportsReconcile("0.5.0")).toBe(true);
+  });
+
+  test("0.6.0 asks nothing new of the worker either: a 0.4.0, 0.5.0 or 0.5.1 worker, which reports no offerings, is still given runners to start", () => {
     // The pool of hosts (008) adds only optional fields to the protocol; the least worker that is served does not move.
+    expect(supportsReconcile("0.5.1")).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
     expect(supportsReconcile("0.5.0")).toBe(true);
   });

@@ -241,6 +241,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       lowered ||
       before.maxRunners !== after.maxRunners ||
       wasOk !== isOk ||
+      JSON.stringify(before.engine?.perRunner) !== JSON.stringify(after.engine?.perRunner) ||
       JSON.stringify(before.inventory) !== JSON.stringify(after.inventory);
     if (changed) {
       core.bus.publish();

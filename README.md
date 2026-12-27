@@ -16,9 +16,10 @@ only when you pair it ([runner hosts](docs/hosts.md)).
 - A runner is registered with GitHub only after the measurements for its host pass, takes one job, and is removed. While its host is started, a new one takes its place.
 - Every runner carries five labels — `self-hosted`, the operating system, the architecture, `docker-container` and its host's own label — so a workflow can ask for one host, for a kind of runner on any host, or for any of them. When several runners qualify, GitHub chooses ([labels](docs/hosts.md#labels-how-a-workflow-asks-for-a-host)).
 - For each host you choose how many runners to keep, up to a limit set on that host, and can **Drain** and **Resume** it; the others keep serving ([capacity](docs/capacity.md)).
+- From 0.5.1 each runner container is hardened by default (no new privileges, no capabilities, a process limit), on every host, and a host's owner can give each runner its own CPUs and a memory limit with no swap. It is set on each host, for that host alone, and shown on its card. **`sudo` no longer works in a job unless hardening is turned off on the host** ([what each runner is given](docs/mac-worker.md#what-each-runner-is-given); [on Linux](docs/linux-worker.md#what-each-runner-is-given)).
 - After a host sleeps, or anything restarts, the server asks that host what is really there before starting anything on it, and says when a job was interrupted. Nothing is re-run ([recovery](docs/recovery.md)).
 - This release is deliberately small: one operator, one repository, up to 16 hosts.
-- It is for **trusted workflows only**: a container is not a hardened sandbox.
+- It is for **trusted workflows only**: a container, hardened or not, is not a sandbox for untrusted code.
 
 ## Get started
 

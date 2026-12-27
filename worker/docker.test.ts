@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createDocker, ENGINE_PLATFORMS, parseContainerList, parseNetworkList } from "./docker";
+import { DEFAULT_RUNNER_LIMITS, type RunnerLimits } from "../shared/resources";
+import { createDocker, ENGINE_PLATFORMS, JIT_CONFIG_ENV, parseContainerList, parseNetworkList, parseSlots } from "./docker";
 import { FakeMac } from "./testing";
 
 describe("docker commands", () => {
@@ -30,13 +31,91 @@ describe("docker commands", () => {
     ]);
     expect(parseNetworkList("n1\trnr_a\n")).toEqual([{ networkId: "n1", runnerId: "rnr_a" }]);
   });
+
+  test("reads the slot each listed container holds, and none from one without the mark", () => {
+    const listed = [
+      "abc\trnr_a\trunning\thost_1\tUp 3 minutes\t1",
+      "def\trnr_b\texited\t\tExited (137) 1 minute ago\t0",
+      "ghi\trnr_c\trunning\thost_1\tUp 3 minutes\t",
+      "jkl\trnr_d\trunning\thost_1\tUp 3 minutes\t-1",
+      "mno\trnr_e\trunning\thost_1\tUp 3 minutes\ttwo",
+    ].join("\n");
+    expect(parseSlots(listed)).toEqual([1, 0]);
+    // The list itself reads as before.
+    expect(parseContainerList(listed).map((c) => c.runnerId)).toEqual(["rnr_a", "rnr_b", "rnr_c", "rnr_d", "rnr_e"]);
+    expect(parseContainerList(listed)[1]).toEqual({ containerId: "def", runnerId: "rnr_b", state: "exited", exitCode: 137, hostLabel: null });
+  });
+});
+
+describe("the runner container", () => {
+  const JIT = "the-launch-secret";
+  const IMAGE = "sha256:" + "a".repeat(64);
+  const launch = { name: "rm-test-1", runnerId: "rnr_a", hostId: "host_1", imageId: IMAGE, jitConfig: JIT, platform: "linux/arm64" };
+  const GIB = 1024 ** 3;
+
+  async function argvOf(slot: number, limits: Partial<typeof DEFAULT_RUNNER_LIMITS> = {}, platform = "linux/arm64") {
+    const mac = new FakeMac();
+    // Not awaited: the fake's `docker run` returns when the runner ends.
+    void createDocker(mac).runRunner({ ...launch, platform, slot, limits: { ...DEFAULT_RUNNER_LIMITS, ...limits } });
+    const [call] = mac.calls;
+    // Whatever is asked for, the launch secret travels in the child environment only.
+    expect(call!.env).toEqual({ [JIT_CONFIG_ENV]: JIT });
+    expect(call!.argv.join(" ")).not.toContain(JIT);
+    for (const flag of ["--privileged", "--volume", "--mount", "-v", "--user", "--cap-add"]) expect(call!.argv).not.toContain(flag);
+    return call!.argv;
+  }
+
+  const head = (slot: number, platform = "linux/arm64") => [
+    "docker", "run", "--rm", "--name", "rm-test-1", "--platform", platform,
+    "--label", "running-man.runner=rnr_a", "--label", "running-man.host=host_1", "--label", `running-man.slot=${slot}`,
+    "--network", "rm-rnr_a",
+  ];
+  const tail = ["--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", IMAGE];
+  const hardened = ["--security-opt", "no-new-privileges", "--cap-drop", "ALL"];
+
+  test("by default is hardened, with a process limit and no CPU or memory limit", async () => {
+    expect(await argvOf(0)).toEqual([...head(0), "--pids-limit", "4096", ...hardened, ...tail]);
+  });
+
+  test("with limits set is pinned to its slot's CPUs and given memory with no swap on top", async () => {
+    const limits = { cpus: 4, memoryBytes: 8 * GIB };
+    const resources = (cpuset: string) => ["--cpus", "4", "--cpuset-cpus", cpuset, "--memory", "8589934592", "--memory-swap", "8589934592"];
+    expect(await argvOf(0, limits)).toEqual([...head(0), "--pids-limit", "4096", ...hardened, ...resources("0-3"), ...tail]);
+    expect(await argvOf(1, limits)).toEqual([...head(1), "--pids-limit", "4096", ...hardened, ...resources("4-7"), ...tail]);
+    expect(await argvOf(2, limits)).toEqual([...head(2), "--pids-limit", "4096", ...hardened, ...resources("8-11"), ...tail]);
+  });
+
+  test("each limit stands by itself", async () => {
+    expect(await argvOf(1, { cpus: 2 })).toEqual([...head(1), "--pids-limit", "4096", ...hardened, "--cpus", "2", "--cpuset-cpus", "2-3", ...tail]);
+    expect(await argvOf(0, { memoryBytes: GIB, pidsLimit: 512 })).toEqual([
+      ...head(0), "--pids-limit", "512", ...hardened, "--memory", "1073741824", "--memory-swap", "1073741824", ...tail,
+    ]);
+  });
+
+  test("with hardening off keeps the process limit and drops only the two confinement flags", async () => {
+    expect(await argvOf(0, { hardened: false })).toEqual([...head(0), "--pids-limit", "4096", ...tail]);
+    expect(await argvOf(1, { hardened: false, cpus: 4, memoryBytes: 8 * GIB })).toEqual([
+      ...head(1), "--pids-limit", "4096", "--cpus", "4", "--cpuset-cpus", "4-7", "--memory", "8589934592", "--memory-swap", "8589934592", ...tail,
+    ]);
+  });
+
+  test("on a Linux x64 host is confined and limited in exactly the same way: only the platform named differs", async () => {
+    const limits = { cpus: 4, memoryBytes: 8 * GIB };
+    const resources = ["--cpus", "4", "--cpuset-cpus", "4-7", "--memory", "8589934592", "--memory-swap", "8589934592"];
+    expect(await argvOf(0, {}, "linux/amd64")).toEqual([...head(0, "linux/amd64"), "--pids-limit", "4096", ...hardened, ...tail]);
+    expect(await argvOf(1, limits, "linux/amd64")).toEqual([...head(1, "linux/amd64"), "--pids-limit", "4096", ...hardened, ...resources, ...tail]);
+    expect(await argvOf(0, { hardened: false }, "linux/amd64")).toEqual([...head(0, "linux/amd64"), "--pids-limit", "4096", ...tail]);
+    // The platform is the one given, and nothing in the argument list names the other.
+    expect(await argvOf(1, limits, "linux/amd64")).not.toContain("linux/arm64");
+    expect(await argvOf(1, limits, "linux/arm64")).not.toContain("linux/amd64");
+  });
 });
 
 /**
  * Every argument list the module can produce: each function of `createDocker`, called once for
  * each platform it may name. A function added to the module and not to this list fails the first test.
  */
-function everyCommand(platform: string) {
+function everyCommand(platform: string, limits: RunnerLimits = { cpus: 2, memoryBytes: 1024 ** 3, pidsLimit: 512, hardened: true }) {
   const mac = new FakeMac();
   const docker = createDocker(mac);
   const calls: Record<keyof typeof docker, () => unknown> = {
@@ -45,7 +124,7 @@ function everyCommand(platform: string) {
     imageInspect: () => docker.imageInspect("ghcr.io/actions/actions-runner:latest"),
     pull: () => docker.pull("ghcr.io/actions/actions-runner:latest", platform),
     probe: () => docker.probe("sha256:abc", platform),
-    runRunner: () => docker.runRunner({ name: "rm-a-b", runnerId: "rnr_a", hostId: "host_a", imageId: "sha256:abc", jitConfig: "SECRET-JIT", platform }),
+    runRunner: () => docker.runRunner({ name: "rm-a-b", runnerId: "rnr_a", hostId: "host_a", imageId: "sha256:abc", jitConfig: "SECRET-JIT", platform, slot: 1, limits }),
     list: () => (docker.list(), docker.list("rnr_a")),
     remove: () => docker.remove("c1"),
     wait: () => docker.wait("c1"),
@@ -66,7 +145,22 @@ function everyCommand(platform: string) {
 
 describe("every engine command the worker can build (008 contracts/worker-cli.md)", () => {
   /** Never, in any command: what would let a job reach the machine, another container, or a secret on a command line. */
-  const FORBIDDEN = [/^-v$/, /^--volume/, /^--mount/, /^--privileged/, /^--cap-add/, /^--device/, /^--pid/, /^--security-opt/, /^--ipc/, /^--userns/, /^--volumes-from/];
+  const FORBIDDEN = [/^-v$/, /^--volume/, /^--mount/, /^--privileged/, /^--cap-add/, /^--device/, /^--pid$/, /^--pid=/, /^--security-opt=/, /^--ipc/, /^--userns/, /^--volumes-from/];
+  /**
+   * From 0.5.1 the runner is started with flags that take something away from it. Each may carry
+   * only the value that confines: a `--security-opt` that loosens (`seccomp=unconfined`,
+   * `apparmor=unconfined`, `label=disable`) is as forbidden as it was.
+   */
+  const CONFINING: Record<string, RegExp> = {
+    "--security-opt": /^no-new-privileges$/,
+    "--cap-drop": /^ALL$/,
+    "--pids-limit": /^[1-9]\d*$/,
+    "--cpus": /^[1-9]\d*$/,
+    "--cpuset-cpus": /^\d+(-\d+)?$/,
+    "--memory": /^[1-9]\d*$/,
+    "--memory-swap": /^[1-9]\d*$/,
+  };
+  const UNLIMITED: RunnerLimits = { ...DEFAULT_RUNNER_LIMITS, hardened: false };
 
   test("the list here is every function the module has", () => {
     const { names, all } = everyCommand("linux/arm64");
@@ -74,10 +168,20 @@ describe("every engine command the worker can build (008 contracts/worker-cli.md
   });
 
   test.each([...ENGINE_PLATFORMS] as string[])("%s: no command carries a forbidden flag, a host network, or a value for an environment variable", (platform) => {
-    const { mac } = everyCommand(platform);
+    // With every limit set and hardened, and with none and hardening off: every flag the runner can be started with.
+    const [mac, loose] = [everyCommand(platform).mac, everyCommand(platform, UNLIMITED).mac];
     expect(mac.dockerCalls.length).toBeGreaterThan(20);
-    for (const argv of mac.dockerCalls) {
+    const confined = (argv: string[]) => argv.filter((argument) => argument in CONFINING);
+    // Only the runner itself is confined, and with all of them; with hardening off and no limits, the process limit stays.
+    const runs = mac.dockerCalls.filter((argv) => confined(argv).length > 0);
+    expect(runs).toHaveLength(1);
+    expect(confined(runs[0]!).sort()).toEqual(Object.keys(CONFINING).sort());
+    expect(loose.dockerCalls.flatMap(confined)).toEqual(["--pids-limit"]);
+    for (const argv of [...mac.dockerCalls, ...loose.dockerCalls]) {
       for (const argument of argv) for (const forbidden of FORBIDDEN) expect(argument).not.toMatch(forbidden);
+      argv.forEach((argument, index) => {
+        if (argument in CONFINING) expect(argv[index + 1]).toMatch(CONFINING[argument]!);
+      });
       const networks = argv.flatMap((argument, index) => (argument === "--network" ? [argv[index + 1]] : []));
       expect(networks).not.toContain("host");
       expect(argv.some((argument) => argument.startsWith("--network=") || argument === "--net" || argument.startsWith("--net="))).toBe(false);
@@ -113,7 +217,7 @@ describe("every engine command the worker can build (008 contracts/worker-cli.md
       const docker = createDocker(mac);
       expect(() => docker.pull("image", platform)).toThrow("Refusing to name the platform");
       expect(() => docker.probe("sha256:abc", platform)).toThrow();
-      expect(() => docker.runRunner({ name: "n", runnerId: "r", hostId: "h", imageId: "i", jitConfig: "j", platform })).toThrow();
+      expect(() => docker.runRunner({ name: "n", runnerId: "r", hostId: "h", imageId: "i", jitConfig: "j", platform, slot: 0, limits: DEFAULT_RUNNER_LIMITS })).toThrow();
       expect(() => docker.probePeer("n", 1, "i", platform)).toThrow();
       expect(() => docker.probeConnect("n", 1, "i", "172.30.0.2", platform)).toThrow();
       expect(mac.calls).toEqual([]);

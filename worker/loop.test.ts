@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync } from "fs";
+import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { createHarness, record, selectRepo, setCapacity, startOne, view, type Harness, hostPath, soleHost } from "../tests/support";
 import { cli, pairingToken } from "./harness";
 import { EXIT, main } from "./main";
 import { launchGate } from "../src/core/reconcile";
 import { loadLastContact, loadLastIsolation, loadState } from "./state";
+import { resourcesPath } from "./resources";
 import { FakeMac, until } from "./testing";
 
 /** Until the worker has reconciled and passed the preflight, nothing may be started. */
@@ -60,12 +61,22 @@ describe("run", () => {
       `running-man.runner=${id}`,
       "--label",
       `running-man.host=${soleHost(h.db)!.id}`,
+      "--label",
+      "running-man.slot=0",
       "--network",
       `rm-${id}`,
+      // Hardened unless the Mac's owner turned it off; no CPU or memory limit unless one was set.
+      "--pids-limit",
+      "4096",
+      "--security-opt",
+      "no-new-privileges",
+      "--cap-drop",
+      "ALL",
+      "--entrypoint",
+      "/home/runner/run.sh",
       "-e",
       "ACTIONS_RUNNER_INPUT_JITCONFIG",
       "sha256:" + "a".repeat(64),
-      "/home/runner/run.sh",
     ]);
     expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });
 
@@ -353,13 +364,15 @@ describe("run with several runners", () => {
       const id = launch.argv[8]!.split("=")[1]!;
       expect(launch.argv).toEqual([
         "docker", "run", "--rm", "--name", name, "--platform", "linux/arm64", "--label", `running-man.runner=${id}`,
-        "--label", `running-man.host=${soleHost(h.db)!.id}`,
-        "--network", `rm-${id}`, "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64), "/home/runner/run.sh",
+        "--label", `running-man.host=${soleHost(h.db)!.id}`, "--label", expect.stringMatching(/^running-man\.slot=[01]$/),
+        "--network", `rm-${id}`, "--pids-limit", "4096", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+        "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64),
       ]);
       expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });
       expect(mac.dockerCalls).toContainEqual(["docker", "network", "create", "--label", `running-man.runner=${id}`, `rm-${id}`]);
     }
-    expect(new Set(launches.map((l) => l.argv[12])).size).toBe(2);
+    expect(new Set(launches.map((l) => l.argv[14])).size).toBe(2);
+    expect(launches.map((l) => l.argv[12]).sort()).toEqual(["running-man.slot=0", "running-man.slot=1"]);
     for (const argv of mac.dockerCalls) {
       for (const flag of ["--privileged", "--volume", "--mount", "-v"]) expect(argv).not.toContain(flag);
       expect(argv.join(" ")).not.toContain("docker.sock");
@@ -446,7 +459,7 @@ describe("run with several runners", () => {
     let checking = false;
     const run = mac.run.bind(mac);
     mac.run = async (argv, options) => {
-      if (argv[1] === "run" && argv.includes("--entrypoint")) {
+      if (argv[1] === "run" && argv[argv.indexOf("--entrypoint") + 1] === "/bin/sh") {
         checking = true;
         await held;
       }
@@ -560,5 +573,229 @@ describe("run with several runners", () => {
     const { finish } = await running(mac);
     await finish();
     expect(mac.networks).toEqual(new Set(["rm-rnr_old", "someone-elses"]));
+  });
+});
+
+describe("run with per-runner limits", () => {
+  const GIB = 1024 ** 3;
+  /** The value that follows a flag in a launch, or undefined when the flag is not there. */
+  const flag = (argv: string[], name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
+  const cpusets = (mac: FakeMac) => mac.runnerRuns.map((launch) => flag(launch.argv, "--cpuset-cpus"));
+  const slots = (mac: FakeMac) => mac.runnerRuns.map((launch) => launch.argv.find((a) => a.startsWith("running-man.slot="))!.split("=")[1]);
+
+  /** A pool with the limit and the limits set on the Mac, as its owner would, before anything is started. */
+  async function limited(limit: number, args: string[], mac = new FakeMac()) {
+    const context = await pool(limit, mac);
+    expect(await main(["resources", ...args], context.c.io)).toBe(EXIT.ok);
+    expect((await setCapacity(context.h, { enabled: true, target: limit })).status).toBe(200);
+    await until(async () => {
+      await context.h.reconciler.tick();
+      return mac.containers.size === limit;
+    });
+    return context;
+  }
+
+  test("two runners are each given 4 CPUs of their own and 8 GiB with no swap, and the launch secret stays out of the command line", async () => {
+    const { h, c, mac, events, finish } = await limited(2, ["--cpus", "4", "--memory", "8g"]);
+    const launches = mac.runnerRuns;
+    expect(launches).toHaveLength(2);
+    const host = soleHost(h.db)!.id;
+    // In the order they were started: the first has slot 0.
+    launches.forEach((launch, slot) => {
+      const name = launch.argv[4]!;
+      const id = launch.argv[8]!.split("=")[1]!;
+      expect(launch.argv).toEqual([
+        "docker", "run", "--rm", "--name", name, "--platform", "linux/arm64",
+        "--label", `running-man.runner=${id}`, "--label", `running-man.host=${host}`, "--label", `running-man.slot=${slot}`,
+        "--network", `rm-${id}`,
+        "--pids-limit", "4096", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+        "--cpus", "4", "--cpuset-cpus", ["0-3", "4-7"][slot]!,
+        "--memory", "8589934592", "--memory-swap", "8589934592",
+        "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64),
+      ]);
+      expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });
+    });
+    // The launch secret is in the two child environments and nowhere else.
+    expect(mac.calls.filter((call) => call.env)).toHaveLength(2);
+    expect(mac.calls.map((call) => call.argv.join(" ")).join("\n")).not.toContain("fake-jit-config");
+    expect(c.output()).not.toContain("fake-jit-config");
+    expect(events.map((e) => e.body).join("\n")).not.toContain("fake-jit-config");
+    await finish();
+  });
+
+  test("three runners share no CPU", async () => {
+    const { mac, finish } = await limited(3, ["--cpus", "3"]);
+    expect(cpusets(mac).sort()).toEqual(["0-2", "3-5", "6-8"]);
+    expect(slots(mac).sort()).toEqual(["0", "1", "2"]);
+    await finish();
+  });
+
+  test("hardening off drops the two confinement flags for runners started afterwards, and nothing else", async () => {
+    const context = await pool(1);
+    const { h, c, mac, finish } = context;
+    expect(await main(["hardening", "off"], c.io)).toBe(EXIT.ok);
+    const { id, name } = startOne(h);
+    await until(() => mac.containers.size === 1);
+    expect(mac.runnerRun!.argv).toEqual([
+      "docker", "run", "--rm", "--name", name, "--platform", "linux/arm64",
+      "--label", `running-man.runner=${id}`, "--label", `running-man.host=${soleHost(h.db)!.id}`, "--label", "running-man.slot=0",
+      "--network", `rm-${id}`, "--pids-limit", "4096",
+      "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64),
+    ]);
+    await finish();
+  });
+
+  test("the slot of a runner that ended is given to the next one, and the other keeps its own", async () => {
+    const { h, mac, finish } = await limited(2, ["--cpus", "4"]);
+    const [first, second] = mac.runnerRuns;
+    expect(cpusets(mac)).toEqual(["0-3", "4-7"]);
+    /** A runner takes a job, finishes it and ends, as an ephemeral runner does. */
+    const finishJob = async (name: string) => {
+      h.github.goOnline(name);
+      h.github.takeJob(name);
+      await h.reconciler.tick();
+      h.github.completeJob(name);
+      mac.exitRunner(0, name);
+    };
+    // The first one's job is done; the pool starts another in its place.
+    await finishJob(first!.argv[4]!);
+    await until(async () => {
+      await h.reconciler.tick();
+      return mac.runnerRuns.length === 3;
+    });
+    expect(cpusets(mac)).toEqual(["0-3", "4-7", "0-3"]);
+    // And the same for the other slot, while the replacement holds the first.
+    await finishJob(second!.argv[4]!);
+    await until(async () => {
+      await h.reconciler.tick();
+      return mac.runnerRuns.length === 4;
+    });
+    expect(cpusets(mac)).toEqual(["0-3", "4-7", "0-3", "4-7"]);
+    expect(slots(mac)).toEqual(["0", "1", "0", "1"]);
+    await finish();
+  });
+
+  test("a worker that has just started reads the slots in use from the containers it finds", async () => {
+    const h = createHarness({ pollHoldMs: 30 });
+    await selectRepo(h);
+    const mac = new FakeMac();
+    const c = cli(h, mac);
+    await main(["pair", await pairingToken(h)], c.io);
+    await main(["limit", "3"], c.io);
+    await main(["resources", "--cpus", "3"], c.io);
+    // Started by an earlier worker process, which has gone: it holds slot 0, and this process never chose that.
+    const kept = startOne(h);
+    h.db.run("UPDATE runners SET state = 'waiting', launch_claimed_at = created_at, github_runner_id = 500 WHERE id = ?", [kept.id]);
+    h.github.addForeign(kept.name, "octo/private-repo", 500);
+    mac.place({ name: kept.name, runnerId: kept.id, hostId: soleHost(h.db)!.id, slot: "0" });
+    // And one that holds slot 2, with slot 1 free between them.
+    const other = startOne(h);
+    h.db.run("UPDATE runners SET state = 'waiting', launch_claimed_at = created_at, github_runner_id = 501 WHERE id = ?", [other.id]);
+    h.github.addForeign(other.name, "octo/private-repo", 501);
+    mac.place({ name: other.name, runnerId: other.id, hostId: soleHost(h.db)!.id, slot: "2" });
+
+    const done = main(["run"], c.io);
+    await reconciled(h);
+    await until(() => c.output().split("Keeping the container that is already running").length === 3);
+    const next = startOne(h);
+    await until(() => mac.containers.has(next.name));
+    expect(mac.runnerRuns).toHaveLength(1);
+    expect(flag(mac.runnerRun!.argv, "--cpuset-cpus")).toBe("3-5");
+    expect(mac.runnerRun!.argv).toContain("running-man.slot=1");
+
+    // The kept one in slot 0 ends; what is started next takes its place, not a fourth range.
+    mac.exitRunner(0, kept.name);
+    await until(async () => (await record(h, kept.id)).runner.containerRemoved === true);
+    const after = startOne(h);
+    await until(() => mac.containers.has(after.name));
+    expect(cpusets(mac)).toEqual(["3-5", "0-2"]);
+    c.stop.abort();
+    expect(await done).toBe(EXIT.ok);
+  });
+
+  test("a start the engine can no longer carry is refused with the reason, and nothing is run", async () => {
+    const context = await pool(2);
+    const { h, c, mac, finish } = context;
+    expect(await main(["resources", "--cpus", "4"], c.io)).toBe(EXIT.ok);
+    // The engine was given fewer CPUs after the limits were set.
+    mac.engine.NCPU = 6;
+    const { id } = startOne(h);
+    await until(async () => (await runner(h, id)).state === "failed");
+    expect((await runner(h, id)).stateReason).toBe(
+      "runner_limits: The host declined: 2 runners at once with 4 CPUs each need 8 CPUs, but the container engine has 6. Lower `running-man-worker limit` or `resources --cpus`, or give the engine more."
+    );
+    expect(mac.runnerRuns).toHaveLength(0);
+    expect(mac.networks.size).toBe(0);
+    expect(c.output()).toContain("Declined: 2 runners at once with 4 CPUs each need 8 CPUs");
+    // Known before the claim: GitHub was never asked for a registration.
+    expect(h.github.jitCalls).toHaveLength(0);
+    expect(await runner(h, id)).toMatchObject({ containerRemoved: true });
+    await finish();
+  });
+
+  test("limits that cannot be read start nothing, rather than being taken for no limits", async () => {
+    const context = await pool(1);
+    const { h, c, mac, finish } = context;
+    writeFileSync(resourcesPath(c.io.home), '{"cpus":"all of them"}');
+    const { id } = startOne(h);
+    await until(async () => (await runner(h, id)).state === "failed");
+    expect((await runner(h, id)).stateReason).toStartWith("runner_limits: The host declined: ");
+    expect((await runner(h, id)).stateReason).toContain("does not hold valid runner limits");
+    expect(mac.runnerRuns).toHaveLength(0);
+    expect(h.github.jitCalls).toHaveLength(0);
+    await finish();
+  });
+
+  test("a pool whose Mac cannot read its limits never asks GitHub for a registration, however often it tries", async () => {
+    const context = await pool(1);
+    const { h, c, mac, finish } = context;
+    writeFileSync(resourcesPath(c.io.home), "not json");
+    expect((await setCapacity(h, { enabled: true, target: 1 })).status).toBe(200);
+    const failed = () => h.db.query("SELECT count(*) AS n FROM runners WHERE state = 'failed'").get() as { n: number };
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await until(async () => {
+        await h.reconciler.tick();
+        return failed().n >= attempt;
+      });
+      // Past the wait the server puts between attempts that fail.
+      h.clock.advance(10 * 60 * 1000);
+    }
+    expect(h.github.jitCalls).toHaveLength(0);
+    expect(mac.runnerRuns).toHaveLength(0);
+    await finish();
+  });
+
+  test("tells the server what each runner is given, with the engine report and when reconciling, and tells it again after a change", async () => {
+    const { h, c, mac, events, finish } = await running();
+    const bodies = (path: string) => events.filter((e) => e.path.endsWith(path)).map((e) => JSON.parse(e.body));
+    const defaults = { cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: true };
+    expect(bodies("/reconcile")[0].engine.perRunner).toEqual(defaults);
+    await until(() => bodies("/poll").some((p) => p.engine));
+    expect(bodies("/poll").find((p) => p.engine).engine.perRunner).toEqual(defaults);
+    expect((await view(h)).host!.perRunner).toEqual(defaults);
+
+    await main(["resources", "--cpus", "4", "--memory", "8g"], c.io);
+    await main(["hardening", "off"], c.io);
+    // The next engine report is due 30 seconds after the last.
+    mac.elapse(30_000);
+    const set = { cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: false };
+    await until(async () => (await view(h)).host!.perRunner?.cpus === 4);
+    expect((await view(h)).host!.perRunner).toEqual(set);
+    // Apart from that one optional part, and the offerings 0.6.0 reports, a poll is what it was before 0.5.1.
+    const poll = bodies("/poll").findLast((p) => p.engine);
+    expect(Object.keys(poll).sort()).toEqual(["engine", "inventoryOk", "maxRunners", "offerings", "runners", "sessionId", "workerVersion"]);
+    expect(Object.keys(poll.engine).sort()).toEqual(["errors", "facts", "measuredAgoMs", "perRunner"]);
+    await finish();
+  });
+
+  test("says in the log which user the image runs as, and warns when that is root", async () => {
+    const first = await running();
+    expect(first.c.output()).toContain('ghcr.io/actions/actions-runner:latest runs as the user "runner", not as root.');
+    await first.finish();
+    const mac = new FakeMac();
+    mac.imageUser = "";
+    const second = await running(mac);
+    expect(second.c.output()).toContain("Warning: ghcr.io/actions/actions-runner:latest is configured to run as root. Hardening takes root's capabilities away in the container.");
+    await second.finish();
   });
 });

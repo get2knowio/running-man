@@ -4,6 +4,7 @@
  * machine's own: `linux/arm64` or `linux/amd64`, and nothing else. No mounts, no --privileged.
  */
 import type { ContainerItem, NetworkItem } from "../shared/protocol";
+import { cpusetFor, type RunnerLimits } from "../shared/resources";
 import { RUNNER_BINARY_PATH } from "../shared/verification";
 import type { CommandResult, CommandRunner } from "./exec";
 
@@ -18,6 +19,11 @@ function named(platform: string): EnginePlatform {
 export const RUNNER_LABEL_KEY = "running-man.runner";
 /** Which pairing made it, so that the Mac can tell its current containers from older ones. */
 export const HOST_LABEL_KEY = "running-man.host";
+/**
+ * Which of this host's slots the runner holds, and so which CPUs. Read back from the
+ * engine whenever a slot is chosen: what is running decides, not what was remembered.
+ */
+export const SLOT_LABEL_KEY = "running-man.slot";
 /** The environment variable the Actions runner reads its just-in-time config from. */
 export const JIT_CONFIG_ENV = "ACTIONS_RUNNER_INPUT_JITCONFIG";
 export const RUNNER_ENTRY_SCRIPT = "/home/runner/run.sh";
@@ -67,7 +73,16 @@ export function createDocker(runner: CommandRunner) {
       docker(["run", "--rm", "--platform", named(platform), "--network", "none", "--entrypoint", "/bin/sh", imageId, "-c", PROBE_SCRIPT]),
 
     /** The one disposable runner. The JIT config travels in the child environment only. */
-    runRunner: (launch: { name: string; runnerId: string; hostId: string; imageId: string; jitConfig: string; platform: string }) =>
+    runRunner: (launch: {
+      name: string;
+      runnerId: string;
+      hostId: string;
+      imageId: string;
+      jitConfig: string;
+      platform: string;
+      slot: number;
+      limits: RunnerLimits;
+    }) =>
       docker(
         [
           "run",
@@ -80,12 +95,27 @@ export function createDocker(runner: CommandRunner) {
           `${RUNNER_LABEL_KEY}=${launch.runnerId}`,
           "--label",
           `${HOST_LABEL_KEY}=${launch.hostId}`,
+          "--label",
+          `${SLOT_LABEL_KEY}=${launch.slot}`,
           "--network",
           networkName(launch.runnerId),
+          "--pids-limit",
+          String(launch.limits.pidsLimit),
+          // The runner program needs neither: it runs as an ordinary user. `sudo` needs both.
+          ...(launch.limits.hardened ? ["--security-opt", "no-new-privileges", "--cap-drop", "ALL"] : []),
+          // Both: a share of CPU time, and CPUs that no other slot is given.
+          ...(launch.limits.cpus === null ? [] : ["--cpus", String(launch.limits.cpus), "--cpuset-cpus", cpusetFor(launch.slot, launch.limits.cpus)]),
+          // Equal, so that there is no swap on top of the memory.
+          ...(launch.limits.memoryBytes === null
+            ? []
+            : ["--memory", String(launch.limits.memoryBytes), "--memory-swap", String(launch.limits.memoryBytes)]),
+          // Named as the entrypoint, not as the command: an image with an
+          // entrypoint of its own would otherwise receive this path as an argument.
+          "--entrypoint",
+          RUNNER_ENTRY_SCRIPT,
           "-e",
           JIT_CONFIG_ENV,
           launch.imageId,
-          RUNNER_ENTRY_SCRIPT,
         ],
         { [JIT_CONFIG_ENV]: launch.jitConfig }
       ),
@@ -98,7 +128,7 @@ export function createDocker(runner: CommandRunner) {
         "--filter",
         `label=${runnerId ? `${RUNNER_LABEL_KEY}=${runnerId}` : RUNNER_LABEL_KEY}`,
         "--format",
-        `{{.ID}}\t{{.Label "${RUNNER_LABEL_KEY}"}}\t{{.State}}\t{{.Label "${HOST_LABEL_KEY}"}}\t{{.Status}}`,
+        `{{.ID}}\t{{.Label "${RUNNER_LABEL_KEY}"}}\t{{.State}}\t{{.Label "${HOST_LABEL_KEY}"}}\t{{.Status}}\t{{.Label "${SLOT_LABEL_KEY}"}}`,
       ]),
 
     /** By id, found through the label: never by name. */
@@ -190,6 +220,10 @@ export function parseContainerList(stdout: string): ContainerItem[] {
     };
   });
 }
+
+/** The slots held by the containers listed, running or not. One without the mark holds none. */
+export const parseSlots = (stdout: string): number[] =>
+  rows(stdout).flatMap((parts) => (/^\d{1,4}$/.test(parts[5] ?? "") ? [Number(parts[5])] : []));
 
 export const parseNetworkList = (stdout: string): NetworkItem[] =>
   rows(stdout).map(([networkId, runnerId]) => ({ networkId: networkId!, runnerId: runnerId ?? "" }));

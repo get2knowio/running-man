@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { reportsRunnerLimits, runnerLimitsText } from '../../../shared/resources'
 import type { HostView, Snapshot } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
@@ -133,6 +134,19 @@ export default function HostCard({ host }: { host: HostView }) {
             <dt>Maximum</dt>
             <dd>
               {host.maximum.value}{host.maximum.known ? '' : ' (not reported)'} · set on this host
+            </dd>
+          </div>
+          <div>
+            <dt>Per runner</dt>
+            <dd>
+              {host.perRunner !== null
+                ? runnerLimitsText(host.perRunner)
+                : reportsRunnerLimits(host.worker.version)
+                  ? `not reported: the worker cannot read its own setting, and starts no runner until it can. Run running-man-worker status on the ${noun} to see why.`
+                  : 'not reported by the worker (one before 0.5.1 never does)'}
+              <div>
+                Set on the {noun} with <code>running-man-worker resources</code> and <code>running-man-worker hardening</code>; it cannot be changed here.
+              </div>
             </dd>
           </div>
           <div>

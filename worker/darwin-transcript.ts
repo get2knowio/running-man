@@ -1,7 +1,7 @@
 /**
  * Everything an operator reads from the worker's commands on a Mac, in eight configurations of
  * that Mac, and every command the worker ran to say it. Used to hold the macOS worker to what
- * release 0.5.0 printed and ran (worker/darwin-compat.test.ts).
+ * release 0.5.1 printed and ran, and that release to what 0.5.0 did (worker/darwin-compat.test.ts).
  *
  * `root` is the source tree to drive: this one, or a checkout of another release when the
  * recorded transcript is made (see worker/testdata/README.md).
@@ -64,8 +64,24 @@ export async function darwinTranscript(root: string): Promise<string[]> {
     await run(["bogus"]);
     await run(["unpair"]);
     await run(["status"]);
+    // Everything above is what the script ran when 0.5.0 was recorded.
+    const original = mac.calls.length;
+    // What 0.5.1 added: the limits and the hardening of each runner, set on the Mac. A release
+    // before it answers each of these with its usage text.
+    await run(["resources"]);
+    await run(["hardening"]);
+    await run(["resources", "--cpus", "2", "--memory", "4g"]);
+    await run(["limit", "8"]);
+    await run(["hardening", "off"]);
+    await run(["check"]);
+    await run(["status"]);
+    await run(["resources", "--cpus", "64"]);
+    await run(["resources", "--clear"]);
+    await run(["hardening", "on"]);
     lines.push(`## ${name}: commands`);
-    for (const call of mac.calls) lines.push(`cmd| ${scrub(call.argv.join(" "))}`);
+    for (const call of mac.calls.slice(0, original)) lines.push(`cmd| ${scrub(call.argv.join(" "))}`);
+    lines.push(`## ${name}: commands of the rest`);
+    for (const call of mac.calls.slice(original)) lines.push(`cmd| ${scrub(call.argv.join(" "))}`);
   }
   return lines;
 }

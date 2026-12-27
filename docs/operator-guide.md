@@ -46,6 +46,10 @@ host** in the dashboard, where you may give the host a name and a label):
 [Mac worker](./mac-worker.md), steps 1 to 3. The server and each worker should
 be the same version; the dashboard shows both for every host.
 
+Replacing a self-hosted runner you already have? Set the deployment label to the
+label your workflows already use, and they need no change:
+[reuse its label](./mac-worker.md#replacing-an-existing-self-hosted-runner-reuse-its-label).
+
 ## 4. Start the worker after login
 
 ```sh
@@ -145,6 +149,22 @@ is active and stop the worker with Ctrl-C. After step 3, click **Start**.
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
+
+Coming to 0.5.1: **`sudo` stops working in jobs.** Every runner the new worker
+starts is hardened: no new privileges, no capabilities, at most 4096 processes.
+The default image runs as an ordinary user and relied on `sudo` for anything
+that needs root, such as `sudo apt-get install`. If your jobs need that, either
+use an image that already contains what they install, or run
+`running-man-worker hardening off` on the host before you resume. Nothing else
+changes until you set it: CPU and memory stay unlimited unless you run
+`running-man-worker resources`. Both are set on each host for that host alone,
+on a Mac and on a Linux host alike, and each host's card shows its own. See
+[what each runner is given](./mac-worker.md#what-each-runner-is-given)
+([on Linux](./linux-worker.md#what-each-runner-is-given)). The
+server has no new setting and its database is not migrated. The server and the
+worker can be upgraded in either order: an older worker simply does not report
+its limits, and the host card says "not reported"; an older server ignores what
+a newer worker reports.
 
 Coming to 0.5.0: the upgrade changes nothing in GitHub and nothing on the Mac,
 and the worker protocol is unchanged. No variable is created and no destination

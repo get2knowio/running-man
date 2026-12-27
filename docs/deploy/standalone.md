@@ -66,6 +66,13 @@ GitHub App lacks the permissions this release needs: use **Settings →
 Re-create GitHub App**, and remove the Docker socket mount from your own Compose
 file.
 
+### Upgrading to 0.5.1
+
+Nothing to change on the server: no new environment variable, no database
+migration. The change is on the host: runners are hardened by default, so
+**`sudo` no longer works in a job** until `running-man-worker hardening off` is
+run there. See the [operator guide](../operator-guide.md#10-upgrade).
+
 ### Upgrading to 0.5.0
 
 Nothing to change in `.env` or the Compose file: the cloud switch added no
@@ -84,8 +91,11 @@ aid, not a security boundary.
 Nothing to change in `.env` or the Compose file: the pool of hosts added no
 environment variable. The database is migrated on start (the paired Mac becomes
 the pool's one host, with its name, label, capacity, runners and history) and
-nothing is written to GitHub. A 0.5.0 worker keeps working; upgrade it when
-convenient. `WORKER_URL` is now the address **every** worker uses, so it must be
+nothing is written to GitHub. A 0.5.0 or 0.5.1 worker keeps working, and what a
+0.5.1 worker said each runner is given stays on its host's card; upgrade it when
+convenient. A Linux host's first worker is 0.6.0, so its runners are hardened
+from the start: run `running-man-worker hardening off` there if its jobs need
+`sudo`. `WORKER_URL` is now the address **every** worker uses, so it must be
 reachable from each machine you pair. More hosts:
 [runner hosts](../hosts.md).
 
