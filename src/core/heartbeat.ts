@@ -176,9 +176,28 @@ export async function heartbeatTick(core: Core, pool: () => PoolFacts): Promise<
 
   if (now < runtime.nextCheckAt) return say(core, runtime.waitReason);
 
+  /**
+   * GitHub takes its time to answer, and the setting may be saved meanwhile: turned off, or pointed at
+   * another file, ref, label or repository. What this tick read then belongs to a setting that no longer
+   * stands. It drops it, touches nothing, and above all dispatches nothing; the next tick starts afresh.
+   */
+  const superseded = () => {
+    const current = heartbeatSetting(core);
+    return (
+      connectedRepo(core)?.id !== repo.id ||
+      current?.enabled !== true ||
+      current.workflow !== setting.workflow ||
+      current.ref !== setting.ref ||
+      current.refIsDefault !== setting.refIsDefault ||
+      current.intervalMinutes !== setting.intervalMinutes ||
+      current.label !== setting.label
+    );
+  };
+
   if (!core.requests.charge("heartbeat")) return wait(core, "request_budget", now + MINUTE_MS);
   const intervalMs = setting.intervalMinutes * MINUTE_MS;
   const newest = await core.github.listWorkflowRuns(repo.fullName, setting.workflow, { branch: setting.ref });
+  if (superseded()) return;
   if (!newest.ok) return failed(core, newest, now);
   runtime.checkedAt = now;
   const run = newest.value[0] ?? null;
@@ -192,6 +211,7 @@ export async function heartbeatTick(core: Core, pool: () => PoolFacts): Promise<
     // The newest run did not succeed: what counts is the newest one that did.
     if (!core.requests.charge("heartbeat")) return wait(core, "request_budget", now + MINUTE_MS);
     const succeeded = await core.github.listWorkflowRuns(repo.fullName, setting.workflow, { branch: setting.ref, status: "success" });
+    if (superseded()) return;
     if (!succeeded.ok) return failed(core, succeeded, now);
     success = succeeded.value[0] ?? null;
   }
@@ -212,6 +232,11 @@ export async function heartbeatTick(core: Core, pool: () => PoolFacts): Promise<
 
   if (!core.requests.charge("heartbeat")) return wait(core, "request_budget", now + MINUTE_MS);
   const dispatched = await core.github.dispatchWorkflow(repo.fullName, setting.workflow, setting.ref);
+  if (superseded()) {
+    // Saved while the dispatch itself was on its way. It may have started a run: no other inside the interval.
+    if (dispatched.ok) runtime.lastDispatchedAt = now;
+    return;
+  }
   if (!dispatched.ok) return failed(core, dispatched, now);
   answered(core);
   runtime.lastDispatchedAt = now;

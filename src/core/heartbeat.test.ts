@@ -682,6 +682,66 @@ describe("a restart while heartbeats fail (#78)", () => {
   });
 });
 
+describe("a save while a tick is waiting for GitHub (#80)", () => {
+  /** The next listing of runs is held after GitHub has answered it, until `release` is called. */
+  function hold(h: Harness) {
+    const list = h.github.listWorkflowRuns.bind(h.github);
+    let reached!: () => void;
+    let release!: () => void;
+    const listed = new Promise<void>((resolve) => (reached = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    h.github.listWorkflowRuns = async (...args) => {
+      const answer = await list(...args);
+      h.github.listWorkflowRuns = list;
+      reached();
+      await gate;
+      return answer;
+    };
+    return { listed, release };
+  }
+
+  test("turned off between the listing and the dispatch: nothing is dispatched", async () => {
+    const { h } = await idle();
+    await save(h);
+    const { listed, release } = hold(h);
+    const tick = h.reconciler.tick();
+    await listed;
+    await save(h, { enabled: false });
+    release();
+    await tick;
+    expect(asked(h)).toEqual({ lists: 1, dispatches: 0 });
+    expect(h.github.dispatches).toEqual([]);
+    expect(await heartbeat(h)).toMatchObject({ status: "off", lastDispatchedAt: null });
+  });
+
+  test.each([
+    ["another workflow file", { workflow: "other-heartbeat.yml" }],
+    ["another ref", { ref: "release" }],
+    ["another label", { label: "team-ci" }],
+  ])("changed to %s between the listing and the dispatch: nothing is dispatched with the old setting, and the next tick uses the new one", async (_what, change) => {
+    const { h, token, running } = await idle();
+    h.github.addWorkflow("other-heartbeat.yml", { labels: OWN_LABELS });
+    await save(h);
+    const { listed, release } = hold(h);
+    const tick = h.reconciler.tick();
+    await listed;
+    await save(h, change);
+    release();
+    await tick;
+    expect(h.github.dispatches).toEqual([]);
+    // What the stale tick read is not kept either: the new setting is looked at afresh.
+    expect((await heartbeat(h)).checkedAt).toBeNull();
+    await pass(h, token, 5_000, running);
+    if ("label" in change) {
+      // No host carries the new label: nothing is dispatched at all.
+      expect(h.github.dispatches).toEqual([]);
+      expect(await heartbeat(h)).toMatchObject({ status: "not_dispatching", reason: "label_unmatched" });
+    } else {
+      expect(h.github.dispatches).toMatchObject(["workflow" in change ? { workflowFile: change.workflow, ref: "main" } : { workflowFile: FILE, ref: change.ref }]);
+    }
+  });
+});
+
 describe("each heartbeat uses up one runner", () => {
   test("the pool's only runner takes the workflow and is gone; nothing is dispatched until its replacement is idle, and then the heartbeat goes on", async () => {
     const { h, token, runner } = await idle();

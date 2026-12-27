@@ -213,6 +213,11 @@ Saving dispatches nothing by itself. The next tick reads the workflow's runs
 from GitHub and dispatches only if the last success, and Running Man's own last
 dispatch, are an interval old.
 
+A save takes effect at once, also for a heartbeat that is under way: if Running
+Man is waiting for GitHub's answer at that moment, what it was about to do
+with the earlier setting is dropped. Turned off means no further dispatch, and
+nothing is dispatched on a workflow file or ref that was just replaced.
+
 Every change is written to the change record with who made it. The setting
 belongs to the connected repository: connecting another repository leaves the
 heartbeat off there.
