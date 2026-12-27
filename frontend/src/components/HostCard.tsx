@@ -7,9 +7,11 @@ import ConfirmDialog from './ConfirmDialog'
 import CountsPanel from './CountsPanel'
 import { formatTime } from './format'
 import { hostNoun, hostOs } from './hostText'
+import More from './More'
 import OfferingRow from './OfferingRow'
 import RecoveryCard from './RecoveryCard'
 import RevokeDialog from './RevokeDialog'
+import StatusBadge from './StatusBadge'
 
 /** Measured on the host with two throwaway containers; information, not a limit. */
 const ISOLATION_LABELS = {
@@ -24,9 +26,13 @@ const KIND = { paired: 'paired', built_in: 'built in' } as const
 const parseLabels = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean)
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((label, index) => label === b[index])
 
-/** One host: what it is as measured, what it offers with the capacity of each, and what may be done to it alone. */
-export default function HostCard({ host }: { host: HostView }) {
+/**
+ * One host: a row that says what it is, what it holds and whether it needs a look; opened, what it is as
+ * measured, what it offers with the capacity of each, and what may be done to it alone.
+ */
+export default function HostCard({ host, defaultOpen = false }: { host: HostView; defaultOpen?: boolean }) {
   const { snapshot, apply } = useAppState()
+  const [open, setOpen] = useState(defaultOpen)
   const [confirming, setConfirming] = useState(false)
   const [revoking, setRevoking] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -86,200 +92,247 @@ export default function HostCard({ host }: { host: HostView }) {
 
   const drainAll = (drain: boolean) => request(`/api/hosts/${host.id}/capacity`, { method: 'PUT', body: JSON.stringify({ drain }) })
 
+  // What the row says of the host's runners: every offering this release can start, together.
+  const capacities = known.flatMap((offering) => (offering.capacity ? [offering.capacity] : []))
+  const count = (pick: (actual: { starting: number; idle: number; busy: number }) => number) => capacities.reduce((sum, capacity) => sum + pick(capacity.actual), 0)
+  const busy = count((actual) => actual.busy)
+  const idle = count((actual) => actual.idle)
+  const starting = count((actual) => actual.starting)
+  const wanted = capacities.reduce((sum, capacity) => sum + (capacity.enabled ? capacity.target : 0), 0)
+  const slots = Math.max(host.maximum.value, busy + idle + starting)
+  const foreign = host.recovery.unrecognised.containers.length + host.recovery.unrecognised.registrations.length
+  // One word each, most pressing first; the body says the rest.
+  const attention = [
+    ...(capacities.some((capacity) => capacity.hold?.kind) ? ['held'] : []),
+    ...(host.worker.match ? [] : [host.worker.supported ? 'version differs' : 'worker too old']),
+    ...(host.offerings.length === 0 && host.inContact ? ['offers nothing'] : []),
+    ...(host.lastCheck && !host.lastCheck.pass ? ['check failed'] : []),
+    ...(host.counts.agree === false ? ['counts differ'] : []),
+    ...(foreign > 0 ? ['unrecognised items'] : []),
+    ...(host.reservedLabels.length > 0 ? ['reserved label'] : []),
+    ...(mixed.length > 0 ? ['mixed architectures'] : []),
+  ]
+
   return (
-    <section className="card card-featured host-card" aria-labelledby={titleId}>
-      <div className="card-head">
-        <div>
-          <p className="eyebrow">Runner host · {KIND[host.kind]} · {hostOs(host)} · {host.architecture.value}</p>
-          <h2 id={titleId} className="card-title">{host.name}</h2>
-          <p className="host-label">
-            label <span className="mono">{host.deploymentLabel}</span>
-            {host.extraLabels.length > 0 && <> · extra labels <span className="mono">{host.extraLabels.join(', ')}</span></>}
-          </p>
-        </div>
-        <span className={`status ${host.inContact ? 'status-success' : 'status-danger'}`}>
-          {host.inContact ? 'in contact' : 'not in contact'}
-        </span>
-      </div>
-      {error && <div className="card-body"><p className="message message-error message-flush" role="alert">{error}</p></div>}
+    <section className="host-card" aria-labelledby={titleId}>
+      <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary className="host-row">
+          <span className="host-caret" aria-hidden="true" />
+          <h2 id={titleId} className="host-name" title={host.name}>{host.name}</h2>
+          <span className="host-kind"><span className="sr-only">Runner host · </span>{KIND[host.kind]} · {hostOs(host)} · {host.architecture.value}</span>
+          <span className="host-labels" title={[host.deploymentLabel, ...host.extraLabels].join(', ')}>
+            <span className="sr-only">label </span><span className="mono">{host.deploymentLabel}</span>
+            {host.extraLabels.length > 0 && <> <span className="sr-only">· extra labels </span>+ <span className="mono">{host.extraLabels.join(', ')}</span></>}
+          </span>
+          <span className="host-capacity">
+            <span className="slots" aria-hidden="true">
+              {Array.from({ length: slots }, (_, slot) => (
+                <span
+                  key={slot}
+                  className={`slot ${slot < busy ? 'slot-busy' : slot < busy + idle ? 'slot-idle' : slot < busy + idle + starting ? 'slot-starting' : slot < wanted ? 'slot-wanted' : ''}`}
+                />
+              ))}
+            </span>
+            <span className="host-capacity-text">
+              {starting > 0 && `${starting} starting, `}{busy} busy, {idle} idle of {host.maximum.value}
+            </span>
+          </span>
+          <span className="host-state">
+            {capacities.length === 0
+              ? <span className="status status-muted">nothing to start</span>
+              : capacities.map((capacity, index) => <StatusBadge key={index} state={capacity.status} />)}
+          </span>
+          <span
+            className={`host-contact ${host.inContact ? '' : 'host-contact-lost'}`}
+            title={host.lastSeenAt ? `Last contact ${formatTime(host.lastSeenAt)}` : 'No contact yet'}
+          >
+            {host.inContact ? 'in contact' : 'not in contact'}
+          </span>
+          <span className={`host-worker ${host.worker.match ? '' : 'host-worker-behind'}`}><span className="sr-only">worker </span>{host.worker.version}</span>
+          <span className={`host-attention ${attention[0] === 'held' || attention[0] === 'worker too old' ? 'host-attention-danger' : ''}`} title={attention.join(', ')}>
+            {attention.length > 0 && <>{attention[0]}{attention.length > 1 && ` +${attention.length - 1}`}</>}
+          </span>
+        </summary>
+        <div className="host-body">
+          {error && <p className="message message-error message-flush" role="alert">{error}</p>}
 
-      {host.reservedLabels.length > 0 && (
-        <div className="card-body">
           {host.reservedLabels.map((label) => (
-            <p key={label} className="message message-warning message-flush" role="note" aria-label={`Reserved label ${label}`}>
+            <div key={label} className="message message-warning message-flush" role="note" aria-label={`Reserved label ${label}`}>
               This {noun}'s label <span className="mono">{label}</span> is one Running Man itself gives to every runner of a kind, so a
-              job that asks for <code>[self-hosted, {label}]</code> is meant for all such runners and not for this {noun} alone. It was
-              chosen before 0.6.0 reserved it, and the upgrade kept it as it was: nothing was renamed, because workflows may name it. It
-              could not be chosen today. When your workflows name another label, drain this {noun} and give it one of its own with
-              "Rename or relabel".
-            </p>
+              job that asks for <code>[self-hosted, {label}]</code> is meant for all such runners and not for this {noun} alone.
+              <More label="Why, and what to do">
+                It was chosen before 0.6.0 reserved it, and the upgrade kept it as it was: nothing was renamed, because workflows may name it. It
+                could not be chosen today. When your workflows name another label, drain this {noun} and give it one of its own with
+                "Rename or relabel".
+              </More>
+            </div>
           ))}
-        </div>
-      )}
 
-      {mixed.length > 0 && (
-        <div className="card-body">
           {mixed.map((shared) => (
-            <p key={shared.label} className="message message-warning message-flush">
+            <div key={shared.label} className="message message-warning message-flush">
               The label <span className="mono">{shared.label}</span> is carried by runners of more than one architecture ({shared.architectures.join(' and ')}
-              {shared.others.length > 0 && `; also on ${shared.others.map((other) => other.name).join(', ')}`}). GitHub gives a job that
-              asks for <code>[self-hosted, {shared.label}]</code> to any idle runner with that label, of either architecture. Such a job
-              must not depend on the architecture; one that does should name it too, or check <code>RUNNER_ARCH</code> in its first step.
-            </p>
+              {shared.others.length > 0 && `; also on ${shared.others.map((other) => other.name).join(', ')}`}).
+              <More label="What that means for a job">
+                GitHub gives a job that
+                asks for <code>[self-hosted, {shared.label}]</code> to any idle runner with that label, of either architecture. Such a job
+                must not depend on the architecture; one that does should name it too, or check <code>RUNNER_ARCH</code> in its first step.
+              </More>
+            </div>
           ))}
-        </div>
-      )}
-      {host.offerings.length === 0 && (
-        <div className="card-body">
-          <p role="status">
-            {host.inContact
-              ? `${host.name} reports nothing this release can run. Its container engine must be of the machine’s own architecture: nothing is run under emulation.`
-              : `${host.name} has not said what it can run yet. It says so when its worker runs.`}
-          </p>
-        </div>
-      )}
-      {host.offerings.map((offering) => <OfferingRow key={offering.offering} host={host} offering={offering} />)}
+          {!host.worker.match && (
+            <p className="message message-warning message-flush">
+              {host.worker.supported
+                ? 'This host’s worker and the server are different versions. Upgrade them together.'
+                : 'This worker is too old to be given anything to start. Update it to the server’s version.'}
+            </p>
+          )}
+          {!host.inContact && <p>Start <code>running-man-worker run</code> on the {noun}.</p>}
+          {host.offerings.length === 0 && (
+            <p role="status">
+              {host.inContact
+                ? `${host.name} reports nothing this release can run. Its container engine must be of the machine’s own architecture: nothing is run under emulation.`
+                : `${host.name} has not said what it can run yet. It says so when its worker runs.`}
+            </p>
+          )}
+          {host.offerings.map((offering) => <OfferingRow key={offering.offering} host={host} offering={offering} />)}
 
-      <div className="card-body">
-        <h3 className="subhead">The machine, as measured</h3>
-        <dl className="facts">
-          <div><dt>Hardware</dt><dd>{host.chip} · {host.model} · {host.hwArch}</dd></div>
-          <div><dt>{host.os === 'linux' ? 'Linux' : 'macOS'}</dt><dd>{host.osVersion}</dd></div>
-          {host.displayName !== host.name && <div><dt>Its own name</dt><dd>{host.displayName}</dd></div>}
-          <div><dt>Worker</dt><dd>{host.worker.version} · server {snapshot.versions.server}</dd></div>
-          <div><dt>Paired</dt><dd>{formatTime(host.pairedAt)}</dd></div>
-          <div><dt>Last contact</dt><dd>{host.lastSeenAt ? formatTime(host.lastSeenAt) : 'never'}</dd></div>
-          <div>
-            <dt>Architecture</dt>
-            <dd>
-              {host.architecture.value}
-              {host.architecture.source === 'runner_verification'
-                ? ` · verified by a runner, ${formatTime(host.architecture.verifiedAt)}`
-                : ` · measured at pairing, ${formatTime(host.architecture.verifiedAt)}; no runner has verified it yet`}
-            </dd>
-          </div>
-          <div>
-            <dt>Container engine</dt>
-            <dd>
-              {host.engine.available === null ? 'not reported' : host.engine.available ? 'available' : 'unavailable'}
-              {host.engine.observed && ` · ${host.engine.observed}`}
-              {host.engine.reason && ` · ${host.engine.reason}`}
-              {host.engine.reportedAt !== null && ` · as of ${formatTime(host.engine.reportedAt)}`}
-            </dd>
-          </div>
-          <div>
-            <dt>Maximum</dt>
-            <dd>
-              {host.maximum.value}{host.maximum.known ? '' : ' (not reported)'} · set on this host
-            </dd>
-          </div>
-          <div>
-            <dt>Per runner</dt>
-            <dd>
-              {host.perRunner !== null
-                ? runnerLimitsText(host.perRunner)
-                : reportsRunnerLimits(host.worker.version)
-                  ? `not reported: the worker cannot read its own setting, and starts no runner until it can. Run running-man-worker status on the ${noun} to see why.`
-                  : 'not reported by the worker (one before 0.5.1 never does)'}
+          <div className="host-section">
+            <h3 className="subhead">The machine, as measured</h3>
+            <dl className="facts">
+              <div><dt>Hardware</dt><dd>{host.chip} · {host.model} · {host.hwArch}</dd></div>
+              <div><dt>{host.os === 'linux' ? 'Linux' : 'macOS'}</dt><dd>{host.osVersion}</dd></div>
+              {host.displayName !== host.name && <div><dt>Its own name</dt><dd>{host.displayName}</dd></div>}
+              <div><dt>Worker</dt><dd>{host.worker.version} · server {snapshot.versions.server}</dd></div>
+              <div><dt>Paired</dt><dd>{formatTime(host.pairedAt)}</dd></div>
+              <div><dt>Last contact</dt><dd>{host.lastSeenAt ? formatTime(host.lastSeenAt) : 'never'}</dd></div>
               <div>
-                {host.lastCheck === null || host.lastCheck.imageUser === null
-                  ? 'Runner image user: not reported (a worker before 0.6.1 never does; otherwise, with the next check).'
-                  : `Runner image user: ${imageUserText(host.lastCheck.imageUser, host.perRunner?.hardened ?? null)} · read from ${host.lastCheck.imageRef}`}
+                <dt>Architecture</dt>
+                <dd>
+                  {host.architecture.value}
+                  {host.architecture.source === 'runner_verification'
+                    ? ` · verified by a runner, ${formatTime(host.architecture.verifiedAt)}`
+                    : ` · measured at pairing, ${formatTime(host.architecture.verifiedAt)}; no runner has verified it yet`}
+                </dd>
               </div>
               <div>
-                Set on the {noun} with <code>running-man-worker resources</code> and <code>running-man-worker hardening</code>; it cannot be changed here.
+                <dt>Container engine</dt>
+                <dd>
+                  {host.engine.available === null ? 'not reported' : host.engine.available ? 'available' : 'unavailable'}
+                  {host.engine.observed && ` · ${host.engine.observed}`}
+                  {host.engine.reason && ` · ${host.engine.reason}`}
+                  {host.engine.reportedAt !== null && ` · as of ${formatTime(host.engine.reportedAt)}`}
+                </dd>
               </div>
-            </dd>
+              <div>
+                <dt>Maximum</dt>
+                <dd>
+                  {host.maximum.value}{host.maximum.known ? '' : ' (not reported)'} · set on this host
+                </dd>
+              </div>
+              <div>
+                <dt>Runner isolation</dt>
+                <dd>
+                  {host.isolation === null
+                    ? 'not measured'
+                    : `${ISOLATION_LABELS[host.isolation.result]} · measured ${formatTime(host.isolation.at)}`}
+                  {host.isolation?.observed && <div>{host.isolation.observed}</div>}
+                </dd>
+              </div>
+              <div>
+                <dt>Last check</dt>
+                <dd>
+                  {host.lastCheck === null
+                    ? 'none yet'
+                    : `${host.lastCheck.pass ? 'native' : 'failed'} · ${host.lastCheck.imageRef} · ${formatTime(host.lastCheck.at)}`}
+                  {host.lastCheck?.stale && ` · from before the ${noun} last came back`}
+                  {host.lastCheck?.reasons.map((reason) => <div key={reason}>{reason}</div>)}
+                </dd>
+              </div>
+              <div>
+                <dt>Per runner</dt>
+                <dd>
+                  {host.perRunner !== null
+                    ? runnerLimitsText(host.perRunner)
+                    : reportsRunnerLimits(host.worker.version)
+                      ? `not reported: the worker cannot read its own setting, and starts no runner until it can. Run running-man-worker status on the ${noun} to see why.`
+                      : 'not reported by the worker (one before 0.5.1 never does)'}
+                  <div>
+                    {host.lastCheck === null || host.lastCheck.imageUser === null
+                      ? 'Runner image user: not reported (a worker before 0.6.1 never does; otherwise, with the next check).'
+                      : `Runner image user: ${imageUserText(host.lastCheck.imageUser, host.perRunner?.hardened ?? null)} · read from ${host.lastCheck.imageRef}`}
+                  </div>
+                  <div>
+                    Set on the {noun} with <code>running-man-worker resources</code> and <code>running-man-worker hardening</code>; it cannot be changed here.
+                  </div>
+                </dd>
+              </div>
+            </dl>
           </div>
-          <div>
-            <dt>Runner isolation</dt>
-            <dd>
-              {host.isolation === null
-                ? 'not measured'
-                : `${ISOLATION_LABELS[host.isolation.result]} · measured ${formatTime(host.isolation.at)}`}
-              {host.isolation?.observed && <div>{host.isolation.observed}</div>}
-            </dd>
+          <div className="host-split">
+            <CountsPanel host={host} />
+            <RecoveryCard host={host} />
           </div>
-          <div>
-            <dt>Last check</dt>
-            <dd>
-              {host.lastCheck === null
-                ? 'none yet'
-                : `${host.lastCheck.pass ? 'native' : 'failed'} · ${host.lastCheck.imageRef} · ${formatTime(host.lastCheck.at)}`}
-              {host.lastCheck?.stale && ` · from before the ${noun} last came back`}
-              {host.lastCheck?.reasons.map((reason) => <div key={reason}>{reason}</div>)}
-            </dd>
+          {editing && (
+            <form onSubmit={save} aria-label={`Rename ${host.name}`}>
+              <div className="field-grid">
+                <label className="field">
+                  <span>Name</span>
+                  <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} />
+                </label>
+                <label className="field">
+                  <span>Label</span>
+                  <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={64} />
+                  <small>Only while this host is drained: its runners are registered with the label, and workflows name it.</small>
+                </label>
+                <label className="field">
+                  <span>Extra labels</span>
+                  <input className="input" value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="none" />
+                  <small>Up to 8, separated by spaces. Only while this host is drained.</small>
+                </label>
+              </div>
+              <More label="How extra labels differ from the label">
+                Unlike the label above, several hosts may have the same extra label: a job that asks
+                for it runs on whichever of them has an idle runner.
+              </More>
+              <div className="inline-actions">
+                <button type="button" className="button button-secondary" onClick={() => { setEditing(false); setName(host.name); setLabel(host.deploymentLabel); setExtra(host.extraLabels.join(' ')) }}>Cancel</button>
+                <button type="submit" className="button button-primary" disabled={sending}>Save</button>
+              </div>
+            </form>
+          )}
+          <div className="host-actions">
+            {known.length > 1 && (
+              enabled ? (
+                <button type="button" className="button button-warning" disabled={sending} onClick={() => drainAll(true)}>Drain this host</button>
+              ) : (
+                <button type="button" className="button button-primary" disabled={sending} onClick={() => drainAll(false)}>Resume this host</button>
+              )
+            )}
+            {!editing && <button type="button" className="button button-secondary" onClick={startEditing}>Rename or relabel</button>}
+            <button
+              type="button"
+              className="button button-secondary"
+              disabled={drainFirst || sending}
+              aria-describedby={drainFirst ? `unpair-blocked-${host.id}` : undefined}
+              onClick={() => setConfirming(true)}
+            >
+              Unpair
+            </button>
+            <button type="button" className="button button-danger" onClick={() => setRevoking(true)}>Revoke</button>
+            {drainFirst && (
+              <span id={`unpair-blocked-${host.id}`} className="note">
+                {lost
+                  ? `If this ${noun} is not coming back, stop each of its runners. A few minutes later they are given up and it can be unpaired. Or use Revoke.`
+                  : `Drain this host first to unpair it.`}
+              </span>
+            )}
           </div>
-        </dl>
-        {!host.worker.match && (
-          <p className="message message-warning message-flush">
-            {host.worker.supported
-              ? 'This host’s worker and the server are different versions. Upgrade them together.'
-              : 'This worker is too old to be given anything to start. Update it to the server’s version.'}
-          </p>
-        )}
-        {!host.inContact && <p>Start <code>running-man-worker run</code> on the {noun}.</p>}
-        <CountsPanel host={host} />
-        <RecoveryCard host={host} />
-        {editing && (
-          <form onSubmit={save} aria-label={`Rename ${host.name}`}>
-            <div className="field-grid">
-              <label className="field">
-                <span>Name</span>
-                <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} />
-              </label>
-              <label className="field">
-                <span>Label</span>
-                <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={64} />
-                <small>Only while this host is drained: its runners are registered with the label, and workflows name it.</small>
-              </label>
-              <label className="field">
-                <span>Extra labels</span>
-                <input className="input" value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="none" />
-                <small>
-                  Up to 8, separated by spaces. Unlike the label above, several hosts may have the same extra label: a job that asks
-                  for it runs on whichever of them has an idle runner. Only while this host is drained.
-                </small>
-              </label>
-            </div>
-            <div className="modal-actions">
-              <button type="button" className="button button-secondary" onClick={() => { setEditing(false); setName(host.name); setLabel(host.deploymentLabel); setExtra(host.extraLabels.join(' ')) }}>Cancel</button>
-              <button type="submit" className="button button-primary" disabled={sending}>Save</button>
-            </div>
-          </form>
-        )}
-        {drainFirst && (
-          <p id={`unpair-blocked-${host.id}`}>
-            {lost
-              ? `If this ${noun} is not coming back, stop each of its runners. A few minutes later they are given up and it can be unpaired. Or use Revoke.`
-              : `Drain this host first to unpair it.`}
-          </p>
-        )}
-        <p>
-          Unpair is the tidy way out: the host is drained and has confirmed it is empty. Revoke ends the pairing at once,
-          whatever the {noun} is doing, and cannot be undone. Neither touches any other host.
-        </p>
-      </div>
-      <div className="card-actions">
-        {known.length > 1 && (
-          enabled ? (
-            <button type="button" className="button button-warning" disabled={sending} onClick={() => drainAll(true)}>Drain this host</button>
-          ) : (
-            <button type="button" className="button button-primary" disabled={sending} onClick={() => drainAll(false)}>Resume this host</button>
-          )
-        )}
-        {!editing && <button type="button" className="button button-secondary" onClick={startEditing}>Rename or relabel</button>}
-        <button
-          type="button"
-          className="button button-secondary"
-          disabled={drainFirst || sending}
-          aria-describedby={drainFirst ? `unpair-blocked-${host.id}` : undefined}
-          onClick={() => setConfirming(true)}
-        >
-          Unpair
-        </button>
-        <button type="button" className="button button-danger" onClick={() => setRevoking(true)}>Revoke</button>
-      </div>
+          <More label="Unpair or revoke?">
+            Unpair is the tidy way out: the host is drained and has confirmed it is empty. Revoke ends the pairing at once,
+            whatever the {noun} is doing, and cannot be undone. Neither touches any other host.
+          </More>
+        </div>
+      </details>
       {revoking && (
         <RevokeDialog
           host={host}

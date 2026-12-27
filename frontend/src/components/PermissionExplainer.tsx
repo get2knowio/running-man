@@ -1,4 +1,5 @@
 import type { Access, PermissionComparison } from '../../../shared/cloud'
+import More from './More'
 
 interface Props {
   access: Access
@@ -18,6 +19,7 @@ export default function PermissionExplainer({ access, variableName, permissions 
         : access === 'unknown'
           ? 'Running Man has not yet learned whether the GitHub App may read Actions variables.'
           : 'The GitHub App may not read Actions variables, so the cloud switch cannot be read or changed. Everything else works as before.'}
+      <More label="What this permission allows, and how it is granted">
       <ul>
         <li>
           The permission, as GitHub shows it: <strong>{needed?.label ?? 'Repository permissions → Variables: Read and write'}</strong>.
@@ -35,6 +37,7 @@ export default function PermissionExplainer({ access, variableName, permissions 
         )}
         <li>Running Man notices the grant within two minutes, or at once with "Check now".</li>
       </ul>
+      </More>
     </div>
   )
 }

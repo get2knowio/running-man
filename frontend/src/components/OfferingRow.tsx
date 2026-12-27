@@ -11,7 +11,7 @@ export default function OfferingRow({ host, offering }: { host: HostView; offeri
   const title = offeringTitle(offering)
   if (!offering.known) {
     return (
-      <section className="offering" aria-label={`${title} on ${host.name}`}>
+      <section className="offering offering-unknown" aria-label={`${title} on ${host.name}`}>
         <div className="card-head">
           <div>
             <p className="eyebrow">Offering · {offering.offering}</p>
@@ -33,7 +33,7 @@ export default function OfferingRow({ host, offering }: { host: HostView; offeri
     <div className="offering-row" data-offering={offering.offering}>
       <CapacityCard host={host} offering={offering} />
       <div className="card-body">
-        <dl className="facts" aria-label={`How a workflow reaches ${title} on ${host.name}`}>
+        <dl className="facts facts-mono" aria-label={`How a workflow reaches ${title} on ${host.name}`}>
           <div><dt>Runner labels</dt><dd>{offering.labels.join(', ')}</dd></div>
           <div><dt>This host only</dt><dd>{runsOn(['self-hosted', host.deploymentLabel])}</dd></div>
           <div><dt>This kind, any host</dt><dd>{runsOn(kindLabels(offering))}</dd></div>

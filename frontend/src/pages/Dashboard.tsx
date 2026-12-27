@@ -15,12 +15,9 @@ export default function Dashboard() {
       <a className="skip-link" href="#main">Skip to the runners</a>
       <Topbar />
       <main id="main" className="page">
-        <section className="dashboard-hero" aria-labelledby="dashboard-title">
-          <div>
-            <p className="eyebrow">Native runners / live</p>
-            <h1 id="dashboard-title" className="page-title">Your runners,<br />on your hosts.</h1>
-            <p className="page-lede">Keep disposable GitHub Actions runners ready on the machines you have paired. Each host reports what it can run, and every runner is verified native on its host before GitHub ever sees it.</p>
-          </div>
+        <header className="page-head">
+          <h1 id="dashboard-title" className="page-title">Dashboard</h1>
+          {snapshot?.repo && <span className="page-lede mono">{snapshot.repo.fullName}</span>}
           {snapshot && (
             <ul className="metric-rail" aria-label="The pool in all">
               <li className="metric"><span className="metric-value">{snapshot.pool.hosts}</span><span className="metric-label">{snapshot.pool.hosts === 1 ? 'host' : 'hosts'}</span></li>
@@ -29,19 +26,23 @@ export default function Dashboard() {
               <li className="metric"><span className="metric-value">{snapshot.pool.runners.busy}</span><span className="metric-label">busy</span></li>
             </ul>
           )}
-        </section>
+        </header>
 
         {connectionError && <p className="message message-warning message-flush" role="alert">{connectionError}</p>}
         {!snapshot && <div className="loading-state"><p>Connecting…</p></div>}
         {snapshot && (
-          <div className="stack">
-            <HostList />
-            <CloudCard />
-            <AvailabilityCard />
-            <RunnerList title="Runners" runners={snapshot.runners} empty="No runner is occupying a slot." />
-            <RecoveryCard />
-            <ConnectionCard />
-            {snapshot.recentRunners.length > 0 && <RunnerList title="Recent runners" runners={snapshot.recentRunners} />}
+          <div className="dash">
+            <div className="stack">
+              <HostList />
+              <RunnerList title="Runners" runners={snapshot.runners} empty="No runner is occupying a slot." />
+              {snapshot.recentRunners.length > 0 && <RunnerList title="Recent runners" runners={snapshot.recentRunners} />}
+            </div>
+            <div className="stack">
+              <CloudCard />
+              <AvailabilityCard />
+              <RecoveryCard />
+              <ConnectionCard />
+            </div>
           </div>
         )}
       </main>

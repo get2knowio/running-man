@@ -49,8 +49,9 @@ export default function RunnerRecord() {
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main">Skip to the record</a>
       <Topbar />
-      <main className="page">
+      <main id="main" className="page">
         <p className="eyebrow">Runner record</p>
         {error && <p className="message message-error message-flush" role="alert">{error}</p>}
         {!record && !error && <p>Loading…</p>}
@@ -73,7 +74,7 @@ export default function RunnerRecord() {
                   <p className="message message-error message-flush" role="alert">Cleanup did not finish. Still there: {left.join(' and ')}.</p>
                 )}
                 {unconfirmed && <p className="message message-info message-flush">{CONTAINER_UNCONFIRMED}</p>}
-                <dl className="facts">
+                <dl className="facts facts-mono">
                   <div><dt>Host</dt><dd>{runner.hostName}</dd></div>
                   <div><dt>Offering</dt><dd>{runner.offering}</dd></div>
                   <div><dt>Labels</dt><dd>{runner.labels.join(', ')}</dd></div>

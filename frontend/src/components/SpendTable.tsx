@@ -65,6 +65,7 @@ function Figure({ entry, repository, observed }: { entry: DestinationSpend; repo
 export default function SpendTable({ view }: { view: SpendView }) {
   if (view.destinations.length === 0) return <p>No destination is defined, so there is no cloud spend to show.</p>
   return (
+    <div className="card">
     <div className="runner-wrap">
       <table className="runner-table">
         <thead>
@@ -82,7 +83,7 @@ export default function SpendTable({ view }: { view: SpendView }) {
                   </p>
                 )}
               </td>
-              <td>
+              <td className="nowrap">
                 {entry.budgetMicros === null
                   ? 'none'
                   : entry.budgetLeftMicros === null
@@ -136,6 +137,7 @@ export default function SpendTable({ view }: { view: SpendView }) {
           ))}
         </tbody>
       </table>
+    </div>
     </div>
   )
 }
