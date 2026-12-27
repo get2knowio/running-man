@@ -40,8 +40,13 @@ const COMMANDS_ADDED_BY_0_5_1 = [/^docker image inspect --format \{\{json \.\}\}
 /** The one command 0.5.1 changed: the container list also asks for the slot each container holds. */
 const SLOT_COLUMN = '\t{{.Label "running-man.slot"}}';
 
-/** The one thing 0.6.1 changed: every probe container is started confined, as a hardened runner is (#75). */
-const PROBE_CONFINEMENT = " --pids-limit 64 --security-opt no-new-privileges --cap-drop ALL";
+/**
+ * The one thing 0.6.1 changed: every probe container is started confined (#75). The isolation probe's as a
+ * hardened runner is; the one that reads the runner program's header, which has no network, keeps its capabilities.
+ */
+const HEADER_CONFINEMENT = " --pids-limit 64 --security-opt no-new-privileges";
+const PROBE_CONFINEMENT = `${HEADER_CONFINEMENT} --cap-drop ALL`;
+const confinementOf = (command: string) => (command.includes(" --network none ") ? HEADER_CONFINEMENT : PROBE_CONFINEMENT);
 
 /** The commands the script has always run for each Mac; the rest are the ones 0.5.1 added. */
 const ORIGINAL_COMMANDS = 14;
@@ -120,9 +125,10 @@ describe("the worker on macOS, against what 0.5.1 printed and ran", async () => 
     for (const [variant, asRun] of is) {
       // Every container the transcript starts is a probe, and each is started confined, just before its entrypoint.
       const started = asRun.filter((command) => command.startsWith("docker run "));
-      expect(started.filter((command) => !command.includes(`${PROBE_CONFINEMENT} --entrypoint /bin/sh `))).toEqual([]);
-      expect(asRun.filter((command) => command.includes(PROBE_CONFINEMENT) && !command.startsWith("docker run "))).toEqual([]);
-      const ran = asRun.map((command) => command.replace(PROBE_CONFINEMENT, ""));
+      expect(started.filter((command) => !command.includes(`${confinementOf(command)} --entrypoint /bin/sh `))).toEqual([]);
+      expect(started.filter((command) => command.includes(" --network none ") && command.includes("--cap-drop"))).toEqual([]);
+      expect(asRun.filter((command) => command.includes(HEADER_CONFINEMENT) && !command.startsWith("docker run "))).toEqual([]);
+      const ran = asRun.map((command) => command.replace(confinementOf(command), ""));
       const old = new Set(was.get(variant));
       expect([...new Set(ran)].filter((command) => !old.has(command) && !ADDED_COMMANDS.has(command))).toEqual([]);
       expect([...old].filter((command) => !ran.includes(command))).toEqual([]);

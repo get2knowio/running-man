@@ -59,11 +59,21 @@ const PROBE_SCRIPT = [
 const CONNECT_SCRIPT = `timeout ${PROBE_CONNECT_SECONDS} bash -c '</dev/tcp/$0/$1' "$1" "$2" 2>&1; echo "exit=$?"`;
 
 /**
- * How every probe container is started: as a runner is when it is hardened, whatever `hardening` is set
- * to, with the smallest process limit there is. A probe is one shell that reads a file header, sleeps, or
- * opens one TCP connection: none of that needs a capability, a new privilege, or more than a few processes.
+ * How the isolation probe's containers are started: as a runner is when it is hardened, whatever
+ * `hardening` is set to, with the smallest process limit there is. Each is one shell that sleeps or opens
+ * one TCP connection: none of that needs a capability, a new privilege, or more than a few processes.
  */
 export const PROBE_CONFINEMENT: readonly string[] = ["--pids-limit", String(MIN_PIDS_LIMIT), "--security-opt", "no-new-privileges", "--cap-drop", "ALL"];
+
+/**
+ * The probe that reads the runner program's header keeps its capabilities: it decides whether a host may
+ * launch at all, and it reads a file as the image's user. Where that user is root and the program lies in
+ * a directory only its owner may enter, root reads it by a capability (DAC_OVERRIDE) and by nothing else.
+ * Measured on a real engine (Docker 29, Linux x64): with `--cap-drop ALL` that probe finds no program in
+ * such an image, and a host that 0.6.0 verified, with hardening off, would refuse every launch. It has no
+ * network and no mount, and runs `od`: the process limit and no-new-privileges are what it is given.
+ */
+export const HEADER_PROBE_CONFINEMENT: readonly string[] = PROBE_CONFINEMENT.slice(0, 4);
 
 export function createDocker(runner: CommandRunner) {
   const docker = (args: string[], env?: Record<string, string>): Promise<CommandResult> =>
@@ -77,7 +87,7 @@ export function createDocker(runner: CommandRunner) {
 
     /** A throwaway, network-less container that reads the runner program's header. */
     probe: (imageId: string, platform: string) =>
-      docker(["run", "--rm", "--platform", named(platform), "--network", "none", ...PROBE_CONFINEMENT, "--entrypoint", "/bin/sh", imageId, "-c", PROBE_SCRIPT]),
+      docker(["run", "--rm", "--platform", named(platform), "--network", "none", ...HEADER_PROBE_CONFINEMENT, "--entrypoint", "/bin/sh", imageId, "-c", PROBE_SCRIPT]),
 
     /** The one disposable runner. The JIT config travels in the child environment only. */
     runRunner: (launch: {

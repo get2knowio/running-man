@@ -397,13 +397,19 @@ behind is removed by the next probe (after five minutes) and by
 `running-man-worker cleanup`. The probe mounts nothing, is not privileged and
 is given no credential.
 
-From 0.6.1 every container the worker starts for a measurement of its own — the
-probe's three, and the short one that reads the runner program's header during
-verification — is started as a hardened runner is: `--security-opt
-no-new-privileges --cap-drop ALL`, and `--pids-limit 64`. That holds whatever
-`hardening` is set to, which is about what jobs may do: these containers run one
-shell that reads a file, sleeps, or opens one TCP connection, and need neither a
-capability nor a privilege for it.
+From 0.6.1 the probe's three containers are started as a hardened runner is:
+`--security-opt no-new-privileges --cap-drop ALL`, and `--pids-limit 64`. That
+holds whatever `hardening` is set to, which is about what jobs may do: these
+containers run one shell that sleeps or opens one TCP connection, and need
+neither a capability nor a privilege for it.
+
+The short container that reads the runner program's header during verification
+is given `--pids-limit 64 --security-opt no-new-privileges` and keeps its
+capabilities. It reads a file as the image's user, and whether a host launches
+at all depends on it: in an image that runs as root and keeps the runner program
+in a directory only its owner may enter, root reads it by a capability, and with
+`--cap-drop ALL` the check would fail for an image that verified before. It has
+no network and no mount.
 
 `check` prints the result as `INFO`, `WARN` or `NOTE`, never as `FAIL`, and its
 exit code does not depend on it. `status` shows the latest result and when it

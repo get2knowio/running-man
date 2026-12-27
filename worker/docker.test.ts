@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_RUNNER_LIMITS, type RunnerLimits } from "../shared/resources";
-import { cpusOf, createDocker, ENGINE_PLATFORMS, PROBE_CONFINEMENT, JIT_CONFIG_ENV, parseContainerList, parseCpusets, parseHeldSlots, parseNetworkList, parseSlots } from "./docker";
+import { cpusOf, createDocker, ENGINE_PLATFORMS, HEADER_PROBE_CONFINEMENT, PROBE_CONFINEMENT, JIT_CONFIG_ENV, parseContainerList, parseCpusets, parseHeldSlots, parseNetworkList, parseSlots } from "./docker";
 import { FakeMac } from "./testing";
 
 describe("docker commands", () => {
@@ -207,21 +207,30 @@ describe("every engine command the worker can build (008 contracts/worker-cli.md
     // The runner with all of them; with hardening off and no limits, only its process limit stays.
     expect(starts(mac.dockerCalls).filter(isRunner).map((argv) => confined(argv).sort())).toEqual([Object.keys(CONFINING).sort()]);
     expect(starts(loose.dockerCalls).filter(isRunner).map(confined)).toEqual([["--pids-limit"]]);
-    // A probe is started as a hardened runner is, whatever the runner's hardening is set to (#75).
+    // The isolation probe's containers are started as a hardened runner is, whatever the runner's hardening is set to (#75).
     const hardening = (argv: string[]) => argv.filter((argument, index) => ["--security-opt", "--cap-drop"].includes(argument) || ["--security-opt", "--cap-drop"].includes(argv[index - 1]!));
     const hardenedRunner = starts(mac.dockerCalls).find(isRunner)!;
     expect(hardening(hardenedRunner)).toEqual(["--security-opt", "no-new-privileges", "--cap-drop", "ALL"]);
     for (const calls of [mac.dockerCalls, loose.dockerCalls]) {
       const probes = starts(calls).filter((argv) => !isRunner(argv));
       expect(probes).toHaveLength(3);
+      // The one that reads the runner program's header has no network; the other two are the isolation probe's.
+      const isHeader = (argv: string[]) => argv[argv.indexOf("--network") + 1] === "none";
+      expect(probes.filter(isHeader)).toHaveLength(1);
       for (const probe of probes) {
-        expect(hardening(probe)).toEqual(hardening(hardenedRunner));
-        expect(probe.slice(probe.indexOf("--pids-limit"), probe.indexOf("--pids-limit") + 6)).toEqual([...PROBE_CONFINEMENT]);
-        expect(probe[probe.indexOf("--pids-limit") + 1]).toBe("64");
-        // Before the entrypoint and the image: an option of the engine, not an argument of the probe's script.
-        expect(probe.indexOf("--cap-drop")).toBeLessThan(probe.indexOf("--entrypoint"));
+        const confinement = isHeader(probe) ? HEADER_PROBE_CONFINEMENT : PROBE_CONFINEMENT;
+        const at = probe.indexOf("--pids-limit");
+        expect(probe.slice(at, at + confinement.length)).toEqual([...confinement]);
+        expect(probe[at + 1]).toBe("64");
+        // Before the entrypoint and the image: options of the engine, not arguments of the probe's script.
+        expect(probe[at + confinement.length]).toBe("--entrypoint");
+        // The header probe gates every launch and reads a file as the image's user, root included: it keeps
+        // its capabilities, as in 0.6.0, and is given the process limit and no-new-privileges.
+        expect(hardening(probe)).toEqual(isHeader(probe) ? ["--security-opt", "no-new-privileges"] : hardening(hardenedRunner));
       }
     }
+    expect([...PROBE_CONFINEMENT]).toEqual(["--pids-limit", "64", "--security-opt", "no-new-privileges", "--cap-drop", "ALL"]);
+    expect([...HEADER_PROBE_CONFINEMENT]).toEqual(["--pids-limit", "64", "--security-opt", "no-new-privileges"]);
     for (const argv of [...mac.dockerCalls, ...loose.dockerCalls]) {
       for (const argument of argv) for (const forbidden of FORBIDDEN) expect(argument).not.toMatch(forbidden);
       argv.forEach((argument, index) => {

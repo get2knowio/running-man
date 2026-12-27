@@ -27,12 +27,14 @@ describe("collectFacts", () => {
     expect(facts.runnerBinary).toEqual({ path: "/home/runner/bin/Runner.Listener", containerUnameM: "aarch64", elfMachine: "b7 00" });
     expect(pulled(mac)).toHaveLength(0);
     const probe = ran(mac)[0]!;
-    // Started as a hardened runner is: no capability, no new privilege, a process limit (#75).
-    expect(probe.slice(0, 16)).toEqual([
+    // A process limit and no new privilege (#75). Its capabilities stay: as root, in an image whose runner
+    // directory only its owner may enter, the header is read by one, and this probe decides whether a host launches.
+    expect(probe.slice(0, 14)).toEqual([
       "docker", "run", "--rm", "--platform", "linux/arm64", "--network", "none",
-      "--pids-limit", "64", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+      "--pids-limit", "64", "--security-opt", "no-new-privileges",
       "--entrypoint", "/bin/sh", "sha256:" + "a".repeat(64),
     ]);
+    expect(probe).not.toContain("--cap-drop");
   });
 
   test.each([

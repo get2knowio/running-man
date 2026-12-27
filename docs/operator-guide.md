@@ -179,7 +179,8 @@ environment variable is new. What you may notice:
 - Workers: the Linux x64 worker has a
   [baseline build](./linux-worker.md#1-get-the-worker) for CPUs without AVX2;
   an engine that refuses the worker's user is named (`engine_not_permitted`) with
-  what to do; the worker's own probe containers are hardened; after `--cpus` is
+  what to do; the worker's own probe containers are started with a process
+  limit and no new privileges, the isolation probe's without capabilities; after `--cpus` is
   changed while runners are up, the next runner gets CPUs that nobody holds.
 - On a Mac, replacing the binary can make macOS ask again whether the worker may
   use the [local network](./mac-worker.md#macos-asks-whether-the-worker-may-use-the-local-network).
