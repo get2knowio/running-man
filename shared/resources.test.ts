@@ -10,6 +10,7 @@ import {
   isRootUser,
   parseMemory,
   parseRunnerLimits,
+  reportsRunnerLimits,
   type RunnerLimits,
 } from "./resources";
 
@@ -156,5 +157,21 @@ describe("a description from elsewhere", () => {
     ]) {
       expect(parseRunnerLimits(bad)).toBeNull();
     }
+  });
+});
+
+describe("which workers report their limits", () => {
+  test.each([
+    ["0.5.1", true],
+    ["0.5.2", true],
+    ["0.10.0", true],
+    ["1.0.0", true],
+    ["0.5.0", false],
+    ["0.4.9", false],
+    ["", false],
+    [null, false],
+    ["next", false],
+  ])("%s: %p", (version, expected) => {
+    expect(reportsRunnerLimits(version)).toBe(expected);
   });
 });

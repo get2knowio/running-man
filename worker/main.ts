@@ -481,12 +481,15 @@ async function hardening(io: Io, value: string | undefined): Promise<number> {
     return EXIT.refused;
   }
   const stored = await readResources(io.home);
-  await writeResources(io.home, { ...stored.limits, hardened: value === "on" });
+  const next = { ...stored.limits, hardened: value === "on" };
+  await writeResources(io.home, next);
   io.out(
     value === "on"
       ? "Hardening is on: runners cannot gain privileges and have no capabilities. `sudo` does not work in them."
       : HARDENING_OFF
   );
+  // A file that could not be read is replaced, and whatever CPU or memory limit it was meant to hold is gone.
+  if (stored.problem) io.err(`Note: the stored limits could not be read and were replaced. ${describeRunnerLimits(next)}. Set CPU and memory again with \`running-man-worker resources\` if they were limited.`);
   io.out("It applies to runners started from now on.");
   return EXIT.ok;
 }

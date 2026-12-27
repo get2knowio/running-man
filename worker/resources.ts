@@ -18,6 +18,8 @@ import { directory, writePrivate } from "./state";
 
 export const resourcesPath = (home: string) => join(directory(home), "resources.json");
 
+const KEYS = new Set(["cpus", "memoryBytes", "pidsLimit", "hardened"]);
+
 export interface StoredResources {
   limits: RunnerLimits;
   /**
@@ -41,7 +43,10 @@ export async function readResources(home: string): Promise<StoredResources> {
     const stored = JSON.parse(text) as Record<string, unknown> | null;
     if (typeof stored === "object" && stored !== null && !Array.isArray(stored)) {
       const { cpus = null, memoryBytes = null, pidsLimit = DEFAULT_RUNNER_LIMITS.pidsLimit, hardened = true } = stored;
+      // A name this worker does not know (`memory`, written by hand) would otherwise be a limit that is silently not applied.
+      const known = Object.keys(stored).every((key) => KEYS.has(key));
       const valid =
+        known &&
         (cpus === null || isCpuCount(cpus)) &&
         (memoryBytes === null || isMemoryBytes(memoryBytes)) &&
         isPidsLimit(pidsLimit) &&

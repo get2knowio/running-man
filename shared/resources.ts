@@ -122,3 +122,19 @@ export function freeSlot(taken: Iterable<number>): number {
 
 /** Whether an image's configured user (`Config.User`) is root: empty, `0`, `root`, with or without a group. */
 export const isRootUser = (user: string): boolean => ["", "0", "root"].includes(user.split(":")[0]!.trim());
+
+/** The first worker that says what each runner is given. */
+export const MIN_LIMITS_WORKER = [0, 5, 1] as const;
+
+/**
+ * Whether a worker of this version reports its per-runner limits whenever it can read
+ * them: from such a worker, no report means it cannot, and that it starts nothing.
+ */
+export function reportsRunnerLimits(version: string | null | undefined): boolean {
+  const given = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? "")?.slice(1).map(Number);
+  if (!given) return false;
+  for (let i = 0; i < 3; i++) {
+    if (given[i] !== MIN_LIMITS_WORKER[i]) return given[i]! > MIN_LIMITS_WORKER[i]!;
+  }
+  return true;
+}

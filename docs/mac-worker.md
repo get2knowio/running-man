@@ -98,6 +98,13 @@ still wanted are kept and watched again; leftovers are removed.
 
 ## What each runner is given
 
+> **Not yet run on a real engine.** The flags below, and that GitHub's runner
+> image works under them, were checked against Docker's documentation and the
+> Actions runner's source (`run.sh`, `run-helper.sh.template`, the image's
+> Dockerfile, and how the listener reads `ACTIONS_RUNNER_INPUT_JITCONFIG`), and
+> the worker was tested against a simulated engine. Start one runner and one job
+> on your Mac before relying on it.
+
 Both are decided on the Mac, like the limit, and only there. The dashboard shows
 them on the host card and cannot change them. A change applies to runners
 started afterwards; one that is already running keeps what it was started with.
@@ -189,9 +196,13 @@ Memory that only adds up to more than the engine has is allowed with a note: a
 memory limit is a ceiling, and each runner still stays within its own.
 
 The same is asked again before every start, because the engine can be given less
-later. A runner that cannot be given what was set is not started, and the
-dashboard shows why (`start_failed: …`). If the engine is not running when you
-set a value, it is stored with a note and checked at the next start.
+later. A runner that cannot be given what was set is not started: the worker
+declines it before it asks the server for the runner's registration, so GitHub
+is not asked for one, and the dashboard shows why (`runner_limits: …`; a server
+before 0.5.1 shows `local_limit` instead, and the reason is in the worker's
+log). The server waits longer after each such attempt, and after ten in a row
+it holds the pool until you press Retry now. If the engine is not running when
+you set a value, it is stored with a note and checked at the next start.
 
 The slot is written on the container as the label `running-man.slot`. When a
 slot is chosen the worker reads the labels of the runner containers the engine
@@ -199,9 +210,16 @@ lists, so a worker that restarts and finds its containers still running gives
 the next runner CPUs that none of them holds. A slot is free again when its
 container is gone.
 
+A change of `--cpus` while runners are up applies to the next runner only. Slots
+are counted in the new size from then on, so until the runners started with the
+old size have ended, a new runner's CPUs can overlap theirs.
+
 The values are stored in `~/.config/running-man/resources.json`, readable only
-by you. If that file cannot be read, no runner is started until it is set again
-or deleted: a limit that cannot be read is not taken for no limit.
+by you. If that file cannot be read, or names anything other than the four
+values, no runner is started until it is set again or deleted: a limit that
+cannot be read is not taken for no limit. `status` and `check` on the Mac say
+so, each start is declined with that reason, and the host card says that the
+worker cannot read its setting.
 
 `status` and `check` print the current values:
 

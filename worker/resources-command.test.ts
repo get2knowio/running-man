@@ -172,6 +172,34 @@ describe("resources", () => {
   });
 });
 
+describe("a file that names something this worker does not know", () => {
+  test("is not valid limits: a limit written under another name is never silently left out", async () => {
+    const c = worker();
+    mkdirSync(dirname(resourcesPath(c.io.home)), { recursive: true });
+    for (const text of ['{"cpus":2,"memory":"8g"}', '{"memoryMb":8192}', '{"Cpus":4}']) {
+      writeFileSync(resourcesPath(c.io.home), text);
+      expect((await readResources(c.io.home)).problem).toContain("does not hold valid runner limits");
+    }
+  });
+
+  test("hardening replaces a file that cannot be read, and says that its limits are gone", async () => {
+    const c = worker();
+    mkdirSync(dirname(resourcesPath(c.io.home)), { recursive: true });
+    writeFileSync(resourcesPath(c.io.home), '{"cpus":4,"memoryBytes":"8g"}');
+    expect(await main(["hardening", "off"], c.io)).toBe(EXIT.ok);
+    expect(c.err).toEqual([
+      "Note: the stored limits could not be read and were replaced. Per runner: no CPU limit, no memory limit, 4096 processes; hardened: no. Set CPU and memory again with `running-man-worker resources` if they were limited.",
+    ]);
+    expect(await readResources(c.io.home)).toEqual({ limits: { cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: false } });
+    // One that could be read is built on, with nothing more to say.
+    await main(["resources", "--cpus", "2"], c.io);
+    c.err.length = 0;
+    expect(await main(["hardening", "on"], c.io)).toBe(EXIT.ok);
+    expect(c.err).toEqual([]);
+    expect(await readResources(c.io.home)).toEqual({ limits: { cpus: 2, memoryBytes: null, pidsLimit: 4096, hardened: true } });
+  });
+});
+
 describe("hardening", () => {
   test("is on by default, and can be turned off and on again for this Mac", async () => {
     const c = worker();

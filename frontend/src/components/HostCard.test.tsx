@@ -43,9 +43,14 @@ describe('what each runner is given', () => {
     expect(row()).toHaveTextContent(text)
   })
 
-  it('says when the worker did not report it', () => {
-    show(snapshot({ host: { ...snapshot().host!, perRunner: null } }))
+  it('says when an older worker did not report it', () => {
+    show(snapshot({ host: { ...snapshot().host!, perRunner: null, workerVersion: '0.5.0' } }))
     expect(row()).toHaveTextContent('not reported by the worker (one before 0.5.1 never does)')
+  })
+
+  it('says that a worker which does report it cannot read its setting, and starts nothing', () => {
+    show(snapshot({ host: { ...snapshot().host!, perRunner: null, workerVersion: '0.5.1' } }))
+    expect(row()).toHaveTextContent('not reported: the worker cannot read its own setting, and starts no runner until it can. Run running-man-worker status on the Mac to see why.')
   })
 
   it('is read-only: it names the commands on the Mac and offers nothing to change', () => {
