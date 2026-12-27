@@ -42,7 +42,10 @@ you named. It does so only when **all** of this holds:
 4. The newest run of that workflow on the ref is not queued or in progress.
 5. The newest **successful** run of that workflow on the ref was created more
    than one interval ago, and Running Man itself has not dispatched within the
-   interval.
+   interval. The newest run counts as a dispatch of Running Man's whatever
+   its conclusion, when a dispatch started it (`workflow_dispatch`): a run that
+   failed is no evidence of life, but the next attempt is still one interval
+   after it was created.
 
 Otherwise it does nothing, and the dashboard says why: one current reason,
 replaced as things change. Nothing is dispatched to "catch up". Saving the
@@ -244,8 +247,10 @@ It stops, with a warning, on three answers:
 Saving the setting again, or **Try again**, makes it look afresh.
 
 After the server restarts, "last dispatched" is empty until the next dispatch:
-it is kept in memory only. The restart costs one request, which finds the last
-successful run and waits out the rest of its interval.
+it is kept in memory only. The restart costs one request, which finds the
+newest run and waits out the rest of its interval (two requests when that run
+did not succeed). A failed run counts here too, so a server that restarts while
+heartbeats fail still dispatches no more than once an interval.
 
 ## How a router can read it
 

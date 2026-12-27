@@ -39,6 +39,8 @@ export const RETRY_MIN_MS = MINUTE_MS;
 export const RETRY_MAX_MS = 60 * MINUTE_MS;
 /** While the newest run has not finished it is looked at again this many times an interval, and no more often than once a minute. */
 const RECHECKS_PER_INTERVAL = 5;
+/** The one event a dispatch starts a run with. A run of any other event was not started by Running Man. */
+const DISPATCH_EVENT = "workflow_dispatch";
 
 /** The setting of the connected repository; null when none was saved for it. */
 export function heartbeatSetting(core: Core): HeartbeatSetting | null {
@@ -169,8 +171,12 @@ export async function heartbeatTick(core: Core, pool: () => PoolFacts): Promise<
     runtime.lastSuccessAt = success?.updatedAt ?? null;
     core.bus.publish();
   }
-  // Recent enough: look again when it no longer is. And never two dispatches inside one interval, whatever became of the first.
-  const dueAt = Math.max(success ? success.createdAt + intervalMs : 0, runtime.lastDispatchedAt === null ? 0 : runtime.lastDispatchedAt + intervalMs);
+  // Recent enough: look again when it no longer is. And never two dispatches inside one interval, whatever
+  // became of the first. This server's own last dispatch is kept in memory only, so after a restart the
+  // newest run stands in for it: a run that a dispatch started, whatever its conclusion, may be this
+  // server's own. A failed run is still no evidence of life: it only says when the last attempt was.
+  const lastAttemptAt = Math.max(runtime.lastDispatchedAt ?? 0, run?.event === DISPATCH_EVENT ? run.createdAt : 0);
+  const dueAt = Math.max(success ? success.createdAt + intervalMs : 0, lastAttemptAt === 0 ? 0 : lastAttemptAt + intervalMs);
   if (now < dueAt) return wait(core, run && run.conclusion !== "success" ? "last_run_failed" : null, dueAt);
 
   if (!core.requests.charge("heartbeat")) return wait(core, "request_budget", now + MINUTE_MS);

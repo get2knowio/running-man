@@ -495,11 +495,11 @@ describe("the availability heartbeat (0.6.0)", () => {
 
   test("the newest run of the one workflow on the branch: one run a request", async () => {
     const { github, calls } = setupHeartbeat(() =>
-      Response.json({ total_count: 40, workflow_runs: [{ id: 5, status: "completed", conclusion: "success", created_at: "2026-12-27T12:00:00Z", updated_at: "2026-12-27T12:00:30Z" }] })
+      Response.json({ total_count: 40, workflow_runs: [{ id: 5, status: "completed", conclusion: "success", event: "workflow_dispatch", created_at: "2026-12-27T12:00:00Z", updated_at: "2026-12-27T12:00:30Z" }] })
     );
     expect(await github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toEqual({
       ok: true,
-      value: [{ id: 5, status: "completed", conclusion: "success", createdAt: Date.parse("2026-12-27T12:00:00Z"), updatedAt: Date.parse("2026-12-27T12:00:30Z") }],
+      value: [{ id: 5, status: "completed", conclusion: "success", event: "workflow_dispatch", createdAt: Date.parse("2026-12-27T12:00:00Z"), updatedAt: Date.parse("2026-12-27T12:00:30Z") }],
     });
     await github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "release/1.x", status: "success" });
     expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([`GET ${RUNS}?branch=main&per_page=1`, `GET ${RUNS}?branch=release%2F1.x&status=success&per_page=1`]);
@@ -509,7 +509,7 @@ describe("the availability heartbeat (0.6.0)", () => {
     const none = setupHeartbeat(() => Response.json({ total_count: 0, workflow_runs: [] }));
     expect(await none.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toEqual({ ok: true, value: [] });
     const queued = setupHeartbeat(() => Response.json({ total_count: 1, workflow_runs: [{ id: 6, status: "queued", conclusion: null, created_at: "2026-12-27T12:00:00Z", updated_at: "2026-12-27T12:00:00Z" }] }));
-    expect(await queued.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toMatchObject({ value: [{ status: "queued", conclusion: null }] });
+    expect(await queued.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toMatchObject({ value: [{ status: "queued", conclusion: null, event: "" }] });
   });
 
   test("dispatching is one POST to the one workflow, with the ref and nothing else", async () => {

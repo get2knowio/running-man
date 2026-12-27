@@ -68,6 +68,8 @@ export interface WorkflowRun {
   /** `queued`, `in_progress`, `completed`, or another of GitHub's words for a run that has not finished. */
   status: string;
   conclusion: string | null;
+  /** What started it, in GitHub's word: `workflow_dispatch` for a run a dispatch started, `push`, `schedule` and so on. */
+  event: string;
   createdAt: number;
   /** For a completed run: about when it finished. */
   updatedAt: number;
@@ -545,6 +547,7 @@ export function createOctokitGitHub(
           id: Number(run.id),
           status: String(run.status ?? ""),
           conclusion: run.conclusion ?? null,
+          event: String(run.event ?? ""),
           createdAt: time(run.created_at) ?? 0,
           updatedAt: time(run.updated_at) ?? time(run.created_at) ?? 0,
         }));

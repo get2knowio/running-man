@@ -199,13 +199,13 @@ describe("fake variables, jobs, installations and billing (006)", () => {
     expect(await github.dispatchWorkflow(REPO, FILE, "main")).toEqual({ ok: true });
     const { runId, jobId } = github.dispatches[0]!;
     expect(github.workflowJobs.get(jobId)).toMatchObject({ labels: ["self-hosted", "x"], status: "queued", workflowName: FILE });
-    expect(await github.listWorkflowRuns(REPO, FILE, { branch: "main" })).toEqual({ ok: true, value: [{ id: runId, status: "queued", conclusion: null, createdAt: 1_000, updatedAt: 1_000 }] });
+    expect(await github.listWorkflowRuns(REPO, FILE, { branch: "main" })).toEqual({ ok: true, value: [{ id: runId, status: "queued", conclusion: null, event: "workflow_dispatch", createdAt: 1_000, updatedAt: 1_000 }] });
     expect(await github.listWorkflowRuns(REPO, FILE, { branch: "main", status: "success" })).toEqual({ ok: true, value: [] });
     expect(await github.listWorkflowRuns(REPO, FILE, { branch: "other" })).toEqual({ ok: true, value: [] });
     now = 31_000;
     github.assign(jobId, { id: 5, name: "runner-5" });
     github.complete(jobId);
-    expect(await github.listWorkflowRuns(REPO, FILE, { branch: "main", status: "success" })).toEqual({ ok: true, value: [{ id: runId, status: "completed", conclusion: "success", createdAt: 1_000, updatedAt: 31_000 }] });
+    expect(await github.listWorkflowRuns(REPO, FILE, { branch: "main", status: "success" })).toEqual({ ok: true, value: [{ id: runId, status: "completed", conclusion: "success", event: "workflow_dispatch", createdAt: 1_000, updatedAt: 31_000 }] });
     // A later run that fails is the newest, and is not a success.
     now = 60_000;
     await github.dispatchWorkflow(REPO, FILE, "main");

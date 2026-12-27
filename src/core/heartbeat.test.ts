@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { OWN_LABELS, events, takeWithOwnRunner } from "../../tests/cloud-support";
 import { bringUp, createHarness, enable, pollMac, ready, report, selectRepo, setCapacity, view, type Harness } from "../../tests/support";
+import { freshHeartbeat } from "./context";
 import { REQUESTS_PER_HOUR } from "./request-budget";
 import { refreshInstallations } from "./installations";
 
@@ -41,8 +42,8 @@ async function gone(h: Harness, token: string, runner: { id: string; name: strin
 }
 
 /** A run of the workflow somebody else started. */
-function runElsewhere(h: Harness, state: "queued" | "in_progress" | "success" | "failure", branch = "main") {
-  const jobId = h.github.queueJob(OWN_LABELS, { workflowFile: FILE, branch });
+function runElsewhere(h: Harness, state: "queued" | "in_progress" | "success" | "failure", branch = "main", event = "workflow_dispatch") {
+  const jobId = h.github.queueJob(OWN_LABELS, { workflowFile: FILE, branch, event });
   if (state !== "queued") h.github.assign(jobId, { id: 2, name: "another-runner" });
   if (state === "success" || state === "failure") h.github.complete(jobId, state);
   return jobId;
@@ -272,15 +273,38 @@ describe("the newest run of the workflow", () => {
     expect(asked(h)).toEqual({ lists: 2, dispatches: 1 });
   });
 
-  test("failed, with the last success older than the interval: a second listing finds that success, and the workflow is dispatched (three requests)", async () => {
+  test("failed, with it and the last success older than the interval: a second listing finds that success, and the workflow is dispatched (three requests)", async () => {
     const { h, token, running } = await idle();
     runElsewhere(h, "success");
     await pass(h, token, 20 * MIN, running);
     runElsewhere(h, "failure");
+    await pass(h, token, 10 * MIN, running);
     await save(h);
     await pass(h, token, 5_000, running);
     expect(asked(h)).toEqual({ lists: 2, dispatches: 1 });
-    expect((await heartbeat(h)).lastSuccessAt).toBe(h.clock.now() - 20 * MIN - 5_000);
+    expect((await heartbeat(h)).lastSuccessAt).toBe(h.clock.now() - 30 * MIN - 5_000);
+  });
+
+  test("failed inside the interval, with the last success older: nothing is dispatched until the interval after the failed run was created has passed", async () => {
+    const { h, token, running } = await idle();
+    runElsewhere(h, "success");
+    await pass(h, token, 20 * MIN, running);
+    runElsewhere(h, "failure");
+    await pass(h, token, 2 * MIN, running);
+    await save(h, { intervalMinutes: 10 });
+    await pass(h, token, 8 * MIN - 5_000, running);
+    expect(asked(h)).toEqual({ lists: 2, dispatches: 0 });
+    expect(await heartbeat(h)).toMatchObject({ status: "not_dispatching", reason: "last_run_failed", lastDispatchedAt: null });
+    await pass(h, token, 5_000, running);
+    expect(asked(h)).toEqual({ lists: 4, dispatches: 1 });
+  });
+
+  test("failed just now, but started by something other than a dispatch: it is not Running Man's attempt, and does not hold the heartbeat back", async () => {
+    const { h, token, running } = await idle();
+    runElsewhere(h, "failure", "main", "schedule");
+    await save(h);
+    await pass(h, token, 5_000, running);
+    expect(asked(h)).toEqual({ lists: 2, dispatches: 1 });
   });
 
   test("failed, with a success inside the interval: nothing is dispatched", async () => {
@@ -293,9 +317,10 @@ describe("the newest run of the workflow", () => {
     expect(asked(h)).toEqual({ lists: 2, dispatches: 0 });
   });
 
-  test("failed, and it never succeeded: dispatched", async () => {
+  test("failed more than an interval ago, and it never succeeded: dispatched", async () => {
     const { h, token, running } = await idle();
     runElsewhere(h, "failure");
+    await pass(h, token, 10 * MIN, running);
     await save(h);
     await pass(h, token, 5_000, running);
     expect(asked(h)).toEqual({ lists: 2, dispatches: 1 });
@@ -483,6 +508,42 @@ describe("a restart", () => {
     expect(await heartbeat(h)).toMatchObject({ status: "ok", lastDispatchedAt: null, lastSuccessAt: expect.any(Number) });
     await pass(h, token, 2 * MIN + 5_000, running);
     expect(asked(h)).toEqual({ lists: 4, dispatches: 2 });
+  });
+});
+
+describe("a restart while heartbeats fail (#78)", () => {
+  /** What a restart loses: everything the heartbeat holds in memory. */
+  const restart = (h: Harness) => Object.assign(h.core.heartbeat, freshHeartbeat());
+
+  test("the newest run failed two minutes ago: nothing is dispatched until the interval after that run was created has passed", async () => {
+    const { h, token, running } = await idle();
+    await save(h, { intervalMinutes: 10 });
+    await pass(h, token, 5_000, running);
+    const dispatchedAt = h.clock.now();
+    finish(h, "failure");
+    await pass(h, token, 2 * MIN, running);
+    expect(asked(h)).toEqual({ lists: 3, dispatches: 1 });
+    restart(h);
+    // One look (two listings: the newest run, and that nothing ever succeeded), and then nothing until the run is an interval old.
+    await pass(h, token, 8 * MIN - 5_000, running);
+    expect(h.clock.now()).toBe(dispatchedAt + 10 * MIN - 5_000);
+    expect(asked(h)).toEqual({ lists: 5, dispatches: 1 });
+    expect(await heartbeat(h)).toMatchObject({ status: "not_dispatching", reason: "last_run_failed", lastDispatchedAt: null });
+    await pass(h, token, 5_000, running);
+    expect(asked(h)).toEqual({ lists: 7, dispatches: 2 });
+  });
+
+  test("a server that restarts every minute while heartbeats fail dispatches once an interval, not once a restart", async () => {
+    const { h, token, running } = await idle();
+    await save(h, { intervalMinutes: 10 });
+    await pass(h, token, 5_000, running);
+    for (let minute = 0; minute < 29; minute++) {
+      if (h.github.workflowRuns.get(h.github.dispatches.at(-1)!.runId)!.status !== "completed") finish(h, "failure");
+      await pass(h, token, MIN, running);
+      restart(h);
+    }
+    // Twenty-nine minutes and twenty-nine restarts: the first dispatch, and one at ten and at twenty minutes.
+    expect(h.github.dispatches).toHaveLength(3);
   });
 });
 
