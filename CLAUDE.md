@@ -1,14 +1,25 @@
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan
-at specs/008-runner-host-pool/plan.md
+at specs/009-host-setup/plan.md
 <!-- SPECKIT END -->
 
 <!-- Everything below is hand-maintained. Do not move it inside the SPECKIT
      markers above: `speckit.agent-context.update` regenerates that block and
      will silently discard anything added there. -->
 
-Key design artifacts (current feature, `specs/008-runner-host-pool/`; increment A
+Key design artifacts (current feature, `specs/009-host-setup/`; increment A — setup,
+local update, remove — is built, see tasks.md "Increment A as built"):
+- Spec: `specs/009-host-setup/spec.md`
+- Research decisions: `specs/009-host-setup/research.md` (R14, R15: the owner's decisions)
+- The host lifecycle contract: `specs/009-host-setup/contracts/host-lifecycle.md`, and its
+  machine-readable form `protocol/host-lifecycle/` (`bun scripts/lifecycle-vectors.ts --check`)
+- Release assets, the setup script and the dashboard's command: `specs/009-host-setup/contracts/release-assets.md`
+- Worker CLI: `specs/009-host-setup/contracts/worker-cli.md`
+- Operator API, Worker API: `specs/009-host-setup/contracts/`
+- Validation guide: `specs/009-host-setup/quickstart.md`
+
+Previous feature (`specs/008-runner-host-pool/`; increment A
 is built, increment B is gated on owner decisions — see tasks.md T074):
 - Spec: `specs/008-runner-host-pool/spec.md`
 - Research decisions: `specs/008-runner-host-pool/research.md`

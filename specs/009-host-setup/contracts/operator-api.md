@@ -6,6 +6,8 @@ Base: `specs/008-runner-host-pool/contracts/operator-api.md`. Every route here n
 
 ### `POST /api/pairing` — changed
 
+> **As built (2026-12-27):** the request did not gain `kind`. The answer carries `setup.oneLine.{linux,macos}` and `setup.askOnMachine.{linux,macos}` — both kinds at once — and `command` is `running-man-worker pair`, without the token. The shapes below are the design's; `shared/snapshot.ts` (`SetupOffer`) is what is served.
+
 Request gains `kind`:
 
 ```jsonc

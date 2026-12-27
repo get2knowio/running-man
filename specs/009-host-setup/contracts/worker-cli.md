@@ -18,7 +18,7 @@ running-man-worker setup [--system] [--account <name>] [--max <1-8>] [--cpus <n>
                          [--local-settings-only] [--ca-cert <file>] [--allow-insecure-loopback]
                          [--token-store keychain|file] [--json]
 running-man-worker remove [--now] [--yes] [--keep-images] [--json]
-running-man-worker update [--version <x.y.z>] [--sha256 <hex>] [--from <directory>] [--wait] [--json]
+running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--from <directory>] [--wait] [--json]
 running-man-worker update rollback
 running-man-worker update status
 running-man-worker update guard            # run by the service before each start; not for people

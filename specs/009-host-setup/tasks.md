@@ -19,8 +19,8 @@
 ## Phase 1: Setup
 
 - [x] T001 Confirm the base before anything else: `package.json` is `0.6.2`, `SCHEMA_VERSION` in `src/db/schema.ts` is 8, and there is no `protocol/host-lifecycle/` directory; if `main` has moved, renumber this feature's releases and migrations in `specs/009-host-setup/` first and stop until that is committed (research R12). *Done twice: `main` had moved from 0.6.0 to 0.6.2 and 010 claimed 0.7.0, so this feature was renumbered (R15) before anything was built.*
-- [ ] T002 Raise `version` to `0.8.0` in `package.json` (the two x64 builds of 0.6.1 stay as they are); extend `shared/version.ts` with `compareVersions` and `MIN_SELF_UPDATING_WORKER` and their tests in `shared/version.test.ts` (FR-017; data-model "Version relation")
-- [ ] T003 [P] Add the guard against inline deferrals to `tests/integration/docs.test.ts`: no file under `worker/lifecycle/`, `scripts/` or `shared/lifecycle.ts` contains `TODO` or `FIXME`, and the existing check that the product names no hosting platform covers the new files (hard rules; FR-001)
+- [x] T002 Raise `version` to `0.8.0` in `package.json` (the two x64 builds of 0.6.1 stay as they are); extend `shared/version.ts` with `compareVersions` and `MIN_SELF_UPDATING_WORKER` and their tests in `shared/version.test.ts` (FR-017; data-model "Version relation")
+- [x] T003 [P] Add the guard against inline deferrals to `tests/integration/docs.test.ts`: no file under `worker/lifecycle/`, `scripts/` or `shared/lifecycle.ts` contains `TODO` or `FIXME`, and the existing check that the product names no hosting platform covers the new files (hard rules; FR-001)
 
 ---
 
@@ -28,15 +28,15 @@
 
 **Purpose**: the contract as code, its machine-readable form, and the platform layer every procedure stands on.
 
-- [ ] T004 Create `shared/lifecycle.ts`: the procedures `setup`, `update`, `remove`; their ordered steps with identifier, title, who carries it out and the reasons it may refuse with; the six results; every reason code of `contracts/host-lifecycle.md` §5 with its sentence as a function of what was measured; tests in `shared/lifecycle.test.ts` that the tables equal the contract's (FR-007, FR-008)
-- [ ] T005 [P] Create `shared/proposal.ts`: `propose()` and `fitsMeasurement()` with their constants per research R8; table test in `shared/proposal.test.ts` over the machine sizes of R8 and over a generated range, asserting the two sums never exceed the measurement (FR-058, SC-018)
-- [ ] T006 [P] Create `shared/release.ts`: the asset name for a measured operating system, architecture and — on Linux x64 — processor flags (two builds; contract §9), the checksum file's parser, the release address for a version from a base, the version pattern, and the refusal for any other machine; tests in `shared/release.test.ts` (FR-020, FR-022)
-- [ ] T007 Create `worker/lifecycle/report.ts`: the step reporter — one plain line and, with `--json`, one record per step, both scrubbed; a step cannot end without a result of the contract; exit code from the results; tests in `worker/lifecycle/report.test.ts` (FR-008, FR-010, FR-028)
-- [ ] T008 Create `scripts/lifecycle-vectors.ts` and the first files of `protocol/host-lifecycle/` (`steps.json`, `reasons.json`, `constants.json`, `vectors/proposal.json`) generated from `shared/lifecycle.ts` and `shared/proposal.ts`, with `--check` failing when they are stale and a test that no file in it names a construct of one programming language; add the check to `.github/workflows/test.yml` (FR-009, FR-011, SC-011; contract §7, §8)
+- [x] T004 Create `shared/lifecycle.ts`: the procedures `setup`, `update`, `remove`; their ordered steps with identifier, title, who carries it out and the reasons it may refuse with; the six results; every reason code of `contracts/host-lifecycle.md` §5 with its sentence as a function of what was measured; tests in `shared/lifecycle.test.ts` that the tables equal the contract's (FR-007, FR-008)
+- [x] T005 [P] Create `shared/proposal.ts`: `propose()` and `fitsMeasurement()` with their constants per research R8; table test in `shared/proposal.test.ts` over the machine sizes of R8 and over a generated range, asserting the two sums never exceed the measurement (FR-058, SC-018)
+- [x] T006 [P] Create `shared/release.ts`: the asset name for a measured operating system, architecture and — on Linux x64 — processor flags (two builds; contract §9), the checksum file's parser, the release address for a version from a base, the version pattern, and the refusal for any other machine; tests in `shared/release.test.ts` (FR-020, FR-022)
+- [x] T007 Create `worker/lifecycle/report.ts`: the step reporter — one plain line and, with `--json`, one record per step, both scrubbed; a step cannot end without a result of the contract; exit code from the results; tests in `worker/lifecycle/report.test.ts` (FR-008, FR-010, FR-028)
+- [x] T008 Create `scripts/lifecycle-vectors.ts` and the first files of `protocol/host-lifecycle/` (`steps.json`, `reasons.json`, `constants.json`, `vectors/proposal.json`) generated from `shared/lifecycle.ts` and `shared/proposal.ts`, with `--check` failing when they are stale and a test that no file in it names a construct of one programming language; add the check to `.github/workflows/test.yml` (FR-009, FR-011, SC-011; contract §7, §8)
 - [ ] T009 Extend `worker/platform/index.ts`, `worker/platform/linux.ts` and `worker/platform/darwin.ts` with the interfaces of `contracts/worker-cli.md` "The platform layer": privileges, accounts, program root, making a program runnable, processor level; every command through the injected runner; tests in `worker/platform/linux.test.ts` and `worker/platform/darwin.test.ts` against recorded output (FR-020, FR-035, FR-044)
-- [ ] T010 Create `worker/lifecycle/layout.ts`: `versions/<v>/`, `current`, `known-good`, `install.json`; staging; the switch as one rename of a link; pruning to two versions; tests in `worker/lifecycle/layout.test.ts` including an interruption between every two file operations (FR-045, FR-048)
-- [ ] T011 [P] Create `worker/lifecycle/release.ts`: `ReleaseSource` — fetch an asset and `SHA256SUMS` from a release base or a directory, verify the SHA-256 by exact file name and against an expected checksum where one is given, delete on mismatch; HTTPS only except loopback; tests in `worker/lifecycle/release.test.ts` with a stand-in source (FR-014, FR-034)
-- [ ] T012 Add to `shared/protocol.ts` the types of `contracts/worker-api.md` increment A (`InstallReport`, `HelloResponse` with checksums, `LeaveRequest`, `LeaveResponse`) and their parsers, every field optional on the wire; tests in `shared/protocol.test.ts` that a 0.6.0 poll and a 0.6.0 answer still parse (FR-051, FR-076)
+- [x] T010 Create `worker/lifecycle/layout.ts`: `versions/<v>/`, `current`, `known-good`, `install.json`; staging; the switch as one rename of a link; pruning to two versions; tests in `worker/lifecycle/layout.test.ts` including an interruption between every two file operations (FR-045, FR-048)
+- [x] T011 [P] Create `worker/lifecycle/release.ts`: `ReleaseSource` — fetch an asset and `SHA256SUMS` from a release base or a directory, verify the SHA-256 by exact file name and against an expected checksum where one is given, delete on mismatch; HTTPS only except loopback; tests in `worker/lifecycle/release.test.ts` with a stand-in source (FR-014, FR-034)
+- [x] T012 Add to `shared/protocol.ts` the types of `contracts/worker-api.md` increment A (`InstallReport`, `HelloResponse` with checksums, `LeaveRequest`, `LeaveResponse`) and their parsers, every field optional on the wire; tests in `shared/protocol.test.ts` that a 0.6.0 poll and a 0.6.0 answer still parse (FR-051, FR-076)
 
 **Checkpoint**: the contract exists as data and is checked; no behaviour has changed.
 
@@ -50,23 +50,23 @@
 
 ### Tests for User Story 1
 
-- [ ] T013 [P] [US1] Script test in `scripts/install.test.ts`: `scripts/install.sh` run under `sh` (`dash`, and `bash --posix`) with a throwaway `HOME`, stand-in `uname` and `docker` first on `PATH`, a **local file server standing in for the release** and the real `curl` and `sha256sum` — the asset chosen for Linux x64 with and without AVX2 and for ARM64 (the cases of `vectors/assets.json`), a user the engine refuses not being refused at `S2`, `RUNNING_MAN_SUMS` checked, the order of `S1`–`S5`, the token read from `RUNNING_MAN_PAIR` and present in no argument of anything started, the hand-over to `setup` with the token on standard input (US1 scenarios 2, 7, 8; FR-013, FR-023)
-- [ ] T014 [P] [US1] Vector `protocol/host-lifecycle/vectors/setup.fresh-linux-x64.json` and the harness `tests/integration/host-lifecycle.test.ts` that runs any vector against `worker/main.ts` with a stand-in machine and compares the step records and the machine afterwards (US1 scenarios 2, 3; FR-009)
-- [ ] T015 [P] [US1] Unit test in `worker/service-systemd.test.ts`: the unit's text equals research R6's; `install` runs exactly the fixed list of privileged commands; `status` and `logs` need no rights; run without rights, `install` refuses with the command (US1 scenario 3; FR-036, FR-038)
+- [x] T013 [P] [US1] Script test in `scripts/install.test.ts`: `scripts/install.sh` run under `sh` (`dash`, and `bash --posix`) with a throwaway `HOME`, stand-in `uname` and `docker` first on `PATH`, a **local file server standing in for the release** and the real `curl` and `sha256sum` — the asset chosen for Linux x64 with and without AVX2 and for ARM64 (the cases of `vectors/assets.json`), a user the engine refuses not being refused at `S2`, `RUNNING_MAN_SUMS` checked, the order of `S1`–`S5`, the token read from `RUNNING_MAN_PAIR` and present in no argument of anything started, the hand-over to `setup` with the token on standard input (US1 scenarios 2, 7, 8; FR-013, FR-023)
+- [x] T014 [P] [US1] Vector `protocol/host-lifecycle/vectors/setup.fresh-linux-x64.json` and the harness `tests/integration/host-lifecycle.test.ts` that runs any vector against `worker/main.ts` with a stand-in machine and compares the step records and the machine afterwards (US1 scenarios 2, 3; FR-009)
+- [x] T015 [P] [US1] Unit test in `worker/service-systemd.test.ts`: the unit's text equals research R6's; `install` runs exactly the fixed list of privileged commands; `status` and `logs` need no rights; run without rights, `install` refuses with the command (US1 scenario 3; FR-036, FR-038)
 - [ ] T016 [P] [US1] Integration test in `tests/integration/setup-e2e.test.ts`: script → `setup` → the real server routes with a fake GitHub: a host appears with the name and label chosen, the measured facts and the worker's version; the recording runner holds no argument or environment containing the token or the credential; the service log and output contain neither (US1 scenarios 4, 7; SC-007)
-- [ ] T017 [P] [US1] Route and unit tests in `src/routes/pairing.test.ts` and `src/core/setup-command.test.ts`: `POST /api/pairing` with `kind`; the two command forms for Linux; the URL names the server's version; both checksums come from the release manifest; `available: false` with a reason where there is none; the token's alphabet needs no shell quoting; `no-store`; `kind` is stored nowhere and changes nothing but the text (US1 scenario 1; FR-002, FR-015, FR-019)
-- [ ] T018 [P] [US1] Component test in `frontend/src/components/PairDialog.test.tsx`: the choice of kind; the one line with Copy; one short line for Linux about the password and the service user; behind `More`: "ask on the machine", "without the script", the trust sentence; expiry; closes when the host appears (US1 scenarios 1, 6; FR-016, FR-019, FR-037)
+- [x] T017 [P] [US1] Route and unit tests in `src/routes/pairing.test.ts` and `src/core/setup-command.test.ts`: `POST /api/pairing` with `kind`; the two command forms for Linux; the URL names the server's version; both checksums come from the release manifest; `available: false` with a reason where there is none; the token's alphabet needs no shell quoting; `no-store`; `kind` is stored nowhere and changes nothing but the text (US1 scenario 1; FR-002, FR-015, FR-019)
+- [x] T018 [P] [US1] Component test in `frontend/src/components/PairDialog.test.tsx`: the choice of kind; the one line with Copy; one short line for Linux about the password and the service user; behind `More`: "ask on the machine", "without the script", the trust sentence; expiry; closes when the host appears (US1 scenarios 1, 6; FR-016, FR-019, FR-037)
 
 ### Implementation for User Story 1
 
-- [ ] T019 [US1] Write `scripts/install.sh` per `contracts/release-assets.md` §2: POSIX `sh`, one function called on the last line, steps `S1`–`S5`, the refusals and their sentences, then `exec` the verified worker's `setup` (FR-013, FR-014, FR-020 to FR-022)
-- [ ] T020 [US1] Change `.github/workflows/release.yml`, `.github/workflows/publish.yml`, `Dockerfile` and `docs/releasing.md` per `contracts/release-assets.md` §1: a draft release; workers and checksums before the image; the script as a fifth checksummed asset; `release/SHA256SUMS` in the image and no executable; build provenance with its two permissions; upload, then publish; validated with `actionlint`; tests in `tests/release-assets.test.ts` and `tests/integration/release.test.ts` (FR-012, FR-018, FR-099, FR-100)
-- [ ] T021 [US1] Create `src/core/setup-command.ts` (the release manifest read once at start; the forms per kind) and extend `POST /api/pairing` and `PairingOffer` in `src/routes/api.ts` and `shared/snapshot.ts`; a test that no route answers with the manifest (FR-003, FR-015, FR-019, FR-100)
-- [ ] T022 [US1] Add `GET /worker/v1/hello` to `src/routes/worker.ts` and `worker/client.ts`: authenticated, no effect on contact or on a held poll, stating the manifest's checksums; tests in `src/routes/worker-poll.test.ts` and `worker/client.test.ts` (contracts/worker-api.md)
-- [ ] T023 [US1] Create `worker/service-systemd.ts` and make the Linux platform's service managed where `/run/systemd/system` exists; route `service install|uninstall|start|stop|status|logs` in `worker/main.ts` to it; logs from the journal; `RUNNING_MAN_SERVICE=systemd` writes to standard output instead of the Mac's log file (FR-036, FR-041)
-- [ ] T024 [US1] Create `worker/lifecycle/setup.ts` for a new Linux machine: `S6` to `S14` — run from the operator's own login whether or not it may use the engine (FR-101; vectors `setup.fresh-linux-x64.json` from a login outside the engine's group and `setup.as-root.json`), the explanation and one `sudo` re-execution with the token still on standard input, the account and its group, the program into the layout, the engine check as the service account, pairing in a child running as that account, the proposal written where no values exist, the service, the wait for contact and the summary — with the undo list (FR-024 to FR-028, FR-035, FR-037 to FR-039, FR-058)
-- [ ] T025 [US1] Add `setup` and `pair --code-stdin` to `worker/main.ts` (usage, options of `contracts/worker-cli.md`, the no-echo prompt on a terminal); tests in `worker/main.test.ts` and `worker/pair.test.ts` (FR-023, FR-033)
-- [ ] T026 [US1] Change `frontend/src/components/PairDialog.tsx` per `contracts/operator-api.md` increment A (FR-016, FR-019, FR-037)
+- [x] T019 [US1] Write `scripts/install.sh` per `contracts/release-assets.md` §2: POSIX `sh`, one function called on the last line, steps `S1`–`S5`, the refusals and their sentences, then `exec` the verified worker's `setup` (FR-013, FR-014, FR-020 to FR-022)
+- [x] T020 [US1] Change `.github/workflows/release.yml`, `.github/workflows/publish.yml`, `Dockerfile` and `docs/releasing.md` per `contracts/release-assets.md` §1: a draft release; workers and checksums before the image; the script as a fifth checksummed asset; `release/SHA256SUMS` in the image and no executable; build provenance with its two permissions; upload, then publish; validated with `actionlint`; tests in `tests/release-assets.test.ts` and `tests/integration/release.test.ts` (FR-012, FR-018, FR-099, FR-100)
+- [x] T021 [US1] Create `src/core/setup-command.ts` (the release manifest read once at start; the forms per kind) and extend `POST /api/pairing` and `PairingOffer` in `src/routes/api.ts` and `shared/snapshot.ts`; a test that no route answers with the manifest (FR-003, FR-015, FR-019, FR-100)
+- [x] T022 [US1] Add `GET /worker/v1/hello` to `src/routes/worker.ts` and `worker/client.ts`: authenticated, no effect on contact or on a held poll, stating the manifest's checksums; tests in `src/routes/worker-poll.test.ts` and `worker/client.test.ts` (contracts/worker-api.md)
+- [x] T023 [US1] Create `worker/service-systemd.ts` and make the Linux platform's service managed where `/run/systemd/system` exists; route `service install|uninstall|start|stop|status|logs` in `worker/main.ts` to it; logs from the journal; `RUNNING_MAN_SERVICE=systemd` writes to standard output instead of the Mac's log file (FR-036, FR-041)
+- [x] T024 [US1] Create `worker/lifecycle/setup.ts` for a new Linux machine: `S6` to `S14` — run from the operator's own login whether or not it may use the engine (FR-101; vectors `setup.fresh-linux-x64.json` from a login outside the engine's group and `setup.as-root.json`), the explanation and one `sudo` re-execution with the token still on standard input, the account and its group, the program into the layout, the engine check as the service account, pairing in a child running as that account, the proposal written where no values exist, the service, the wait for contact and the summary — with the undo list (FR-024 to FR-028, FR-035, FR-037 to FR-039, FR-058)
+- [x] T025 [US1] Add `setup` and `pair --code-stdin` to `worker/main.ts` (usage, options of `contracts/worker-cli.md`, the no-echo prompt on a terminal); tests in `worker/main.test.ts` and `worker/pair.test.ts` (FR-023, FR-033)
+- [x] T026 [US1] Change `frontend/src/components/PairDialog.tsx` per `contracts/operator-api.md` increment A (FR-016, FR-019, FR-037)
 
 **Checkpoint**: against stand-ins, one line turns a Linux machine into a host with a managed service.
 
@@ -80,14 +80,14 @@
 
 ### Tests for User Story 2
 
-- [ ] T027 [P] [US2] Vector `protocol/host-lifecycle/vectors/setup.fresh-macos-arm64.json`, and script cases in `scripts/install.test.ts` for Darwin: Apple Silicon chosen; an Intel Mac and a translated shell refused before any download; `shasum` used (US2 scenarios 1, 4; FR-021)
+- [x] T027 [P] [US2] Vector `protocol/host-lifecycle/vectors/setup.fresh-macos-arm64.json`, and script cases in `scripts/install.test.ts` for Darwin: Apple Silicon chosen; an Intel Mac and a translated shell refused before any download; `shasum` used (US2 scenarios 1, 4; FR-021)
 - [ ] T028 [P] [US2] Unit tests in `worker/service.test.ts` and `worker/lifecycle/setup.test.ts`: the launcher's text; the property list starts it; no command is run with rights and nothing is written outside the home; the Keychain probe precedes the pairing request and a failing probe leaves nothing installed; the service sentence about login (US2 scenarios 1 to 3; FR-042, FR-043)
 
 ### Implementation for User Story 2
 
-- [ ] T029 [US2] Extend `worker/service.ts`: `install` writes the launcher into the program root and points the LaunchAgent at it; an existing agent of 0.4.0–0.6.0 is unloaded first (FR-043)
-- [ ] T030 [US2] Extend `worker/lifecycle/setup.ts` and `worker/platform/darwin.ts` for macOS: steps `S7`, `S8` not applicable; the program root under Application Support; `codesign --verify`, then an ad-hoc signature where needed, else `cannot_sign`; the Keychain as today (FR-042, FR-044)
-- [ ] T031 [P] [US2] Add the macOS command form (`shasum -a 256`) to `src/core/setup-command.ts` and its test (FR-019)
+- [x] T029 [US2] Extend `worker/service.ts`: `install` writes the launcher into the program root and points the LaunchAgent at it; an existing agent of 0.4.0–0.6.0 is unloaded first (FR-043)
+- [x] T030 [US2] Extend `worker/lifecycle/setup.ts` and `worker/platform/darwin.ts` for macOS: steps `S7`, `S8` not applicable; the program root under Application Support; `codesign --verify`, then an ad-hoc signature where needed, else `cannot_sign`; the Keychain as today (FR-042, FR-044)
+- [x] T031 [P] [US2] Add the macOS command form (`shasum -a 256`) to `src/core/setup-command.ts` and its test (FR-019)
 
 **Checkpoint**: both kinds of machine set up from one line, against stand-ins.
 
@@ -102,14 +102,14 @@
 ### Tests for User Story 3
 
 - [ ] T032 [P] [US3] Vectors `protocol/host-lifecycle/vectors/setup.refused.<code>.json`, one for each reason of `S1`–`S13`, each asserting the machine afterwards is identical to before; a test in `tests/integration/host-lifecycle.test.ts` that every reason of `shared/lifecycle.ts` for setup has a vector (US3 scenarios 1 to 5, 8; SC-006, FR-029)
-- [ ] T033 [P] [US3] Script cases in `scripts/install.test.ts`: a checksum mismatch runs no downloaded byte (the stand-in worker records being started) and leaves no file; `SHA256SUMS` without the asset's line is refused; the script truncated at every line boundary does nothing (US3 scenario 3; SC-005, FR-014)
-- [ ] T034 [P] [US3] Vectors `setup.second-run.json` and `setup.adopt-by-hand.json`, and cases in `worker/lifecycle/setup.test.ts`: a second run sends no pairing request and changes no file; each of a missing unit, a stopped service, a damaged program and a lost group membership is restored alone; adoption moves pairing, limits and journal to the service account and stops the earlier service first; a spent code with a stored pairing completes on the next run (US3 scenarios 6, 7, 9; US2 scenario 5; SC-004, FR-026, FR-030, FR-031)
+- [x] T033 [P] [US3] Script cases in `scripts/install.test.ts`: a checksum mismatch runs no downloaded byte (the stand-in worker records being started) and leaves no file; `SHA256SUMS` without the asset's line is refused; the script truncated at every line boundary does nothing (US3 scenario 3; SC-005, FR-014)
+- [x] T034 [P] [US3] Vectors `setup.second-run.json` and `setup.adopt-by-hand.json`, and cases in `worker/lifecycle/setup.test.ts`: a second run sends no pairing request and changes no file; each of a missing unit, a stopped service, a damaged program and a lost group membership is restored alone; adoption moves pairing, limits and journal to the service account and stops the earlier service first; a spent code with a stored pairing completes on the next run (US3 scenarios 6, 7, 9; US2 scenario 5; SC-004, FR-026, FR-030, FR-031)
 
 ### Implementation for User Story 3
 
-- [ ] T035 [US3] Complete the refusals and the undo in `worker/lifecycle/setup.ts`: everything this run created removed in reverse before `S11` has succeeded; the pairing kept and the completion sentence after it; `credential_refused`, `machine_already_paired`, `other_worker_running`, `account_exists`, `engine_group_missing`, `busy` (FR-029, FR-032)
-- [ ] T036 [US3] Implement the state found in `S6` and the results per state in `worker/lifecycle/setup.ts`: nothing here, managed and healthy, managed and broken, paired by hand; adoption on Linux and on macOS (FR-026, FR-030, FR-031)
-- [ ] T037 [US3] Implement setup from two carried files in `worker/lifecycle/setup.ts` and `worker/main.ts`: `S1`, `S2`, then `S4` on the running program against a `SHA256SUMS` beside it; vector `setup.by-hand.json` (FR-034)
+- [x] T035 [US3] Complete the refusals and the undo in `worker/lifecycle/setup.ts`: everything this run created removed in reverse before `S11` has succeeded; the pairing kept and the completion sentence after it; `credential_refused`, `machine_already_paired`, `other_worker_running`, `account_exists`, `engine_group_missing`, `busy` (FR-029, FR-032)
+- [x] T036 [US3] Implement the state found in `S6` and the results per state in `worker/lifecycle/setup.ts`: nothing here, managed and healthy, managed and broken, paired by hand; adoption on Linux and on macOS (FR-026, FR-030, FR-031)
+- [x] T037 [US3] Implement setup from two carried files in `worker/lifecycle/setup.ts` and `worker/main.ts`: `S1`, `S2`, then `S4` on the running program against a `SHA256SUMS` beside it; vector `setup.by-hand.json` (FR-034)
 
 **Checkpoint**: setup is safe to run on any machine, any number of times.
 
@@ -124,12 +124,12 @@
 ### Tests for User Story 4
 
 - [ ] T038 [P] [US4] Route test in `src/routes/worker-leave.test.ts`: `drain` drains every offering of that host and no other, recorded as asked by the host, and answers the runners and jobs remaining; `unpair` removes registrations at the fake GitHub and revokes the credential, keeping records; `not_drained` without `force`; with `force` as Revoke; another host's credential cannot leave for it; a built-in host answers `use_disable` (US4 scenarios 1, 6; FR-054)
-- [ ] T039 [P] [US4] Vectors `remove.ok.json` and `remove.server-unreachable.json`, and cases in `worker/lifecycle/remove.test.ts`: the order `X1`–`X9`; waiting names the job; `--now` asks with the job's name and `--yes` does not answer it; an account setup did not create is left and named; images recorded as pulled are removed and others are not; a second run is all `already` (US4 scenarios 1 to 4; SC-008, FR-052, FR-053, FR-055, FR-056)
+- [x] T039 [P] [US4] Vectors `remove.ok.json` and `remove.server-unreachable.json`, and cases in `worker/lifecycle/remove.test.ts`: the order `X1`–`X9`; waiting names the job; `--now` asks with the job's name and `--yes` does not answer it; an account setup did not create is left and named; images recorded as pulled are removed and others are not; a second run is all `already` (US4 scenarios 1 to 4; SC-008, FR-052, FR-053, FR-055, FR-056)
 
 ### Implementation for User Story 4
 
-- [ ] T040 [US4] Create `src/core/leave.ts` and `POST /worker/v1/leave` in `src/routes/worker.ts`, through the existing drain, unpair and revoke paths; add `leave` to `worker/client.ts` (FR-054)
-- [ ] T041 [US4] Create `worker/lifecycle/remove.ts` and the `remove` command in `worker/main.ts`; record pulled image ids in `pulled-images.json` from `worker/loop.ts`; add `docker image rm` to the fixed list in `worker/docker.ts` with its test in `worker/docker.test.ts` (FR-052, FR-053, FR-055, FR-056)
+- [x] T040 [US4] Create `src/core/leave.ts` and `POST /worker/v1/leave` in `src/routes/worker.ts`, through the existing drain, unpair and revoke paths; add `leave` to `worker/client.ts` (FR-054)
+- [x] T041 [US4] Create `worker/lifecycle/remove.ts` and the `remove` command in `worker/main.ts`; record pulled image ids in `pulled-images.json` from `worker/loop.ts`; add `docker image rm` to the fixed list in `worker/docker.ts` with its test in `worker/docker.test.ts` (FR-052, FR-053, FR-055, FR-056)
 - [ ] T042 [P] [US4] Add `settings.release.removalCommand` to `shared/snapshot.ts` and `src/core/snapshot.ts`, and the removal help to `frontend/src/components/HostCard.tsx` with its test in `frontend/src/components/HostCard.test.tsx` (US4 scenario 5; FR-057)
 
 **Checkpoint**: a host can be added and taken away, each with one command.
@@ -145,15 +145,15 @@
 ### Tests for User Story 5
 
 - [ ] T043 [P] [US5] Vectors `update.ok.json`, `update.refused.<code>.json` for each reason of `U1`–`U5`, and `update.rollback.<cause>.json` for each cause; cases in `worker/lifecycle/update.test.ts`: nothing that runs changes before `U6`; a refusal removes only the staging directory; `busy` without `--wait`; two versions kept after confirmation; pairing, credential, limits, journal and the service's definition byte-identical before and after (US5 scenarios 1 to 3, 6, 7; FR-046, FR-048 to FR-050)
-- [ ] T044 [P] [US5] Guard and roll-back tests in `worker/lifecycle/update.test.ts` with a controllable clock: no record → nothing; unconfirmed → counted, rolled back on the third start and at five minutes whichever comes first; the guard never fails a start; a running worker without accepted contact for three minutes repoints and exits with an error; `update rollback` by hand; the old worker reports and shows the cause in `status` (US5 scenarios 4, 5; SC-009, FR-047)
+- [x] T044 [P] [US5] Guard and roll-back tests in `worker/lifecycle/update.test.ts` with a controllable clock: no record → nothing; unconfirmed → counted, rolled back on the third start and at five minutes whichever comes first; the guard never fails a start; a running worker without accepted contact for three minutes repoints and exits with an error; `update rollback` by hand; the old worker reports and shows the cause in `status` (US5 scenarios 4, 5; SC-009, FR-047)
 - [ ] T045 [P] [US5] Loop tests in `worker/loop.test.ts`: the install report in every poll for a managed and for a by-hand install (FR-050, FR-103). *Acting on the `update` instruction moved to increment B (T058a).*
 
 ### Implementation for User Story 5
 
-- [ ] T046 [US5] Create `worker/lifecycle/update.ts`: `U1`–`U7`, the asset measured again, the expected checksum (`--sha256`, or the server's from `hello`), `update.json`, the self-test against `hello` (treating "not found" as an older server), `guard`, self-roll-back, `rollback`, `status` (FR-046 to FR-050)
-- [ ] T047 [US5] Add `update`, `update rollback|status|guard|selftest` to `worker/main.ts`; add the install report and the last update to `status`; tests in `worker/main.test.ts` (FR-046, FR-050)
-- [ ] T048 [US5] Extend `worker/loop.ts` and `worker/main.ts`: send `install`; confirm an update at the first accepted poll and roll back without one; parse-and-ignore `install` in `src/routes/worker.ts` with a test (FR-047, FR-048, FR-050, FR-103)
-- [ ] T049 [US5] Wire the guard into both services: `ExecStartPre=` in `worker/service-systemd.ts` and the launcher in `worker/service.ts`; extend their tests (FR-047)
+- [x] T046 [US5] Create `worker/lifecycle/update.ts`: `U1`–`U7`, the asset measured again, the expected checksum (`--sha256`, or the server's from `hello`), `update.json`, the self-test against `hello` (treating "not found" as an older server), `guard`, self-roll-back, `rollback`, `status` (FR-046 to FR-050)
+- [x] T047 [US5] Add `update`, `update rollback|status|guard|selftest` to `worker/main.ts`; add the install report and the last update to `status`; tests in `worker/main.test.ts` (FR-046, FR-050)
+- [x] T048 [US5] Extend `worker/loop.ts` and `worker/main.ts`: send `install`; confirm an update at the first accepted poll and roll back without one; parse-and-ignore `install` in `src/routes/worker.ts` with a test (FR-047, FR-048, FR-050, FR-103)
+- [x] T049 [US5] Wire the guard into both services: `ExecStartPre=` in `worker/service-systemd.ts` and the launcher in `worker/service.ts`; extend their tests (FR-047)
 
 **Checkpoint**: a managed host can change version and return, with no server involvement.
 
@@ -161,16 +161,46 @@
 
 ## Phase 8: User Story 10 for increment A — Accept on real machines; documents; release (P1)
 
-- [ ] T050 [P] [US10] Rewrite `docs/linux-worker.md` and `docs/mac-worker.md` around the one command: what it does step by step, every refusal and what to do, the service account and that the machine is to be dedicated, the by-hand way (with the corrected unit), updating on the host, removing; keep the four limits that `tests/integration/docs.test.ts` asserts (FR-037, FR-040, FR-059)
-- [ ] T051 [P] [US10] Update `docs/hosts.md`, `docs/operator-guide.md`, `README.md` and `SECURITY.md`: adding and removing a host; what the checksums prove and do not; the provenance check by hand; rootless engines not supported; extend `tests/integration/docs.test.ts` with these statements (FR-016, FR-018, FR-040, FR-059)
-- [ ] T052 [P] [US10] Extend `tests/integration/security.test.ts`: `hello` and `leave` need a host's own credential; nothing unauthenticated creates, drains or unpairs a host; no route serves an executable (FR-003, FR-004)
+- [x] T050 [P] [US10] Rewrite `docs/linux-worker.md` and `docs/mac-worker.md` around the one command: what it does step by step, every refusal and what to do, the service account and that the machine is to be dedicated, the by-hand way (with the corrected unit), updating on the host, removing; keep the four limits that `tests/integration/docs.test.ts` asserts (FR-037, FR-040, FR-059)
+- [x] T051 [P] [US10] Update `docs/hosts.md`, `docs/operator-guide.md`, `README.md` and `SECURITY.md`: adding and removing a host; what the checksums prove and do not; the provenance check by hand; rootless engines not supported; extend `tests/integration/docs.test.ts` with these statements (FR-016, FR-018, FR-040, FR-059)
+- [x] T052 [P] [US10] Extend `tests/integration/security.test.ts`: `hello` and `leave` need a host's own credential; nothing unauthenticated creates, drains or unpairs a host; no route serves an executable (FR-003, FR-004)
 - [ ] T053 [P] [US10] Extend `tests/integration/upgrade.test.ts`: a 0.6.0 database under 0.8.0 is unchanged; a 0.6.0 worker's unchanged poll and pairing still work; nothing is written to GitHub by the upgrade (FR-005, FR-076)
-- [ ] T054 [US10] Fill section 3 of `specs/009-host-setup/evidence/acceptance-report-a.md` with the suites that cover each requirement; extend `tests/integration/docs.test.ts` so that this report obeys 008's rule (not accepted while a required row is pending; no simulated row in place of a live one; A-01 to A-34 present) (FR-060)
-- [ ] T055 [US10] Point `CLAUDE.md` at `specs/009-host-setup/plan.md` and list this feature's design artifacts in its hand-maintained section, changing nothing else
+- [x] T054 [US10] Fill section 3 of `specs/009-host-setup/evidence/acceptance-report-a.md` with the suites that cover each requirement; extend `tests/integration/docs.test.ts` so that this report obeys 008's rule (not accepted while a required row is pending; no simulated row in place of a live one; A-01 to A-34 present) (FR-060)
+- [x] T055 [US10] Point `CLAUDE.md` at `specs/009-host-setup/plan.md` and list this feature's design artifacts in its hand-maintained section, changing nothing else
 - [ ] T056 File the deferred items of "Deferred work" below as GitHub issues, each linking research R13, and write their numbers into `specs/009-host-setup/research.md` R13 (hard rule)
 - [ ] T057 Run the whole of `quickstart.md` section A; fix what it finds; leave every row of section B **LIVE VALIDATION PENDING** until someone has carried it out on real machines
 
 **Checkpoint**: increment A is releasable as 0.8.0.
+
+---
+
+## Increment A as built (2026-12-27) — what differs from the tasks above, and what is not done
+
+Checked tasks are built and tested. Where a task named a file or a shape and the work took another, it is said here.
+
+**Built differently**
+
+- **`update --to <x.y.z>`**, not `--version`: `--version` is the worker's existing flag that prints its own version. `--sha256 <hex>` and `--from <directory>` as designed.
+- **T017, T021, T026 — no `kind` in the request.** `POST /api/pairing` answers both lines (`setup.oneLine.linux`, `.macos`) and the same two without the token (`setup.askOnMachine`); the dialog switches between them without asking the server again, so a second code is not issued (and the first not cancelled) by changing the choice. `command` is `running-man-worker pair` and holds no token.
+- **T005, T006, T007, T010, T011 — tests where the contract's vectors are.** `shared/proposal.ts` and `shared/release.ts` are tested through `protocol/host-lifecycle/vectors/{proposal,assets}.json` in `tests/integration/host-lifecycle.test.ts`; the reporter, the layout and release verification through `worker/lifecycle/{setup,update,remove}.test.ts`. There are no `shared/proposal.test.ts`, `shared/release.test.ts`, `worker/lifecycle/{report,layout,release}.test.ts`.
+- **T016 — no `tests/integration/setup-e2e.test.ts`.** The same ground is covered in two places: `scripts/install.test.ts` "the line the dashboard shows" (the real server route's line, run by a real shell against a file server, to a stand-in worker), and `worker/lifecycle/setup.test.ts` (the worker's `setup` against the real server routes with the fake GitHub).
+- **T038 — no `src/routes/worker-leave.test.ts`.** `POST /worker/v1/leave` is tested in `worker/lifecycle/remove.test.ts` and `tests/integration/security.test.ts`.
+- **T042 — no `settings.release.removalCommand` in the snapshot.** The removal command is two fixed strings; the host card shows the one for the host's operating system behind `More`.
+- **T048 — how the service is restarted after a local `update`.** The service account has no rights over the service manager. `update` writes a request beside the pairing; the running worker sees it at its next contact, ends with exit code 75, and `Restart=on-failure` (launchd: `KeepAlive`) starts it again on `current`. The guard clears a request that the start itself answers.
+- **Found by running it (FR-101):** on a managed Linux host, `status`, `check`, `pair`, `limit`, `resources`, `hardening`, `cleanup`, `unpair`, `update` and `run` from anyone but the service account answer with the command to run as that account, instead of "Not paired" or a second pairing as the wrong user.
+- **A machine with less memory than one runner can be given** (under 6 MiB left after the reserve) gets no proposal and a warning; the first vectors showed a proposal of one byte.
+
+**Not done**
+
+- **T009** — the platform object gained no new interface; the lifecycle modules branch on the platform's name. No behaviour is missing; the seam the contract describes is not there.
+- **T028** — the launcher's text and the property list are asserted in `worker/lifecycle/setup.test.ts`; `worker/service.test.ts` was not extended, and replacing a LaunchAgent written by 0.4.0–0.6.0 has no test of its own.
+- **T032, T043** — there are seventeen scenario vectors, not one for each refusal reason and each roll-back cause. Every refusal of the script has a test in `scripts/install.test.ts`; the worker's refusals and the roll-back causes `did_not_start`, `refused_by_server` and `by_hand` have tests in `worker/lifecycle/`; `no_contact` and `credential_unreadable` are implemented and have no test that runs them end to end.
+- **T045** — the install report in a poll is asserted for a by-hand install (`worker/loop.test.ts`); for a managed install it is asserted through `installReport` and `status`, not in a poll.
+- **T053** — `tests/integration/upgrade.test.ts` was changed only for the version number; the existing upgrade tests pass under 0.8.0 and there is no new case for a 0.6.x worker's unchanged poll beside the new optional `install` field.
+- **T056** — not filed: this session was told not to touch GitHub. The deferred items are listed below and in research R13; none of them is an inline note in the code (a test holds that).
+- **T057** — the automated half of `quickstart.md` section A was run (see the acceptance report, section 3); every live row stays **LIVE VALIDATION PENDING**.
+- `remove --now` asks for a typed confirmation and has no test that drives it with a busy runner on the machine side (the server's side has one).
+- A release base other than the project's (`RUNNING_MAN_RELEASE_BASE`) is not carried across `sudo` into `install.json`; a host on a mirror names it again at `update`, or uses `--from`.
 
 ---
 

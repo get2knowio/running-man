@@ -173,7 +173,7 @@ export async function remove(io: Io, platform: Platform, options: RemoveOptions)
   if (serverGone !== null) report.step("unpair", "not_applicable", paired ? "the server could not be asked" : "this machine holds no pairing");
   else {
     const answer = await ask(force ? "unpair-force" : "unpair");
-    if (answer.ok) report.step("unpair", "done", "the server removed this host's registrations from GitHub and revoked its credential; its records are kept");
+    if (answer.ok) report.step("unpair", "done", "the server unpaired this host and revoked its credential; its records are kept");
     else {
       serverGone = answer.message;
       report.step("unpair", "not_applicable", `the server did not unpair this host: ${answer.message}`);

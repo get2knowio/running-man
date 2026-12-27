@@ -74,9 +74,9 @@ Each on a machine that is not a host; after each, repeat step 1 of Part 1 and co
 
 ### Part 4 — Update on the host and the way back (A-17 to A-19, A-21)
 
-1. `sudo -u running-man running-man-worker update --version <newer>`: staged, verified, self-tested, switched; `update status` shows it confirmed; two versions are kept (A-17).
+1. `sudo -u running-man running-man-worker update --to <newer>`: staged, verified, self-tested, switched; `update status` shows it confirmed; two versions are kept (A-17).
 2. Put a file that is not a program in the mirror as the newer worker, with a matching line in the mirror's `SHA256SUMS`. Update from the mirror: refused at the self-test (`not_runnable`), nothing switched, the staging directory gone. Then build a worker from a checkout at a raised version whose `run` exits at once (a one-line change, made for this check only and never released), put it and its checksum in the mirror, and update to it: it passes the self-test, is switched in, and does not stay up. The previous version is back within 5 minutes; `update status` says `rolled_back: did_not_start`; `journalctl -u running-man-worker` shows the guard at each start (A-18, A-21).
-3. Start a long job. Run `update --version <newer> --wait`: it stages, self-tests and waits for the job. While it waits, block the server's address on this machine. When the job ends the worker switches; the new worker cannot reach the server; after three minutes the old version is back with `rolled_back: no_contact`. Unblock; the host reconciles and reports the roll-back (A-19).
+3. Start a long job. Run `update --to <newer> --wait`: it stages, self-tests and waits for the job. While it waits, block the server's address on this machine. When the job ends the worker switches; the new worker cannot reach the server; after three minutes the old version is back with `rolled_back: no_contact`. Unblock; the host reconciles and reports the roll-back (A-19).
 4. With a long job running: `sudo kill -9 <worker pid>`. The job's container is still there; the restarted worker adopts it; the job finishes (A-21, `KillMode=process`).
 
 ### Part 5 — Removal (A-14 to A-16)

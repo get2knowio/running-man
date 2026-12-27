@@ -62,11 +62,42 @@ Job links are written as `<owner>/<repo>/actions/runs/<id>`. Procedures: [quicks
 
 ## 3. Simulated checks
 
-None yet: the increment is not implemented. When it is, this section lists, per requirement, the suite that covers it (see [quickstart.md](../quickstart.md) section A), and says again that no simulated row stands in for a live one.
+**No row of this section stands in for a live check.** Every live check of section 2 stays LIVE VALIDATION PENDING.
+
+### Automated suites (run 2026-12-27; results in the pull request)
+
+| Requirement | Covered by |
+| --- | --- |
+| The script: measurement, the asset chosen, download, both checksums, the test run, every refusal in the contract's words, the token on standard input only, a truncated file does nothing (FR-012 to FR-018, FR-023, FR-099, FR-100) | `scripts/install.test.ts`, the real script under `dash` and `bash --posix`, against a file server on the same machine and stand-in `uname`/`sysctl`/`docker` |
+| The dashboard's line: the script is fetched, checked against the server's checksum, and only then run (FR-019, FR-102) | `scripts/install.test.ts` "the line the dashboard shows"; `src/core/setup-command.test.ts` |
+| `setup` from the operator's login: one escalation, the account, the layout, pairing as the account, limits within the measurement, the unit; again: nothing changes; refusals leave nothing (FR-020 to FR-043, FR-101) | `worker/lifecycle/setup.test.ts`, `tests/integration/host-lifecycle.test.ts` (17 vectors), `worker/service-systemd.test.ts` |
+| `update`: both checksums, the self-test, no switch while a runner is held, the guard, confirmation, roll-back (FR-044 to FR-050, FR-103) | `worker/lifecycle/update.test.ts` |
+| `remove` and the server's `leave` (FR-055 to FR-063) | `worker/lifecycle/remove.test.ts`, `tests/integration/security.test.ts` |
+| The release: draft, upload, check, publish; five checksums; attestations; the image carries the manifest only | `tests/release-assets.test.ts`; `actionlint` on the workflows |
+| The dialog | `frontend/src/components/PairDialog.test.tsx`, `HostCard.test.tsx` |
+
+### Run in a sandbox on 2026-12-27 — real programs, a stand-in service manager
+
+On one Linux x86-64 container (root; AVX2; no `systemd` running), with a **real Docker engine** (`dockerd` 29.10.2 started by hand, `vfs` storage, no bridge), the **real server** (`createApp` over HTTP on loopback, with the test suite's fake GitHub behind it), the **compiled worker** (`bun build --compile`, `bun-linux-x64`), the **real `install.sh`**, and a file server on loopback standing in for the GitHub release:
+
+| What ran | Result |
+| --- | --- |
+| The dashboard's line as root on the machine as it is | refused at step 1, `no_service_manager`; nothing created |
+| The same line as a new unprivileged user, not in the `docker` group, with real `sudo` (a `NOPASSWD` rule, so **no password prompt was exercised**), real `useradd`, `usermod`, `runuser`, `chown` — and **a shell script in place of `systemctl`** that started the unit's `ExecStartPre` and `ExecStart` as the unit's user | all fourteen steps; the account, `/opt/running-man`, the unit file and the pairing as the account were as designed; the server showed the host in contact at 0.8.0; the script's temporary directory was gone; the token was in no file |
+| `running-man-worker setup` again, by name | everything `already`, except the service (the stand-in had not recorded `enable`) |
+| Process list sampled during a third setup (862 lines of `ps -eo args`) | the token in no program's arguments. It **was** in the environment of the `sh install.sh` process, as the pasted line puts it there: readable by that user and root |
+| `update --to 0.8.1 --sha256 <wrong>` then with the right checksum, from a directory, with a second compiled worker of 0.8.1 | refused `server_checksum_mismatch` with nothing staged; then seven steps, the running worker ended itself at its next contact, **the stand-in was started again by hand** (there was no `Restart=on-failure`), the guard ran, and the new worker confirmed at its first contact: known-good moved to 0.8.1 |
+| `running-man-worker remove` as the unprivileged user | nine steps; the host gone at the server; the account, the program, the unit and the state gone; the `docker` group left |
+
+What this did **not** exercise: `systemd` itself — the unit's directives (`KillMode`, `Restart`, `ProtectSystem`, `ProtectHome`, `ReadWritePaths`, `SupplementaryGroups`), `enable` at boot, a restart of the machine, the journal — a password prompt of `sudo`, a real GitHub release, a real GitHub repository, a job, a Mac, ARM64, a CPU without AVX2. `systemd-analyze verify` read the generated unit without complaint beyond the two program paths not existing; that is a syntax check.
+
+`KillMode=process` is kept from the design. Its reasoning is from `systemd`'s documented behaviour as this session remembers it (`systemd.kill(5)`: with `process`, only the main process is signalled on stop, and remaining processes of the unit are left running) — the manual pages were not available in the sandbox and nothing was observed. Whether a job really survives a worker crash under it, and whether `systemd` logs its warning about left-over processes, are for the live checks.
 
 ## 4. Findings and corrections
 
-None yet.
+- A proposal of one byte of memory for a machine with nothing left after the reserve: now no proposal, with a warning.
+- `status` from the operator's own login on a managed Linux host said "Not paired": now it says which user to run it as.
+- The `rm` in the session's `PATH` was a wrapper, which broke the script's test under a restricted `PATH`: the tests resolve tools from the system's own directories.
 
 ## 5. Evidence saved
 

@@ -2,10 +2,10 @@
  * Limits proposed from what a machine's engine measured (research R8), and the one rule for whether
  * values fit that measurement. The sums never exceed what was measured.
  */
+import { MIN_MEMORY_BYTES } from "./resources";
+
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
-
-import { MIN_MEMORY_BYTES } from "./resources";
 
 export const PROPOSAL = {
   /** Left to the machine and the engine: the larger of the two. */
