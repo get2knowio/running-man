@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-27
 
-**Status**: Draft — design only; no product code
+**Status**: Revised to the owner's decisions of 2026-12-27; increment A is built as release 0.7.0 (live validation pending)
 
 **Input**: The owner's need, in their words and situation (2026-12-27, relayed by the coordinating session; issue #48 "Serve several repositories or an organization with one runner pool" is the standing record of the gap):
 
@@ -25,22 +25,21 @@ Running Man 0.6.1 has a pool of hosts (008) but still exactly **one GitHub App**
   - for an **organization**: one runner group in that organization, created by Running Man, open to exactly the served repositories of that organization and never to a public one. One idle runner there serves every one of those repositories;
   - for a **personal account** (GitHub has no account-level runners for a person): one target per served repository, registered at repository level as today.
 
-**How the pool is shared.** Each host and offering keeps the capacity, maximum, Drain, Resume, holds and recovery of 003, 004 and 008, unchanged. What is new is that the runners a host may hold are divided between the targets by a **share** the operator can set per target. In the first increment the division is fixed (a static partition): a target never takes a slot that belongs to another, so no repository's jobs can starve another account's. Lending idle slots to a target with waiting jobs is a later increment.
+**How the pool is shared.** Each host and offering keeps the capacity, maximum, Drain, Resume, holds and recovery of 003, 004 and 008, unchanged. What is new is that a host offering's capacity is **one pool allocated across however many targets are served** — it belongs to no single account. The rule is *by demand, with a small standing minimum*: every target keeps at least one idle runner waiting wherever capacity allows, so its first job starts at once; every other slot follows demand — it is registered for whichever target has jobs waiting, as the job observer sees them. The operator may set a minimum and a maximum per target. Moving a slot means withdrawing an **idle** runner of one target and registering a new one for another; a busy runner is never touched.
 
-**What the operator sees.** A list of targets with, for each: its account and repositories, whether it can take a job now and why not, its runners (idle, busy, of how many), what it saved this month, and how much of GitHub's request allowance its installation has left. Savings are shown **per repository and in total**.
+**What the operator sees.** A list of targets with, for each: its account and repositories, whether it can take a job now and why not, its runners (idle, busy, its minimum and maximum), what it saved this month, and how much of GitHub's request allowance its installation has left. Savings are shown **per repository, per account and in total**.
 
 **What stays as it is.** Hosts, pairing, the worker and its protocol: a 0.6.x worker works unchanged and is never told which repository a runner is for. The server still never talks to a container engine. Long-lived GitHub credentials stay on the server; the one-job runner configuration is never stored, logged or put on a command line. Running Man still does not choose a runner for a job: GitHub does. Public repositories are still never served.
 
-**Delivered in four increments, each releasable alone** (smallest first, then in the order of the owner's stated priorities):
+**Delivered in three increments, each releasable alone** (the former increment C, "idle capacity follows waiting jobs", is part of A by the owner's decision of 2026-12-27; the letters are kept so that references stay valid):
 
 | | Increment | What it gives |
 | --- | --- | --- |
-| **A** | Several Apps, several served repositories, fixed shares, savings per repository | The lab goes into service: repositories of one organization and a personal-account repository, one pool. Stories 1–7. |
+| **A** | Several Apps, several served repositories, one pool of capacity allocated by demand with a standing minimum, savings per repository and account | The lab goes into service: repositories of one organization and a personal-account repository, one pool. Stories 1–7 and 9. Release 0.7.0. |
 | **B** | The cloud switch, budgets, reported spend and the heartbeat for every served repository and account | Spend against budget is complete across accounts. Story 8. |
-| **C** | Idle capacity follows waiting jobs | A target with queued jobs borrows slots another is not using. Story 9. |
 | **D** | Narrowing | A target limited to chosen hosts; one repository of an organization as a target of its own; an organization-wide switch variable. Story 10. |
 
-**Eight decisions are the owner's and are not yet taken** (the first four are needed for increment A). The design follows the recommendation for each and says what the alternatives cost (see "Open decisions for the owner").
+**The first four decisions were taken by the owner on 2026-12-27** (see Clarifications and "Decisions"); the remaining four follow the recommendation and stay the owner's to reverse.
 
 **State of what this builds on.** Release 0.6.1 is on `main` (features 002, 003, 004, 006, 008 increment A; stored-data change 8). Feature 009 (host setup) is an unmerged design on another branch. Most live checks of earlier features are still pending. Nothing in this document was tried against GitHub.
 
@@ -48,16 +47,18 @@ Running Man 0.6.1 has a pool of hosts (008) but still exactly **one GitHub App**
 
 ### Session 2026-12-27
 
-The first three entries are **owner decisions or statements**, recorded in the owner's words. Every other entry was answered **unattended**: the most defensible option was chosen. Those are **assumptions made for this draft, not owner decisions**, and each can be reversed by the owner.
+The first seven entries are **owner decisions or statements**, recorded in the owner's words. Every other entry was answered **unattended**: the most defensible option was chosen. Those are **assumptions made for this draft, not owner decisions**, and each can be reversed by the owner.
 
 - Q: One GitHub App or several? → A: "but we'll need to support multiple apps in this approach, right? One per org?" Yes. Apps stay private, one owned by each account; Running Man keeps any number of them and never drops one to add another (**owner decision**, 2026-12-27; the reason on record: a public App can be installed by anyone).
 - Q: What must the first deliverable make possible? → A: The owner paused bringing the lab into service "until we can fix the single app issue". Increment A is therefore accepted when one instance serves repositories of one organization and a repository of a personal account at once (**owner statement**, 2026-12-27; fixes the scope of increment A).
 - Q: What may this cost on the hosts, and what matters most on the dashboard? → A: Nothing per-repository is installed on a host; "the dashboard just manages whatever has registered with it"; spend and savings reporting first, then availability (**owner preferences on record**, 2026-12-26 and 2026-12-27; they set the order of increments B and C).
-- Q: Where are runners registered when several repositories are served? → A: Mixed. For an organization: at organization level, into a runner group Running Man creates, open to selected repositories only. For a personal account: at repository level, one target per repository. Research R2 compares the three models (assumption; **open decision 1**).
+- Q: Where are runners registered for an organization? → A: "Yes to the runner group." Organization-level registration into a runner group Running Man creates and restricts to the served repositories; personal accounts stay repository-level (**owner decision**, 2026-12-27; former open decision 1).
+- Q: How is capacity shared between accounts? → A: "Include lending in the first increment, although I don't consider it 'lending' -- worker capacity can be grouped and allocated to N number of orgs." And earlier: "Runners should not be limited to just a single org". The vocabulary of fixed shares and lending is dropped. A host offering's capacity is one pool allocated across the served targets. The chosen rule is *by demand with a small standing minimum*: each target keeps at least one idle runner wherever capacity allows; all remaining capacity follows queued jobs as the job observer sees them; an optional minimum and maximum per target; a slot moves only by withdrawing an idle runner and registering another; anti-thrash rules and round-robin fairness by oldest waiting job. It is in the first increment; the former increment C disappears (**owner decision**, 2026-12-27; former open decision 4).
+- Q: Add the permission to the existing organization App, or create a narrower one? → A: Add the organization permission "Self-hosted runners: Read and write" to the **existing** organization-owned App, as an optional permission group with the same notice and read-back as other added permissions. The App is not re-created. Removing repository "Administration" from it later is a recorded follow-up (**owner decision**, 2026-12-27; former open decision 2).
+- Q: May a public repository be served? → A: "Decide later." Built as **never served**: only private repositories can be ticked, the group is created with public repositories not allowed, and a served repository that becomes public is stopped with a clear notice. An override is recorded as deferred work (**owner decision**, 2026-12-27; former open decision 3).
+- Q: (superseded draft answer) Where are runners registered when several repositories are served? → A: Mixed. For an organization: at organization level, into a runner group Running Man creates, open to selected repositories only. For a personal account: at repository level, one target per repository. Research R2 compares the three models (assumption; **open decision 1**).
 - Q: Which repositories may an organization's runners reach? → A: Exactly the served repositories of that organization, which the operator ticked, each private. The group is created closed (`selected`, public repositories not allowed); Running Man re-reads it and, when it finds it changed by someone else, stops registering there, withdraws the idle runners and says so — it does not silently rewrite it (assumption).
-- Q: May a public repository be served? → A: No, as since 002. Not by an override either (assumption; **open decision 3**).
-- Q: How is a host's capacity divided between targets? → A: By a share (1 to 8, default 1) per target, the same on every host. Every serving target first gets one slot while slots last; the rest go one at a time to the target furthest below its share. In increment A the division is fixed: a slot of one target is never used by another (assumption; **open decision 4**).
-- Q: What does "desired" mean per target? → A: Nothing is set per target and host. The operator sets, as today, how many runners each host's offering should hold; each target's part of that follows from the shares and is shown, not entered (assumption).
+- Q: What does "desired" mean per target? → A: Nothing is set per target and host. The operator sets, as today, how many runners each host's offering should hold; how those are allocated between targets follows from demand and the targets' minimum and maximum, and is shown, not entered. The minimum and maximum apply per host offering (assumption).
 - Q: Which labels do runners of different targets carry? → A: The same. A runner's labels come from its host's measurement, the host's own label and the host's extra labels, whatever target it is registered for. The target, not a label, decides which repositories can reach it (assumption).
 - Q: Does the worker learn the target? → A: No. The server mints the one-job configuration for the target and hands it to the claiming worker as today; nothing else about the target crosses the worker interface. The minimum worker version does not change (assumption).
 - Q: What happens to the cloud switch, the budgets and the heartbeat in increment A? → A: They keep acting on one repository, now called the *primary repository*, chosen among the served ones — the connected repository of 0.6.x after an upgrade. Job observation and savings cover every served repository from increment A. Increment B makes the switch, budgets, reported spend and heartbeat per repository and per account (assumption; **open decision 5**).
@@ -67,7 +68,7 @@ The first three entries are **owner decisions or statements**, recorded in the o
 
 ## User Scenarios & Testing *(mandatory)*
 
-Stories 1 to 7 are **increment A**, a complete release on its own. Story 8 is increment B, story 9 increment C, story 10 increment D.
+Stories 1 to 7 and 9 are **increment A**, a complete release on its own. Story 8 is increment B, story 10 increment D.
 
 ### User Story 1 - Keep a GitHub App for each account (Priority: P1, increment A)
 
@@ -106,31 +107,30 @@ The operator ticks two or three private repositories of an organization. Running
 5. **Given** a repository of the organization that is not served, **When** a job of it asks for the hosts' labels, **Then** no runner of Running Man takes it, and the dashboard lists it nowhere as its own.
 6. **Given** an organization target, **When** somebody changes the group in GitHub — opens it to all repositories, allows public repositories, or changes its members — **Then** within two minutes Running Man registers nothing more there, withdraws that target's idle runners, shows what it found against what it expects, and offers one action that puts the group back. Other targets are unaffected.
 7. **Given** a served repository that turns public, **When** Running Man next reads the account's repositories, **Then** it is removed from the group and from the served list, with the reason shown and recorded.
-8. **Given** an installation that has not granted the organization permission, **When** the operator serves a repository of that organization, **Then** the dashboard says which permission to grant and where, and offers repository-level registration instead when the installation allows that.
-9. **Given** GitHub refuses to create a runner group (for example the organization's plan does not allow more groups), **When** the operator serves the repository, **Then** nothing is registered in any other group, the refusal is shown as such, and repository-level registration is offered.
+8. **Given** an installation that has not granted the organization permission, **When** the operator serves a repository of that organization, **Then** the dashboard says which permission to grant and where, and registers at repository level instead when the installation allows that, saying so on the target.
+9. **Given** GitHub refuses to create a runner group (for example the organization's plan does not allow more groups), **When** the operator serves the repository, **Then** nothing is registered in any other group, the repository is served through a repository-level target instead, and the dashboard says that this organization is served repository by repository because its plan refused a runner group.
 10. **Given** a runner group with the name Running Man would use that Running Man did not create, **When** the target is set up, **Then** that group is not adopted or changed; another name is used.
 
 ---
 
-### User Story 3 - Serve a personal-account repository beside it, each target with its share of every host (Priority: P1, increment A)
+### User Story 3 - Serve a personal-account repository beside it, from the same pool (Priority: P1, increment A)
 
-The operator also serves a private repository of a personal account, through that account's own App. It becomes a second target. Every host's runners are divided between the targets by their shares. Each host's capacity, maximum, Drain, Resume, holds and recovery work as before, on the host as a whole.
+The operator also serves a private repository of a personal account, through that account's own App. It becomes a second target. Every host offering's capacity is one pool allocated across the targets: each keeps an idle runner where capacity allows, the rest follows waiting jobs (story 9). Each host's capacity, maximum, Drain, Resume, holds and recovery work as before, on the host as a whole.
 
 **Why this priority**: The owner must keep the personal-account repository while the organization's repositories are served; two targets on one pool is the smallest case of sharing.
 
-**Independent Test**: With stand-ins and a controllable clock, run two targets on two hosts; check each target's part of each host for several capacities and shares, that a host never holds more runners than its capacity, that draining a host withdraws both targets' idle runners, and that a target with no slot on a host is told so.
+**Independent Test**: With stand-ins and a controllable clock, run two organizations and a personal repository on two hosts; check that every target has an idle runner where capacity allows, that a host never holds more runners than its capacity, that draining a host withdraws every target's idle runners, and that a job of one target is never taken by a runner of another.
 
 **Acceptance Scenarios**:
 
-1. **Given** two serving targets with shares 2 and 1 and a host offering with capacity 3, **When** the pool settles, **Then** the host holds two runners for the first target and one for the second.
-2. **Given** two serving targets and a host offering with capacity 1, **When** the pool settles, **Then** the one runner is for the target first in the operator's order, and the other target's row says it has no slot on that host and what would give it one.
-3. **Given** a target whose runners on a host are all busy, **When** another target's runner on that host is idle, **Then** in increment A the idle runner is left as it is: a further job of the first target waits or runs on another host.
-4. **Given** any shares, capacities and changes to them, **When** the pool is sampled, **Then** no host ever holds more runners than its capacity and its maximum, counted over all targets together.
-5. **Given** two targets on a host, **When** the operator drains the host, **Then** the idle runners of both targets are withdrawn, busy ones finish, and "drained" is confirmed only when GitHub and the host say nothing of either target is left.
-6. **Given** the operator changes a share, **When** the pool settles, **Then** only idle runners are withdrawn to follow it; a busy runner is never stopped because of a share.
-7. **Given** a target is paused by the operator, **When** the pool settles, **Then** its idle runners are withdrawn, its busy runners finish, its slots go to the other targets, and resuming it gives them back from idle runners only.
-8. **Given** a repository of a personal account, **When** it is served, **Then** its runners are registered at repository level and can take jobs of that repository only.
-9. **Given** a workflow that asks for the hosts' shared extra label, **When** it is queued in any served repository, **Then** a runner of that repository's target takes it — the same line in every repository.
+1. **Given** two serving targets and a host offering with capacity 3 and nothing waiting, **When** the pool settles, **Then** the host holds three idle runners, at least one for each target.
+2. **Given** two serving targets and a host offering with capacity 1, **When** the pool settles, **Then** the one runner is for the target first in order, and the other target's row says it has no runner on that host; when a job of the other target waits and nothing waits for the first, the slot moves to it.
+3. **Given** any minimum, maximum, capacities and changes to them, **When** the pool is sampled, **Then** no host ever holds more runners than its capacity and its maximum, counted over all targets together.
+4. **Given** two targets on a host, **When** the operator drains the host, **Then** the idle runners of both targets are withdrawn, busy ones finish, and "drained" is confirmed only when GitHub and the host say nothing of either target is left.
+5. **Given** the operator changes a target's minimum or maximum, **When** the pool settles, **Then** only idle runners are withdrawn to follow it; a busy runner is never stopped because of it.
+6. **Given** a target is paused by the operator, **When** the pool settles, **Then** its idle runners are withdrawn, its busy runners finish, its slots go to the other targets, and resuming it gives it runners again from free or idle slots only.
+7. **Given** a repository of a personal account, **When** it is served, **Then** its runners are registered at repository level and can take jobs of that repository only.
+8. **Given** a workflow that asks for the hosts' shared extra label, **When** it is queued in any served repository, **Then** a runner of that repository's target takes it — the same line in every repository.
 
 ---
 
@@ -228,27 +228,29 @@ Each served repository has its own state of the cloud switch, read and changed a
 
 ---
 
-### User Story 9 - Idle capacity follows waiting jobs (Priority: P2, increment C)
+### User Story 9 - Capacity follows waiting jobs (Priority: P1, increment A)
 
-When a target has jobs waiting that a host could run and no idle runner there, and another target's slot on that host is idle with nothing waiting for it, the idle runner is withdrawn and one is registered for the waiting target. When the lender's own jobs arrive, slots return to it as runners finish; no busy runner is ever stopped for this.
+When a target has jobs waiting that a host offering could run and too few idle runners for them, free slots are registered for it; when there is no free slot, an idle runner of a target that has nothing waiting (and more than its minimum) is withdrawn and one is registered for the waiting target. When the first target's own jobs arrive, slots come back the same way. No busy runner is ever stopped for this.
 
-**Why this priority**: It turns a fixed partition into a shared pool, which matters most where capacity is scarce (the one ARM64 host). It is availability, the owner's second priority, and it depends on per-repository observation from A.
+**Why this priority**: The owner's words: "worker capacity can be grouped and allocated to N number of orgs". It matters most where capacity is scarce (the one ARM64 host).
 
-**Independent Test**: With stand-ins and a controllable clock: two targets, capacity 2, three jobs queued for one and none for the other; check the loan, its return when the lender has a job waiting, the reserve that is never lent, and that the host's capacity is never exceeded.
+**Independent Test**: With stand-ins and a controllable clock: two targets, capacity 3, three jobs queued for one and none for the other; check that slots move, that they return when the other has jobs waiting, that the minimum is never taken, and that the host's capacity is never exceeded. The decision itself is a pure function tested by properties.
 
 **Acceptance Scenarios**:
 
-1. **Given** target X has two matching jobs waiting and one runner, busy, on a host, and target Y's one runner there is idle with nothing waiting, **When** the next step runs, **Then** Y's idle runner is withdrawn and a runner is registered for X in its place.
-2. **Given** a loan is out and a matching job of Y is seen waiting, **When** a runner of X on that host finishes, **Then** the freed slot goes to Y.
-3. **Given** a target has a reserve of 1, **When** another target has jobs waiting, **Then** the reserved slot is not lent.
-4. **Given** GitHub refuses to withdraw the idle runner because a job just took it, **When** the step runs, **Then** nothing is lent and nothing is stopped.
-5. **Given** a job waiting whose labels no host offering carries, **When** the step runs, **Then** it causes no loan and is listed as "no host offers this".
+1. **Given** target X has matching jobs waiting and all its runners on a host busy, and target Y there holds idle runners above its minimum with nothing waiting, **When** the next step runs, **Then** an idle runner of Y is withdrawn and, once its slot is free, a runner is registered for X.
+2. **Given** slots have moved to X and a matching job of Y is seen waiting, **When** a slot is free or X holds idle runners above its minimum with nothing waiting, **Then** the slot goes to Y.
+3. **Given** a target has a minimum of 1, **When** another target has jobs waiting, **Then** its last idle runner is not taken.
+4. **Given** GitHub refuses to withdraw the idle runner because a job just took it, **When** the step runs, **Then** nothing is moved and nothing is stopped.
+5. **Given** a job waiting whose labels no host offering carries, **When** the step runs, **Then** it moves nothing and is listed as "no host offers this".
+6. **Given** two targets both with jobs waiting and too few slots, **When** slots become free, **Then** they are given in turn, the target with the oldest waiting job first.
+7. **Given** a slot moved from Y to X, **When** Y has a job waiting moments later, **Then** that slot is not moved straight back within the hysteresis window; Y is served from free slots and from its minimum meanwhile.
 
 ---
 
 ### User Story 10 - Narrow a target (Priority: P3, increment D)
 
-The operator can limit a target to chosen hosts (a personal repository only on the x64 machine), take one repository of an organization out of the group as a target of its own with its own share, and use an organization-wide switch variable.
+The operator can limit a target to chosen hosts (a personal repository only on the x64 machine), take one repository of an organization out of the group as a target of its own with its own minimum and maximum, and use an organization-wide switch variable.
 
 **Why this priority**: These refine sharing and trust once several repositories are in service; none is needed to start.
 
@@ -268,8 +270,8 @@ The operator can limit a target to chosen hosts (a personal repository only on t
 - **The runner group is deleted in GitHub.** The target is held with "group missing"; its runners there are gone with it; "Put back" creates a new group and records its new id. Nothing is registered in any other group meanwhile.
 - **Two Running Man instances serve the same organization.** Each uses a group named with its own instance's short id; neither touches the other's group.
 - **A target's last repository is removed.** The target is drained and removed; for an organization its group is deleted once GitHub lists no runner in it.
-- **A share is changed while a host is out of contact.** Nothing is withdrawn on that host until it is back and reconciled; the new division applies then.
-- **More targets than a host has slots.** Targets later in the operator's order have no slot there and say so; the order can be changed.
+- **A minimum or maximum is changed while a host is out of contact.** Nothing is withdrawn on that host until it is back and reconciled; the new allocation applies then.
+- **More targets than a host has slots.** Targets later in order have no standing runner there and say so; a slot still moves to them when they have a job waiting and the holder has none.
 - **A runner registered for an organization takes a job between the group being found changed and the runner being withdrawn.** The job is left to finish; it is shown with the repository it came from, flagged when that repository is not a served one.
 - **The primary repository stops being served.** The switch and heartbeat show "no primary repository"; nothing is written; the operator picks another.
 - **An App's key no longer opens** (the application secret was changed). That App's targets are unreachable with that reason; other Apps are unaffected.
@@ -284,7 +286,7 @@ The operator can limit a target to chosen hosts (a personal repository only on t
 **Scope and standing rules**
 
 - **FR-001**: Running Man MUST remain a standalone Dockerized application with no built-in dependency on any hosting platform. The server MUST NOT contact a container engine. Long-lived GitHub credentials MUST stay on the server. A runner's one-job configuration MUST NOT be stored, logged or put on a command line, whatever target it is for. Architecture MUST be established by measurement.
-- **FR-002**: The feature MUST be deliverable as four increments. Increment A (FR-004 to FR-066) MUST be complete, releasable and accepted without any part of B (FR-067 to FR-076), C (FR-077 to FR-083) or D (FR-084 to FR-087).
+- **FR-002**: The feature MUST be deliverable as three increments. Increment A (FR-004 to FR-066 and FR-077 to FR-083) MUST be complete, releasable and accepted without any part of B (FR-067 to FR-076) or D (FR-084 to FR-087).
 - **FR-003**: Running Man MUST NOT choose a runner for a job, move, re-queue or resubmit a job, or serve a repository that is not private. Nothing per-repository or per-account MUST be installed or configured on a host.
 
 **GitHub Apps** (increment A)
@@ -297,12 +299,12 @@ The operator can limit a target to chosen hosts (a personal repository only on t
 - **FR-009**: An installation MUST be used only after the operator accepted it, as in 006. For an App created so that anyone may install it, the dashboard MUST warn that any account can install it.
 - **FR-010**: Removing an App MUST be refused while a target uses it, naming the targets. After removal the dashboard MUST say that the App still exists at GitHub and give the address of its settings.
 - **FR-011**: Settings MUST list every App with its owner, name, how it was created, its installations (account, kind, selected or all repositories, suspended or not, accepted or not) and, for each installation, what it has granted against what this release needs for the way it is used.
-- **FR-012**: What an App is asked to request when it is created MUST follow its owner: for an organization, the organization permission to manage self-hosted runners; for a personal account, the repository permission to administer, as today. Both request what job observation and the switch need. An existing App MUST keep working for what it has granted, and the dashboard MUST say exactly what to add for anything it has not.
+- **FR-012**: What an App is asked to request when it is created MUST follow its owner: for an organization, the organization permission "Self-hosted runners: Read and write" in addition to what 0.6.1 requests; for a personal account, what 0.6.1 requests. For an App that already exists, the organization permission MUST be an optional permission group: the dashboard says where to add it at GitHub, shows it as awaiting approval until the installation has granted it, and reads the grant back before using it. An App MUST NOT have to be re-created to gain it. Both request what job observation and the switch need. An existing App MUST keep working for what it has granted, and the dashboard MUST say exactly what to add for anything it has not.
 
 **Served repositories and targets** (increment A)
 
 - **FR-013**: The operator MUST be able to choose, from the private repositories of every accepted installation, which are served. Serving a repository MUST take no more than: open the list, tick, save. Stopping MUST be the reverse.
-- **FR-014**: A repository MUST be served through exactly one installation and belong to exactly one target. A public repository MUST NOT be offered, accepted or kept.
+- **FR-014**: A repository MUST be served through exactly one installation and belong to exactly one target. A public repository MUST NOT be offered, accepted or kept: only private repositories can be ticked, and a served repository that becomes public MUST be stopped — no further registration, its idle runners withdrawn — with a notice that says why. No override exists in this release.
 - **FR-015**: Running Man MUST derive targets from the served repositories: one organization target per organization account whose installation has granted the organization permission, holding every served repository of that organization; one repository target for every other served repository. The operator MUST NOT have to create a target by hand.
 - **FR-016**: For an organization target Running Man MUST create a runner group in that organization which only selected repositories can use and which public repositories cannot use, whose members are exactly the target's served repositories. It MUST record the group's id, MUST register runners only into that group, and MUST NOT adopt, change or delete any group it did not create.
 - **FR-017**: The group's name MUST include a short identifier of this Running Man instance, so that two instances serving one organization never share a group.
@@ -311,26 +313,26 @@ The operator can limit a target to chosen hosts (a personal repository only on t
 - **FR-020**: Adding a repository to an organization target MUST NOT drain or re-register anything. Removing one MUST take it out of the group at once and MUST leave a job of it that is already running to finish.
 - **FR-021**: For a repository target, runners MUST be registered at repository level as in 0.6.1, with the same checks before every registration: the repository exists for the installation, is private, and has not been renamed.
 - **FR-022**: Before every registration for an organization target, Running Man MUST have confirmed, by a reading no older than 60 seconds, that every member is still listed for the installation and private. A member that is not MUST be removed from the group and from the served list before anything is registered.
-- **FR-023**: When the organization permission is not granted, or GitHub refuses to create a group, Running Man MUST say which, MUST NOT fall back to any other group, and MUST offer repository-level registration for that repository when the installation has granted what that needs.
+- **FR-023**: When the organization permission is not granted, or GitHub refuses to create a group (for example because the organization's plan does not offer runner groups through the API), Running Man MUST say which, MUST NOT fall back to any other group, and MUST serve the repository through a repository-level target instead when the installation has granted what that needs, saying on the dashboard that this organization is served repository by repository and why.
 - **FR-024**: Moving a served repository between a repository target and an organization target MUST be an explicit operator action that says its runners will be withdrawn and registered anew, and MUST withdraw before it registers.
 - **FR-025**: Removing a target MUST withdraw its idle runners, let busy ones finish, remove its registrations, and — for an organization target — delete its group only after GitHub lists no runner in it. Its history MUST be kept.
 - **FR-026**: The tested ceilings (16 targets, 50 served repositories) MUST be enforced with a clear refusal.
 
-**Capacity and shares** (increment A)
+**Capacity: one pool, allocated by demand with a standing minimum** (increment A)
 
 - **FR-027**: Every rule of 003, 004 and 008 MUST hold per host and offering, counted over all targets together: never more runners than capacity and maximum; nothing started on a host until it reported what it holds and was reconciled; interrupted jobs shown and never resubmitted; idle runners withdrawn when a host is out of contact; Drain, Resume, holds and backoff per host and offering.
-- **FR-028**: Each target MUST have a share (1 to 8, default 1) and a place in an order the operator can change. For each host offering, the runners it may hold MUST be divided among the targets that are serving: one each in order while slots last, then one at a time to the target with the fewest slots for its share, ties by order. The division MUST be a pure function of capacity, shares, order and which targets are serving, and adding a slot MUST never lower any target's part.
-- **FR-029**: In increment A a target MUST NOT hold more runners on a host offering than its part, and a slot of one target MUST NOT be used for another.
-- **FR-030**: A change of share, order, or which targets are serving MUST withdraw only idle runners. A busy runner MUST NOT be stopped by it, and a target MUST NOT start a runner on a host while that host is at capacity, even when the target is below its part.
-- **FR-031**: A target that is paused, held, unreachable or being removed MUST NOT count as serving: its part MUST go to the others, and come back from idle runners only when it serves again.
-- **FR-032**: A target with no slot on a host offering MUST be shown as such on the target and on the host, with what would give it one (a higher capacity, or its place in the order).
+- **FR-028**: A host offering's capacity MUST be one pool allocated across the serving targets by a pure function of: the capacity and the slots free now; each target's runners there by state (idle, starting, busy); each target's waiting jobs that this offering's labels can serve, with the age of the oldest; each target's minimum and maximum; a stable order; and the recent moves. It MUST return the registrations to add and the idle runners to withdraw, and nothing else.
+- **FR-029**: Each target MUST have a minimum (0 to 8, default 1) — the idle runners kept waiting for it on each host offering wherever capacity allows — and an optional maximum (1 to 8) — the most runners it may hold on a host offering. Slots MUST be given in this order: minimums, in turn by the stable order; then waiting jobs, in turn with the target whose job has waited longest first; then what is left, spread in turn so that the pool is always full.
+- **FR-030**: A slot MUST move from one target to another only by withdrawing an idle (or not yet available) runner and registering a new one. A busy runner MUST NOT be stopped, withdrawn or counted as movable. A change of minimum, maximum or of which targets are serving MUST withdraw only idle runners.
+- **FR-031**: A target that is paused, held, unreachable or being removed MUST NOT count as serving: its idle runners are withdrawn (unreachable: FR-048), its slots go to the others, and it gets runners again from free or movable slots when it serves again.
+- **FR-032**: A target with no runner on a host offering MUST be shown as such on the target, with what would give it one (a higher capacity, or a waiting job).
 - **FR-033**: Failures of registration or of GitHub for one target MUST delay and hold that target only. Failures of the host, its engine or the runner image MUST hold the host offering, as today, for every target.
 - **FR-034**: A host's Drain MUST be confirmed only when, for every target that has runners of that host, GitHub's listing and the host's report both say nothing is left; a target that is unreachable is treated by FR-048.
 
 **Labels** (increment A)
 
 - **FR-035**: A runner's labels MUST NOT depend on its target: the measured operating system, architecture and method, its host's own label and its host's extra labels, as in 008. One `runs-on` line MUST therefore work in every served repository.
-- **FR-036**: Which label sets count as "own runners" for a repository's jobs MUST be those of hosts on which that repository's target has, or could have, a slot.
+- **FR-036**: Which label sets count as "own runners" for a repository's jobs MUST be those of every host offering that is enabled, since any of them may be allocated to that repository's target.
 
 **Observation, savings and what follows from a repository** (increment A)
 
@@ -355,12 +357,12 @@ The operator can limit a target to chosen hosts (a personal repository only on t
 
 **Dashboard** (increment A)
 
-- **FR-052**: The dashboard MUST show a list of targets, each with: account and kind; its repositories; whether it can take a job now and, if not, one reason and what to do; runners idle, busy and starting against its part; its saving this period; its installation's remaining request allowance. The list MUST stay readable with 16 targets.
-- **FR-053**: A target's detail MUST show its part on each host offering, each repository's reachability and observation freshness, and for an organization target the group as last read against what is expected, with the time.
+- **FR-052**: The dashboard MUST show a list of targets, each with: account and kind; its repositories; whether it can take a job now and, if not, one reason and what to do; runners idle, busy and starting; its minimum and maximum; its waiting jobs; its saving this period; its installation's remaining request allowance. The list MUST stay readable with 16 targets.
+- **FR-053**: A target's detail MUST show its runners on each host offering, each repository's reachability and observation freshness, and for an organization target the group as last read against what is expected, with the time.
 - **FR-054**: Each runner MUST show the target it is registered for and, once known, the repository whose job it ran.
-- **FR-055**: Each host card MUST show how its runners are divided among targets.
+- **FR-055**: Each host's runners MUST show which target each serves.
 - **FR-056**: An "add repository" action MUST be reachable from the dashboard's first page and from Settings, and MUST lead through: which account (or add an App for one), which repositories, save.
-- **FR-057**: The redacted evidence exports MUST include targets, their kind, shares and parts, with account and repository names replaced by stable placeholders, and MUST never include a key, a token or a one-job configuration.
+- **FR-057**: The redacted evidence exports MUST include targets, their kind, minimum, maximum and runners by state, with account and repository names replaced by stable placeholders, and MUST never include a key, a token or a one-job configuration.
 
 **Upgrade and compatibility** (increment A)
 
@@ -371,9 +373,9 @@ The operator can limit a target to chosen hosts (a personal repository only on t
 
 **Records, documents and acceptance** (increment A)
 
-- **FR-062**: Every change to an App, a served repository, a target, a share, the order, a pause and a group restoration MUST be recorded with who did it and when; every hold, release, unreachable and reachable-again with its cause.
-- **FR-063**: The guides MUST say: what a target is; that an organization's runners can be reached by every served repository of that organization and by no other; that every served repository is trusted as much as every other on a shared host; which permission each kind of App needs; how to add an App and serve a repository; what "no slot" means.
-- **FR-064**: The guides and the dashboard MUST state the limits: fixed shares in increment A; one primary repository for the switch, budgets and heartbeat in increment A; public repositories never.
+- **FR-062**: Every change to an App, a served repository, a target, a minimum or maximum, a pause and a group restoration MUST be recorded with who did it and when; every hold, release, unreachable and reachable-again with its cause.
+- **FR-063**: The guides MUST say: what a target is; that an organization's runners can be reached by every served repository of that organization and by no other; that every served repository is trusted as much as every other on a shared host; which permission each kind of App needs; how to add an App and serve a repository; how capacity is allocated and what "no runner on this host" means.
+- **FR-064**: The guides and the dashboard MUST state the limits: one primary repository for the switch, budgets and heartbeat in increment A; public repositories never; the delay with which capacity follows waiting jobs.
 - **FR-065**: An acceptance report MUST list the live checks, each **LIVE VALIDATION PENDING** until run, and MUST NOT read accepted while a required check is pending. No simulated row may stand in for a live one.
 - **FR-066**: Deferred work MUST be filed as GitHub issues; no inline TODO may be added.
 
@@ -390,15 +392,15 @@ The operator can limit a target to chosen hosts (a personal repository only on t
 - **FR-075**: The architecture warning and the "jobs for this destination can now run on a host" warning MUST be evaluated per repository against the hosts its target can use.
 - **FR-076**: Nothing in increment B MUST write a variable on a tick, a restart or a setting change, as in 006.
 
-**Increment C — idle capacity follows waiting jobs**
+**Capacity follows waiting jobs** (increment A; formerly increment C)
 
-- **FR-077**: A target MUST be able to hold more than its part on a host offering only while it has more matching jobs waiting than runners idle or starting there, and only by slots that another target is not using and has no matching job waiting for.
-- **FR-078**: Each target MUST have a reserve (0 to its part, default 0) that is never lent.
-- **FR-079**: A loan MUST be made by withdrawing an idle runner and registering another; when GitHub refuses the withdrawal because a job took the runner, nothing MUST be lent. A busy runner MUST never be stopped for a loan or its return.
-- **FR-080**: A freed slot MUST go first to a target that is below its part and has a matching job waiting.
-- **FR-081**: "Matching" MUST mean that the job's labels are all carried by that host offering's runners; a job no host offers MUST cause no loan.
-- **FR-082**: The dashboard MUST show, per host offering, which slots are lent, to which target and since when, and the observation delay that loans depend on.
-- **FR-083**: The operator MUST be able to turn lending off for the instance, which restores increment A's fixed division.
+- **FR-077**: Slots free on a host offering MUST be registered for the targets that have matching jobs waiting before they are spread as spare idle runners.
+- **FR-078**: A slot MUST NOT be moved when that would leave the target it is taken from with fewer idle runners than its minimum, or with fewer than its own waiting jobs call for.
+- **FR-079**: A move MUST be made by withdrawing an idle runner and registering another; when GitHub refuses the withdrawal because a job took the runner, nothing MUST be moved. A slot moved from one target to another MUST NOT be moved back between the same two within the hysteresis window (120 seconds), and no more than two slots MUST be moved per host offering per step.
+- **FR-080**: Under contention — more waiting jobs than slots — slots MUST be given in turn, one per target per round, the target with the oldest waiting job first, ties by the stable order.
+- **FR-081**: "Matching" MUST mean that the job's labels are all carried by that host offering's runners; a job no host offers MUST move nothing. A waiting job already covered by an idle or starting runner of its target, on any host, MUST NOT count again on another host.
+- **FR-082**: The dashboard MUST show, per target, idle and busy runners against its minimum and maximum and its waiting jobs, and state the observation delay that allocation depends on.
+- **FR-083**: The allocation MUST converge: with unchanged inputs, applying its result and deciding again MUST reach a state in which it adds and withdraws nothing, and MUST never withdraw a runner it would add again for the same target.
 
 **Increment D — narrowing**
 
@@ -412,9 +414,9 @@ The operator can limit a target to chosen hosts (a personal repository only on t
 - **GitHub App**: one registration at GitHub owned by one account; its id, name, owner, how it was created, its sealed key. Any number.
 - **Installation**: one App installed on one account; belongs to exactly one App; accepted by the operator or not.
 - **Served repository**: a private repository the operator chose; reached through one installation; belongs to one target; has its own observation state.
-- **Target**: where runners are registered: an organization's runner group, or one repository. Has a share, a place in the order, a state, and for an organization the group's id.
+- **Target**: where runners are registered: an organization's runner group, or one repository. Has a minimum, an optional maximum, a stable place in the order (used only to break ties), a state, and for an organization the group's id.
 - **Runner group**: GitHub's own object in an organization; Running Man creates one per organization target and treats it as the boundary.
-- **Share / part**: the operator's weight per target, and what follows from it on one host offering.
+- **Allocation**: which target each slot of a host offering is registered for now — decided by demand, minimums and maximums; never entered.
 - **Primary repository** (increment A only): the served repository the switch, budgets and heartbeat act on.
 
 ## Success Criteria *(mandatory)*
@@ -434,28 +436,22 @@ The operator can limit a target to chosen hosts (a personal repository only on t
 - **SC-011**: A 0.6.1 worker, unchanged, runs a job for each of two targets.
 - **SC-012**: No stored row, log line, response or export contains an App key, a token or a one-job configuration (checked by the automated scan and by test).
 - **SC-013** (B): A switch of all repositories reports each repository's outcome separately within one minute.
-- **SC-014** (C): A waiting job of a target without an idle runner on a host with a lendable slot starts within four minutes of being queued.
+- **SC-014**: A waiting job of a target without an idle runner, on a host where another target holds a movable idle runner, starts within four minutes of being queued.
+- **SC-015**: Over a randomised run of the allocation (thousands of states), zero results exceed the capacity, withdraw a busy runner, break a minimum or maximum, or fail to settle.
 
-## Open decisions for the owner
+## Decisions
 
-Ranked by how much depends on each. The design follows the recommendation; the alternatives stay possible.
+**Taken by the owner on 2026-12-27** (in the owner's words in Clarifications):
 
-1. **Where runners are registered for an organization** — and with it, one more permission.
-   - *Recommended*: at organization level, into a runner group Running Man creates that only the served repositories can use. One idle runner serves every served repository of the organization; GitHub is asked once per organization, not once per repository. It requires granting the organization's App **Organization permission "Self-hosted runners: Read and write"**. With it, the server can register and remove any self-hosted runner and edit any runner group of that organization — more reach than today's permission on selected repositories, though it cannot touch code or settings of a repository. The runner group is the boundary; Running Man re-reads it before every registration.
-   - *Alternative A — repository level everywhere*: no new permission. Each repository needs idle runners of its own on each host: three repositories on a host with capacity 2 cannot all be served at once, and GitHub is asked three times as often. Possible later for a single repository (increment D).
-   - *Alternative B — organization level in GitHub's default group*: rejected; the default group is not Running Man's to restrict.
-2. **Add the permission to the existing organization App, or create a narrower one.**
-   - *Recommended*: add "Self-hosted runners: Read and write" to the App that exists and approve it — no re-creation, the lab is in service soonest. Later, once the organization target works, remove "Administration: Read and write" from that App at GitHub: an organization target does not need it, and it is the broadest permission the App holds. The dashboard shows it as "more than this target needs".
-   - *Alternative*: create a new App for the organization with the narrower set from the start (what a new App gets by default from this release), and remove the old one. Cleaner; costs a re-installation.
-3. **Public repositories.**
-   - *Recommended*: never served, with no override, as since 002. GitHub's own group setting refuses them too; Running Man checks as well.
-   - *Alternative*: an explicit per-repository override. Not designed here; it would need its own review.
-4. **Fixed shares first, lending later.**
-   - *Recommended*: increment A divides each host by fixed shares (default equal; suggested for the lab: organization 2, personal 1). Predictable, nothing can starve another account, small to build. Its cost: a slot idle for one target is not used by another. Increment C adds lending.
-   - *Alternative*: wait for lending before going into service. Delays the lab by the largest piece of work.
-5. **Order of B and C, and one primary repository meanwhile.**
-   - *Recommended*: B (spend complete across accounts) before C (lending), following "spend first, then availability". Until B, the switch, budgets and heartbeat act on one primary repository; savings are per repository from A.
-   - *Alternative*: C before B if the single ARM64 host turns out to be the bottleneck in service. They do not depend on each other.
+1. **Where runners are registered for an organization** — at organization level, into a runner group Running Man creates and restricts to the served repositories ("yes to the runner group"). Personal accounts stay repository-level. If the organization's plan refuses runner groups through the API, that organization is served by repository-level targets and the dashboard says so.
+2. **The permission** — "Self-hosted runners: Read and write" (organization) is added to the existing organization-owned App; the App is not re-created. Removing repository "Administration: Read and write" from it later is a recorded follow-up.
+3. **Public repositories** — "decide later": never served in this release; an override is deferred work.
+4. **Capacity** — one pool allocated across the served targets, by demand with a small standing minimum; in the first increment. The former increment C is gone.
+
+**Still the owner's to reverse** (the design follows the recommendation):
+
+5. **One primary repository meanwhile.**
+   - *Recommended*: until increment B, the switch, budgets, reported spend and heartbeat act on one primary repository, labelled as such; savings are per repository, per account and in total from A.
 6. **Trust between repositories on one host.**
    - *Recommended*: accept that jobs of every served repository, of both accounts, run on the same hosts, with the 008 isolation finding now read as "between repositories" and stated on the dashboard. Limiting a target to chosen hosts comes in D.
    - *Alternative*: bring "limit a target to chosen hosts" forward into A. About six more tasks.
@@ -468,7 +464,7 @@ Ranked by how much depends on each. The design follows the recommendation; the a
 
 ## Assumptions
 
-- **Release 0.6.1 is the base** (stored-data change 8). Increment A is pencilled as 0.7.0 and change 9; numbers are assigned by merge order (FR-061; research R6).
+- **Release 0.6.1 is the base** (stored-data change 8). Increment A is release 0.7.0 and change 9 (checked against `main` on 2026-12-27: still 0.6.1 and 8).
 - **Every served repository is private and trusted**, and trusted as much as every other served repository: jobs of all of them share hosts.
 - **GitHub decides which runner gets a job** among those that carry its labels and may be used by its repository. In what order was not established.
 - **The owner's organization can create a runner group through the API.** GitHub's documents disagree about which plans can (research R2); the design refuses cleanly and offers repository-level registration when it cannot.
@@ -479,10 +475,10 @@ Ranked by how much depends on each. The design follows the recommendation; the a
 
 ## Out of Scope
 
-- **Public repositories**, and repositories of GitHub Enterprise Server.
+- **Public repositories** (an override is deferred work by the owner's "decide later"), and repositories of GitHub Enterprise Server.
 - **Enterprise-level runners and runner groups.**
 - **Choosing a runner or a host for a job**, priorities between jobs, or re-queuing.
-- **A separate runner image, capacity or maximum per target.**
+- **A separate runner image per target**, and a minimum or maximum per target *and host* (they apply to every host offering alike).
 - **Restricting a runner group to named workflows** (GitHub offers it on some plans; not used here).
 - **Webhooks.** Running Man still receives none; everything is read.
 - **More than one operator or roles.**

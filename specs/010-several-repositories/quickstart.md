@@ -19,8 +19,9 @@ What the suite shows for this feature, once implemented:
 
 | Area | Where |
 | --- | --- |
-| The division of a host between targets | `shared/capacity.test.ts` |
-| The runner group: creation, comparison, hold, put back, member writes | `src/core/runner-group.test.ts` |
+| The allocation of a host offering between targets (table and fuzz) | `shared/allocation.test.ts` |
+| A burst on one target pulls idle capacity from another, and it returns | `tests/integration/targets.test.ts` "burst" |
+| The runner group: creation, comparison, hold, put back, member writes, plan refusal → repository level | `src/core/targets.test.ts` |
 | Two Apps, never mixed up; no key in any response, log or export | `src/github/credentials.test.ts`, `tests/integration/security.test.ts` |
 | An organization target, a personal-account target, two hosts | `tests/integration/targets.test.ts` |
 | Failure of one target contained | `tests/integration/targets.test.ts` "failure" |
@@ -56,12 +57,13 @@ Run the parts in this order: Part 2 decides whether organization targets can be 
 5. Set one host's capacity to 1, drain the others; queue one job in each of two served repositories: they run one after the other on that host (A-08). Open each runner's record: it names the repository; compare the job's runner id at GitHub with the record's (A-09).
 6. While a job runs on an organization runner, drain its host and watch the server log line for the withdrawal attempt: record the status GitHub answered (A-10).
 
-### Part 3 — The personal account beside it (A-11 to A-14)
+### Part 3 — The personal account beside it, and capacity that follows jobs (A-11 to A-14, A-27, A-28)
 
 1. Settings → Add a GitHub App, owner field empty, signed in to GitHub as the personal account; install on the one repository; accept the installation; serve the repository.
 2. Queue its workflow; it runs. Queue the organization's: never taken by the personal target's runner (A-11).
-3. Shares: organization 2, personal 1; a host with capacity 3 shows 2 and 1 (A-12). Capacity 1: the second target says it has no slot there (A-13).
-4. Over at least 30 jobs across both targets and two hosts, export each host's evidence and check that no sample is above capacity (A-14).
+3. With nothing waiting, a host with capacity 3 holds three idle runners, at least one per target (A-12). Capacity 1: the second target says it has no runner there; queue a job for it and the slot moves (A-13).
+4. Capacity 3 on one host, all idle: queue three jobs for one target at once and time it (A-27); then alternate bursts between the two targets for 30 minutes and watch for slots going back and forth, and for any refusal by GitHub (A-28).
+5. Over at least 30 jobs across both targets and two hosts, export each host's evidence and check that no sample is above capacity (A-14).
 
 ### Part 4 — Failure and limits (A-15 to A-18, A-21, A-22)
 
@@ -92,4 +94,4 @@ bun test tests/integration/security.test.ts -t "deferred"
 
 ## Status
 
-Nothing in this document has been run. The feature is not implemented.
+Section A runs and passes for release 0.7.0. Nothing in section B has been run: every live check is **LIVE VALIDATION PENDING**.

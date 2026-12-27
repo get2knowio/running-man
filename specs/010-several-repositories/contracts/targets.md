@@ -1,6 +1,10 @@
-# Contract: Targets, Runner Groups and the Division of a Host
+# Contract: Targets, Runner Groups and the Allocation of a Host's Capacity
 
 **Spec**: [../spec.md](../spec.md) · **Research**: [../research.md](../research.md) R2, R3 · **Data**: [../data-model.md](../data-model.md)
+
+**Public repositories are never served** (owner: "decide later"; an override is deferred): the picker offers private repositories only; the group is created with public repositories not allowed; a repository target whose repository became public registers nothing more, has its idle runners withdrawn and says so.
+
+**When the plan refuses a runner group** (creation answered with a refusal) or the organization permission is not granted, the repository is served through a repository-level target with `fallback_reason` set, and the dashboard says that this organization is served repository by repository.
 
 ## 1. What a target is
 
@@ -41,40 +45,45 @@ Targets are derived from served repositories (FR-015). No route creates one by i
 | both | a token for the installation | `target_unreachable` (the target becomes unreachable) |
 | both | the installation's repositories (one listing, at most 60 s old) | — |
 | `repository` | is it listed, private, under the same name | `repo_unavailable`, `repo_not_private`, `repo_renamed` (as 0.6.1) |
-| `organization` | every member listed and private | the member is removed first; the registration then proceeds for the remaining members, or ends `no_repositories` |
+| `organization` | every member listed and private | a member that turned public or is no longer listed is removed from the group and from the served list first, with a notice; the registration then proceeds for the remaining members, or ends `no_repositories` |
 | `organization` | the group as expected (§2) | `group_changed_outside`, `group_missing` |
 
 A refusal ends that one launch with a reason and sets the target's hold or backoff; it never sets a hold on the host offering (FR-033).
 
-## 4. Dividing a host offering
+## 4. Allocating a host offering's capacity
 
-`apportion(effective, servingTargets)` — [data-model.md](../data-model.md). Required table tests:
+`allocate(input)` in `shared/allocation.ts` — signature in [data-model.md](../data-model.md), rule in [research.md](../research.md) R3. Constants: default minimum 1; hysteresis 120 s; at most 2 moves per host offering per step.
+
+Required tests (`shared/allocation.test.ts`):
 
 | Case | Expect |
 | --- | --- |
-| one target, any capacity 0–8 | the target's part = capacity (0.6.1's behaviour) |
-| capacity < number of targets | the first by order get 1, the rest 0 |
-| shares 2:1, capacity 1…8 | 1:0, 1:1, 2:1, 3:1, 3:2, 4:2, 5:2, 5:3 |
-| shares 1:1:1, capacity 4 | 2:1:1 (the extra slot to the first in order) |
-| any input | parts sum to capacity; each part ≥ 0 |
-| capacity + 1 | no part decreases |
-| a target stops serving | no other part decreases |
-| share outside 1–8, duplicate positions | refused before the function is called |
+| one target, any capacity 0–8 | every launch is for it; nothing withdrawn (0.6.1's behaviour) |
+| two targets, capacity 3, nothing waiting | at least one standing runner each; the pool is full |
+| capacity 1, two targets with minimum 1, nothing waiting | the first by order holds the slot; the other has no runner there |
+| the same, a job waits for the second and none for the first | the pool cannot hold both minimums, so the minimum slot goes to the target with a job waiting: the first's idle runner gives way (one move), and not back within 120 s |
+| X has 3 waiting, Y holds 3 idle above… | Y keeps its minimum; at most 2 moves in one step; the rest next step |
+| a busy runner | never in `withdraw`, whatever the input |
+| maximum 1 | never more than one runner (busy + standing) for that target |
+| a target not serving | all its standing runners withdrawn, uncapped; its slots given to the others |
+| moved Y→X, then Y has a job | not moved X→Y within 120 s; a free slot is still given to Y |
+| both waiting, one free slot | to the target whose job is oldest |
+| fuzz (thousands of states) | `add ≤ free`; no busy withdrawn; minimum and maximum hold; the simulation settles; no A→B→A within the window |
 
 ## 5. A target that is not serving
 
-| State | New registrations | Idle runners | Busy runners | Its part |
+| State | New registrations | Idle runners | Busy runners | Its slots |
 | --- | --- | --- | --- | --- |
 | `paused` | none | withdrawn at GitHub | finish | to the others |
 | `held` | none | withdrawn at GitHub | finish | to the others |
 | `unreachable` | none | left for 10 minutes after `answered_at`, then stopped on their hosts and listed as "registration not confirmed removed" | left; shown as last known | to the others at once |
 | `removing` | none | withdrawn | finish; then registrations removed, then the group | to the others |
 
-Returning to `serving` withdraws only idle runners of other targets that are above their new part.
+Returning to `serving` gives it free slots first; an idle runner of another target gives way only by the rule of §4.
 
 ## 6. Moving a repository between kinds (FR-024)
 
-Operator action with a confirmation that names the runners to be withdrawn. Order: stop registering for the old place → withdraw its idle runners → wait for busy ones or the operator's explicit "do not wait" → for *repository → organization*: add to the group (§2), then drop the repository target; for *organization → repository* (increment D): remove from the group, read back, then create the repository target. At no moment is the repository reachable through both.
+*Not built in 0.7.0 as one action (deferred, research R12 item 14): the operator stops serving the repository and serves it again; the order below is what those two steps do.* Operator action with a confirmation that names the runners to be withdrawn. Order: stop registering for the old place → withdraw its idle runners → wait for busy ones or the operator's explicit "do not wait" → for *repository → organization*: add to the group (§2), then drop the repository target; for *organization → repository* (increment D): remove from the group, read back, then create the repository target. At no moment is the repository reachable through both.
 
 ## 7. What a workflow writes
 

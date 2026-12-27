@@ -21,9 +21,9 @@ Contacts nothing, starts nothing, stops nothing. Touches no row of `hosts`, `hos
 2. Move the App: `INSERT INTO github_apps (id, app_id, slug, private_key, created_public, created_owner, created_at, created_by, updated_at) SELECT 'app_1', app_id, slug, private_key, created_public, created_owner, created_at, 'upgrade', updated_at FROM github_app WHERE id = 1`. The sealed key is copied **as stored**; it is not opened.
 3. `ALTER TABLE github_installations ADD COLUMN app_ref TEXT`; `UPDATE github_installations SET app_ref = 'app_1'`.
 4. `CREATE TABLE targets`, `target_repositories`, `target_events` (below).
-5. `ALTER TABLE settings ADD COLUMN instance_id TEXT`; set to 8 random lowercase hexadecimal characters (`lower(hex(randomblob(4)))`).
+5. `ALTER TABLE settings ADD COLUMN instance_id TEXT`; set to 8 random lowercase hexadecimal characters (`lower(hex(randomblob(4)))`). `ALTER TABLE settings ADD COLUMN primary_installation_id INTEGER`, set from the old App row's installation: the installation through which the primary repository is reached.
 6. One target for the connected repository, when there is one and an installation is in use:
-   `INSERT INTO targets (id, kind, app_ref, installation_id, account_login, account_type, share, position, created_at, created_by) SELECT 'tgt_1', 'repository', 'app_1', a.installation_id, COALESCE(a.installation_owner, ''), i.account_type, 1, 1, <now>, 'upgrade' FROM github_app a JOIN settings s ON s.id = 1 LEFT JOIN github_installations i ON i.id = a.installation_id WHERE a.id = 1 AND a.installation_id IS NOT NULL AND s.repo_id IS NOT NULL`,
+   `INSERT INTO targets (id, kind, app_ref, installation_id, account_login, account_type, min_idle, position, created_at, created_by) SELECT 'tgt_1', 'repository', 'app_1', a.installation_id, COALESCE(a.installation_owner, ''), i.account_type, 1 /* min_idle */, 1 /* position */, <now>, 'upgrade' FROM github_app a JOIN settings s ON s.id = 1 LEFT JOIN github_installations i ON i.id = a.installation_id WHERE a.id = 1 AND a.installation_id IS NOT NULL AND s.repo_id IS NOT NULL`,
    and its one row in `target_repositories` with `repo_id`, `repo_full_name` from `settings` and the three observer cursors from `cloud_settings`.
 7. `ALTER TABLE runners ADD COLUMN target_id TEXT`; `ALTER TABLE runners ADD COLUMN job_repo_id INTEGER`; `ALTER TABLE runners ADD COLUMN job_repo_full_name TEXT`. `UPDATE runners SET target_id = 'tgt_1' WHERE repo_id = (SELECT repo_id FROM settings WHERE id = 1)` when `tgt_1` exists. Runners of an earlier repository keep `target_id` NULL: they are history.
 8. `CREATE INDEX runners_by_target_active ON runners (target_id) WHERE state NOT IN ('finished','failed')`.
@@ -71,8 +71,10 @@ Ceiling: 8 rows not removed (enforced in code; FR-004).
 | `runner_group_id` | INTEGER | Organization kind: the group Running Man created. NULL while it is being set up, and always NULL for a repository target (GitHub's default group of a repository, id 1, as today). |
 | `runner_group_name` | TEXT | `Running Man <instance_id>`. |
 | `group_written` | TEXT | JSON array of repository ids last written as the group's members: what a reading is compared with (FR-018, FR-019). |
-| `share` | INTEGER NOT NULL DEFAULT 1 | `CHECK (share BETWEEN 1 AND 8)`. |
-| `position` | INTEGER NOT NULL | The operator's order; unique among live targets. |
+| `min_idle` | INTEGER NOT NULL DEFAULT 1 | `CHECK (min_idle BETWEEN 0 AND 8)`. Idle runners kept waiting per host offering wherever capacity allows. |
+| `max_runners` | INTEGER | `CHECK (max_runners IS NULL OR max_runners BETWEEN 1 AND 8)`. The most runners per host offering; NULL: no limit of its own. |
+| `position` | INTEGER NOT NULL | Creation order; only breaks ties in the allocation. |
+| `fallback_reason` | TEXT | Set on a repository target of an organization that is served repository by repository: `group_refused` (the plan refused a runner group) or `permission_missing`. Shown on the dashboard. |
 | `paused_at`, `paused_by` | | The operator's pause. |
 | `hold_code`, `hold_detail`, `hold_since` | | A hold of this target: `group_changed_outside`, `group_missing`, `permission`, `group_refused`, `repository_unavailable`, `too_many_failures`. `hold_detail` passes the redaction guard and is cut at 2 KB. |
 | `unreachable_since`, `unreachable_reason` | | Credentials not accepted: `suspended_or_removed`, `key_unusable`. |
@@ -105,7 +107,7 @@ A repository target has exactly one live row. Ceiling: 50 live rows.
 
 ### `target_events` (new)
 
-`id` AUTOINCREMENT, `target_id`, `at`, `type`, `by`, `detail` JSON (guarded). Types: `created`, `group_created`, `repository_added`, `repository_removed`, `share_changed`, `order_changed`, `paused`, `resumed`, `hold_set`, `hold_cleared`, `group_restored`, `unreachable`, `reachable`, `moved`, `remove_requested`, `removed`. App changes (`app_added`, `app_removed`) go to `cloud_events` beside `installation_accepted`, where 006 put them.
+`id` AUTOINCREMENT, `target_id`, `at`, `type`, `by`, `detail` JSON (guarded). Types: `created`, `group_created`, `repository_added`, `repository_removed`, `limits_changed`, `fallback`, `paused`, `resumed`, `hold_set`, `hold_cleared`, `group_restored`, `unreachable`, `reachable`, `moved`, `remove_requested`, `removed`. App changes (`app_added`, `app_removed`) go to `cloud_events` beside `installation_accepted`, where 006 put them.
 
 ### `runners` (extended)
 
@@ -125,9 +127,9 @@ Already keyed by `repo_id`. `own_runner` is found by FR-041's rule (below).
 
 `repository_switch (repo_id PK, …)` holding per repository every `reading_*`, `good_*`, `state_*`, `changed_outside`, `pending`, `switch_back_*` column of today's `cloud_settings`; the primary repository's values are copied in. `cloud_settings` keeps what is global: the variable's name, budgets, thresholds, the action, the comparison destination, how GitHub's figures are read. `usage_readings` gains `account_login`. The heartbeat's setting is already keyed by repository in the change record.
 
-### Increment C (sketch)
+### Former increment C
 
-`targets.reserve INTEGER NOT NULL DEFAULT 0`; one row-less setting `lending` (on by default) in `cloud_settings` or `settings`.
+Merged into A: `targets.min_idle`, `targets.max_runners` and the allocation above. Recent moves are kept in memory only (`core.moves`); losing them on a restart costs at most one early move.
 
 ## State machines
 
@@ -143,7 +145,7 @@ Already keyed by `repo_id`. `own_runner` is found by FR-041's rule (below).
 | `no_repositories` | no live row in `target_repositories` | no |
 | `serving` | otherwise | yes |
 
-Only `serving` targets take part in the division (FR-031). A target that is not serving launches nothing; its idle runners are withdrawn (or, when unreachable, stopped after ten minutes: FR-048); its busy runners finish.
+Only `serving` targets are allocated slots (FR-031). A target that is not serving launches nothing; its idle runners are withdrawn (or, when unreachable, stopped after ten minutes: FR-048); its busy runners finish.
 
 ### Organization target's group
 
@@ -157,24 +159,32 @@ Only `serving` targets take part in the division (FR-031). A target that is not 
 
 ## Derived values
 
-### The division (FR-028) — `apportion` in `shared/capacity.ts`
+### The allocation (FR-028 to FR-030, FR-077 to FR-083) — `allocate` in `shared/allocation.ts`
 
+```ts
+allocate(input: {
+  capacity: number;            // what the host offering may hold (008's effective capacity)
+  free: number;                // launches planCapacity allows now
+  leaving: number;             // slots on their way out (withdrawn, or ended and not confirmed removed)
+  targets: Array<{
+    id: string; order: number; serving: boolean; frozen: boolean;   // frozen: unreachable, left alone
+    min: number; max: number | null;
+    busy: number;
+    standing: Array<{ runnerId: string; pending: boolean; createdAt: number }>;  // idle or not yet online
+    waiting: number; oldestWaitingAt: number | null;                // jobs this offering can serve
+  }>;
+  recentMoves: Array<{ from: string; to: string; at: number }>;
+  now: number; maxMoves?: number; hysteresisMs?: number;
+}): { add: string[]; withdraw: Array<{ runnerId: string; from: string; to: string | null; why: "not_serving" | "over_maximum" | "moved" }>; want: Map<string, number> }
 ```
-apportion(effective: number, targets: Array<{ id, share, position }>): Map<id, number>
-  ordered = targets sorted by position
-  part[t] = 0 for all
-  for t of ordered while effective > 0: part[t] = 1; effective -= 1
-  while effective > 0:
-    t = the target with the smallest part[t] / share[t], ties by position
-    part[t] += 1; effective -= 1
-```
 
-`effective` is what 008 computes for the host offering (`effectiveCapacity` over the offering's share of the host's maximum); 0 when the offering is not enabled or not launchable.
+The rule is in [research.md](./research.md) R3. `want` is what each serving target should hold as standing runners (shown on the dashboard). `capacity` is 0 when the offering is not enabled or not launchable.
 
-### Launches and withdrawals for one host offering and one target
+### Launches and withdrawals for one host offering
 
-- may launch: `min(part − occupied_by_target, effective − occupied_by_all)`, and only when neither the host offering nor the target is held, backing off or gated;
-- to withdraw: the target's runners that are idle or not yet available, above `part`, newest first; never a busy one. All of them when the target is not serving.
+- `planCapacity` (003) says how many may be launched now and which runners go because the capacity fell, the offering is drained, or no target may be served;
+- `allocate` says for which target each launch is, and which idle runners give way to another target or because their target is not serving;
+- a withdrawal is 003's: the registration is withdrawn at GitHub, a runner GitHub says is busy is kept for its job, and the slot is free only when the host has confirmed the container gone.
 
 `occupied` is 003's: not ended, or its container not confirmed removed.
 
@@ -188,7 +198,7 @@ True when it is `serving` and on some host an idle runner of it exists. Otherwis
 
 ### Own label sets of a repository (FR-036)
 
-The label sets of every host offering on which the repository's target has a part greater than zero or would have one if the offering were enabled.
+The label sets of every enabled host offering: any of them may be allocated to the repository's target.
 
 ### Per-installation requests (FR-038 to FR-040)
 
@@ -223,21 +233,21 @@ interface TargetView {
   state: "serving" | "paused" | "held" | "unreachable" | "setting_up" | "removing" | "no_repositories";
   reason: { code: string; sentence: string; action: string | null } | null;
   canTakeJob: boolean;
-  share: number; position: number;
+  min: number; max: number | null; waiting: number;   // waiting jobs seen for its repositories
+  fallback: "group_refused" | "permission_missing" | null;
   repositories: Array<{ id: number; fullName: string; reachable: boolean | null;
                         observedCompleteSince: number | null; observedBehindSince: number | null }>;
   group: { id: number; name: string; readAt: number | null;
            asExpected: boolean | null; differences: string[] } | null;
-  runners: { part: number; starting: number; idle: number; busy: number };
-  perHost: Array<{ hostId: string; offering: string; part: number; starting: number; idle: number; busy: number;
-                   note: "no_slot" | "offering_off" | null }>;
+  runners: { starting: number; idle: number; busy: number };
+  perHost: Array<{ hostId: string; offering: string; starting: number; idle: number; busy: number }>;
   saving: { period: string; jobs: number; minutes: number; micros: number | null };
   requests: { remaining: number | null; limit: number | null; readAt: number | null };
   leftBehind: Array<{ runnerName: string; since: number; settingsUrl: string }>;   // FR-048
 }
 ```
 
-`RunnerView` gains `targetId`, `targetLabel` (the account, or account/repository) and `jobRepo: string | null`. `HostView.offerings[].capacity` gains `division: Array<{ targetId: string; part: number }>`.
+`RunnerView` gains `targetId`, `targetLabel` (the account, or account/repository) and `jobRepo: string | null`. 
 
 No field carries a key, a token, a one-job configuration, or GitHub's own error text.
 

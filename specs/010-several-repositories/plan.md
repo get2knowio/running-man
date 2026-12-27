@@ -9,18 +9,27 @@ Running Man stops knowing "the App" and "the repository". It keeps **any number 
 - for an organization, **one runner group it creates**, open to exactly the served repositories of that organization, never to a public one, re-read before every registration;
 - for a personal account, **one repository**, as today.
 
-Each host offering's runners are divided among the serving targets by a **share**; in increment A the division is fixed. Every rule of 003, 004 and 008 stays per host and offering. The worker and its protocol do not change.
+Each host offering's capacity is **one pool allocated across the serving targets** — by demand, with a small standing minimum (owner decision of 2026-12-27; [research.md](./research.md) R3): a pure function, `allocate` in `shared/allocation.ts`, says for which target each free slot is registered and which idle runners give way. Every rule of 003, 004 and 008 stays per host and offering. The worker and its protocol do not change.
 
-**Four increments; A ships without the others.**
+**Three increments; A ships without the others** (the former increment C is part of A).
 
-| | A — several Apps, served repositories, fixed shares | B — switch, budgets, spend, heartbeat per repository | C — lending | D — narrowing |
-| --- | --- | --- | --- | --- |
-| Release / migration (pencilled; by merge order) | 0.7.0 / 9 | next / next | next / next | next / next |
-| Stories | US1–US7 | US8 | US9 | US10 |
-| Requirements | FR-001 to FR-066 | FR-067 to FR-076 | FR-077 to FR-083 | FR-084 to FR-087 |
-| Tasks | Phases 1–10 (T001–T066) | Phase 11 | Phase 12 | Phase 13 |
-| Needs from the owner | decisions 1, 2, 3, 4 | decision 5 | — | — |
-| Acceptance | [evidence/acceptance-report-a.md](./evidence/acceptance-report-a.md): two Apps, one organization target, one personal-account target, two hosts | fixed when B is planned | fixed when C is planned | fixed when D is planned |
+| | A — several Apps, served repositories, one pool by demand | B — switch, budgets, spend, heartbeat per repository | D — narrowing |
+| --- | --- | --- | --- |
+| Release / migration | 0.7.0 / 9 (checked against `main` on 2026-12-27) | next / next | next / next |
+| Stories | US1–US7, US9 | US8 | US10 |
+| Requirements | FR-001 to FR-066, FR-077 to FR-083 | FR-067 to FR-076 | FR-084 to FR-087 |
+| Tasks | Phases 1–10 | Phase 11 | Phase 12 |
+| Needs from the owner | decisions 1–4, taken 2026-12-27 | — | — |
+| Acceptance | [evidence/acceptance-report-a.md](./evidence/acceptance-report-a.md): two Apps, one organization target, one personal-account target, two hosts | fixed when B is planned | fixed when D is planned |
+
+**As built (0.7.0) — how the change was kept small.** The design's first draft made every GitHub call name its installation and removed the notion of an installation "in use". The build keeps that notion for exactly one purpose — the **primary repository**, on which the cloud switch, budgets, reported spend and heartbeat still act in this increment — and adds the several-target machinery beside it:
+
+- `GitHubPort` runner calls take `string | Place`: a bare repository name is the primary repository through its installation, as in 0.6.1; a `Place` names an installation and either a repository or an organization's runner group. Observation calls gain an optional installation. Runner-group calls are new.
+- `CredentialStore` keeps `status()`, `slug()`, `installationId()` (the primary repository's installation) for the primary path, and gains `apps()`, `addApp()`, `removeApp()`, per-App requests and tokens by the installation's own App.
+- `core.access` remains the cached answer for the primary repository; every other target has its own monitor of the same kind (`core.targetAccess`), and organization targets a group monitor.
+- `PUT /api/github/repo` keeps its 0.6.x meaning while at most one repository is served (connect it, or replace it with the pool drained); with several it only chooses the primary among the served ones.
+
+So an installation with one App and one repository runs the same code paths as 0.6.1, which the whole earlier suite proves, and each further target is fenced from it.
 
 **Research came first** ([research.md](./research.md)). Its central findings: the pool, the worker and most stored data are already indifferent to which repository a runner is for — `runners` remembers its repository, `job_observations` is keyed by repository, the token cache by installation; the singular parts are the App row (whose upsert is what dropped the owner's first App), the default installation, the settings row, the access monitor, the observer loop and the cloud panel. The hard problem is the place of registration; GitHub's published API description and permission data confirm organization-level just-in-time registration into a runner group restricted to selected repositories, for a GitHub App with one organization permission — and leave unverified which plans may create a group. The design refuses cleanly there and offers repository level.
 
@@ -143,7 +152,7 @@ frontend/src/
 worker/                      # NO CHANGE
 
 docs/
-├── repositories.md          # NEW: Apps, served repositories, targets, shares, what an organization's runners can reach
+├── repositories.md          # NEW (as built: docs/several-repositories.md): Apps, served repositories, targets, allocation, what an organization's runners can reach
 ├── operator-guide.md, hosts.md, cloud-runners.md, README.md, SECURITY.md   # updated
 ```
 
@@ -152,7 +161,7 @@ docs/
 ## Design Notes
 
 - **A target is to GitHub what a host is to the engine.** 008 made every control step take a host; this makes every GitHub step take a target. The two are orthogonal: a runner has one of each.
-- **Derived, not managed.** The operator manages repositories and shares. Targets, groups and parts follow. That is the "few clicks" requirement and it keeps the group out of the operator's hands.
+- **Derived, not managed.** The operator manages repositories and, optionally, a minimum and maximum per target. Targets, groups and the allocation follow. That is the "few clicks" requirement and it keeps the group out of the operator's hands.
 - **The group module reads much and writes little.** It writes on four occasions only, each the operator's: first repository of an organization, a change of members, "Put back", removal.
 - **Fencing mirrors 008.** `fenced(host, …)` gains a sibling `fencedTarget(target, …)`; a per-installation token failure is remembered for one tick.
 - **The primary repository is a bridge.** It lets `cloud-switch.ts` (523 lines), its guards and views stay as they are in A; B replaces it.
@@ -179,7 +188,7 @@ docs/
 | S7 | **Repositories of different accounts share hosts.** A job of one served repository runs on the machine that ran, or is running, another's. | Each runner is one container for one job, destroyed after it. 008's isolation finding (runners can reach each other) is now worded "between repositories" and shown on the target list. Every served repository is declared equally trusted (FR-063). | Jobs running at the same time on one host can attack each other as far as that host's measured isolation and per-runner hardening allow; the host's engine and image cache are shared by every target. Host restriction per target comes in D (owner decision 6). |
 | S8 | **The one-job configuration of an organization runner** takes one job of any member. | Unchanged handling: minted on claim, returned once, never stored, logged or on a command line. | As today, for a wider prize. |
 | S9 | **Drift restored against the owner's intent.** | Running Man never restores a group unasked; "Put back" is an operator action. | An operator can put back a group an organization owner changed on purpose; both are recorded. |
-| S10 | **One account exhausting another.** | Fixed shares; per-installation budgets and limits; per-target fencing and backoff. | Inside one organization target, a busy repository delays its siblings (GitHub's choice). |
+| S10 | **One account exhausting another.** | Each target's standing minimum is never taken by another's demand; slots are given in turn under contention; per-installation budgets and limits; per-target fencing and backoff. | Inside one organization target, a busy repository delays its siblings (GitHub's choice). |
 | S11 | **Unreachable target's runners.** | Stopped on their hosts after ten minutes; listed until confirmed gone. | A registration may linger at GitHub, offline and unusable; a job assigned in the window is interrupted and shown as possibly so. |
 | S12 | **Names leaking to hosts or evidence.** | No account, repository or group name crosses the worker interface; evidence uses placeholders. | Runner names contain the host's name, as today, and are visible to members of the organization in its runner list. |
 | S13 | **Jobs from forks.** | Private repositories only; GitHub's own setting governs whether a fork's pull request may run workflows. The trusted-workflows notice now names every served repository. | Unchanged from today, per repository. |

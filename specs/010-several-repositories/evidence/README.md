@@ -1,11 +1,11 @@
 # Validation Evidence
 
-**No increment is accepted, and none is implemented.** These documents were written with the design on 2026-12-27. No automated suite for this feature exists yet and no live check has been performed. The acceptance run needs two GitHub accounts (an organization and a personal account), a GitHub App on each, at least three private repositories in the organization, and two paired hosts — none of which were available where this feature was specified and planned.
+**No increment is accepted.** Increment A is implemented as release 0.7.0 and its automated suite passes against an in-memory GitHub; **no live check has been performed**, and every row of the acceptance report is LIVE VALIDATION PENDING. The acceptance run needs two GitHub accounts (an organization and a personal account), a GitHub App on each, at least three private repositories in the organization, and two paired hosts — none of which were available where this feature was specified and planned.
 
 | What | Where | Status |
 | --- | --- | --- |
 | Acceptance report, increment A — two Apps, an organization target, a personal-account target, two hosts | [acceptance-report-a.md](./acceptance-report-a.md) | Every row **LIVE VALIDATION PENDING** |
-| Acceptance reports, increments B, C and D | written when each is planned (tasks T076, T083, T088) | not yet written |
+| Acceptance reports, increments B and D | written when each is planned | not yet written |
 | Procedure | [quickstart.md](../quickstart.md) section B | — |
 | Upgrade from 0.6.1; a 0.6.1 worker unchanged | A-01, A-02 | **LIVE VALIDATION PENDING** |
 | A second App beside the first | A-03 | **LIVE VALIDATION PENDING** |
@@ -13,7 +13,7 @@
 | **The boundary: an unserved repository of the same organization is never served** | A-06 | **LIVE VALIDATION PENDING** |
 | Several repositories on one idle runner; which repository a runner served | A-07, A-08, A-09 | **LIVE VALIDATION PENDING** |
 | What GitHub answers when a busy organization runner is withdrawn | A-10 | **LIVE VALIDATION PENDING** |
-| A personal-account repository beside the organization; shares; no slot; capacity never exceeded | A-11 to A-14 | **LIVE VALIDATION PENDING** |
+| A personal-account repository beside the organization; allocation by demand with a standing minimum; capacity never exceeded | A-11 to A-14, A-27, A-28 | **LIVE VALIDATION PENDING** |
 | One App suspended leaves the other serving; return without the operator | A-15, A-16, A-17 | **LIVE VALIDATION PENDING** |
 | Requests against GitHub's allowance | A-18 | **LIVE VALIDATION PENDING** |
 | The narrower permission set; GitHub's choice among idle runners | A-19, A-20 | **LIVE VALIDATION PENDING** |
@@ -35,6 +35,9 @@ Kept here so that nobody mistakes the design's confidence for knowledge. Sources
 - Whether runners already registered still receive jobs while their App's installation is suspended. **A-15.**
 - How many requests the design really spends, and whether registering runners meets a secondary limit. **A-18.**
 - Which idle runner GitHub chooses among several of one group. **A-20.**
+- That a waiting job is listed soon enough, with its labels, for capacity to follow it within the stated delay. **A-27.**
+- That withdrawing an idle runner and registering another a few times a minute is not throttled or penalised. **A-28.**
+- That an existing organization-owned App can gain the organization permission and that the grant reads back under the key the design expects. **A-04.**
 
 ## When a run is made
 

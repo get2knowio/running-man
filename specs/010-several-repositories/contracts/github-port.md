@@ -4,7 +4,8 @@
 
 ## Principles
 
-- **Every call names the installation it is made through.** There is no "installation in use".
+- **As built (0.7.0)**: runner calls take `string | Place`. A bare repository name means the primary repository through its installation, exactly as 0.6.1 called it; every call for another target names its installation in a `Place`. Observation calls take the installation as an optional last argument. `CredentialStore.status()`, `slug()` and `installationId()` remain, meaning the primary repository's App and installation. This keeps the primary path byte-for-byte 0.6.1's; the table below is otherwise as designed.
+- **Every call for a target names the installation it is made through.**
 - **Runner calls name a place**, not a repository:
 
 ```ts
@@ -28,7 +29,7 @@ type Place =
 | `listInstallations(appRef)`, `appInfo(appRef)` | Take the App. |
 | `installationToken(installationId, narrow?)` | `installationId` is required. The App is the installation's `app_ref`. `narrow` requests a token limited to named permissions (used for runner and group calls). The cache key is the installation id plus the narrowing. |
 | `tokenFor(installationId)` | As today, per installation. |
-| `status()`, `slug()`, `installationId()`, `saveInstallation()`, `created()` | Removed; their callers use targets and `apps()`. |
+| `status()`, `slug()`, `installationId()`, `saveInstallation()`, `created()` | Kept for the primary repository's path (see "As built"). `saveInstallation` records the installation with its App and makes it the primary one. |
 | `box` | Unchanged. |
 
 ## `GitHubPort` — runner calls (take a `Place`)
@@ -62,6 +63,10 @@ The port offers no way to set `visibility: "all"` or `allows_public_repositories
 `listPrivateRepos(installationId)`, `getRepo(repoId, installationId)`, `checkRunnerAccess(place)`, `listRuns(installationId, repo, filter)`, `listRunJobs(installationId, repo, runId)`, `findJobsForRunners(installationId, repo, names, knownRunIds)`, `getVariable` / `setVariable` / `deleteVariable(installationId, repo, name)`, `variableAccess(installationId, options)`, `getDefaultBranch`, `listWorkflowRuns`, `dispatchWorkflow(installationId, repo, …)`, `organizationBillingUsage(installationId, org, year, month)`.
 
 `checkRunnerAccess` for an organization place probes `GET …/runner-groups/{id}` and one run listing of a member; it reports `MISSING_ORG_RUNNERS` = `Organization permission “Self-hosted runners: Read and write”` when refused.
+
+## Organization repositories and plan refusal
+
+`listRepos(installationId)` lists every repository of an installation with its `private` flag (one listing answers for all of an installation's targets). `createRunnerGroup` answers `{ ok: false, failure: "not_permitted" | "gone" }` when GitHub refuses (403, 404 or 422): the caller falls back to repository-level targets for that organization.
 
 ## Requests left
 

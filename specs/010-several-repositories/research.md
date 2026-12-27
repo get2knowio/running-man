@@ -1,5 +1,7 @@
 # Research: Several Repositories Across Several Accounts
 
+> **Revised 2026-12-27 to the owner's decisions** (spec.md, Clarifications): runner groups for organizations — yes (R2 stands as decided); capacity is one pool allocated by demand with a standing minimum (R3 rewritten; where R2's comparison of models speaks of "shares", read R3's allocation); the organization permission is added to the existing App (R1's "permissions follow the owner" applies to *new* Apps, and a new organization App keeps repository Administration so that the repository-level fallback works; narrowing is deferred, R12 item 10); public repositories never, an override deferred (R12 item 9).
+
 **Date**: 2026-12-27 · **Spec**: [spec.md](./spec.md)
 
 This research was done **before** the design was fixed; the decisions in [plan.md](./plan.md), [data-model.md](./data-model.md) and [contracts/](./contracts/) follow from it.
@@ -136,39 +138,45 @@ A just-in-time runner is created for **one place** before any job exists, and Gi
 - *Restricting the group to named workflows* — available as fields (2.7) but described for some plans only; not used.
 - *Enterprise-level registration* — out of scope; needs a token an App installation cannot have for enterprise runners ([docs] same reference page: "your autoscaling implementation can use an access token").
 
-## R3 — Capacity: sharing a host between targets
+## R3 — Capacity: one pool, allocated across targets by demand with a standing minimum
 
-**What exists** [code]: per host and offering, the operator's desired state (enabled, how many) and the host's maximum give `effective`; `planCapacity` launches up to it and retires idle runners above it; `allocate` already divides a host's maximum between *offerings*. Holds, backoff, the launch gate, drain confirmation and recovery are per host and offering.
+**Owner decision (2026-12-27)**: "include lending in the first increment, although I don't consider it 'lending' -- worker capacity can be grouped and allocated to N number of orgs", and earlier "Runners should not be limited to just a single org". The draft's fixed shares and later lending are dropped. A host offering's capacity is **one pool**; which target each slot is registered for is an *allocation* that follows demand.
 
-**Decision — keep all of it, and divide `effective` between targets.** A pure function `apportion(effective, targets)` in `shared/capacity.ts`:
+**What exists** [code]: per host and offering, the operator's desired state (enabled, how many) and the host's maximum give `effective`; `planCapacity` launches up to it and retires idle runners above it. Holds, backoff, the launch gate, drain confirmation and recovery are per host and offering. All of it stays: `planCapacity` still decides *how many* runners the offering holds and when one may be launched.
 
-1. Only *serving* targets take part (not paused, held, unreachable, being set up or removed).
-2. In the operator's order, each gets one slot while slots last.
-3. Each remaining slot goes to the target with the smallest `part / share`, ties by order.
+**Decision — a second, pure decision says *for which target***: `allocate` in `shared/allocation.ts`.
 
-Properties, each a table test: the parts sum to `effective`; with one target it is today's behaviour exactly; adding a slot never lowers a part (so raising a capacity never withdraws a runner); removing a target never lowers another's part.
+Inputs, for one host offering: `capacity` (what the offering may hold); `free` (launches `planCapacity` allows now); for each target its `min`, `max`, whether it is serving, its place in a stable order, its runners there as `idle`, `pending` (not yet online) and `busy`, the number of its waiting jobs this offering's labels can serve and the time the oldest was queued; the slots that are already on their way out; the moves of the last two minutes; a cap on moves.
 
-| Capacity | Shares (A : B) | Parts |
-| --- | --- | --- |
-| 1 | 1 : 1 | 1 : 0 — B has no slot here |
-| 2 | 2 : 1 | 1 : 1 |
-| 3 | 2 : 1 | 2 : 1 |
-| 4 | 2 : 1 | 3 : 1 |
-| 4 | 1 : 1 | 2 : 2 |
+Output: `add` — one target per registration to make now (never more than `free`); `withdraw` — idle or pending runners to withdraw, each with the target the slot is meant for (or none).
 
-**Decision — the plan runs per target inside the offering.** For each host offering and target, `planCapacity` is called with that target's part as its target and maximum and that target's runners. Launches are further limited by the host: `min(part − occupied by this target, effective − occupied by all)`. That second term keeps "never more than capacity" true during changes, when a target that lost part still has busy runners.
+**The rule.**
 
-**Decision — what "desired" means per target.** Nothing is entered per target and host. The operator's desired state stays per host offering; a target's part is derived and displayed. One number per target (its share) and one order are the only new inputs. *Alternative*: a count per target and host — rejected: with 4 hosts and 4 targets that is 16 numbers to keep consistent with capacities that change.
+1. *What cannot be moved*: busy runners, runners already leaving, and the runners of a target that cannot be reached (they are stopped after ten minutes by FR-048). The rest of the capacity is what is allocated.
+2. *What each serving target should hold as standing (idle or pending) runners*, given in this order while slots last:
+   - **minimum** — one round per level: every target its first, then every target its second…; default minimum 1. Within a round, targets with a job waiting come first (oldest first), then the stable order — so when the pool cannot hold every minimum, the minimum slots are where the jobs are;
+   - **demand** — a target with *n* waiting jobs should hold *n* standing runners (its minimum counts towards them); given one per target per round, **the target whose job has waited longest first**, ties by the stable order;
+   - **spare** — what is left keeps the pool full: runners a target already holds stay where they are; free slots go one per round to the target with the fewest standing runners.
+   A target's maximum caps its busy and standing runners together.
+3. *Add*: free slots go to the targets furthest below what they should hold, in the same priority (minimum, demand, spare).
+4. *Move*: only when minimum or demand is unmet and neither a free slot nor a slot already on its way out will cover it. The slot is taken from the target with the most runners above what it should hold (its *surplus*), newest not-yet-available runner first. Never from a target at or below what it should hold — so wherever the pool can hold every minimum, no minimum is ever taken, and one target's demand never takes another's minimum; never a busy runner.
+5. *Not serving* (paused, held, being removed, access refused): all its idle and pending runners are withdrawn; that is not a move and is not capped.
 
-**Decision — fairness and starvation.**
-- *Between targets, increment A*: a fixed partition. A target can never take another's slot, so no account can starve another. The cost is idle slots that a busy target cannot use.
-- *Inside an organization target*: GitHub chooses among the member repositories' jobs. A busy repository can delay its siblings; Running Man neither sees an order nor can set one. Stated in the guide. The way out is to make that repository a target of its own (increment D).
-- *More targets than slots*: later targets in the order get none on that host and say so (FR-032). No rotation: rotating idle runners without knowing demand only churns registrations.
-- *Increment C — lending*: a target with more matching jobs waiting than runners idle or starting on a host borrows a slot another target is not using and has nothing waiting for; never the lender's reserve; a freed slot goes first to a target below its part with a job waiting; a busy runner is never stopped. The delay is the observer's (up to a minute, more under budget pressure) plus a start.
+**Anti-thrash.** (a) A slot is not moved when that would leave the donor below its minimum or its own demand. (b) Hysteresis: a slot moved from Y to X is not moved from X to Y for 120 seconds. (c) At most two moves per host offering per step. (d) Slots already leaving are counted as arriving for the neediest target, so one need never causes two withdrawals. (e) Spare runners are never rebalanced for evenness — only demand or a minimum moves a slot.
 
-**Decision — failures by owner.** A refused or failed registration counts against the *target* (its own failure count and next-attempt time); an engine, image or host failure counts against the *host offering*, as today. Otherwise a suspended App would put every host into backoff.
+**Fairness under contention.** When waiting jobs exceed slots, slots are given one per target per round, oldest waiting job first. A target with a flood of jobs therefore cannot take more than every other waiting target gets in the same round; and no target's minimum is ever taken by another's demand.
 
-**Decision — per-host rules stay whole.** Drain and Resume act on the host offering and therefore on every target's runners there. Drain is confirmed when GitHub's listing for every reachable target with runners of that host, and the host's own report, say nothing is left. Reconciliation after an interruption needs a listing from each reachable target; an unreachable one does not block (R9).
+**Properties (tested by fuzzing, `shared/allocation.test.ts`)**: `add` never exceeds `free`, so capacity is never exceeded; no busy runner is ever in `withdraw`; no serving target is taken below its minimum by a move; no target is given more than its maximum; with unchanged inputs, applying the result and deciding again settles (no add, no withdraw) within a bounded number of steps; a slot is never moved A→B and back within the window; with one target the result is exactly 0.6.1's (every launch is for that target, nothing is withdrawn).
+
+**Demand** comes from the job observer (R5): a job counts for an offering when all its labels are carried by that host offering's runners, and it is not already covered by an idle or pending runner of its target on another host (so two hosts do not both react to one job). The delay is the observer's (up to a minute per repository, more under budget pressure) plus a withdrawal and a start.
+
+**What the operator sets**: per target a minimum (0–8, default 1) and an optional maximum (1–8), applying to every host offering alike. Nothing per target *and* host. *Alternative*: a count per target and host — rejected: with 4 hosts and 4 targets that is 16 numbers to keep consistent with capacities that change.
+
+**Inside an organization target** GitHub chooses among the member repositories' jobs; Running Man neither sees an order nor can set one. Stated in the guide.
+
+**Failures by owner.** A refused or failed registration counts against the *target* (its own failure count and next-attempt time); an engine, image or host failure counts against the *host offering*, as today. Otherwise a suspended App would put every host into backoff.
+
+**Per-host rules stay whole.** Drain and Resume act on the host offering and therefore on every target's runners there. Drain is confirmed when GitHub's listing for every reachable target with runners of that host, and the host's own report, say nothing is left. Reconciliation after an interruption needs a listing from each reachable target; an unreachable one does not block (R9).
 
 ## R4 — Labels
 
@@ -192,7 +200,7 @@ Properties, each a table test: the parts sum to `effective`; with one target it 
 | Savings: one repository, per host | Per repository, per account, per host, total. | A |
 | Availability card: jobs of one repository | Jobs of every served repository, each with its repository and the hosts its target can use. | A |
 | Heartbeat: one repository; "any idle runner" | Still one (the primary repository), but "idle runner" means one of that repository's target. | A |
-| Evidence export | Adds targets, shares, parts; names replaced by stable placeholders. | A |
+| Evidence export | Adds targets, their minimum and maximum and runners by state; names replaced by stable placeholders. | A |
 | Switch variable: one repository | One state per repository; switch one, a target, or all. | B |
 | Budgets and reported spend: one account | Every account with a served repository; total and per account. | B |
 | Heartbeat | Per repository. | B |
@@ -241,8 +249,8 @@ Demand-driven apportioning under (a) would make the *registration* of runners de
 A reskin toward a compact operations console is in progress elsewhere; this fixes *what* is shown.
 
 - **Summary line**: targets serving / total; runners idle, busy, wanted across the pool (as today); saved this month, total.
-- **Targets** (one dense row each, expandable): account · kind (organization group | repository) · repositories (count; names on expansion) · state with one reason · idle / busy / part · saved this month · requests left. Row actions: Pause or Resume, share, move up or down, Remove.
-- **Target detail**: part per host offering with a note where it is zero; each repository's reachability and observation freshness; for an organization the group as read against expected, read time, "Put back" when they differ; recent changes.
+- **Targets** (one dense row each, expandable): account · kind (organization group | repository) · repositories (count; names on expansion) · state with one reason · idle / busy / min / max · saved this month · requests left. Row actions: Pause or Resume, share, move up or down, Remove.
+- **Target detail**: runners per host offering; each repository's reachability and observation freshness; for an organization the group as read against expected, read time, "Put back" when they differ; recent changes.
 - **Hosts** (as in 008) plus one line per offering: how its slots are divided among targets.
 - **Runners**: a "for" column (target) and, once known, "ran" (repository).
 - **Add repository** (first page and Settings): choose the account, or "Add a GitHub App for another account" with the owner field; tick repositories; save. Three actions when the App exists.
@@ -272,12 +280,12 @@ Empty states: no App ("add one"), an App but nothing served ("serve a repository
 
 | | Contains | Leaves out | Depends on |
 | --- | --- | --- | --- |
-| **A** | Several Apps (add, list, remove); served repositories; targets (organization group, repository); fixed shares and order; per-target access, listing, fencing and holds; runner → repository attribution; observation and savings per repository; the targets list; the migration; guides; acceptance. | Lending; the switch, budgets, reported spend and heartbeat for more than the primary repository; host restriction; splitting a repository out of a group. | 0.6.1 |
+| **A** | Several Apps (add, list, remove); served repositories; targets (organization group, repository); one pool allocated by demand with a standing minimum (R3); per-target access, listing, fencing and holds; runner → repository attribution; observation and savings per repository; the targets list; the migration; guides; acceptance. | Lending; the switch, budgets, reported spend and heartbeat for more than the primary repository; host restriction; splitting a repository out of a group. | 0.6.1 |
 | **B** | Switch state per repository; switch one, a target, all; switch-back and budget action across repositories; reported spend per account; heartbeat per repository; cloud evidence per repository. | — | A |
-| **C** | Lending between targets from observed waiting jobs; reserve; the "lent" display; instance-wide off. | — | A |
+| ~~C~~ | Merged into A by the owner's decision of 2026-12-27 (R3). | — | — |
 | **D** | Target limited to hosts; a repository of an organization as its own target; organization-wide variable; per-target extra labels. | — | A (variable: B) |
 
-**Why A is the smallest that puts the lab into service.** Serving an organization's repositories *and* a personal repository needs two Apps (the owner's decision) and therefore two targets; two targets on one host need a rule for dividing it — the fixed share is the smallest such rule. Savings per repository are in A because they are the owner's first priority and because knowing which repository an organization's runner served needs the same observation.
+**Why A is the smallest that puts the lab into service.** Serving an organization's repositories *and* a personal repository needs two Apps (the owner's decision) and therefore two targets; two targets on one host need a rule for allocating it — by the owner's decision, by demand with a standing minimum (R3). Savings per repository are in A because they are the owner's first priority and because knowing which repository an organization's runner served needs the same observation.
 
 **What could be cut from A if it must be smaller**, in order: the "move to an organization target" action (the owner can remove the repository and add it again); requests-left display (keep the guard); per-host display of the division. Not cut: group re-reading, fencing, the upgrade.
 
@@ -295,6 +303,12 @@ As in 006 and 008: every requirement that can be tested without live systems get
 6. A per-target runner image.
 7. Importing an existing App by pasting its key (for an App created outside Running Man).
 8. Rotating an App's key from the dashboard.
+9. An explicit, per-repository override to serve a public repository (owner: "decide later"). Needs its own security review.
+10. Removing repository "Administration: Read and write" from an organization-owned App whose targets are all organization targets, and showing it as "more than this target needs" (owner decision 3's follow-up).
+11. A minimum and maximum per target *and host*, and limiting a target to chosen hosts (increment D).
+12. Looking for waiting jobs more often than once a minute while several targets compete for a host, within the installation's budget.
+13. Choosing which runner gives way when a capacity is lowered by the targets' surplus rather than by age alone.
+14. Moving a served repository between a repository target and an organization target in one confirmed action (today: stop serving it, then serve it again).
 
 ## R13 — What is unverified, in one place
 
@@ -310,3 +324,6 @@ As in 006 and 008: every requirement that can be tested without live systems get
 | U8 | Generating a configuration is not throttled as content creation at the pool's rates (5.3). | A per-installation launch rate limit. | A-18 |
 | U9 | An App may have a permission removed without re-installation (owner decision 2). | The narrower App is created anew. | A-19 |
 | U10 | Which runner GitHub chooses when several idle runners of one group qualify. | Nothing depends on it; recorded as a finding. | A-20 |
+| U11 | A waiting job is listed as `queued` with its labels soon enough for allocation to follow it (within the observer's minute). | Capacity follows later than stated; the standing minimum still starts each target's first job at once. | A-27 |
+| U12 | GitHub does not penalise the churn of withdrawing an idle just-in-time runner and registering another a few times a minute. | Lower the cap on moves, lengthen the hysteresis. | A-28 |
+| U13 | An existing organization-owned App can gain an organization permission, and the installation's approval is read back as `organization_self_hosted_runners: write`. | The dashboard names the key GitHub really reports; registration is refused until it is read. | A-04 |

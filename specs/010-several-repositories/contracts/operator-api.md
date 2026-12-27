@@ -16,22 +16,19 @@ Every route needs a signed-in operator, as today. Errors are `{ error, message, 
 | `DELETE /api/github/apps/:appRef` | Removes an App nothing uses; erases its key. Answers with the address of its settings at GitHub. | `409 app_in_use` with the targets; `404 unknown_app` |
 | `POST /api/github/installations/:id/accept` | As 0.6.1. | |
 
-`GET /github-app/new?recreate=1` no longer exists: `410 gone` with a message pointing at "add" and "remove".
+`GET /github-app/new?recreate=1` no longer exists: `410 gone` with a message pointing at "add" and "remove". `GET /github-app/new?add=1&owner=<org>` starts a further App while one exists; without `add` and with an App stored and not installed it continues that App's installation, as in 0.6.1.
 
 ### Served repositories and targets
 
 | Route | Does | Refusals |
 | --- | --- | --- |
 | `GET /api/github/repos` | Every private repository of every accepted installation: `{ id, fullName, account, accountType, appId, installationId, servedBy: targetId \| null, registration: "organization" \| "repository" \| null, canServe: { organization: boolean, repository: boolean }, missing: string[] }`. | — |
-| `PUT /api/served-repositories` | Body `{ add?: Array<{ repoId, installationId, registration? }>, remove?: number[] }`. Adds and removes served repositories; creates, extends, shrinks and removes targets as FR-015 says. `registration` defaults to `organization` when the account is an organization and the permission is granted, else `repository`. Answers the snapshot. | `409 repo_not_private`; `409 already_served` (through another installation); `409 permission_missing` with `missing`; `409 group_refused`; `409 served_ceiling`, `target_ceiling`; `502 github_unavailable` |
+| `PUT /api/served-repositories` | Body `{ add?: Array<{ repoId, installationId, registration? }>, remove?: number[] }`. Adds and removes served repositories; creates, extends, shrinks and removes targets as FR-015 says. `registration` defaults to `organization` when the account is an organization and the permission is granted, else `repository`. When GitHub refuses to create the group, the repository is served at repository level and the answer says so (`fallback`). Answers the snapshot. | `409 repo_not_private`; `409 already_served` (through another installation); `409 permission_missing` with `missing` (neither kind of registration is possible); `409 served_ceiling`, `target_ceiling`; `502 github_unavailable` |
 | `GET /api/targets/:id` | The target in full: view, group as last read, events. | `404 target_not_found` |
-| `PUT /api/targets/:id` | Body any of `{ share, position, paused }`. | `400 invalid_share`; `409 target_removing` |
+| `DELETE /api/github/apps/:appRef` | (see above) | |
+| `PUT /api/targets/:id` | Body any of `{ min, max, paused }`: `min` 0–8, `max` 1–8 or `null`, `max ≥ min` when both are set. | `400 invalid_request`; `409 target_removing` |
 | `POST /api/targets/:id/group/restore` | Puts the runner group back as expected, or creates it anew when missing; reads back. | `409 not_held`; `409 not_organization`; `502 github_unavailable` |
-| `POST /api/targets/:id/move` | Body `{ repoId, to: "organization" }` (A); `to: "repository"` in D. Needs `confirm: true` once runners would be withdrawn. | `409 confirm_required` with the runners |
-| `DELETE /api/targets/:id` | Asks for removal: drains, then removes. | `409 confirm_required` when a runner is busy |
-| `POST /api/targets/:id/left-behind/:runnerId/dismiss` | The operator has checked at GitHub; the entry is closed. | — |
-| `GET /api/targets/:id/evidence` | Redacted evidence for one target. | — |
-| `PUT /api/github/repo` | Now sets the **primary repository**; `{ repoId }` must be served. No drain is needed. Keeps 0.6.1's refusal when the repository being left is not on own runners (`cloud_switch_on`, `cloud_state_unknown`, `leaveVariable`). | `409 not_served` |
+| `PUT /api/github/repo` | Sets the **primary repository**. With several served repositories `{ repoId }` must be one of them and nothing is drained. While at most one repository is served it keeps its 0.6.x meaning: it connects the first repository, or replaces the only one (the pool drained, as before). Keeps 0.6.1's refusal when the repository being left is not on own runners (`cloud_switch_on`, `cloud_state_unknown`, `leaveVariable`). | `409 not_served` |
 
 `GET /api/state` gains `apps`, `targets`, `served` ([data-model.md](../data-model.md)). `GET /api/cloud/spend` gains `ownRunners.byRepository` and `byAccount`.
 
@@ -42,10 +39,6 @@ Every host, capacity, offering, runner, pairing, heartbeat and cloud route. Capa
 ## Increment B
 
 `GET /api/cloud` lists a state per repository. `PUT /api/cloud/switch` takes `{ scope: { repoId } | { targetId } | "all", … }` and answers one outcome per repository. `PUT /api/cloud/switch-back` likewise. `PUT /api/heartbeat` takes `repoId`. `PUT /api/github/repo` is removed.
-
-## Increment C
-
-`PUT /api/targets/:id` accepts `reserve`. `PUT /api/settings` accepts `lending: boolean`.
 
 ## Increment D
 

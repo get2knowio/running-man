@@ -1,6 +1,6 @@
-# Acceptance Report A: Several Apps, Served Repositories, Fixed Shares (increment A)
+# Acceptance Report A: Several Apps, Served Repositories, One Pool Allocated by Demand (increment A, release 0.7.0)
 
-> **Summary: NOT YET ACCEPTED.** Increment A is designed and not implemented. No automated suite for it exists and no acceptance run against GitHub has been carried out: every live row below reads **LIVE VALIDATION PENDING**. No simulated row stands in for a live one.
+> **Summary: NOT YET ACCEPTED.** Increment A is implemented as release 0.7.0 and its automated suite passes against an in-memory GitHub (section 3). No acceptance run against GitHub has been carried out: every live row below reads **LIVE VALIDATION PENDING**. No simulated row stands in for a live one.
 
 Status values: `PASSED` · `FAILED` · `BLOCKED` (could not be carried out — give the reason) · `PENDING` (not yet attempted). A row is **live** if it was observed on a real installation against GitHub with real accounts and machines, and **simulated** if it comes from the automated suite running against stand-ins.
 
@@ -34,15 +34,15 @@ Job links are written as `<owner-n>/<repo-n>/actions/runs/<id>`.
 | A-02 | Run a job with a host's 0.6.1 worker, not updated | The job runs | | | Required | **LIVE VALIDATION PENDING** | US6.4, SC-011 |
 | A-03 | Add an App for the second account while runners of the first are serving | A second App is listed; the first target's runners untouched; zero re-registrations | | | Required | **LIVE VALIDATION PENDING** | US1.1, SC-001 |
 | A-04 | Give the organization's App Organization "Self-hosted runners: Read and write" (added to an existing App, or requested by a new one through the manifest) and register a runner at organization level | Registration succeeds; record every permission the App holds at that moment and whether the manifest accepted the permission | | | Required + Finding (which permissions suffice) | **LIVE VALIDATION PENDING** | US2.1, research U3 |
-| A-05 | Serve the first repository of the organization | A runner group is created: selected repositories, public not allowed, one member. Record the organization's plan. If GitHub refuses: the refusal is shown and repository level is offered | | | Finding (plans) | **LIVE VALIDATION PENDING** | US2.1, US2.9, research U1 |
+| A-05 | Serve the first repository of the organization | A runner group is created: selected repositories, public not allowed, one member. Record the organization's plan. If GitHub refuses: the repository is served at repository level and the dashboard says this organization is served repository by repository | | | Finding (plans) | **LIVE VALIDATION PENDING** | US2.1, US2.9, research U1 |
 | A-06 | Queue a job, asking the hosts' labels, in a private repository of the organization that is **not** served, with idle organization runners present; wait 10 minutes | It stays queued; no own runner takes it | | | **Required** (the boundary) | **LIVE VALIDATION PENDING** | US2.5, US7.2, SC-005, research U2 |
 | A-07 | Serve a further repository of the organization and run its job | Added to the group by one write; no runner re-registered; the job runs. Record any permission error | | | Required + Finding (permission of the member write) | **LIVE VALIDATION PENDING** | US2.3, research U6 |
 | A-08 | One host at capacity 1, others drained; one job in each of two served repositories of the organization | Both run there, one after the other, with no change by the operator | | | Required | **LIVE VALIDATION PENDING** | US2.2, SC-003 |
 | A-09 | Open the records of the two runners of A-08; compare with the jobs at GitHub | Each record names its job's repository; the job's runner id equals the record's | | | Required + Finding (ids) | **LIVE VALIDATION PENDING** | US4.2, FR-041, research U4 |
 | A-10 | Ask for the withdrawal of an organization runner while it runs a job (drain its host) | The job is not stopped; record the status GitHub answered | | | Finding | **LIVE VALIDATION PENDING** | FR-030, research U5 |
 | A-11 | Serve the personal account's repository through its own App; queue a job there and one in the organization | Each runs on a runner of its own target; neither is taken by the other's | | | Required | **LIVE VALIDATION PENDING** | US3.8, US7.1 |
-| A-12 | Shares 2 and 1 on a host with capacity 3 | Two runners for the first target, one for the second | | | Required | **LIVE VALIDATION PENDING** | US3.1 |
-| A-13 | Two targets on a host with capacity 1 | One runner, for the first in order; the other target says it has no slot there and what would give it one | | | Required | **LIVE VALIDATION PENDING** | US3.2, FR-032 |
+| A-12 | Two targets, nothing waiting, on a host with capacity 3 | Three idle runners, at least one for each target | | | Required | **LIVE VALIDATION PENDING** | US3.1 |
+| A-13 | Two targets on a host with capacity 1; then queue a job for the target without a runner there | One runner, for the first in order; the other target says it has no runner there. With the job waiting and nothing waiting for the first, the slot moves and the job runs | | | Required | **LIVE VALIDATION PENDING** | US3.2, FR-032 |
 | A-14 | Over at least 30 jobs across both targets and two hosts, sample each host's runners against its capacity (evidence export) | Zero samples above capacity or maximum, over all targets | | | Required | **LIVE VALIDATION PENDING** | US3.4, SC-004 |
 | A-15 | Suspend the organization App's installation at GitHub | The personal target keeps serving and gets the freed slots; the organization target reads unreachable; after 10 minutes its idle runners are stopped and listed. Record whether a still-registered runner took a job in between | | | Required + Finding (suspended App's runners) | **LIVE VALIDATION PENDING** | US5.1, US5.2, SC-007, research U7 |
 | A-16 | Unsuspend it | The target serves again without the operator, after its group was read | | | Required | **LIVE VALIDATION PENDING** | US5.6 |
@@ -56,10 +56,25 @@ Job links are written as `<owner-n>/<repo-n>/actions/runs/<id>`.
 | A-24 | Spend view for the month of the run | Savings per repository, per account and total; each within one minute per job of the jobs' durations at GitHub; the sum equals the total | | | Required | **LIVE VALIDATION PENDING** | US4.1, US7.4, SC-009 |
 | A-25 | Stop serving one repository; remove the personal target; remove its App | The group loses the member; the target's registrations are gone; the App's key is erased and the dashboard says the App still exists at GitHub | | | Required | **LIVE VALIDATION PENDING** | US1.5, US2.4, FR-025 |
 | A-26 | Export the evidence, save it here, scan it | The scan is clean; no real account, repository or host name appears | | | Required | **LIVE VALIDATION PENDING** | US7.5, FR-057, SC-012 |
+| A-27 | Two targets on one host, capacity 3, all idle; queue three jobs for one target at once | The first starts at once on the standing runner; within four minutes idle runners of the other target (above its minimum) are withdrawn and runners registered for the waiting target; the other target keeps one idle runner throughout. Record the times | | | Required + Finding (delay) | **LIVE VALIDATION PENDING** | US9.1, US9.3, SC-014, research U11 |
+| A-28 | Then queue jobs for the other target; repeat the two bursts alternately for 30 minutes | Slots return; no slot goes back and forth within two minutes; no busy runner is stopped; GitHub refuses or throttles nothing. Record registrations per minute | | | Required + Finding (churn) | **LIVE VALIDATION PENDING** | US9.2, US9.7, FR-079, research U12 |
 
 ## 3. Simulated checks
 
-PENDING — filled from the automated suite when increment A is implemented (tasks T060, T065). Nothing here may be used to mark a row of section 2.
+From the automated suite of release 0.7.0 (in-memory GitHub, stand-in workers, controllable clock). **Nothing here may be used to mark a row of section 2.**
+
+| Area | Where | Result |
+| --- | --- | --- |
+| Upgrade of a 0.6.x database: one App, one repository, paired hosts; nothing written to GitHub; an older worker unchanged | `src/db/schema.test.ts`, `tests/integration/upgrade.test.ts` | simulated: pass |
+| Several Apps: add, list, remove; keys sealed, erased, never logged | `src/github/credentials.test.ts`, `src/routes/github-app.test.ts`, `tests/integration/targets.test.ts` | simulated: pass |
+| Allocation: table cases and fuzzed properties | `shared/allocation.test.ts` | simulated: pass |
+| Two organizations and a personal repository on two hosts; isolation between targets | `tests/integration/targets.test.ts` | simulated: pass |
+| A burst on one target pulls idle capacity from another and it returns | `tests/integration/targets.test.ts` | simulated: pass |
+| Runner group changed outside; put back | `src/core/targets.test.ts`, `tests/integration/targets.test.ts` | simulated: pass |
+| One App suspended: the other targets keep serving and take its slots | `tests/integration/targets.test.ts` | simulated: pass |
+| The plan refuses a runner group → repository-level targets, said on the dashboard | `src/core/targets.test.ts` | simulated: pass |
+| A public repository is refused; a served one that turns public is stopped | `src/core/targets.test.ts` | simulated: pass |
+| Savings per repository, per account and in total | `src/core/spend.test.ts`, `tests/integration/targets.test.ts` | simulated: pass |
 
 ## 4. Findings and corrections
 
