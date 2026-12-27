@@ -52,6 +52,10 @@ describe("the isolation probe", () => {
       expect(run).toContain("--rm");
       expect(run.join(" ")).not.toContain(RUNNER_LABEL_KEY);
       expect(run.some((arg) => ["-v", "--volume", "--mount", "--privileged", "-e", "--env"].includes(arg))).toBe(false);
+      // Confined as a hardened runner is, with a process limit (#75). The probe measures as it did: the results above and below are read through these.
+      const at = run.indexOf("--pids-limit");
+      expect(run.slice(at, at + 6)).toEqual(["--pids-limit", "64", "--security-opt", "no-new-privileges", "--cap-drop", "ALL"]);
+      expect(at).toBeLessThan(run.indexOf("--entrypoint"));
     }
     // The control from the peer's own network, then the attempt from the other one.
     expect(runs.map((run) => run[run.indexOf("--network") + 1])).toEqual(["rm-probe-t1-a", "rm-probe-t1-a", "rm-probe-t1-b"]);

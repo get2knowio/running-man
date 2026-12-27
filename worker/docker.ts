@@ -4,7 +4,7 @@
  * machine's own: `linux/arm64` or `linux/amd64`, and nothing else. No mounts, no --privileged.
  */
 import type { ContainerItem, NetworkItem } from "../shared/protocol";
-import { cpusetFor, parseCpuset, type RunnerLimits } from "../shared/resources";
+import { cpusetFor, MIN_PIDS_LIMIT, parseCpuset, type RunnerLimits } from "../shared/resources";
 import { RUNNER_BINARY_PATH } from "../shared/verification";
 import type { CommandResult, CommandRunner } from "./exec";
 
@@ -58,6 +58,13 @@ const PROBE_SCRIPT = [
 /** Address and port arrive as arguments, never spliced into the script. */
 const CONNECT_SCRIPT = `timeout ${PROBE_CONNECT_SECONDS} bash -c '</dev/tcp/$0/$1' "$1" "$2" 2>&1; echo "exit=$?"`;
 
+/**
+ * How every probe container is started: as a runner is when it is hardened, whatever `hardening` is set
+ * to, with the smallest process limit there is. A probe is one shell that reads a file header, sleeps, or
+ * opens one TCP connection: none of that needs a capability, a new privilege, or more than a few processes.
+ */
+export const PROBE_CONFINEMENT: readonly string[] = ["--pids-limit", String(MIN_PIDS_LIMIT), "--security-opt", "no-new-privileges", "--cap-drop", "ALL"];
+
 export function createDocker(runner: CommandRunner) {
   const docker = (args: string[], env?: Record<string, string>): Promise<CommandResult> =>
     runner.run(["docker", ...args], env ? { env } : undefined);
@@ -70,7 +77,7 @@ export function createDocker(runner: CommandRunner) {
 
     /** A throwaway, network-less container that reads the runner program's header. */
     probe: (imageId: string, platform: string) =>
-      docker(["run", "--rm", "--platform", named(platform), "--network", "none", "--entrypoint", "/bin/sh", imageId, "-c", PROBE_SCRIPT]),
+      docker(["run", "--rm", "--platform", named(platform), "--network", "none", ...PROBE_CONFINEMENT, "--entrypoint", "/bin/sh", imageId, "-c", PROBE_SCRIPT]),
 
     /** The one disposable runner. The JIT config travels in the child environment only. */
     runRunner: (launch: {
@@ -167,6 +174,7 @@ export function createDocker(runner: CommandRunner) {
         `${PROBE_LABEL_KEY}=${stamp}`,
         "--network",
         network,
+        ...PROBE_CONFINEMENT,
         "--entrypoint",
         "/bin/sh",
         imageId,
@@ -185,6 +193,7 @@ export function createDocker(runner: CommandRunner) {
         `${PROBE_LABEL_KEY}=${stamp}`,
         "--network",
         network,
+        ...PROBE_CONFINEMENT,
         "--entrypoint",
         "/bin/sh",
         imageId,

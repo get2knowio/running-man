@@ -27,8 +27,11 @@ describe("collectFacts", () => {
     expect(facts.runnerBinary).toEqual({ path: "/home/runner/bin/Runner.Listener", containerUnameM: "aarch64", elfMachine: "b7 00" });
     expect(pulled(mac)).toHaveLength(0);
     const probe = ran(mac)[0]!;
-    expect(probe.slice(0, 10)).toEqual([
-      "docker", "run", "--rm", "--platform", "linux/arm64", "--network", "none", "--entrypoint", "/bin/sh", "sha256:" + "a".repeat(64),
+    // Started as a hardened runner is: no capability, no new privilege, a process limit (#75).
+    expect(probe.slice(0, 16)).toEqual([
+      "docker", "run", "--rm", "--platform", "linux/arm64", "--network", "none",
+      "--pids-limit", "64", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+      "--entrypoint", "/bin/sh", "sha256:" + "a".repeat(64),
     ]);
   });
 

@@ -335,7 +335,8 @@ Only `context inspect`, `info`, `image inspect`, `pull --platform linux/arm64`,
 - `network ls`: to find networks left over from an earlier run;
 - `top`: to see whether a job is executing before removing an idle runner;
 - `wait`: to watch a container again after the worker restarts;
-- `inspect`: to read the address of the isolation probe's own container.
+- `inspect`: to read the address of the isolation probe's own container, and,
+  with a CPU limit set, which CPUs each runner container is pinned to.
 
 ### The isolation probe
 
@@ -352,6 +353,14 @@ slot and are never reported as one. Whatever a probe that was cut short leaves
 behind is removed by the next probe (after five minutes) and by
 `running-man-worker cleanup`. The probe mounts nothing, is not privileged and
 is given no credential.
+
+From 0.6.1 every container the worker starts for a measurement of its own — the
+probe's three, and the short one that reads the runner program's header during
+verification — is started as a hardened runner is: `--security-opt
+no-new-privileges --cap-drop ALL`, and `--pids-limit 64`. That holds whatever
+`hardening` is set to, which is about what jobs may do: these containers run one
+shell that reads a file, sleeps, or opens one TCP connection, and need neither a
+capability nor a privilege for it.
 
 `check` prints the result as `INFO`, `WARN` or `NOTE`, never as `FAIL`, and its
 exit code does not depend on it. `status` shows the latest result and when it
