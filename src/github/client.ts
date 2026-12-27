@@ -4,6 +4,7 @@
  */
 import { Octokit } from "@octokit/rest";
 import { variableAccessOf } from "../../shared/cloud";
+import { isValidRef, isValidWorkflowFile } from "../../shared/heartbeat";
 import type { ListedJob } from "../db/jobs";
 import { GITHUB_TIMEOUT_MS, type AppInfo, type CredentialStore, type InstallationInfo } from "./credentials";
 
@@ -61,6 +62,20 @@ export interface ListedRun {
   createdAt: number;
 }
 
+/** One run of one workflow, as GitHub lists it. */
+export interface WorkflowRun {
+  id: number;
+  /** `queued`, `in_progress`, `completed`, or another of GitHub's words for a run that has not finished. */
+  status: string;
+  conclusion: string | null;
+  createdAt: number;
+  /** For a completed run: about when it finished. */
+  updatedAt: number;
+}
+
+/** Why a dispatch did not happen. `not_dispatchable` is GitHub's 422: no `workflow_dispatch` trigger on that ref, or no such ref. */
+export type DispatchResult = { ok: true } | { ok: false; failure: GitHubFailure | "not_dispatchable" };
+
 export type RunFilter = { status: "queued" | "in_progress" } | { completedSince: number };
 
 /** One line of GitHub's billing usage report, as reported. */
@@ -95,6 +110,13 @@ export interface GitHubPort {
   listRunJobs(repoFullName: string, runId: number): Promise<GitHubResult<ListedJob[]>>;
   /** Needs the optional Organization permission "Administration: read". */
   organizationBillingUsage(org: string, year: number, month: number): Promise<GitHubResult<BillingUsageItem[]>>;
+  // ── The availability heartbeat (0.5.2) ──
+  /** The repository's default branch. Needs only "Metadata: read". */
+  getDefaultBranch(repoFullName: string): Promise<GitHubResult<string>>;
+  /** The newest run of one workflow file on a branch (at most one), or the newest that succeeded. `gone`: no such workflow. */
+  listWorkflowRuns(repoFullName: string, workflowFile: string, filter: { branch: string; status?: "success" }): Promise<GitHubResult<WorkflowRun[]>>;
+  /** Starts one run of one workflow file on a ref. Needs "Actions: write". The only request that starts anything in a repository. */
+  dispatchWorkflow(repoFullName: string, workflowFile: string, ref: string): Promise<DispatchResult>;
   /** With the App's own credentials. */
   listInstallations(): Promise<GitHubResult<InstallationInfo[]>>;
   getApp(): Promise<GitHubResult<AppInfo>>;
@@ -501,6 +523,46 @@ export function createOctokitGitHub(
         const items = (data as { usageItems?: Array<Record<string, unknown>> }).usageItems ?? [];
         return items.map(billingItem);
       }),
+
+    getDefaultBranch: (repoFullName) =>
+      attempt(async (octokit) => {
+        const { data } = await octokit.request("GET /repos/{owner}/{repo}", split(repoFullName));
+        return String(data.default_branch);
+      }),
+
+    listWorkflowRuns: (repoFullName, workflowFile, filter) =>
+      attempt(async (octokit) => {
+        // Never a name that could address anything but one workflow file: checked here as well as where it is saved.
+        if (!isValidWorkflowFile(workflowFile) || !isValidRef(filter.branch)) throw Object.assign(new Error("Invalid workflow file or branch."), { status: 404 });
+        const { data } = await octokit.request("GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs", {
+          ...split(repoFullName),
+          workflow_id: workflowFile,
+          branch: filter.branch,
+          ...(filter.status ? { status: filter.status } : {}),
+          per_page: 1,
+        });
+        return data.workflow_runs.slice(0, 1).map((run) => ({
+          id: Number(run.id),
+          status: String(run.status ?? ""),
+          conclusion: run.conclusion ?? null,
+          createdAt: time(run.created_at) ?? 0,
+          updatedAt: time(run.updated_at) ?? time(run.created_at) ?? 0,
+        }));
+      }),
+
+    async dispatchWorkflow(repoFullName, workflowFile, ref) {
+      if (!isValidWorkflowFile(workflowFile) || !isValidRef(ref)) return { ok: false, failure: "not_dispatchable" };
+      try {
+        const { octokit } = await client();
+        await octokit.request("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", { ...split(repoFullName), workflow_id: workflowFile, ref });
+        return { ok: true };
+      } catch (error) {
+        if (isHttpStatus(error, 422)) return { ok: false, failure: "not_dispatchable" };
+        // A token says what was granted when it was issued: the next attempt asks for a new one.
+        if (isHttpStatus(error, 401, 403) && !isRateLimited(error)) credentials.forgetToken();
+        return { ok: false, failure: failureOf(error) };
+      }
+    },
 
     async listInstallations() {
       try {

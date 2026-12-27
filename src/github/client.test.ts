@@ -195,7 +195,7 @@ describe("Octokit GitHubPort", () => {
 });
 
 describe("no rerun capability", () => {
-  test("the only requests that change anything are a registration and its removal, and the one switch variable", async () => {
+  test("the only requests that change anything are a registration and its removal, the one switch variable, and the dispatch of the heartbeat workflow", async () => {
     const source = await Bun.file(new URL("./client.ts", import.meta.url)).text();
     const routes = [...source.matchAll(/"(GET|POST|PUT|PATCH|DELETE) (\/[^"]*)"/g)].map(([, method, path]) => `${method} ${path}`);
     expect(routes.length).toBeGreaterThan(5);
@@ -205,9 +205,13 @@ describe("no rerun capability", () => {
       "PATCH /repos/{owner}/{repo}/actions/variables/{name}",
       "POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig",
       "POST /repos/{owner}/{repo}/actions/variables",
+      // 0.5.2: one workflow file, named by the operator, is dispatched. Nothing else under /actions/workflows is written.
+      "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches",
     ]);
     // Nothing that cancels, re-runs or deletes a run or a job, and nothing on secrets, organization or environment variables.
     expect(routes.filter((route) => /cancel|rerun|secrets|\/orgs\/|environments/.test(route))).toEqual([]);
+    // "Actions: write" would also allow these. They are not here.
+    expect(routes.filter((route) => /\/(enable|disable|approve|force-cancel|logs)\b/.test(route) || /^(DELETE|PUT|PATCH) .*\/actions\/(runs|workflows)/.test(route))).toEqual([]);
   });
 });
 
@@ -460,5 +464,98 @@ describe("the switch variable, runs, jobs and billing (006)", () => {
     });
     expect(await github.listInstallations()).toEqual({ ok: true, value: listed });
     expect(await github.getApp()).toEqual({ ok: false, failure: "unreachable" });
+  });
+});
+
+describe("the availability heartbeat (0.5.2)", () => {
+  function setupHeartbeat(respond: (call: Call) => Response) {
+    const calls: Call[] = [];
+    let forgotten = 0;
+    const github = createOctokitGitHub(
+      { installationToken: async () => ({ token: "t", expiresAt: 0, permissions: { actions: "write" } }), forgetToken: () => void forgotten++ },
+      {
+        fetch: (async (url: string, init: RequestInit) => {
+          const parsed = new URL(url);
+          const call = { method: init.method!, path: parsed.pathname + parsed.search, body: typeof init.body === "string" ? JSON.parse(init.body) : null };
+          calls.push(call);
+          return respond(call);
+        }) as typeof fetch,
+      }
+    );
+    return { github, calls, forgotten: () => forgotten };
+  }
+  const refused = (status: number, message = "no", headers: Record<string, string> = {}) => Response.json({ message }, { status, headers });
+  const RUNS = "/repos/o/r/actions/workflows/runner-heartbeat.yml/runs";
+
+  test("the default branch is read from the repository itself", async () => {
+    const { github, calls } = setupHeartbeat(() => Response.json({ id: 1, default_branch: "trunk" }));
+    expect(await github.getDefaultBranch("o/r")).toEqual({ ok: true, value: "trunk" });
+    expect(calls).toEqual([{ method: "GET", path: "/repos/o/r", body: null }]);
+  });
+
+  test("the newest run of the one workflow on the branch: one run a request", async () => {
+    const { github, calls } = setupHeartbeat(() =>
+      Response.json({ total_count: 40, workflow_runs: [{ id: 5, status: "completed", conclusion: "success", created_at: "2026-12-27T12:00:00Z", updated_at: "2026-12-27T12:00:30Z" }] })
+    );
+    expect(await github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toEqual({
+      ok: true,
+      value: [{ id: 5, status: "completed", conclusion: "success", createdAt: Date.parse("2026-12-27T12:00:00Z"), updatedAt: Date.parse("2026-12-27T12:00:30Z") }],
+    });
+    await github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "release/1.x", status: "success" });
+    expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([`GET ${RUNS}?branch=main&per_page=1`, `GET ${RUNS}?branch=release%2F1.x&status=success&per_page=1`]);
+  });
+
+  test("a workflow that has never run lists nothing; a run still waiting has no conclusion", async () => {
+    const none = setupHeartbeat(() => Response.json({ total_count: 0, workflow_runs: [] }));
+    expect(await none.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toEqual({ ok: true, value: [] });
+    const queued = setupHeartbeat(() => Response.json({ total_count: 1, workflow_runs: [{ id: 6, status: "queued", conclusion: null, created_at: "2026-12-27T12:00:00Z", updated_at: "2026-12-27T12:00:00Z" }] }));
+    expect(await queued.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toMatchObject({ value: [{ status: "queued", conclusion: null }] });
+  });
+
+  test("dispatching is one POST to the one workflow, with the ref and nothing else", async () => {
+    const { github, calls } = setupHeartbeat(() => new Response(null, { status: 204 }));
+    expect(await github.dispatchWorkflow("o/r", "runner-heartbeat.yml", "main")).toEqual({ ok: true });
+    expect(calls).toEqual([{ method: "POST", path: "/repos/o/r/actions/workflows/runner-heartbeat.yml/dispatches", body: { ref: "main" } }]);
+  });
+
+  test.each([
+    ["a path", "../../runners/5"],
+    ["a folder", ".github/workflows/x.yml"],
+    ["an encoded separator", "a%2Fb.yml"],
+    ["a query", "x.yml?a=b"],
+    ["nothing", ""],
+  ])("a name that is not a plain workflow file (%s) reaches no URL at all", async (_name, file) => {
+    const { github, calls } = setupHeartbeat(() => new Response(null, { status: 204 }));
+    expect(await github.dispatchWorkflow("o/r", file, "main")).toEqual({ ok: false, failure: "not_dispatchable" });
+    expect(await github.listWorkflowRuns("o/r", file, { branch: "main" })).toEqual({ ok: false, failure: "gone" });
+    expect(await github.dispatchWorkflow("o/r", "x.yml", "main&x=1")).toEqual({ ok: false, failure: "not_dispatchable" });
+    expect(await github.listWorkflowRuns("o/r", "x.yml", { branch: "a b" })).toEqual({ ok: false, failure: "gone" });
+    expect(calls).toEqual([]);
+  });
+
+  test("GitHub's 422 is its own answer: no workflow_dispatch trigger on that ref, or no such ref", async () => {
+    const { github, forgotten } = setupHeartbeat(() => refused(422, "Workflow does not have 'workflow_dispatch' trigger"));
+    expect(await github.dispatchWorkflow("o/r", "ci.yml", "main")).toEqual({ ok: false, failure: "not_dispatchable" });
+    expect(forgotten()).toBe(0);
+  });
+
+  test("a refusal for want of the permission is told apart from a rate limit, and the token is asked for again next time", async () => {
+    const denied = setupHeartbeat(() => refused(403, "Resource not accessible by integration"));
+    expect(await denied.github.dispatchWorkflow("o/r", "runner-heartbeat.yml", "main")).toEqual({ ok: false, failure: "not_permitted" });
+    expect(denied.forgotten()).toBe(1);
+    const limited = setupHeartbeat(() => refused(403, "You have exceeded a secondary rate limit", { "retry-after": "60" }));
+    expect(await limited.github.dispatchWorkflow("o/r", "runner-heartbeat.yml", "main")).toEqual({ ok: false, failure: "rate_limited" });
+    expect(limited.forgotten()).toBe(0);
+  });
+
+  test("a workflow GitHub does not find is gone; a server error is unreachable; GitHub's words go nowhere", async () => {
+    const missing = setupHeartbeat(() => refused(404, "Not Found: secret-detail"));
+    const listed = await missing.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" });
+    expect(listed).toEqual({ ok: false, failure: "gone" });
+    expect(await missing.github.dispatchWorkflow("o/r", "runner-heartbeat.yml", "main")).toEqual({ ok: false, failure: "gone" });
+    expect(JSON.stringify(listed)).not.toContain("secret-detail");
+    const down = setupHeartbeat(() => refused(503));
+    expect(await down.github.dispatchWorkflow("o/r", "runner-heartbeat.yml", "main")).toEqual({ ok: false, failure: "unreachable" });
+    expect(await down.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toEqual({ ok: false, failure: "unreachable" });
   });
 });

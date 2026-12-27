@@ -46,6 +46,18 @@ A test asserts that the fake recorded none of the forbidden calls across the who
 - Organization billing usage items per month; switches for `not_permitted` and `unreachable` per method.
 - A log of every request, by method, for the request-budget and "never makes" tests.
 
+## Added by 0.5.2: the availability heartbeat
+
+Off unless an operator turns it on ([docs/availability-heartbeat.md](../../../docs/availability-heartbeat.md)). Three more methods on `GitHubPort`, each with the fake's counterpart:
+
+| Method | Request | Token | Permission |
+| --- | --- | --- | --- |
+| `getDefaultBranch(repo)` | `GET /repos/{owner}/{repo}` | installation | Repository **Metadata: read** (already held) |
+| `listWorkflowRuns(repo, file, { branch, status? })` | `GET /repos/{owner}/{repo}/actions/workflows/{file}/runs?branch=&status=&per_page=1` | installation | Repository **Actions: read** (already held) |
+| `dispatchWorkflow(repo, file, ref)` | `POST /repos/{owner}/{repo}/actions/workflows/{file}/dispatches` | installation | Repository **Actions: write** (new, optional) |
+
+`dispatchWorkflow` is the one exception to "creating or changing workflows or files" being out of reach: it starts a run of one workflow file, named by an operator and checked to be a plain file name. It answers GitHub's 422 as `not_dispatchable`. Cancelling, re-running, deleting, enabling and disabling stay in the list of requests Running Man never makes, although "Actions: write" would allow them. Each request is charged to the request budget with the priority `heartbeat`.
+
 ## Corrections made during implementation
 
 1. `listInstallations` and `getApp` are on `GitHubPort` and delegate to the credential store, which holds the App's key and signs as the App; they are not installation-token requests.

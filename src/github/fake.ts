@@ -5,6 +5,7 @@ import {
   type AccessResult,
   type AppInfo,
   type BillingUsageItem,
+  type DispatchResult,
   type GitHubFailure,
   type GitHubPort,
   type GitHubResult,
@@ -16,6 +17,7 @@ import {
   type RunFilter,
   type RunnerStatus,
   type VariableValue,
+  type WorkflowRun,
 } from "./client";
 
 /** The installation the test support connects. */
@@ -24,6 +26,19 @@ const RUNNER_PERMISSIONS = { administration: "write", actions: "read", metadata:
 
 export interface FakeRun extends ListedRun {
   repoFullName: string;
+  /** Set for a run of a workflow file the fake knows: a dispatched run. */
+  workflowFile?: string;
+  branch?: string;
+  conclusion?: string | null;
+  updatedAt?: number;
+}
+
+/** A workflow file in a repository, as far as dispatching cares. */
+export interface FakeWorkflow {
+  /** Whether it has a `workflow_dispatch` trigger. */
+  dispatchable: boolean;
+  /** What its one job asks for. */
+  labels: string[];
 }
 
 export interface FakeJob extends ListedJob {
@@ -38,7 +53,7 @@ export interface LoggedRequest {
 }
 
 /** Requests that change something on GitHub's side. */
-const WRITES: ReadonlySet<keyof GitHubPort> = new Set(["generateJitConfig", "deleteRunner", "retireIdleRunner", "setVariable", "deleteVariable"]);
+const WRITES: ReadonlySet<keyof GitHubPort> = new Set(["generateJitConfig", "deleteRunner", "retireIdleRunner", "setVariable", "deleteVariable", "dispatchWorkflow"]);
 
 export interface FakeRunner extends RunnerStatus {
   name: string;
@@ -97,6 +112,12 @@ export class FakeGitHub implements GitHubPort {
   variableDeletes = 0;
   workflowRuns = new Map<number, FakeRun>();
   workflowJobs = new Map<number, FakeJob>();
+  /** By `owner/repo/file`. A workflow that is not here does not exist. */
+  workflows = new Map<string, FakeWorkflow>();
+  /** By `owner/repo`; `main` when not set. */
+  defaultBranches = new Map<string, string>();
+  /** Every run a dispatch started, in order. */
+  dispatches: Array<{ repoFullName: string; workflowFile: string; ref: string; runId: number; jobId: number }> = [];
   /** By `org/YYYY-MM`. */
   billing = new Map<string, BillingUsageItem[]>();
   /** How many runs and how many jobs of a run one listing holds, as the real port asks GitHub for them. */
@@ -308,6 +329,44 @@ export class FakeGitHub implements GitHubPort {
     return { ok: true, value: (this.billing.get(`${org}/${year}-${String(month).padStart(2, "0")}`) ?? []).map((item) => ({ ...item })) };
   }
 
+  // ── The availability heartbeat ──────────────────────────────────────────────
+
+  async getDefaultBranch(repoFullName: string): Promise<GitHubResult<string>> {
+    this.note("getDefaultBranch");
+    const refused = this.refusal("getDefaultBranch");
+    if (refused) return refused;
+    if (!this.repos.some((repo) => repo.fullName === repoFullName)) return { ok: false, failure: "gone" };
+    return { ok: true, value: this.defaultBranches.get(repoFullName) ?? "main" };
+  }
+
+  async listWorkflowRuns(repoFullName: string, workflowFile: string, filter: { branch: string; status?: "success" }): Promise<GitHubResult<WorkflowRun[]>> {
+    this.note("listWorkflowRuns");
+    const refused = this.refusal("listWorkflowRuns");
+    if (refused) return refused;
+    if (!this.workflows.has(`${repoFullName}/${workflowFile}`)) return { ok: false, failure: "gone" };
+    const newest = [...this.workflowRuns.values()]
+      .filter((run) => run.repoFullName === repoFullName && run.workflowFile === workflowFile && run.branch === filter.branch)
+      .filter((run) => !filter.status || (run.status === "completed" && run.conclusion === filter.status))
+      .sort((a, b) => b.createdAt - a.createdAt || b.id - a.id)
+      .slice(0, 1);
+    return { ok: true, value: newest.map((run) => ({ id: run.id, status: run.status, conclusion: run.conclusion ?? null, createdAt: run.createdAt, updatedAt: run.updatedAt ?? run.createdAt })) };
+  }
+
+  async dispatchWorkflow(repoFullName: string, workflowFile: string, ref: string): Promise<DispatchResult> {
+    this.note("dispatchWorkflow");
+    const refused = this.refusal("dispatchWorkflow");
+    if (refused) return refused;
+    // As GitHub's permission tables say: creating a workflow dispatch event needs "Actions: write".
+    const level = this.installation(this.inUse())?.permissions.actions;
+    if (level !== "write") return { ok: false, failure: "not_permitted" };
+    const workflow = this.workflows.get(`${repoFullName}/${workflowFile}`);
+    if (!workflow) return { ok: false, failure: "gone" };
+    if (!workflow.dispatchable) return { ok: false, failure: "not_dispatchable" };
+    const jobId = this.queueJob(workflow.labels, { repoFullName, workflowName: workflowFile, workflowFile, branch: ref });
+    this.dispatches.push({ repoFullName, workflowFile, ref, runId: this.workflowJobs.get(jobId)!.runId, jobId });
+    return { ok: true };
+  }
+
   async listInstallations(): Promise<GitHubResult<InstallationInfo[]>> {
     this.note("listInstallations");
     if (this.unreachable || this.failing.has("listInstallations")) return { ok: false, failure: "unreachable" };
@@ -330,6 +389,17 @@ export class FakeGitHub implements GitHubPort {
     if (level !== "none") this.app.permissions.actions_variables = "write";
   }
 
+  /** What the account approved for Actions: reading (as every App has), or reading and writing. */
+  grantActions(level: "read" | "write", installationId = this.installations[0]!.id) {
+    this.installation(installationId)!.permissions.actions = level;
+    if (level === "write") this.app.permissions.actions = "write";
+  }
+
+  /** A workflow file exists in the repository. */
+  addWorkflow(file: string, options: Partial<FakeWorkflow> & { repoFullName?: string } = {}) {
+    this.workflows.set(`${options.repoFullName ?? "octo/private-repo"}/${file}`, { dispatchable: options.dispatchable ?? true, labels: options.labels ?? ["self-hosted"] });
+  }
+
   /** Somebody sets or deletes the variable in GitHub directly. */
   changeOutside(name: string, value: string | null, repoFullName = "octo/private-repo") {
     if (value === null) this.variables.delete(`${repoFullName}/${name}`);
@@ -341,13 +411,20 @@ export class FakeGitHub implements GitHubPort {
   }
 
   /** A job enters GitHub's queue asking for these labels: in a new run, or as a later job of an existing one. */
-  queueJob(labels: string[], options: { repoFullName?: string; runId?: number; workflowName?: string } = {}): number {
+  queueJob(labels: string[], options: { repoFullName?: string; runId?: number; workflowName?: string; workflowFile?: string; branch?: string } = {}): number {
     const repoFullName = options.repoFullName ?? "octo/private-repo";
     const at = this.now();
     let runId = options.runId;
     if (runId === undefined) {
       runId = this.nextRunId++;
-      this.workflowRuns.set(runId, { id: runId, runAttempt: 1, status: "queued", createdAt: at, repoFullName });
+      this.workflowRuns.set(runId, {
+        id: runId,
+        runAttempt: 1,
+        status: "queued",
+        createdAt: at,
+        repoFullName,
+        ...(options.workflowFile ? { workflowFile: options.workflowFile, branch: options.branch ?? "main", conclusion: null, updatedAt: at } : {}),
+      });
     }
     const id = this.nextJobId++;
     this.workflowJobs.set(id, {
@@ -390,6 +467,10 @@ export class FakeGitHub implements GitHubPort {
     if (!run) return;
     const jobs = [...this.workflowJobs.values()].filter((job) => job.runId === runId);
     run.status = jobs.every((job) => job.status === "completed") ? "completed" : jobs.some((job) => job.status === "in_progress") ? "in_progress" : "queued";
+    if (run.workflowFile) {
+      run.updatedAt = this.now();
+      run.conclusion = run.status !== "completed" ? null : jobs.every((job) => job.conclusion === "success") ? "success" : (jobs.find((job) => job.conclusion !== "success")?.conclusion ?? "failure");
+    }
   }
 
   private named(name: string): FakeRunner {
