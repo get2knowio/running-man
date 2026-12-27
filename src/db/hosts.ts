@@ -264,9 +264,10 @@ export interface ExtraLabelContext {
  * Throws unless these can be the extra labels of the host: at most eight, each of the right form and
  * not reserved, none twice, none the own label of any host (this one's included, and one a pairing
  * still open has promised), none a label of a cloud destination. Sharing one with another host's
- * extra labels is allowed: that is what they are for.
+ * extra labels is allowed: that is what they are for. `id` is null for a host that does not exist
+ * yet: one a pairing is being started for.
  */
-export function assertExtraLabelsUsable(db: Database, id: string, labels: readonly string[], context: ExtraLabelContext): void {
+export function assertExtraLabelsUsable(db: Database, id: string | null, labels: readonly string[], context: ExtraLabelContext): void {
   const invalid = (message: string) => new HostConflictError("extra_labels_invalid", message);
   if (labels.length > MAX_EXTRA_LABELS) {
     throw invalid(

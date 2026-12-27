@@ -361,4 +361,6 @@ export interface PairingOffer {
   name: string | null;
   /** The label the host's runners will carry, unless another host takes it first. */
   deploymentLabel: string;
+  /** The extra labels its runners will carry from the first one on; none unless they were asked for. */
+  extraLabels: string[];
 }

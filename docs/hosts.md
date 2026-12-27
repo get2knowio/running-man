@@ -42,7 +42,10 @@ name, its label or an image's name.
 1. On the dashboard choose **Pair a runner host**. Give it a **name** (or leave
    it empty to use the name the machine gives itself) and a **label** (or leave
    it empty: the first host gets the default label, later ones the next free
-   `running-man-<n>`).
+   `running-man-<n>`). From 0.6.1 the dialog also takes **extra labels**
+   ([below](#extra-labels-several-hosts-under-one-label)): a host that should
+   join others under a shared label then carries it from its first runner on,
+   and need not be drained again to get it.
 2. Run the command it shows, once, on that machine. It expires after 10 minutes
    and works one time. Asking for another command makes the previous one stop
    working.
@@ -102,6 +105,11 @@ including ones Running Man did not start. Do not use it.
 A host's own label names that host alone. To have **two or more hosts serve the
 same label** — a Mac and a Linux server in the lab both taking the jobs of
 `runs-on: [self-hosted, team-ci]` — give each of them the same **extra label**:
+
+For a host you are about to pair, type them in the pairing dialog (from 0.6.1):
+the same rules and the same messages apply as on a card, they are checked again
+when the host pairs, and the dialog shows them with the command. For a host that
+is already paired:
 
 1. **Drain** the host and wait until nothing of it is left. A newly paired host
    that was never started is already drained.

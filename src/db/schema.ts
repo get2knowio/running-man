@@ -445,6 +445,9 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
     `UPDATE job_observations SET own_host_id = (SELECT host_id FROM runners WHERE runners.id = job_observations.own_runner)
        WHERE own_runner IS NOT NULL`,
   ],
+  // 8 (0.6.1): the extra labels chosen in the pairing dialog, kept with the code until the host pairs.
+  // One column with a default and nothing else: a 0.6.0 server that opens this database ignores it.
+  [`ALTER TABLE pairing_codes ADD COLUMN extra_labels TEXT NOT NULL DEFAULT '[]'`],
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

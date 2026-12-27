@@ -6,13 +6,14 @@ import { formatTime } from './format'
 import Modal from './Modal'
 
 /**
- * Pairing one more host: its name and its label first, then the command to run on it once.
+ * Pairing one more host: its name, its label and any extra labels first, then the command to run on it once.
  * Available whether or not a host is already paired; the dialog closes itself when the new host appears.
  */
 export default function PairDialog({ onClose }: { onClose: () => void }) {
   const { snapshot } = useAppState()
   const [name, setName] = useState('')
   const [label, setLabel] = useState('')
+  const [extra, setExtra] = useState('')
   const [offer, setOffer] = useState<PairingOffer | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -33,7 +34,9 @@ export default function PairDialog({ onClose }: { onClose: () => void }) {
     setError(null)
     setSending(true)
     try {
-      const body = { ...(name.trim() ? { name: name.trim() } : {}), ...(label.trim() ? { deploymentLabel: label.trim() } : {}) }
+      // Extra labels as on a host's card: separated by spaces or commas, in the order given.
+      const extraLabels = extra.split(/[\s,]+/).filter(Boolean)
+      const body = { ...(name.trim() ? { name: name.trim() } : {}), ...(label.trim() ? { deploymentLabel: label.trim() } : {}), ...(extraLabels.length ? { extraLabels } : {}) }
       setBefore(count)
       setOffer(await apiFetch<PairingOffer>('/api/pairing', { method: 'POST', body: JSON.stringify(body) }))
     } catch (e) {
@@ -74,6 +77,15 @@ export default function PairDialog({ onClose }: { onClose: () => void }) {
               for {first ? <code>{snapshot?.settings.defaultDeploymentLabel}</code> : 'the next free one'}.
             </small>
           </label>
+          <label className="field">
+            <span>Extra labels</span>
+            <input className="input" value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="none" />
+            <small>
+              Optional. Up to 8, separated by spaces. Unlike the label above, several hosts may have the same extra label: a job that
+              asks for it runs on whichever of them has an idle runner. Set here, the host carries them from its first runner on;
+              later they can be changed on its card only while it is drained.
+            </small>
+          </label>
           <div className="modal-actions">
             <button type="button" className="button button-secondary" onClick={onClose}>Cancel</button>
             <button type="submit" className="button button-primary" disabled={sending}>Show the pairing command</button>
@@ -93,6 +105,7 @@ export default function PairDialog({ onClose }: { onClose: () => void }) {
       <dl className="facts">
         <div><dt>Name</dt><dd>{offer.name ?? 'the machine’s own name'}</dd></div>
         <div><dt>Label</dt><dd>{offer.deploymentLabel}</dd></div>
+        <div><dt>Extra labels</dt><dd>{offer.extraLabels.length > 0 ? offer.extraLabels.join(', ') : 'none'}</dd></div>
       </dl>
       <p>Asking for another command makes this one stop working.</p>
       <div className="modal-actions">
