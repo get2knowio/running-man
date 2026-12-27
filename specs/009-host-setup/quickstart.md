@@ -38,7 +38,7 @@ Report: [evidence/acceptance-report-a.md](./evidence/acceptance-report-a.md).
 
 ### What you need
 
-- A Running Man server at a **published** release ≥ 0.7.0 with a connected test repository.
+- A Running Man server at a **published** release ≥ 0.8.0 with a connected test repository.
 - A Linux x64 machine with Docker Engine and `systemd`, freshly installed or never a host, with a user who may use `sudo`. Ideally an old mini PC without AVX2 (`grep -c avx2 /proc/cpuinfo` prints 0) for A-20.
 - An Apple Silicon Mac with a container engine running. For A-13, one that is still paired by hand with a 0.6.0 worker.
 - For A-06, A-18 and A-19: a directory served over HTTPS (or loopback) that mirrors the release's five files, where one can be altered — used through `RUNNING_MAN_RELEASE_BASE`.
@@ -85,11 +85,16 @@ Each on a machine that is not a host; after each, repeat step 1 of Part 1 and co
 2. Afterwards: step 1 of Part 1 prints nothing; `docker ps -a --filter label=io.get2know.running-man` is empty; GitHub's runner list has none of this host's; the dashboard shows the host as unpaired with its records (A-14).
 3. On another host: disconnect the network to the server, run removal. The machine is clean; the last line says to revoke the host on the dashboard (A-16).
 
-### Part 6 — Findings and write-up (A-20, A-24 to A-28)
+### Part 6 — Findings and write-up (A-20, A-24 to A-28, A-30 to A-34)
+
+- A-30: watch the release run: a draft until the last job; then the owner turns on **Settings → General → Releases → immutable releases** and tries to replace an asset.
+- A-31, A-32: Part 1 is to be run as an ordinary user outside the `docker` group. Count the password prompts. Afterwards `sudo ls -l /var/lib/running-man/.config/running-man/` and `ls ~/.config/running-man` (the latter must not exist). Repeat on another machine as `root`.
+- A-33: on a mirror (`RUNNING_MAN_RELEASE_BASE`), replace one worker and the matching line of `SHA256SUMS`; paste the dashboard's line.
+- A-34: A-21's step with `KillMode=process`, then with `mixed` in a drop-in; `journalctl -u running-man-worker` for what systemd said.
 
 - A-20: the processor's model and flags of the oldest machine on which the worker ran, and of any on which setup refused.
 - A-24: the unit as installed; whether any hardening line had to go.
-- A-25: the release page shows five assets; `gh attestation verify` on each; what `curl -sIL` shows for the download's final host.
+- A-25: the release page shows six assets; `gh attestation verify` on each; what `curl -sIL` shows for the download's final host.
 - A-26: a Linux ARM64 machine, if there is one.
 - A-27: carry the worker and `SHA256SUMS` to a machine without a route to GitHub; `./running-man-worker-linux-x64 setup`.
 - A-28: save the outputs (the `--json` records are best); run `bun scripts/scan-evidence.ts specs/*/evidence`; fill the report.
@@ -100,7 +105,7 @@ Report: [evidence/acceptance-report-b.md](./evidence/acceptance-report-b.md).
 
 ### What you need
 
-- A server at a published 0.8.0 or later, and at least **three** hosts set up with an earlier release ≥ 0.7.0 (two will do for everything but SC-014's count); one host still on 0.6.0.
+- A server at a published 0.9.0 or later, and at least **three** hosts set up with an earlier release ≥ 0.8.0 (two will do for everything but SC-014's count); one host still on 0.6.0.
 
 ### Checks
 

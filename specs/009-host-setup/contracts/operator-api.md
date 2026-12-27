@@ -9,7 +9,7 @@ Base: `specs/008-runner-host-pool/contracts/operator-api.md`. Every route here n
 Request gains `kind`:
 
 ```jsonc
-{ "name": "mini-3", "deploymentLabel": "running-man-3", "kind": "linux" }   // kind: "linux" | "macos"; default "linux"
+{ "name": "mini-3", "deploymentLabel": "running-man-3", "extraLabels": [], "kind": "linux" }   // kind: "linux" | "macos"; default "linux"; extraLabels as since 0.6.1
 ```
 
 Answer (`201`, `Cache-Control: no-store`) — `PairingOffer` gains `setup`; `command` and `token` stay for the by-hand form:
@@ -23,11 +23,12 @@ Answer (`201`, `Cache-Control: no-store`) — `PairingOffer` gains `setup`; `com
   "deploymentLabel": "running-man-3",
   "setup": {
     "kind": "linux",
-    "available": true,                                         // false: this server has no copy of the script to state a checksum for
+    "available": true,                                         // false: this server's image has no checksum file of its release
     "unavailableReason": null,                                 // e.g. "This server was not built from a release."
-    "version": "0.7.0",
-    "scriptUrl": "https://github.com/get2knowio/running-man/releases/download/v0.7.0/install.sh",
-    "scriptSha256": "…",
+    "version": "0.8.0",
+    "scriptUrl": "https://github.com/get2knowio/running-man/releases/download/v0.8.0/install.sh",
+    "scriptSha256": "…",                                       // the script's line of release/SHA256SUMS
+    "sumsSha256": "…",                                         // the SHA-256 of release/SHA256SUMS itself
     "oneLine": "d=$(mktemp -d) && curl … && RUNNING_MAN_PAIR='rmpair1.…' sh \"$d/install.sh\"",
     "askOnMachine": "d=$(mktemp -d) && curl … && sh \"$d/install.sh\""
   }
@@ -43,8 +44,8 @@ Answer (`201`, `Cache-Control: no-store`) — `PairingOffer` gains `setup`; `com
 
 ### Dashboard
 
-- **PairDialog**: a choice of Linux or macOS before the command; the one-line command with Copy; "Ask for the code on the machine instead"; "Without the script" (the by-hand steps and the pointer to the guide); the sentence of [release-assets.md](./release-assets.md) §4; that on Linux the command asks for the administrator's password once and why; expiry; closes itself when the host appears, as today.
-- **HostCard**: "Remove this host" help — the command for that host's operating system, what it removes and what it leaves.
+- **PairDialog**, in the restyled look of 0.6.2: a choice of Linux or macOS with the name and labels; then the one-line command with Copy and its expiry; **one line** for Linux — it asks for the administrator's password once, and the worker's own user will control the machine; everything else behind `More`: what the command does, what the checks prove ([release-assets.md](./release-assets.md) §4), "Ask for the code on the machine instead", "Without the script". Closes itself when the host appears, as today.
+- **The opened host row**: a `More` "Remove this host" — the command for that host's operating system, what it removes and what it leaves.
 
 ## Increment B
 
@@ -54,7 +55,7 @@ Answer (`201`, `Cache-Control: no-store`) — `PairingOffer` gains `setup`; `com
 // request
 { "confirm": true }
 // 202
-{ "updateId": "upd_…", "targetVersion": "0.8.0", "state": "requested" }
+{ "updateId": "upd_…", "targetVersion": "0.9.0", "state": "requested" }
 ```
 
 Refused:
@@ -100,16 +101,16 @@ Stops the run: the host being updated is cancelled if it can still be; the rest 
 ### Snapshot
 
 ```jsonc
-"server": { "version": "0.8.0" },
+"server": { "version": "0.9.0" },
 "hosts": [ {
   "worker": {
-    "version": "0.7.0", "match": false, "supported": true,           // as today
+    "version": "0.8.0", "match": false, "supported": true,           // as today
     "relation": "behind" | "same" | "ahead" | "unknown",
-    "selfUpdate": { "able": false, "reason": "worker_too_old", "message": "This worker cannot update itself (it is older than 0.7.0).",
+    "selfUpdate": { "able": false, "reason": "worker_too_old", "message": "This worker cannot update itself (it is older than 0.8.0).",
                     "byHand": "<the setup line without a code, for this host's operating system>" },
     "install": { "layout": "managed", "service": "managed" } | null,
     "update": {
-      "id": "upd_…", "targetVersion": "0.8.0", "requestedBy": "<operator>", "requestedAt": 0,
+      "id": "upd_…", "targetVersion": "0.9.0", "requestedBy": "<operator>", "requestedAt": 0,
       "state": "requested" | "preparing" | "waiting" | "applying" | "not_returned" | "done" | "failed" | "rolled_back" | "cancelled",
       "since": 0, "code": null, "message": null,
       "waitingFor": [ { "runnerName": "rm-…", "jobUrl": "…" } ],
@@ -126,7 +127,7 @@ While a host's update is `waiting`, `applying` or `not_returned`, each of its of
 
 ### Dashboard
 
-- **HostCard**: worker version beside the server's; "Update to 0.8.0" / "Change to 0.8.0" with a confirmation that says what will happen and that running jobs finish first; each state with its time; "waiting for <job>" with a link; Cancel; a failed or rolled-back outcome with its cause until dismissed; for a host that cannot update, the reason and the command, with Copy.
+- **HostCard**: worker version beside the server's; "Update to 0.9.0" / "Change to 0.9.0" with a confirmation that says what will happen and that running jobs finish first; each state with its time; "waiting for <job>" with a link; Cancel; a failed or rolled-back outcome with its cause until dismissed; for a host that cannot update, the reason and the command, with Copy.
 - **UpdateAllDialog**: the plan (order, skipped with reasons), the mode with "one at a time" chosen, the sentence for "all at once" ("the pool may stop serving until the hosts are back"), the confirmation.
 - **Update run banner**: where it is, what stopped it.
 

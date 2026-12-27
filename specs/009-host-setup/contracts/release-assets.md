@@ -4,59 +4,65 @@
 
 Nothing here has been run against a real release. The workflow steps are from this repository's existing workflows and from GitHub's documentation (read; not tried); the checks are rows of [acceptance report A](../evidence/acceptance-report-a.md).
 
-## 1. What a release carries (from 0.7.0)
+## 1. What a release carries (from 0.8.0)
 
 | Asset | For | Built by |
 | --- | --- | --- |
 | `running-man-worker` | macOS on Apple Silicon (the name it has always had) | `bun build --compile --target=bun-darwin-arm64` |
-| `running-man-worker-linux-x64` | Linux on x86-64, **baseline instruction set** (changed in 0.7.0) | `--target=bun-linux-x64-baseline` |
+| `running-man-worker-linux-x64` | Linux on x86-64 with AVX2 | `--target=bun-linux-x64` |
+| `running-man-worker-linux-x64-baseline` | Linux on x86-64 without AVX2 (since 0.6.1) | `--target=bun-linux-x64-baseline` |
 | `running-man-worker-linux-arm64` | Linux on ARM64 | `--target=bun-linux-arm64` |
-| `install.sh` | the setup script, byte for byte `scripts/install.sh` at the tag | copied |
-| `SHA256SUMS` | one line per asset above — **four** lines — in `sha256sum` format | `sha256sum` |
-| build provenance | an attestation for each of the four assets | `actions/attest-build-provenance` |
+| `install.sh` | the setup script, byte for byte `scripts/install.sh` at the released commit | copied |
+| `SHA256SUMS` | one line per asset above — **five** lines — in `sha256sum` format | `sha256sum` |
+| build provenance | an attestation for each of the five assets | `actions/attest-build-provenance` |
 
-The image `ghcr.io/get2knowio/running-man:<version>` additionally contains a copy of `scripts/install.sh` at `/app/scripts/install.sh`. It is read once at start to compute its SHA-256 and is **never served**: no route returns it, and a test requests every route to show that.
+The image `ghcr.io/get2knowio/running-man:<version>` additionally contains `release/SHA256SUMS`: that same checksum file, byte for byte. It contains **no copy of the script and no worker**. The server reads the file once at start; no route returns it.
 
-### Changes to `.github/workflows/publish.yml`
+### The order of a release (owner, second round: draft, complete, publish)
 
-- `worker` job: `permissions:` gains `id-token: write` and `attestations: write`.
-- "Write the checksums": `cp ../scripts/install.sh install.sh` first; the `sha256sum` line names all four files.
-- New step after it: `actions/attest-build-provenance` with `subject-path` naming the four files.
-- "Upload release assets": adds `dist/install.sh`.
-- `package.json` `build:worker:linux`: `bun-linux-x64` → `bun-linux-x64-baseline`.
-- `Dockerfile`, final stage: `COPY scripts/install.sh ./scripts/install.sh`.
+1. `release.yml`: tests; refuses a version that already has a tag or a release; creates the release as a **draft** for the commit (`gh release create --draft --target <sha>`).
+2. `publish.yml`, job `worker`: builds the four workers, copies the script, writes `SHA256SUMS`, attests the five files, and keeps all six as a workflow artifact.
+3. job `publish`: fetches the artifact, puts `SHA256SUMS` into `release/`, builds and pushes the image.
+4. job `release`: uploads the six files to the draft, checks that the draft lists exactly those six, and publishes it (`gh release edit --draft=false`). Nothing is uploaded to a published release, ever.
 
-`docs/releasing.md` gains the fifth asset, the baseline note, and the by-hand provenance check:
+`publish.yml` is called by `release.yml` or started by hand for an existing **draft**; it no longer runs when someone publishes a release in the GitHub interface, and it refuses a release that is already published.
+
+**Permissions**: `worker` needs `contents: read`, `id-token: write`, `attestations: write`; `publish` needs `packages: write`; `release` needs `contents: write`. No secret beyond the workflow's own token.
+
+**The repository setting** — immutable releases — is the owner's to turn on after the first release made this way has been looked at (`docs/releasing.md`). With it on, a published release's assets and tag cannot be changed by anyone.
+
+`docs/releasing.md` gains all of this and the by-hand provenance check:
 
 ```sh
 gh attestation verify running-man-worker-linux-x64 --repo get2knowio/running-man
 ```
 
-### Invariants a test holds (`tests/integration/release.test.ts`)
+### Invariants a test holds (`tests/release-assets.test.ts`, `tests/integration/release.test.ts`)
 
 - `scripts/install.sh` contains exactly one line `VERSION="<package.json version>"`.
-- The workflow file names four assets in the checksum step, in the upload step and in the attestation step, and they are the same four.
-- The Dockerfile copies the script; no source file under `src/routes/` reads it for a response.
-- The script passes `sh -n` and `shellcheck -s sh` where `shellcheck` is installed (skipped with a message where it is not).
+- The workflow names the same five files in the checksum step and the attestation step, and those five and `SHA256SUMS` in the upload; the upload comes before the publishing step and nothing uploads after it; `release.yml` creates a draft.
+- The Dockerfile copies `release/` and copies neither `scripts/` nor `dist/`; no route answers with the manifest.
+- The script passes `sh -n`, and `shellcheck -s sh` where `shellcheck` is installed (skipped with a message where it is not).
 
 ## 2. The script — `scripts/install.sh`
 
-POSIX `sh`. No `bash`-only construct. Under 250 lines, written to be read. Its whole body is one function called on the last line, so a file cut off in transit does nothing.
+POSIX `sh`, declared by `#!/bin/sh` and run as `sh install.sh`. No `bash`-only construct; tested under `dash` and under `bash --posix`. Under 250 lines, written to be read. Its whole body is one function called on the last line, so a file cut off in transit does nothing.
 
 **It does exactly this** (steps `S1` to `S5` of [host-lifecycle.md](./host-lifecycle.md), then hands over):
 
-1. `S1 platform` — `uname -s`, `uname -m`; on Darwin `sysctl -n hw.optional.arm64` and `sysctl -n sysctl.proc_translated`; on Linux x86-64 the `flags` line of `/proc/cpuinfo` for `sse4_2` and `popcnt`; on Linux that `/run/systemd/system` exists. Chooses the asset name from what it measured:
+1. `S1 platform` — `uname -s`, `uname -m`; on Darwin `sysctl -n hw.optional.arm64` and `sysctl -n sysctl.proc_translated`; on Linux x86-64 the `flags` line of `/proc/cpuinfo` for `avx2`, `sse4_2` and `popcnt`; on Linux that `/run/systemd/system` exists. Chooses the asset name from what it measured:
 
    | Measured | Asset |
    | --- | --- |
-   | `Linux`, `x86_64` | `running-man-worker-linux-x64` |
+   | `Linux`, `x86_64`, `avx2` | `running-man-worker-linux-x64` |
+   | `Linux`, `x86_64`, no `avx2`, `sse4_2` and `popcnt` | `running-man-worker-linux-x64-baseline` |
    | `Linux`, `aarch64` or `arm64` | `running-man-worker-linux-arm64` |
    | `Darwin`, `arm64`, not translated | `running-man-worker` |
    | anything else | refused |
 
-2. `S2 engine` — `command -v docker`; `docker info` answers.
+2. `S2 engine` — `command -v docker`; `docker info` answers, or refuses this user for lack of permission — which is not a refusal here: the engine is checked as the service account at `S10`.
 3. `S3 fetch` — the asset and `SHA256SUMS` from `${RUNNING_MAN_RELEASE_BASE:-https://github.com/get2knowio/running-man/releases/download}/v$VERSION/`, with `curl -fsSL` or `wget -q`, into a directory made by `mktemp -d` with mode `0700`.
-4. `S4 verify` — the asset's line is taken from `SHA256SUMS` by exact file name; `sha256sum -c` (`shasum -a 256 -c` on macOS). On any failure: delete the directory, print the refusal, exit 2.
+4. `S4 verify` — with `RUNNING_MAN_SUMS` set, the SHA-256 of the downloaded `SHA256SUMS` must equal it; then the asset's line is taken from `SHA256SUMS` by exact file name and compared (`sha256sum`, or `shasum -a 256` on macOS). On any failure: delete the directory, print the refusal, exit 2.
 5. `S5 runnable` — `chmod 0755`; `"$worker" --version` must print `$VERSION`.
 6. **Hand over** — `exec "$worker" setup` with the pairing token on standard input when there is one, and the temporary directory named so that `setup` removes it at its end.
 
@@ -67,6 +73,7 @@ POSIX `sh`. No `bash`-only construct. Under 250 lines, written to be read. Its w
 | Variable | Meaning |
 | --- | --- |
 | `RUNNING_MAN_PAIR` | the pairing token. Read once, unset before anything is started, passed on standard input. Absent: `setup` asks at the terminal |
+| `RUNNING_MAN_SUMS` | the SHA-256 of the release's `SHA256SUMS` as the server's image has it. Set by the dashboard's line. Absent: the worker is checked against the release only, and the script says so |
 | `RUNNING_MAN_RELEASE_BASE` | another base address for the release (a fork, a mirror, a test). `https://` only, or `http://` on loopback |
 | `RUNNING_MAN_CA_CERT` | a certificate authority file for a server with a private one; passed to `setup --ca-cert` |
 | `RUNNING_MAN_SETUP_ARGS` | further options for `setup` (`--max`, `--cpus`, `--memory`, `--account`, `--local-settings-only`, `--allow-insecure-loopback`, `--json`) |
@@ -77,12 +84,12 @@ POSIX `sh`. No `bash`-only construct. Under 250 lines, written to be read. Its w
 
 ## 3. The command the dashboard shows
 
-`POST /api/pairing` (see [operator-api.md](./operator-api.md)) returns it. Built by `src/core/setup-command.ts` from: the server's version; the SHA-256 of the script copy in the image; the kind chosen; the pairing token.
+`POST /api/pairing` (see [operator-api.md](./operator-api.md)) returns it. Built by `src/core/setup-command.ts` from: the server's version; the release's checksum file in the image (the script's line, and the SHA-256 of the file itself); the kind chosen; the pairing token.
 
 **Linux**
 
 ```sh
-d=$(mktemp -d) && curl -fsSL -o "$d/install.sh" https://github.com/get2knowio/running-man/releases/download/v0.7.0/install.sh && echo "<sha256>  $d/install.sh" | sha256sum -c - >/dev/null && RUNNING_MAN_PAIR='rmpair1.…' sh "$d/install.sh"
+d=$(mktemp -d) && curl -fsSL -o "$d/install.sh" https://github.com/get2knowio/running-man/releases/download/v0.8.0/install.sh && echo "<sha256 of install.sh>  $d/install.sh" | sha256sum -c - >/dev/null && RUNNING_MAN_SUMS=<sha256 of SHA256SUMS> RUNNING_MAN_PAIR='rmpair1.…' sh "$d/install.sh"
 ```
 
 **macOS** — the same with `shasum -a 256 -c -`.
@@ -92,7 +99,7 @@ d=$(mktemp -d) && curl -fsSL -o "$d/install.sh" https://github.com/get2knowio/ru
 Rules:
 
 - The URL always names `v<the server's version>`; never `latest`.
-- The checksum is the server's own computation over its copy; where the image has no copy (a server run from a checkout without it) the dialog shows no one-line command and says why, and offers the by-hand way.
+- Both checksums come from `release/SHA256SUMS` in the image; where there is none (a server run from a checkout) the dialog shows no one-line command and says why, and offers the by-hand way.
 - A `WORKER_URL` on loopback `http://` adds `RUNNING_MAN_SETUP_ARGS=--allow-insecure-loopback`, as the pairing command does today.
 - The token is single-quoted; its alphabet (`rmpair1.` and base64url) contains nothing a shell interprets, and a test holds that.
 - The kind chosen decides only which checksum program the line names.
@@ -101,4 +108,4 @@ Rules:
 
 ## 4. What the checks prove — the sentence the dialog and the guides carry
 
-> The command checks the setup script against a checksum that this server states, and the script checks the worker against the checksums published with the release. That shows the downloads are intact and are the files the release lists. It does not show that the release itself was not altered; the release's build provenance can be checked by hand (`gh attestation verify`).
+> The command checks the setup script, and the script checks the release's checksums, against values this server was built with; the worker is then checked against those checksums. A download that was altered, or a release changed after this server was built, is refused. It does not show that the release was built correctly in the first place; its build provenance can be checked by hand (`gh attestation verify`).

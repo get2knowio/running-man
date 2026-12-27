@@ -1,6 +1,6 @@
 # Validation Evidence
 
-**No increment is accepted, and none is implemented.** This directory was written with the design. No live check has been performed. The acceptance runs need a published release of Running Man at 0.7.0 or later, a Linux x64 machine with a container engine and `systemd`, an Apple Silicon Mac, a GitHub App installation and a test repository — none of which were available where this feature was specified and planned.
+**No increment is accepted, and none is implemented.** This directory was written with the design. No live check has been performed. The acceptance runs need a published release of Running Man at 0.8.0 or later, a Linux x64 machine with a container engine and `systemd`, an Apple Silicon Mac, a GitHub App installation and a test repository — none of which were available where this feature was specified and planned.
 
 | What | Where | Status |
 | --- | --- | --- |
@@ -31,7 +31,9 @@ Simulated results (section 3 of each report, once an increment is implemented) w
 
 Kept here so that nobody mistakes the design's confidence for knowledge. Sources and marks are in [research.md](../research.md).
 
-- That the baseline build of the Linux x64 worker runs on a processor without AVX2, and what the oldest processor is on which it runs. **A-20.**
+- That setup's measured choice between the two Linux x64 workers is right on a processor without AVX2, and what the oldest processor is on which the baseline runs. **A-20.**
+- That a release made as a draft and published complete works as read, and that the immutable setting then refuses changes. **A-30.**
+- `KillMode=process` against `mixed`. **A-34.**
 - That `ExecStartPre=` is run again at every automatic restart, that `KillMode=process` leaves a dead worker's `docker run` children — and so the job — alone, that `Restart=on-failure` does not restart after a deliberate stop, and that the unit's hardening lines do not stop the `docker` command. **A-21, A-24.**
 - That `launchd` runs the launcher again each time it restarts the login item, and how soon. **A-22.**
 - That a worker fetched with `curl` runs on a Mac as it is, or after an ad-hoc signature made on that Mac. **A-23.**

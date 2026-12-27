@@ -6,9 +6,9 @@ Base: the schema of 0.6.0 (`src/db/schema.ts`, `PRAGMA user_version` 7). Migrati
 
 | Increment | Release | Migration |
 | --- | --- | --- |
-| A | 0.7.0 | **none** — nothing new is stored on the server |
-| B | 0.8.0 | 8 |
-| C | 0.9.0 | 9 |
+| A | 0.8.0 | **none** — nothing new is stored on the server |
+| B | 0.9.0 | 8 |
+| C | 0.10.0 | 9 |
 
 If `main` has gained a migration before an increment starts, that increment takes the next number (research R12); its first task checks.
 
@@ -40,7 +40,7 @@ If `main` has gained a migration before an increment starts, that increment take
                    (none)           rolled_back ──reported──▶ (none)
 ```
 
-## Migration 8 (increment B) — `PRAGMA user_version` 7 → 8
+## Migration 10 (increment B) — `PRAGMA user_version` 7 → 8
 
 1. `hosts`: add `install TEXT` (the last install report as JSON; null: none received), `install_at INTEGER`.
 2. Create `host_updates`.
@@ -52,7 +52,7 @@ Additive only. No row is changed; no host is held, started or stopped by the mig
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `install` | TEXT, null | `{"layout","service","selfUpdate","reason"}` as last reported. Null: the worker never sent one (older than 0.7.0) |
+| `install` | TEXT, null | `{"layout","service","selfUpdate","reason"}` as last reported. Null: the worker never sent one (older than 0.8.0) |
 | `install_at` | INTEGER, null | when it was last reported |
 
 ### `host_updates` (new)
@@ -107,7 +107,7 @@ queued ─(its turn)─▶ requested ─(prepare delivered)─▶ preparing ─(
 
 `running` → `done` when every item is `done` or `skipped`; → `stopped` when an item ends `failed`, `rolled_back` or `not_returned` (later items stay `queued` and are marked `skipped: run_stopped`); → `cancelled` by the operator. In `one_at_a_time`, at most one item is outside `queued` and the ended states. In `all_at_once`, every able item becomes `requested` at once and nothing stops the others.
 
-## Migration 9 (increment C) — `PRAGMA user_version` 8 → 9
+## Migration 11 (increment C) — `PRAGMA user_version` 8 → 9
 
 1. `hosts`: add `runner_image TEXT` (null: the pool's default), `resources TEXT`, `resources_at INTEGER`, `remote_settings INTEGER`.
 2. `pairing_codes`: add `extra_labels TEXT NOT NULL DEFAULT '[]'`, `runner_image TEXT`.
@@ -153,7 +153,7 @@ From `{ cpus, memoryBytes }`: research R8's formula. `fitsMeasurement(values, me
 
 ### Version relation — `shared/version.ts`
 
-`compareVersions(worker, server)` → `behind`, `same`, `ahead`, `unknown`. `MIN_SELF_UPDATING_WORKER = "0.7.0"`.
+`compareVersions(worker, server)` → `behind`, `same`, `ahead`, `unknown`. `MIN_SELF_UPDATING_WORKER = "0.8.0"`.
 
 ### Whether a host can update itself — `src/core/update.ts`
 

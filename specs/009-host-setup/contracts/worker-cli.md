@@ -7,7 +7,8 @@ Base: `specs/008-runner-host-pool/contracts/worker-cli.md`. Commands, exit codes
 | Target | Asset |
 | --- | --- |
 | `bun-darwin-arm64` | `running-man-worker` |
-| `bun-linux-x64-baseline` (was `bun-linux-x64`) | `running-man-worker-linux-x64` |
+| `bun-linux-x64` | `running-man-worker-linux-x64` |
+| `bun-linux-x64-baseline` | `running-man-worker-linux-x64-baseline` (chosen by setup where the processor has no AVX2) |
 | `bun-linux-arm64` | `running-man-worker-linux-arm64` |
 
 ## New and changed commands
@@ -17,7 +18,7 @@ running-man-worker setup [--system] [--account <name>] [--max <1-8>] [--cpus <n>
                          [--local-settings-only] [--ca-cert <file>] [--allow-insecure-loopback]
                          [--token-store keychain|file] [--json]
 running-man-worker remove [--now] [--yes] [--keep-images] [--json]
-running-man-worker update [--version <x.y.z>] [--from <directory>] [--wait] [--json]
+running-man-worker update [--version <x.y.z>] [--sha256 <hex>] [--from <directory>] [--wait] [--json]
 running-man-worker update rollback
 running-man-worker update status
 running-man-worker update guard            # run by the service before each start; not for people
@@ -31,7 +32,7 @@ running-man-worker service install|uninstall|start|stop|status|logs   # now mana
 | --- | --- | --- | --- |
 | `setup` | A | Steps `S6` to `S14` (and `S1`, `S2`, `S4` on itself when not started by the script). Reads the pairing token from standard input when it is not a terminal, else asks without echo. On Linux, starts itself again through `sudo` at `S7` | 0, 2 refused, 1 failed |
 | `remove` | A | Steps `X1` to `X9`. `--now` does not wait for running jobs and asks for a typed confirmation naming them; `--yes` answers the ordinary "remove these?" and never the `--now` one | 0, 2, 1 |
-| `update` | A | Steps `U1` to `U7` for the server's version (asked with `GET /worker/v1/hello`), or for `--version`. `--from` takes the worker and `SHA256SUMS` from a directory instead of the release. Without `--wait`, refuses `busy` while the host holds a runner; with it, waits. Prints that `U8` or `U9` follows after the restart and how to see which (`update status`) | 0, 2, 1 |
+| `update` | A | Steps `U1` to `U7` for the server's version and the server's checksum for this machine's asset (both asked with `GET /worker/v1/hello`), or for `--version`, with `--sha256` as the expected checksum; without one the download is checked against the release's `SHA256SUMS` only, and the command says so. `--from` takes the worker and `SHA256SUMS` from a directory instead of the release. Without `--wait`, refuses `busy` while the host holds a runner; with it, waits. Prints that `U8` or `U9` follows after the restart and how to see which (`update status`) | 0, 2, 1 |
 | `update rollback` | A | `U9` by hand: back to `known-good` | 0, 2 when there is nothing to go back to |
 | `update status` | A | The running version, `known-good`, the last update's record and outcome | 0 |
 | `update guard` | A | §"The guard" of the lifecycle contract. Always exits 0 | 0 |
@@ -87,7 +88,7 @@ exec "$root/current/running-man-worker" run
 ### `update.json`
 
 ```jsonc
-{ "id": "upd_… | local_…", "from": "0.7.0", "to": "0.8.0",
+{ "id": "upd_… | local_…", "from": "0.8.0", "to": "0.9.0",
   "state": "staged | switched | confirmed | rolled_back",
   "switchedAt": 1798400000000, "starts": 1,
   "cause": "did_not_start | no_contact | credential_unreadable | refused_by_server | by_hand",
@@ -101,7 +102,7 @@ Written atomically (a temporary file, then a rename). Removed once a confirmed o
 | Interface | macOS | Linux |
 | --- | --- | --- |
 | Service manager | `launchd`, as today, started through the launcher | **managed**: `systemd`, where `/run/systemd/system` exists; otherwise `{ managed: false }` with the by-hand pointer |
-| Privileges (new) | none needed | `id -u`; `sudo -n true` to learn whether a password will be asked; `runuser -u <account> --` to act as the service account |
+| Privileges (new) | none needed | `id -u`; one `sudo <worker> setup --system`; `runuser -u <account> -- env -i HOME=… PATH=…` to act as the service account, with a clean environment |
 | Accounts (new) | not applicable | `getent passwd`, `getent group docker`, `useradd --system --home-dir … --create-home --shell /usr/sbin/nologin`, `usermod -aG docker`, `userdel --remove` |
 | Program root (new) | `~/Library/Application Support/running-man` | `/opt/running-man` |
 | Making a program runnable (new) | `codesign --verify`; `codesign --force --sign -` where that fails | `chmod` only |
@@ -115,9 +116,9 @@ Every one of these goes through the injected command runner, so a test supplies 
 
 ## Acting on the server's instructions
 
-- `update` (`prepare`, `apply`, `cancel`) — from 0.7.0; see [worker-api.md](./worker-api.md). `prepare` runs `U1`–`U4` in the background while the loop goes on serving; `apply` runs `U5` as a check (it refuses `busy` if a runner is present), then `U6`, `U7`.
+- `update` (`prepare`, `apply`, `cancel`) — **increment B** (moved by the second round); see [worker-api.md](./worker-api.md). `prepare` runs `U1`–`U4` in the background while the loop goes on serving; `apply` runs `U5` as a check (it refuses `busy` if a runner is present), then `U6`, `U7`.
 - `configure` — increment C. Refused with `remote_settings_off` unless `remote-settings` is on.
 
 ## What the worker reports about itself
 
-In every poll, from 0.7.0: `install` (see [worker-api.md](./worker-api.md)). From increment C: `resources` and `remoteSettings`.
+In every poll, from 0.8.0: `install` (see [worker-api.md](./worker-api.md)). From increment C: `resources` and `remoteSettings`.

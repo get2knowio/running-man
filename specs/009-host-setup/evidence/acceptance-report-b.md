@@ -36,7 +36,7 @@ Job links are written as `<owner>/<repo>/actions/runs/<id>`. Procedures: [quicks
 | B-10 | A host left behind for 24 hours | Still behind; no update record exists | | | Required | **LIVE VALIDATION PENDING** | US6.8, SC-013, FR-062 |
 | B-11 | A host restarted while its update waits, and just after the switch | Before: ends as failed, host on its version. After: confirmed or rolled back as after a crash. Record what happened | | | Finding | **LIVE VALIDATION PENDING** | Edge cases, research R4 |
 | B-12 | A host that does not come back | Shown as not returned from its update after 15 minutes, with what to look at | | | Finding | **LIVE VALIDATION PENDING** | FR-070 |
-| B-13 | Upgrading the server to 0.8.0 | No host changes version, is held, started or stopped; nothing is written to GitHub | | | Required | **LIVE VALIDATION PENDING** | FR-078 |
+| B-13 | Upgrading the server to 0.9.0 | No host changes version, is held, started or stopped; nothing is written to GitHub | | | Required | **LIVE VALIDATION PENDING** | FR-078 |
 | B-14 | Evidence | Saved redacted; the scan reports zero findings | | | Required | **LIVE VALIDATION PENDING** | US10.7, FR-079 |
 
 ## 3. Simulated checks

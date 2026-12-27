@@ -25,7 +25,7 @@ Every step reports exactly one:
 A person reads one line per step:
 
 ```text
-[ 4/14] Checksum: done — running-man-worker-linux-x64 matches SHA256SUMS of v0.7.0
+[ 4/14] Checksum: done — running-man-worker-linux-x64 matches SHA256SUMS of v0.8.0
 [10/14] Offer: done — linux/x64/docker-container (Docker 27.3, 4 CPUs, 7.6 GiB)
 [11/14] Pair: refused [pairing_expired] — This pairing code has expired. Ask for a new command in the dashboard.
 ```
@@ -34,7 +34,7 @@ A program reads one JSON object per line (`--json`, or the app's own channel):
 
 ```jsonc
 { "procedure": "setup", "step": "verify", "index": 4, "of": 14, "result": "done",
-  "detail": "running-man-worker-linux-x64 matches SHA256SUMS of v0.7.0", "changed": [] }
+  "detail": "running-man-worker-linux-x64 matches SHA256SUMS of v0.8.0", "changed": [] }
 { "procedure": "setup", "step": "pair", "index": 11, "of": 14, "result": "refused",
   "code": "pairing_expired", "detail": "This pairing code has expired. Ask for a new command in the dashboard." }
 ```
@@ -49,17 +49,17 @@ One procedure for a new machine, a machine that is already a host (repair), and 
 
 | # | Step | Does | Carried out by | Refuses with |
 | --- | --- | --- | --- | --- |
-| S1 | `platform` | Measures: operating system (`uname -s`); architecture (`uname -m`); on a Mac that the process is not translated and the chip is Apple Silicon; on Linux x64 the processor's flags; the service manager present | script | `unsupported_os`, `unsupported_arch`, `not_apple_silicon`, `translated`, `cpu_too_old`, `no_service_manager` |
-| S2 | `engine` | A container engine's command is present and answers | script | `engine_missing`, `engine_not_answering` |
+| S1 | `platform` | Measures: operating system (`uname -s`); architecture (`uname -m`); on a Mac that the process is not translated and the chip is Apple Silicon; on Linux x64 the processor's flags, which choose between the two x64 workers (§9); the service manager present | script | `unsupported_os`, `unsupported_arch`, `not_apple_silicon`, `translated`, `cpu_too_old`, `no_service_manager` |
+| S2 | `engine` | A container engine's command is present and answers. An engine that refuses **this user** is not refused here: the step is `done`, says so, and `S10` asks as the account that counts | script | `engine_missing`, `engine_not_answering` |
 | S3 | `fetch` | Downloads the worker for the measured machine and `SHA256SUMS`, for this version, from the release | script | `release_not_found`, `asset_missing`, `download_failed`, `no_route_to_release` |
-| S4 | `verify` | Compares the worker's SHA-256 with the line of `SHA256SUMS` that names it. On refusal deletes the downloads | script | `checksum_mismatch`, `checksum_missing` |
+| S4 | `verify` | Where the command stated the server's value: compares the SHA-256 of `SHA256SUMS` with it. Then compares the worker's SHA-256 with the line of `SHA256SUMS` that names it. On refusal deletes the downloads | script | `server_checksum_mismatch`, `checksum_mismatch`, `checksum_missing` |
 | S5 | `runnable` | Runs the verified worker once; it must answer with this version | script | `not_runnable`, `wrong_version` |
 | S6 | `existing` | Finds what is already here: nothing; a managed install (paired or not); a pairing made by hand. Reads `install.json`, which anyone may read; needs no rights | worker | `other_worker_running` |
-| S7 | `privileges` | Says what needs administrator rights and why, and that the service account controls the machine; then obtains them once (the worker starts itself again through `sudo`, the code still on standard input) | worker | `privileges_unavailable`, `privileges_declined` |
+| S7 | `privileges` | Says what needs administrator rights and why, and that the service account controls the machine; then obtains them **once** (the worker starts itself again through `sudo`, the code still on standard input). Never as, or inside a shell of, the service account | worker | `privileges_unavailable`, `privileges_declined` |
 | S8 | `account` | Creates the service account; adds it to the engine's group | worker | `account_exists`, `engine_group_missing` |
 | S9 | `program` | Puts the worker into the managed layout: `versions/<v>/`, `current`, `known-good`, `install.json`; makes it runnable | worker | `busy`, `cannot_sign` |
 | S10 | `offer` | **As the account the service will run as**: the engine answers, is local, is native to the machine; at least one offering this release can run. Reports what is offered and the engine's CPUs and memory | worker | `engine_denied`, `engine_remote`, `engine_not_native`, `nothing_offered` |
-| S11 | `pair` | Where a pairing is stored: asks the server whether it is still accepted, and does nothing else. Otherwise reads the code from standard input or a no-echo prompt; pairs once; stores the credential | worker | `credential_refused`, `code_missing`, `pairing_invalid`, `pairing_expired`, `pairing_used`, `machine_already_paired`, `host_ceiling`, `name_taken`, `label_taken`, `server_unreachable`, `credential_store_unusable` |
+| S11 | `pair` | **As the account the service will run as, whoever typed the command.** Where a pairing is stored: asks the server whether it is still accepted, and does nothing else. Otherwise takes the code from standard input; pairs once; stores the credential in that account's store | worker | `credential_refused`, `code_missing`, `pairing_invalid`, `pairing_expired`, `pairing_used`, `machine_already_paired`, `host_ceiling`, `name_taken`, `label_taken`, `server_unreachable`, `credential_store_unusable` |
 | S12 | `defaults` | Proposes a maximum and per-runner limits from what `S10` measured; writes them where the host has none; or checks given ones | worker | `limits_exceed_measurement` |
 | S13 | `service` | Installs, enables and starts the service | worker | `service_install_failed` |
 | S14 | `contact` | Waits up to 60 s for the service's first accepted contact with the server; prints the summary | worker | — (a `warning` when the service has not reported in time, with where to look) |
@@ -86,8 +86,8 @@ One procedure for a new machine, a machine that is already a host (repair), and 
 | # | Step | Does | Refuses with |
 | --- | --- | --- | --- |
 | U1 | `able` | The install is the managed one; the service is the managed one; the program can be replaced by the worker; no other update is in progress; the target differs from what runs | `layout_not_managed`, `service_not_managed`, `program_not_writable`, `update_in_progress`, `already_current` |
-| U2 | `fetch` | As `S3`, into `versions/<target>.staging/` | as `S3`, and `no_space` |
-| U3 | `verify` | As `S4` | as `S4` |
+| U2 | `fetch` | As `S3`, the asset chosen by measuring again (§9), into `versions/<target>.staging/` | as `S3`, and `no_space` |
+| U3 | `verify` | As `S4`: the worker against `SHA256SUMS`, **and** against the expected checksum where one was given (by the server, or by hand) | as `S4` |
 | U4 | `selftest` | The running worker runs the staged one: it starts; it is the target version; it reads the pairing and the credential; the server accepts it (`GET /worker/v1/hello`) | `not_runnable`, `wrong_version`, `credential_unreadable`, `refused_by_server`, `server_unreachable` |
 | U5 | `quiesce` | The host holds no runner. From the dashboard the server arranges it and tells the host when; locally the step refuses unless told to wait | `busy` |
 | U6 | `switch` | Records the update; `versions/<target>` in place; `current` repointed | — |
@@ -139,6 +139,7 @@ Identifiers are stable; sentences are the product's wording and live in `shared/
 | `download_failed`, `no_route_to_release` | "Could not download <asset>: <message>." / "This machine cannot reach GitHub's release downloads. <by-hand pointer>" |
 | `checksum_mismatch` | "<asset> does not match SHA256SUMS of v<version>. Nothing was run. The download was deleted." |
 | `checksum_missing` | "SHA256SUMS of v<version> does not list <asset>." |
+| `server_checksum_mismatch` | "<file> of v<version> is not the one this server was built with. Nothing was run. The download was deleted." |
 | `not_runnable` | "The verified worker does not run on this machine: <message>." |
 | `wrong_version` | "The worker says it is <actual>, not <expected>." |
 | `credential_refused` | "This machine is paired as <host>, and the server no longer accepts that pairing. Remove it first: <removal command>." |
@@ -210,7 +211,24 @@ A vector is: the machine as found (answers of the commands a platform layer woul
 | Program root | `/opt/running-man` | `~/Library/Application Support/running-man` | the app bundle; "switch" replaces the bundle; "verify" adds the platform's signature check |
 | Credential | a `0600` file of the service account | the login Keychain | 007's `CredentialStore` |
 | Service | a `systemd` system unit; the guard is `ExecStartPre=` | a per-user login item that starts a launcher: guard, then the current worker | 007's `LoginItem` |
-| "Starts again after a restart" | at boot, no login | when its user logs in | as the platform's login item does |
+| "Starts again after a restart" | at boot, no login | when its user logs in (the owner: "After login is enough") | as the platform's login item does |
+| Where the release is fetched from | fixed in the script and the worker; never named by the server | the same | the same: the app fetches from the project's GitHub release itself (007's FR-069 to be reworded on its branch) |
 | The code reaches `S11` | standard input, from the script's environment or a prompt | the same | typed or pasted into the window; never an argument of any process |
 
-What may **not** differ: the steps, their order, the result each reports, the reasons and their sentences, what is undone on a refusal, and the timings of §3.
+What may **not** differ: the steps, their order, the result each reports, the reasons and their sentences, what is undone on a refusal, the timings of §3, and the choice of asset (§9).
+
+## 9. Which worker a machine gets — by measurement, at setup and again at update
+
+| Measured | Asset |
+| --- | --- |
+| Linux, x86-64, `avx2` among the processor's flags | `running-man-worker-linux-x64` |
+| Linux, x86-64, no `avx2`, `sse4_2` and `popcnt` present | `running-man-worker-linux-x64-baseline` |
+| Linux, x86-64, `sse4_2` or `popcnt` missing | refused `cpu_too_old` |
+| Linux, ARM64 | `running-man-worker-linux-arm64` |
+| macOS, Apple Silicon, not translated | `running-man-worker` |
+
+`protocol/host-lifecycle/vectors/assets.json` holds the table as cases. Installed, the program is always `versions/<v>/running-man-worker`, whichever asset it came from.
+
+## 10. From the operator's own login (FR-101)
+
+Whoever types the command — an ordinary user outside the engine's group, a member of it, or `root` — the result is the same host: the credential in the service account's private file and in nobody else's home; the engine checked as that account; administrator rights asked for once; no second shell; no account switched by hand. `vectors/setup.fresh-linux-x64.json` is run from a login outside the engine's group; `vectors/setup.as-root.json` from `root`.

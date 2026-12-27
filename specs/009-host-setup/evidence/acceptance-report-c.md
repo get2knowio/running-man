@@ -32,7 +32,7 @@ Job links are written as `<owner>/<repo>/actions/runs/<id>`. Procedures: [quicks
 | C-07 | An image with no build for the host's architecture | Held on that host only, with the reason | | | Required | **LIVE VALIDATION PENDING** | FR-091 |
 | C-08 | Pairing with extra labels and an image | The new host has them from the moment it appears; its runners carry the labels | | | Required | **LIVE VALIDATION PENDING** | US8.7, FR-086 |
 | C-09 | The fleet view with three or more hosts | Every cell agrees with the cards; a host out of contact and a held host say so in their rows; a row leads to its card | | | Required | **LIVE VALIDATION PENDING** | US9, SC-022, FR-093 to FR-095 |
-| C-10 | Upgrading the server to 0.9.0 | Every host's image, maximum and limits are what they were; nothing started, stopped or written to GitHub | | | Required | **LIVE VALIDATION PENDING** | SC-023, FR-092 |
+| C-10 | Upgrading the server to 0.10.0 | Every host's image, maximum and limits are what they were; nothing started, stopped or written to GitHub | | | Required | **LIVE VALIDATION PENDING** | SC-023, FR-092 |
 | C-11 | Evidence | Saved redacted; the scan reports zero findings | | | Required | **LIVE VALIDATION PENDING** | US10.7, FR-097 |
 
 ## 3. Simulated checks

@@ -12,12 +12,12 @@ The steps, their order, their results and every refusal are **one contract** ([c
 
 | | A — one command to add, repair, remove | B — update from the dashboard | C — per-host defaults and the fleet |
 | --- | --- | --- | --- |
-| Release / migration | 0.7.0 / none | 0.8.0 / 8 | 0.9.0 / 9 |
+| Release / migration | 0.8.0 / none | 0.9.0 / 10 (pencilled) | 0.10.0 / 11 (pencilled) |
 | Stories | US1–US5, US10 (A rows) | US6, US7, US10 (B rows) | US8, US9, US10 (C rows) |
 | Requirements | FR-007 to FR-060 | FR-061 to FR-079 | FR-080 to FR-097 |
 | Tasks | Phases 1–8 | Phases 9–12 | Phases 13–16 |
-| Server | `PairingOffer.setup`; `hello`; `leave` | update orchestration, runs, the hold, routes, snapshot | image per host; settings requests; resources; attention |
-| Worker | script; `setup`, `remove`, `update` (local and by instruction); managed service on Linux; layout and guard; proposal applied locally; install report | — (0.7.0 already acts on the instruction) | resource report; `configure`; `remote-settings` |
+| Server | `PairingOffer.setup`; `hello`; `leave`; the release's checksums in the image | update orchestration, runs, the hold, routes, snapshot | image per host; settings requests; resources; attention |
+| Worker | script; `setup`, `remove`, `update` (local, with an expected checksum); managed service on Linux; layout and guard; proposal applied locally; install report | acts on the `update` instruction (moved here by the second round) | resource report; `configure`; `remote-settings` |
 | Dashboard | the pairing dialog; removal help | versions, update one and all, outcomes, reasons | fleet table; limits and image forms; pairing extras |
 | Acceptance | [report A](./evidence/acceptance-report-a.md): a fresh Linux x64 machine and a Mac | [report B](./evidence/acceptance-report-b.md): a busy host updated; a roll-back; all hosts | [report C](./evidence/acceptance-report-c.md): limits, image, table |
 
@@ -27,19 +27,19 @@ Everything else of the owner's prompt is unchanged behaviour that must stay true
 
 **Language/Version**: TypeScript 5 on Bun 1.x (server, shared, worker); React 19 + Vite (frontend) — unchanged. **New**: one POSIX `sh` script (`scripts/install.sh`), under 250 lines.
 
-**Primary Dependencies**: Hono 4, `@octokit/rest` 22, `bun:sqlite`; frontend: react-router 7, Tailwind 4. **No new runtime dependency.** The release workflow gains one action (`actions/attest-build-provenance`).
+**Primary Dependencies**: Hono 4, `@octokit/rest` 22, `bun:sqlite`; frontend: react-router 7, Tailwind 4. **No new runtime dependency.** The release workflow gains one action (`actions/attest-build-provenance`) and GitHub's artifact actions to hand the checksum file to the image job.
 
-**Storage**: the SQLite file under `DATA_DIR`. A: no migration. B: migration 8 — two columns on `hosts`, tables `host_updates` and `update_runs`. C: migration 9 — four columns on `hosts`, two on `pairing_codes`, table `host_settings_requests` ([data-model.md](./data-model.md)). On a host: `install.json`, `update.json`, `pulled-images.json`, `remote-settings.json`, and the program kept per version with two links.
+**Storage**: the SQLite file under `DATA_DIR`. A: no migration. B: migration 10 (pencilled) — two columns on `hosts`, tables `host_updates` and `update_runs`. C: migration 11 (pencilled) — four columns on `hosts`, two on `pairing_codes`, table `host_settings_requests` ([data-model.md](./data-model.md)). On a host: `install.json`, `update.json`, `pulled-images.json`, `remote-settings.json`, and the program kept per version with two links.
 
 **Testing**: `bun test` (server, shared, worker, integration, and the script run under `sh` against stand-in programs); Vitest + Testing Library (frontend); `bun tsc --noEmit`; oxlint; `bun scripts/scan-evidence.ts specs/*/evidence`; the lifecycle vectors in `protocol/host-lifecycle/` checked for staleness. Dependencies injected (`GitHubPort`, `Clock`, the worker's `CommandRunner`, a `ReleaseSource` for downloads, a `ServiceManager`); no `mock.module`. Nothing needs a real GitHub, release, engine, `systemd` or `launchd`; what does is in [quickstart.md](./quickstart.md) sections B to D.
 
-**Target Platform**: Server — Linux container, `linux/amd64` and `linux/arm64`, unchanged. Worker — macOS on Apple Silicon; Linux x64 (**baseline build from 0.7.0**: `bun-linux-x64-baseline`) and Linux ARM64, with `systemd` and the GNU C library. Job runners — unchanged.
+**Target Platform**: Server — Linux container, `linux/amd64` and `linux/arm64`, unchanged. Worker — macOS on Apple Silicon; Linux x64 (two builds since 0.6.1, with and without AVX2, chosen by measurement) and Linux ARM64, with `systemd` and the GNU C library. Job runners — unchanged.
 
 **Project Type**: Web service + SPA + companion CLI in one repository (unchanged), plus one release-asset script.
 
 **Performance Goals**: a fresh host serving within 5 minutes of the paste, image download apart (SC-001); back within 3 minutes of a reboot (SC-003); roll-back within 5 minutes (SC-009, SC-015); an idle host updated in under 3 minutes (SC-017); a settings change in force within 30 seconds (SC-020). The control tick stays 5 s; an update adds one row lookup per host per tick.
 
-**Constraints**: the server serves no executable and sends a host nothing but a version; a host fetches only from the project's release and only what matches the release's checksums; the pairing code is never an argument and the credential never leaves the worker's store; nothing starts an update but a signed-in operator's confirmed request; an update or a removal never ends a job unasked; every refusal before pairing leaves the machine as it was; a second run changes nothing; a 0.6.0 worker keeps working against every server of this feature; operating system and architecture are measured, never taken from the dialog's choice; no hosting platform is named in the product.
+**Constraints**: the server serves no executable and sends a host nothing but a version and a checksum; the release location is fixed in the worker; a host fetches only from the project's release and only what matches the release's checksums and the server's; the pairing code is never an argument and the credential never leaves the worker's store; nothing starts an update but a signed-in operator's confirmed request; an update or a removal never ends a job unasked; every refusal before pairing leaves the machine as it was; a second run changes nothing; a 0.6.0 worker keeps working against every server of this feature; operating system and architecture are measured, never taken from the dialog's choice; no hosting platform is named in the product.
 
 **Scale/Scope**: 1 operator, 1 connected repository; up to 16 hosts (008's tested ceiling), each up to 8 runners; one update in flight per host, one run at a time; two versions kept per host.
 
@@ -53,7 +53,7 @@ Everything else of the owner's prompt is unchanged behaviour that must stay true
 | The server never talks to a container engine. Only workers run Docker | Unchanged. Setup's engine checks, the proposal's measurement and removal's clean-up are all done by the worker on the host. The server gains no engine code; the existing test that the server's source builds no engine command stays. |
 | Long-lived GitHub credentials stay on the server; the JIT config is never stored, logged or on a command line | The launch path is untouched. `leave` makes the *server* remove registrations, as Unpair does. This feature additionally takes the **pairing code** off the command line (it was on one) and holds the host credential to the same rule; a test records every argument vector and environment of every new command. |
 | Architecture is established by measurement, never from labels or names | The dialog's "Linux or macOS" chooses only the command's text; the script and the worker measure (`uname`, `sysctl`, `/proc/cpuinfo`, the engine). The asset is chosen from the measurement. The processor level is read from flags, not from a model list. The fleet table shows the measured architecture. |
-| Deferred work becomes GitHub issues, never inline TODOs | [research.md](./research.md) R13 lists fifteen; tasks.md ends with them; a task forbids `TODO` in source. |
+| Deferred work becomes GitHub issues, never inline TODOs | [research.md](./research.md) R13 lists them; tasks.md ends with them; a task forbids `TODO` in source. |
 | `specs/001-runner-management-ui/` is historical reference only | Not used. |
 
 The working rule of 002–008 continues: every functional requirement that can be tested without live systems gets an automated test; everything else is a row in an acceptance report that starts **LIVE VALIDATION PENDING**.
@@ -118,13 +118,13 @@ worker/
 │   └── darwin.ts                # A  the launcher; codesign check
 ├── service.ts                   # A  split: launchd (as today, through the launcher) and systemd
 ├── service-systemd.ts           # A  NEW: the unit text; install, uninstall, start, stop, state, logs
-├── loop.ts                      # A  the install report in each poll; acting on `update`; recording pulled images; C `configure`, resources
+├── loop.ts                      # A  the install report in each poll; recording pulled images; B acting on `update`; C `configure`, resources
 ├── client.ts                    # A  hello, leave, update events; C settings result
 └── *.test.ts                    # beside each
 
 src/
 ├── core/
-│   ├── setup-command.ts         # A  NEW: the script's checksum, the two command forms
+│   ├── setup-command.ts         # A  NEW: the release manifest (release/SHA256SUMS), the command forms
 │   ├── leave.ts                 # A  NEW: drain and unpair asked for by the host itself
 │   ├── update.ts                # B  NEW: the state machine, ability, the hold, runs
 │   ├── fleet.ts                 # C  NEW: attention list
@@ -133,7 +133,7 @@ src/
 │   ├── capacity.ts, dispatch.ts, reconciler.ts   # B  the launch gate reads the update hold; C the effective image
 │   └── snapshot.ts, evidence.ts # A–C per contracts/operator-api.md
 ├── db/
-│   ├── schema.ts                # B  migration 8; C migration 9
+│   ├── schema.ts                # B  migration 10; C migration 11
 │   ├── updates.ts               # B  NEW
 │   └── host-settings.ts         # C  NEW
 └── routes/
@@ -156,9 +156,12 @@ tests/integration/
 ├── fleet.test.ts                # C  NEW
 └── upgrade.test.ts, security.test.ts, docs.test.ts   # extended
 
-.github/workflows/publish.yml    # A  the script as an asset, four checksums, attestations
-Dockerfile                       # A  COPY scripts/install.sh
-package.json                     # A  bun-linux-x64-baseline; 0.7.0
+.github/workflows/               # A  release.yml: a draft; publish.yml: workers → image → assets → publish; five checksums, attestations
+Dockerfile                       # A  COPY release/ (the checksum file; no script, no worker)
+release/README.md                # A  NEW: what the workflow puts here
+scripts/install.sh               # A  NEW: the setup script, a release asset
+protocol/host-lifecycle/         # A  NEW: steps, reasons, constants, vectors
+package.json                     # A  0.8.0
 docs/                            # A  hosts.md, linux-worker.md, mac-worker.md, operator-guide.md, releasing.md, SECURITY.md; B, C as they land
 ```
 
@@ -188,7 +191,7 @@ docs/                            # A  hosts.md, linux-worker.md, mac-worker.md, 
 | 008 FR-044 ("a documented way to run it as a service") | Replaced by a managed service on Linux; the documented unit stays in the guide's by-hand section, corrected |
 | 008 R12 items 3 and 11 | Delivered here |
 | 008 increment B (unbuilt) | Takes the next release and migration numbers; its `dashboard_max` and runner-limit columns are superseded by increment C's settings requests (issue, research R13) |
-| 007 (draft, other branch) | Not edited. Gains, when it lands: the install report, `hello`, `leave`, the `update` and `configure` instructions, and the lifecycle vectors; its FR-069 needs the owner's rewording before the app updates itself |
+| 007 (draft, other branch) | Not edited. Gains, when it lands: the install report, `hello`, `leave`, the `update` and `configure` instructions, and the lifecycle vectors; its FR-069 is to be reworded on its own branch (owner, second round) |
 | `tests/integration/docs.test.ts` | The four limits stay true and stay asserted; "installed on it" now means by the one command or by hand |
 
 ## Risks and how they are handled
@@ -196,10 +199,10 @@ docs/                            # A  hosts.md, linux-worker.md, mac-worker.md, 
 | Risk | Handling |
 | --- | --- |
 | A service manager behaves differently from what was read (`ExecStartPre` on restart, `KillMode=process`, a relaunched login item, restart intervals) | Every such assumption is a row of report A or B; the guard has two independent triggers (count and clock) and the new worker a third; the unit's doubtful lines are named for removal |
-| The baseline build is not what Bun's documentation says, or the worker still fails on some processor | `S5` runs the verified program before anything is installed and `U4` before anything is switched; a finding row records the oldest processor tried |
+| The measured choice between the two x64 builds is wrong for some processor, or the baseline build is not what Bun's documentation says | `S5` runs the verified program before anything is installed and `U4` before anything is switched; a finding row records the oldest processor tried |
 | The cross-built macOS worker is not runnable as fetched | `S9` checks and signs ad hoc locally; refused with the reason otherwise; a finding row |
 | An update strands a host | Self-test before the switch; roll-back three ways; two versions kept; "update all" one at a time and stopping at the first failure; `not_returned` shown with what to look at |
-| A release is tampered with | Stated plainly as not defended beyond the pinned script; attestations published; two follow-ups recommended (research R2, R14) |
+| A release is tampered with | The script and, through the checksum file, every worker are pinned by the server's image; releases are published complete so that they can be immutable; attestations published (research R2, R15) |
 | Setup as the administrator does more than it says | The five privileged actions are a fixed list in `worker/platform/linux.ts`, each through the command runner; a test asserts that the list of commands run with rights equals it |
 | Increment A is large | Its phases are ordered so that the release assets and the Linux service ship first and are useful by hand; a checkpoint after each |
 | Numbers collide with 008-B, 005 or 007 | The first task of each increment stops if `main` is not where it expects |
@@ -215,3 +218,15 @@ docs/                            # A  hosts.md, linux-worker.md, mac-worker.md, 
 | Two instructions (`prepare`, `apply`) instead of one | The host must not be held while it downloads, and must not switch until it holds nothing | One instruction either holds the host for the whole download or switches under a job |
 | `protocol/host-lifecycle/` vectors | The owner's decision: one contract for two implementations in two languages | Prose alone lets them drift, as 007 found for the worker protocol |
 | Settings requests kept on the server | The operator must see whether the host took their values | Sending and forgetting leaves a refused change looking applied |
+
+## Revision of the second round (2026-12-27)
+
+The owner's second-round decisions and what `main` changed (0.6.1, 0.6.2) are in [research.md](./research.md) R15. For the plan:
+
+- **Numbers**: A is 0.8.0 with no migration; 010 has 0.7.0 and migration 9.
+- **Frontend**: everything is built in the restyled look of 0.6.2 — compact; one short line where a decision is risky; the rest behind `More`. The pairing dialog shows the command for the kind chosen, the one risky fact for Linux (the service user controls the machine) on one line, and the trust sentence, the other forms and the by-hand way behind `More`. The removal help is a `More` in the opened host row.
+- **Release**: `release.yml` creates a draft; `publish.yml` builds workers and checksums, then the image with the checksum file in it, then uploads and publishes. Attestations need no secret, only two permissions.
+- **Server**: `src/core/setup-command.ts` reads `release/SHA256SUMS` once at start (`RELEASE_MANIFEST` names another path for a test or a deployment). `hello` states the checksums.
+- **Worker**: `update --sha256`; `assetFor` measured at setup and again at update; `S2` tolerant of a user who may not use the engine; pairing only ever as the service account on Linux.
+- **Moved to B**: acting on the `update` instruction (T045, T048 in part).
+- **Tests of the script**: it is POSIX `sh` and is tested under the shell it declares, with `dash` (what `/bin/sh` is on Debian and Ubuntu) and with `bash --posix` where present; `shellcheck` where installed.
