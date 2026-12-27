@@ -120,6 +120,11 @@ describe("recovery bodies", () => {
     expect(parseRunnerEvent({ type: "container_exited", exitCode: null })).toEqual({ type: "container_exited", exitCode: null });
     expect(parseRunnerEvent({ type: "container_exited" })).toBeNull();
     expect(parseRunnerEvent({ type: "rerun" })).toBeNull();
+    // 0.5.1: why the Mac declined, when it was not its local maximum. Optional both ways.
+    expect(parseRunnerEvent({ type: "declined", reason: "local_limit" })).toEqual({ type: "declined", reason: "local_limit" });
+    expect(parseRunnerEvent({ type: "declined", reason: "local_limit", detail: "x".repeat(500) })).toEqual({ type: "declined", reason: "local_limit", detail: "x".repeat(400) });
+    expect(parseRunnerEvent({ type: "declined", reason: "local_limit", detail: 7 })).toEqual({ type: "declined", reason: "local_limit" });
+    expect(parseRunnerEvent({ type: "declined", reason: "other", detail: "why" })).toBeNull();
   });
 });
 

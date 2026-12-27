@@ -723,12 +723,14 @@ describe("run with per-runner limits", () => {
     const { id } = startOne(h);
     await until(async () => (await runner(h, id)).state === "failed");
     expect((await runner(h, id)).stateReason).toBe(
-      "start_failed: 2 runners at once with 4 CPUs each need 8 CPUs, but the container engine has 6. Lower `running-man-worker limit` or `resources --cpus`, or give the engine more."
+      "runner_limits: The Mac declined: 2 runners at once with 4 CPUs each need 8 CPUs, but the container engine has 6. Lower `running-man-worker limit` or `resources --cpus`, or give the engine more."
     );
     expect(mac.runnerRuns).toHaveLength(0);
     expect(mac.networks.size).toBe(0);
-    expect(c.output()).toContain("The container was not started: 2 runners at once with 4 CPUs each need 8 CPUs");
-    await until(async () => (await runner(h, id)).containerRemoved === true);
+    expect(c.output()).toContain("Declined: 2 runners at once with 4 CPUs each need 8 CPUs");
+    // Known before the claim: GitHub was never asked for a registration.
+    expect(h.github.jitCalls).toHaveLength(0);
+    expect(await runner(h, id)).toMatchObject({ containerRemoved: true });
     await finish();
   });
 
@@ -738,7 +740,28 @@ describe("run with per-runner limits", () => {
     writeFileSync(resourcesPath(c.io.home), '{"cpus":"all of them"}');
     const { id } = startOne(h);
     await until(async () => (await runner(h, id)).state === "failed");
+    expect((await runner(h, id)).stateReason).toStartWith("runner_limits: The Mac declined: ");
     expect((await runner(h, id)).stateReason).toContain("does not hold valid runner limits");
+    expect(mac.runnerRuns).toHaveLength(0);
+    expect(h.github.jitCalls).toHaveLength(0);
+    await finish();
+  });
+
+  test("a pool whose Mac cannot read its limits never asks GitHub for a registration, however often it tries", async () => {
+    const context = await pool(1);
+    const { h, c, mac, finish } = context;
+    writeFileSync(resourcesPath(c.io.home), "not json");
+    expect((await setCapacity(h, { enabled: true, target: 1 })).status).toBe(200);
+    const failed = () => h.db.query("SELECT count(*) AS n FROM runners WHERE state = 'failed'").get() as { n: number };
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await until(async () => {
+        await h.reconciler.tick();
+        return failed().n >= attempt;
+      });
+      // Past the wait the server puts between attempts that fail.
+      h.clock.advance(10 * 60 * 1000);
+    }
+    expect(h.github.jitCalls).toHaveLength(0);
     expect(mac.runnerRuns).toHaveLength(0);
     await finish();
   });

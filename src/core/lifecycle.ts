@@ -278,8 +278,13 @@ export async function applyWorkerReport(
       return;
     case "declined": {
       if (runner.state !== "requested" && runner.state !== "verifying") return;
-      appendRunnerEvent(core.db, runnerId, "declined", now, { reason: report.reason });
-      failUnlaunched(core, runnerId, "local_limit: The Mac declined: it is at its local maximum of runners.");
+      const detail = report.detail ? scrubText(report.detail) : null;
+      appendRunnerEvent(core.db, runnerId, "declined", now, { reason: report.reason, ...(detail ? { note: detail } : {}) });
+      failUnlaunched(
+        core,
+        runnerId,
+        detail ? `runner_limits: The Mac declined: ${detail}` : "local_limit: The Mac declined: it is at its local maximum of runners."
+      );
       core.kick();
       return;
     }

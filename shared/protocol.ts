@@ -244,8 +244,11 @@ export type RunnerEventReport =
   | { type: "adopted"; containerId: string }
   | { type: "cleanup"; containerRemoved: boolean; detail?: string }
   | { type: "start_failed"; reason: string }
-  /** Sent instead of `claim`: the Mac is at its local maximum. */
-  | { type: "declined"; reason: "local_limit" }
+  /**
+   * Sent instead of `claim`: the Mac is at its local maximum, or, with `detail`, its
+   * per-runner limits do not allow another runner. A server before 0.5.1 ignores `detail`.
+   */
+  | { type: "declined"; reason: "local_limit"; detail?: string }
   | { type: "retire_declined"; reason: "job_running" | "cannot_tell" };
 
 /** The body of an events call, or of one journal entry; null when it is not one. */
@@ -271,7 +274,8 @@ export function parseRunnerEvent(input: unknown): RunnerEventReport | null {
         ? { type: "cleanup", containerRemoved: body.containerRemoved, detail: text(body.detail, 500) ?? undefined }
         : null;
     case "declined":
-      return body.reason === "local_limit" ? { type: "declined", reason: "local_limit" } : null;
+      if (body.reason !== "local_limit") return null;
+      return { type: "declined", reason: "local_limit", ...(text(body.detail, 400) ? { detail: text(body.detail, 400)! } : {}) };
     case "retire_declined":
       return body.reason === "job_running" || body.reason === "cannot_tell" ? { type: "retire_declined", reason: body.reason } : null;
     default:

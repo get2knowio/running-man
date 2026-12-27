@@ -340,9 +340,15 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     if (self.stopRequested) return say("Stopped before launch.");
     // Looked at again: a first image pull takes minutes, in which the owner can lower
     // the limit, and a count the engine did not give is not a count below it.
+    let placed: { slot: number; limits: RunnerLimits } | null = null;
     if (evaluate(facts).pass) {
       const [limit, present] = [await maxRunners(), await occupying()];
       if (present === null || present.size > limit) return decline(start, limit, present === null);
+      // Before the claim as well: this Mac knows its own limits, and a claim costs a GitHub
+      // registration. The slot chosen here is held by this launch until it ends.
+      const chosen = await place(self);
+      if ("refused" in chosen) return declineLimits(start, chosen.refused);
+      placed = chosen;
     }
 
     // Claim even after a local refusal: the server decides and records the reason.
@@ -357,14 +363,6 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const imageId = facts.image.id;
     if (!imageId || claimed.imageId !== imageId || !evaluate(facts).pass) {
       await report(start.id, { type: "start_failed", reason: "the claim did not match what this Mac verified" });
-      return cleanUp(start.id, start.name, self);
-    }
-
-    // After the claim: the server records why, as it does for a container that cannot be started.
-    const placed = self.stopRequested ? null : await place(self);
-    if (placed && "refused" in placed) {
-      say(`The container was not started: ${placed.refused}`);
-      await report(start.id, { type: "start_failed", reason: placed.refused.slice(0, 400) });
       return cleanUp(start.id, start.name, self);
     }
 
@@ -421,6 +419,13 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const why = uncounted ? "the containers already here cannot be counted" : `this Mac allows at most ${limit} runner(s) at once`;
     log(`${start.name}: Declined: ${why}.`);
     await report(start.id, { type: "declined", reason: "local_limit" });
+  }
+
+  /** Before `claim` too: what this Mac's owner set, or what its engine has, does not allow another runner. */
+  async function declineLimits(start: StartRunner, why: string): Promise<void> {
+    log(`${start.name}: Declined: ${why}`);
+    // A server before 0.5.1 reads the reason and ignores the detail.
+    await report(start.id, { type: "declined", reason: "local_limit", detail: why.slice(0, 400) });
   }
 
   /**
