@@ -332,6 +332,41 @@ install it again if that moves. If it cannot do anything (not paired, or the
 credential is refused) it stops and `service status` says why. The log is
 `~/Library/Logs/running-man/worker.log`. It does not keep the Mac awake.
 
+### macOS asks whether the worker may use the local network
+
+This applies when the server is **on your local network** (an address such as
+`192.168.x.x` or a `.local` name), not when it is reached over the internet.
+
+Reported by the operator: installed as a login service, the worker could not
+reach a server on the LAN. Every request failed with `EHOSTUNREACH` ("no route
+to host") in `running-man-worker service logs`, and the dashboard showed the Mac
+as out of contact, while the very same `running-man-worker run` in a terminal
+worked. The cause was macOS's **Local Network** privacy permission: macOS asks
+once, per program, whether it may connect to devices on the local network, and
+refuses the connections until the answer is Allow. A command typed in a terminal
+is covered by the permission of the terminal program, which is why it worked
+there; the login service is asked for itself.
+
+What to expect, and what to do:
+
+- After `service install`, macOS shows a prompt that a program would like to
+  find and connect to devices on your local network. Choose **Allow**. The
+  prompt appears on the Mac's own screen, so look there if you installed the
+  service over SSH.
+- **The program is named `a.out` in that prompt** and in System Settings, not
+  `running-man-worker`. That is the worker: the released binary carries the
+  placeholder identifier `a.out` in its ad-hoc signature, which is what macOS
+  shows. (Measured on the binary itself; the build tool writes it and has no
+  option to name it.)
+- If the prompt was dismissed or answered with Don't Allow, turn it on under
+  **System Settings → Privacy & Security → Local Network**, for the entry
+  `a.out`, then `running-man-worker service stop` and `service start`.
+- Replacing the binary with a new release can make macOS ask again.
+
+This is the one permission the worker needs for this, for itself alone. Leave
+macOS's protections as they are otherwise: nothing has to be turned off, and no
+other program needs the permission on the worker's behalf.
+
 ## What it does with Docker
 
 Only `context inspect`, `info`, `image inspect`, `pull --platform linux/arm64`,
