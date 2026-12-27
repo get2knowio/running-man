@@ -46,6 +46,8 @@ export const WHAT_TO_DO: Record<ReasonCode, string> = {
   check_incomplete: "Run `running-man-worker check` on the host to see which measurement fails.",
   host_arch_unsupported: "Pair a host that measures the architecture wanted; a host offers only what it measures.",
   engine_not_native: "Use a container engine on the host that runs Linux natively at the host's own architecture.",
+  engine_not_permitted:
+    "On the host, let the user the worker runs as use the container engine: add it to the engine's group (for Docker: `sudo usermod -aG docker <user>`) and restart the worker's service. To check by hand, run `running-man-worker check` as that user (`sudo -iu <service user>`).",
   image_missing_native: "Drain every host, choose a runner image that has a build for this host's architecture, then Resume.",
   image_not_native: "Drain every host, choose a runner image that has a build for this host's architecture, then Resume.",
   runner_binary_not_native: "Drain every host, choose a runner image whose runner program is built for this host's architecture, then Resume.",

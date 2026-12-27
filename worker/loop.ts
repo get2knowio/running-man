@@ -141,6 +141,17 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   type Owed = { cause: ReconcileCause; gapMs: number };
   let owed = { cause: "start", gapMs: 0 } as Owed | null;
   let engineOk: boolean | null = null;
+  /** Said when it begins and when it ends, not at every measurement. */
+  let engineRefused = false;
+  /** Whether the engine can be used, as reported to the server; a refusal of this user is said here too, with what to do. */
+  function engineVerdict(...measured: Parameters<typeof evaluateEngine>): boolean {
+    const verdict = evaluateEngine(...measured);
+    const refused = verdict.code === "engine_not_permitted";
+    if (refused && !engineRefused) log(`Container engine refused (engine_not_permitted): ${verdict.message}`);
+    if (!refused && engineRefused && verdict.pass) log("The container engine can be used again.");
+    if (refused || verdict.pass) engineRefused = refused;
+    return verdict.pass;
+  }
   let checking = false;
   /** Asked for after what is being sent was measured, so not answered by it. */
   let askedAgain: { imageRef: string; offering: string | undefined } | null = null;
@@ -601,7 +612,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     hostFacts = host;
     const measuredAt = now();
     const engine = await measureEngine(docker, deps.env, errors);
-    engineOk = evaluateEngine(engine, errors.filter((e) => e.check.startsWith("engine")), ownArch(host)).pass;
+    engineOk = engineVerdict(engine, errors.filter((e) => e.check.startsWith("engine")), ownArch(host));
     noteOfferings(host, engine, measuredAt);
     // Before the containers are listed: a launch whose container appears meanwhile is then in
     // both, never in neither, which would read as a launch that came to nothing.
@@ -810,7 +821,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     // What the machine is does not change while this runs: measured once, and again at every reconciliation.
     hostFacts ??= await platform.measureHost(deps.runner, deps.processArch, []);
     const facts = await measureEngine(docker, deps.env, errors);
-    const ok = evaluateEngine(facts, errors, ownArch(hostFacts)).pass;
+    const ok = engineVerdict(facts, errors, ownArch(hostFacts));
     noteOfferings(hostFacts, facts, at);
     if (engineOk !== null && ok !== engineOk) owed = { cause: ok ? "engine_restored" : "engine_stopped", gapMs: 0 };
     engineOk = ok;

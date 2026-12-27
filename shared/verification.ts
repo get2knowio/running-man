@@ -36,7 +36,9 @@ export type RefusalCode =
   | "engine_not_native"
   | "image_missing_native"
   | "image_not_native"
-  | "runner_binary_not_native";
+  | "runner_binary_not_native"
+  // The engine is there and refused this user (0.6.1). A side that does not know it says `check_incomplete` for the same facts.
+  | "engine_not_permitted";
 
 export interface Facts {
   host: {
@@ -397,6 +399,20 @@ const CHECKS: ReadonlyArray<[CheckId, (facts: Facts, context: Context) => Outcom
 const DEPENDENT_CHECKS = new Set<CheckId>(["image", "runner_binary", "emulation"]);
 
 /**
+ * Whether what a `docker` command said is the engine refusing this user: its socket is there and
+ * the user may not open it. The wording of Docker's client, old ("the Docker daemon socket") and new
+ * ("the docker API"); an engine that is stopped or absent says something else.
+ */
+export const isEnginePermissionRefusal = (text: string): boolean =>
+  /permission denied while trying to connect to the docker (api|daemon socket)/i.test(text);
+
+/** What to do about it, for whoever reads it: on the host after a command, or on the dashboard for a worker's service. */
+export const ENGINE_NOT_PERMITTED =
+  "The user running the worker is not allowed to use the container engine. Run the command as the user the worker runs as, " +
+  "for example `sudo -iu <service user> running-man-worker check`; or add this user to the engine's group " +
+  "(for Docker: `sudo usermod -aG docker <user>`) and start a new login, or restart the worker's service, for it to take effect.";
+
+/**
  * Whether everything measured on a host agrees on `arch`: the machine, the worker process,
  * the engine, the image and the runner program in it (FR-019). `arch` is the architecture of
  * the offering being checked, which the host itself measured; nothing here is a label or a name.
@@ -415,7 +431,10 @@ export function evaluateNative(arch: OfferingArch, facts: Facts): Verdict {
     const error = facts.errors.find((entry) => entry.check === check);
     // A command failure can never turn into a pass.
     if (error && (outcome.code === null || outcome.code === "check_incomplete")) {
-      outcome = incomplete(check, error.message);
+      outcome =
+        check.startsWith("engine") && isEnginePermissionRefusal(error.message)
+          ? fail("engine_not_permitted", error.message, ENGINE_NOT_PERMITTED)
+          : incomplete(check, error.message);
     } else if (outcome.code === "check_incomplete" && DEPENDENT_CHECKS.has(check) && reasons.length > 0) {
       checks.push({ check, status: "skipped", code: null, observed: "not measured", message: "Not measured because an earlier check failed." });
       continue;

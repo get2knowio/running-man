@@ -59,7 +59,8 @@ export function noteUnreadImage(core: Core, hostId: string, offering: string, re
 /** The count starts over once a check that could not be completed passes. */
 export function noteCheckPassed(core: Core, hostId: string, offering: string): void {
   const { lastFailureCode, launchFailures } = getCapacity(core.db, hostId, offering);
-  if (launchFailures > 0 && lastFailureCode === "check_incomplete") clearBackoff(core.db, hostId, offering);
+  // A refused engine is the same kind of thing: it could not be measured, and now it can.
+  if (launchFailures > 0 && (lastFailureCode === "check_incomplete" || lastFailureCode === "engine_not_permitted")) clearBackoff(core.db, hostId, offering);
 }
 
 /** One more launch failure, `failures` in a row including it. */
