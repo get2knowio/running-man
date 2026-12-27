@@ -9,9 +9,9 @@ describe("a GitHub organization's name", () => {
 describe("where the App's creation starts", () => {
   test.each([
     [{}, "/github-app/new"],
-    [{ recreate: true }, "/github-app/new?recreate=1"],
+    [{ add: true }, "/github-app/new?add=1"],
     [{ owner: "my-org" }, "/github-app/new?owner=my-org"],
-    [{ recreate: true, owner: "my-org" }, "/github-app/new?recreate=1&owner=my-org"],
-    [{ recreate: true, owner: "" }, "/github-app/new?recreate=1"],
+    [{ add: true, owner: "my-org" }, "/github-app/new?add=1&owner=my-org"],
+    [{ add: true, owner: "" }, "/github-app/new?add=1"],
   ])("%j: %s", (options, path) => expect(newAppPath(options)).toBe(path));
 });

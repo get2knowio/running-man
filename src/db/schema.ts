@@ -448,7 +448,110 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
   // 8 (0.6.1): the extra labels chosen in the pairing dialog, kept with the code until the host pairs.
   // One column with a default and nothing else: a 0.6.0 server that opens this database ignores it.
   [`ALTER TABLE pairing_codes ADD COLUMN extra_labels TEXT NOT NULL DEFAULT '[]'`],
+  // 9 (0.7.0): several GitHub Apps, served repositories and the targets runners are registered for (010).
+  // Contacts nothing, starts nothing, stops nothing; no row of hosts, offerings, capacity or pairing is touched.
+  [
+    `CREATE TABLE github_apps (
+      id TEXT PRIMARY KEY,
+      app_id TEXT NOT NULL,
+      slug TEXT NOT NULL,
+      private_key TEXT NOT NULL,
+      created_public INTEGER,
+      created_owner TEXT,
+      owner_login TEXT,
+      owner_type TEXT CHECK (owner_type IS NULL OR owner_type IN ('User','Organization')),
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      created_by TEXT NOT NULL,
+      removed_at INTEGER,
+      removed_by TEXT
+    )`,
+    `CREATE UNIQUE INDEX github_apps_app_id_live ON github_apps (app_id) WHERE removed_at IS NULL`,
+    // The sealed key is moved as stored; it is not opened.
+    `INSERT INTO github_apps (id, app_id, slug, private_key, created_public, created_owner, created_at, updated_at, created_by)
+       SELECT 'app_1', app_id, slug, private_key, created_public, created_owner, created_at, updated_at, 'upgrade' FROM github_app WHERE id = 1`,
+    `ALTER TABLE github_installations ADD COLUMN app_ref TEXT`,
+    `UPDATE github_installations SET app_ref = 'app_1'`,
+    `ALTER TABLE settings ADD COLUMN instance_id TEXT`,
+    `UPDATE settings SET instance_id = lower(hex(randomblob(4)))`,
+    // The installation through which the primary repository is reached: the one that was in use.
+    `ALTER TABLE settings ADD COLUMN primary_installation_id INTEGER`,
+    `UPDATE settings SET primary_installation_id = (SELECT installation_id FROM github_app WHERE id = 1)`,
+    `CREATE TABLE targets (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('organization','repository')),
+      app_ref TEXT NOT NULL,
+      installation_id INTEGER NOT NULL,
+      account_login TEXT NOT NULL,
+      account_type TEXT CHECK (account_type IS NULL OR account_type IN ('User','Organization')),
+      runner_group_id INTEGER,
+      runner_group_name TEXT,
+      group_written TEXT,
+      min_idle INTEGER NOT NULL DEFAULT 1 CHECK (min_idle BETWEEN 0 AND 8),
+      max_runners INTEGER CHECK (max_runners IS NULL OR max_runners BETWEEN 1 AND 8),
+      position INTEGER NOT NULL,
+      fallback_reason TEXT,
+      paused_at INTEGER,
+      paused_by TEXT,
+      hold_code TEXT,
+      hold_detail TEXT,
+      hold_since INTEGER,
+      unreachable_since INTEGER,
+      unreachable_reason TEXT,
+      answered_at INTEGER,
+      launch_failures INTEGER NOT NULL DEFAULT 0,
+      next_launch_at INTEGER,
+      last_failure_code TEXT,
+      created_at INTEGER NOT NULL,
+      created_by TEXT NOT NULL,
+      remove_requested_at INTEGER,
+      removed_at INTEGER
+    )`,
+    `CREATE UNIQUE INDEX targets_one_org_per_account ON targets (account_login COLLATE NOCASE) WHERE kind = 'organization' AND removed_at IS NULL`,
+    `CREATE TABLE target_repositories (
+      target_id TEXT NOT NULL REFERENCES targets(id),
+      repo_id INTEGER NOT NULL,
+      repo_full_name TEXT NOT NULL,
+      added_at INTEGER NOT NULL,
+      added_by TEXT NOT NULL,
+      removed_at INTEGER,
+      removed_by TEXT,
+      removed_reason TEXT,
+      observer_complete_since INTEGER,
+      observer_behind_since INTEGER,
+      observer_swept_to INTEGER,
+      PRIMARY KEY (target_id, repo_id, added_at)
+    )`,
+    `CREATE UNIQUE INDEX target_repositories_live ON target_repositories (repo_id) WHERE removed_at IS NULL`,
+    `CREATE TABLE target_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      target_id TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      by TEXT,
+      detail TEXT NOT NULL DEFAULT '{}'
+    )`,
+    `CREATE INDEX target_events_by_target ON target_events (target_id, id)`,
+    // The connected repository becomes one served repository with a repository-level target.
+    `INSERT INTO targets (id, kind, app_ref, installation_id, account_login, account_type, min_idle, position, created_at, created_by)
+       SELECT 'tgt_1', 'repository', 'app_1', a.installation_id, COALESCE(NULLIF(a.installation_owner, ''), substr(s.repo_full_name, 1, instr(s.repo_full_name, '/') - 1)),
+              i.account_type, 1, 1, CAST(strftime('%s','now') AS INTEGER) * 1000, 'upgrade'
+       FROM github_app a JOIN settings s ON s.id = 1 LEFT JOIN github_installations i ON i.id = a.installation_id
+       WHERE a.id = 1 AND a.installation_id IS NOT NULL AND s.repo_id IS NOT NULL AND s.repo_full_name IS NOT NULL`,
+    `INSERT INTO target_repositories (target_id, repo_id, repo_full_name, added_at, added_by, observer_complete_since, observer_behind_since, observer_swept_to)
+       SELECT t.id, s.repo_id, s.repo_full_name, t.created_at, 'upgrade', c.observer_complete_since, c.observer_behind_since, c.observer_swept_to
+       FROM targets t JOIN settings s ON s.id = 1 JOIN cloud_settings c ON c.id = 1 WHERE t.id = 'tgt_1'`,
+    `ALTER TABLE runners ADD COLUMN target_id TEXT`,
+    `ALTER TABLE runners ADD COLUMN job_repo_id INTEGER`,
+    `ALTER TABLE runners ADD COLUMN job_repo_full_name TEXT`,
+    `UPDATE runners SET target_id = 'tgt_1'
+       WHERE EXISTS (SELECT 1 FROM targets WHERE id = 'tgt_1') AND repo_id = (SELECT repo_id FROM settings WHERE id = 1)`,
+    `CREATE INDEX runners_by_target_active ON runners (target_id) WHERE state NOT IN ('finished','failed')`,
+    // The key exists once: the old row goes. The table stays, unused, for a server that is rolled back to find no App.
+    `DELETE FROM github_app`,
+  ],
 ];
+
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

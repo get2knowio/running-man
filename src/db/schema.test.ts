@@ -24,9 +24,9 @@ const tables = (db: Database) =>
 const version = (db: Database) => db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
 
 const EXPECTED = [
-  "budget_marks", "capacity", "capacity_events", "cloud_destinations", "cloud_events", "cloud_settings", "github_app", "github_installations",
+  "budget_marks", "capacity", "capacity_events", "cloud_destinations", "cloud_events", "cloud_settings", "github_app", "github_apps", "github_installations",
   "host_events", "host_offerings", "hosts", "job_observations", "pairing_codes", "reconciliations", "runner_events", "runners", "security_events", "sessions",
-  "settings", "usage_readings",
+  "settings", "target_events", "target_repositories", "targets", "usage_readings",
 ];
 
 describe("migrations", () => {
@@ -55,7 +55,9 @@ describe("migrations", () => {
     const db = openDatabase(path);
     expect(tables(db)).not.toContain("pools");
     expect(tables(db)).toContain("runners");
-    expect(db.query("SELECT app_id FROM github_app").get()).toEqual({ app_id: "42" });
+    // Since migration 9 the App is one row of several, its sealed key as it was stored.
+    expect(db.query("SELECT app_id, private_key FROM github_apps").all()).toEqual([{ app_id: "42", private_key: "encrypted" }]);
+    expect(db.query("SELECT COUNT(*) AS n FROM github_app").get()).toEqual({ n: 0 });
     expect(version(db)).toBe(SCHEMA_VERSION);
     db.close();
 
@@ -463,15 +465,15 @@ describe("migration 8 (0.6.1: extra labels chosen with a pairing)", () => {
     const tables = () =>
       JSON.stringify(db.query("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name <> 'pairing_codes' ORDER BY name").all());
     const before = tables();
-    migrate(db);
-    expect(SCHEMA_VERSION).toBe(8);
+    migrate(db, 8);
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(8);
     expect(db.query("SELECT id, name, deployment_label, extra_labels FROM pairing_codes").all()).toEqual([{ id: "p", name: "studio", deployment_label: "studio-arm", extra_labels: "[]" }]);
     expect(tables()).toBe(before);
   });
 
   test("a 0.6.0 server opened on the migrated database still writes a pairing code: the column has a default", () => {
     const db = new Database(":memory:");
-    migrate(db);
+    migrate(db, 8);
     // The statement 0.6.0 runs, which does not name the new column.
     db.run("INSERT INTO pairing_codes (id, code_hash, created_at, created_by, expires_at, name, deployment_label) VALUES ('p', 'c', 9, 'op', 99, NULL, 'x')");
     expect(db.query("SELECT extra_labels FROM pairing_codes").get()).toEqual({ extra_labels: "[]" });

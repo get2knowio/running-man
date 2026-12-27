@@ -71,31 +71,35 @@ describe("GitHub App manifest flow", () => {
     expect(h.credentials.status()).toEqual({ created: true, installed: true, owner: "octo" });
   });
 
-  test("refuses a second App unless asked to re-create it", async () => {
+  test("refuses a second App unless asked to add one; an App is never replaced (010)", async () => {
     const h = createHarness();
     const res = await h.app.request("/github-app/new", { headers: asOperator });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ error: "already_configured" });
+    const add = await h.app.request("/github-app/new?add=1", { headers: asOperator });
+    expect(add.status).toBe(200);
+    // What 0.6.x called re-creating replaced the App. Nothing does that any more.
     const recreate = await h.app.request("/github-app/new?recreate=1", { headers: asOperator });
-    expect(recreate.status).toBe(200);
+    expect(recreate.status).toBe(410);
+    expect(await recreate.text()).not.toContain("<form");
   });
 
-  test("does not replace the App while a runner is active", async () => {
+  test("a further App is added while a runner is active: nothing of the App in use is touched", async () => {
     const { h, token } = await ready();
     await launch(h, token);
-    const res = await h.app.request("/github-app/new?recreate=1", { headers: asOperator });
-    expect(res.status).toBe(409);
+    const res = await h.app.request("/github-app/new?add=1", { headers: asOperator });
+    expect(res.status).toBe(200);
   });
 
-  test("replaces the App although a container is unconfirmed: a lost Mac must not lock it", async () => {
+  test("a further App is added although a container is unconfirmed", async () => {
     const { h, token } = await ready();
     const runner = await launch(h, token);
     h.github.failing.add("deleteRunner");
     await report(h, token, runner.id, { type: "container_exited", exitCode: 1 });
-    expect((await h.app.request("/github-app/new?recreate=1", { headers: asOperator })).status).toBe(200);
+    expect((await h.app.request("/github-app/new?add=1", { headers: asOperator })).status).toBe(200);
   });
 
-  test("does not replace the App when a runner starts while GitHub is answering", async () => {
+  test("a runner that starts while GitHub is answering keeps its App: the new one is stored beside it", async () => {
     let duringConversion = async () => {};
     const { h } = await ready({
       fetch: async () => {
@@ -103,14 +107,19 @@ describe("GitHub App manifest flow", () => {
         return Response.json({ id: 9, slug: "other-app", pem: TEST_PRIVATE_KEY }, { status: 201 });
       },
     });
-    const state = stateCookie(await h.app.request("/github-app/new?recreate=1", { headers: asOperator }));
+    const before = h.db.query("SELECT * FROM github_apps").all();
+    const state = stateCookie(await h.app.request("/github-app/new?add=1", { headers: asOperator }));
     duringConversion = async () => void startOne(h);
     const res = await h.app.request(`/github-app/created?code=c&state=${state}`, {
       headers: { ...asOperator, Cookie: `rm_github_app_state=${state}` },
     });
-    expect(res.status).toBe(409);
+    expect(res.status).toBe(302);
     expect(h.credentials.slug()).toBe("running-man-test");
     expect(h.credentials.status().installed).toBe(true);
+    expect(h.credentials.installationId()).toBe(7);
+    // The first App's row is as it was, to the byte; the second is beside it.
+    expect(h.db.query("SELECT * FROM github_apps WHERE id = 'app_1'").all()).toEqual(before);
+    expect(h.credentials.apps().map((app) => app.slug)).toEqual(["running-man-test", "other-app"]);
   });
 
   test("reports a conversion that GitHub never answers", async () => {
@@ -133,7 +142,7 @@ describe("GitHub App manifest flow", () => {
 
 describe("installing the App on a further account (006)", () => {
   const headers = (value: string) => ({ ...asOperator, Cookie: `rm_github_app_state=${value}` });
-  const appRow = (h: ReturnType<typeof createHarness>) => h.db.query("SELECT * FROM github_app").all();
+  const appRow = (h: ReturnType<typeof createHarness>) => h.db.query("SELECT * FROM github_apps").all();
 
   test("starts from the existing App, with a fresh state, and touches nothing", async () => {
     const h = createHarness();
@@ -189,28 +198,37 @@ describe("installing the App on a further account (006)", () => {
     expect(h.credentials.installationId()).toBe(7);
   });
 
-  test("re-creating under an organization, as the Settings page asks for it: the form goes to that organization, and the owner is kept with the App", async () => {
+  test("adding an App under an organization, as the Settings page asks for it: the form goes to that organization, asks for the organization's runners, and the owner is kept with the App", async () => {
     const h = createHarness({ fetch: async () => Response.json({ id: 9, slug: "my-app", pem: TEST_PRIVATE_KEY }, { status: 201 }) });
-    const start = await h.app.request(newAppPath({ recreate: true, owner: "my-org" }), { headers: asOperator });
+    const start = await h.app.request(newAppPath({ add: true, owner: "my-org" }), { headers: asOperator });
     expect(start.status).toBe(200);
-    expect(await start.text()).toContain('action="https://github.com/organizations/my-org/settings/apps/new');
+    const form = await start.text();
+    expect(form).toContain('action="https://github.com/organizations/my-org/settings/apps/new');
+    expect(form).toContain("organization_self_hosted_runners&quot;:&quot;write");
     const state = stateCookie(start);
     const created = /rm_github_app_created=([^;]+)/.exec(start.headers.get("set-cookie")!)![1]!;
     const res = await h.app.request(`/github-app/created?code=c&state=${state}`, { headers: { ...asOperator, Cookie: `rm_github_app_state=${state}; rm_github_app_created=${created}` } });
     expect(res.status).toBe(302);
-    expect(h.credentials.created()).toMatchObject({ owner: "my-org" });
+    expect(h.credentials.apps().at(-1)).toMatchObject({ slug: "my-app", createdOwner: "my-org" });
+    // The App in use is the one it was.
+    expect(h.credentials.slug()).toBe("running-man-test");
   });
 
-  test("re-creating under an organization is refused like any re-creating while a runner is active, and no form is shown", async () => {
-    const { h, token } = await ready();
-    await launch(h, token);
-    const res = await h.app.request(newAppPath({ recreate: true, owner: "my-org" }), { headers: asOperator });
+  test("a person's App does not ask for an organization's permission", async () => {
+    const form = await (await createHarness().app.request(newAppPath({ add: true }), { headers: asOperator })).text();
+    expect(form).not.toContain("organization_self_hosted_runners");
+  });
+
+  test("the ninth App is refused before any form is shown", async () => {
+    const h = createHarness();
+    for (let n = 2; n <= 8; n++) h.credentials.addApp(String(100 + n), `app-${n}`, TEST_PRIVATE_KEY);
+    const res = await h.app.request(newAppPath({ add: true, owner: "my-org" }), { headers: asOperator });
     expect(res.status).toBe(409);
-    expect(await res.text()).not.toContain("<form");
+    expect(await res.json()).toMatchObject({ error: "too_many_apps" });
   });
 
-  test.each(["..%2Fevil", "two%20words", "-lead", "x".repeat(40)])("re-creating with owner=%s is refused before any form is shown", async (owner) => {
-    const res = await createHarness().app.request(`/github-app/new?recreate=1&owner=${owner}`, { headers: asOperator });
+  test.each(["..%2Fevil", "two%20words", "-lead", "x".repeat(40)])("adding with owner=%s is refused before any form is shown", async (owner) => {
+    const res = await createHarness().app.request(`/github-app/new?add=1&owner=${owner}`, { headers: asOperator });
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: "invalid_request" });
   });

@@ -1,7 +1,11 @@
 /** In-memory `GitHubPort` for tests. */
 import { variableAccessOf } from "../../shared/cloud";
 import {
+  MISSING_ORG_RUNNERS,
   MISSING_REPOSITORY,
+  ORG_RUNNERS_PERMISSION,
+  installationOf,
+  repositoryOf,
   type AccessResult,
   type AppInfo,
   type BillingUsageItem,
@@ -13,7 +17,11 @@ import {
   type JobMatch,
   type ListedJob,
   type ListedRun,
+  type Place,
+  type RateReading,
   type RepoInfo,
+  type RunnerGroupInfo,
+  type Where,
   type RunFilter,
   type RunnerStatus,
   type VariableValue,
@@ -55,13 +63,35 @@ export interface LoggedRequest {
 }
 
 /** Requests that change something on GitHub's side. */
-const WRITES: ReadonlySet<keyof GitHubPort> = new Set(["generateJitConfig", "deleteRunner", "retireIdleRunner", "setVariable", "deleteVariable", "dispatchWorkflow"]);
+const WRITES: ReadonlySet<keyof GitHubPort> = new Set([
+  "generateJitConfig",
+  "deleteRunner",
+  "retireIdleRunner",
+  "setVariable",
+  "deleteVariable",
+  "dispatchWorkflow",
+  "createRunnerGroup",
+  "setRunnerGroupRepositories",
+  "restoreRunnerGroup",
+  "deleteRunnerGroup",
+]);
 
 export interface FakeRunner extends RunnerStatus {
   name: string;
   labels: string[];
+  /** The repository it is registered for; `""` for a runner of an organization's group. */
   repoFullName: string;
+  /** Set for a runner registered at organization level: the organization and the group it is in. */
+  org?: string;
+  groupId?: number;
 }
+
+/** A runner group of an organization, as GitHub holds it. Anyone with access may change it there. */
+export interface FakeGroup extends RunnerGroupInfo {
+  org: string;
+  repositoryIds: number[];
+}
+
 
 export class FakeGitHub implements GitHubPort {
   repos: RepoInfo[] = [
@@ -71,8 +101,28 @@ export class FakeGitHub implements GitHubPort {
   access: AccessResult = { ok: true, missing: [] };
   runners = new Map<number, FakeRunner>();
   jobs = new Map<string, JobMatch>();
-  /** Every JIT registration request, in order. */
+  /** Every JIT registration request for a repository, in order. */
   jitCalls: Array<{ repoFullName: string; name: string; labels: string[] }> = [];
+  /** Every JIT registration request for an organization's group, in order. */
+  orgJitCalls: Array<{ org: string; groupId: number; name: string; labels: string[] }> = [];
+  // ── 010: several Apps, organizations, runner groups ─────────────────────────
+  /** Runner groups by id. Id 1 is every organization's default group and is never in here. */
+  groups = new Map<number, FakeGroup>();
+  /** Organizations whose plan refuses to create a runner group. */
+  groupsRefused = new Set<string>();
+  /** Installations for which every request fails, as when GitHub cannot be reached for that account alone. */
+  unreachableFor = new Set<number>();
+  /** Installations GitHub is limiting: asked too often, which is not a refusal. */
+  rateLimitedFor = new Set<number>();
+  /** What GitHub last said of each installation's allowance. */
+  rates = new Map<number, RateReading>();
+  /** Registrations of further Apps, by the local reference the store gave them. */
+  appsByRef = new Map<string, AppInfo>();
+  /** The reference of the App of requests that name none. The test support points it at the credential store. */
+  primaryAppRef: () => string | undefined = () => undefined;
+  /** Which repository each job a runner took belongs to, when `matchJobs` assigned it. */
+  private jobRepo = new Map<string, string>();
+  private nextGroupId = 2;
   deleteCalls: number[] = [];
   listCalls = 0;
   repoCalls = 0;
@@ -146,12 +196,41 @@ export class FakeGitHub implements GitHubPort {
     return this.log.filter((entry) => WRITES.has(entry.method));
   }
 
-  private guard(method: keyof GitHubPort) {
+  private guard(method: keyof GitHubPort, installationId?: number) {
     if (this.unreachable || this.failing.has(method)) throw Object.assign(new Error(`GitHub ${method} failed`), { status: 500 });
+    // A request that names its installation is answered as GitHub answers that installation.
+    if (installationId === undefined) return;
+    if (this.unreachableFor.has(installationId)) throw Object.assign(new Error(`GitHub ${method} failed`), { status: 500 });
+    if (this.rateLimitedFor.has(installationId)) {
+      throw Object.assign(new Error("API rate limit exceeded"), { status: 403, response: { headers: { "retry-after": "60" } } });
+    }
+    const installation = this.installation(installationId);
+    // No token is issued for an installation that is suspended or gone.
+    if (!installation || installation.suspended) throw Object.assign(new Error("Bad credentials"), { status: 401 });
+  }
+
+  /** The same for a method that answers rather than throws. */
+  private refusedFor(method: keyof GitHubPort, installationId: number): GitHubRefusal | null {
+    if (this.unreachable || this.failing.has(method) || this.unreachableFor.has(installationId)) return { ok: false, failure: "unreachable" };
+    if (this.rateLimitedFor.has(installationId)) return { ok: false, failure: "rate_limited" };
+    if (this.notPermitted.has(method)) return { ok: false, failure: "not_permitted" };
+    const installation = this.installation(installationId);
+    if (!installation || installation.suspended) return { ok: false, failure: "gone", credential: true };
+    return null;
+  }
+
+  private orgRunners(installationId: number): boolean {
+    return this.installation(installationId)?.permissions[ORG_RUNNERS_PERMISSION] === "write";
+  }
+
+  /** Every repository GitHub knows, of every installation. */
+  allRepos(): RepoInfo[] {
+    return [...this.repos, ...[...this.reposOf.values()].flat()];
   }
 
   /** The answer of a 006 method that is switched to fail, or null to go on. */
-  private refusal(method: keyof GitHubPort): GitHubRefusal | null {
+  private refusal(method: keyof GitHubPort, installationId?: number): GitHubRefusal | null {
+    if (installationId !== undefined) return this.refusedFor(method, installationId);
     if (this.unreachable || this.failing.has(method)) return { ok: false, failure: "unreachable" };
     if (this.notPermitted.has(method)) return { ok: false, failure: "not_permitted" };
     const installation = this.installation(this.inUse());
@@ -171,90 +250,301 @@ export class FakeGitHub implements GitHubPort {
 
   async listPrivateRepos(installationId?: number) {
     this.note("listPrivateRepos", installationId);
-    this.guard("listPrivateRepos");
+    this.guard("listPrivateRepos", installationId);
     return this.reposFor(installationId).filter((repo) => repo.private);
+  }
+
+  async listRepos(installationId?: number) {
+    this.note("listRepos", installationId);
+    this.guard("listRepos", installationId);
+    return this.reposFor(installationId).map((repo) => ({ ...repo }));
+  }
+
+  async installationPermissions(installationId: number): Promise<GitHubResult<Record<string, string>>> {
+    // Read from the installation's token: not a request of the rate limit.
+    const refused = this.refusedFor("installationPermissions", installationId);
+    if (refused) return refused;
+    return { ok: true, value: { ...this.installation(installationId)!.permissions } };
   }
 
   async getRepo(repoId: number, installationId?: number) {
     this.repoCalls++;
     this.note("getRepo", installationId);
-    this.guard("getRepo");
+    this.guard("getRepo", installationId);
     return this.reposFor(installationId).find((repo) => repo.id === repoId) ?? null;
   }
 
   async checkRunnerAccess(repoFullName: string, installationId?: number) {
     this.note("checkRunnerAccess", installationId);
-    this.guard("checkRunnerAccess");
+    this.guard("checkRunnerAccess", installationId);
     if (!this.reposFor(installationId).some((repo) => repo.fullName === repoFullName)) return { ok: false, missing: [MISSING_REPOSITORY] };
     return this.access;
   }
 
-  async generateJitConfig(repoFullName: string, runner: { name: string; labels: string[] }) {
+  /** The runners a place lists: a repository's own, or those of an organization's group. */
+  private runnersAt(where: Where): FakeRunner[] {
+    const all = [...this.runners.values()];
+    if (typeof where !== "string" && where.kind === "organization") return all.filter((runner) => runner.org === where.org && runner.groupId === where.groupId);
+    return all.filter((runner) => !runner.org && runner.repoFullName === repositoryOf(where));
+  }
+
+  /** A runner by its id, as far as the place asked through can see it: ids mean something only where they were given. */
+  private runnerAt(where: Where, runnerId: number): FakeRunner | undefined {
+    const runner = this.runners.get(runnerId);
+    if (!runner) return undefined;
+    if (typeof where === "string") return runner;
+    if (where.kind === "organization") return runner.org === where.org ? runner : undefined;
+    return where.installationId === undefined || (!runner.org && runner.repoFullName === where.repoFullName) ? runner : undefined;
+  }
+
+  async generateJitConfig(where: Where, runner: { name: string; labels: string[] }) {
+    const installationId = installationOf(where);
+    this.note("generateJitConfig", installationId);
+    if (typeof where !== "string" && where.kind === "organization") {
+      this.orgJitCalls.push({ org: where.org, groupId: where.groupId, ...runner });
+      this.guard("generateJitConfig", installationId);
+      // As GitHub's permission tables say: organization-level registration needs the organization permission.
+      if (!this.orgRunners(where.installationId)) throw Object.assign(new Error("Resource not accessible by integration"), { status: 403 });
+      const group = this.groups.get(where.groupId);
+      if (!group || group.org !== where.org) throw Object.assign(new Error("Not Found"), { status: 404 });
+      const runnerId = this.nextRunnerId++;
+      this.runners.set(runnerId, { id: runnerId, repoFullName: "", org: where.org, groupId: where.groupId, ...runner, status: "offline", busy: false });
+      await this.duringJit?.();
+      return { jitConfig: `fake-jit-config-for-${runner.name}`, runnerId };
+    }
+    const repoFullName = repositoryOf(where)!;
     this.jitCalls.push({ repoFullName, ...runner });
-    this.note("generateJitConfig");
-    this.guard("generateJitConfig");
+    this.guard("generateJitConfig", installationId);
     const runnerId = this.nextRunnerId++;
     this.runners.set(runnerId, { id: runnerId, repoFullName, ...runner, status: "offline", busy: false });
     await this.duringJit?.();
     return { jitConfig: `fake-jit-config-for-${runner.name}`, runnerId };
   }
 
-  async getRunner(_repoFullName: string, runnerId: number) {
-    this.note("getRunner");
-    this.guard("getRunner");
-    const runner = this.runners.get(runnerId);
+  async getRunner(where: Where, runnerId: number) {
+    this.note("getRunner", installationOf(where));
+    this.guard("getRunner", installationOf(where));
+    const runner = this.runnerAt(where, runnerId);
     return runner ? { id: runner.id, status: runner.status, busy: runner.busy } : null;
   }
 
-  async deleteRunner(_repoFullName: string, runnerId: number) {
+  async deleteRunner(where: Where, runnerId: number) {
     this.deleteCalls.push(runnerId);
-    this.note("deleteRunner");
-    this.guard("deleteRunner");
-    this.runners.delete(runnerId);
+    this.note("deleteRunner", installationOf(where));
+    this.guard("deleteRunner", installationOf(where));
+    if (this.runnerAt(where, runnerId)) this.runners.delete(runnerId);
   }
 
-  async findRunnerId(_repoFullName: string, runnerName: string) {
-    this.note("findRunnerId");
-    this.guard("findRunnerId");
-    return [...this.runners.values()].find((runner) => runner.name === runnerName)?.id ?? null;
+  async findRunnerId(where: Where, runnerName: string) {
+    this.note("findRunnerId", installationOf(where));
+    this.guard("findRunnerId", installationOf(where));
+    const pool = typeof where === "string" ? [...this.runners.values()] : this.runnersAt(where);
+    return pool.find((runner) => runner.name === runnerName)?.id ?? null;
   }
 
-  async findJobForRunner(_repoFullName: string, runnerName: string) {
-    this.note("findJobForRunner");
-    this.guard("findJobForRunner");
+  async findJobForRunner(where: Where, runnerName: string) {
+    this.note("findJobForRunner", installationOf(where));
+    this.guard("findJobForRunner", installationOf(where));
+    return this.jobIn(where, runnerName);
+  }
+
+  /** The job a runner took, when it is a job of the repository asked about. */
+  private jobIn(where: Where, runnerName: string): JobMatch | null {
+    const repo = this.jobRepo.get(runnerName);
+    if (repo !== undefined && repo !== repositoryOf(where)) return null;
     return this.jobs.get(runnerName) ?? null;
   }
 
-  async listRunners(repoFullName: string) {
+  async listRunners(where: Where) {
     this.listCalls++;
-    this.note("listRunners");
-    this.guard("listRunners");
-    return [...this.runners.values()]
-      .filter((runner) => runner.repoFullName === repoFullName)
-      .map(({ id, name, status, busy }) => ({ id, name, status, busy }));
+    this.note("listRunners", installationOf(where));
+    this.guard("listRunners", installationOf(where));
+    if (typeof where !== "string" && where.kind === "organization") {
+      if (!this.orgRunners(where.installationId)) throw Object.assign(new Error("Resource not accessible by integration"), { status: 403 });
+      if (!this.groups.has(where.groupId)) throw Object.assign(new Error("Not Found"), { status: 404 });
+    }
+    return this.runnersAt(where).map(({ id, name, status, busy }) => ({ id, name, status, busy }));
   }
 
-  async retireIdleRunner(repoFullName: string, runnerId: number): Promise<"retired" | "busy"> {
-    this.retireCalls.push({ repoFullName, runnerId });
-    this.note("retireIdleRunner");
-    this.guard("retireIdleRunner");
-    const runner = this.runners.get(runnerId);
+  async retireIdleRunner(where: Where, runnerId: number): Promise<"retired" | "busy"> {
+    this.retireCalls.push({ repoFullName: repositoryOf(where) ?? "", runnerId });
+    this.note("retireIdleRunner", installationOf(where));
+    this.guard("retireIdleRunner", installationOf(where));
+    const runner = this.runnerAt(where, runnerId);
     if (runner) this.beforeRetire?.(runner);
     // As GitHub is assumed to: a runner executing a job cannot be removed.
-    if (this.runners.get(runnerId)?.busy) return "busy";
-    this.runners.delete(runnerId);
+    if (this.runnerAt(where, runnerId)?.busy) return "busy";
+    if (this.runnerAt(where, runnerId)) this.runners.delete(runnerId);
     return "retired";
   }
 
-  async findJobsForRunners(_repoFullName: string, runnerNames: string[]) {
-    this.note("findJobsForRunners");
-    this.guard("findJobsForRunners");
+  async findJobsForRunners(where: Where, runnerNames: string[]) {
+    this.note("findJobsForRunners", installationOf(where));
+    this.guard("findJobsForRunners", installationOf(where));
     const found = new Map<string, JobMatch>();
     for (const name of runnerNames) {
-      const job = this.jobs.get(name);
+      const job = this.jobIn(where, name);
       if (job) found.set(name, job);
     }
     return found;
+  }
+
+  // ── Runner groups (010) ─────────────────────────────────────────────────────
+
+  private groupAnswer<T>(method: keyof GitHubPort, installationId: number, org: string, groupId: number | null, run: (group: FakeGroup | null) => GitHubResult<T>): GitHubResult<T> {
+    this.note(method, installationId);
+    const refused = this.refusedFor(method, installationId);
+    if (refused) return refused;
+    if (!this.orgRunners(installationId) || this.installation(installationId)!.account !== org) return { ok: false, failure: "not_permitted" };
+    const group = groupId === null ? null : (this.groups.get(groupId) ?? null);
+    return run(group && group.org === org ? group : null);
+  }
+
+  private static info = ({ id, name, visibility, allowsPublicRepositories, restrictedToWorkflows, isDefault, inherited }: FakeGroup): RunnerGroupInfo => ({
+    id,
+    name,
+    visibility,
+    allowsPublicRepositories,
+    restrictedToWorkflows,
+    isDefault,
+    inherited,
+  });
+
+  async createRunnerGroup(installationId: number, org: string, group: { name: string; repositoryIds: number[] }): Promise<GitHubResult<RunnerGroupInfo>> {
+    return this.groupAnswer("createRunnerGroup", installationId, org, null, () => {
+      // A plan that does not offer runner groups refuses, whatever the App was granted.
+      if (this.groupsRefused.has(org)) return { ok: false, failure: "not_permitted" };
+      if ([...this.groups.values()].some((existing) => existing.org === org && existing.name === group.name)) return { ok: false, failure: "not_permitted" };
+      const created: FakeGroup = {
+        id: this.nextGroupId++,
+        org,
+        name: group.name,
+        visibility: "selected",
+        allowsPublicRepositories: false,
+        restrictedToWorkflows: false,
+        isDefault: false,
+        inherited: false,
+        repositoryIds: [...group.repositoryIds],
+      };
+      this.groups.set(created.id, created);
+      return { ok: true, value: FakeGitHub.info(created) };
+    });
+  }
+
+  async getRunnerGroup(installationId: number, org: string, groupId: number): Promise<GitHubResult<RunnerGroupInfo | null>> {
+    return this.groupAnswer("getRunnerGroup", installationId, org, groupId, (group) => ({ ok: true, value: group ? FakeGitHub.info(group) : null }));
+  }
+
+  async listRunnerGroups(installationId: number, org: string): Promise<GitHubResult<Array<{ id: number; name: string }>>> {
+    return this.groupAnswer("listRunnerGroups", installationId, org, null, () => ({
+      ok: true,
+      value: [{ id: 1, name: "Default" }, ...[...this.groups.values()].filter((group) => group.org === org).map(({ id, name }) => ({ id, name }))],
+    }));
+  }
+
+  async listRunnerGroupRepositories(installationId: number, org: string, groupId: number): Promise<GitHubResult<number[]>> {
+    return this.groupAnswer("listRunnerGroupRepositories", installationId, org, groupId, (group) => (group ? { ok: true, value: [...group.repositoryIds] } : { ok: false, failure: "gone" }));
+  }
+
+  async setRunnerGroupRepositories(installationId: number, org: string, groupId: number, repositoryIds: number[]): Promise<GitHubResult<null>> {
+    return this.groupAnswer("setRunnerGroupRepositories", installationId, org, groupId, (group) => {
+      if (!group) return { ok: false, failure: "gone" };
+      group.repositoryIds = [...repositoryIds];
+      return { ok: true, value: null };
+    });
+  }
+
+  async restoreRunnerGroup(installationId: number, org: string, groupId: number): Promise<GitHubResult<null>> {
+    return this.groupAnswer("restoreRunnerGroup", installationId, org, groupId, (group) => {
+      if (!group) return { ok: false, failure: "gone" };
+      Object.assign(group, { visibility: "selected", allowsPublicRepositories: false, restrictedToWorkflows: false });
+      return { ok: true, value: null };
+    });
+  }
+
+  async deleteRunnerGroup(installationId: number, org: string, groupId: number): Promise<GitHubResult<null>> {
+    return this.groupAnswer("deleteRunnerGroup", installationId, org, groupId, (group) => {
+      if (group) {
+        // GitHub moves a deleted group's runners to the default group; here they simply stop being listed in it.
+        for (const runner of this.runners.values()) if (runner.groupId === group.id) runner.groupId = 1;
+        this.groups.delete(group.id);
+      }
+      return { ok: true, value: null };
+    });
+  }
+
+  rateOf(installationId?: number): RateReading | null {
+    return this.rates.get(installationId ?? this.inUse()) ?? null;
+  }
+
+  // ── Which runner may take which job (010) ───────────────────────────────────
+
+  /** Whether a job of this repository may be given to this runner: by where the runner is registered, never by its name. */
+  reaches(runner: FakeRunner, repoFullName: string): boolean {
+    if (!runner.org) return runner.repoFullName === repoFullName;
+    const repo = this.allRepos().find((candidate) => candidate.fullName === repoFullName);
+    const group = runner.groupId === undefined ? undefined : this.groups.get(runner.groupId);
+    if (!repo || !group || repoFullName.split("/")[0] !== runner.org) return false;
+    if (!repo.private && !group.allowsPublicRepositories) return false;
+    return group.visibility === "all" || (group.visibility === "selected" && group.repositoryIds.includes(repo.id));
+  }
+
+  /**
+   * GitHub gives each waiting job, oldest first, to an idle online runner that carries every label it asks for
+   * AND that its repository can reach. Returns what was assigned.
+   */
+  matchJobs(): Array<{ jobId: number; runnerName: string; repoFullName: string }> {
+    const assigned: Array<{ jobId: number; runnerName: string; repoFullName: string }> = [];
+    const waiting = [...this.workflowJobs.values()].filter((job) => job.status === "queued").sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
+    for (const job of waiting) {
+      const runner = [...this.runners.values()].find(
+        (candidate) =>
+          candidate.status === "online" &&
+          !candidate.busy &&
+          job.labels.every((label) => label.toLowerCase() === "self-hosted" || candidate.labels.some((own) => own.toLowerCase() === label.toLowerCase())) &&
+          this.reaches(candidate, job.repoFullName)
+      );
+      if (!runner) continue;
+      runner.busy = true;
+      const group = runner.groupId === undefined ? undefined : this.groups.get(runner.groupId);
+      this.assign(job.id, { id: runner.id, name: runner.name, group: group?.name });
+      this.jobs.set(runner.name, { runId: job.runId, jobId: job.id, url: job.htmlUrl ?? "", conclusion: null });
+      this.jobRepo.set(runner.name, job.repoFullName);
+      assigned.push({ jobId: job.id, runnerName: runner.name, repoFullName: job.repoFullName });
+    }
+    return assigned;
+  }
+
+  /** A job a runner took through `matchJobs` ends, and GitHub removes its one-job runner. */
+  finishJob(jobId: number, conclusion = "success") {
+    const job = this.workflowJobs.get(jobId)!;
+    this.complete(jobId, conclusion);
+    if (job.runnerName) {
+      const match = this.jobs.get(job.runnerName);
+      if (match) this.jobs.set(job.runnerName, { ...match, conclusion });
+      const runner = [...this.runners.values()].find((candidate) => candidate.name === job.runnerName);
+      if (runner) this.runners.delete(runner.id);
+    }
+  }
+
+  /** An account installs a further App: its installation, its repositories and, for an organization, what it granted. */
+  addInstallation(installation: Partial<InstallationInfo> & { id: number; account: string }, repos: RepoInfo[] = []) {
+    this.installations.push({
+      accountType: "Organization",
+      repositorySelection: "selected",
+      permissions: { ...RUNNER_PERMISSIONS },
+      suspended: false,
+      htmlUrl: `https://github.com/settings/installations/${installation.id}`,
+      ...installation,
+    });
+    this.reposOf.set(installation.id, repos);
+  }
+
+  /** What the organization approved for self-hosted runners at organization level. */
+  grantOrgRunners(installationId = this.installations[0]!.id, granted = true) {
+    const permissions = this.installation(installationId)!.permissions;
+    if (granted) permissions[ORG_RUNNERS_PERMISSION] = "write";
+    else delete permissions[ORG_RUNNERS_PERMISSION];
   }
 
   // ── 006 ────────────────────────────────────────────────────────────────────
@@ -300,9 +590,9 @@ export class FakeGitHub implements GitHubPort {
     return { ok: true, value: null };
   }
 
-  async listRuns(repoFullName: string, filter: RunFilter): Promise<GitHubResult<ListedRun[]>> {
-    this.note("listRuns");
-    const refused = this.refusal("listRuns");
+  async listRuns(repoFullName: string, filter: RunFilter, installationId?: number): Promise<GitHubResult<ListedRun[]>> {
+    this.note("listRuns", installationId);
+    const refused = this.refusal("listRuns", installationId);
     if (refused) return refused;
     const runs = [...this.workflowRuns.values()].filter((run) => run.repoFullName === repoFullName);
     const wanted = "status" in filter ? runs.filter((run) => run.status === filter.status) : runs.filter((run) => run.status === "completed" && run.createdAt >= filter.completedSince);
@@ -311,9 +601,9 @@ export class FakeGitHub implements GitHubPort {
     return wanted.length > page.length ? { ok: true, value: page, truncated: true } : { ok: true, value: page };
   }
 
-  async listRunJobs(repoFullName: string, runId: number): Promise<GitHubResult<ListedJob[]>> {
-    this.note("listRunJobs");
-    const refused = this.refusal("listRunJobs");
+  async listRunJobs(repoFullName: string, runId: number, installationId?: number): Promise<GitHubResult<ListedJob[]>> {
+    this.note("listRunJobs", installationId);
+    const refused = this.refusal("listRunJobs", installationId);
     if (refused) return refused;
     const jobs = [...this.workflowJobs.values()].filter((job) => job.repoFullName === repoFullName && job.runId === runId);
     const page = jobs.slice(0, this.jobsPage).map(({ repoFullName: _repo, ...job }) => ({ ...job, labels: [...job.labels] }));
@@ -370,16 +660,21 @@ export class FakeGitHub implements GitHubPort {
     return { ok: true };
   }
 
-  async listInstallations(): Promise<GitHubResult<InstallationInfo[]>> {
+  /** An installation is listed only through the App it belongs to; one that names no App is the first App's. */
+  async listInstallations(appRef?: string): Promise<GitHubResult<InstallationInfo[]>> {
     this.note("listInstallations");
     if (this.unreachable || this.failing.has("listInstallations")) return { ok: false, failure: "unreachable" };
-    return { ok: true, value: this.installations.map((entry) => ({ ...entry, permissions: { ...entry.permissions } })) };
+    const ref = appRef ?? this.primaryAppRef();
+    const further = ref !== undefined && this.appsByRef.has(ref);
+    const mine = this.installations.filter((entry) => (entry.appRef === undefined ? !further : entry.appRef === ref));
+    return { ok: true, value: mine.map((entry) => ({ ...entry, ...(ref === undefined ? {} : { appRef: ref }), permissions: { ...entry.permissions } })) };
   }
 
-  async getApp(): Promise<GitHubResult<AppInfo>> {
+  async getApp(appRef?: string): Promise<GitHubResult<AppInfo>> {
     this.note("getApp");
     if (this.unreachable || this.failing.has("getApp")) return { ok: false, failure: "unreachable" };
-    return { ok: true, value: { ...this.app, permissions: { ...this.app.permissions } } };
+    const app = this.appsByRef.get(appRef ?? this.primaryAppRef() ?? "") ?? this.app;
+    return { ok: true, value: { ...app, permissions: { ...app.permissions } } };
   }
 
   // ── Test controls ──────────────────────────────────────────────────────────

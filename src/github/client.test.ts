@@ -195,21 +195,34 @@ describe("Octokit GitHubPort", () => {
 });
 
 describe("no rerun capability", () => {
-  test("the only requests that change anything are a registration and its removal, the one switch variable, and the dispatch of the heartbeat workflow", async () => {
+  test("the only requests that change anything are a registration and its removal (of a repository or of an organization's group), that one runner group, the one switch variable, and the dispatch of the heartbeat workflow", async () => {
     const source = await Bun.file(new URL("./client.ts", import.meta.url)).text();
     const routes = [...source.matchAll(/"(GET|POST|PUT|PATCH|DELETE) (\/[^"]*)"/g)].map(([, method, path]) => `${method} ${path}`);
     expect(routes.length).toBeGreaterThan(5);
     expect([...new Set(routes.filter((route) => !route.startsWith("GET ")))].sort()).toEqual([
+      // 0.7.0: the runner group Running Man created in an organization, its members, and the runners registered into it.
+      "DELETE /orgs/{org}/actions/runner-groups/{runner_group_id}",
+      "DELETE /orgs/{org}/actions/runners/{runner_id}",
       "DELETE /repos/{owner}/{repo}/actions/runners/{runner_id}",
       "DELETE /repos/{owner}/{repo}/actions/variables/{name}",
+      "PATCH /orgs/{org}/actions/runner-groups/{runner_group_id}",
       "PATCH /repos/{owner}/{repo}/actions/variables/{name}",
+      "POST /orgs/{org}/actions/runner-groups",
+      "POST /orgs/{org}/actions/runners/generate-jitconfig",
       "POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig",
       "POST /repos/{owner}/{repo}/actions/variables",
       // 0.6.0: one workflow file, named by the operator, is dispatched. Nothing else under /actions/workflows is written.
       "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches",
+      "PUT /orgs/{org}/actions/runner-groups/{runner_group_id}/repositories",
     ]);
-    // Nothing that cancels, re-runs or deletes a run or a job, and nothing on secrets, organization or environment variables.
-    expect(routes.filter((route) => /cancel|rerun|secrets|\/orgs\/|environments/.test(route))).toEqual([]);
+    // Nothing that cancels, re-runs or deletes a run or a job, and nothing on secrets or environment variables.
+    expect(routes.filter((route) => /cancel|rerun|secrets|environments/.test(route))).toEqual([]);
+    // Of an organization, only its self-hosted runners and runner groups: no members, no settings, no organization variables.
+    expect(routes.filter((route) => route.includes("/orgs/") && !/ \/orgs\/\{org\}\/actions\/(runners|runner-groups)(\/|$)/.test(route))).toEqual([]);
+    // A group is never opened: no request here can say "all repositories" or allow public ones.
+    expect(source).not.toMatch(/visibility:\s*"(all|private)"/);
+    expect(source).not.toMatch(/allows_public_repositories:\s*true/);
+    expect(source.match(/visibility:\s*"selected"/g)?.length).toBe(2);
     // "Actions: write" would also allow these. They are not here.
     expect(routes.filter((route) => /\/(enable|disable|approve|force-cancel|logs)\b/.test(route) || /^(DELETE|PUT|PATCH) .*\/actions\/(runs|workflows)/.test(route))).toEqual([]);
   });

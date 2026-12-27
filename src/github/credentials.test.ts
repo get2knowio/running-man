@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createCipheriv, createHash, generateKeyPairSync, randomBytes } from "crypto";
 import { openDatabase } from "../db/schema";
-import { createCredentialStore, createSecretBox } from "./credentials";
+import { AppCeilingError, AppExistsError, createCredentialStore, createSecretBox } from "./credentials";
 
 const { privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -104,10 +104,10 @@ describe("the secret box", () => {
     expect(createSecretBox("right-secret").open(sealedBy040("right-secret", "a private key"))).toBe("a private key");
     const { db, credentials, requests } = store();
     credentials.saveApp("42", "my-app", privateKey);
-    const stored = db.query<{ private_key: string }, []>("SELECT private_key FROM github_app").get()!.private_key;
+    const stored = db.query<{ private_key: string }, []>("SELECT private_key FROM github_apps").get()!.private_key;
     expect(createSecretBox("right-secret").open(stored)).toBe(privateKey);
     // A key written by 0.4.0's code signs requests in this release.
-    db.run("UPDATE github_app SET private_key = ?", [sealedBy040("right-secret", privateKey)]);
+    db.run("UPDATE github_apps SET private_key = ?", [sealedBy040("right-secret", privateKey)]);
     credentials.saveInstallation(7, "owner");
     await credentials.installationToken();
     expect(requests).toHaveLength(1);
@@ -137,7 +137,7 @@ describe("the secret box", () => {
 });
 
 describe("installations of the App", () => {
-  function multi(respond: (path: string, method: string) => Response | null = () => null) {
+  function multi(respond: (path: string, method: string, init?: RequestInit) => Response | null = () => null) {
     const db = openDatabase(":memory:");
     const requests: Array<{ path: string; method: string }> = [];
     let minted = 0;
@@ -149,7 +149,7 @@ describe("installations of the App", () => {
         const path = new URL(url).pathname + new URL(url).search;
         const method = init?.method ?? "GET";
         requests.push({ path, method });
-        const custom = respond(path, method);
+        const custom = respond(path, method, init);
         if (custom) return custom;
         return Response.json({ token: `token-${++minted}-for-${path.split("/")[3]}`, expires_at: new Date(1_000_000 + 3_600_000).toISOString(), permissions: {} });
       },
@@ -201,8 +201,8 @@ describe("installations of the App", () => {
         : null
     );
     expect(await credentials.listInstallations()).toEqual([
-      { id: 7, account: "octo", accountType: "Organization", repositorySelection: "selected", permissions: { administration: "write" }, suspended: false, htmlUrl: "https://github.com/organizations/octo/settings/installations/7" },
-      { id: 9, account: "alice", accountType: "User", repositorySelection: "all", permissions: {}, suspended: true, htmlUrl: "https://github.com/settings/installations/9" },
+      { id: 7, account: "octo", accountType: "Organization", repositorySelection: "selected", permissions: { administration: "write" }, suspended: false, htmlUrl: "https://github.com/organizations/octo/settings/installations/7", appRef: "app_1" },
+      { id: 9, account: "alice", accountType: "User", repositorySelection: "all", permissions: {}, suspended: true, htmlUrl: "https://github.com/settings/installations/9", appRef: "app_1" },
     ]);
     expect(requests).toEqual([{ path: "/app/installations?per_page=100&page=1", method: "GET" }]);
   });
@@ -214,14 +214,48 @@ describe("installations of the App", () => {
     expect(await credentials.appInfo()).toEqual({ slug: "my-app", owner: "octo", ownerType: "Organization", permissions: { administration: "write", actions_variables: "write" } });
   });
 
-  test("using an installation accepts it; replacing the App forgets the installations of the old one", () => {
+  test("using an installation accepts it; a further App is stored beside the first and forgets nothing (010)", () => {
     const { db, credentials } = multi();
     expect(credentials.installationId()).toBe(7);
     expect(db.query("SELECT id, account_login, accepted_by FROM github_installations").all()).toEqual([{ id: 7, account_login: "owner", accepted_by: "operator" }]);
     expect(credentials.created()).toEqual({ public: null, owner: null });
-    credentials.saveApp("43", "other-app", privateKey, { public: false, owner: "octo" });
-    expect(credentials.installationId()).toBeNull();
-    expect(db.query("SELECT id FROM github_installations").all()).toEqual([]);
-    expect(credentials.created()).toEqual({ public: false, owner: "octo" });
+    const first = db.query("SELECT * FROM github_apps").all();
+    const ref = credentials.addApp("43", "other-app", privateKey, { public: false, owner: "octo" });
+    // The installation in use, its App and its record are what they were.
+    expect(credentials.installationId()).toBe(7);
+    expect(credentials.slug()).toBe("my-app");
+    expect(db.query("SELECT * FROM github_apps WHERE id <> ?").all(ref)).toEqual(first);
+    expect(db.query("SELECT id, app_ref FROM github_installations").all()).toEqual([{ id: 7, app_ref: "app_1" }]);
+    expect(credentials.apps().map(({ id, appId, slug, createdOwner }) => ({ id, appId, slug, createdOwner }))).toEqual([
+      { id: "app_1", appId: "42", slug: "my-app", createdOwner: null },
+      { id: ref, appId: "43", slug: "other-app", createdOwner: "octo" },
+    ]);
+    // The same App twice, and a ninth App, are refused.
+    expect(() => credentials.addApp("43", "other-app", privateKey)).toThrow(AppExistsError);
+    for (let n = 3; n <= 8; n++) credentials.addApp(String(40 + n + 10), `app-${n}`, privateKey);
+    expect(() => credentials.addApp("99", "ninth", privateKey)).toThrow(AppCeilingError);
+  });
+
+  test("each installation's token is asked for with its own App's credentials, and removing an App erases its key", async () => {
+    const asked: Array<{ path: string; issuer: string }> = [];
+    const { db, credentials } = multi((path, _method, init) => {
+      const token = String((init?.headers as Record<string, string>).Authorization).split(" ")[1]!;
+      asked.push({ path, issuer: JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString()).iss });
+      return null;
+    });
+    const ref = credentials.addApp("43", "other-app", privateKey);
+    credentials.recordInstallation(9, "other", "Organization", "op", ref);
+    await credentials.installationToken();
+    await credentials.installationToken(9);
+    expect(asked).toEqual([
+      { path: "/app/installations/7/access_tokens", issuer: "42" },
+      { path: "/app/installations/9/access_tokens", issuer: "43" },
+    ]);
+    credentials.removeApp(ref, "op");
+    expect(credentials.apps().map((app) => app.id)).toEqual(["app_1"]);
+    expect(db.query("SELECT private_key, removed_by FROM github_apps WHERE id = ?").get(ref)).toEqual({ private_key: "", removed_by: "op" });
+    await expect(credentials.installationToken(9)).rejects.toThrow();
+    // The other App still answers.
+    expect(credentials.installationId()).toBe(7);
   });
 });
