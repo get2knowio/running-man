@@ -9,7 +9,7 @@ async function refusedWith(response: Response | Promise<Response>, status: numbe
   expect(await res.json()).toMatchObject(body);
 }
 
-describe("PUT /api/hosts/:hostId/offerings/:offering/capacity", () => {
+describe("PUT /api/hosts/:hostId/offerings/:os/:arch/:method/capacity", () => {
   test("needs a paired host and, to enable, a repository", async () => {
     const h = createHarness();
     await refusedWith(setCapacity(h, { enabled: true }), 404, { error: "host_not_found" });

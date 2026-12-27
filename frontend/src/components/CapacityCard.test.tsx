@@ -14,7 +14,7 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-const BASE = '/api/hosts/host_1/offerings/linux%2Farm64%2Fdocker-container'
+const BASE = '/api/hosts/host_1/offerings/linux/arm64/docker-container'
 /** The capacity of the first offering of the first host, as the host's card shows it. */
 function First() {
   const host = useAppState().snapshot!.hosts[0]!
@@ -218,7 +218,7 @@ describe('CapacityCard', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
     expect(screen.getByRole('note', { name: 'Runner isolation' })).toHaveTextContent('Whether runners on this host can reach each other')
     fireEvent.click(button('Set capacity'))
-    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/hosts/host_2/offerings/linux%2Fx64%2Fdocker-container/capacity', { method: 'PUT', body: '{"target":2}' }))
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/hosts/host_2/offerings/linux/x64/docker-container/capacity', { method: 'PUT', body: '{"target":2}' }))
   })
 })
 

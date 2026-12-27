@@ -196,16 +196,16 @@ export function soleHost(db: AppDeps["db"]): Host | null {
 
 const NO_HOST = "host_none";
 const offeringSegment = (h: Harness, hostId: string | undefined) =>
-  encodeURIComponent(hostId ? primaryOffering(h.db, hostId) : LINUX_ARM64);
+  (hostId ? primaryOffering(h.db, hostId) : LINUX_ARM64).split("/").map(encodeURIComponent).join("/");
 
 /** The routes of the one paired host (or of the host named). With no host they name one that does not exist. */
 export const hostPath = (h: Harness, hostId = soleHost(h.db)?.id) => `/api/hosts/${hostId ?? NO_HOST}`;
 export const revokePath = (h: Harness, hostId = soleHost(h.db)?.id) => `${hostPath(h, hostId)}/revoke`;
 export const evidencePath = (h: Harness, hostId = soleHost(h.db)?.id) => `${hostPath(h, hostId)}/evidence`;
 export const capacityPath = (h: Harness, hostId = soleHost(h.db)?.id, offering?: string) =>
-  `${hostPath(h, hostId)}/offerings/${offering ? encodeURIComponent(offering) : offeringSegment(h, hostId)}/capacity`;
+  `${hostPath(h, hostId)}/offerings/${offering ? offering.split("/").map(encodeURIComponent).join("/") : offeringSegment(h, hostId)}/capacity`;
 export const retryPath = (h: Harness, hostId = soleHost(h.db)?.id, offering?: string) =>
-  `${hostPath(h, hostId)}/offerings/${offering ? encodeURIComponent(offering) : offeringSegment(h, hostId)}/retry`;
+  `${hostPath(h, hostId)}/offerings/${offering ? offering.split("/").map(encodeURIComponent).join("/") : offeringSegment(h, hostId)}/retry`;
 
 export async function selectRepo(h: Harness, repoId = 1) {
   const res = await h.operator("PUT", "/api/github/repo", { repoId });

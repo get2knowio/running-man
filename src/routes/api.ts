@@ -386,10 +386,10 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   });
 
   // Releases the hold of one offering for one attempt.
-  api.post("/hosts/:hostId/offerings/:offering/retry", async (c) => {
+  api.post("/hosts/:hostId/offerings/:os/:arch/:method/retry", async (c) => {
     const operator = c.get("session").userId;
     const host = hostOf(c.req.param("hostId"));
-    const state = offeringOf(host, c.req.param("offering"));
+    const state = offeringOf(host, `${c.req.param("os")}/${c.req.param("arch")}/${c.req.param("method")}`);
     if (releaseHold(core, host.id, state.key, "operator", operator)) {
       requestCheck(core.db, host.id, core.clock.now());
       core.sent.delete(`check:${host.id}`);
@@ -410,10 +410,10 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   });
 
   // States what should be true of one offering of one host.
-  api.put("/hosts/:hostId/offerings/:offering/capacity", async (c) => {
+  api.put("/hosts/:hostId/offerings/:os/:arch/:method/capacity", async (c) => {
     const operator = c.get("session").userId;
     const host = hostOf(c.req.param("hostId"));
-    const state = offeringOf(host, c.req.param("offering"));
+    const state = offeringOf(host, `${c.req.param("os")}/${c.req.param("arch")}/${c.req.param("method")}`);
     const changed = setDesired(core, operator, host.id, state.key, await jsonBody(c.req.raw));
     // Taken before the control step runs: the response never holds a new runner.
     // That step also asks about access: a Drain must not wait for GitHub to answer.

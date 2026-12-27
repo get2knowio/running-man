@@ -55,7 +55,7 @@ export function whereMaximumIsSet(host: Pick<Host, "os">): string {
     : "That limit is set on the Mac, with `running-man-worker limit <n>`.";
 }
 
-/** `PUT /api/hosts/:hostId/offerings/:offering/capacity`: states what should be true of one offering. Starts nothing itself. */
+/** `PUT /api/hosts/:hostId/offerings/:os/:arch/:method/capacity`: states what should be true of one offering. Starts nothing itself. */
 export function setDesired(core: Core, operator: string, hostId: string, offering: string, body: Record<string, unknown>): boolean {
   const { enabled, target } = body;
   if (

@@ -11,15 +11,17 @@ All routes are under `/api`, behind the existing operator authentication, and an
 | `PUT /api/hosts/:hostId` | `PUT /api/settings` (label part) | Body `{ name?, deploymentLabel? }`. The label only while every offering of that host is drained (`409 host_not_drained`). Re-derives the cloud switch state (006 FR-020) |
 | `DELETE /api/hosts/:hostId` | `DELETE /api/host` | Unpair. Today's conditions, for that host's runners only. Other hosts are not consulted |
 | `POST /api/hosts/:hostId/revoke` | `POST /api/host/revoke` | Body `{ confirmBusy }`. Today's behaviour for that host |
-| `PUT /api/hosts/:hostId/offerings/:offering/capacity` | `PUT /api/capacity` | Body as today (`enabled`, `target`, `drain`). `409 offering_not_supported`, `409 offering_withdrawn`, `409 over_host_maximum` (with the figures), `409 over_offering_maximum` |
+| `PUT /api/hosts/:hostId/offerings/:os/:arch/:method/capacity` | `PUT /api/capacity` | Body as today (`enabled`, `target`, `drain`). `409 offering_not_supported`, `409 offering_withdrawn`, `409 over_host_maximum` (with the figures), `409 over_offering_maximum` |
 | `PUT /api/hosts/:hostId/capacity` | — | Body `{ drain: true \| false }` only: Drain or Resume every offering of the host |
-| `POST /api/hosts/:hostId/offerings/:offering/retry` | `POST /api/capacity/retry` | Release a hold for one attempt |
+| `POST /api/hosts/:hostId/offerings/:os/:arch/:method/retry` | `POST /api/capacity/retry` | Release a hold for one attempt |
 | `GET /api/hosts/:hostId/evidence?since=` | `GET /api/capacity/evidence` | That host's redacted pool evidence |
 | `GET /api/evidence/qualification` | same | Covers every host; each under a replacement name |
 | `PUT /api/settings` | same | `{ runnerImage }` only. `409 hosts_not_drained` with `hosts: [{id, name}]` |
 | `PUT /api/github/repo` | same | Additionally `409 hosts_not_drained` naming the hosts |
 | `GET /api/runners/:id`, `…/stop`, `…/cleanup`, `…/evidence` | same | The record names its host and offering |
 | `GET /api/cloud`, `/api/cloud/*` | same | Shapes change as in [labels.md](./labels.md) §4: `ownLabelSets`, `availability.hosts[]`, unserved `eligible[]` and class `no_host_offers`, savings `byHost[]`, warning `destination_also_served_by_host` |
+
+An offering is named in a path by its three parts as three segments (`…/offerings/linux/arm64/docker-container/capacity`), never as one segment with encoded slashes: some reverse proxies reject or rewrite `%2F`.
 
 Errors keep the existing shape `{ error, message, … }`. A request that names a host never changes another host.
 

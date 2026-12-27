@@ -61,7 +61,7 @@ export default function CapacityCard({ host, offering }: { host: HostView; offer
   const [choice, setChoice] = useState<number | null>(null)
   const capacity = offering.capacity
   if (!snapshot || !capacity) return null
-  const base = `/api/hosts/${host.id}/offerings/${encodeURIComponent(offering.offering)}`
+  const base = `/api/hosts/${host.id}/offerings/${offering.offering.split('/').map(encodeURIComponent).join('/')}`
   const noun = hostNoun(host)
   const id = `${host.id}-${offering.offering.replaceAll('/', '-')}`
   const withdrawn = offering.withdrawnAt !== null
