@@ -50,6 +50,9 @@ describe('the heartbeat line on the dashboard', () => {
     ['last_run_failed', 'the last heartbeat run did not succeed, and the next is not due yet'],
     ['request_budget', "this hour's requests to GitHub are used up"],
     ['rate_limited', 'GitHub is limiting requests'],
+    ['credential_refused', "GitHub does not accept the App's credential: the installation may be suspended or removed"],
+    ['access_refused', 'GitHub refused the request (403) although the permission is listed as granted'],
+    ['workflow_unconfirmed', 'GitHub did not find the workflow just now; asking again'],
   ] as Array<[HeartbeatReason, string]>)('says why it is not dispatching: %s', (reason, text) => {
     const line = show({ status: 'not_dispatching', reason, setting: on, lastSuccessAt: NOW - 600_000 })
     expect(line).toHaveTextContent(`Heartbeat: not dispatching: ${text}. Last success ${formatTime(NOW - 600_000)}.`)
@@ -116,6 +119,11 @@ describe('the heartbeat line on the dashboard', () => {
 
 describe('the change record', () => {
   const event = (detail: Record<string, unknown>) => ({ id: 1, at: NOW, type: 'heartbeat_changed', cause: 'operator' as const, by: 'alice', detail })
+
+  it('says when the heartbeat followed a renamed default branch, as nobody\'s change (#82)', () => {
+    const followed = { id: 2, at: NOW, type: 'heartbeat_changed', cause: 'system' as const, by: null, detail: { enabled: true, workflow: 'runner-heartbeat.yml', ref: 'trunk', from: 'main', followed: 'default_branch', intervalMinutes: 10 } }
+    expect(eventText(followed, String)).toBe('Availability heartbeat follows the default branch: trunk, was main')
+  })
 
   it('says who turned the heartbeat on, for which workflow, and who turned it off', () => {
     expect(eventText(event({ enabled: true, workflow: 'runner-heartbeat.yml', ref: 'main', intervalMinutes: 10 }), String)).toBe('Availability heartbeat on: runner-heartbeat.yml on main, every 10 minutes, by alice')

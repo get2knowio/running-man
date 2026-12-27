@@ -174,6 +174,14 @@ WARN  Image user: root (the image names no user); hardening takes root's capabil
 A root image is a warning, not a refusal. With hardening off it would be root in
 the container with Docker's default capabilities.
 
+From 0.6.1 the dashboard shows it too: the host's card says **Runner image
+user** under "Per runner", next to "hardened: yes/no", as the worker read it at
+its latest check ("runner (not root)", or "root (the image names no user)" with
+what hardening means for it). It is sent with the image check the worker makes
+anyway, from the same `docker image inspect`: no extra container, no extra
+command. A worker before 0.6.1 does not send it, and the card says "not
+reported".
+
 ### CPU, memory and processes
 
 Nothing is limited until you say so:
@@ -223,9 +231,17 @@ lists, so a worker that restarts and finds its containers still running gives
 the next runner CPUs that none of them holds. A slot is free again when its
 container is gone.
 
-A change of `--cpus` while runners are up applies to the next runner only. Slots
-are counted in the new size from then on, so until the runners started with the
-old size have ended, a new runner's CPUs can overlap theirs.
+A change of `--cpus` while runners are up applies to the next runner only; the
+ones running keep the CPUs they were started with. From 0.6.1 the next runner
+still gets CPUs of its own: with a CPU limit set, the worker asks the engine
+which CPUs each runner container here is really pinned to
+(`docker inspect`, `HostConfig.CpusetCpus`) and takes the lowest slot, counted
+in the new size, whose CPUs nobody holds. After `--cpus 2` is raised to 4 with a
+runner still on CPUs `2-3`, the next one is not given `0-3` but `8-11`. If the
+only such CPUs are past what the engine has, that start is declined like any
+other that does not fit, and goes through once the older runners have ended.
+A container the engine does not answer for is taken to hold its slot's CPUs in
+the present size.
 
 The values are stored in `~/.config/running-man/resources.json`, readable only
 by you. If that file cannot be read, or names anything other than the four
@@ -316,6 +332,41 @@ install it again if that moves. If it cannot do anything (not paired, or the
 credential is refused) it stops and `service status` says why. The log is
 `~/Library/Logs/running-man/worker.log`. It does not keep the Mac awake.
 
+### macOS asks whether the worker may use the local network
+
+This applies when the server is **on your local network** (an address such as
+`192.168.x.x` or a `.local` name), not when it is reached over the internet.
+
+Reported by the operator: installed as a login service, the worker could not
+reach a server on the LAN. Every request failed with `EHOSTUNREACH` ("no route
+to host") in `running-man-worker service logs`, and the dashboard showed the Mac
+as out of contact, while the very same `running-man-worker run` in a terminal
+worked. The cause was macOS's **Local Network** privacy permission: macOS asks
+once, per program, whether it may connect to devices on the local network, and
+refuses the connections until the answer is Allow. A command typed in a terminal
+is covered by the permission of the terminal program, which is why it worked
+there; the login service is asked for itself.
+
+What to expect, and what to do:
+
+- After `service install`, macOS shows a prompt that a program would like to
+  find and connect to devices on your local network. Choose **Allow**. The
+  prompt appears on the Mac's own screen, so look there if you installed the
+  service over SSH.
+- **The program is named `a.out` in that prompt** and in System Settings, not
+  `running-man-worker`. That is the worker: the released binary carries the
+  placeholder identifier `a.out` in its ad-hoc signature, which is what macOS
+  shows. (Measured on the binary itself; the build tool writes it and has no
+  option to name it.)
+- If the prompt was dismissed or answered with Don't Allow, turn it on under
+  **System Settings → Privacy & Security → Local Network**, for the entry
+  `a.out`, then `running-man-worker service stop` and `service start`.
+- Replacing the binary with a new release can make macOS ask again.
+
+This is the one permission the worker needs for this, for itself alone. Leave
+macOS's protections as they are otherwise: nothing has to be turned off, and no
+other program needs the permission on the worker's behalf.
+
 ## What it does with Docker
 
 Only `context inspect`, `info`, `image inspect`, `pull --platform linux/arm64`,
@@ -327,7 +378,8 @@ Only `context inspect`, `info`, `image inspect`, `pull --platform linux/arm64`,
 - `network ls`: to find networks left over from an earlier run;
 - `top`: to see whether a job is executing before removing an idle runner;
 - `wait`: to watch a container again after the worker restarts;
-- `inspect`: to read the address of the isolation probe's own container.
+- `inspect`: to read the address of the isolation probe's own container, and,
+  with a CPU limit set, which CPUs each runner container is pinned to.
 
 ### The isolation probe
 
@@ -344,6 +396,20 @@ slot and are never reported as one. Whatever a probe that was cut short leaves
 behind is removed by the next probe (after five minutes) and by
 `running-man-worker cleanup`. The probe mounts nothing, is not privileged and
 is given no credential.
+
+From 0.6.1 the probe's three containers are started as a hardened runner is:
+`--security-opt no-new-privileges --cap-drop ALL`, and `--pids-limit 64`. That
+holds whatever `hardening` is set to, which is about what jobs may do: these
+containers run one shell that sleeps or opens one TCP connection, and need
+neither a capability nor a privilege for it.
+
+The short container that reads the runner program's header during verification
+is given `--pids-limit 64 --security-opt no-new-privileges` and keeps its
+capabilities. It reads a file as the image's user, and whether a host launches
+at all depends on it: in an image that runs as root and keeps the runner program
+in a directory only its owner may enter, root reads it by a capability, and with
+`--cap-drop ALL` the check would fail for an image that verified before. It has
+no network and no mount.
 
 `check` prints the result as `INFO`, `WARN` or `NOTE`, never as `FAIL`, and its
 exit code does not depend on it. `status` shows the latest result and when it

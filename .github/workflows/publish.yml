@@ -115,17 +115,18 @@ jobs:
         run: bun install --frozen-lockfile
 
       # darwin-arm64 keeps the name it has always had; the Linux ones say what they are for.
-      - name: Build the workers (darwin-arm64, linux-x64, linux-arm64)
+      - name: Build the workers (darwin-arm64, linux-x64, linux-x64-baseline, linux-arm64)
         run: bun run build:worker
 
       - name: Write the checksums
         working-directory: dist
-        run: sha256sum running-man-worker running-man-worker-linux-x64 running-man-worker-linux-arm64 > SHA256SUMS
+        run: sha256sum running-man-worker running-man-worker-linux-x64 running-man-worker-linux-x64-baseline running-man-worker-linux-arm64 > SHA256SUMS
 
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload "$TAG" \
-            dist/running-man-worker dist/running-man-worker-linux-x64 dist/running-man-worker-linux-arm64 dist/SHA256SUMS \
+            dist/running-man-worker dist/running-man-worker-linux-x64 dist/running-man-worker-linux-x64-baseline \
+            dist/running-man-worker-linux-arm64 dist/SHA256SUMS \
             --clobber --repo "$GITHUB_REPOSITORY"

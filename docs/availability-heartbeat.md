@@ -42,7 +42,10 @@ you named. It does so only when **all** of this holds:
 4. The newest run of that workflow on the ref is not queued or in progress.
 5. The newest **successful** run of that workflow on the ref was created more
    than one interval ago, and Running Man itself has not dispatched within the
-   interval.
+   interval. The newest run counts as a dispatch of Running Man's whatever
+   its conclusion, when a dispatch started it (`workflow_dispatch`): a run that
+   failed is no evidence of life, but the next attempt is still one interval
+   after it was created.
 
 Otherwise it does nothing, and the dashboard says why: one current reason,
 replaced as things change. Nothing is dispatched to "catch up". Saving the
@@ -202,13 +205,18 @@ Settings → **Availability heartbeat**, as a signed-in operator:
 | --- | --- |
 | Dispatch the heartbeat workflow | On or off. Off by default. |
 | Workflow file | The file's name under `.github/workflows`, ending `.yml` or `.yaml`: letters, digits, `.`, `_` and `-`, with no folder. |
-| Ref | The branch to dispatch on, whose runs are looked at. Leave it empty for the repository's default branch, which is read from GitHub when you save. If the default branch is renamed later, save again. |
+| Ref | The branch to dispatch on, whose runs are looked at, by its name: `main`. `refs/heads/main` is taken as `main`, and stored and shown so. A tag or another full ref (`refs/tags/…`) is refused: the workflow's runs are looked up by branch. Leave it empty for the repository's default branch: it is read from GitHub when you save and again before each dispatch, so if the default branch is renamed, or another branch is made the default, the next heartbeat is dispatched there, and the change record says that the heartbeat followed it. A branch you typed is used as typed. |
 | Interval | Minutes between heartbeats, 5 to 60. Default 10. |
 | Label the job asks for | Optional. The one label, besides `self-hosted`, that the workflow's job names. Set: only hosts whose runners carry it count. Empty: any host counts. The form says which hosts carry what you typed. See [above](#several-hosts-and-the-label). |
 
 Saving dispatches nothing by itself. The next tick reads the workflow's runs
 from GitHub and dispatches only if the last success, and Running Man's own last
 dispatch, are an interval old.
+
+A save takes effect at once, also for a heartbeat that is under way: if Running
+Man is waiting for GitHub's answer at that moment, what it was about to do
+with the earlier setting is dropped. Turned off means no further dispatch, and
+nothing is dispatched on a workflow file or ref that was just replaced.
 
 Every change is written to the change record with who made it. The setting
 belongs to the connected repository: connecting another repository leaves the
@@ -227,25 +235,43 @@ One read-only line on the **Availability** card:
 | … among those that carry the label team-ci. | A label is set: the phrase is about the hosts that carry it. |
 | Heartbeat: not dispatching: no host's runners carry the label team-ci. | A label is set and no host has it. Give a host the label on its card, or put the label right in Settings. |
 | Heartbeat: not dispatching: the last heartbeat run has not finished. | Likewise "the last heartbeat run did not succeed, and the next is not due yet". It resumes by itself. |
-| Heartbeat: not dispatching: GitHub could not be reached. | It waits one minute, then twice as long after each further failure, up to an hour. |
+| Heartbeat: not dispatching: GitHub could not be reached. | It waits one minute, then twice as long after each further failure, up to an hour. Likewise "GitHub is limiting requests". |
+| Heartbeat: not dispatching: GitHub does not accept the App's credential: the installation may be suspended or removed. | GitHub answered 401, or issues no token for the installation. Asked again with the same waits; it resumes by itself when the installation is restored. |
+| Heartbeat: not dispatching: GitHub refused the request (403) although the permission is listed as granted. | Asked again with the same waits. |
+| Heartbeat: not dispatching: GitHub did not find the workflow just now; asking again. | One 404. Asked again a minute later. |
 | ⚠ Heartbeat stopped: … | It will not try again by itself. See below. |
 
-It stops, with a warning, on three answers:
+The rule: it **stops** only on what GitHub has said in a way that leaves no
+doubt, and **waits and asks again** on everything else, so that a passing
+answer does not send every job to the paid fallback until somebody notices.
+While it waits after an error the line says when GitHub is asked next, and
+**Try again** in Settings asks at once.
 
-- **The GitHub App may not dispatch workflows** (GitHub's 403, or the
-  installation is listed without "Actions: Read and write"). Add the permission
-  as above. When GitHub lists the permission as granted it resumes by itself;
-  after a 403, use **Try again**.
-- **GitHub does not find the workflow** (404). The file name is wrong, the file
-  is not on the default branch, or the App can no longer read the repository.
+It stops, with a warning, on three things:
+
+- **The GitHub App may not dispatch workflows**: the installation is listed
+  without "Actions: Read and write". Add the permission as above. Nothing is
+  asked meanwhile, and it resumes by itself when GitHub lists the permission as
+  granted. After a 403, Running Man lists the installations afresh at once: if
+  the permission is gone, this is the reason from then on; if it is still
+  listed, the 403 is waited on as above.
+- **GitHub does not find the workflow** (404, twice in a row with nothing
+  answered in between, a minute apart). The file name is wrong, the file is not
+  on the default branch, or the App can no longer read the repository. A single
+  404 is not believed: GitHub answers so for a moment now and then.
 - **GitHub refused the dispatch (422)**. The workflow has no
   `workflow_dispatch` trigger on that ref, or the ref does not exist.
+
+A 401, and an installation that is suspended or removed, never stop it: that is
+a matter of the App's credential, not of the workflow, and the line says so.
 
 Saving the setting again, or **Try again**, makes it look afresh.
 
 After the server restarts, "last dispatched" is empty until the next dispatch:
-it is kept in memory only. The restart costs one request, which finds the last
-successful run and waits out the rest of its interval.
+it is kept in memory only. The restart costs one request, which finds the
+newest run and waits out the rest of its interval (two requests when that run
+did not succeed). A failed run counts here too, so a server that restarts while
+heartbeats fail still dispatches no more than once an interval.
 
 ## How a router can read it
 
@@ -316,7 +342,9 @@ workflow of yours may act on by itself.
   idle meanwhile.
 - **Requests to GitHub:** when all is well, three an interval — one listing a
   minute after the dispatch, one listing when the next is due, and the dispatch.
-  A fourth when the newest run did not succeed. None at all while no runner
+  One more when the newest run did not succeed, and one more an interval when
+  **Ref** is left empty: the default branch is read before each dispatch (two
+  more, once, when it was renamed). None at all while no runner
   could take the workflow. They come out of the same 600-an-hour budget as job
   observation (shown on the Availability card); when that is spent the
   heartbeat waits.

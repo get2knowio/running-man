@@ -324,13 +324,22 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     if (name !== null) assertNameFree(core.db, name);
     const wanted = typeof body.deploymentLabel === "string" && body.deploymentLabel ? body.deploymentLabel : null;
     if (wanted !== null) assertLabelFree(core.db, wanted);
+    const { extraLabels = [] } = body;
+    if (!(Array.isArray(extraLabels) && extraLabels.every((label) => typeof label === "string"))) {
+      throw new AppError(400, "invalid_request", "`extraLabels` is the list of the host's extra labels, each as text. Leave it out for none.");
+    }
     // The installation's label for the first host; the next free `running-man-<n>` for a further one.
     const deploymentLabel = wanted ?? freeDeploymentLabel(core.db, getSettings(core.db).defaultDeploymentLabel);
-    const { code, expiresAt } = createPairingCode(core.db, c.get("session").userId, core.clock.now(), { name, deploymentLabel });
+    const now = core.clock.now();
+    // The same rules, and the same words, as for a host's card. Checked again when the host pairs: ten minutes may pass.
+    if (extraLabels.length > 0) {
+      assertExtraLabelsUsable(core.db, null, extraLabels, { destinationLabels: listDestinations(core.db).flatMap((entry) => entry.labels), ownLabel: deploymentLabel, now });
+    }
+    const { code, expiresAt } = createPairingCode(core.db, c.get("session").userId, now, { name, deploymentLabel, extraLabels });
     const token = encodePairingToken({ url: core.config.workerUrl, code });
     const flag = core.config.workerUrl.startsWith("http://") ? " --allow-insecure-loopback" : "";
     core.log.info("pairing_started");
-    const offer: PairingOffer = { command: `running-man-worker pair '${token}'${flag}`, token, expiresAt, name, deploymentLabel };
+    const offer: PairingOffer = { command: `running-man-worker pair '${token}'${flag}`, token, expiresAt, name, deploymentLabel, extraLabels };
     c.header("Cache-Control", "no-store");
     return c.json(offer, 201);
   });

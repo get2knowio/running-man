@@ -4,10 +4,12 @@ import type { Snapshot } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
 import { formatTime } from './format'
 import { heartbeatLine, heartbeatRemedy } from './heartbeatText'
+import More from './More'
 
 /** What "Actions: Read and write" is, beyond the one thing Running Man does with it. Said wherever the permission is asked for. */
-export function HeartbeatPermissionCaveat() {
+export function HeartbeatPermissionCaveat({ open }: { open?: boolean }) {
   return (
+    <More label="What else that permission allows" open={open}>
     <ul>
       <li>
         The permission, as GitHub shows it: <strong>{HEARTBEAT_PERMISSION}</strong>. Without the heartbeat, Read-only is enough.
@@ -18,6 +20,7 @@ export function HeartbeatPermissionCaveat() {
         Guard your other dispatchable workflows against a bot all the same, for example with <code>if: github.actor != 'your-app-name[bot]'</code> on their jobs, or with an environment that requires a reviewer.
       </li>
     </ul>
+    </More>
   )
 }
 
@@ -56,7 +59,13 @@ export default function HeartbeatSettings({ snapshot, onSaved }: { snapshot: Sna
     event.preventDefault()
     const minutes = Number(interval)
     void send(
-      () => apiFetch<Snapshot>('/api/heartbeat', { method: 'PUT', body: JSON.stringify({ enabled, workflow: workflow.trim(), ref: ref.trim(), intervalMinutes: interval.trim() === '' ? HEARTBEAT_INTERVAL_DEFAULT : minutes, label: typed }) }),
+      async () => {
+        const next = await apiFetch<Snapshot>('/api/heartbeat', { method: 'PUT', body: JSON.stringify({ enabled, workflow: workflow.trim(), ref: ref.trim(), intervalMinutes: interval.trim() === '' ? HEARTBEAT_INTERVAL_DEFAULT : minutes, label: typed }) })
+        // The ref as the server keeps it: "refs/heads/main" typed here is stored, and shown, as "main".
+        const kept = next.heartbeat?.setting
+        if (kept) setRef(kept.refIsDefault ? '' : kept.ref)
+        return next
+      },
       enabled ? 'Saved. Saving dispatches nothing by itself: the workflow is dispatched when a host has an idle runner and both the last successful run and the last dispatch are older than the interval.' : 'Saved. The heartbeat is off.'
     )
   }
@@ -64,6 +73,7 @@ export default function HeartbeatSettings({ snapshot, onSaved }: { snapshot: Sna
   return (
     <form className="form-section" onSubmit={save} aria-label="Availability heartbeat">
       <h2 className="section-title">Availability heartbeat</h2>
+      <More label="What the heartbeat is, and what it costs">
       <p>
         Optional, and off unless you turn it on. Some repositories send jobs to self-hosted runners only while a small "heartbeat" workflow has recently succeeded on them, and to a paid fallback otherwise. Running Man can dispatch that workflow for{' '}
         {snapshot.repo?.fullName ?? 'the connected repository'}: about once an interval, and only while at least one host is in contact, started and not held, and has an idle runner. One such host is enough: the others may be drained, busy or away. It is one heartbeat for all the hosts together, not one for each.
@@ -71,6 +81,7 @@ export default function HeartbeatSettings({ snapshot, onSaved }: { snapshot: Sna
       <p>
         Each heartbeat uses up one runner for a few seconds, on whichever host GitHub hands it to; that host replaces it. With a capacity of 1, a job that arrives at that moment waits for the replacement.
       </p>
+      </More>
       <div className="message message-warning message-flush" role="note" aria-label="Permission for the heartbeat">
         {lacking
           ? heartbeat.permission === 'approval_pending'
@@ -79,7 +90,7 @@ export default function HeartbeatSettings({ snapshot, onSaved }: { snapshot: Sna
           : heartbeat.permission === 'granted'
             ? 'The GitHub App has the permission this needs. Know what else it allows before you turn the heartbeat on:'
             : 'Turning this on uses a GitHub App permission that allows more than the heartbeat. Running Man has not yet learned whether the App has it.'}
-        <HeartbeatPermissionCaveat />
+        <HeartbeatPermissionCaveat open={enabled || undefined} />
       </div>
       {message && <p className={`message message-flush ${message.ok ? 'message-info' : 'message-error'}`} role="alert">{message.text}</p>}
       <label className="field">
@@ -96,7 +107,7 @@ export default function HeartbeatSettings({ snapshot, onSaved }: { snapshot: Sna
         <span>Label the job asks for (optional)</span>
         <input className="input mono" value={label} placeholder="any host" aria-describedby="heartbeat-label-hint" onChange={(e) => setLabel(e.target.value)} />
         <small id="heartbeat-label-hint">
-          The one label, besides <span className="mono">self-hosted</span>, that the heartbeat workflow's job names in <span className="mono">runs-on</span>: a host's own label, or an extra label several hosts share. When it is set, only hosts whose runners carry it count, and a heartbeat is dispatched only while one of them has an idle runner. Left empty, any host with an idle runner counts, so Running Man may dispatch a heartbeat that no runner can take: it then sits queued in GitHub, and no other is dispatched until it ends. Set it whenever your hosts do not all carry the label the job names.
+          The one label, besides <span className="mono">self-hosted</span>, that the heartbeat workflow's job names in <span className="mono">runs-on</span>: a host's own label, or an extra label several hosts share.
         </small>
         {typed !== '' && hosts.length > 0 && (
           <small role="status" aria-label="Hosts that carry the label" className={carrying.length ? undefined : 'message message-warning message-flush'}>
@@ -106,6 +117,9 @@ export default function HeartbeatSettings({ snapshot, onSaved }: { snapshot: Sna
           </small>
         )}
       </label>
+      <More label="When to set the label">
+        When it is set, only hosts whose runners carry it count, and a heartbeat is dispatched only while one of them has an idle runner. Left empty, any host with an idle runner counts, so Running Man may dispatch a heartbeat that no runner can take: it then sits queued in GitHub, and no other is dispatched until it ends. Set it whenever your hosts do not all carry the label the job names.
+      </More>
       <label className="field">
         <span>Ref</span>
         <input className="input mono" value={ref} placeholder={setting?.refIsDefault ? `${setting.ref} (the default branch)` : 'the default branch'} onChange={(e) => setRef(e.target.value)} />

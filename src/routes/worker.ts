@@ -36,8 +36,11 @@ import {
   setReconcileState,
   touchHost,
   type Host,
+  assertExtraLabelsUsable,
+  setExtraLabels,
 } from "../db/hosts";
 import { impliedOffering, replaceOfferings } from "../db/offerings";
+import { listDestinations } from "../db/cloud";
 import { findPairingCode, redeemPairingCode, setPairingCodeHost } from "../db/pairing";
 import { getRunner, updateRunner } from "../db/runners";
 import { getSettings } from "../db/settings";
@@ -139,6 +142,16 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
           { name, deploymentLabel, kind: "paired", os: description.os ?? null, operator: code.createdBy },
           now
         );
+        if (code.extraLabels.length > 0) {
+          // As they were chosen with the pairing, checked against things as they stand now. A refusal undoes the pairing.
+          assertExtraLabelsUsable(core.db, created.hostId, code.extraLabels, {
+            destinationLabels: listDestinations(core.db).flatMap((entry) => entry.labels),
+            ownLabel: deploymentLabel,
+            now,
+          });
+          setExtraLabels(core.db, created.hostId, code.extraLabels);
+          appendHostEvent(core.db, created.hostId, "extra_labels_changed", now, { by: code.createdBy, count: code.extraLabels.length });
+        }
         setPairingCodeHost(core.db, code.id, created.hostId);
         touchHost(core.db, created.hostId, now);
         // A worker that does not say what it runs on is older than 0.6.0: it has the one offering it could always verify.

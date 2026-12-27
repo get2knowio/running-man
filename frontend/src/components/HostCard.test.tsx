@@ -34,11 +34,51 @@ describe('runner isolation', () => {
   })
 })
 
+describe('a label that an upgrade carried over although it is reserved now (#69)', () => {
+  it('warns on the host card, says that nothing was renamed, and what to do', () => {
+    show(snapshot({ hosts: [hostView({ deploymentLabel: 'linux', reservedLabels: ['linux'] })] }))
+    const warning = within(card('Build Mac')).getByRole('note', { name: 'Reserved label linux' })
+    expect(warning).toHaveClass('message-warning')
+    expect(warning).toHaveTextContent("This Mac's label linux is one Running Man itself gives to every runner of a kind")
+    expect(warning).toHaveTextContent('the upgrade kept it as it was: nothing was renamed')
+    expect(warning).toHaveTextContent('It could not be chosen today.')
+    expect(warning).toHaveTextContent('drain this Mac and give it one of its own with "Rename or relabel"')
+  })
+
+  it('says nothing for a host whose labels are its own', () => {
+    show(snapshot({ hosts: [hostView()] }))
+    expect(within(card('Build Mac')).queryByRole('note', { name: /Reserved label/ })).toBeNull()
+  })
+})
+
 describe('what each runner is given', () => {
   const GIB = 1024 ** 3
   const row = (name = 'Build Mac') => within(card(name)).getByText('Per runner').nextElementSibling!
   /** A host whose worker is of the given version, as the server shows it. */
   const worker = (version: string) => ({ workerVersion: version, worker: { version, match: false, supported: true } })
+
+  describe("the runner image's user, next to the hardening (#76)", () => {
+    const check = (imageUser: string | null) => ({ pass: true, imageRef: 'ghcr.io/actions/actions-runner:latest', imageId: 'sha256:abc', imageUser, at: 1, reasons: [], stale: false })
+    const hardened = (on: boolean) => ({ cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: on })
+
+    it.each([
+      ['runner', true, 'hardened: yes', 'Runner image user: runner (not root) · read from ghcr.io/actions/actions-runner:latest'],
+      ['', true, 'hardened: yes', "Runner image user: root (the image names no user); hardening takes root's capabilities away"],
+      ['root', false, 'hardened: no', 'Runner image user: root ("root"); hardening is off, so it keeps root\'s usual capabilities'],
+    ])('shows %p as the worker read it from the image', (user, on, hardening, text) => {
+      show(snapshot({ hosts: [hostView({ perRunner: hardened(on), lastCheck: check(user) })] }))
+      expect(row()).toHaveTextContent(hardening)
+      expect(row()).toHaveTextContent(text)
+    })
+
+    it('says "not reported" for a worker that does not send it, and before any check', () => {
+      show(snapshot({ hosts: [hostView({ lastCheck: check(null) })] }))
+      expect(row()).toHaveTextContent('Runner image user: not reported')
+      cleanup()
+      show(snapshot({ hosts: [hostView({ lastCheck: null })] }))
+      expect(row()).toHaveTextContent('Runner image user: not reported')
+    })
+  })
 
   it.each([
     [{ cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true }, '4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes'],
@@ -337,7 +377,7 @@ describe('HostCard revocation and checks', () => {
       hosts: [
         hostView({
           worker: { version: '0.3.0', match: false, supported: false },
-          lastCheck: { pass: false, imageRef: 'img:1', imageId: null, at: 1, reasons: ['The image is not ARM64.'], stale: true },
+          lastCheck: { pass: false, imageRef: 'img:1', imageId: null, imageUser: null, at: 1, reasons: ['The image is not ARM64.'], stale: true },
         }),
         linuxHost(),
       ],

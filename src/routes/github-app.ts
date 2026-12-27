@@ -1,4 +1,5 @@
 /** The GitHub App manifest flow: create the App, then install it. Operator only. */
+import { ORGANIZATION } from "../../shared/organization";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { randomBytes } from "crypto";
@@ -23,13 +24,37 @@ const STATE_COOKIE = "rm_github_app_state";
 export const APP_PERMISSIONS = { administration: "write", actions: "read", metadata: "read", actions_variables: "write" } as const;
 
 const CREATED_COOKIE = "rm_github_app_created";
-/** A GitHub organization's login. */
-const ORGANIZATION = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
-export function appManifest(baseUrl: string, isPublic: boolean) {
+/** GitHub's limit on a GitHub App's name. Names are unique across all of GitHub. */
+export const APP_NAME_LIMIT = 34;
+
+/**
+ * The name suggested to GitHub: "Running Man (<owner> <where>)". The owner is part of it because one
+ * server address re-created under another account would otherwise suggest a name GitHub has already
+ * given out. The address is shortened label by label rather than cut, so the name never ends mid-word
+ * with its bracket missing. The operator can still change it on GitHub's page.
+ *
+ * Owner and address are set apart by a space, not by "/". GitHub's rule, as its documentation states it
+ * ("Registering a GitHub App", read in its source, github/docs, on 2026-12-27): at most 34 characters,
+ * unique across GitHub, and shown "converted to lowercase, with spaces replaced by `-`, and with special
+ * characters replaced". It names no character it refuses. The letters, digits, hyphens, dots, brackets
+ * and spaces are what a name suggested by 0.6.0 already had; whether the form takes a "/" is not known.
+ */
+export function appName(baseUrl: string, owner = ""): string {
   const host = new URL(baseUrl).host;
+  const labels = host.split(".");
+  const withoutOwn = labels.length > 1 && labels[0] === "running-man" ? labels.slice(1) : labels;
+  const room = APP_NAME_LIMIT - "Running Man ()".length;
+  const prefix = owner ? `${owner} ` : "";
+  const wheres = [host, withoutOwn.join("."), withoutOwn[0]!];
+  const where = wheres.find((candidate) => prefix.length + candidate.length <= room);
+  const qualifier = where !== undefined ? prefix + where : (prefix + withoutOwn[0]!).slice(0, room).trimEnd();
+  return `Running Man (${qualifier})`;
+}
+
+export function appManifest(baseUrl: string, isPublic: boolean, owner = "") {
   return {
-    name: `Running Man (${host})`.slice(0, 34),
+    name: appName(baseUrl, owner),
     url: baseUrl,
     redirect_url: `${baseUrl}/github-app/created`,
     setup_url: `${baseUrl}/github-app/installed`,
@@ -123,7 +148,7 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
       path: "/",
     });
     const base = owner ? `https://github.com/organizations/${encodeURIComponent(owner)}/settings/apps/new` : "https://github.com/settings/apps/new";
-    return c.html(manifestForm(`${base}?state=${encodeURIComponent(state)}`, appManifest(config.appUrl, config.githubAppPublic)));
+    return c.html(manifestForm(`${base}?state=${encodeURIComponent(state)}`, appManifest(config.appUrl, config.githubAppPublic, owner)));
   });
 
   // Installs the existing App on another account. The App itself is not touched.

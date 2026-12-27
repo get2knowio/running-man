@@ -675,6 +675,62 @@ describe("run with per-runner limits", () => {
     await finish();
   });
 
+  test("--cpus changed from 2 to 4 while a runner is up: the next runner's CPUs do not overlap the ones that runner holds (#77)", async () => {
+    const mac = new FakeMac();
+    mac.engine.NCPU = 16;
+    const { h, c, finish } = await limited(2, ["--cpus", "2"], mac);
+    expect(cpusets(mac)).toEqual(["0-1", "2-3"]);
+    const [first] = mac.runnerRuns;
+    expect(await main(["resources", "--cpus", "4"], c.io)).toBe(EXIT.ok);
+    // The runner in slot 0 takes a job and ends; the one in slot 1 stays, on CPUs 2-3, as it was started.
+    h.github.goOnline(first!.argv[4]!);
+    h.github.takeJob(first!.argv[4]!);
+    await h.reconciler.tick();
+    h.github.completeJob(first!.argv[4]!);
+    mac.exitRunner(0, first!.argv[4]!);
+    await until(async () => {
+      await h.reconciler.tick();
+      return mac.runnerRuns.length === 3;
+    });
+    // Slot 0 at the new size would be CPUs 0-3, which the runner still up shares. The engine is asked what it holds, and the next is given others.
+    expect(cpusets(mac)).toEqual(["0-1", "2-3", "8-11"]);
+    expect(slots(mac)).toEqual(["0", "1", "2"]);
+    expect(mac.dockerCalls.filter((argv) => argv[1] === "inspect" && argv.includes("{{.Id}}\t{{.HostConfig.CpusetCpus}}")).length).toBeGreaterThan(0);
+    await finish();
+  });
+
+  test("when the only CPUs nobody holds are past what the engine has, the runner is declined until the older one has ended (#77)", async () => {
+    const mac = new FakeMac();
+    mac.engine.NCPU = 8;
+    const { h, c, finish } = await limited(2, ["--cpus", "2"], mac);
+    const [first, second] = mac.runnerRuns;
+    expect(await main(["resources", "--cpus", "4"], c.io)).toBe(EXIT.ok);
+    const end = async (name: string) => {
+      h.github.goOnline(name);
+      h.github.takeJob(name);
+      await h.reconciler.tick();
+      h.github.completeJob(name);
+      mac.exitRunner(0, name);
+    };
+    await end(first!.argv[4]!);
+    // Slot 0 would overlap the runner on 2-3, and slot 2 would be CPUs 8-11 of an engine that has 8.
+    await until(async () => {
+      await h.reconciler.tick();
+      return c.output().includes("No CPUs are free for another runner: the next that nobody holds would be CPUs 8-11, and the container engine has 8.");
+    });
+    expect(mac.runnerRuns).toHaveLength(2);
+    // The older runner ends: nothing is held, and the next start is given slot 0 at the new size.
+    await end(second!.argv[4]!);
+    await until(async () => {
+      // The server waits a little longer after each declined start before it asks again.
+      h.clock.advance(5_000);
+      await h.reconciler.tick();
+      return mac.runnerRuns.length >= 3;
+    });
+    expect(cpusets(mac)[2]).toBe("0-3");
+    await finish();
+  });
+
   test("a worker that has just started reads the slots in use from the containers it finds", async () => {
     const h = createHarness({ pollHoldMs: 30 });
     await selectRepo(h);

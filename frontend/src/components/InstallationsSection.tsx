@@ -1,9 +1,11 @@
+import { isOrganizationName, newAppPath } from '../../../shared/organization'
 import { useEffect, useState } from 'react'
 import type { PermissionComparison, PermissionGroup } from '../../../shared/cloud'
 import { errorText } from '../api/client'
 import { cloudApi, isInstallationsView, type CloudApi, type InstallationsView, type InstallationView } from '../api/cloud'
 import { formatTime } from './format'
 import { HeartbeatPermissionCaveat } from './HeartbeatSettings'
+import More from './More'
 
 const GROUPS: Array<[PermissionGroup, string]> = [
   ['runners', 'Needed for runners'],
@@ -31,6 +33,7 @@ function permissionText(permission: PermissionComparison): string {
 
 function Installation({ installation, onAccept }: { installation: InstallationView; onAccept: () => void }) {
   const pending = installation.permissions.some((permission) => permission.status === 'approval_pending')
+  const granted = installation.permissions.filter((permission) => permission.status === 'granted').length
   return (
     <li>
       <strong>{installation.account}</strong> · {installation.accountType === 'Organization' ? 'organization' : installation.accountType === 'User' ? 'personal account' : 'kind of account not known'} ·{' '}
@@ -40,22 +43,24 @@ function Installation({ installation, onAccept }: { installation: InstallationVi
         <>
           {' '}
           <button type="button" className="button button-secondary table-action" onClick={onAccept}>This is mine: accept {installation.account}</button>
-          <div>Running Man asks GitHub nothing about this installation's repositories until you accept it as yours.</div>
+          <div className="note">Running Man asks GitHub nothing about this installation's repositories until you accept it as yours.</div>
         </>
       )}
-      {GROUPS.map(([group, title]) => {
-        const list = installation.permissions.filter((permission) => permission.group === group)
-        return (
-          <div key={group}>
-            {title}:
-            <ul>
-              {list.map((permission) => (
-                <li key={permission.key}>{permission.label}: {permissionText(permission)}</li>
-              ))}
-            </ul>
-          </div>
-        )
-      })}
+      <More label={`Permissions: ${granted} of ${installation.permissions.length} granted`} open={pending}>
+        {GROUPS.map(([group, title]) => {
+          const list = installation.permissions.filter((permission) => permission.group === group)
+          return (
+            <div key={group}>
+              {title}:
+              <ul>
+                {list.map((permission) => (
+                  <li key={permission.key}>{permission.label}: {permissionText(permission)}</li>
+                ))}
+              </ul>
+            </div>
+          )
+        })}
+      </More>
       {pending && (
         <p className="message message-warning message-flush">
           {installation.account} must approve the permissions the App now requests. Until then this installation keeps its present permissions.{' '}
@@ -121,7 +126,9 @@ export default function InstallationsSection({
       <section className="form-section" aria-label="GitHub App">
         <h2 className="section-title">GitHub App</h2>
         <p>Not installed.</p>
-        <a href="/github-app/new" className="button button-primary">{appCreated ? 'Install GitHub App' : 'Create and install GitHub App'}</a>
+        {appCreated
+          ? <a href="/github-app/new" className="button button-primary">Install GitHub App</a>
+          : <NewAppLink label="Create and install GitHub App" className="button button-primary" />}
       </section>
     )
   }
@@ -146,7 +153,7 @@ export default function InstallationsSection({
             {app?.ownerType ? ` (${app.ownerType === 'Organization' ? 'an organization' : 'a personal account'})` : ''}.
             {view.readAt !== null && ` As GitHub listed it ${formatTime(view.readAt)}${view.fresh ? '' : '; GitHub could not be asked again just now'}.`}
           </p>
-          <ul aria-label="Installations">
+          <ul aria-label="Installations" className="plain-list">
             {view.installations.map((installation) => (
               <Installation key={installation.id} installation={installation} onAccept={() => accept(installation.id)} />
             ))}
@@ -156,7 +163,7 @@ export default function InstallationsSection({
               No longer installed, and never used: {view.gone.map((entry) => entry.account).join(', ')}.
             </p>
           )}
-          <p>Only the installation that covers the connected repository is in use. Every other one is listed and never acted on.</p>
+          <p className="note">Only the installation that covers the connected repository is in use. Every other one is listed and never acted on.</p>
 
           {(missing.length > 0 || heartbeat) && (
             <div className="message message-warning message-flush" role="note" aria-label="Adding a permission">
@@ -168,6 +175,7 @@ export default function InstallationsSection({
                   {missing.length === 0 && 'It can be added without re-creating the App:'}
                 </div>
               )}
+              <More label="How it is added">
               <ul>
                 <li>
                   Only the App's owner ({app?.owner ?? 'the owning account'}) can change its permissions, in GitHub, under the App's settings → Permissions &amp; events.{' '}
@@ -181,11 +189,13 @@ export default function InstallationsSection({
                 <li>Until then each installation keeps its present permissions, and everything that works today keeps working.</li>
                 <li>Running Man shows the permission as granted once GitHub reports it.</li>
               </ul>
+              </More>
             </div>
           )}
 
           <h3 className="section-title">Another account</h3>
           <div><a href={app?.links.install ?? '/github-app/install'} className="button button-secondary">Install on another account</a></div>
+          <More label="Who may install this App">
           <p>
             {app?.createdPublic === true
               ? 'This App was created as installable by any account. Others can install it too; such installations give them nothing in this Running Man, which uses only an installation you accepted.'
@@ -209,11 +219,61 @@ export default function InstallationsSection({
               )}
             </div>
           )}
+          </More>
         </>
       )}
-      <h3 className="section-title">Last resort</h3>
-      <p>Re-creating replaces the App, its key and every installation. Use it only when the paths above do not work. The pool must be drained and every runner removed first.</p>
-      <a href="/github-app/new?recreate=1" className="button button-secondary">Re-create GitHub App</a>
+      <details className="more more-section">
+        <summary><h3 className="section-title">Last resort</h3></summary>
+        <div className="more-form">
+          <p>Re-creating replaces the App, its key and every installation. Use it only when the paths above do not work. The pool must be drained and every runner removed first.</p>
+          <NewAppLink recreate label="Re-create GitHub App" className="button button-secondary" />
+        </div>
+      </details>
     </section>
+  )
+}
+
+/**
+ * The link that starts the App's creation, with the organization that is to own it, if any. The name is
+ * checked here by the rule the server applies, so that a name it would refuse is never sent.
+ */
+function NewAppLink({ recreate = false, label, className }: { recreate?: boolean; label: string; className: string }) {
+  const [owner, setOwner] = useState('')
+  const name = owner.trim()
+  const invalid = name !== '' && !isOrganizationName(name)
+  return (
+    <>
+      <label className="field">
+        <span>Owned by organization</span>
+        <input
+          className="input"
+          value={owner}
+          onChange={(e) => setOwner(e.target.value)}
+          placeholder="your own account"
+          maxLength={39}
+          autoCapitalize="none"
+          spellCheck={false}
+          aria-invalid={invalid}
+        />
+        <small>Optional. Leave empty to create it under your own account.</small>
+      </label>
+      <More label="Why an organization">
+        Owned by an organization, the App can stay private and still be installed on that organization: a private App
+        can be installed only on the account that owns it. You must be allowed to create Apps in that organization.
+      </More>
+      {invalid && (
+        <p className="message message-error message-flush" role="alert">
+          That is not the name of a GitHub organization: letters, digits and hyphens, at most 39, starting with a letter or digit.
+        </p>
+      )}
+      <a
+        href={invalid ? undefined : newAppPath({ recreate, owner: name })}
+        className={className}
+        aria-disabled={invalid || undefined}
+        role={invalid ? 'link' : undefined}
+      >
+        {label}
+      </a>
+    </>
   )
 }

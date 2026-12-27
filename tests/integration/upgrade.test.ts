@@ -14,7 +14,7 @@ const NAME = "rm-mac-from002";
 const GIVEN_BY_0_5_1 = { cpus: 4, memoryBytes: 8 * 1024 ** 3, pidsLimit: 4096, hardened: false };
 
 /** The database as 002, or 003 after it, leaves it, then opened by this release. */
-function upgraded(state: string, columns: Record<string, string | number | null> = {}, from: 2 | 3 | 5 | 6 = 2, release: "0.5.0" | "0.5.1" = "0.5.0") {
+function upgraded(state: string, columns: Record<string, string | number | null> = {}, from: 2 | 3 | 5 | 6 = 2, release: "0.5.0" | "0.5.1" = "0.5.0", label = "mini") {
   const db = new Database(":memory:");
   db.run("PRAGMA foreign_keys=ON");
   migrate(db, 2);
@@ -46,8 +46,8 @@ function upgraded(state: string, columns: Record<string, string | number | null>
   if (from === 6) {
     migrate(db, 6);
     db.run("UPDATE hosts SET worker_version = '0.5.0'");
-    db.run("UPDATE settings SET deployment_label = 'mini'");
-    db.run(`UPDATE runners SET labels = '["self-hosted","linux","ARM64","mini"]'`);
+    db.run("UPDATE settings SET deployment_label = ?", [label]);
+    db.run("UPDATE runners SET labels = ?", [JSON.stringify(["self-hosted", "linux", "ARM64", label])]);
   }
   // 0.5.1 changed no table: the same migration 6, with what its worker said each runner is given kept in the engine report.
   if (from === 6 && release === "0.5.1") {
@@ -225,7 +225,7 @@ describe("upgrading from 0.4.0 to the cloud switch (006)", () => {
     expect(Object.keys((await res.json()) as object)).toContain("command");
     expect((await reconcileMac(h, TOKEN, { running: [ID] })).decisions).toMatchObject([{ runnerId: ID, action: "keep" }]);
     const shown = await view(h);
-    expect(shown.versions).toEqual({ server: "0.6.0" });
+    expect(shown.versions).toEqual({ server: "0.6.2" });
     expect(shown.host!.worker).toMatchObject({ version: "0.4.0", supported: true });
   });
 });
@@ -247,7 +247,7 @@ describe("upgrading from 0.5.0 to a pool of hosts (008)", () => {
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
     expect(shown.hosts).toHaveLength(1);
     const host = shown.hosts[0]!;
-    expect(host).toMatchObject({ id: "host_1", name: "Build Mac", deploymentLabel: "mini", extraLabels: [], sharedLabels: [], kind: "paired", os: null });
+    expect(host).toMatchObject({ id: "host_1", name: "Build Mac", deploymentLabel: "mini", extraLabels: [], reservedLabels: [], sharedLabels: [], kind: "paired", os: null });
     expect(host.worker).toMatchObject({ version: "0.5.0", supported: true });
     expect(host.offerings.map((o) => [o.offering, o.source, o.known, o.withdrawnAt])).toEqual([[LINUX_ARM64, "implied", true, null]]);
     // The four labels of 0.5.0 are among the five of 0.6.0, so every 0.5.0 workflow still matches.
@@ -262,6 +262,27 @@ describe("upgrading from 0.5.0 to a pool of hosts (008)", () => {
     // The credential issued by 0.5.0 is still the host's.
     expect((await h.worker("/poll", oldPoll([ID]), TOKEN)).status).toBe(200);
   });
+
+  test.each(["linux", "ARM64", "Self-Hosted", "docker-container"])(
+    "a label chosen under 0.5.0 that 0.6.0 reserved (%s) is carried over as it was, never renamed, and the host says so until it is given another (#69)",
+    async (label) => {
+      const { h, register } = upgraded("waiting", claimed, 6, "0.5.0", label);
+      register();
+      const state = async () => (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
+      const host = (await state()).hosts[0]!;
+      // Kept letter for letter: workflows name it, and the runner registered with it is still the host's.
+      expect(host).toMatchObject({ id: "host_1", deploymentLabel: label, reservedLabels: [label] });
+      expect((await record(h, ID)).runner.labels).toEqual(["self-hosted", "linux", "ARM64", label]);
+      expect((await state()).settings.defaultDeploymentLabel).toBe(label);
+      // Left as it is, the host can still be renamed: nothing forces the change.
+      expect((await h.operator("PUT", "/api/hosts/host_1", { name: "Build Mac 2", deploymentLabel: label })).status).toBe(200);
+      expect((await state()).hosts[0]).toMatchObject({ name: "Build Mac 2", deploymentLabel: label, reservedLabels: [label] });
+      // Another reserved label cannot be chosen, as on any host.
+      const other = label.toLowerCase() === "x64" ? "linux" : "X64";
+      expect((await h.operator("PUT", "/api/hosts/host_1", { name: "Build Mac 2", deploymentLabel: other })).status).toBe(400);
+      expect((await state()).hosts[0]).toMatchObject({ deploymentLabel: label, reservedLabels: [label] });
+    }
+  );
 
   test("the upgrade itself writes nothing to GitHub, and the first ticks start and stop nothing 0.5.0 would not have", async () => {
     const { h, register } = upgraded("waiting", claimed, 6);

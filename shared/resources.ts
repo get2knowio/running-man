@@ -71,10 +71,64 @@ export function runnerLimitsText(limits: RunnerLimits): string {
 /** The same, as one line of the worker's output. */
 export const describeRunnerLimits = (limits: RunnerLimits): string => `Per runner: ${runnerLimitsText(limits)}`;
 
-/** The CPUs of one slot. Slots never share a CPU: slot 0 has the first `cpus`, slot 1 the next, and so on. */
+/** The CPUs of one slot of this width, first and last. Slot 0 has the first `cpus`, slot 1 the next, and so on. */
+const slotRange = (slot: number, cpus: number): [number, number] => [slot * cpus, slot * cpus + cpus - 1];
+
+/** The CPUs of one slot, as `--cpuset-cpus` names them. */
 export function cpusetFor(slot: number, cpus: number): string {
-  const first = slot * cpus;
-  return cpus === 1 ? String(first) : `${first}-${first + cpus - 1}`;
+  const [first, last] = slotRange(slot, cpus);
+  return first === last ? String(first) : `${first}-${last}`;
+}
+
+/**
+ * The CPUs a container is pinned to, as the engine says them (`HostConfig.CpusetCpus`): `0-3`, `4`,
+ * `0-1,4`. Empty: pinned to none. Null when it is not such a list.
+ */
+export function parseCpuset(text: string): number[] | null {
+  const cpus: number[] = [];
+  for (const part of text.trim() === "" ? [] : text.trim().split(",")) {
+    const match = /^(\d{1,5})(?:-(\d{1,5}))?$/.exec(part.trim());
+    if (!match) return null;
+    const first = Number(match[1]);
+    const last = Number(match[2] ?? match[1]);
+    if (last < first || last - first > MAX_CPUS * MAX_CPUS) return null;
+    for (let cpu = first; cpu <= last; cpu++) cpus.push(cpu);
+  }
+  return cpus;
+}
+
+/** A runner container that is here, or a launch that is about to make one. */
+export interface HeldSlot {
+  /** The slot it is marked with; null when it carries no mark. */
+  slot: number | null;
+  /** The CPUs it is pinned to, as the engine says; null when the engine was not asked or did not say. */
+  cpus: number[] | null;
+}
+
+/**
+ * The slot for the next runner. With no CPU limit, the lowest slot nobody holds. With one, the lowest
+ * such slot whose CPUs, `cpus` wide, are held by nobody either: what counts is what each container is
+ * really pinned to, so a runner started when `--cpus` had another value keeps the CPUs it has, and the
+ * next one is given others. A container whose CPUs are not known is taken to hold its slot's, at this width.
+ */
+export function placeSlot(held: readonly HeldSlot[], cpus: number | null): number {
+  const slots = new Set(held.flatMap((one) => (one.slot === null ? [] : [one.slot])));
+  if (cpus === null) return freeSlot(slots);
+  const taken = new Set<number>();
+  for (const one of held) {
+    if (one.cpus !== null) for (const cpu of one.cpus) taken.add(cpu);
+    else if (one.slot !== null) for (let [cpu, last] = slotRange(one.slot, cpus); cpu <= last; cpu++) taken.add(cpu);
+  }
+  const highest = Math.max(-1, ...taken);
+  for (let slot = 0; ; slot++) {
+    if (slots.has(slot)) continue;
+    const [first, last] = slotRange(slot, cpus);
+    // Past everything held, the first free slot is free of everything.
+    if (first > highest) return slot;
+    let free = true;
+    for (let cpu = first; cpu <= last && free; cpu++) free = !taken.has(cpu);
+    if (free) return slot;
+  }
 }
 
 /** What the container engine has, as `docker info` reports it. Null where it did not say. */
@@ -122,6 +176,17 @@ export function freeSlot(taken: Iterable<number>): number {
 
 /** Whether an image's configured user (`Config.User`) is root: empty, `0`, `root`, with or without a group. */
 export const isRootUser = (user: string): boolean => ["", "0", "root"].includes(user.split(":")[0]!.trim());
+
+/**
+ * The user the runner image runs as, in words, beside "hardened: yes/no": with hardening on, what a job
+ * can do depends on it. `hardened` null: the host has not said.
+ */
+export function imageUserText(user: string, hardened: boolean | null): string {
+  if (!isRootUser(user)) return `${user} (not root)`;
+  const named = user === "" ? "the image names no user" : `"${user}"`;
+  const effect = hardened === null ? "" : hardened ? "; hardening takes root's capabilities away" : "; hardening is off, so it keeps root's usual capabilities";
+  return `root (${named})${effect}`;
+}
 
 /** The first worker that says what each runner is given. */
 export const MIN_LIMITS_WORKER = [0, 5, 1] as const;

@@ -153,6 +153,16 @@ describe('the availability heartbeat in Settings', () => {
     expect(sent().ref).toBe('release/1.x')
   })
 
+  it('a ref typed in full is shown as the branch the server kept (#81)', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(snapshot({ heartbeat: heartbeatView({ status: 'ok', setting: heartbeatSetting({ ref: 'main' }) }) }))
+    show()
+    fireEvent.change(field(/^Workflow file/), { target: { value: 'runner-heartbeat.yml' } })
+    fireEvent.change(field(/^Ref/), { target: { value: 'refs/heads/main' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save heartbeat' }))
+    await waitFor(() => expect(field(/^Ref/)).toHaveValue('main'))
+    expect(sent().ref).toBe('refs/heads/main')
+  })
+
   it("shows the server's refusal word for word and keeps what was typed", async () => {
     const { ApiError } = await vi.importActual<typeof import('../api/client')>('../api/client')
     vi.mocked(apiFetch).mockRejectedValue(new ApiError(422, 'invalid_heartbeat', 'The workflow must be a plain file name ending .yml or .yaml.'))

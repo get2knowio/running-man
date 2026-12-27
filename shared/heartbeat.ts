@@ -36,6 +36,16 @@ export function isValidRef(ref: unknown): ref is string {
   );
 }
 
+/**
+ * The branch a typed ref names. `refs/heads/<branch>` is the branch written out in full: GitHub takes it
+ * for a dispatch, but lists a workflow's runs by the branch's short name, so the short name is what is
+ * kept. A tag or any other full ref (`refs/tags/…`, `refs/pull/…`) names no branch: null.
+ */
+export function branchOfRef(ref: string): string | null {
+  if (ref.startsWith("refs/heads/")) return ref.slice("refs/heads/".length);
+  return ref === "refs" || ref.startsWith("refs/") ? null : ref;
+}
+
 export function isValidInterval(minutes: unknown): minutes is number {
   return Number.isSafeInteger(minutes) && (minutes as number) >= HEARTBEAT_INTERVAL_MIN && (minutes as number) <= HEARTBEAT_INTERVAL_MAX;
 }
@@ -51,7 +61,10 @@ export interface HeartbeatSetting {
   /** The one workflow file that is ever dispatched. */
   workflow: string;
   ref: string;
-  /** True when the ref was left empty and read from GitHub as the repository's default branch at that moment. */
+  /**
+   * True when the ref was left empty: `ref` is the repository's default branch as GitHub last named it,
+   * read when the setting was saved and again before each dispatch, so a renamed default branch is followed.
+   */
   refIsDefault: boolean;
   intervalMinutes: number;
   /**
@@ -81,12 +94,22 @@ export type HeartbeatReason =
   | "rate_limited"
   /** The hour's share of requests to GitHub is spent. */
   | "request_budget"
+  /** GitHub did not accept the App's credential (401), or issues no token for the installation: suspended or removed. Tried again. */
+  | "credential_refused"
+  /** GitHub refused a request (403) although the installation is listed with the permission. Tried again. */
+  | "access_refused"
+  /** GitHub answered once that the workflow is not there (404). Asked again before it is believed. */
+  | "workflow_unconfirmed"
   /** Stops until someone acts: */
   | "permission_missing"
   | "workflow_missing"
   | "not_dispatchable";
 
-/** Reasons that stop the heartbeat until the cause is removed and an operator saves or retries. */
+/**
+ * Reasons that stop the heartbeat until the cause is removed. `permission_missing` is what GitHub's
+ * listing of the installation says, and clears by itself when the listing does; the other two are
+ * GitHub's answers to a request, and wait for an operator to save or to say "Try again".
+ */
 export const HEARTBEAT_STOPS: readonly HeartbeatReason[] = ["permission_missing", "workflow_missing", "not_dispatchable"];
 
 export interface HeartbeatView {
@@ -158,6 +181,12 @@ export function heartbeatReasonText(reason: HeartbeatReason, everyHost = true, l
       return "GitHub is limiting requests";
     case "request_budget":
       return "this hour's requests to GitHub are used up";
+    case "credential_refused":
+      return "GitHub does not accept the App's credential: the installation may be suspended or removed";
+    case "access_refused":
+      return "GitHub refused the request (403) although the permission is listed as granted";
+    case "workflow_unconfirmed":
+      return "GitHub did not find the workflow just now; asking again";
     case "permission_missing":
       return "the GitHub App may not dispatch workflows";
     case "workflow_missing":

@@ -214,10 +214,10 @@ export async function selectRepo(h: Harness, repoId = 1) {
 
 export async function pairHost(
   h: Harness,
-  options: { handshake?: boolean; standIn?: StandIn; name?: string; deploymentLabel?: string } = {}
+  options: { handshake?: boolean; standIn?: StandIn; name?: string; deploymentLabel?: string; extraLabels?: string[] } = {}
 ): Promise<{ hostId: string; token: string }> {
-  const { name, deploymentLabel } = options;
-  const offer = await h.json(h.operator("POST", "/api/pairing", { ...(name ? { name } : {}), ...(deploymentLabel ? { deploymentLabel } : {}) }));
+  const { name, deploymentLabel, extraLabels } = options;
+  const offer = await h.json(h.operator("POST", "/api/pairing", { ...(name ? { name } : {}), ...(deploymentLabel ? { deploymentLabel } : {}), ...(extraLabels ? { extraLabels } : {}) }));
   if (!offer.token) throw new Error(`pairing was not offered: ${JSON.stringify(offer)}`);
   const { code } = JSON.parse(Buffer.from(offer.token.split(".")[1], "base64url").toString());
   const paired = await h.json(h.worker("/pair", { code, host: (options.standIn ?? OLDER_MAC).description }));

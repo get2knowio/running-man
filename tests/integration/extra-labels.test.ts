@@ -71,6 +71,78 @@ function idleRunnersFor(h: Harness, jobId: number): string[] {
     .map((runner) => runner.name);
 }
 
+describe("extra labels typed in the pairing dialog (#70)", () => {
+  const start = (h: Harness, body: unknown) => h.operator("POST", "/api/pairing", body);
+
+  test("a host paired with two extra labels has them from its first runner on: registered with them, and a job naming one lands on it", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const stand = standInOf("linux-x64", 0);
+    const { hostId, token } = await pairHost(h, { standIn: stand, name: "host-a", deploymentLabel: "rm-host-a", extraLabels: [SHARED, "gpu"] });
+    // Never drained again to get them: it has not served yet.
+    const shown = await hostView(h, hostId);
+    expect(shown).toMatchObject({ deploymentLabel: "rm-host-a", extraLabels: [SHARED, "gpu"] });
+    expect(shown.offerings[0]!.labels).toEqual(["self-hosted", "linux", "X64", "docker-container", "rm-host-a", SHARED, "gpu"]);
+    // Recorded as the card records it: by whom and how many, never the labels themselves.
+    const events = listHostEvents(h.db, hostId).filter((event) => event.type === "extra_labels_changed");
+    expect(events).toMatchObject([{ detail: { by: "alice", count: 2 } }]);
+    expect(JSON.stringify(events)).not.toContain(SHARED);
+    await enable(h, token, 1, 1, hostId);
+    const [first] = await bringUp(h, token, 1);
+    const registered = [...h.github.runners.values()].find((runner) => runner.name === first!.name)!;
+    expect(registered.labels).toEqual(["self-hosted", "linux", "X64", "docker-container", "rm-host-a", SHARED, "gpu"]);
+    expect((await record(h, first!.id)).runner.labels).toEqual(registered.labels);
+    const jobId = h.github.queueJob(["self-hosted", "gpu"]);
+    expect(idleRunnersFor(h, jobId)).toEqual([first!.name]);
+  });
+
+  test("the offer says which extra labels the host will have; none unless they were asked for", async () => {
+    const h = createHarness();
+    expect((await h.json(start(h, { extraLabels: [SHARED] }))).extraLabels).toEqual([SHARED]);
+    expect((await h.json(start(h, {}))).extraLabels).toEqual([]);
+  });
+
+  test.each([
+    [{ extraLabels: "team-ci" }, 400, "invalid_request"],
+    [{ extraLabels: [3] }, 400, "invalid_request"],
+    [{ extraLabels: ["has space"] }, 400, "extra_labels_invalid"],
+    [{ extraLabels: ["self-hosted"] }, 400, "extra_labels_invalid"],
+    [{ extraLabels: ["Linux"] }, 400, "extra_labels_invalid"],
+    [{ extraLabels: ["ubuntu-latest"] }, 400, "extra_labels_invalid"],
+    [{ extraLabels: [SHARED, "TEAM-CI"] }, 400, "extra_labels_invalid"],
+    [{ extraLabels: Array.from({ length: 9 }, (_, index) => `extra-${index}`) }, 400, "extra_labels_invalid"],
+    [{ extraLabels: ["rm-host-a"] }, 409, "extra_label_taken"],
+    [{ deploymentLabel: "studio", extraLabels: ["Studio"] }, 409, "extra_label_taken"],
+  ])("%j is refused when the pairing is started, for the reason and in the words the card gives, and no code is issued", async (body, status, error) => {
+    const { h, hosts } = await paired(["mac"]);
+    const codes = () => h.db.query("SELECT COUNT(*) AS n FROM pairing_codes").get();
+    const before = codes();
+    const answer = await start(h, body);
+    expect([answer.status, ((await answer.json()) as { error?: string }).error]).toEqual([status, error]);
+    expect(codes()).toEqual(before);
+    expect((await snapshot(h)).hosts.map((host) => host.id)).toEqual([hosts[0]!.hostId]);
+  });
+
+  test("the same message as on the card", async () => {
+    const { h, hosts } = await paired(["mac"]);
+    const message = async (res: Response | Promise<Response>) => ((await (await res).json()) as { message: string }).message;
+    for (const extraLabels of [["Linux"], ["two words"], [SHARED, SHARED], ["ubuntu-latest"]]) {
+      expect(await message(start(h, { extraLabels }))).toBe(await message(relabel(h, hosts[0]!.hostId, { extraLabels })));
+    }
+  });
+
+  test("a label that became another host's own between the offer and the pairing is refused then: the code is kept and no host is made", async () => {
+    const { h, hosts } = await paired(["mac"]);
+    const offer = await h.json(start(h, { name: "host-b", deploymentLabel: "rm-host-b", extraLabels: [SHARED] }));
+    const { code } = JSON.parse(Buffer.from(offer.token.split(".")[1], "base64url").toString());
+    expect((await relabel(h, hosts[0]!.hostId, { deploymentLabel: SHARED })).status).toBe(200);
+    const res = await h.worker("/pair", { code, host: standInOf("linux-x64", 1).description });
+    expect([res.status, ((await res.json()) as { error?: string }).error]).toEqual([409, "extra_label_taken"]);
+    expect(h.db.query("SELECT used_at, host_id FROM pairing_codes WHERE code_hash IS NOT NULL ORDER BY rowid DESC LIMIT 1").get()).toEqual({ used_at: null, host_id: null });
+    expect((await snapshot(h)).hosts).toHaveLength(1);
+  });
+});
+
 describe("extra labels on the host's own route", () => {
   test("a drained host is given extra labels: they are shown, its offerings carry them after the five, and the change is recorded without them", async () => {
     const { h, hosts } = await paired(["mac", "linux-x64"]);

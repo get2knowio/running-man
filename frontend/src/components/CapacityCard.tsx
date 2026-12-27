@@ -5,6 +5,7 @@ import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
 import { formatTime } from './format'
 import { hostNoun, offeringTitle } from './hostText'
+import More from './More'
 import StatusBadge from './StatusBadge'
 
 /** Why Start is unavailable, or null. A host out of contact is not a reason: the wish is saved. */
@@ -143,6 +144,42 @@ export default function CapacityCard({ host, offering }: { host: HostView; offer
             {capacity.waitingFor.map((item) => <li key={item}>{item}</li>)}
           </ul>
         )}
+        <div className="capacity-controls">
+          <form onSubmit={save}>
+            <label className="field">
+              <span>Runners to keep ready</span>
+              <select className="input" value={target} onChange={(e) => setChoice(Number(e.target.value))}>
+                {Array.from({ length: most }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </label>
+            <button type="submit" className="button button-secondary" disabled={sending || target === capacity.target}>Set capacity</button>
+          </form>
+          {capacity.enabled ? (
+            <button type="button" className="button button-warning" disabled={sending} onClick={() => send({ enabled: false })}>
+              Drain
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="button button-primary"
+              disabled={blocked !== null || sending || withdrawn}
+              aria-describedby={blocked ? `start-blocked-${id}` : undefined}
+              onClick={() => send({ enabled: true })}
+            >
+              {capacity.everEnabled ? `Resume with ${capacity.target}` : 'Start'}
+            </button>
+          )}
+        </div>
+        {isolation && (
+          <p
+            className={`message ${isolation.level === 'warning' ? 'message-warning' : 'message-info'} message-flush`}
+            role="note"
+            aria-label="Runner isolation"
+          >
+            {isolation.text}
+          </p>
+        )}
+        {!capacity.enabled && blocked && <p id={`start-blocked-${id}`}>{blocked}</p>}
         <dl className="facts">
           <div>
             <dt>Wanted</dt>
@@ -169,51 +206,14 @@ export default function CapacityCard({ host, offering }: { host: HostView; offer
             <div><dt>Of this kind</dt><dd>at most {offering.offeringMax}, as the host reports</dd></div>
           )}
         </dl>
-        <form onSubmit={save}>
-          <label className="field">
-            <span>Runners to keep ready</span>
-            <select className="input" value={target} onChange={(e) => setChoice(Number(e.target.value))}>
-              {Array.from({ length: most }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </label>
-          <button type="submit" className="button button-secondary" disabled={sending || target === capacity.target}>Set capacity</button>
-        </form>
-        {isolation && (
-          <p
-            className={`message ${isolation.level === 'warning' ? 'message-warning' : 'message-info'} message-flush`}
-            role="note"
-            aria-label="Runner isolation"
-          >
-            {isolation.text}
-          </p>
-        )}
-        {!capacity.enabled && blocked && <p id={`start-blocked-${id}`}>{blocked}</p>}
         {capacity.recentChanges.length > 0 && (
-          <>
-            <p id={`recent-changes-${id}`}>Recent changes</p>
-            <ul aria-labelledby={`recent-changes-${id}`}>
+          <More label="Recent changes">
+            <ul aria-label="Recent changes">
               {capacity.recentChanges.toReversed().map((change) => (
                 <li key={change.id}>{formatTime(change.at)}: {describeChange(SYSTEM.has(change.by ?? '') ? { ...change, by: null } : change, noun)}</li>
               ))}
             </ul>
-          </>
-        )}
-      </div>
-      <div className="card-actions">
-        {capacity.enabled ? (
-          <button type="button" className="button button-warning" disabled={sending} onClick={() => send({ enabled: false })}>
-            Drain
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="button button-primary"
-            disabled={blocked !== null || sending || withdrawn}
-            aria-describedby={blocked ? `start-blocked-${id}` : undefined}
-            onClick={() => send({ enabled: true })}
-          >
-            {capacity.everEnabled ? `Resume with ${capacity.target}` : 'Start'}
-          </button>
+          </More>
         )}
       </div>
     </section>
