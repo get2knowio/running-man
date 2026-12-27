@@ -36,7 +36,7 @@ import {
 import { ORG_RUNNERS_PERMISSION, type GitHubRefusal, type ListedRunner, type Place, type RepoInfo, type Where } from "../github/client";
 import { createAccessMonitor, type AccessMonitor } from "./access";
 import { AppError, type Core, type CoreDeps, type Bus } from "./context";
-import type { ListingTrouble } from "./listing";
+import { LIST_LOG_EVERY_MS, type ListingTrouble } from "./listing";
 import { errorMessage } from "./log";
 import { createRequestBudget, type RequestBudget } from "./request-budget";
 
@@ -64,6 +64,8 @@ export interface TargetsRuntime {
   listings: Map<string, ListingTrouble>;
   /** GitHub's last list of each place but the primary repository, for the counts of a host. */
   listed: Map<string, { at: number; runners: ListedRunner[] }>;
+  /** When a target's check was last logged as failed, and with what: said on change and then slowly, not every minute. */
+  checkWarned: Map<string, { at: number; error: string }>;
 }
 
 export const createTargetsRuntime = (): TargetsRuntime => ({
@@ -75,6 +77,7 @@ export const createTargetsRuntime = (): TargetsRuntime => ({
   observers: new Map(),
   listings: new Map(),
   listed: new Map(),
+  checkWarned: new Map(),
 });
 
 /** The request budget of an installation: the primary repository's is the one 0.6.x had. */
@@ -132,12 +135,23 @@ function monitorOf(core: Core, target: Target): AccessMonitor {
   return monitor;
 }
 
+/** A check of a target that threw: logged when it starts or changes, and then every ten minutes while it lasts. */
+function warnCheckFailed(core: Core, targetId: string, error: unknown): void {
+  const text = errorMessage(error);
+  const now = core.clock.now();
+  const last = core.targets.checkWarned.get(targetId);
+  if (last && last.error === text && now - last.at < LIST_LOG_EVERY_MS) return;
+  core.targets.checkWarned.set(targetId, { at: now, error: text });
+  core.log.warn("target_check_failed", { targetId, error: text });
+}
+
 /** GitHub answered for this target (null), or did not, or refused in a way only GitHub's side can end. */
 function noteAnswer(core: Core, targetId: string, trouble: "no_answer" | "suspended" | "permission_missing" | null): void {
   const target = getTarget(core.db, targetId);
   if (!target) return;
   const now = core.clock.now();
   if (trouble === null) {
+    core.targets.checkWarned.delete(targetId);
     if (target.unreachableSince !== null) {
       updateTarget(core.db, targetId, { unreachableSince: null, unreachableReason: null, answeredAt: now });
       appendTargetEvent(core.db, targetId, "answering_again", now, null, { was: target.unreachableReason });
@@ -255,7 +269,7 @@ export async function readGroup(core: Core, targetId: string, maxAgeMs = GROUP_W
   try {
     repos = await github.listRepos(installationId);
   } catch (error) {
-    core.log.warn("target_check_failed", { targetId, error: errorMessage(error) });
+    warnCheckFailed(core, targetId, error);
     noteAnswer(core, target.id, "no_answer");
     return false;
   }
@@ -332,7 +346,7 @@ export async function refreshTargets(core: Core, targets = listTargets(core.db))
         await monitorOf(core, target).watch();
       }
     } catch (error) {
-      core.log.warn("target_check_failed", { targetId: target.id, error: errorMessage(error) });
+      warnCheckFailed(core, target.id, error);
       noteAnswer(core, target.id, "no_answer");
     }
   }
@@ -552,6 +566,7 @@ export async function settleTargets(core: Core): Promise<void> {
     appendTargetEvent(core.db, target.id, "removed", core.clock.now());
     core.targets.monitors.delete(target.id);
     core.targets.groupReadAt.delete(target.id);
+    core.targets.checkWarned.delete(target.id);
     core.bus.publish();
   }
 }

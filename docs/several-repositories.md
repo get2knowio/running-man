@@ -93,7 +93,10 @@ registrations are listed as not confirmed removed.
 repository is not, or no longer, within reach of its App. Give the App access
 to it, or choose repositories it can reach. It is not the same as GitHub being
 unreachable, and hosts do not wait for it. Such a target is asked about again
-with a growing delay (up to five minutes), not every few seconds.
+with a growing delay (up to five minutes), not every few seconds, and the
+withdrawals of its idle runners wait for the same answer instead of being asked
+for one by one. A GitHub that does not answer at all is asked at least every
+thirty seconds, so its return is noticed within that.
 
 ## What still acts on one repository
 

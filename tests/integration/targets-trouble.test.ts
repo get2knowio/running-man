@@ -8,7 +8,7 @@ import { mkdtempSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { Snapshot } from "../../shared/snapshot";
-import { LIST_RETRY_MAX_MS } from "../../src/core/listing";
+import { LIST_RETRY_MAX_MS, LIST_UNREACHABLE_MAX_MS } from "../../src/core/listing";
 import { migrate, openDatabase, SCHEMA_VERSION } from "../../src/db/schema";
 import { listTargets } from "../../src/db/targets";
 import { bringUp, createHarness, enable, pairHost, pollMac, reconcileMac, selectRepo, TEST_PRIVATE_KEY, type Harness } from "../support";
@@ -464,7 +464,8 @@ describe("a repository the App cannot see", () => {
     }
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
     expect(shown.hosts[0]!.reconcile.state).toBe("waiting_for_github");
-    expect(listings).toBeLessThanOrEqual(30 * MIN / LIST_RETRY_MAX_MS + 12);
+    // Silence may end at any moment: it is asked about every thirty seconds at most, a refusal every five minutes.
+    expect(listings).toBeLessThanOrEqual(30 * MIN / LIST_UNREACHABLE_MAX_MS + 12);
     expect(h.logs.filter((line) => line.includes("runner_lookup_failed")).length).toBeLessThanOrEqual(5);
   });
 

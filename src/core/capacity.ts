@@ -35,6 +35,7 @@ import { cancelUnlaunched, endRunner, placeOf, repoName, requestCleanup, retireR
 import { errorMessage } from "./log";
 import { hostArch, hostMaximum, isLaunchable, offeringState, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { launchRunner } from "./start";
+import { placeDeferred } from "./listing";
 
 import { allocate, HYSTERESIS_MS, type Allocation, type StandingRunner } from "../../shared/allocation";
 import { getTarget, listTargets } from "../db/targets";
@@ -197,9 +198,12 @@ async function withdraw(core: Core, runnerId: string): Promise<void> {
   const key = `withdraw:${runnerId}`;
   const failedAt = core.sent.get(key);
   if (failedAt !== undefined && core.clock.now() - failedAt < WITHDRAW_RETRY_MS) return;
+  const place = placeOf(core, runner);
+  // GitHub refuses this place or does not answer for it: asked again when its listing is, not once per runner and tick.
+  if (placeDeferred(core, place)) return;
   let result;
   try {
-    result = await core.github.retireIdleRunner(placeOf(core, runner), runner.githubRunnerId);
+    result = await core.github.retireIdleRunner(place, runner.githubRunnerId);
   } catch (error) {
     // Not knowing permits nothing; asked again at the next tick, or later when it may never be allowed.
     const target = runner.targetId === null ? null : getTarget(core.db, runner.targetId);
