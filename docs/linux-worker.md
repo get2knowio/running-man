@@ -48,7 +48,8 @@ user of its own, on a machine you would trust with the workflows you run.
 
 Download the one for the machine's architecture from a
 [release](https://github.com/get2knowio/running-man/releases) —
-`running-man-worker-linux-x64` or `running-man-worker-linux-arm64` — and check
+`running-man-worker-linux-x64` (or `-x64-baseline`, see below) or
+`running-man-worker-linux-arm64` — and check
 it against `SHA256SUMS` from the same release:
 
 ```sh
@@ -56,7 +57,32 @@ sha256sum -c SHA256SUMS --ignore-missing
 sudo install -m 0755 running-man-worker-linux-x64 /usr/local/bin/running-man-worker
 ```
 
-Or build all three from a checkout with [Bun](https://bun.sh/), on any machine:
+**Which x64 build.** `running-man-worker-linux-x64` needs a CPU with AVX2,
+which x86-64 processors have had since about 2013. On a machine without it the
+program stops at once with `Illegal instruction` and prints nothing else. Ask
+the machine:
+
+```sh
+grep -c avx2 /proc/cpuinfo
+```
+
+`0` means no AVX2: install `running-man-worker-linux-x64-baseline` instead, the
+same worker built for any x86-64 CPU (from 0.6.1). Anything else is the number
+of CPUs that have it, and the ordinary build is the one to use.
+
+A **virtual machine** has the CPU its hypervisor shows it, not the one the
+hardware has. A generic virtual CPU type (for example QEMU's `qemu64` or
+`kvm64`, or `x86-64-v2`) hides AVX2 on hardware that has it, and the count is
+`0`. Either use the baseline build, or give the virtual machine the host's CPU
+type (`host`) or one of the `x86-64-v3` level or newer. The count above, taken
+inside the virtual machine, is what decides; the name of the hardware does not.
+
+The two builds behave the same; the baseline one may be a little slower at the
+worker's own work, which is small, and makes no difference to the jobs: those
+run in the runner's container, not in the worker. The ARM64 build has no such
+split.
+
+Or build all of them from a checkout with [Bun](https://bun.sh/), on any machine:
 `bun install --frozen-lockfile && bun run build:worker`.
 
 ## 2. Check the machine

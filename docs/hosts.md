@@ -19,6 +19,11 @@ of **offerings** its worker measured: what kind of runner it can run.
 | Linux on ARM64 with Docker | [Linux worker](./linux-worker.md) | Linux ARM64 runners in a container |
 | Linux on x86-64 with Docker | [Linux worker](./linux-worker.md) | Linux x64 runners in a container |
 
+An x86-64 machine without AVX2 (`grep -c avx2 /proc/cpuinfo` prints `0`: an
+older CPU, or a virtual machine given a generic CPU type) needs the worker's
+**baseline** build, `running-man-worker-linux-x64-baseline`
+([which x64 build](./linux-worker.md#1-get-the-worker)).
+
 The limits:
 
 - **A remote Linux machine needs the Linux worker installed on it.** The server

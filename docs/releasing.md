@@ -7,11 +7,12 @@ and the worker binaries attached to the release:
 | Asset | For |
 | --- | --- |
 | `running-man-worker` | macOS on Apple Silicon (the name it has always had) |
-| `running-man-worker-linux-x64` | Linux on x86-64 |
+| `running-man-worker-linux-x64` | Linux on x86-64 with AVX2 (any CPU since about 2013) |
+| `running-man-worker-linux-x64-baseline` | Linux on x86-64 without AVX2: older machines, and virtual machines given a generic CPU type ([which one](./linux-worker.md#1-get-the-worker)) |
 | `running-man-worker-linux-arm64` | Linux on ARM64 |
-| `SHA256SUMS` | the three checksums, as `sha256sum` writes them |
+| `SHA256SUMS` | the four checksums, as `sha256sum` writes them |
 
-All three are built from the same source by `bun run build:worker`; verify a
+All four are built from the same source by `bun run build:worker`; verify a
 download with `sha256sum -c SHA256SUMS --ignore-missing` (`shasum -a 256 -c` on
 macOS).
 
