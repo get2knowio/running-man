@@ -31,9 +31,10 @@ Put it on your `PATH`:
 ```sh
 chmod +x running-man-worker
 sudo mv running-man-worker /usr/local/bin/
-# A downloaded file is quarantined by macOS; remove that if it refuses to run.
-xattr -d com.apple.quarantine /usr/local/bin/running-man-worker 2>/dev/null || true
 ```
+
+The released binary is not signed or notarized, so macOS may refuse to open a
+downloaded copy. A copy you build yourself from a checkout was not downloaded.
 
 ## 2. Check the Mac
 
@@ -85,12 +86,167 @@ still wanted are kept and watched again; leftovers are removed.
   the containers present and the service.
 - **Limit:** `running-man-worker limit [<1-8>]` sets the most runners this Mac
   runs at once. It is 1 until you raise it, and only this command changes it.
+- **Resources and hardening:** `running-man-worker resources` and
+  `running-man-worker hardening` set what each runner is given and how it is
+  confined ([below](#what-each-runner-is-given)).
 - **Clean up:** `running-man-worker cleanup [--yes]` lists every container and
   network carrying Running Man's label and, after asking, removes them. It needs no
   server. Stop the worker first.
 - **Unpair:** choose **Unpair** in the dashboard (this revokes the credential),
   then `running-man-worker unpair` on the Mac (this deletes the local files and
   the Keychain item).
+
+## What each runner is given
+
+Both are decided on the Mac, like the limit, and only there. The dashboard shows
+them on the host card and cannot change them. A change applies to runners
+started afterwards; one that is already running keeps what it was started with.
+A running worker picks a change up by itself.
+
+### Hardening (on by default)
+
+From 0.5.1 every runner container is started with:
+
+- `--security-opt no-new-privileges`: no program in the container can gain
+  privileges it was not started with. Set-uid programs run, but as the user who
+  ran them.
+- `--cap-drop ALL`: the container has no Linux capabilities, not even root's
+  usual ones.
+- `--pids-limit 4096`: at most that many processes and threads.
+
+**This changes what jobs can do.** The default image,
+`ghcr.io/actions/actions-runner`, runs as the ordinary user `runner` and ships
+`sudo` with no password. With hardening on, `sudo` does not work. So a step
+fails if it
+
+- runs `sudo` at all, for example `sudo apt-get install …`;
+- installs system packages or writes outside the runner user's own directories
+  in any other way that needs root;
+- needs a capability: `ping` and other raw sockets, `mount`, changing a file's
+  owner, changing the clock, loading kernel modules.
+
+Steps that run as the `runner` user are not affected: checking out, compiling,
+running tests, and installing tools into the home directory or the tool cache
+(the `setup-*` actions do that).
+
+If your jobs need `sudo`, the better fix is an image that already contains what
+they install. Otherwise turn hardening off for this Mac:
+
+```sh
+running-man-worker hardening          # show it
+running-man-worker hardening off      # runners keep Docker's default capabilities, and sudo works
+running-man-worker hardening on
+```
+
+Off removes the first two flags only. The process limit stays, and so do the
+rest: no mounts, no Docker socket, never `--privileged`.
+
+The worker does not pass `--user`. Which user a runner runs as is the image's
+own setting, and the worker reads it from the image (`docker image inspect`,
+`Config.User`), never from the image's name. `check` prints it, and `run` writes
+it to its log:
+
+```
+INFO  Image user: runner (not root)
+WARN  Image user: root (the image names no user); hardening takes root's capabilities away. An image with a non-root USER is safer.
+```
+
+A root image is a warning, not a refusal. With hardening off it would be root in
+the container with Docker's default capabilities.
+
+### CPU, memory and processes
+
+Nothing is limited until you say so:
+
+```sh
+running-man-worker resources                          # show them
+running-man-worker resources --cpus 4 --memory 8g     # for each runner
+running-man-worker resources --pids 8192
+running-man-worker resources --clear                  # no CPU or memory limit, 4096 processes
+```
+
+- `--cpus <n>`: whole CPUs. Each runner is started with `--cpus <n>` and
+  `--cpuset-cpus` naming CPUs that are its own. Every runner at once holds one
+  **slot**: slot 0 has CPUs `0` to `n-1`, slot 1 the next `n`, and so on, so two
+  runners never share a CPU. With 4 CPUs each and a limit of 2, they are `0-3`
+  and `4-7`.
+- `--memory <size>`: `8g`, `512m`, at least `6m`. Each runner is started with
+  `--memory` and an equal `--memory-swap`, so it has no swap on top. A job that
+  needs more is killed by the kernel inside its own container.
+- `--pids <n>`: from 64 to 4194304. It cannot be turned off.
+
+Each value can be set by itself; the others stay as they were.
+
+**What the engine has is asked of the engine** (`docker info`: `NCPU` and
+`MemTotal`), which on a Mac is the engine's virtual machine, not the Mac. A
+setting is refused, with the numbers, when
+
+- one runner would be given more CPUs or more memory than the engine has;
+- the limit times the CPUs is more than the engine has: three runners of 4 CPUs
+  need 12. `limit <n>` is refused for the same reason.
+
+Memory that only adds up to more than the engine has is allowed with a note: a
+memory limit is a ceiling, and each runner still stays within its own.
+
+The same is asked again before every start, because the engine can be given less
+later. A runner that cannot be given what was set is not started, and the
+dashboard shows why (`start_failed: …`). If the engine is not running when you
+set a value, it is stored with a note and checked at the next start.
+
+The slot is written on the container as the label `running-man.slot`. When a
+slot is chosen the worker reads the labels of the runner containers the engine
+lists, so a worker that restarts and finds its containers still running gives
+the next runner CPUs that none of them holds. A slot is free again when its
+container is gone.
+
+The values are stored in `~/.config/running-man/resources.json`, readable only
+by you. If that file cannot be read, no runner is started until it is set again
+or deleted: a limit that cannot be read is not taken for no limit.
+
+`status` and `check` print the current values:
+
+```
+Per runner: 4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes
+```
+
+`check` also fails (exit code 3) when the engine cannot carry them.
+
+### Jobs that count CPUs
+
+A runner pinned to 4 CPUs can still see how many the engine's virtual machine
+has. Tools that size themselves from the machine rather than from the CPUs they
+may use then start too many workers. `nproc` reports the CPUs the container may
+use, so size from it:
+
+```yaml
+- run: pytest -n "$(nproc)"
+- run: make -j"$(nproc)"
+```
+
+`pytest -n auto` and similar automatic settings can count the machine instead,
+depending on the tool and what is installed with it.
+
+## Replacing an existing self-hosted runner: reuse its label
+
+If your workflows already target a self-hosted runner by a label of its own,
+you do not have to change them. In the dashboard, under **Settings**, set the
+**deployment label** to that label (drain first). Every runner Running Man
+starts is registered with `self-hosted`, `linux`, `ARM64` and the deployment
+label, so a job that asks for the old label, alone or together with any of the
+other three, is picked up.
+
+- Take the old runner offline or remove its registration first. While both are
+  registered with the same label, GitHub gives a job to either.
+- Workflows that ask only for `self-hosted`, `linux` and `ARM64` are picked up
+  whatever the deployment label is. Those three cannot be the deployment label.
+- There is one deployment label. If the workflows ask for several custom
+  labels at once, they still need changing.
+- If the old runner was started by hand with `--security-opt
+  no-new-privileges`, `--cap-drop ALL`, a process limit, a CPU set and a memory
+  limit, the two commands above give the same here: hardening is on by default,
+  and `resources --cpus <n> --memory <size>` sets the rest.
+- A locally built runner image that is not published anywhere works: the worker
+  pulls an image only when it is absent, or present for another platform.
 
 ## Run as a login service
 
@@ -145,13 +301,26 @@ result is "not isolated", and a note when there is none or it could not be
 measured; the limit is set either way. See
 [capacity.md](capacity.md#can-runners-reach-each-other).
 
+A runner is started with exactly this, and nothing else. The second line is
+there unless hardening is off, and the third and fourth only when set:
+
+```
+docker run --rm --name <name> --platform linux/arm64
+  --label running-man.runner=<id> --label running-man.host=<host> --label running-man.slot=<slot>
+  --network rm-<id> --pids-limit 4096
+  --security-opt no-new-privileges --cap-drop ALL
+  --cpus 4 --cpuset-cpus 0-3
+  --memory 8589934592 --memory-swap 8589934592
+  -e ACTIONS_RUNNER_INPUT_JITCONFIG <image id> /home/runner/run.sh
+```
+
 No host paths or sockets are mounted and nothing is privileged. The runner's
 one-job configuration is passed to the container in its
 environment, so it is visible to the job and to anyone who can run
 `docker inspect` on your Mac while it runs.
 
-Jobs run in an ordinary container: use this only for a private repository whose
-contributors you trust.
+Jobs run in a container, hardened or not: use this only for a private repository
+whose contributors you trust.
 
 
 Outside Docker it runs `security -i` (the token goes in on standard input, never

@@ -33,7 +33,10 @@ above it, and the worker refuses a start above it too. Lowering it lowers the
 saved capacity at once and removes idle runners; raising it never raises the
 capacity again.
 
-It is a limit on the number of runners, not on CPU, memory or disk.
+It is a limit on the number of runners. What each of them is given (CPUs,
+memory, processes) is a separate setting on the Mac, unlimited until you set it:
+see [what each runner is given](mac-worker.md#what-each-runner-is-given). The
+host card shows both. Disk is not limited.
 
 ## Can runners reach each other?
 

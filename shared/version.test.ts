@@ -3,7 +3,7 @@ import { MIN_RECONCILING_WORKER, supportsReconcile, VERSION } from "./version";
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.5.0");
+    expect(VERSION).toBe("0.5.1");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -12,6 +12,12 @@ describe("versions", () => {
     // Cloud runners (006) are server-side only; the worker and its protocol are unchanged.
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
     expect(supportsReconcile("0.4.0")).toBe(true);
+  });
+
+  test("0.5.1 asks nothing new of the server or the worker: either may be upgraded first", () => {
+    // What each runner is given travels as an optional part of the engine report (shared/protocol.test.ts).
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(supportsReconcile("0.5.0")).toBe(true);
   });
 
   test.each([

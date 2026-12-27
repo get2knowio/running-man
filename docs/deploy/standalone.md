@@ -66,6 +66,13 @@ GitHub App lacks the permissions this release needs: use **Settings →
 Re-create GitHub App**, and remove the Docker socket mount from your own Compose
 file.
 
+### Upgrading to 0.5.1
+
+Nothing to change on the server: no new environment variable, no database
+migration. The change is on the Mac: runners are hardened by default, so
+**`sudo` no longer works in a job** until `running-man-worker hardening off` is
+run there. See the [operator guide](../operator-guide.md#10-upgrade).
+
 ### Upgrading to 0.5.0
 
 Nothing to change in `.env` or the Compose file: the cloud switch added no
