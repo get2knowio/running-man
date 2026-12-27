@@ -86,6 +86,13 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.6.2
+
+Only the web app's look changes: the dashboard shows hosts as one table of rows
+that open, and long explanations sit behind a disclosure. No migration, nothing
+new between server and workers; a 0.6.1 worker needs no upgrade. Pull the new
+image and restart the server.
+
 ### Upgrading to 0.6.1
 
 A patch to 0.6.0. Nothing to change in `.env` or the Compose file. **The

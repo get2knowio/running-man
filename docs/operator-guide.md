@@ -172,7 +172,7 @@ GitHub, no host is paired again, and runners that were running go on. Keep a cop
 of `DATA_DIR` if you may go back: a 0.6.x server was not written for the
 migrated database. What to know:
 
-- With only that one repository served, everything behaves as in 0.6.1.
+- With only that one repository served, everything behaves as in 0.6.x.
 - **Re-create GitHub App is gone.** Add another App instead; the old address
   answers that it is gone.
 - The repository you had stays registered at repository level, even when an
@@ -185,6 +185,10 @@ migrated database. What to know:
   a growing interval instead of every few seconds.
 - The cloud switch, budgets, reported spend and heartbeat keep acting on the
   primary repository only.
+
+Coming to 0.6.2 from 0.6.1: only the web app's look changes (hosts as one
+table of rows that open, long explanations behind a disclosure). No migration;
+workers need no upgrade.
 
 Coming to 0.6.1 from 0.6.0: a patch. Upgrade the server and the workers in
 either order; a 0.6.0 worker works with a 0.6.1 server and the other way round.

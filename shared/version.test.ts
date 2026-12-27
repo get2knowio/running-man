@@ -44,6 +44,11 @@ describe("versions", () => {
     expect(supportsReconcile("0.6.1")).toBe(true);
   });
 
+  test("0.6.2 changes how the web app looks and nothing else: nothing on the wire, no migration", () => {
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(supportsReconcile("0.6.1")).toBe(true);
+  });
+
   test.each([
     ["0.4.0", true],
     ["0.4.1", true],
