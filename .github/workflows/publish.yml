@@ -1,6 +1,7 @@
 name: Publish Docker Image
 
-# Builds and publishes one tagged version: the image, then the worker binary on
+# Builds and publishes one tagged version: the image, then the worker binaries
+# (macOS ARM64, Linux x64, Linux ARM64) with their checksums on
 # the release. Runs when a release is published by hand, and is called by
 # release.yml (a release created by a workflow does not trigger this one).
 on:
@@ -113,10 +114,18 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build worker
+      # darwin-arm64 keeps the name it has always had; the Linux ones say what they are for.
+      - name: Build the workers (darwin-arm64, linux-x64, linux-arm64)
         run: bun run build:worker
 
-      - name: Upload release asset
+      - name: Write the checksums
+        working-directory: dist
+        run: sha256sum running-man-worker running-man-worker-linux-x64 running-man-worker-linux-arm64 > SHA256SUMS
+
+      - name: Upload release assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/running-man-worker --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          gh release upload "$TAG" \
+            dist/running-man-worker dist/running-man-worker-linux-x64 dist/running-man-worker-linux-arm64 dist/SHA256SUMS \
+            --clobber --repo "$GITHUB_REPOSITORY"

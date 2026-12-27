@@ -1,0 +1,68 @@
+/**
+ * What a host offers, joined with what the operator wants of it and with what this release
+ * can launch (008 FR-012 to FR-026). Reads only; the control step and the snapshot share it.
+ */
+import type { Database } from "bun:sqlite";
+import { allocate, DEFAULT_SLOTS, type OfferingDemand } from "../../shared/capacity";
+import { knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
+import { getCapacity, type Capacity } from "../db/capacity";
+import type { Host } from "../db/hosts";
+import { listOfferings, type HostOffering } from "../db/offerings";
+
+export interface OfferingState {
+  key: string;
+  reported: HostOffering;
+  /** null: this release cannot verify or launch it, so nothing is ever started for it. */
+  known: KnownOffering | null;
+  capacity: Capacity;
+}
+
+/** Every offering the host has or had, in the order first reported, each with its desired state. */
+export const offeringStates = (db: Database, hostId: string): OfferingState[] =>
+  listOfferings(db, hostId).map((reported) => ({
+    key: reported.offering,
+    reported,
+    known: knownOffering(reported.offering),
+    capacity: getCapacity(db, hostId, reported.offering),
+  }));
+
+export function offeringState(db: Database, hostId: string, offering: string): OfferingState | null {
+  return offeringStates(db, hostId).find((state) => state.key === offering) ?? null;
+}
+
+export const isLaunchable = (state: OfferingState): boolean => state.known !== null && state.reported.withdrawnAt === null;
+
+/** What a host that has reported no maximum is taken to allow. */
+export const hostMaximum = (host: Pick<Host, "maxRunners">): number => host.maxRunners ?? DEFAULT_SLOTS;
+
+export const toDemand = (state: OfferingState): OfferingDemand => ({
+  offering: state.key,
+  enabled: state.capacity.enabled,
+  target: state.capacity.target,
+  withdrawn: state.reported.withdrawnAt !== null,
+  known: state.known !== null,
+  offeringMax: state.reported.offeringMax,
+  updatedAt: state.capacity.updatedAt,
+});
+
+/** The most each offering of the host may hold now: its share of the host's maximum. */
+export const sharesOf = (host: Pick<Host, "maxRunners">, states: OfferingState[]): Map<string, number> =>
+  allocate(hostMaximum(host), states.map(toDemand));
+
+/**
+ * The offering a measurement that names none is about: the first the host still reports that
+ * this release can launch. A worker older than 0.6.0 names none, and has exactly Linux ARM64
+ * in a container.
+ */
+export function primaryOffering(db: Database, hostId: string): string {
+  const states = offeringStates(db, hostId);
+  return (states.find(isLaunchable) ?? states.find((state) => state.known !== null))?.key ?? LINUX_ARM64;
+}
+
+/** The architecture a host's own checks are judged for: that of the offering, which is the machine's own. */
+export function archOfOffering(offering: string): OfferingArch {
+  return normalizeArch(knownOffering(offering)?.arch ?? offering.split("/")[1]) ?? "arm64";
+}
+
+/** The architecture the host's engine and machine are judged for when no offering is named. */
+export const hostArch = (db: Database, host: Pick<Host, "id">): OfferingArch => archOfOffering(primaryOffering(db, host.id));

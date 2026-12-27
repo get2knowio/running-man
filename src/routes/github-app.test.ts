@@ -12,13 +12,16 @@ function manifestOf(html: string) {
 const stateCookie = (res: Response) => /rm_github_app_state=([^;]+)/.exec(res.headers.get("set-cookie")!)![1]!;
 
 describe("GitHub App manifest flow", () => {
-  test("requests exactly the permissions runners and the cloud switch need", async () => {
+  test("requests exactly the permissions runners and the cloud switch need, and not the one only the availability heartbeat needs", async () => {
     const h = createHarness({ connected: false });
     const res = await h.app.request("/github-app/new", { headers: asOperator });
     expect(res.status).toBe(200);
     const manifest = manifestOf(await res.text());
-    // 0.5.0 adds the one permission for the switch variable, and nothing else: no organization permission by default.
+    // 0.5.0 added the one permission for the switch variable, and nothing else: no organization permission by default.
+    // 0.6.0 adds none: "Actions: Read and write", which dispatching the heartbeat workflow needs, allows far more
+    // than the heartbeat does, so no App asks for it unless its owner adds it for a heartbeat that is turned on.
     expect(manifest.default_permissions).toEqual({ administration: "write", actions: "read", metadata: "read", actions_variables: "write" });
+    expect(manifest.default_permissions.actions).not.toBe("write");
     expect(JSON.stringify(manifest)).not.toContain("organization_administration");
     expect(manifest.redirect_url).toBe(`${APP_URL}/github-app/created`);
   });

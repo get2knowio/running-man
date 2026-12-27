@@ -1,4 +1,4 @@
-/** `~/.config/running-man/worker.json`, readable only by its owner. */
+/** `~/.config/running-man/worker.json` (on Linux under `$XDG_CONFIG_HOME` when that is set), readable only by its owner. */
 import { Database } from "bun:sqlite";
 import { chmod, mkdir, readFile, rm, writeFile, rename } from "fs/promises";
 import { join } from "path";
@@ -19,7 +19,16 @@ export interface LastContact {
   message: string;
 }
 
-export const directory = (home: string) => join(home, ".config", "running-man");
+/** Where a home's configuration is, when it is not `~/.config`: `$XDG_CONFIG_HOME` on Linux. */
+const configHomes = new Map<string, string>();
+
+/** An absolute `$XDG_CONFIG_HOME` holds the state; anything else leaves it under `~/.config`, as the specification says. */
+export function useConfigHome(home: string, configHome: string | undefined): void {
+  if (configHome && configHome.startsWith("/")) configHomes.set(home, configHome);
+  else configHomes.delete(home);
+}
+
+export const directory = (home: string) => join(configHomes.get(home) ?? join(home, ".config"), "running-man");
 export const statePath = (home: string) => join(directory(home), "worker.json");
 const contactPath = (home: string) => join(directory(home), "last-contact.json");
 

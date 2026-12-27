@@ -1,16 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { createHost } from "./hosts";
+import { machine, pairedAs } from "../../tests/hosts";
 import { completeReconciliation, createReconciliation, getReconciliation, latestReconciliation, recordDecisions } from "./reconciliations";
 import { openDatabase } from "./schema";
 
 function db() {
   const database = openDatabase(":memory:");
-  const { hostId } = createHost(
-    database,
-    { displayName: "m", hardwareIdHash: "h", model: "m", chip: "c", osVersion: "o", hwArch: "arm64", workerVersion: "0.4.0" },
-    "op",
-    1
-  );
+  const { hostId } = createHost(database, machine(1), pairedAs(1), 1);
   return { database, input: { hostId, sessionId: "s", cause: "start", inventoryOk: true } };
 }
 

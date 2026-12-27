@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createHarness, pairHost, poll } from "../../tests/support";
+import { createHarness, pairHost, poll, soleHost } from "../../tests/support";
 import { listSecurityEvents } from "../db/events";
-import { getPairedHost } from "../db/hosts";
 
 const kinds = (h: ReturnType<typeof createHarness>) => listSecurityEvents(h.db).map((e) => e.kind);
 
@@ -11,7 +10,7 @@ describe("worker auth", () => {
     const { token } = await pairHost(h);
     h.clock.advance(30_000);
     expect(await poll(h, token)).toEqual({ command: "none" });
-    expect(getPairedHost(h.db)!.lastSeenAt).toBe(h.clock.now());
+    expect(soleHost(h.db)!.lastSeenAt).toBe(h.clock.now());
   });
 
   test.each([

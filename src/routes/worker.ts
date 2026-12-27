@@ -12,6 +12,7 @@ import {
   type ParsedPoll,
   type PollResponse,
 } from "../../shared/protocol";
+import { isKnown, normalizeArch, offeringKey } from "../../shared/offerings";
 import { supportsReconcile } from "../../shared/version";
 import { applyLocalMaximum, engineVerdict } from "../core/capacity";
 import { claimLaunch } from "../core/claim";
@@ -20,16 +21,23 @@ import { nextCommand } from "../core/dispatch";
 import { applyWorkerReport } from "../core/lifecycle";
 import { recordCheck } from "../core/preflight";
 import { beginReconciliation, completeReconciliation } from "../core/reconcile";
+import { ensureCapacityRow } from "../db/capacity";
 import { appendHostEvent } from "../db/host-events";
 import {
   createHost,
+  freeDeploymentLabel,
+  freeHostName,
+  getActiveHost,
   getHost,
-  getPairedHost,
+  HostConflictError,
+  markOfferingsReported,
   recordHostReport,
+  requestCheck,
   setReconcileState,
   touchHost,
   type Host,
 } from "../db/hosts";
+import { impliedOffering, replaceOfferings } from "../db/offerings";
 import { findPairingCode, redeemPairingCode, setPairingCodeHost } from "../db/pairing";
 import { getRunner, updateRunner } from "../db/runners";
 import { getSettings } from "../db/settings";
@@ -72,6 +80,9 @@ function hostDescription(input: unknown): HostDescription {
     description[field] = entry;
   }
   if (!/^[0-9a-f]{64}$/.test(description.hardwareIdHash)) throw invalid("host.hardwareIdHash must be a SHA-256 hex digest.");
+  // Measured by the worker. A worker older than 0.6.0 does not say, and ran on macOS only.
+  if (value.os === "darwin" || value.os === "linux") description.os = value.os;
+  else if (value.os !== undefined) throw invalid("host.os must be darwin or linux.");
   return description;
 }
 
@@ -81,8 +92,10 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
   router.onError(errorHandler(core));
   const authenticated = createWorkerAuth(core);
   let attempts: number[] = [];
-  /** Ends the poll that is being held, if any. */
-  let releaseHeld = () => {};
+  /** Ends the poll that is being held for a host, if any. Each host has its own: one host's poll never ends another's. */
+  const releaseHeld = new Map<string, () => void>();
+  /** Offerings already recorded as refused, so that one mistake is one security event. Lost on a restart, which records it once more. */
+  const refusedOfferings = new Set<string>();
 
   router.post("/pair", async (c) => {
     const arrived = core.clock.now();
@@ -112,35 +125,111 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       return new AppError(410, "pairing_expired", "That pairing code has expired. Start a new pairing in the dashboard.");
     };
     if (now >= code.expiresAt) throw expired();
-    if (getPairedHost(core.db)) {
-      throw new AppError(409, "host_already_paired", "Another Mac is already paired. Remove it in the dashboard first.");
-    }
 
-    const paired = core.db.transaction(() => {
-      if (!redeemPairingCode(core.db, code.id, now)) throw expired();
-      const created = createHost(core.db, description, code.createdBy, now);
-      setPairingCodeHost(core.db, code.id, created.hostId);
-      touchHost(core.db, created.hostId, now);
-      return created;
-    })();
+    let paired: { hostId: string; token: string };
+    try {
+      paired = core.db.transaction(() => {
+        if (!redeemPairingCode(core.db, code.id, now)) throw expired();
+        // Chosen by the operator when the code was issued; otherwise the machine's own name and the next free label.
+        const name = code.name ?? freeHostName(core.db, description.displayName);
+        const deploymentLabel = code.deploymentLabel ?? freeDeploymentLabel(core.db, getSettings(core.db).defaultDeploymentLabel);
+        const created = createHost(
+          core.db,
+          description,
+          { name, deploymentLabel, kind: "paired", os: description.os ?? null, operator: code.createdBy },
+          now
+        );
+        setPairingCodeHost(core.db, code.id, created.hostId);
+        touchHost(core.db, created.hostId, now);
+        // A worker that does not say what it runs on is older than 0.6.0: it has the one offering it could always verify.
+        if (description.os === undefined && normalizeArch(description.hwArch) === "arm64") implied(created.hostId, now);
+        return created;
+      })();
+    } catch (error) {
+      // The transaction is undone: the code is not consumed, and no other host was touched.
+      if (error instanceof HostConflictError) {
+        if (error.code === "machine_already_paired") {
+          securityEvent(core, "pair_refused_duplicate_machine", { hostId: error.holder?.id ?? null });
+        } else if (error.code === "host_ceiling") securityEvent(core, "pair_refused_ceiling");
+        throw new AppError(409, error.code, error.message);
+      }
+      throw error;
+    }
+    const host = getHost(core.db, paired.hostId)!;
     core.log.info("host_paired", { hostId: paired.hostId });
     core.bus.publish();
-    const response: PairResponse = { ...paired, deploymentLabel: getSettings(core.db).deploymentLabel };
+    const response: PairResponse = { ...paired, deploymentLabel: host.deploymentLabel, name: host.name };
     c.header("Cache-Control", "no-store");
     return c.json(response, 201);
   });
 
-  /** Stores what the Mac said, and wakes whoever cares about what changed. */
+  /** The offering of a host whose worker reports none (FR-017), with a desired state that wants nothing. */
+  function implied(hostId: string, now: number): void {
+    if (impliedOffering(core.db, hostId, now)) appendHostEvent(core.db, hostId, "offering_reported", now, { offering: "linux/arm64/docker-container", source: "implied" });
+    ensureCapacityRow(core.db, hostId, "linux/arm64/docker-container", now);
+  }
+
+  /**
+   * What the host says it offers replaces what it offered. An offering of another architecture
+   * than the machine's own would be emulation: it is refused, recorded, and not stored.
+   */
+  function storeOfferings(host: Host, report: ParsedPoll): boolean {
+    const now = core.clock.now();
+    if (report.offerings === null) {
+      // An older worker. One that has reported a set before keeps it: silence is not a withdrawal.
+      if (host.offeringsReportedAt !== null || normalizeArch(host.hwArch) !== "arm64") return false;
+      const before = core.db.query("SELECT 1 FROM host_offerings WHERE host_id = ?").get(host.id);
+      implied(host.id, now);
+      return !before;
+    }
+    const own = normalizeArch(host.hwArch);
+    const native = report.offerings.filter((offering) => {
+      if (normalizeArch(offering.arch) === own && own !== null) return true;
+      const key = `${host.id}:${offeringKey(offering)}`;
+      if (!refusedOfferings.has(key)) {
+        refusedOfferings.add(key);
+        securityEvent(core, "offering_not_native", { hostId: host.id, detail: { offering: offeringKey(offering), machine: host.hwArch } });
+      }
+      return false;
+    });
+    const changes = core.db.transaction(() => {
+      const changed = replaceOfferings(core.db, host.id, native, now);
+      markOfferingsReported(core.db, host.id, now);
+      // A new offering wants nothing until the operator says so (FR-020).
+      for (const offering of changed.added) ensureCapacityRow(core.db, host.id, offering, now);
+      for (const offering of changed.added) appendHostEvent(core.db, host.id, "offering_reported", now, { offering, known: isKnown(offering) });
+      for (const offering of changed.withdrawn) appendHostEvent(core.db, host.id, "offering_withdrawn", now, { offering });
+      for (const offering of changed.restored) appendHostEvent(core.db, host.id, "offering_restored", now, { offering });
+      return changed;
+    })();
+    // What is offered anew, or again, is checked afresh before anything starts for it (FR-018).
+    if ([...changes.added, ...changes.restored].some(isKnown)) {
+      requestCheck(core.db, host.id, now);
+      core.sent.delete(`check:${host.id}`);
+    }
+    if (changes.added.length || changes.withdrawn.length || changes.restored.length) {
+      core.log.info("offerings_changed", {
+        hostId: host.id,
+        added: changes.added.join(","),
+        withdrawn: changes.withdrawn.join(","),
+        restored: changes.restored.join(","),
+      });
+    }
+    return changes.added.length + changes.withdrawn.length + changes.restored.length + changes.maxChanged.length > 0;
+  }
+
+  /** Stores what the host said, and wakes whoever cares about what changed. */
   function storeReport(before: Host, report: ParsedPoll) {
     if (report.maxRunnersInvalid) core.log.warn("invalid_local_maximum", { hostId: before.id });
     // The limit and its effect on the target are stored together.
     const lowered = core.db.transaction(() => {
       recordHostReport(core.db, before.id, report, core.clock.now());
-      return applyLocalMaximum(core, before, report.maxRunners);
+      const offeringsChanged = storeOfferings(before, report);
+      return applyLocalMaximum(core, before, report.maxRunners) || offeringsChanged;
     })();
     const after = getHost(core.db, before.id)!;
     const now = core.clock.now();
-    const [wasOk, isOk] = [engineVerdict(before)?.pass, engineVerdict(after)?.pass];
+    const [wasOk, isOk] = [engineVerdict(core, before)?.pass, engineVerdict(core, after)?.pass];
     if (wasOk !== undefined && isOk !== undefined && wasOk !== isOk) {
       appendHostEvent(core.db, before.id, isOk ? "engine_restored" : "engine_unavailable", now);
     }
@@ -151,7 +240,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
     const changed =
       lowered ||
       before.maxRunners !== after.maxRunners ||
-      engineVerdict(before)?.pass !== engineVerdict(after)?.pass ||
+      wasOk !== isOk ||
       JSON.stringify(before.engine?.perRunner) !== JSON.stringify(after.engine?.perRunner) ||
       JSON.stringify(before.inventory) !== JSON.stringify(after.inventory);
     if (changed) {
@@ -164,6 +253,8 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
     const host = c.get("host");
     const body = await workerBody(c.req.raw);
     const report = parsePollRequest(body);
+    if (report.offeringsInvalid === "too_many") throw invalid("A host reports at most 8 offerings.");
+    if (report.offeringsInvalid) throw invalid("offerings must be a list of { os, arch, method, measuredAgoMs, evidence }.");
     const before = getHost(core.db, host.id)!;
     if (report.workerVersion !== null) {
       if (before.workerVersion !== report.workerVersion) {
@@ -200,14 +291,15 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
     });
     const onAbort = () => wake();
     signal.addEventListener("abort", onAbort);
-    // The Mac polls again only when it has given up on the previous poll, whose
+    // The host polls again only when it has given up on the previous poll, whose
     // connection may look alive here. That one must not take the next command.
     let superseded = false;
-    releaseHeld();
-    const release = (releaseHeld = () => {
+    releaseHeld.get(host.id)?.();
+    const release = () => {
       superseded = true;
       wake();
-    });
+    };
+    releaseHeld.set(host.id, release);
     let expired = false;
     const timer = setTimeout(() => {
       expired = true;
@@ -218,8 +310,8 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       while (!signal.aborted && !superseded) {
         changed = false;
         // Unpairing while the request is held ends it.
-        const paired = getPairedHost(core.db);
-        if (paired?.id !== host.id) break;
+        const paired = getActiveHost(core.db, host.id);
+        if (!paired) break;
         // What this poll said is out of date: nothing is derived from it.
         if (supportsReconcile(paired.workerVersion) && paired.reconcileState === "required") return c.json(resync);
         const command = nextCommand(core, host, report.inventory.runners);
@@ -232,7 +324,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       clearTimeout(timer);
       unsubscribe();
       signal.removeEventListener("abort", onAbort);
-      if (releaseHeld === release) releaseHeld = () => {};
+      if (releaseHeld.get(host.id) === release) releaseHeld.delete(host.id);
     }
   });
 
@@ -267,7 +359,11 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
     if (!report) throw invalid("Unknown or incomplete event.");
     const runner = getRunner(core.db, c.req.param("id"));
     if (!runner) throw new AppError(404, "unknown_runner", "No such runner.");
-    if (runner.hostId !== c.get("host").id) throw new AppError(403, "wrong_host", "That runner belongs to another host.");
+    if (runner.hostId !== c.get("host").id) {
+      // One host has no say about another's runner; that it tried is kept (FR-003).
+      securityEvent(core, "report_wrong_host", { hostId: c.get("host").id, runnerId: runner.id, detail: { type: report.type } });
+      throw new AppError(403, "wrong_host", "That runner belongs to another host.");
+    }
     await applyWorkerReport(core, runner.id, report);
     return c.body(null, 204);
   });

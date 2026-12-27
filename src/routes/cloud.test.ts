@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { addDestination, choose, cloud, cloudHarness, cloudReady, events, eventTypes, HOSTED, OWN_LABELS, PROVIDER, refresh, run, spend, VARIABLE } from "../../tests/cloud-support";
+import { addDestination, choose, cloud, cloudHarness, cloudReady, events, eventTypes, HOSTED, OWN_LABELS, OWN_RUNNER_LABELS, PROVIDER, refresh, run, spend, VARIABLE } from "../../tests/cloud-support";
 import { createHarness, selectRepo, type Harness } from "../../tests/support";
 import { getCloudSettings, getDestination, githubTokenSealed, usageCredentialSealed } from "../db/cloud";
 import { FakeUsageSource } from "../usage/fake";
@@ -76,12 +76,34 @@ describe("GET /api/cloud", () => {
     expect(h.github.log.length).toBe(asked);
   });
 
-  test("gives the line a workflow needs, with this installation's own labels as the fallback", async () => {
-    const h = await cloudHarness();
+  test("gives the line a workflow needs; its fallback names one host by its own label, and the own label sets are the hosts'", async () => {
+    // Nothing has paired: no runner carries anything, and the line names the label the first host will be offered.
+    const none = await cloud(await cloudHarness());
+    expect(none.ownLabelSets).toEqual([]);
+    expect(none.ownMeasuredArchs).toEqual([]);
+    expect(none.workflowLine).toBe(`runs-on: \${{ fromJSON(vars.RUNNING_MAN_RUNS_ON || '["self-hosted","running-man-mac"]') }}`);
+    expect(none.repository).toBe("octo/private-repo");
+
+    const { h, hostId } = await cloudReady();
     const view = await cloud(h);
-    expect(view.ownLabels).toEqual(OWN_LABELS);
-    expect(view.workflowLine).toBe(`runs-on: \${{ fromJSON(vars.RUNNING_MAN_RUNS_ON || '["self-hosted","linux","ARM64","running-man-mac"]') }}`);
-    expect(view.repository).toBe("octo/private-repo");
+    expect(view.ownLabelSets).toEqual([{ hostId, hostName: "Build Mac", offering: "linux/arm64/docker-container", labels: OWN_RUNNER_LABELS }]);
+    // What a 0.5.0 workflow names is all carried by that runner.
+    expect(OWN_LABELS.every((label) => OWN_RUNNER_LABELS.includes(label))).toBe(true);
+    expect(view.ownMeasuredArchs).toEqual(["arm64"]);
+    expect(view.workflowLine).toBe(`runs-on: \${{ fromJSON(vars.RUNNING_MAN_RUNS_ON || '["self-hosted","running-man-mac"]') }}`);
+  });
+
+  test.each([
+    ["the four labels of 0.5.0, in any order and case", ["running-man-mac", "arm64", "LINUX", "self-hosted"]],
+    ["all five labels of its runners", ["self-hosted", "linux", "ARM64", "docker-container", "running-man-mac"]],
+    ["any Linux ARM64 runner", ["self-hosted", "linux", "ARM64"]],
+    ["the host's own label alone", ["Running-Man-Mac"]],
+  ])("refuses a destination whose labels a host's runners carry: %s", async (_name, labels) => {
+    const { h } = await cloudReady();
+    expect(await error(await post(h, { ...PROVIDER, labels }))).toMatchObject({ status: 422, error: "invalid_destination", field: "labels", reason: "not_distinct" });
+    expect((await cloud(h)).destinations).toEqual([]);
+    // One label more than any runner carries is not an own target.
+    expect((await post(h, { ...PROVIDER, labels: [...labels, "gpu"] })).status).toBe(201);
   });
 
   test("POST /cloud/refresh reads again at once", async () => {
@@ -128,7 +150,6 @@ describe("destinations", () => {
     ["a label with a space", { labels: ["two words"] }, "invalid_destination", "labels", "form"],
     ["a label that is an expression", { labels: ["${{ secrets.X }}"] }, "invalid_destination", "labels", "form"],
     ["a label listed twice", { labels: ["a", "A"] }, "invalid_destination", "labels", "duplicate"],
-    ["the own-runner labels, in any order and case", { labels: ["running-man-mac", "arm64", "LINUX", "self-hosted"] }, "invalid_destination", "labels", "not_distinct"],
     ["an unknown architecture", { declaredArch: "riscv" }, "invalid_destination", "declaredArch", "unknown"],
     ["a negative rate", { rateMicrosPerMinute: -1 }, "invalid_destination", "rateMicrosPerMinute", "range"],
     ["a rate that is not whole", { rateMicrosPerMinute: 0.5 }, "invalid_destination", "rateMicrosPerMinute", "range"],

@@ -1,4 +1,4 @@
-/** `running-man-worker`: the Mac side of Running Man (contracts/worker-cli.md). */
+/** `running-man-worker`: the side of Running Man that runs on a host, a Mac or a Linux machine (contracts/worker-cli.md). */
 import { randomBytes } from "crypto";
 import { resolve } from "path";
 import { parseArgs } from "util";
@@ -6,7 +6,7 @@ import { homedir } from "os";
 import { DEFAULT_RUNNER_IMAGE, isValidImageRef } from "../shared/labels";
 import { decodePairingToken, isLoopbackUrl } from "../shared/protocol";
 import { VERSION } from "../shared/version";
-import { ISOLATION_NOT_MEASURED, ISOLATION_SENTENCES, isolationNotice, type Isolation } from "../shared/isolation";
+import { isolationNotMeasured, isolationNotice, isolationSentences, type Isolation, type MachineNoun } from "../shared/isolation";
 import {
   capacityNote,
   capacityRefusal,
@@ -22,15 +22,17 @@ import {
   type EngineCapacity,
   type RunnerLimits,
 } from "../shared/resources";
-import { CHECK_TITLES, evaluate } from "../shared/verification";
+import { checkTitle, evaluateNative, isLinuxHost } from "../shared/verification";
+import { offeringKey } from "../shared/offerings";
 import { createWorkerClient, WorkerApiError, type FetchLike } from "./client";
 import { bunCommandRunner, type CommandRunner } from "./exec";
 import { cleanup } from "./cleanup";
 import { loadCredential, type TokenStore } from "./credential";
+import { enginePlatform, measureOfferings, PLATFORMS, resolvePlatform, UnsupportedPlatform, type Platform } from "./platform";
 import { createDocker, parseContainerList } from "./docker";
 import { createJournal } from "./journal";
 import { createKeychain } from "./keychain";
-import { collectFacts, describeHost } from "./facts";
+import { archOf, collectFacts, measureEngine } from "./facts";
 import { measureIsolation } from "./isolation";
 import { limitPath, readLimit, writeLimit } from "./limits";
 import { CredentialRefused, runLoop } from "./loop";
@@ -57,6 +59,7 @@ import {
   saveLastReconciliation,
   saveState,
   statePath,
+  useConfigHome,
 } from "./state";
 import type { WakeClocks } from "./wake";
 
@@ -64,6 +67,11 @@ export interface Io {
   runner: CommandRunner;
   env: Record<string, string | undefined>;
   processArch: string;
+  /**
+   * The operating system this process runs on (`process.platform`), which `uname -s` then has to
+   * confirm. Left out by the suites that were written when there was only macOS: they stand for a Mac.
+   */
+  osPlatform?: string;
   home: string;
   out: (line: string) => void;
   err: (line: string) => void;
@@ -98,15 +106,27 @@ const USAGE = `Usage:
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/**
+ * The platform of the machine this runs on: measured where the caller says which program this is,
+ * a Mac's otherwise. Asked for when a command first needs it, so that a command refused for what
+ * it was given has still run nothing.
+ */
+type Measured = () => Promise<Platform>;
+function platformOf(io: Io): Measured {
+  let found: Promise<Platform> | null = null;
+  return () => (found ??= io.osPlatform === undefined ? Promise.resolve(PLATFORMS.darwin) : resolvePlatform(io.runner, io.osPlatform));
+}
+
 async function pair(
   io: Io,
+  measured: Measured,
   token: string,
   caCert: string | undefined,
   allowInsecureLoopback: boolean,
-  store: TokenStore
+  asked: TokenStore | undefined
 ): Promise<number> {
   if (await loadState(io.home)) {
-    io.err("This Mac is already paired. Run `running-man-worker unpair` first.");
+    io.err(`This ${(await measured()).noun} is already paired. Run \`running-man-worker unpair\` first.`);
     return EXIT.refused;
   }
 
@@ -122,6 +142,12 @@ async function pair(
     return EXIT.refused;
   }
 
+  const platform = await measured();
+  const store = asked ?? platform.tokenStores[0]!;
+  if (!platform.tokenStores.includes(store)) {
+    io.err(`There is no login Keychain on this ${platform.noun}. The credential is kept in a private file here: leave \`--token-store\` out.`);
+    return EXIT.refused;
+  }
   const keychain = createKeychain(io.runner);
   if (store === "keychain") {
     // Looked at before the single-use code is spent.
@@ -136,12 +162,15 @@ async function pair(
   }
 
   try {
-    const host = await describeHost(io.runner);
+    const host = await platform.describeHost(io.runner);
     const paired = await client.pair({ code: payload.code, host });
     const state = { url: payload.url, hostId: paired.hostId, caCertPath, tokenStore: store };
     if (store === "keychain") await keychain.write(paired.hostId, paired.token);
     await saveState(io.home, store === "file" ? { ...state, token: paired.token } : state);
     io.out(`Paired "${host.displayName}" (${host.chip}) with ${payload.url}.`);
+    // What the operator called it and the label its runners carry, where the server says (0.6.0 and later).
+    if (paired.name && paired.name !== host.displayName) io.out(`It is called "${paired.name}" in the dashboard.`);
+    if (paired.deploymentLabel) io.out(`Its runners carry the label ${paired.deploymentLabel}.`);
     io.out(`The credential is kept in ${store === "keychain" ? "the login Keychain" : statePath(io.home)}.`);
     io.out("Next: `running-man-worker check`, then `running-man-worker run`.");
     return EXIT.ok;
@@ -156,10 +185,10 @@ const ISOLATION_MARKS = { isolated: "INFO", not_isolated: "WARN", unknown: "NOTE
 const ISOLATION_TITLE = "Runners kept apart on the network";
 
 /** What `limit` and `status` say about more than one runner, from the latest measurement on this Mac. */
-async function isolationAdvice(io: Io, wanted: number): Promise<string | null> {
-  const notice = isolationNotice(await loadLastIsolation(io.home), wanted);
+async function isolationAdvice(io: Io, wanted: number, noun: MachineNoun): Promise<string | null> {
+  const notice = isolationNotice(await loadLastIsolation(io.home), wanted, noun);
   if (!notice) return null;
-  const how = notice.text === ISOLATION_NOT_MEASURED ? " `running-man-worker check` measures it." : "";
+  const how = notice.text === isolationNotMeasured(noun) ? " `running-man-worker check` measures it." : "";
   return `${notice.level === "warning" ? "Warning" : "Note"}: ${notice.text}${how}`;
 }
 
@@ -189,18 +218,22 @@ const UNASKED = "the container engine did not answer, so the per-runner limits c
 const HARDENING_OFF =
   "Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.";
 
-async function check(io: Io, imageRef: string, asJson: boolean): Promise<number> {
+async function check(io: Io, measured: Measured, imageRef: string, asJson: boolean): Promise<number> {
   if (!isValidImageRef(imageRef)) {
     io.err("That is not a valid image reference.");
     return EXIT.refused;
   }
-  const facts = await collectFacts(io.runner, { imageRef, env: io.env, processArch: io.processArch });
-  const verdict = evaluate(facts);
+  const platform = await measured();
+  const facts = await collectFacts(io.runner, { imageRef, env: io.env, processArch: io.processArch, platform });
+  // Checked for the machine's own architecture: the only one it is ever asked to run.
+  const arch = archOf(platform, facts.host);
+  const verdict = evaluateNative(arch, facts);
+  const offered = measureOfferings(platform, facts.host, facts.engine);
   // Information, never a refusal: one runner at a time has nothing to be kept apart from.
   let isolation: Isolation | null = null;
   if (verdict.pass && facts.image.id) {
     const now = io.clocks?.wall ?? Date.now;
-    isolation = await measureIsolation(createDocker(io.runner), { imageId: facts.image.id, now });
+    isolation = await measureIsolation(createDocker(io.runner), { imageId: facts.image.id, now, platform: enginePlatform(arch) });
     await saveLastIsolation(io.home, { ...isolation, at: now() }).catch(() => {});
   }
   // Measured from the image itself, never read from its name.
@@ -209,9 +242,10 @@ async function check(io: Io, imageRef: string, asJson: boolean): Promise<number>
   const fit = stored.problem ? null : await limitsVerdict(io, stored.limits, (await readLimit(io.home)).maxRunners);
   const limitsRefusal = stored.problem ?? fit?.refusal ?? null;
   if (asJson) {
+    const offerings = offered === null ? {} : { offerings: offered.map((offering) => offeringKey(offering)) };
     io.out(
       JSON.stringify(
-        { ...facts, ...(isolation ? { isolation } : {}), imageUser, perRunner: stored.problem ? null : stored.limits, limitsRefusal },
+        { ...facts, ...(isolation ? { isolation } : {}), ...offerings, imageUser, perRunner: stored.problem ? null : stored.limits, limitsRefusal },
         null,
         2
       )
@@ -219,7 +253,7 @@ async function check(io: Io, imageRef: string, asJson: boolean): Promise<number>
   } else {
     const marks = { pass: "PASS", fail: "FAIL", skipped: "SKIP" } as const;
     for (const result of verdict.checks) {
-      io.out(`${marks[result.status]}  ${CHECK_TITLES[result.check]}: ${result.observed}${result.code ? ` [${result.code}]` : ""}`);
+      io.out(`${marks[result.status]}  ${checkTitle(result.check, arch, isLinuxHost(facts.host))}: ${result.observed}${result.code ? ` [${result.code}]` : ""}`);
     }
     if (isolation) {
       io.out(`${ISOLATION_MARKS[isolation.result]}  ${ISOLATION_TITLE}: ${isolation.result.replace("_", " ")} (${isolation.observed})`);
@@ -235,15 +269,17 @@ async function check(io: Io, imageRef: string, asJson: boolean): Promise<number>
     if (fit?.unasked) io.out(`Note: ${UNASKED}`);
     if (!limitsRefusal && !stored.limits.hardened) io.out(`Note: ${HARDENING_OFF}`);
     if (fit?.note && !limitsRefusal) io.out(`Note: ${fit.note}`);
+    // What it reports to the server as offered: measured, never chosen. Said before the verdict, which stays the last thing read.
+    if (offered !== null) io.out(`Offers: ${offered.map((offering) => offeringKey(offering)).join(", ") || "nothing (this machine and its engine cannot run a runner natively)"}`);
     if (!verdict.pass) io.out(`Refused: ${verdict.reasons[0]!.message}`);
     else if (limitsRefusal) io.out("Refused: no runner is started with these per-runner limits.");
-    else io.out("Ready: this Mac can run a native linux/arm64 runner.");
-    if (isolation && isolation.result !== "isolated") io.out(`${isolation.result === "not_isolated" ? "Warning" : "Note"}: ${ISOLATION_SENTENCES[isolation.result]}`);
+    else io.out(`Ready: this ${platform.noun} can run a native ${enginePlatform(arch)} runner.`);
+    if (isolation && isolation.result !== "isolated") io.out(`${isolation.result === "not_isolated" ? "Warning" : "Note"}: ${isolationSentences(platform.noun)[isolation.result]}`);
   }
   return verdict.pass && !limitsRefusal ? EXIT.ok : EXIT.checkFailed;
 }
 
-async function run(io: Io): Promise<number> {
+async function run(io: Io, platform: Platform): Promise<number> {
   const asService = io.env[SERVICE_ENV] === "1";
   const sink = asService ? createLogSink(io.home) : null;
   const out = (line: string) => (sink ? sink.line(line) : io.out(line));
@@ -258,10 +294,10 @@ async function run(io: Io): Promise<number> {
 
   let lock;
   try {
-    if (!(await loadState(io.home))) return await hopeless("This Mac is not paired. Start pairing in the dashboard.", EXIT.refused);
+    if (!(await loadState(io.home))) return await hopeless(`This ${platform.noun} is not paired. Start pairing in the dashboard.`, EXIT.refused);
     lock = await acquireRunLock(io.home);
     if (!lock) {
-      err("`running-man-worker run` is already running on this Mac.");
+      err(`\`running-man-worker run\` is already running on this ${platform.noun}.`);
       return EXIT.refused;
     }
     const state = (await loadCredential(io.home, io.runner))!;
@@ -283,6 +319,7 @@ async function run(io: Io): Promise<number> {
       runner: io.runner,
       env: io.env,
       processArch: io.processArch,
+      platform,
       log: out,
       signal: io.signal,
       delayMs: io.delayMs,
@@ -307,7 +344,7 @@ async function run(io: Io): Promise<number> {
   }
 }
 
-async function cleanupCommand(io: Io, yes: boolean): Promise<number> {
+async function cleanupCommand(io: Io, platform: Platform, yes: boolean): Promise<number> {
   const lock = await acquireRunLock(io.home);
   if (!lock) {
     io.err("`running-man-worker run` is running. Stop it first (Ctrl-C, or `service stop`).");
@@ -315,20 +352,24 @@ async function cleanupCommand(io: Io, yes: boolean): Promise<number> {
   }
   try {
     const confirm = async () => yes || (await (io.confirm?.() ?? Promise.resolve(false)));
-    const result = await cleanup({ runner: io.runner, out: io.out, confirm });
+    const result = await cleanup({ runner: io.runner, out: io.out, confirm, noun: platform.noun });
     return result === "done" ? EXIT.ok : result === "declined" ? EXIT.refused : EXIT.error;
   } finally {
     lock.release();
   }
 }
 
-async function service(io: Io, action: string | undefined, lines: number): Promise<number> {
+async function service(io: Io, platform: Platform, action: string | undefined, lines: number): Promise<number> {
+  if (!platform.service.managed) {
+    for (const line of platform.service.instead) io.out(line);
+    return EXIT.ok;
+  }
   const agent = createService({ runner: io.runner, home: io.home });
   try {
     switch (action) {
       case "install": {
         if (!(await loadCredential(io.home, io.runner))) {
-          io.err("Pair this Mac first: the service would have nothing to do.");
+          io.err(`Pair this ${platform.noun} first: the service would have nothing to do.`);
           return EXIT.refused;
         }
         const dockerDirectory = findOnPath("docker", io.env.PATH);
@@ -356,7 +397,7 @@ async function service(io: Io, action: string | undefined, lines: number): Promi
         io.out(action === "start" ? "Started." : "Stopped.");
         return EXIT.ok;
       case "status":
-        await serviceStatus(io);
+        await serviceStatus(io, platform);
         return EXIT.ok;
       case "logs":
         for (const line of await agent.logs(lines)) io.out(line);
@@ -370,7 +411,8 @@ async function service(io: Io, action: string | undefined, lines: number): Promi
   return EXIT.refused;
 }
 
-async function serviceStatus(io: Io): Promise<void> {
+async function serviceStatus(io: Io, platform: Platform = PLATFORMS.darwin): Promise<void> {
+  if (!platform.service.managed) return io.out("Service: not managed by this worker on Linux (docs/linux-worker.md has a systemd unit)");
   const agent = createService({ runner: io.runner, home: io.home });
   if (!agent.installed()) return io.out("Service: not installed");
   io.out(`Service: installed, ${await agent.state().catch(() => "unknown")}`);
@@ -379,7 +421,7 @@ async function serviceStatus(io: Io): Promise<void> {
   io.out(`Log: ${logPath(io.home)}`);
 }
 
-async function limit(io: Io, value: string | undefined): Promise<number> {
+async function limit(io: Io, platform: Platform, value: string | undefined): Promise<number> {
   if (value !== undefined) {
     if (!/^[1-8]$/.test(value)) {
       io.err("The limit is a whole number from 1 to 8. Nothing was changed.");
@@ -394,17 +436,17 @@ async function limit(io: Io, value: string | undefined): Promise<number> {
       return EXIT.refused;
     }
     await writeLimit(io.home, Number(value));
-    io.out(`This Mac now allows at most ${value} runner(s) at once.`);
+    io.out(`This ${platform.noun} now allows at most ${value} runner(s) at once.`);
     // Said, not enforced: how many run together is the Mac owner's decision.
-    const advice = await isolationAdvice(io, Number(value));
+    const advice = await isolationAdvice(io, Number(value), platform.noun);
     if (advice) io.err(advice);
     return EXIT.ok;
   }
   const current = await readLimit(io.home);
   if (current.warning) io.err(current.warning);
-  io.out(`This Mac allows at most ${current.maxRunners} runner(s) at once.`);
+  io.out(`This ${platform.noun} allows at most ${current.maxRunners} runner(s) at once.`);
   io.out(`Stored in: ${limitPath(io.home)}`);
-  const advice = await isolationAdvice(io, current.maxRunners);
+  const advice = await isolationAdvice(io, current.maxRunners, platform.noun);
   if (advice) io.err(advice);
   return EXIT.ok;
 }
@@ -494,7 +536,7 @@ async function hardening(io: Io, value: string | undefined): Promise<number> {
   return EXIT.ok;
 }
 
-async function localState(io: Io): Promise<void> {
+async function localState(io: Io, noun: MachineNoun): Promise<void> {
   io.out(`Local maximum: ${(await readLimit(io.home)).maxRunners}`);
   const stored = await readResources(io.home);
   io.out(stored.problem ? `Per runner: unknown (${stored.problem})` : describeRunnerLimits(stored.limits));
@@ -504,17 +546,26 @@ async function localState(io: Io): Promise<void> {
       ? `Runner isolation: ${isolation.result.replace("_", " ")} (${isolation.observed}; measured ${new Date(isolation.at).toISOString()})`
       : "Runner isolation: not measured (`check` measures it)"
   );
-  if (isolation && isolation.result !== "isolated") io.out(`  ${ISOLATION_SENTENCES[isolation.result]}`);
+  if (isolation && isolation.result !== "isolated") io.out(`  ${isolationSentences(noun)[isolation.result]}`);
   const listed = await createDocker(io.runner).list();
   io.out(`Runner containers: ${listed.exitCode === 0 ? parseContainerList(listed.stdout).length : "unknown (the engine did not answer)"}`);
 }
 
-async function status(io: Io): Promise<number> {
+/** What this machine offers now: measured, as `run` reports it to the server. */
+async function offeringsLine(io: Io, platform: Platform): Promise<void> {
+  const host = await platform.measureHost(io.runner, io.processArch, []);
+  const engine = await measureEngine(createDocker(io.runner), io.env, []);
+  const offered = measureOfferings(platform, host, engine)?.map((offering) => offeringKey(offering)) ?? null;
+  io.out(`Offers: ${offered === null ? "unknown (the engine did not answer)" : offered.join(", ") || "nothing"}`);
+}
+
+async function status(io: Io, platform: Platform): Promise<number> {
   const paired = await loadState(io.home);
   if (!paired) {
     io.out("Not paired.");
-    await localState(io);
-    await serviceStatus(io);
+    await localState(io, platform.noun);
+    await offeringsLine(io, platform);
+    await serviceStatus(io, platform);
     return EXIT.ok;
   }
   // Reading it moves a token an earlier version left in the file.
@@ -537,17 +588,18 @@ async function status(io: Io): Promise<number> {
   const reconciled = await loadLastReconciliation(io.home);
   io.out(reconciled ? `Last reconciliation: ${new Date(reconciled.at).toISOString()} (${reconciled.cause})` : "Last reconciliation: never");
   io.out(`Outcomes waiting to be sent: ${(await createJournal(io.home)).entries().length}`);
-  await localState(io);
-  await serviceStatus(io);
+  await localState(io, platform.noun);
+  await offeringsLine(io, platform);
+  await serviceStatus(io, platform);
   return EXIT.ok;
 }
 
-async function unpair(io: Io): Promise<number> {
+async function unpair(io: Io, platform: Platform): Promise<number> {
   const state = await loadState(io.home);
-  if (state && state.tokenStore !== "file") await createKeychain(io.runner).remove(state.hostId);
+  if (state && state.tokenStore !== "file" && platform.tokenStores.includes("keychain")) await createKeychain(io.runner).remove(state.hostId);
   await deleteState(io.home);
-  io.out("Local pairing removed. Also remove the Mac in the dashboard to revoke it on the server.");
-  if (createService({ runner: io.runner, home: io.home }).installed()) {
+  io.out(`Local pairing removed. Also remove the ${platform.noun} in the dashboard to revoke it on the server.`);
+  if (platform.service.managed && createService({ runner: io.runner, home: io.home }).installed()) {
     io.out("The login service is still installed: `running-man-worker service uninstall` removes it.");
   }
   return EXIT.ok;
@@ -589,35 +641,47 @@ export async function main(argv: string[], io: Io): Promise<number> {
     io.out(USAGE);
     return EXIT.ok;
   }
-  switch (command) {
-    case "pair": {
-      const store = values["token-store"] ?? "keychain";
-      if (!argument || (store !== "keychain" && store !== "file")) break;
-      return pair(io, argument, values["ca-cert"], values["allow-insecure-loopback"] ?? false, store);
+  // On Linux the state lives where the desktop specification says a user's configuration does.
+  if (io.osPlatform === "linux") useConfigHome(io.home, io.env.XDG_CONFIG_HOME);
+  const measured = platformOf(io);
+  try {
+    switch (command) {
+      case "pair": {
+        const store = values["token-store"];
+        if (!argument || (store !== undefined && store !== "keychain" && store !== "file")) break;
+        return await pair(io, measured, argument, values["ca-cert"], values["allow-insecure-loopback"] ?? false, store);
+      }
+      case "cleanup":
+        return await cleanupCommand(io, await measured(), values.yes ?? false);
+      case "service": {
+        const lines = Number(values.lines ?? 100);
+        return await service(io, await measured(), argument, Number.isSafeInteger(lines) && lines > 0 ? lines : 100);
+      }
+      case "check":
+        return await check(io, measured, values.image ?? DEFAULT_RUNNER_IMAGE, values.json ?? false);
+      case "run":
+        return await run(io, await measured());
+      case "status":
+        return await status(io, await measured());
+      case "limit":
+        if (positionals.length > 2) break;
+        return await limit(io, await measured(), argument);
+      case "unpair":
+        return await unpair(io, await measured());
+      // What each runner is given is kept in this machine's own files, the same way on macOS
+      // and on Linux: neither command asks the machine or its engine which it is.
+      case "resources":
+        if (positionals.length > 1) break;
+        return await resources(io, { cpus: values.cpus, memory: values.memory, pids: values.pids, clear: values.clear ?? false });
+      case "hardening":
+        if (positionals.length > 2) break;
+        return await hardening(io, argument);
     }
-    case "cleanup":
-      return cleanupCommand(io, values.yes ?? false);
-    case "service": {
-      const lines = Number(values.lines ?? 100);
-      return service(io, argument, Number.isSafeInteger(lines) && lines > 0 ? lines : 100);
-    }
-    case "check":
-      return check(io, values.image ?? DEFAULT_RUNNER_IMAGE, values.json ?? false);
-    case "run":
-      return run(io);
-    case "status":
-      return status(io);
-    case "limit":
-      if (positionals.length > 2) break;
-      return limit(io, argument);
-    case "resources":
-      if (positionals.length > 1) break;
-      return resources(io, { cpus: values.cpus, memory: values.memory, pids: values.pids, clear: values.clear ?? false });
-    case "hardening":
-      if (positionals.length > 2) break;
-      return hardening(io, argument);
-    case "unpair":
-      return unpair(io);
+  } catch (error) {
+    // Not macOS and not Linux, or not the operating system this program was built for: it does nothing.
+    if (!(error instanceof UnsupportedPlatform)) throw error;
+    io.err(error.message);
+    return EXIT.refused;
   }
   io.err(USAGE);
   return EXIT.refused;
@@ -630,6 +694,7 @@ if (import.meta.main) {
     runner: bunCommandRunner,
     env: process.env,
     processArch: process.arch,
+    osPlatform: process.platform,
     home: homedir(),
     out: (line) => console.log(line),
     err: (line) => console.error(line),

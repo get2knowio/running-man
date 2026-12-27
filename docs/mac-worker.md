@@ -4,8 +4,13 @@ The worker is one program on the Mac. Run it in a terminal, or install it as a
 login service. It only makes outbound HTTPS calls to your Running Man server;
 nothing needs to reach the Mac.
 
-The paired Mac is a runner host for **Linux ARM64 jobs in Docker**. It does not
+A paired Mac is a runner host for **Linux ARM64 jobs in Docker**. It does not
 run macOS jobs: a workflow that asks for `macos-*` will not be picked up.
+
+A Mac is one kind of host. You can pair several Macs, and Linux machines beside
+them ([runner hosts](./hosts.md), [Linux worker](./linux-worker.md)): one worker
+per machine, many machines. A Mac that is not Apple Silicon is refused. Each
+host's maximum is set on that host, with `running-man-worker limit`.
 
 ## Prerequisites
 
@@ -42,21 +47,28 @@ downloaded copy. A copy you build yourself from a checkout was not downloaded.
 running-man-worker check
 ```
 
-Each line shows one check and what was measured. It pulls the default runner
+Each line shows one check and what was measured. After them come the user the
+image runs as, what each runner is given, and what this Mac offers
+(`Offers: linux/arm64/docker-container`), which is what it reports to the
+server; the last line is the verdict. It pulls the default runner
 image if it is absent, so the first run takes a while. Do this before your first
 start: a start must be claimed within 2 minutes, including any pull. If you set a
 different runner image in the dashboard, check it with `--image <ref>`.
 
 ## 3. Pair
 
-In the dashboard choose **Pair a runner host**, then paste the command it shows:
+In the dashboard choose **Pair a runner host** — you may give the host a name
+and a label there; left empty, it takes the Mac's own name and a free label —
+then paste the command it shows:
 
 ```sh
 running-man-worker pair 'rmpair1....'
 ```
 
 The code works once and expires after 10 minutes. Add `--ca-cert <file>` if your
-server uses a private certificate authority.
+server uses a private certificate authority. The command prints the label this
+host's runners carry. A Mac that is already paired with this server is refused,
+naming the host it is paired as: unpair that one first.
 
 The host token is kept in your login Keychain (service
 `io.get2know.running-man.worker`); the rest of the pairing is in
@@ -72,8 +84,9 @@ runs.
 running-man-worker run
 ```
 
-The dashboard shows the Mac as **in contact**. **Start** there now keeps
-disposable runners ready, each for one job ([capacity](./capacity.md)).
+The dashboard shows this host as **in contact**, with what it offers. **Start**
+on its card now keeps disposable runners ready on it, each for one job
+([capacity](./capacity.md)). Other hosts are not affected by anything done here.
 
 Before starting anything, the worker and the server compare what is really on the
 Mac with the server's records ([recovery](./recovery.md)). Containers that are
@@ -92,7 +105,7 @@ still wanted are kept and watched again; leftovers are removed.
 - **Clean up:** `running-man-worker cleanup [--yes]` lists every container and
   network carrying Running Man's label and, after asking, removes them. It needs no
   server. Stop the worker first.
-- **Unpair:** choose **Unpair** in the dashboard (this revokes the credential),
+- **Unpair:** choose **Unpair** on this host's card (this revokes its credential),
   then `running-man-worker unpair` on the Mac (this deletes the local files and
   the Keychain item).
 
@@ -201,7 +214,7 @@ declines it before it asks the server for the runner's registration, so GitHub
 is not asked for one, and the dashboard shows why (`runner_limits: …`; a server
 before 0.5.1 shows `local_limit` instead, and the reason is in the worker's
 log). The server waits longer after each such attempt, and after ten in a row
-it holds the pool until you press Retry now. If the engine is not running when
+it holds this host's offering until you press Retry now; other hosts go on. If the engine is not running when
 you set a value, it is stored with a note and checked at the next start.
 
 The slot is written on the container as the label `running-man.slot`. When a
@@ -247,18 +260,28 @@ depending on the tool and what is installed with it.
 ## Replacing an existing self-hosted runner: reuse its label
 
 If your workflows already target a self-hosted runner by a label of its own,
-you do not have to change them. In the dashboard, under **Settings**, set the
-**deployment label** to that label (drain first). Every runner Running Man
-starts is registered with `self-hosted`, `linux`, `ARM64` and the deployment
-label, so a job that asks for the old label, alone or together with any of the
-other three, is picked up.
+you do not have to change them. In the dashboard, on the host's card, choose
+**Rename or relabel** (drain the host first) and give it that label, in one of
+two ways:
+
+- as the host's own **label**, when this one host replaces the old runner; or
+- as an **extra label**, when several hosts should serve it — a Mac and a Linux
+  server both taking the jobs of `[self-hosted, team-ci]`. Give each of them the
+  same extra label. See
+  [extra labels](./hosts.md#extra-labels-several-hosts-under-one-label),
+  including what it means when the hosts differ in architecture.
+
+Every runner Running Man starts on this Mac is registered with `self-hosted`,
+`linux`, `ARM64`, `docker-container`, the host's own label and its extra
+labels, so a job that asks for the old label, alone or together with any of the
+others, is picked up.
 
 - Take the old runner offline or remove its registration first. While both are
   registered with the same label, GitHub gives a job to either.
 - Workflows that ask only for `self-hosted`, `linux` and `ARM64` are picked up
   whatever the deployment label is. Those three cannot be the deployment label.
-- There is one deployment label. If the workflows ask for several custom
-  labels at once, they still need changing.
+- A host has one own label and up to eight extra labels. Workflows that ask for
+  several custom labels at once are served when the host has all of them.
 - If the old runner was started by hand with `--security-opt
   no-new-privileges`, `--cap-drop ALL`, a process limit, a CPU set and a memory
   limit, the two commands above give the same here: hardening is on by default,
@@ -353,4 +376,10 @@ whose contributors you trust.
 
 
 Outside Docker it runs `security -i` (the token goes in on standard input, never
-as an argument), `launchctl` and `id -u` for the service.
+as an argument), `launchctl` and `id -u` for the service, and `uname -s` to
+confirm which operating system it is on.
+
+From 0.6.0 the same program is also built for Linux. On a Mac it runs the same
+commands and prints the same lines as 0.5.1, plus the `Offers:` line of `check`
+and `status` and the label line of `pair`. Hardening and the per-runner limits
+are the same on Linux ([Linux worker](./linux-worker.md#what-each-runner-is-given)).

@@ -227,7 +227,7 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
     // Nothing starts after the upgrade until an updated worker has said what it has.
     `UPDATE hosts SET reconcile_state = 'required' WHERE revoked_at IS NULL`,
   ],
-  // 5: whether runners on the Mac can reach each other, as measured. Information only.
+  // 5: whether runners on the host can reach each other, as measured. Information only.
   [`ALTER TABLE hosts ADD COLUMN isolation TEXT`, `ALTER TABLE hosts ADD COLUMN isolation_at INTEGER`],
   // 6: the cloud switch, spend against a budget, observed jobs, and accepted installations. Additive; contacts nothing.
   [
@@ -369,6 +369,81 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
     `INSERT INTO github_installations (id, account_login, account_type, accepted_at, accepted_by)
        SELECT installation_id, COALESCE(installation_owner, ''), NULL, CAST(strftime('%s','now') AS INTEGER) * 1000, 'upgrade'
        FROM github_app WHERE installation_id IS NOT NULL`,
+  ],
+  // 7: a pool of hosts, each with the offerings it measured (008, increment A). Starts nothing; contacts nothing.
+  [
+    `DROP INDEX hosts_one_active`,
+    `ALTER TABLE hosts ADD COLUMN name TEXT`,
+    `ALTER TABLE hosts ADD COLUMN deployment_label TEXT`,
+    `ALTER TABLE hosts ADD COLUMN kind TEXT NOT NULL DEFAULT 'paired' CHECK (kind IN ('paired','built_in'))`,
+    `ALTER TABLE hosts ADD COLUMN os TEXT CHECK (os IS NULL OR os IN ('darwin','linux'))`,
+    `ALTER TABLE hosts ADD COLUMN offerings_reported_at INTEGER`,
+    // Labels a host's runners carry besides its own, which several hosts may share. None after an upgrade.
+    `ALTER TABLE hosts ADD COLUMN extra_labels TEXT NOT NULL DEFAULT '[]'`,
+    // The one host keeps the name it reported and the label the installation had.
+    `UPDATE hosts SET name = display_name, deployment_label = (SELECT deployment_label FROM settings WHERE id = 1)`,
+    `CREATE UNIQUE INDEX hosts_name_active ON hosts (name COLLATE NOCASE) WHERE revoked_at IS NULL`,
+    `CREATE UNIQUE INDEX hosts_label_active ON hosts (deployment_label COLLATE NOCASE) WHERE revoked_at IS NULL`,
+    `CREATE UNIQUE INDEX hosts_hardware_active ON hosts (hardware_id_hash) WHERE revoked_at IS NULL`,
+    `CREATE UNIQUE INDEX hosts_one_built_in ON hosts (kind) WHERE revoked_at IS NULL AND kind = 'built_in'`,
+    `CREATE TABLE host_offerings (
+      host_id TEXT NOT NULL REFERENCES hosts(id),
+      offering TEXT NOT NULL,
+      runner_os TEXT NOT NULL,
+      runner_arch TEXT NOT NULL,
+      execution_method TEXT NOT NULL,
+      source TEXT NOT NULL CHECK (source IN ('reported','implied')),
+      first_reported_at INTEGER NOT NULL,
+      last_reported_at INTEGER NOT NULL,
+      withdrawn_at INTEGER,
+      offering_max INTEGER CHECK (offering_max IS NULL OR offering_max BETWEEN 0 AND 8),
+      offering_max_reported_at INTEGER,
+      measured TEXT NOT NULL DEFAULT '{}',
+      PRIMARY KEY (host_id, offering)
+    )`,
+    // A worker older than this release reports no offerings: it has the one it could always verify.
+    `INSERT INTO host_offerings (host_id, offering, runner_os, runner_arch, execution_method, source, first_reported_at, last_reported_at)
+       SELECT id, 'linux/arm64/docker-container', 'linux', 'arm64', 'docker-container', 'implied', paired_at, paired_at
+       FROM hosts WHERE revoked_at IS NULL`,
+    `CREATE TABLE capacity_v7 (
+      host_id TEXT NOT NULL REFERENCES hosts(id),
+      offering TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      target INTEGER NOT NULL DEFAULT 1 CHECK (target BETWEEN 1 AND 8),
+      ever_enabled INTEGER NOT NULL DEFAULT 0,
+      drain_requested_at INTEGER,
+      drained_confirmed_at INTEGER,
+      launch_failures INTEGER NOT NULL DEFAULT 0,
+      next_launch_at INTEGER,
+      last_failure_reason TEXT,
+      updated_at INTEGER NOT NULL DEFAULT 0,
+      updated_by TEXT NOT NULL DEFAULT '',
+      hold_kind TEXT,
+      hold_code TEXT,
+      hold_detail TEXT,
+      hold_since INTEGER,
+      hold_image_id TEXT,
+      last_failure_code TEXT,
+      same_code_failures INTEGER NOT NULL DEFAULT 0,
+      retry_of TEXT,
+      PRIMARY KEY (host_id, offering)
+    )`,
+    `INSERT INTO capacity_v7 (host_id, offering, enabled, target, ever_enabled, drain_requested_at, drained_confirmed_at,
+        launch_failures, next_launch_at, last_failure_reason, updated_at, updated_by, hold_kind, hold_code, hold_detail,
+        hold_since, hold_image_id, last_failure_code, same_code_failures, retry_of)
+       SELECT host_id, 'linux/arm64/docker-container', enabled, target, ever_enabled, drain_requested_at, drained_confirmed_at,
+        launch_failures, next_launch_at, last_failure_reason, updated_at, updated_by, hold_kind, hold_code, hold_detail,
+        hold_since, hold_image_id, last_failure_code, same_code_failures, retry_of
+       FROM capacity`,
+    `DROP TABLE capacity`,
+    `ALTER TABLE capacity_v7 RENAME TO capacity`,
+    `ALTER TABLE runners ADD COLUMN offering TEXT NOT NULL DEFAULT 'linux/arm64/docker-container'`,
+    `ALTER TABLE capacity_events ADD COLUMN offering TEXT`,
+    `ALTER TABLE pairing_codes ADD COLUMN name TEXT`,
+    `ALTER TABLE pairing_codes ADD COLUMN deployment_label TEXT`,
+    `ALTER TABLE job_observations ADD COLUMN own_host_id TEXT`,
+    `UPDATE job_observations SET own_host_id = (SELECT host_id FROM runners WHERE runners.id = job_observations.own_runner)
+       WHERE own_runner IS NOT NULL`,
   ],
 ];
 

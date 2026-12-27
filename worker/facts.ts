@@ -1,21 +1,30 @@
 /**
- * Measures this Mac (research.md R7). Reports what it observed; the verdict
- * belongs to shared/verification.ts.
+ * Measures the engine, the image and the runner program on this machine (research.md R7).
+ * What the machine itself is comes from its platform (worker/platform). Reports what it
+ * observed; the verdict belongs to shared/verification.ts.
  */
-import { createHash } from "crypto";
-import { VERSION } from "../shared/version";
-import { evaluate, type CheckId, type Facts } from "../shared/verification";
-import type { HostDescription } from "../shared/protocol";
+import { evaluateNative, type Facts } from "../shared/verification";
+import type { OfferingArch } from "../shared/offerings";
 import { createDocker, type Docker } from "./docker";
 import type { CommandResult, CommandRunner } from "./exec";
+import { enginePlatform, PLATFORMS, type Platform } from "./platform";
+
+// On macOS, where these have always been (worker/platform/darwin.ts).
+export { describeHost, measureHost } from "./platform/darwin";
 
 export interface MeasureOptions {
   imageRef: string;
   env: Record<string, string | undefined>;
   processArch: string;
+  /** The operating system this runs on, as measured. macOS where a caller says nothing, as before there was another. */
+  platform?: Platform;
+  /** The architecture of the offering being checked or launched. The machine's own where none is named. */
+  arch?: OfferingArch;
 }
 
 const MAX_MESSAGE = 300;
+/** What an image of each architecture reports as its own. */
+const IMAGE_ARCH: Record<OfferingArch, string> = { arm64: "arm64", x64: "amd64" };
 
 function lastLine(result: CommandResult): string {
   const lines = (result.stderr.trim() || result.stdout.trim()).split("\n");
@@ -35,49 +44,6 @@ function parseJson(text: string): Record<string, any> | null {
 const textOrNull = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
 
 type Errors = Facts["errors"];
-
-/** A command's trimmed output, or null with the failure recorded. */
-async function read(runner: CommandRunner, argv: string[], check: CheckId, errors: Errors): Promise<string | null> {
-  const result = await runner.run(argv);
-  if (result.exitCode === 0 && result.stdout.trim()) return result.stdout.trim();
-  // Intel Macs do not have these sysctls at all; that absence is itself a measurement.
-  if (argv[0] === "sysctl" && /unknown oid/i.test(result.stderr)) return null;
-  errors.push({ check, message: `${argv.join(" ")}: ${lastLine(result)}` });
-  return null;
-}
-
-export async function measureHost(runner: CommandRunner, processArch: string, errors: Errors = []): Promise<Facts["host"]> {
-  return {
-    hwOptionalArm64: await read(runner, ["sysctl", "-n", "hw.optional.arm64"], "host", errors),
-    unameM: await read(runner, ["uname", "-m"], "host", errors),
-    procTranslated: await read(runner, ["sysctl", "-n", "sysctl.proc_translated"], "worker", errors),
-    processArch,
-    chip: await read(runner, ["sysctl", "-n", "machdep.cpu.brand_string"], "host", errors),
-  };
-}
-
-/** What the dashboard shows about this Mac. The raw hardware UUID never leaves it. */
-export async function describeHost(runner: CommandRunner): Promise<HostDescription> {
-  const output = async (argv: string[]) => {
-    const result = await runner.run(argv);
-    return result.exitCode === 0 ? result.stdout.trim() : "";
-  };
-  const registry = await output(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"]);
-  const uuid = /"IOPlatformUUID"\s*=\s*"([^"]+)"/.exec(registry)?.[1];
-  if (!uuid) throw new Error("Could not read this Mac's hardware UUID (ioreg).");
-
-  const appleSilicon = (await output(["sysctl", "-n", "hw.optional.arm64"])) === "1";
-  const unknown = (value: string) => value.slice(0, 200) || "unknown";
-  return {
-    displayName: unknown(await output(["hostname"])),
-    hardwareIdHash: createHash("sha256").update(uuid).digest("hex"),
-    model: unknown(await output(["sysctl", "-n", "hw.model"])),
-    chip: unknown(await output(["sysctl", "-n", "machdep.cpu.brand_string"])),
-    osVersion: unknown(await output(["sw_vers", "-productVersion"])),
-    hwArch: appleSilicon ? "arm64" : unknown(await output(["uname", "-m"])),
-    workerVersion: VERSION,
-  };
-}
 
 export async function measureEngine(docker: Docker, env: MeasureOptions["env"], errors: Errors): Promise<Facts["engine"]> {
   const engine: Facts["engine"] = {
@@ -112,7 +78,7 @@ export async function measureEngine(docker: Docker, env: MeasureOptions["env"], 
   return engine;
 }
 
-async function measureImage(docker: Docker, ref: string, errors: Errors): Promise<Facts["image"]> {
+async function measureImage(docker: Docker, ref: string, arch: OfferingArch, errors: Errors): Promise<Facts["image"]> {
   const image: Facts["image"] = {
     ref,
     present: null,
@@ -143,17 +109,17 @@ async function measureImage(docker: Docker, ref: string, errors: Errors): Promis
   }
 
   await inspect();
-  // Absent, or present only for another platform: try to obtain linux/arm64.
-  if (image.present === false || (image.present && image.architecture !== "arm64")) {
-    const pulled = await docker.pull(ref);
+  // Absent, or present only for another platform: try to obtain the one that is native here.
+  if (image.present === false || (image.present && image.architecture !== IMAGE_ARCH[arch])) {
+    const pulled = await docker.pull(ref, enginePlatform(arch));
     if (pulled.exitCode === 0) await inspect();
     else image.pullError = lastLine(pulled);
   }
   return image;
 }
 
-async function measureRunnerBinary(docker: Docker, imageId: string, errors: Errors): Promise<Facts["runnerBinary"]> {
-  const result = await docker.probe(imageId);
+async function measureRunnerBinary(docker: Docker, imageId: string, arch: OfferingArch, errors: Errors): Promise<Facts["runnerBinary"]> {
+  const result = await docker.probe(imageId, enginePlatform(arch));
   if (result.exitCode !== 0) {
     errors.push({ check: "runner_binary", message: `runner program probe: ${lastLine(result)}` });
   }
@@ -180,23 +146,32 @@ export async function measureImageId(docker: Docker, ref: string): Promise<strin
 
 export async function collectFacts(runner: CommandRunner, options: MeasureOptions): Promise<Facts> {
   const docker = createDocker(runner);
+  const platform = options.platform ?? PLATFORMS.darwin;
   const errors: Errors = [];
+  const host = await platform.measureHost(runner, options.processArch, errors);
+  // What is checked is what is asked for; with nothing asked, the machine's own. A machine that is
+  // neither architecture is checked as ARM64 and refused by that check, as an Intel Mac always was.
+  const arch = options.arch ?? platform.nativeArch(host) ?? "arm64";
   const facts: Facts = {
-    host: await measureHost(runner, options.processArch, errors),
+    host,
     engine: await measureEngine(docker, options.env, errors),
     image: { ref: options.imageRef, present: null, id: null, repoDigests: [], os: null, architecture: null, pullError: null },
     runnerBinary: { path: null, containerUnameM: null, elfMachine: null },
     errors,
   };
 
-  // Pull and probe only on a verified local ARM64 engine.
-  const platformOk = evaluate(facts).reasons.every((r) => ["image", "runner_binary", "emulation"].includes(r.check));
+  // Pull and probe only on a verified local engine of the machine's own architecture.
+  const platformOk = evaluateNative(arch, facts).reasons.every((r) => ["image", "runner_binary", "emulation"].includes(r.check));
   if (!platformOk) return facts;
 
-  facts.image = await measureImage(docker, options.imageRef, errors);
+  facts.image = await measureImage(docker, options.imageRef, arch, errors);
   const { present, os, architecture, id } = facts.image;
-  if (present && os === "linux" && architecture === "arm64" && id) {
-    facts.runnerBinary = await measureRunnerBinary(docker, id, errors);
+  if (present && os === "linux" && architecture === IMAGE_ARCH[arch] && id) {
+    facts.runnerBinary = await measureRunnerBinary(docker, id, arch, errors);
   }
   return facts;
 }
+
+/** The architecture a measurement was made for: the one asked, else the machine's own. */
+export const archOf = (platform: Platform, host: Facts["host"], asked?: OfferingArch | null): OfferingArch =>
+  asked ?? platform.nativeArch(host) ?? "arm64";

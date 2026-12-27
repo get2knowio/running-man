@@ -1,27 +1,43 @@
 # Running capacity
 
-You say how many runners your Mac should keep ready. Running Man starts them,
-replaces each one after its job, and takes them away again when you ask.
+For each runner host you say how many runners it should keep ready. Running Man
+starts them, replaces each one after its job, and takes them away again when you
+ask.
+
+**Everything on this page is per host.** Each host's card on the dashboard has
+its own Start, capacity, Drain and Resume, its own maximum, its own status and
+its own holds; what you do to one host changes nothing on another
+([runner hosts](./hosts.md)). The page says "the Mac" where it describes a host
+that is a Mac; a Linux host behaves the same.
 
 ## The controls
 
 - **Start** keeps runners ready. Each runner takes one job and is then removed
   and replaced by a new one with a new name.
-- **Capacity** is how many runners to keep, from 1 up to the Mac's local maximum.
+- **Capacity** is how many runners to keep on that host, from 1 up to the host's
+  own maximum.
   A higher number starts more. A lower number removes idle runners first; a
   running job is never interrupted to get there.
-- **Drain** takes the idle runners away and lets running jobs finish. Nothing is
-  replaced. Jobs queued afterwards wait in GitHub.
+- **Drain** takes that host's idle runners away and lets its running jobs
+  finish. Nothing is replaced there. Other hosts keep serving; jobs that only
+  the drained host could take wait in GitHub.
 - **Resume** restores the capacity you had.
 - **Stop** ends one runner, abandoning its job if it has one (you are asked
-  first). While the pool is started a stopped runner is replaced.
+  first). While its host is started a stopped runner is replaced.
 
 The server saves what you asked for. A reload, a restart of the server or a
 restart of the worker changes nothing about it.
 
+A host that offers more than one kind of runner has these controls for each
+kind, and **Drain this host** / **Resume this host** for all of them at once.
+The kinds share the host's maximum: the server refuses a capacity that, added to
+the host's other kinds, would exceed it. In this release every host offers one
+kind.
+
 ## The local maximum
 
-How much the Mac lends is decided on the Mac, and only there:
+How much a host lends is decided on that host, and only there. It is shown on
+the host's card as "set on this host" and cannot be changed in the dashboard:
 
 ```sh
 running-man-worker limit      # show it (1 until you set it)
@@ -34,9 +50,10 @@ saved capacity at once and removes idle runners; raising it never raises the
 capacity again.
 
 It is a limit on the number of runners. What each of them is given (CPUs,
-memory, processes) is a separate setting on the Mac, unlimited until you set it:
-see [what each runner is given](mac-worker.md#what-each-runner-is-given). The
-host card shows both. Disk is not limited.
+memory, processes) is a separate setting on that host, unlimited until you set
+it: see [what each runner is given](mac-worker.md#what-each-runner-is-given)
+(the same commands on a [Linux host](linux-worker.md#what-each-runner-is-given)).
+Each host card shows both for its own host. Disk is not limited.
 
 ## Can runners reach each other?
 
@@ -81,8 +98,13 @@ the worker, or run `running-man-worker check`, after such a switch.
 | needs action | GitHub says the repository may no longer be served. See below. |
 | failing | Runners could not be started. The reason and the time of the next attempt are shown. The delay grows from 10 seconds to 5 minutes; changing the capacity, Drain or Resume clears it. |
 | draining | Drain was asked for. The list says what is still awaited. |
-| drained | GitHub and the Mac have both confirmed that nothing is left. |
-| offline | The Mac has not been heard from for a minute. |
+| drained | GitHub and the host have both confirmed that nothing is left. |
+| offline | The host has not been heard from for a minute. |
+
+A host's card can also say that an offering is **no longer offered** (the host
+stopped reporting it: its idle runners are withdrawn like in a drain, a running
+job is left alone, and what you had set is kept for when it is offered again) or
+**not supported by this release** (nothing is ever started for it).
 
 ## What a runner says
 
@@ -107,7 +129,9 @@ that the GitHub App may still manage its runners. When GitHub says no:
 
 - idle runners, and runners still starting, are withdrawn;
 - a job that is already running finishes;
-- nothing is replaced, and the pool shows **needs action** with the reason.
+- nothing is replaced, and every host shows **needs action** with the reason.
+  This is the one stop that applies to all hosts at once: they serve the same
+  repository.
 
 Make the repository private again, or give the GitHub App its access back.
 Runners then start again by themselves within about a minute, at the capacity
@@ -123,10 +147,15 @@ If GitHub does not answer at all, idle runners stay. Not knowing is not a no.
 After 5 minutes without an answer nothing new is started. A renamed repository
 needs no action: idle runners are replaced under its new name.
 
-## Changing the repository, label or image
+## Changing the repository, the image or a label
 
-Drain first. These, and unpairing, are refused while the pool is started or any
-runner is left.
+The repository and the runner image are the same for every host: drain **every**
+host first. The change is refused while any host is started or any runner is
+left, and the refusal names the hosts. The image needs a build for each host's
+architecture; a host it has no build for is held, and the others go on.
+
+A host's label is its own, changed on its card (**Rename or relabel**) while
+that host is drained. Unpairing a host needs only that host drained.
 
 A Mac that is not coming back can never confirm a drain. To unpair it, **Drain**,
 then **Stop** each runner that is still listed. A runner stopped while the Mac is

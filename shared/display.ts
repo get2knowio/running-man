@@ -34,7 +34,7 @@ export interface PoolStatusInput {
   holdSentence: string | null;
   /** What the operator has to put right before anything can start again. */
   needsAction: string | null;
-  /** Why nothing is being started although the Mac is in contact: it has not said what it has. */
+  /** Why nothing is being started although the host is in contact: it has not said what it has. */
   reconciling?: string | null;
   /** When an out-of-contact Mac's idle runners are, or were, withdrawn from GitHub. */
   withdrawal?: { at: number; done: boolean } | null;
@@ -125,7 +125,7 @@ export function jobResult(job: {
   return { known: true, runId: job.jobRunId, jobId: job.jobId, url: job.jobUrl, conclusion: job.jobConclusion };
 }
 
-/** Whether what the Mac last measured matches what was asked for (spec FR-010). */
+/** Whether what the host last measured matches what was asked for (spec FR-010). */
 export function agreement(input: {
   inContact: boolean;
   reconciled: boolean;
@@ -146,22 +146,23 @@ export function countsView(input: {
   changedAt: number;
   now: number;
   github: { owned: number; unrecognised: number; at: number } | null;
-  mac: { containers: number; at: number; ok: boolean } | null;
+  /** What the host itself listed. */
+  host: { containers: number; at: number; ok: boolean } | null;
 }): CountsView {
   const { active, changedAt, now } = input;
   const github = input.github && input.github.at >= changedAt ? input.github : null;
-  const mac = input.mac && input.mac.ok && input.mac.at >= changedAt ? input.mac : null;
+  const host = input.host && input.host.ok && input.host.at >= changedAt ? input.host : null;
   return {
     records: { active, at: now },
     github,
-    mac,
-    agree: github && mac ? active === github.owned && active === mac.containers : null,
+    host,
+    agree: github && host ? active === github.owned && active === host.containers : null,
   };
 }
 
 const CAUSES: Record<ContactEpisode["cause"], string> = {
-  wake: "the Mac reported it was asleep",
-  network: "the Mac reported that the network or server was out of reach",
+  wake: "the host reported it was asleep",
+  network: "the host reported that the network or server was out of reach",
   worker_restart: "the worker was restarted",
   engine_restart: "the container engine stopped or restarted",
   server_restart: "the server was restarted",
@@ -198,12 +199,12 @@ export function episodeSentence(episode: ContactEpisode): string {
 }
 
 export const INTERRUPTION_CAUSES: Record<InterruptionCause, string> = {
-  mac_sleep: "the Mac was asleep",
+  mac_sleep: "the host was asleep",
   engine_restart: "the container engine restarted",
   engine_stopped: "the container engine stopped",
   worker_restart: "the worker was restarted",
   container_lost: "the runner's container was lost",
-  contact_lost: "contact with the Mac was lost",
+  contact_lost: "contact with the host was lost",
   operator_stop: "an operator stopped the runner",
-  revoked: "the Mac was revoked",
+  revoked: "the host was revoked",
 };

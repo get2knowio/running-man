@@ -1,20 +1,26 @@
 # running-man
 
-Keep disposable, native **linux/arm64** GitHub Actions runners ready on your own
-Apple Silicon Mac from a web dashboard, for one trusted private repository.
+Keep disposable, native Linux GitHub Actions runners ready on your own machines
+from a web dashboard, for one trusted private repository.
 
-The paired Mac is a **runner host**: it runs Linux ARM64 jobs in Docker. It does
-not run macOS jobs.
+Each machine you pair is a **runner host**. An Apple Silicon Mac or an ARM64
+Linux machine runs **linux/arm64** jobs in Docker; an x86-64 Linux machine runs
+**linux/x64** jobs. Nothing is run under emulation, and macOS jobs are not run.
+The dashboard manages whatever has registered with it — and a machine registers
+only when you pair it ([runner hosts](docs/hosts.md)).
 
 ## How it fits together
 
 - **Server** (one Docker container): the dashboard; holds the GitHub App credential and decides. It has no access to any container engine.
-- **Mac worker** (one executable): makes outbound HTTPS calls to the server, measures that the Mac and image are natively ARM64, and runs the container with the Mac's own Docker.
-- A runner is registered with GitHub only after those measurements pass, takes one job, and is removed. While the pool is started, a new one takes its place.
-- You choose how many runners to keep, up to a limit set on the Mac, and can **Drain** and **Resume** ([capacity](docs/capacity.md)).
-- From 0.5.1 each runner container is hardened by default (no new privileges, no capabilities, a process limit), and the Mac's owner can give each runner its own CPUs and a memory limit with no swap. **`sudo` no longer works in a job unless hardening is turned off on the Mac** ([what each runner is given](docs/mac-worker.md#what-each-runner-is-given)).
-- After the Mac sleeps, or anything restarts, it asks the Mac what is really there before starting anything, and says when a job was interrupted. Nothing is re-run ([recovery](docs/recovery.md)).
-- This release is deliberately small: one operator, one repository, one Mac.
+- **Worker** (one executable on each host, for macOS ARM64, Linux x64 or Linux ARM64): makes outbound HTTPS calls to the server, measures what its machine can run natively and reports it as the host's offerings, and runs the containers with that machine's own Docker.
+- A runner is registered with GitHub only after the measurements for its host pass, takes one job, and is removed. While its host is started, a new one takes its place.
+- Every runner carries five labels — `self-hosted`, the operating system, the architecture, `docker-container` and its host's own label — so a workflow can ask for one host, for a kind of runner on any host, or for any of them. When several runners qualify, GitHub chooses ([labels](docs/hosts.md#labels-how-a-workflow-asks-for-a-host)).
+- Two or more hosts can serve one label: give each the same **extra label** on its card (while it is drained), and a job with `runs-on: [self-hosted, <that label>]` is taken by whichever has an idle runner. That is also how a second machine joins a label an existing runner already serves. If the hosts differ in architecture the job lands on either, so it must not depend on it ([extra labels](docs/hosts.md#extra-labels-several-hosts-under-one-label)).
+- For each host you choose how many runners to keep, up to a limit set on that host, and can **Drain** and **Resume** it; the others keep serving ([capacity](docs/capacity.md)).
+- From 0.6.0, optionally, an [availability heartbeat](docs/availability-heartbeat.md): while some host has an idle runner, Running Man dispatches one small workflow you name, about every ten minutes, so that a router in your repository can tell that the self-hosted runners are alive. Off by default; it needs the App permission "Actions: Read and write", which allows more than the heartbeat uses and which no App requests unless its owner adds it.
+- From 0.5.1 each runner container is hardened by default (no new privileges, no capabilities, a process limit), on every host, and a host's owner can give each runner its own CPUs and a memory limit with no swap. It is set on each host, for that host alone, and shown on its card. **`sudo` no longer works in a job unless hardening is turned off on the host** ([what each runner is given](docs/mac-worker.md#what-each-runner-is-given); [on Linux](docs/linux-worker.md#what-each-runner-is-given)).
+- After a host sleeps, or anything restarts, the server asks that host what is really there before starting anything on it, and says when a job was interrupted. Nothing is re-run ([recovery](docs/recovery.md)).
+- This release is deliberately small: one operator, one repository, up to 16 hosts.
 - It is for **trusted workflows only**: a container, hardened or not, is not a sandbox for untrusted code.
 
 ## Get started
@@ -23,11 +29,13 @@ The [operator guide](docs/operator-guide.md) goes from a clean machine to comple
 
 1. [Install the server](docs/deploy/standalone.md) with Docker Compose.
    Optional: [notes for deploying on Hola](docs/deploy/hola.md). Running Man does not require it.
-2. [Set up the Mac worker](docs/mac-worker.md).
-3. Add the [proof workflow](docs/proof-workflow/running-man-arm64.yml) to your repository, and try the [negative test](docs/negative-test.md).
-4. To run more than one at once, raise the Mac's limit and follow the [two-slot test](docs/two-slot-test.md).
+2. Set up a worker on each host: [Mac](docs/mac-worker.md), [Linux](docs/linux-worker.md). Pairing more hosts: [runner hosts](docs/hosts.md).
+3. Add the proof workflow for what your host offers ([ARM64](docs/proof-workflow/running-man-arm64.yml), [x64](docs/proof-workflow/running-man-x64.yml)) to your repository, and try the [negative test](docs/negative-test.md).
+4. To run more than one at once on a host, raise that host's limit and follow the [two-slot test](docs/two-slot-test.md).
 
 **Status: not yet qualified — see the [qualification report](specs/004-sleep-recovery-qualification/evidence/qualification-report.md).** The [qualification procedure](docs/qualification.md) has not been carried out.
+
+**Several hosts (0.6.0): not yet accepted — see the [acceptance report](specs/008-runner-host-pool/evidence/acceptance-report-a.md).** No live check has been carried out: two real hosts have not been paired at once, the Linux worker has not run on a real machine, and how GitHub chooses among hosts that share labels has not been observed.
 
 ## Cloud runners and spend
 
@@ -58,7 +66,7 @@ which the variable does not exist. See [docs/cloud-runners.md](docs/cloud-runner
 | --- | --- | --- | --- |
 | `APP_URL` | Yes | — | Browser-visible `https://` URL of the dashboard (GitHub App callbacks). |
 | `APP_SECRET` | Yes | — | Stable random secret that encrypts the GitHub App private key and any stored usage credential at rest. |
-| `WORKER_URL` | No | `APP_URL` | URL the Mac uses to reach the server; embedded in pairing tokens. Must be `https://` (loopback `http://` allowed for development). |
+| `WORKER_URL` | No | `APP_URL` | URL the workers use to reach the server; embedded in pairing tokens. Must be `https://` (loopback `http://` allowed for development). |
 | `FORWARD_AUTH_ENABLED` | Yes | `false` | Must be `true` to trust the proxy-injected operator identity. Otherwise every operator route is refused. |
 | `FORWARD_AUTH_HEADER` | No | `Remote-User` | Header carrying the operator identity. |
 | `FORWARD_AUTH_SECRET` | No | unset | When set, operator requests must also carry this value, or the identity header is ignored. |
@@ -68,7 +76,7 @@ which the variable does not exist. See [docs/cloud-runners.md](docs/cloud-runner
 | `DATA_DIR` | No | `/app/data` | Directory holding the SQLite database. |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn` or `error`. |
 
-The cloud switch added no environment variable.
+The cloud switch added no environment variable, and neither did the pool of hosts.
 
 Your proxy must authenticate the operator for everything except `/worker/v1/` and
 `/health`, strip client-supplied identity headers, and be the only path to the app.
@@ -79,10 +87,11 @@ Your proxy must authenticate the operator for everything except `/worker/v1/` an
 bun install
 bun tsc --noEmit && bun test                      # server, worker, shared, integration
 cd frontend && bun run build && bun run lint && bun run test
-bun run build:worker                              # dist/running-man-worker (darwin-arm64)
+bun run build:worker                              # dist/running-man-worker (darwin-arm64), -linux-x64, -linux-arm64
 ```
 
 A [dev container](https://containers.dev/) is included.
 
-Layout: `src/` server, `worker/` Mac program, `shared/` rules both sides agree on,
+Layout: `src/` server, `worker/` the program on each host (`worker/platform/` holds
+what differs between macOS and Linux), `shared/` rules both sides agree on,
 `frontend/` dashboard, `specs/` design documents.

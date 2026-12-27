@@ -1,6 +1,6 @@
 /**
- * Which command, if any, the paired Mac should get next. Derived from saved
- * columns and the inventory the Mac reported, so a restart loses nothing
+ * Which command, if any, one paired host should get next. Only its own runners are looked at. Derived from saved
+ * columns and the inventory the host reported, so a restart loses nothing
  * (research R7). Removing things comes before starting things.
  */
 import { effectiveCapacity } from "../../shared/capacity";
@@ -13,9 +13,10 @@ import { getRunner, isTerminal, listActiveRunners, listSlotRunners, transition, 
 import { getSettings } from "../db/settings";
 import type { Core } from "./context";
 import { logState } from "./lifecycle";
+import { offeringStates, primaryOffering, sharesOf } from "./offerings";
 import { hasExited, launchGate } from "./reconcile";
 
-/** A Mac still polling this long after a command was sent did not get it. Repeating these is harmless. */
+/** A host still polling this long after a command was sent did not get it. Repeating these is harmless. */
 const RESEND_MS = 10_000;
 
 function once(core: Core, command: "stop" | "retire" | "cleanup", runnerId: string): PollResponse | null {
@@ -75,22 +76,26 @@ function checkCommand(core: Core, host: Host): PollResponse | null {
   const sentAt = core.sent.get(key);
   if (sentAt !== undefined && now - sentAt < CHECK_RESEND_MS) return null;
   core.sent.set(key, now);
-  return { command: "check", imageRef: getSettings(core.db).runnerImage };
+  const imageRef = getSettings(core.db).runnerImage;
+  // A worker that has reported its offerings is told which to check; an older one has only the one.
+  return host.offeringsReportedAt === null ? { command: "check", imageRef } : { command: "check", imageRef, offering: primaryOffering(core.db, host.id) };
 }
 
 function startCommand(core: Core, host: Host, active: Runner[]): PollResponse | null {
-  if (launchGate(core, host) !== null) return null;
-  const capacity = getCapacity(core.db, host.id);
-  if (!capacity.enabled && capacity.drainRequestedAt !== null) return null;
-  // A pool never started still delivers a runner that was under way at the upgrade.
-  if (capacity.enabled) {
-    // One already asked for when the hold was set would only fail the same way.
-    if (capacity.holdKind !== null) return null;
-    const allowed = effectiveCapacity(true, capacity.target, host.maxRunners);
-    if (listSlotRunners(core.db, host.id).length > allowed) return null;
-  }
+  const states = offeringStates(core.db, host.id);
+  const shares = sharesOf(host, states);
   for (const runner of active) {
     if (runner.state !== "requested" || core.clock.now() >= runner.launchExpiresAt) continue;
+    if (launchGate(core, host, runner.offering) !== null) continue;
+    const capacity = states.find((state) => state.key === runner.offering)?.capacity ?? getCapacity(core.db, host.id, runner.offering);
+    if (!capacity.enabled && capacity.drainRequestedAt !== null) continue;
+    // A pool never started still delivers a runner that was under way at the upgrade.
+    if (capacity.enabled) {
+      // One already asked for when the hold was set would only fail the same way.
+      if (capacity.holdKind !== null) continue;
+      const allowed = effectiveCapacity(true, capacity.target, shares.get(runner.offering) ?? 0);
+      if (listSlotRunners(core.db, host.id, runner.offering).length > allowed) continue;
+    }
     // The guarded transition is what makes `start` deliverable only once.
     if (!transition(core.db, runner.id, ["requested"], "verifying", core.clock.now())) continue;
     logState(core, runner.id);
@@ -104,6 +109,8 @@ function startCommand(core: Core, host: Host, active: Runner[]): PollResponse | 
         launchExpiresAt: runner.launchExpiresAt,
         imageRef: runner.imageRef,
         labels: runner.labels,
+        // Left out for a worker that reports no offerings, so that what it receives is what 0.5.0 sent.
+        ...(host.offeringsReportedAt === null ? {} : { offering: runner.offering }),
       },
     };
   }
@@ -111,7 +118,7 @@ function startCommand(core: Core, host: Host, active: Runner[]): PollResponse | 
 }
 
 export function nextCommand(core: Core, pairedHost: Host, inventory: InventoryEntry[]): PollResponse {
-  // Read again: the Mac's limit may have changed while the poll was held.
+  // Read again: the host's limit may have changed while the poll was held.
   const host = getHost(core.db, pairedHost.id)!;
   const active = listActiveRunners(core.db, host.id);
   return (

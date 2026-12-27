@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { DEFAULT_VARIABLE_NAME } from "../../shared/cloud";
-import { buildLabels } from "../../shared/labels";
+import { containsLabels } from "../../shared/cloud";
+import { labelsOf, LINUX_ARM64, LINUX_X64 } from "../../shared/offerings";
 
 interface Workflow {
   on: Record<string, unknown>;
@@ -49,14 +50,57 @@ describe("example workflows", () => {
     const match = /^\$\{\{ fromJSON\(vars\.([A-Z_][A-Z0-9_]*) \|\| '(.*)'\) \}\}$/.exec(line);
     expect(match).not.toBeNull();
     expect(match![1]).toBe(DEFAULT_VARIABLE_NAME);
-    // The fallback is exactly what a runner of the default deployment label registers with.
-    expect(JSON.parse(match![2]!)).toEqual(buildLabels("running-man-mac"));
-    // The same line the dashboard gives the operator to copy.
-    expect(`runs-on: ${line}`).toBe(`runs-on: \${{ fromJSON(vars.${DEFAULT_VARIABLE_NAME} || '${JSON.stringify(buildLabels("running-man-mac"))}') }}`);
+    // The fallback is the workflow's own choice among own targets: every label of it is one a runner of the
+    // default deployment label registers with, on an ARM64 host; and no x64 host's runner carries them all.
+    const fallback = JSON.parse(match![2]!) as string[];
+    expect(fallback).toEqual(["self-hosted", "linux", "ARM64", "running-man-mac"]);
+    expect(containsLabels(labelsOf(LINUX_ARM64, "running-man-mac"), fallback)).toBe(true);
+    expect(containsLabels(labelsOf(LINUX_X64, "running-man-mac"), fallback)).toBe(false);
     const script = jobs[0]!.steps.map((step) => step.run ?? "").join("\n");
     for (const name of ["RUNNER_NAME", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "uname -s) $(uname -m"]) expect(script).toContain(name);
     // A destination may be another architecture: the job prints, and tests nothing.
     expect(script).not.toMatch(/\btest\b|\[\[|exit 1/);
     expect(jobs[0]!.steps.every((step) => step.uses === undefined)).toBe(true);
+  });
+});
+
+describe("workflows for several hosts (008 contracts/labels.md §3)", () => {
+  /** The two hosts of the reference setup: an ARM64 one and an x64 one, each with its own label. */
+  const OWN = [labelsOf(LINUX_ARM64, "running-man-mac"), labelsOf(LINUX_X64, "running-man-2")];
+  const servedBy = (labels: string[]) => OWN.map((set) => containsLabels(set, labels));
+
+  test.each([
+    ["running-man-x64.yml", ["self-hosted", "linux", "X64"], [false, true]],
+    ["running-man-any.yml", ["self-hosted", "linux"], [true, true]],
+    ["running-man-arm64.yml", ["self-hosted", "linux", "ARM64", "running-man-mac"], [true, false]],
+  ] as Array<[string, string[], boolean[]]>)("%s parses, is started by hand, may do nothing, and names a row of the table", (name, runsOn, hosts) => {
+    const workflow = load(name);
+    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+    expect(workflow.permissions).toEqual({});
+    const jobs = Object.values(workflow.jobs);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]!["runs-on"]).toEqual(runsOn);
+    // Which of the two hosts' runners carry every label it names.
+    expect(servedBy(runsOn)).toEqual(hosts);
+    // `[self-hosted]` alone would match runners Running Man did not start.
+    expect(runsOn.length).toBeGreaterThan(1);
+    const script = jobs[0]!.steps.map((step) => step.run ?? "").join("\n");
+    expect(script).toContain("uname -s");
+    expect(script).toContain("uname -m");
+    expect(script).toContain("$RUNNER_ARCH");
+  });
+
+  test("the x64 proof asserts the architecture it ran on, and the any-host proof asserts none", () => {
+    const script = (name: string) => Object.values(load(name).jobs)[0]!.steps.map((step) => step.run ?? "").join("\n");
+    expect(script("running-man-x64.yml")).toContain('test "$(uname -m)" = "x86_64"');
+    expect(script("running-man-x64.yml")).toContain('test "$RUNNER_ARCH" = "X64"');
+    expect(script("running-man-any.yml")).not.toMatch(/test "\$\(uname -m\)"|test "\$RUNNER_ARCH"/);
+  });
+
+  test("one named host is reached by its own label alone, and by no other host's runners", () => {
+    expect(servedBy(["self-hosted", "running-man-2"])).toEqual([false, true]);
+    expect(servedBy(["self-hosted", "running-man-mac"])).toEqual([true, false]);
+    // What nobody offers is served by nobody.
+    expect(servedBy(["self-hosted", "macOS", "ARM64"])).toEqual([false, false]);
   });
 });

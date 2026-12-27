@@ -187,3 +187,51 @@ describe("what each runner is given (0.5.1), in both directions", () => {
     expect(asBefore).toEqual(parsePollRequest({ ...poll, engine }).engine!);
   });
 });
+
+describe("what 0.6.0 adds is optional on the wire (008)", () => {
+  /** A poll exactly as the 0.5.0 worker sends it. */
+  const body050 = {
+    workerVersion: "0.5.0",
+    sessionId: "worker-session-000001",
+    maxRunners: 2,
+    inventoryOk: true,
+    runners: [{ runnerId: "rnr_a", container: "running" }],
+    engine: { measuredAgoMs: 10, facts: {}, errors: [] },
+  };
+
+  test("a 0.5.0 poll still parses, and says nothing about offerings", () => {
+    const parsed = parsePollRequest(body050);
+    expect(parsed).toMatchObject({ workerVersion: "0.5.0", maxRunners: 2, inventory: { ok: true, runners: body050.runners } });
+    expect(parsed.offerings).toBeNull();
+    expect(parsed.offeringsInvalid).toBeNull();
+    expect(parsed.resources).toBeNull();
+  });
+
+  const offering = { os: "linux", arch: "x64", method: "docker-container", measuredAgoMs: 5, evidence: { "uname -m": "x86_64" } };
+
+  test("a set of offerings is read whole", () => {
+    const parsed = parsePollRequest({ ...body050, offerings: [offering, { ...offering, os: "macos", arch: "arm64", method: "tart-vm", max: 2 }] });
+    expect(parsed.offeringsInvalid).toBeNull();
+    expect(parsed.offerings).toEqual([
+      { os: "linux", arch: "x64", method: "docker-container", max: null, measuredAgoMs: 5, evidence: { "uname -m": "x86_64" } },
+      { os: "macos", arch: "arm64", method: "tart-vm", max: 2, measuredAgoMs: 5, evidence: { "uname -m": "x86_64" } },
+    ]);
+    // An empty set is a set: the host offers nothing now.
+    expect(parsePollRequest({ ...body050, offerings: [] }).offerings).toEqual([]);
+  });
+
+  test("more than 8 offerings is refused, and so is half a set", () => {
+    expect(parsePollRequest({ ...body050, offerings: Array(9).fill(offering) })).toMatchObject({ offerings: null, offeringsInvalid: "too_many" });
+    expect(parsePollRequest({ ...body050, offerings: Array(8).fill(offering) }).offeringsInvalid).toBeNull();
+    for (const bad of [{ ...offering, arch: "arm 64" }, { ...offering, max: 9 }, { ...offering, method: 3 }, "linux", null]) {
+      expect(parsePollRequest({ ...body050, offerings: [offering, bad] })).toMatchObject({ offerings: null, offeringsInvalid: "malformed" });
+    }
+    expect(parsePollRequest({ ...body050, offerings: "all" }).offeringsInvalid).toBe("malformed");
+  });
+
+  test("a resource report is read when it is whole and ignored when it is not", () => {
+    const resources = { cpus: 8, memoryBytes: 16e9, memoryAvailableBytes: 9e9, measuredAgoMs: 3 };
+    expect(parsePollRequest({ ...body050, resources }).resources).toEqual(resources);
+    expect(parsePollRequest({ ...body050, resources: { cpus: 8 } }).resources).toBeNull();
+  });
+});

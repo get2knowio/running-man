@@ -1,11 +1,11 @@
-/** Test helper: the CLI against an in-process server and a fake Mac. */
+/** Test helper: the CLI against an in-process server and a fake Mac, or a fake Linux machine. */
 import { mkdtempSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { Harness } from "../tests/support";
 import type { FetchLike } from "./client";
 import type { Io } from "./main";
-import { FakeMac } from "./testing";
+import { FakeLinux, FakeMac } from "./testing";
 
 export function cli(h: Harness, mac = new FakeMac()) {
   const out: string[] = [];
@@ -15,7 +15,9 @@ export function cli(h: Harness, mac = new FakeMac()) {
   const io: Io = {
     runner: mac,
     env: {},
-    processArch: "arm64",
+    // What the program would be on that machine: its own build, on its own operating system.
+    processArch: mac instanceof FakeLinux ? mac.arch : "arm64",
+    osPlatform: mac instanceof FakeLinux ? "linux" : "darwin",
     home: mkdtempSync(join(tmpdir(), "rm-cli-")),
     out: (line) => out.push(line),
     err: (line) => err.push(line),

@@ -6,7 +6,7 @@ import { githubUnavailable, type Core } from "../core/context";
 import { appendCloudEvent } from "../db/cloud-events";
 import { acceptInstallation } from "../db/installations";
 import { errorMessage } from "../core/log";
-import { assertNoRunners } from "../db/settings";
+import { assertNothingRunning } from "../db/settings";
 import { GITHUB_TIMEOUT_MS } from "../github/credentials";
 import { constantTimeEqual } from "../secrets";
 import { errorHandler } from "./errors";
@@ -14,9 +14,11 @@ import { errorHandler } from "./errors";
 const STATE_COOKIE = "rm_github_app_state";
 
 /**
- * Repository runner registration needs administration; job correlation needs actions;
- * the cloud switch reads and writes one Actions variable. Nothing else is requested:
- * in particular not the organization permission for billing figures, which is opt-in.
+ * Repository runner registration needs administration; job correlation needs to read actions;
+ * the cloud switch reads and writes one Actions variable. Nothing else is requested. In particular
+ * not "Actions: Read and write", which only the availability heartbeat needs and which allows far
+ * more than the heartbeat does: an operator who turns the heartbeat on adds it to the App in GitHub.
+ * Nor the organization permission for billing figures, which is opt-in too.
  */
 export const APP_PERMISSIONS = { administration: "write", actions: "read", metadata: "read", actions_variables: "write" } as const;
 
@@ -105,7 +107,7 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
       return c.redirect(installUrl(slug, setState(c)));
     }
     // An unconfirmed container is no obstacle: a new App may be what it takes to remove its registration.
-    if (recreate) assertNoRunners(core.db);
+    if (recreate) assertNothingRunning(core.db);
     // Registered under an organization when one is named, else under the account of whoever is signed in to GitHub.
     const owner = c.req.query("owner") ?? "";
     if (owner !== "" && !ORGANIZATION.test(owner)) {
@@ -136,7 +138,7 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
     if (!validState(c)) return c.json({ error: "invalid_state", message: "GitHub App setup state did not match." }, 400);
     const code = c.req.query("code");
     if (!code) return c.json({ error: "missing_code", message: "GitHub did not return an App manifest code." }, 400);
-    assertNoRunners(core.db);
+    assertNothingRunning(core.db);
 
     let response: Response;
     let app: { id?: number; slug?: string; pem?: string };
@@ -155,7 +157,7 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
     }
 
     // A runner may have started meanwhile; only the current App can retire it.
-    assertNoRunners(core.db);
+    assertNothingRunning(core.db);
     credentials.saveApp(String(app.id), app.slug, app.pem, createdAs(c));
     deleteCookie(c, CREATED_COOKIE, { path: "/" });
     core.cloud.installations = null;

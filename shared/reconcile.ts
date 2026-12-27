@@ -76,7 +76,7 @@ export interface DecideInput {
 export type ItemAction = "keep" | "remove" | "leave";
 
 export interface Decisions {
-  /** One per runner id found on the Mac. */
+  /** One per runner id found on the host. */
   items: Array<{ runnerId: string; action: ItemAction; reason: string }>;
   /** Launches in flight that must never be claimed. */
   cancel: string[];
@@ -129,7 +129,7 @@ export function decide(input: DecideInput): Decisions {
       continue;
     }
     const record = byId.get(runnerId)!;
-    if (record.hostId !== hostId) decision("remove", "left over from an earlier pairing of this Mac");
+    if (record.hostId !== hostId) decision("remove", "left over from an earlier pairing of this host");
     else if (ended(record)) decision("remove", "the runner has ended");
     else if (gone.has(runnerId)) decision("remove", "the launch did not finish");
     else if (record.stopRequested && running.has(runnerId)) decision("remove", "stopped by the operator");
@@ -148,8 +148,10 @@ export function decide(input: DecideInput): Decisions {
     } else decision("keep", listing === null ? "kept until GitHub can be asked" : "registered and running");
   }
 
+  // Only what this pairing, or an earlier one of the same machine, ran: another host's runner is its own host's to settle.
   const withdraw = [...owned.keys()].filter((runnerId) => {
     const record = byId.get(runnerId)!;
+    if (record.hostId !== hostId && !earlierHostIds.has(record.hostId)) return false;
     return ended(record) || cancel.includes(runnerId) || end.some((entry) => entry.runnerId === runnerId);
   });
   return { items, cancel, end, withdraw, unrecognised };

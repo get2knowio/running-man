@@ -1,18 +1,26 @@
 /**
  * Every Docker command the worker is allowed to run (contracts/worker-cli.md).
- * The only platform ever named is linux/arm64; no mounts, no --privileged.
+ * The platform named is that of the offering being checked or launched, which is the
+ * machine's own: `linux/arm64` or `linux/amd64`, and nothing else. No mounts, no --privileged.
  */
 import type { ContainerItem, NetworkItem } from "../shared/protocol";
 import { cpusetFor, type RunnerLimits } from "../shared/resources";
 import { RUNNER_BINARY_PATH } from "../shared/verification";
 import type { CommandResult, CommandRunner } from "./exec";
 
-export const PLATFORM = "linux/arm64";
+/** The only platforms a command may name. Anything else is a programming error, refused before the engine sees it. */
+export const ENGINE_PLATFORMS = ["linux/arm64", "linux/amd64"] as const;
+export type EnginePlatform = (typeof ENGINE_PLATFORMS)[number];
+
+function named(platform: string): EnginePlatform {
+  if (!(ENGINE_PLATFORMS as readonly string[]).includes(platform)) throw new Error(`Refusing to name the platform "${platform.slice(0, 40)}".`);
+  return platform as EnginePlatform;
+}
 export const RUNNER_LABEL_KEY = "running-man.runner";
 /** Which pairing made it, so that the Mac can tell its current containers from older ones. */
 export const HOST_LABEL_KEY = "running-man.host";
 /**
- * Which of this Mac's slots the runner holds, and so which CPUs. Read back from the
+ * Which of this host's slots the runner holds, and so which CPUs. Read back from the
  * engine whenever a slot is chosen: what is running decides, not what was remembered.
  */
 export const SLOT_LABEL_KEY = "running-man.slot";
@@ -58,11 +66,11 @@ export function createDocker(runner: CommandRunner) {
     contextInspect: () => docker(["context", "inspect", "--format", "{{json .}}"]),
     info: () => docker(["info", "--format", "{{json .}}"]),
     imageInspect: (ref: string) => docker(["image", "inspect", "--format", "{{json .}}", ref]),
-    pull: (ref: string) => docker(["pull", "--platform", PLATFORM, ref]),
+    pull: (ref: string, platform: string) => docker(["pull", "--platform", named(platform), ref]),
 
     /** A throwaway, network-less container that reads the runner program's header. */
-    probe: (imageId: string) =>
-      docker(["run", "--rm", "--platform", PLATFORM, "--network", "none", "--entrypoint", "/bin/sh", imageId, "-c", PROBE_SCRIPT]),
+    probe: (imageId: string, platform: string) =>
+      docker(["run", "--rm", "--platform", named(platform), "--network", "none", "--entrypoint", "/bin/sh", imageId, "-c", PROBE_SCRIPT]),
 
     /** The one disposable runner. The JIT config travels in the child environment only. */
     runRunner: (launch: {
@@ -71,6 +79,7 @@ export function createDocker(runner: CommandRunner) {
       hostId: string;
       imageId: string;
       jitConfig: string;
+      platform: string;
       slot: number;
       limits: RunnerLimits;
     }) =>
@@ -81,7 +90,7 @@ export function createDocker(runner: CommandRunner) {
           "--name",
           launch.name,
           "--platform",
-          PLATFORM,
+          named(launch.platform),
           "--label",
           `${RUNNER_LABEL_KEY}=${launch.runnerId}`,
           "--label",
@@ -144,13 +153,13 @@ export function createDocker(runner: CommandRunner) {
 
     // The isolation probe: two networks, one idle container, short-lived attempts to reach it.
     probeNetworkCreate: (name: string, stamp: number) => docker(["network", "create", "--label", `${PROBE_LABEL_KEY}=${stamp}`, name]),
-    probePeer: (network: string, stamp: number, imageId: string) =>
+    probePeer: (network: string, stamp: number, imageId: string, platform: string) =>
       docker([
         "run",
         "-d",
         "--rm",
         "--platform",
-        PLATFORM,
+        named(platform),
         "--label",
         `${PROBE_LABEL_KEY}=${stamp}`,
         "--network",
@@ -163,12 +172,12 @@ export function createDocker(runner: CommandRunner) {
       ]),
     containerAddress: (containerId: string) =>
       docker(["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", containerId]),
-    probeConnect: (network: string, stamp: number, imageId: string, address: string) =>
+    probeConnect: (network: string, stamp: number, imageId: string, address: string, platform: string) =>
       docker([
         "run",
         "--rm",
         "--platform",
-        PLATFORM,
+        named(platform),
         "--label",
         `${PROBE_LABEL_KEY}=${stamp}`,
         "--network",

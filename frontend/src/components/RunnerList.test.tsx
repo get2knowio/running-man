@@ -6,7 +6,7 @@ import { ApiError, apiFetch } from '../api/client'
 import { AppStateProvider } from '../context/AppStateContext'
 import { useAppState } from '../context/appStateStore'
 import { installFakeEventSource, instances } from '../test/fakeEventSource'
-import { capacityView, runnerView, snapshot } from '../test/fixtures'
+import { capacityView, hostView, linuxHost, runnerView, snapshot, x64Offering } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import type { RunnerDisplay, RunnerView, Snapshot } from '../../../shared/snapshot'
 
@@ -47,7 +47,7 @@ describe('RunnerList', () => {
 
   it('never shows an offline runner as stopped', () => {
     show([runnerView({ display: 'offline', contactLost: true })])
-    expect(screen.getByText(/contact with the mac is lost/i)).toBeInTheDocument()
+    expect(screen.getByText(/Contact with Build Mac is lost; this may be out of date\./)).toBeInTheDocument()
     expect(rows()[0]).not.toHaveTextContent(/stopped/i)
   })
 
@@ -65,15 +65,25 @@ describe('RunnerList', () => {
       }),
     ])
     const cells = within(rows()[0]!).getAllByRole('cell')
-    expect(cells[3]).toHaveTextContent('failed')
-    expect(cells[4]).toHaveTextContent('unknown')
-    expect(cells[5]).toHaveTextContent('image_not_arm64: nopeChoose another image.')
+    expect(cells[4]).toHaveTextContent('failed')
+    expect(cells[5]).toHaveTextContent('unknown')
+    expect(cells[6]).toHaveTextContent('image_not_arm64: nopeChoose another image.')
     expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument()
   })
 
-  it('says a stopped runner is replaced while the pool is started', () => {
-    show([runnerView()], { capacity: capacityView({ enabled: true }) })
-    expect(screen.getByText(/is replaced while the pool is started/)).toBeInTheDocument()
+  it('says a stopped runner is replaced while its host is started, and only then', () => {
+    show([runnerView()], { hosts: [hostView({ capacity: capacityView({ enabled: true }) })] })
+    expect(screen.getByText(/is replaced while its host is started/)).toHaveTextContent('Use Drain on the host to stop them all.')
+    cleanup()
+    // Another host is started; this runner's is not.
+    show([runnerView()], { hosts: [hostView(), linuxHost({ offerings: [x64Offering({ capacity: capacityView({ enabled: true }) })] })] })
+    expect(screen.queryByText(/is replaced while/)).toBeNull()
+  })
+
+  it('names the host of each runner', () => {
+    show([runnerView(), runnerView({ id: 'rnr_2', name: 'rm-rack-01-zzz999', hostId: 'host_2', hostName: 'rack-01', offering: 'linux/x64/docker-container' })])
+    expect(screen.getByRole('columnheader', { name: 'Host' })).toBeInTheDocument()
+    expect(rows().map((row) => within(row).getAllByRole('cell')[1]!.textContent)).toEqual(['Build Mac', 'rack-01'])
   })
 
   it('asks before abandoning a job', async () => {

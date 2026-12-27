@@ -1,7 +1,7 @@
 name: Release
 
 # One click: tests, then the tag and GitHub release for the version in
-# package.json, then the image and the worker binary (publish.yml).
+# package.json, then the image and the worker binaries (publish.yml).
 on:
   workflow_dispatch:
 

@@ -1,6 +1,6 @@
 /**
  * A server with a fake GitHub and a manual clock, and the worker CLI with a fake
- * Mac, over loopback HTTP. The link between them can be cut, the Mac put to
+ * Mac, over loopback HTTP. The link between them can be cut, the host put to
  * sleep and either process replaced. None of this is live evidence.
  */
 import { afterEach, expect } from "bun:test";
@@ -8,11 +8,10 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { launchGate } from "../../src/core/reconcile";
-import { getPairedHost } from "../../src/db/hosts";
 import { listAllRunners } from "../../src/db/runners";
 import { main, EXIT, type Io } from "../../worker/main";
 import { FakeMac, until } from "../../worker/testing";
-import { createHarness, setCapacity, view, type Harness } from "../support";
+import { createHarness, setCapacity, view, type Harness, soleHost } from "../support";
 
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
@@ -24,7 +23,7 @@ export const FOREIGN_NAME = "rm-build-mac-zzzzzz";
 export async function deployment(options: { target?: number; lookAlikes?: boolean } = {}) {
   const target = options.target ?? 2;
   let h: Harness;
-  /** The network between the Mac and the server, or the server itself. */
+  /** The network between the host and the server, or the server itself. */
   const link = { down: false };
   const server = Bun.serve({
     port: 0,
@@ -86,7 +85,7 @@ export async function deployment(options: { target?: number; lookAlikes?: boolea
   };
 
   const gate = () => {
-    const host = getPairedHost(h.db);
+    const host = soleHost(h.db);
     return host ? launchGate(h.core, host) : "reconciling";
   };
   /** Ticks without time passing, until `condition` holds. */
@@ -126,7 +125,7 @@ export async function deployment(options: { target?: number; lookAlikes?: boolea
       return containers().length === count && runners.length === count && runners.every((r) => r.state === "waiting");
     });
 
-  /** The Mac cannot be reached while `ms` passes on the server, ticking as it goes. */
+  /** The host cannot be reached while `ms` passes on the server, ticking as it goes. */
   async function away(ms: number, options: { asleep?: boolean } = {}) {
     link.down = true;
     // Whatever was on its way has arrived.
@@ -142,7 +141,7 @@ export async function deployment(options: { target?: number; lookAlikes?: boolea
     link.down = false;
   };
 
-  /** Records, GitHub and the Mac say the same, and the look-alikes are where they were. */
+  /** Records, GitHub and the host say the same, and the look-alikes are where they were. */
   async function agree(count: number) {
     await settle(async () => {
       const snapshot = await view(h);

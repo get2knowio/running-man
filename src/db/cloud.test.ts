@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { VALUE_LIMIT } from "../../shared/cloud";
-import { buildLabels } from "../../shared/labels";
+import { labelsOf, LINUX_ARM64 } from "../../shared/offerings";
 import {
   CloudInputError,
   createDestination,
@@ -19,7 +19,8 @@ import {
 } from "./cloud";
 import { openDatabase } from "./schema";
 
-const OWN = buildLabels("running-man-mac");
+/** One host, one offering: the one own label set of an upgraded installation. */
+const OWN = [labelsOf(LINUX_ARM64, "running-man-mac")];
 const provider = (name: string, labels: string[] = [`${name}-label`]) => ({ name, kind: "provider", labels, declaredArch: "arm64" });
 
 function refusal(run: () => unknown): { code: string; field: string; reason: string; status: number } {

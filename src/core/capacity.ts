@@ -1,9 +1,11 @@
 /**
  * The operator's desired state, and the control step that closes the gap
- * between it and what exists (research R1, R4-R6). The decision itself is
- * `planCapacity`; everything here is its I/O.
+ * between it and what exists (003 research R1, R4-R6). The decision itself is
+ * `planCapacity`; everything here is its I/O. Since 008 the step is taken for
+ * one host, and within it for each of that host's offerings: no host's state
+ * is read to decide anything for another.
  */
-import { effectiveCapacity, isSlotCount, planCapacity, type PlanRunner } from "../../shared/capacity";
+import { effectiveCapacity, isSlotCount, loweredTargets, planCapacity, wanted, type PlanRunner } from "../../shared/capacity";
 import { isValidImageRef } from "../../shared/labels";
 import { ownsRegistration } from "../../shared/reconcile";
 import type { RetireReason, StartCause } from "../../shared/snapshot";
@@ -12,14 +14,16 @@ import {
   appendCapacityEvent,
   getAccessLoss,
   getCapacity,
+  HOST_LIMIT,
+  isLimitActor,
   lowerTarget,
-  MAC_LIMIT,
+  OFFERING_LIMIT,
   setDesiredCapacity,
   setDrainedConfirmed,
   type Capacity,
 } from "../db/capacity";
 import { appendRunnerEvent, listRunnerEvents } from "../db/events";
-import { getPairedHost, isInContact, type Host } from "../db/hosts";
+import { getActiveHost, isInContact, type Host } from "../db/hosts";
 import { getRunner, isTerminal, listHostRunners, listSlotRunners, updateRunner, type Runner } from "../db/runners";
 import { getSettings } from "../db/settings";
 import type { ListedRunner } from "../github/client";
@@ -29,9 +33,10 @@ import { isSettled, launchGate } from "./reconcile";
 import { AppError, securityEvent, type Core } from "./context";
 import { cancelUnlaunched, repoName, requestCleanup, retireRegistration, yieldToJob } from "./lifecycle";
 import { errorMessage } from "./log";
+import { hostArch, hostMaximum, isLaunchable, offeringState, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { launchRunner } from "./start";
 
-/** How long the Mac's own cleanup report may take before the server asks for it. */
+/** How long a host's own cleanup report may take before the server asks for it. */
 export const CLEANUP_OVERDUE_MS = 60_000;
 /** The least time between two attempts at a withdrawal that GitHub, having revoked access, may go on refusing. */
 export const WITHDRAW_RETRY_MS = 15_000;
@@ -39,11 +44,19 @@ export const WITHDRAW_RETRY_MS = 15_000;
 /** A listing of the repository's runners and when it was asked for; null when it could not be had. */
 export type Listing = { at: number; runners: ListedRunner[] } | null;
 
-export const engineVerdict = (host: Host): EngineVerdict | null =>
-  host.engine ? evaluateEngine(host.engine.facts, host.engine.errors) : null;
+/** What the host's engine report says, judged for the architecture the host offers. */
+export const engineVerdict = (core: Pick<Core, "db">, host: Host): EngineVerdict | null =>
+  host.engine ? evaluateEngine(host.engine.facts, host.engine.errors, hostArch(core.db, host)) : null;
 
-/** `PUT /api/capacity`: states what should be true. Starts nothing itself. */
-export function setDesired(core: Core, operator: string, body: Record<string, unknown>): boolean {
+/** How to change a maximum: said for the host it is about, by what was measured of it and never by its name. */
+export function whereMaximumIsSet(host: Pick<Host, "os">): string {
+  return host.os === "linux"
+    ? "That limit is set on the host, with `running-man-worker limit <n>`."
+    : "That limit is set on the Mac, with `running-man-worker limit <n>`.";
+}
+
+/** `PUT /api/hosts/:hostId/offerings/:os/:arch/:method/capacity`: states what should be true of one offering. Starts nothing itself. */
+export function setDesired(core: Core, operator: string, hostId: string, offering: string, body: Record<string, unknown>): boolean {
   const { enabled, target } = body;
   if (
     (enabled === undefined && target === undefined) ||
@@ -55,15 +68,40 @@ export function setDesired(core: Core, operator: string, body: Record<string, un
   if (target !== undefined && !isSlotCount(target)) {
     throw new AppError(422, "invalid_target", "The capacity is a whole number from 1 to 8. To run nothing, Drain.");
   }
-  const host = getPairedHost(core.db);
-  if (!host) throw new AppError(409, "host_not_paired", "Pair a runner host first.");
-  const max = host.maxRunners ?? 1;
+  const host = getActiveHost(core.db, hostId);
+  if (!host) throw new AppError(404, "host_not_found", "No such host.");
+  const states = offeringStates(core.db, host.id);
+  const state = states.find((candidate) => candidate.key === offering);
+  if (!state) throw new AppError(404, "offering_not_found", "This host has never reported that offering.");
+  // Draining and lowering are always allowed: they start nothing.
+  const asksForMore = enabled === true || (target !== undefined && target > state.capacity.target);
+  if (asksForMore && state.known === null) {
+    throw new AppError(409, "offering_not_supported", `This release cannot start runners for ${offering}. Nothing is started for it.`);
+  }
+  if (asksForMore && state.reported.withdrawnAt !== null) {
+    throw new AppError(409, "offering_withdrawn", `${host.name} no longer offers ${offering}. What you set is kept for when it does.`);
+  }
+  const max = hostMaximum(host);
+  const offeringMax = state.reported.offeringMax;
+  if (target !== undefined && offeringMax !== null && target > offeringMax) {
+    throw new AppError(409, "over_offering_maximum", `${host.name} allows at most ${offeringMax} of ${offering}.`, { max: offeringMax });
+  }
   if (target !== undefined && target > max) {
+    throw new AppError(409, "over_host_maximum", `${host.name} allows at most ${max}. ${whereMaximumIsSet(host)}`, {
+      max,
+      requested: target,
+      others: 0,
+    });
+  }
+  // The offerings of one host share its maximum (FR-021).
+  const after = { ...toDemand(state), enabled: enabled ?? state.capacity.enabled, target: target ?? state.capacity.target };
+  const others = states.filter((other) => other.key !== offering).reduce((sum, other) => sum + wanted(toDemand(other)), 0);
+  if (asksForMore && wanted(after) + others > max) {
     throw new AppError(
-      422,
-      "above_local_maximum",
-      `This Mac allows at most ${max}. That limit is set on the Mac, with \`running-man-worker limit <n>\`.`,
-      { max }
+      409,
+      "over_host_maximum",
+      `${host.name} allows at most ${max} runners in all, and its other offerings already have ${others}. ${whereMaximumIsSet(host)}`,
+      { max, requested: wanted(after), others }
     );
   }
   if (enabled === true) {
@@ -72,26 +110,59 @@ export function setDesired(core: Core, operator: string, body: Record<string, un
       throw new AppError(409, "repo_not_selected", "Connect GitHub and select a private repository first.");
     }
   }
-  const occupied = listSlotRunners(core.db, host.id).length;
-  const changed = setDesiredCapacity(core.db, host.id, { enabled, target }, operator, core.clock.now(), occupied);
+  const occupied = listSlotRunners(core.db, host.id, offering).length;
+  const changed = setDesiredCapacity(core.db, host.id, offering, { enabled, target }, operator, core.clock.now(), occupied);
   if (changed) {
-    const now = getCapacity(core.db, host.id);
-    core.log.info("desired_state_changed", { hostId: host.id, enabled: now.enabled, target: now.target });
+    const now = getCapacity(core.db, host.id, offering);
+    core.log.info("desired_state_changed", { hostId: host.id, offering, enabled: now.enabled, target: now.target });
     core.bus.publish();
   }
   return changed;
 }
 
-/** Stores a lowered limit's effect on the target. Called where a report is stored. */
+/**
+ * `PUT /api/hosts/:hostId/capacity`: Drain or Resume every offering of one host. Resume
+ * applies only to offerings that were started before and can be launched now; nothing is
+ * ever started that the operator did not start.
+ */
+export function setHostDraining(core: Core, operator: string, hostId: string, drain: boolean): boolean {
+  const host = getActiveHost(core.db, hostId);
+  if (!host) throw new AppError(404, "host_not_found", "No such host.");
+  let changed = false;
+  for (const state of offeringStates(core.db, host.id)) {
+    if (drain ? !state.capacity.enabled : state.capacity.enabled || !state.capacity.everEnabled || !isLaunchable(state)) continue;
+    try {
+      changed = setDesired(core, operator, host.id, state.key, { enabled: !drain }) || changed;
+    } catch (error) {
+      // An offering that would exceed the host's maximum stays drained; the rest resume.
+      if (!(error instanceof AppError) || drain) throw error;
+      if (error.code === "repo_not_selected") throw error;
+    }
+  }
+  return changed;
+}
+
+/** Lowers what a fallen maximum no longer allows: each offering to its own and to the host's, the latest change first. */
+function lowerTargets(core: Core, host: Host): boolean {
+  const now = core.clock.now();
+  const lowered = loweredTargets(hostMaximum(host), offeringStates(core.db, host.id).map(toDemand));
+  for (const entry of lowered) {
+    const cause = entry.cause === "offering-limit" ? OFFERING_LIMIT : HOST_LIMIT;
+    if (lowerTarget(core.db, host.id, entry.offering, entry.limit, now, cause, entry.to)) {
+      core.log.warn("limit_lowered_target", { hostId: host.id, offering: entry.offering, target: entry.to, cause });
+    }
+  }
+  return lowered.length > 0;
+}
+
+/** Stores a lowered limit's effect on the targets. Called where a report is stored. `host` is as it was before the report. */
 export function applyLocalMaximum(core: Core, host: Host, reported: number | null): boolean {
   const now = core.clock.now();
   if (reported !== host.maxRunners) {
-    appendCapacityEvent(core.db, host.id, "limit_reported", now, { from: host.maxRunners, to: reported });
+    appendCapacityEvent(core.db, host.id, null, "limit_reported", now, { from: host.maxRunners, to: reported });
     core.log.info("limit_reported", { hostId: host.id, from: host.maxRunners, to: reported });
   }
-  const lowered = lowerTarget(core.db, host.id, reported ?? 1, now);
-  if (lowered) core.log.warn("limit_lowered_target", { hostId: host.id, target: reported ?? 1 });
-  return lowered;
+  return lowerTargets(core, { ...host, maxRunners: reported });
 }
 
 /** Why the next launch in an enabled pool is a replacement rather than a first fill. */
@@ -114,7 +185,7 @@ const toPlanRunner = (core: Core, runner: Runner): PlanRunner => ({
   renamed: repoName(core, runner) !== runner.repoFullName,
 });
 
-/** Takes the runner's listener away from GitHub. Never the container: the Mac decides that. */
+/** Takes the runner's listener away from GitHub. Never the container: its host decides that. */
 async function withdraw(core: Core, runnerId: string): Promise<void> {
   const runner = getRunner(core.db, runnerId)!;
   // Without an id the claim is still under way, and withdraws the registration itself.
@@ -157,7 +228,7 @@ async function retire(core: Core, runnerId: string, reason: RetireReason): Promi
 }
 
 /**
- * An ended runner holds its slot until the Mac answers for its container. Asks
+ * An ended runner holds its slot until its host answers for its container. Asks
  * when that answer never came; one that says "failed" is left to the operator.
  */
 function askAboutUnconfirmed(core: Core, host: Host): void {
@@ -168,18 +239,19 @@ function askAboutUnconfirmed(core: Core, host: Host): void {
 }
 
 /**
- * "Drained" is a confirmation, never an absence of news (research R6): GitHub
- * and a report from the Mac, made afterwards, must both say nothing is left.
+ * "Drained" is a confirmation, never an absence of news (003 research R6): GitHub
+ * and a report from the host, made afterwards, must both say nothing of this
+ * offering is left. Only this host's report and this offering's runners count.
  */
-async function confirmDrain(core: Core, host: Host, listing: Listing): Promise<void> {
-  const capacity = getCapacity(core.db, host.id);
+async function confirmDrain(core: Core, host: Host, offering: string, listing: Listing): Promise<void> {
+  const capacity = getCapacity(core.db, host.id, offering);
   if (capacity.enabled || capacity.drainRequestedAt === null) return;
 
   const repoId = getSettings(core.db).repo?.id;
   const listedHere = (runner: Runner) => runner.repoId === repoId;
   const fresh = listing && listing.at >= capacity.drainRequestedAt ? listing.runners : null;
   if (listing && fresh) {
-    for (const runner of listHostRunners(core.db, host.id)) {
+    for (const runner of listHostRunners(core.db, host.id, offering)) {
       // What changed since the listing was asked for, the next one tells.
       if (!isTerminal(runner.state) || runner.updatedAt > listing.at) continue;
       // Ids and names mean something only in the runner's own repository, and this is not it.
@@ -201,118 +273,159 @@ async function confirmDrain(core: Core, host: Host, listing: Listing): Promise<v
 
   // Everything below is read after the last await.
   const now = core.clock.now();
-  const current = getCapacity(core.db, host.id);
-  const reported = getPairedHost(core.db);
-  if (current.enabled || current.drainRequestedAt === null || reported?.id !== host.id) return;
-  const runners = listHostRunners(core.db, host.id);
+  const current = getCapacity(core.db, host.id, offering);
+  const reported = getActiveHost(core.db, host.id);
+  if (current.enabled || current.drainRequestedAt === null || !reported) return;
+  const runners = listHostRunners(core.db, host.id, offering);
   const allEnded = runners.every((r) => isTerminal(r.state));
   const allCleaned = runners.every((r) => r.registrationRetired === true && r.containerRemoved === true);
   const lastEnded = Math.max(current.drainRequestedAt, ...runners.map((r) => r.endedAt ?? 0));
   const inventory = reported.inventory;
-  const macSaysEmpty =
+  const ours = new Set(runners.map((r) => r.id));
+  const hostSaysEmpty =
     inventory?.ok === true &&
     (reported.inventoryReportedAt ?? 0) > lastEnded &&
-    inventory.runners.every((entry) => entry.container !== "running");
+    // A container of another offering of the same host says nothing about this one.
+    inventory.runners.every((entry) => entry.container !== "running" || !isOfThisOffering(core, entry.runnerId, ours, host.id, offering));
 
   if (current.drainedConfirmedAt !== null) {
-    if (!allEnded || !allCleaned || !macSaysEmpty) {
-      setDrainedConfirmed(core.db, host.id, null);
-      core.log.warn("drain_unconfirmed", { hostId: host.id });
+    if (!allEnded || !allCleaned || !hostSaysEmpty) {
+      setDrainedConfirmed(core.db, host.id, offering, null);
+      core.log.warn("drain_unconfirmed", { hostId: host.id, offering });
       core.bus.publish();
     }
     return;
   }
   const githubSaysEmpty =
     fresh !== null && !fresh.some((listed) => runners.some((r) => listedHere(r) && (r.githubRunnerId === listed.id || r.name === listed.name)));
-  if (!allEnded || !allCleaned || !macSaysEmpty || !githubSaysEmpty || !isInContact(reported, now)) return;
-  // A Mac that is back but has not reconciled has not yet been heard out.
+  if (!allEnded || !allCleaned || !hostSaysEmpty || !githubSaysEmpty || !isInContact(reported, now)) return;
+  // A host that is back but has not reconciled has not yet been heard out.
   if (!isSettled(reported)) return;
-  setDrainedConfirmed(core.db, host.id, now);
-  appendCapacityEvent(core.db, host.id, "drained", now);
-  core.log.info("drain_confirmed", { hostId: host.id });
+  setDrainedConfirmed(core.db, host.id, offering, now);
+  appendCapacityEvent(core.db, host.id, offering, "drained", now);
+  core.log.info("drain_confirmed", { hostId: host.id, offering });
   core.bus.publish();
 }
 
-/** Writes down that the repository stopped being one to serve, or is one again. Once per change. */
+/**
+ * Whether something running on the host counts against this offering's drain. A runner with a
+ * record counts for the offering it was started for; one without a record is not known to be
+ * of another offering, so it counts here, as it did when a host had one pool.
+ */
+function isOfThisOffering(core: Core, runnerId: string, ours: ReadonlySet<string>, hostId: string, offering: string): boolean {
+  if (ours.has(runnerId)) return true;
+  const record = getRunner(core.db, runnerId);
+  return !record || record.hostId !== hostId || record.offering === offering;
+}
+
+/** Writes down that the repository stopped being one to serve, or is one again. Once per change, for each host. */
 function noteAccess(core: Core, host: Host): void {
   const { accessOk } = core.access.current();
   const refusal = core.access.refusal();
   const recorded = getAccessLoss(core.db, host.id);
   const now = core.clock.now();
+  const states = offeringStates(core.db, host.id);
   if (refusal && refusal !== recorded) {
     const unfinished = listSlotRunners(core.db, host.id).filter((r) => !isTerminal(r.state));
-    if (!getCapacity(core.db, host.id).enabled && !unfinished.length) return;
+    if (!states.some((state) => state.capacity.enabled) && !unfinished.length) return;
     const busy = unfinished.filter((r) => r.state === "busy").length;
-    appendCapacityEvent(core.db, host.id, "access_lost", now, { reason: refusal, withdrawing: unfinished.length - busy, busy });
+    appendCapacityEvent(core.db, host.id, null, "access_lost", now, { reason: refusal, withdrawing: unfinished.length - busy, busy });
     securityEvent(core, "repository_untrusted", { hostId: host.id, detail: { error: refusal } });
   } else if (accessOk === true && recorded !== null) {
-    appendCapacityEvent(core.db, host.id, "access_restored", now);
+    appendCapacityEvent(core.db, host.id, null, "access_restored", now);
     core.log.info("access_restored", { hostId: host.id });
-    if (getCapacity(core.db, host.id).holdKind === "permission") releaseHold(core, host.id, "condition_changed");
+    for (const state of states) {
+      if (state.capacity.holdKind === "permission") releaseHold(core, host.id, state.key, "condition_changed");
+    }
   } else return;
   core.bus.publish();
 }
 
-/** One pass: lower, launch, retire, confirm. Safe to run at any time. */
-export async function runCapacityStep(core: Core, listing: Listing = null): Promise<void> {
-  const host = getPairedHost(core.db);
+/** What one offering may hold: nothing new unless it is known and still offered. */
+const effectiveOf = (state: OfferingState, share: number): number =>
+  isLaunchable(state) ? effectiveCapacity(state.capacity.enabled, state.capacity.target, share) : 0;
+
+/**
+ * One pass for one host: lower, launch, retire, confirm, for each of its offerings.
+ * Safe to run at any time. Reads and writes nothing of any other host.
+ */
+export async function runCapacityStep(core: Core, hostId: string, listing: Listing = null): Promise<void> {
+  const host = getActiveHost(core.db, hostId);
   if (!host) return;
-  lowerTarget(core.db, host.id, host.maxRunners ?? 1, core.clock.now());
+  lowerTargets(core, host);
   askAboutUnconfirmed(core, host);
 
-  const before = getCapacity(core.db, host.id);
-  const wanted = effectiveCapacity(before.enabled, before.target, host.maxRunners);
+  const before = offeringStates(core.db, host.id);
+  const sharesBefore = sharesOf(host, before);
+  const wantedInAll = before.reduce((sum, state) => sum + effectiveOf(state, sharesBefore.get(state.key) ?? 0), 0);
   const slots = listSlotRunners(core.db, host.id);
   // Ask about the repository when something could be launched, and keep asking while a
   // runner could take a job from it. A drain withdraws them whatever the answer.
-  if (isInContact(host, core.clock.now()) && slots.length < wanted) await core.access.refreshIfStale();
-  else if ((before.enabled || before.drainRequestedAt === null) && slots.some((r) => !isTerminal(r.state))) {
+  if (isInContact(host, core.clock.now()) && slots.length < wantedInAll) await core.access.refreshIfStale();
+  else if (
+    before.some((state) => state.capacity.enabled || state.capacity.drainRequestedAt === null) &&
+    slots.some((r) => !isTerminal(r.state))
+  ) {
     await core.access.watch();
   }
 
   // No await between deciding and launching.
-  const current = getPairedHost(core.db);
-  if (current?.id !== host.id) return;
+  const current = getActiveHost(core.db, host.id);
+  if (!current) return;
   noteAccess(core, host);
-  const capacity = getCapacity(core.db, host.id);
-  const plan = planCapacity({
-    enabled: capacity.enabled,
-    drainRequested: capacity.drainRequestedAt !== null,
-    target: capacity.target,
-    localMax: current.maxRunners,
-    hostInContact: isInContact(current, core.clock.now()),
-    engineOk: engineVerdict(current)?.pass ?? null,
-    accessOk: core.access.current().accessOk,
-    nextLaunchAt: capacity.nextLaunchAt,
-    now: core.clock.now(),
-    gateClosed: launchGate(core, current) !== null,
-    held: capacity.holdKind !== null,
-    retryOnce: capacity.retryOf !== null,
-    runners: listSlotRunners(core.db, host.id).map((runner) => toPlanRunner(core, runner)),
-  });
-  for (let i = 0; i < plan.launch; i++) {
-    launchRunner(core, current, startCause(listHostRunners(core.db, host.id), capacity));
-  }
-
+  const states = offeringStates(core.db, host.id);
+  const shares = sharesOf(current, states);
+  const inContact = isInContact(current, core.clock.now());
+  const engineOk = engineVerdict(core, current)?.pass ?? null;
   const untrusted = core.access.refusal() !== null;
-  const draining = !capacity.enabled && capacity.drainRequestedAt !== null;
-  const reasonFor = (runner: Runner): RetireReason => {
-    if (draining) return "drain";
-    if (untrusted) return "repository_untrusted";
-    if (repoName(core, runner) !== runner.repoFullName) return "repository_renamed";
-    return capacity.updatedBy === MAC_LIMIT ? "local_limit" : "capacity_reduced";
-  };
-  // Withdrawals that did not get an answer are asked again.
-  const pending = listSlotRunners(core.db, host.id).filter((r) => !isTerminal(r.state) && r.retireRequestedAt !== null);
-  for (const runner of pending) await withdraw(core, runner.id);
-  for (const id of plan.retire) {
-    // Each withdrawal waits for GitHub. A Resume or another capacity since then has its own pass coming.
-    const { enabled, target } = getCapacity(core.db, host.id);
-    const changed = enabled !== capacity.enabled || target !== capacity.target;
-    // What the operator asks for does not make an untrusted repository one to serve.
-    if (untrusted ? core.access.refusal() === null : changed) break;
-    await retire(core, id, reasonFor(getRunner(core.db, id)!));
-  }
 
-  await confirmDrain(core, host, listing);
+  for (const state of states) {
+    const { key, capacity } = state;
+    const launchable = isLaunchable(state);
+    const plan = planCapacity({
+      enabled: capacity.enabled && launchable,
+      // An offering the host no longer reports is emptied as a drained one is (FR-018).
+      drainRequested: capacity.drainRequestedAt !== null || !launchable,
+      target: capacity.target,
+      localMax: shares.get(key) ?? 0,
+      hostInContact: inContact,
+      engineOk,
+      accessOk: core.access.current().accessOk,
+      nextLaunchAt: capacity.nextLaunchAt,
+      now: core.clock.now(),
+      gateClosed: launchGate(core, current, key) !== null,
+      held: capacity.holdKind !== null,
+      retryOnce: capacity.retryOf !== null,
+      runners: listSlotRunners(core.db, host.id, key).map((runner) => toPlanRunner(core, runner)),
+    });
+    for (let i = 0; i < plan.launch; i++) {
+      launchRunner(core, current, state.known!, startCause(listHostRunners(core.db, host.id, key), capacity));
+    }
+
+    const draining = !capacity.enabled && capacity.drainRequestedAt !== null;
+    const reasonFor = (runner: Runner): RetireReason => {
+      if (draining) return "drain";
+      if (!launchable) return "offering_withdrawn";
+      if (untrusted) return "repository_untrusted";
+      if (repoName(core, runner) !== runner.repoFullName) return "repository_renamed";
+      return isLimitActor(capacity.updatedBy) ? "local_limit" : "capacity_reduced";
+    };
+    // Withdrawals that did not get an answer are asked again.
+    const pending = listSlotRunners(core.db, host.id, key).filter((r) => !isTerminal(r.state) && r.retireRequestedAt !== null);
+    for (const runner of pending) await withdraw(core, runner.id);
+    for (const id of plan.retire) {
+      // Each withdrawal waits for GitHub. A Resume or another capacity since then has its own pass coming.
+      const now = offeringState(core.db, host.id, key);
+      if (!now) break;
+      const changed =
+        now.capacity.enabled !== capacity.enabled || now.capacity.target !== capacity.target || isLaunchable(now) !== launchable;
+      // What the operator asks for does not make an untrusted repository one to serve.
+      if (untrusted ? core.access.refusal() === null : changed) break;
+      await retire(core, id, reasonFor(getRunner(core.db, id)!));
+    }
+
+    await confirmDrain(core, host, key, listing);
+    // The host may have been revoked while GitHub was asked.
+    if (!getActiveHost(core.db, host.id)) return;
+  }
 }

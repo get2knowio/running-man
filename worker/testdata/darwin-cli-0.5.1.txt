@@ -1,0 +1,1383 @@
+## native: status -> 0
+out| Not paired.
+out| Local maximum: 1
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## native: check -> 0
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| PASS  Image is linux/arm64: linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+out| PASS  Runner program is ARM64: /home/runner/bin/Runner.Listener: e_machine=b7 00
+out| PASS  No emulation: container uname -m=aarch64
+out| INFO  Runners kept apart on the network: isolated (same network: connection refused (the peer answered); other network: no answer (timed out))
+out| INFO  Image user: runner (not root)
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Ready: this Mac can run a native linux/arm64 runner.
+## native: check --image amd64/ubuntu:24.04 -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| FAIL  Image is linux/arm64: no linux/arm64 image for amd64/ubuntu:24.04: Error response from daemon: no matching manifest for linux/arm64 in the manifest list entries [image_missing_arm64]
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: No linux/arm64 image is available for amd64/ubuntu:24.04 (Error response from daemon: no matching manifest for linux/arm64 in the manifest list entries).
+## native: limit -> 0
+out| This Mac allows at most 1 runner(s) at once.
+out| Stored in: <tmp>
+## native: limit 2 -> 0
+out| This Mac now allows at most 2 runner(s) at once.
+## native: pair <pairing> -> 0
+out| Paired "Build-Mac.local" (Apple M2) with https://rm.example.com.
+out| The credential is kept in the login Keychain.
+out| Next: `running-man-worker check`, then `running-man-worker run`.
+## native: pair <pairing> -> 2
+err| This Mac is already paired. Run `running-man-worker unpair` first.
+## native: status -> 0
+out| Paired as host_<id>
+out| Server: https://rm.example.com
+out| State file: <tmp>
+out| Credential store: login Keychain
+out| Last contact: never (`run` has not connected yet)
+out| Last reconciliation: never
+out| Outcomes waiting to be sent: 0
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: isolated (same network: connection refused (the peer answered); other network: no answer (timed out); measured <time>)
+out| Runner containers: 0
+out| Service: not installed
+## native: limit 9 -> 2
+err| The limit is a whole number from 1 to 8. Nothing was changed.
+## native: service status -> 0
+out| Service: not installed
+## native: cleanup --yes -> 0
+out| Nothing on this Mac carries Running Man's mark.
+## native: bogus -> 2
+err| Usage:
+  running-man-worker pair '<token>' [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
+  running-man-worker check [--image <ref>] [--json]
+  running-man-worker run
+  running-man-worker status
+  running-man-worker limit [<1-8>]
+  running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]
+  running-man-worker resources --clear
+  running-man-worker hardening [on|off]
+  running-man-worker service install|uninstall|start|stop|status
+  running-man-worker service logs [-n <lines>]
+  running-man-worker cleanup [--yes]
+  running-man-worker unpair
+  running-man-worker --version
+## native: unpair -> 0
+out| Local pairing removed. Also remove the Mac in the dashboard to revoke it on the server.
+## native: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: isolated (same network: connection refused (the peer answered); other network: no answer (timed out); measured <time>)
+out| Runner containers: 0
+out| Service: not installed
+## native: resources -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Stored in: <tmp>
+## native: hardening -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+## native: resources --cpus 2 --memory 4g -> 0
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: yes
+out| It applies to runners started from now on; those already running keep what they were started with.
+## native: limit 8 -> 2
+err| 8 runners at once with 2 CPUs each need 16 CPUs, but the container engine has 10. Lower `running-man-worker limit` or `resources --cpus`, or give the engine more. Nothing was changed.
+## native: hardening off -> 0
+out| Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| It applies to runners started from now on.
+## native: check -> 0
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| PASS  Image is linux/arm64: linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+out| PASS  Runner program is ARM64: /home/runner/bin/Runner.Listener: e_machine=b7 00
+out| PASS  No emulation: container uname -m=aarch64
+out| INFO  Runners kept apart on the network: isolated (same network: connection refused (the peer answered); other network: no answer (timed out))
+out| INFO  Image user: runner (not root)
+out| INFO  Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Note: Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| Ready: this Mac can run a native linux/arm64 runner.
+## native: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Runner isolation: isolated (same network: connection refused (the peer answered); other network: no answer (timed out); measured <time>)
+out| Runner containers: 0
+out| Service: not installed
+## native: resources --cpus 64 -> 2
+err| Each runner is given 64 CPUs, but the container engine has 10. Set fewer with `running-man-worker resources --cpus <n>`, or give the engine more. Nothing was changed.
+## native: resources --clear -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: no
+out| It applies to runners started from now on; those already running keep what they were started with.
+## native: hardening on -> 0
+out| Hardening is on: runners cannot gain privileges and have no capabilities. `sudo` does not work in them.
+out| It applies to runners started from now on.
+## native: commands
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker image inspect --format {{json .}} ghcr.io/actions/actions-runner:latest
+cmd| docker run --rm --platform linux/arm64 --network none --entrypoint /bin/sh sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -c p=/home/runner/bin/Runner.Listener; [ -f "$p" ] || p=$(command -v Runner.Listener); echo "path=$p"; echo "uname=$(uname -m)"; echo "elf=$(od -An -tx1 -j18 -N2 "$p")"
+cmd| docker ps -a --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| docker network ls --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| docker network create --label running-man.probe=<ms> rm-probe-<tag>-a
+cmd| docker network create --label running-man.probe=<ms> rm-probe-<tag>-b
+cmd| docker run -d --rm --platform linux/arm64 --label running-man.probe=<ms> --network rm-probe-<tag>-a --entrypoint /bin/sh sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -c sleep 60
+cmd| docker inspect --format {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}} p1
+cmd| docker run --rm --platform linux/arm64 --label running-man.probe=<ms> --network rm-probe-<tag>-a --entrypoint /bin/sh sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -c timeout 3 bash -c '</dev/tcp/$0/$1' "$1" "$2" 2>&1; echo "exit=$?" probe 172.30.0.2 9
+cmd| docker run --rm --platform linux/arm64 --label running-man.probe=<ms> --network rm-probe-<tag>-b --entrypoint /bin/sh sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -c timeout 3 bash -c '</dev/tcp/$0/$1' "$1" "$2" 2>&1; echo "exit=$?" probe 172.30.0.2 9
+cmd| docker rm -f p1
+cmd| docker network rm rm-probe-<tag>-a
+cmd| docker network rm rm-probe-<tag>-b
+cmd| docker image inspect --format {{json .}} sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker image inspect --format {{json .}} amd64/ubuntu:24.04
+cmd| docker pull --platform linux/arm64 amd64/ubuntu:24.04
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a probe_<tag> -w
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a probe_<tag>
+cmd| ioreg -rd1 -c IOPlatformExpertDevice
+cmd| sysctl -n hw.optional.arm64
+cmd| hostname
+cmd| sysctl -n hw.model
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| sw_vers -productVersion
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker network ls --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}
+cmd| docker ps -a --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| docker network ls --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a host_<id>
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+## native: commands of the rest
+cmd| docker info --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker image inspect --format {{json .}} ghcr.io/actions/actions-runner:latest
+cmd| docker run --rm --platform linux/arm64 --network none --entrypoint /bin/sh sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -c p=/home/runner/bin/Runner.Listener; [ -f "$p" ] || p=$(command -v Runner.Listener); echo "path=$p"; echo "uname=$(uname -m)"; echo "elf=$(od -An -tx1 -j18 -N2 "$p")"
+cmd| docker ps -a --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| docker network ls --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| docker network create --label running-man.probe=<ms> rm-probe-<tag>-a
+cmd| docker network create --label running-man.probe=<ms> rm-probe-<tag>-b
+cmd| docker run -d --rm --platform linux/arm64 --label running-man.probe=<ms> --network rm-probe-<tag>-a --entrypoint /bin/sh sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -c sleep 60
+cmd| docker inspect --format {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}} p2
+cmd| docker run --rm --platform linux/arm64 --label running-man.probe=<ms> --network rm-probe-<tag>-a --entrypoint /bin/sh sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -c timeout 3 bash -c '</dev/tcp/$0/$1' "$1" "$2" 2>&1; echo "exit=$?" probe 172.30.0.2 9
+cmd| docker run --rm --platform linux/arm64 --label running-man.probe=<ms> --network rm-probe-<tag>-b --entrypoint /bin/sh sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -c timeout 3 bash -c '</dev/tcp/$0/$1' "$1" "$2" 2>&1; echo "exit=$?" probe 172.30.0.2 9
+cmd| docker rm -f p2
+cmd| docker network rm rm-probe-<tag>-a
+cmd| docker network rm rm-probe-<tag>-b
+cmd| docker image inspect --format {{json .}} sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+cmd| docker info --format {{json .}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker info --format {{json .}}
+## intel: status -> 0
+out| Not paired.
+out| Local maximum: 1
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## intel: check -> 3
+out| FAIL  Host is Apple Silicon: hw.optional.arm64=unknown, uname -m=x86_64, chip=Intel(R) Core(TM) i7 [host_<id>n]
+out| FAIL  Worker runs natively: sysctl.proc_translated=unknown, process.arch=arm64 [check_incomplete]
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: This Mac is not running natively on Apple Silicon (hw.optional.arm64=unknown, uname -m=x86_64, chip=Intel(R) Core(TM) i7).
+## intel: check --image amd64/ubuntu:24.04 -> 3
+out| FAIL  Host is Apple Silicon: hw.optional.arm64=unknown, uname -m=x86_64, chip=Intel(R) Core(TM) i7 [host_<id>n]
+out| FAIL  Worker runs natively: sysctl.proc_translated=unknown, process.arch=arm64 [check_incomplete]
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: This Mac is not running natively on Apple Silicon (hw.optional.arm64=unknown, uname -m=x86_64, chip=Intel(R) Core(TM) i7).
+## intel: limit -> 0
+out| This Mac allows at most 1 runner(s) at once.
+out| Stored in: <tmp>
+## intel: limit 2 -> 0
+out| This Mac now allows at most 2 runner(s) at once.
+err| Note: Whether runners on this Mac can reach each other over the network has not been measured. Until it is, use more than one at a time only for workflows you trust. `running-man-worker check` measures it.
+## intel: pair <pairing> -> 0
+out| Paired "Build-Mac.local" (Intel(R) Core(TM) i7) with https://rm.example.com.
+out| The credential is kept in the login Keychain.
+out| Next: `running-man-worker check`, then `running-man-worker run`.
+## intel: pair <pairing> -> 2
+err| This Mac is already paired. Run `running-man-worker unpair` first.
+## intel: status -> 0
+out| Paired as host_<id>
+out| Server: https://rm.example.com
+out| State file: <tmp>
+out| Credential store: login Keychain
+out| Last contact: never (`run` has not connected yet)
+out| Last reconciliation: never
+out| Outcomes waiting to be sent: 0
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## intel: limit 9 -> 2
+err| The limit is a whole number from 1 to 8. Nothing was changed.
+## intel: service status -> 0
+out| Service: not installed
+## intel: cleanup --yes -> 0
+out| Nothing on this Mac carries Running Man's mark.
+## intel: bogus -> 2
+err| Usage:
+  running-man-worker pair '<token>' [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
+  running-man-worker check [--image <ref>] [--json]
+  running-man-worker run
+  running-man-worker status
+  running-man-worker limit [<1-8>]
+  running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]
+  running-man-worker resources --clear
+  running-man-worker hardening [on|off]
+  running-man-worker service install|uninstall|start|stop|status
+  running-man-worker service logs [-n <lines>]
+  running-man-worker cleanup [--yes]
+  running-man-worker unpair
+  running-man-worker --version
+## intel: unpair -> 0
+out| Local pairing removed. Also remove the Mac in the dashboard to revoke it on the server.
+## intel: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## intel: resources -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Stored in: <tmp>
+## intel: hardening -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+## intel: resources --cpus 2 --memory 4g -> 0
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: yes
+out| It applies to runners started from now on; those already running keep what they were started with.
+## intel: limit 8 -> 2
+err| 8 runners at once with 2 CPUs each need 16 CPUs, but the container engine has 10. Lower `running-man-worker limit` or `resources --cpus`, or give the engine more. Nothing was changed.
+## intel: hardening off -> 0
+out| Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| It applies to runners started from now on.
+## intel: check -> 3
+out| FAIL  Host is Apple Silicon: hw.optional.arm64=unknown, uname -m=x86_64, chip=Intel(R) Core(TM) i7 [host_<id>n]
+out| FAIL  Worker runs natively: sysctl.proc_translated=unknown, process.arch=arm64 [check_incomplete]
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Note: Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| Refused: This Mac is not running natively on Apple Silicon (hw.optional.arm64=unknown, uname -m=x86_64, chip=Intel(R) Core(TM) i7).
+## intel: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## intel: resources --cpus 64 -> 2
+err| Each runner is given 64 CPUs, but the container engine has 10. Set fewer with `running-man-worker resources --cpus <n>`, or give the engine more. Nothing was changed.
+## intel: resources --clear -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: no
+out| It applies to runners started from now on; those already running keep what they were started with.
+## intel: hardening on -> 0
+out| Hardening is on: runners cannot gain privileges and have no capabilities. `sudo` does not work in them.
+out| It applies to runners started from now on.
+## intel: commands
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a probe_<tag> -w
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a probe_<tag>
+cmd| ioreg -rd1 -c IOPlatformExpertDevice
+cmd| sysctl -n hw.optional.arm64
+cmd| hostname
+cmd| sysctl -n hw.model
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| sw_vers -productVersion
+cmd| uname -m
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker network ls --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}
+cmd| docker ps -a --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| docker network ls --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a host_<id>
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+## intel: commands of the rest
+cmd| docker info --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker info --format {{json .}}
+## rosetta: status -> 0
+out| Not paired.
+out| Local maximum: 1
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## rosetta: check -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| FAIL  Worker runs natively: sysctl.proc_translated=1, process.arch=arm64 [worker_translated]
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: The worker is not a native ARM64 process (sysctl.proc_translated=1, process.arch=arm64). Install the darwin-arm64 build and do not run it under Rosetta.
+## rosetta: check --image amd64/ubuntu:24.04 -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| FAIL  Worker runs natively: sysctl.proc_translated=1, process.arch=arm64 [worker_translated]
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: The worker is not a native ARM64 process (sysctl.proc_translated=1, process.arch=arm64). Install the darwin-arm64 build and do not run it under Rosetta.
+## rosetta: limit -> 0
+out| This Mac allows at most 1 runner(s) at once.
+out| Stored in: <tmp>
+## rosetta: limit 2 -> 0
+out| This Mac now allows at most 2 runner(s) at once.
+err| Note: Whether runners on this Mac can reach each other over the network has not been measured. Until it is, use more than one at a time only for workflows you trust. `running-man-worker check` measures it.
+## rosetta: pair <pairing> -> 0
+out| Paired "Build-Mac.local" (Apple M2) with https://rm.example.com.
+out| The credential is kept in the login Keychain.
+out| Next: `running-man-worker check`, then `running-man-worker run`.
+## rosetta: pair <pairing> -> 2
+err| This Mac is already paired. Run `running-man-worker unpair` first.
+## rosetta: status -> 0
+out| Paired as host_<id>
+out| Server: https://rm.example.com
+out| State file: <tmp>
+out| Credential store: login Keychain
+out| Last contact: never (`run` has not connected yet)
+out| Last reconciliation: never
+out| Outcomes waiting to be sent: 0
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## rosetta: limit 9 -> 2
+err| The limit is a whole number from 1 to 8. Nothing was changed.
+## rosetta: service status -> 0
+out| Service: not installed
+## rosetta: cleanup --yes -> 0
+out| Nothing on this Mac carries Running Man's mark.
+## rosetta: bogus -> 2
+err| Usage:
+  running-man-worker pair '<token>' [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
+  running-man-worker check [--image <ref>] [--json]
+  running-man-worker run
+  running-man-worker status
+  running-man-worker limit [<1-8>]
+  running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]
+  running-man-worker resources --clear
+  running-man-worker hardening [on|off]
+  running-man-worker service install|uninstall|start|stop|status
+  running-man-worker service logs [-n <lines>]
+  running-man-worker cleanup [--yes]
+  running-man-worker unpair
+  running-man-worker --version
+## rosetta: unpair -> 0
+out| Local pairing removed. Also remove the Mac in the dashboard to revoke it on the server.
+## rosetta: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## rosetta: resources -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Stored in: <tmp>
+## rosetta: hardening -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+## rosetta: resources --cpus 2 --memory 4g -> 0
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: yes
+out| It applies to runners started from now on; those already running keep what they were started with.
+## rosetta: limit 8 -> 2
+err| 8 runners at once with 2 CPUs each need 16 CPUs, but the container engine has 10. Lower `running-man-worker limit` or `resources --cpus`, or give the engine more. Nothing was changed.
+## rosetta: hardening off -> 0
+out| Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| It applies to runners started from now on.
+## rosetta: check -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| FAIL  Worker runs natively: sysctl.proc_translated=1, process.arch=arm64 [worker_translated]
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Note: Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| Refused: The worker is not a native ARM64 process (sysctl.proc_translated=1, process.arch=arm64). Install the darwin-arm64 build and do not run it under Rosetta.
+## rosetta: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## rosetta: resources --cpus 64 -> 2
+err| Each runner is given 64 CPUs, but the container engine has 10. Set fewer with `running-man-worker resources --cpus <n>`, or give the engine more. Nothing was changed.
+## rosetta: resources --clear -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: no
+out| It applies to runners started from now on; those already running keep what they were started with.
+## rosetta: hardening on -> 0
+out| Hardening is on: runners cannot gain privileges and have no capabilities. `sudo` does not work in them.
+out| It applies to runners started from now on.
+## rosetta: commands
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a probe_<tag> -w
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a probe_<tag>
+cmd| ioreg -rd1 -c IOPlatformExpertDevice
+cmd| sysctl -n hw.optional.arm64
+cmd| hostname
+cmd| sysctl -n hw.model
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| sw_vers -productVersion
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker network ls --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}
+cmd| docker ps -a --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| docker network ls --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a host_<id>
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+## rosetta: commands of the rest
+cmd| docker info --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker info --format {{json .}}
+## engine-x86: status -> 0
+out| Not paired.
+out| Local maximum: 1
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## engine-x86: check -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| FAIL  Engine is native ARM64 Linux: linux/x86_64 [engine_not_arm64]
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: The container engine is not native ARM64 Linux (it reports linux/x86_64).
+## engine-x86: check --image amd64/ubuntu:24.04 -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| FAIL  Engine is native ARM64 Linux: linux/x86_64 [engine_not_arm64]
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: The container engine is not native ARM64 Linux (it reports linux/x86_64).
+## engine-x86: limit -> 0
+out| This Mac allows at most 1 runner(s) at once.
+out| Stored in: <tmp>
+## engine-x86: limit 2 -> 0
+out| This Mac now allows at most 2 runner(s) at once.
+err| Note: Whether runners on this Mac can reach each other over the network has not been measured. Until it is, use more than one at a time only for workflows you trust. `running-man-worker check` measures it.
+## engine-x86: pair <pairing> -> 0
+out| Paired "Build-Mac.local" (Apple M2) with https://rm.example.com.
+out| The credential is kept in the login Keychain.
+out| Next: `running-man-worker check`, then `running-man-worker run`.
+## engine-x86: pair <pairing> -> 2
+err| This Mac is already paired. Run `running-man-worker unpair` first.
+## engine-x86: status -> 0
+out| Paired as host_<id>
+out| Server: https://rm.example.com
+out| State file: <tmp>
+out| Credential store: login Keychain
+out| Last contact: never (`run` has not connected yet)
+out| Last reconciliation: never
+out| Outcomes waiting to be sent: 0
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## engine-x86: limit 9 -> 2
+err| The limit is a whole number from 1 to 8. Nothing was changed.
+## engine-x86: service status -> 0
+out| Service: not installed
+## engine-x86: cleanup --yes -> 0
+out| Nothing on this Mac carries Running Man's mark.
+## engine-x86: bogus -> 2
+err| Usage:
+  running-man-worker pair '<token>' [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
+  running-man-worker check [--image <ref>] [--json]
+  running-man-worker run
+  running-man-worker status
+  running-man-worker limit [<1-8>]
+  running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]
+  running-man-worker resources --clear
+  running-man-worker hardening [on|off]
+  running-man-worker service install|uninstall|start|stop|status
+  running-man-worker service logs [-n <lines>]
+  running-man-worker cleanup [--yes]
+  running-man-worker unpair
+  running-man-worker --version
+## engine-x86: unpair -> 0
+out| Local pairing removed. Also remove the Mac in the dashboard to revoke it on the server.
+## engine-x86: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## engine-x86: resources -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Stored in: <tmp>
+## engine-x86: hardening -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+## engine-x86: resources --cpus 2 --memory 4g -> 0
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: yes
+out| It applies to runners started from now on; those already running keep what they were started with.
+## engine-x86: limit 8 -> 2
+err| 8 runners at once with 2 CPUs each need 16 CPUs, but the container engine has 10. Lower `running-man-worker limit` or `resources --cpus`, or give the engine more. Nothing was changed.
+## engine-x86: hardening off -> 0
+out| Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| It applies to runners started from now on.
+## engine-x86: check -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| FAIL  Engine is native ARM64 Linux: linux/x86_64 [engine_not_arm64]
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Note: Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| Refused: The container engine is not native ARM64 Linux (it reports linux/x86_64).
+## engine-x86: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## engine-x86: resources --cpus 64 -> 2
+err| Each runner is given 64 CPUs, but the container engine has 10. Set fewer with `running-man-worker resources --cpus <n>`, or give the engine more. Nothing was changed.
+## engine-x86: resources --clear -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: no
+out| It applies to runners started from now on; those already running keep what they were started with.
+## engine-x86: hardening on -> 0
+out| Hardening is on: runners cannot gain privileges and have no capabilities. `sudo` does not work in them.
+out| It applies to runners started from now on.
+## engine-x86: commands
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a probe_<tag> -w
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a probe_<tag>
+cmd| ioreg -rd1 -c IOPlatformExpertDevice
+cmd| sysctl -n hw.optional.arm64
+cmd| hostname
+cmd| sysctl -n hw.model
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| sw_vers -productVersion
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker network ls --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}
+cmd| docker ps -a --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| docker network ls --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a host_<id>
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+## engine-x86: commands of the rest
+cmd| docker info --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker info --format {{json .}}
+## engine-remote: status -> 0
+out| Not paired.
+out| Local maximum: 1
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## engine-remote: check -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| FAIL  Container engine is local: context=desktop-linux, endpoint=tcp://10.0.0.5:2375, DOCKER_HOST=unset [engine_remote]
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: The container engine is not local to this Mac (context=desktop-linux, endpoint=tcp://10.0.0.5:2375, DOCKER_HOST=unset).
+## engine-remote: check --image amd64/ubuntu:24.04 -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| FAIL  Container engine is local: context=desktop-linux, endpoint=tcp://10.0.0.5:2375, DOCKER_HOST=unset [engine_remote]
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: The container engine is not local to this Mac (context=desktop-linux, endpoint=tcp://10.0.0.5:2375, DOCKER_HOST=unset).
+## engine-remote: limit -> 0
+out| This Mac allows at most 1 runner(s) at once.
+out| Stored in: <tmp>
+## engine-remote: limit 2 -> 0
+out| This Mac now allows at most 2 runner(s) at once.
+err| Note: Whether runners on this Mac can reach each other over the network has not been measured. Until it is, use more than one at a time only for workflows you trust. `running-man-worker check` measures it.
+## engine-remote: pair <pairing> -> 0
+out| Paired "Build-Mac.local" (Apple M2) with https://rm.example.com.
+out| The credential is kept in the login Keychain.
+out| Next: `running-man-worker check`, then `running-man-worker run`.
+## engine-remote: pair <pairing> -> 2
+err| This Mac is already paired. Run `running-man-worker unpair` first.
+## engine-remote: status -> 0
+out| Paired as host_<id>
+out| Server: https://rm.example.com
+out| State file: <tmp>
+out| Credential store: login Keychain
+out| Last contact: never (`run` has not connected yet)
+out| Last reconciliation: never
+out| Outcomes waiting to be sent: 0
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## engine-remote: limit 9 -> 2
+err| The limit is a whole number from 1 to 8. Nothing was changed.
+## engine-remote: service status -> 0
+out| Service: not installed
+## engine-remote: cleanup --yes -> 0
+out| Nothing on this Mac carries Running Man's mark.
+## engine-remote: bogus -> 2
+err| Usage:
+  running-man-worker pair '<token>' [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
+  running-man-worker check [--image <ref>] [--json]
+  running-man-worker run
+  running-man-worker status
+  running-man-worker limit [<1-8>]
+  running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]
+  running-man-worker resources --clear
+  running-man-worker hardening [on|off]
+  running-man-worker service install|uninstall|start|stop|status
+  running-man-worker service logs [-n <lines>]
+  running-man-worker cleanup [--yes]
+  running-man-worker unpair
+  running-man-worker --version
+## engine-remote: unpair -> 0
+out| Local pairing removed. Also remove the Mac in the dashboard to revoke it on the server.
+## engine-remote: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## engine-remote: resources -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Stored in: <tmp>
+## engine-remote: hardening -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+## engine-remote: resources --cpus 2 --memory 4g -> 0
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: yes
+out| It applies to runners started from now on; those already running keep what they were started with.
+## engine-remote: limit 8 -> 2
+err| 8 runners at once with 2 CPUs each need 16 CPUs, but the container engine has 10. Lower `running-man-worker limit` or `resources --cpus`, or give the engine more. Nothing was changed.
+## engine-remote: hardening off -> 0
+out| Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| It applies to runners started from now on.
+## engine-remote: check -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| FAIL  Container engine is local: context=desktop-linux, endpoint=tcp://10.0.0.5:2375, DOCKER_HOST=unset [engine_remote]
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Note: Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| Refused: The container engine is not local to this Mac (context=desktop-linux, endpoint=tcp://10.0.0.5:2375, DOCKER_HOST=unset).
+## engine-remote: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## engine-remote: resources --cpus 64 -> 2
+err| Each runner is given 64 CPUs, but the container engine has 10. Set fewer with `running-man-worker resources --cpus <n>`, or give the engine more. Nothing was changed.
+## engine-remote: resources --clear -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: no
+out| It applies to runners started from now on; those already running keep what they were started with.
+## engine-remote: hardening on -> 0
+out| Hardening is on: runners cannot gain privileges and have no capabilities. `sudo` does not work in them.
+out| It applies to runners started from now on.
+## engine-remote: commands
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a probe_<tag> -w
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a probe_<tag>
+cmd| ioreg -rd1 -c IOPlatformExpertDevice
+cmd| sysctl -n hw.optional.arm64
+cmd| hostname
+cmd| sysctl -n hw.model
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| sw_vers -productVersion
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker network ls --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}
+cmd| docker ps -a --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| docker network ls --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a host_<id>
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+## engine-remote: commands of the rest
+cmd| docker info --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker info --format {{json .}}
+## engine-down: status -> 0
+out| Not paired.
+out| Local maximum: 1
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## engine-down: check -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| FAIL  Engine is native ARM64 Linux: docker info: Cannot connect to the Docker daemon [check_incomplete]
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: The "Engine is native ARM64 Linux" check could not be completed (observed: docker info: Cannot connect to the Docker daemon).
+## engine-down: check --image amd64/ubuntu:24.04 -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| FAIL  Engine is native ARM64 Linux: docker info: Cannot connect to the Docker daemon [check_incomplete]
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: The "Engine is native ARM64 Linux" check could not be completed (observed: docker info: Cannot connect to the Docker daemon).
+## engine-down: limit -> 0
+out| This Mac allows at most 1 runner(s) at once.
+out| Stored in: <tmp>
+## engine-down: limit 2 -> 0
+out| This Mac now allows at most 2 runner(s) at once.
+err| Note: Whether runners on this Mac can reach each other over the network has not been measured. Until it is, use more than one at a time only for workflows you trust. `running-man-worker check` measures it.
+## engine-down: pair <pairing> -> 0
+out| Paired "Build-Mac.local" (Apple M2) with https://rm.example.com.
+out| The credential is kept in the login Keychain.
+out| Next: `running-man-worker check`, then `running-man-worker run`.
+## engine-down: pair <pairing> -> 2
+err| This Mac is already paired. Run `running-man-worker unpair` first.
+## engine-down: status -> 0
+out| Paired as host_<id>
+out| Server: https://rm.example.com
+out| State file: <tmp>
+out| Credential store: login Keychain
+out| Last contact: never (`run` has not connected yet)
+out| Last reconciliation: never
+out| Outcomes waiting to be sent: 0
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## engine-down: limit 9 -> 2
+err| The limit is a whole number from 1 to 8. Nothing was changed.
+## engine-down: service status -> 0
+out| Service: not installed
+## engine-down: cleanup --yes -> 0
+out| Nothing on this Mac carries Running Man's mark.
+## engine-down: bogus -> 2
+err| Usage:
+  running-man-worker pair '<token>' [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
+  running-man-worker check [--image <ref>] [--json]
+  running-man-worker run
+  running-man-worker status
+  running-man-worker limit [<1-8>]
+  running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]
+  running-man-worker resources --clear
+  running-man-worker hardening [on|off]
+  running-man-worker service install|uninstall|start|stop|status
+  running-man-worker service logs [-n <lines>]
+  running-man-worker cleanup [--yes]
+  running-man-worker unpair
+  running-man-worker --version
+## engine-down: unpair -> 0
+out| Local pairing removed. Also remove the Mac in the dashboard to revoke it on the server.
+## engine-down: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## engine-down: resources -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Stored in: <tmp>
+## engine-down: hardening -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+## engine-down: resources --cpus 2 --memory 4g -> 0
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: yes
+out| It applies to runners started from now on; those already running keep what they were started with.
+err| Note: the container engine did not answer, so the per-runner limits could not be checked against what it has. They are checked before every start.
+## engine-down: limit 8 -> 0
+out| This Mac now allows at most 8 runner(s) at once.
+err| Note: Whether runners on this Mac can reach each other over the network has not been measured. Until it is, use more than one at a time only for workflows you trust. `running-man-worker check` measures it.
+## engine-down: hardening off -> 0
+out| Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| It applies to runners started from now on.
+## engine-down: check -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| FAIL  Engine is native ARM64 Linux: docker info: Cannot connect to the Docker daemon [check_incomplete]
+out| SKIP  Image is linux/arm64: not measured
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Note: the container engine did not answer, so the per-runner limits could not be checked against what it has. They are checked before every start.
+out| Note: Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| Refused: The "Engine is native ARM64 Linux" check could not be completed (observed: docker info: Cannot connect to the Docker daemon).
+## engine-down: status -> 0
+out| Not paired.
+out| Local maximum: 8
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## engine-down: resources --cpus 64 -> 0
+out| Per runner: 64 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| It applies to runners started from now on; those already running keep what they were started with.
+err| Note: the container engine did not answer, so the per-runner limits could not be checked against what it has. They are checked before every start.
+## engine-down: resources --clear -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: no
+out| It applies to runners started from now on; those already running keep what they were started with.
+## engine-down: hardening on -> 0
+out| Hardening is on: runners cannot gain privileges and have no capabilities. `sudo` does not work in them.
+out| It applies to runners started from now on.
+## engine-down: commands
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a probe_<tag> -w
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a probe_<tag>
+cmd| ioreg -rd1 -c IOPlatformExpertDevice
+cmd| sysctl -n hw.optional.arm64
+cmd| hostname
+cmd| sysctl -n hw.model
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| sw_vers -productVersion
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker network ls --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}
+cmd| docker ps -a --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| docker network ls --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a host_<id>
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+## engine-down: commands of the rest
+cmd| docker info --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker info --format {{json .}}
+## image-amd64: status -> 0
+out| Not paired.
+out| Local maximum: 1
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## image-amd64: check -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| FAIL  Image is linux/arm64: no linux/arm64 image for ghcr.io/actions/actions-runner:latest: Error response from daemon: no matching manifest for linux/arm64 in the manifest list entries [image_missing_arm64]
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: No linux/arm64 image is available for ghcr.io/actions/actions-runner:latest (Error response from daemon: no matching manifest for linux/arm64 in the manifest list entries).
+## image-amd64: check --image amd64/ubuntu:24.04 -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| FAIL  Image is linux/arm64: no linux/arm64 image for amd64/ubuntu:24.04: Error response from daemon: no matching manifest for linux/arm64 in the manifest list entries [image_missing_arm64]
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: No linux/arm64 image is available for amd64/ubuntu:24.04 (Error response from daemon: no matching manifest for linux/arm64 in the manifest list entries).
+## image-amd64: limit -> 0
+out| This Mac allows at most 1 runner(s) at once.
+out| Stored in: <tmp>
+## image-amd64: limit 2 -> 0
+out| This Mac now allows at most 2 runner(s) at once.
+err| Note: Whether runners on this Mac can reach each other over the network has not been measured. Until it is, use more than one at a time only for workflows you trust. `running-man-worker check` measures it.
+## image-amd64: pair <pairing> -> 0
+out| Paired "Build-Mac.local" (Apple M2) with https://rm.example.com.
+out| The credential is kept in the login Keychain.
+out| Next: `running-man-worker check`, then `running-man-worker run`.
+## image-amd64: pair <pairing> -> 2
+err| This Mac is already paired. Run `running-man-worker unpair` first.
+## image-amd64: status -> 0
+out| Paired as host_<id>
+out| Server: https://rm.example.com
+out| State file: <tmp>
+out| Credential store: login Keychain
+out| Last contact: never (`run` has not connected yet)
+out| Last reconciliation: never
+out| Outcomes waiting to be sent: 0
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## image-amd64: limit 9 -> 2
+err| The limit is a whole number from 1 to 8. Nothing was changed.
+## image-amd64: service status -> 0
+out| Service: not installed
+## image-amd64: cleanup --yes -> 0
+out| Nothing on this Mac carries Running Man's mark.
+## image-amd64: bogus -> 2
+err| Usage:
+  running-man-worker pair '<token>' [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
+  running-man-worker check [--image <ref>] [--json]
+  running-man-worker run
+  running-man-worker status
+  running-man-worker limit [<1-8>]
+  running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]
+  running-man-worker resources --clear
+  running-man-worker hardening [on|off]
+  running-man-worker service install|uninstall|start|stop|status
+  running-man-worker service logs [-n <lines>]
+  running-man-worker cleanup [--yes]
+  running-man-worker unpair
+  running-man-worker --version
+## image-amd64: unpair -> 0
+out| Local pairing removed. Also remove the Mac in the dashboard to revoke it on the server.
+## image-amd64: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## image-amd64: resources -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Stored in: <tmp>
+## image-amd64: hardening -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+## image-amd64: resources --cpus 2 --memory 4g -> 0
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: yes
+out| It applies to runners started from now on; those already running keep what they were started with.
+## image-amd64: limit 8 -> 2
+err| 8 runners at once with 2 CPUs each need 16 CPUs, but the container engine has 10. Lower `running-man-worker limit` or `resources --cpus`, or give the engine more. Nothing was changed.
+## image-amd64: hardening off -> 0
+out| Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| It applies to runners started from now on.
+## image-amd64: check -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| FAIL  Image is linux/arm64: no linux/arm64 image for ghcr.io/actions/actions-runner:latest: Error response from daemon: no matching manifest for linux/arm64 in the manifest list entries [image_missing_arm64]
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Note: Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| Refused: No linux/arm64 image is available for ghcr.io/actions/actions-runner:latest (Error response from daemon: no matching manifest for linux/arm64 in the manifest list entries).
+## image-amd64: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## image-amd64: resources --cpus 64 -> 2
+err| Each runner is given 64 CPUs, but the container engine has 10. Set fewer with `running-man-worker resources --cpus <n>`, or give the engine more. Nothing was changed.
+## image-amd64: resources --clear -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: no
+out| It applies to runners started from now on; those already running keep what they were started with.
+## image-amd64: hardening on -> 0
+out| Hardening is on: runners cannot gain privileges and have no capabilities. `sudo` does not work in them.
+out| It applies to runners started from now on.
+## image-amd64: commands
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker image inspect --format {{json .}} ghcr.io/actions/actions-runner:latest
+cmd| docker pull --platform linux/arm64 ghcr.io/actions/actions-runner:latest
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker image inspect --format {{json .}} amd64/ubuntu:24.04
+cmd| docker pull --platform linux/arm64 amd64/ubuntu:24.04
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a probe_<tag> -w
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a probe_<tag>
+cmd| ioreg -rd1 -c IOPlatformExpertDevice
+cmd| sysctl -n hw.optional.arm64
+cmd| hostname
+cmd| sysctl -n hw.model
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| sw_vers -productVersion
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker network ls --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}
+cmd| docker ps -a --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| docker network ls --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a host_<id>
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+## image-amd64: commands of the rest
+cmd| docker info --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker image inspect --format {{json .}} ghcr.io/actions/actions-runner:latest
+cmd| docker pull --platform linux/arm64 ghcr.io/actions/actions-runner:latest
+cmd| docker info --format {{json .}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker info --format {{json .}}
+## binary-x86: status -> 0
+out| Not paired.
+out| Local maximum: 1
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## binary-x86: check -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| PASS  Image is linux/arm64: linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+out| FAIL  Runner program is ARM64: /home/runner/bin/Runner.Listener: e_machine=3e 00 [runner_binary_not_arm64]
+out| FAIL  No emulation: container uname -m=x86_64 [emulation_required]
+out| INFO  Image user: runner (not root)
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: The runner program in the image is not an ARM64 build (ELF e_machine 3e 00, expected b7 00).
+## binary-x86: check --image amd64/ubuntu:24.04 -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| FAIL  Image is linux/arm64: no linux/arm64 image for amd64/ubuntu:24.04: Error response from daemon: no matching manifest for linux/arm64 in the manifest list entries [image_missing_arm64]
+out| SKIP  Runner program is ARM64: not measured
+out| SKIP  No emulation: not measured
+out| INFO  Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Refused: No linux/arm64 image is available for amd64/ubuntu:24.04 (Error response from daemon: no matching manifest for linux/arm64 in the manifest list entries).
+## binary-x86: limit -> 0
+out| This Mac allows at most 1 runner(s) at once.
+out| Stored in: <tmp>
+## binary-x86: limit 2 -> 0
+out| This Mac now allows at most 2 runner(s) at once.
+err| Note: Whether runners on this Mac can reach each other over the network has not been measured. Until it is, use more than one at a time only for workflows you trust. `running-man-worker check` measures it.
+## binary-x86: pair <pairing> -> 0
+out| Paired "Build-Mac.local" (Apple M2) with https://rm.example.com.
+out| The credential is kept in the login Keychain.
+out| Next: `running-man-worker check`, then `running-man-worker run`.
+## binary-x86: pair <pairing> -> 2
+err| This Mac is already paired. Run `running-man-worker unpair` first.
+## binary-x86: status -> 0
+out| Paired as host_<id>
+out| Server: https://rm.example.com
+out| State file: <tmp>
+out| Credential store: login Keychain
+out| Last contact: never (`run` has not connected yet)
+out| Last reconciliation: never
+out| Outcomes waiting to be sent: 0
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## binary-x86: limit 9 -> 2
+err| The limit is a whole number from 1 to 8. Nothing was changed.
+## binary-x86: service status -> 0
+out| Service: not installed
+## binary-x86: cleanup --yes -> 0
+out| Nothing on this Mac carries Running Man's mark.
+## binary-x86: bogus -> 2
+err| Usage:
+  running-man-worker pair '<token>' [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
+  running-man-worker check [--image <ref>] [--json]
+  running-man-worker run
+  running-man-worker status
+  running-man-worker limit [<1-8>]
+  running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]
+  running-man-worker resources --clear
+  running-man-worker hardening [on|off]
+  running-man-worker service install|uninstall|start|stop|status
+  running-man-worker service logs [-n <lines>]
+  running-man-worker cleanup [--yes]
+  running-man-worker unpair
+  running-man-worker --version
+## binary-x86: unpair -> 0
+out| Local pairing removed. Also remove the Mac in the dashboard to revoke it on the server.
+## binary-x86: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## binary-x86: resources -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+out| Stored in: <tmp>
+## binary-x86: hardening -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes
+## binary-x86: resources --cpus 2 --memory 4g -> 0
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: yes
+out| It applies to runners started from now on; those already running keep what they were started with.
+## binary-x86: limit 8 -> 2
+err| 8 runners at once with 2 CPUs each need 16 CPUs, but the container engine has 10. Lower `running-man-worker limit` or `resources --cpus`, or give the engine more. Nothing was changed.
+## binary-x86: hardening off -> 0
+out| Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| It applies to runners started from now on.
+## binary-x86: check -> 3
+out| PASS  Host is Apple Silicon: hw.optional.arm64=1, uname -m=arm64, chip=Apple M2
+out| PASS  Worker runs natively: sysctl.proc_translated=0, process.arch=arm64
+out| PASS  Container engine is local: context=desktop-linux, endpoint=unix:///Users/someone/.docker/run/docker.sock, DOCKER_HOST=unset
+out| PASS  Engine is native ARM64 Linux: linux/aarch64
+out| PASS  Image is linux/arm64: linux/arm64 sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+out| FAIL  Runner program is ARM64: /home/runner/bin/Runner.Listener: e_machine=3e 00 [runner_binary_not_arm64]
+out| FAIL  No emulation: container uname -m=x86_64 [emulation_required]
+out| INFO  Image user: runner (not root)
+out| INFO  Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Note: Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.
+out| Refused: The runner program in the image is not an ARM64 build (ELF e_machine 3e 00, expected b7 00).
+## binary-x86: status -> 0
+out| Not paired.
+out| Local maximum: 2
+out| Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no
+out| Runner isolation: not measured (`check` measures it)
+out| Runner containers: 0
+out| Service: not installed
+## binary-x86: resources --cpus 64 -> 2
+err| Each runner is given 64 CPUs, but the container engine has 10. Set fewer with `running-man-worker resources --cpus <n>`, or give the engine more. Nothing was changed.
+## binary-x86: resources --clear -> 0
+out| Per runner: no CPU limit, no memory limit, 4096 processes; hardened: no
+out| It applies to runners started from now on; those already running keep what they were started with.
+## binary-x86: hardening on -> 0
+out| Hardening is on: runners cannot gain privileges and have no capabilities. `sudo` does not work in them.
+out| It applies to runners started from now on.
+## binary-x86: commands
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker image inspect --format {{json .}} ghcr.io/actions/actions-runner:latest
+cmd| docker run --rm --platform linux/arm64 --network none --entrypoint /bin/sh sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -c p=/home/runner/bin/Runner.Listener; [ -f "$p" ] || p=$(command -v Runner.Listener); echo "path=$p"; echo "uname=$(uname -m)"; echo "elf=$(od -An -tx1 -j18 -N2 "$p")"
+cmd| docker image inspect --format {{json .}} sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker image inspect --format {{json .}} amd64/ubuntu:24.04
+cmd| docker pull --platform linux/arm64 amd64/ubuntu:24.04
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a probe_<tag> -w
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a probe_<tag>
+cmd| ioreg -rd1 -c IOPlatformExpertDevice
+cmd| sysctl -n hw.optional.arm64
+cmd| hostname
+cmd| sysctl -n hw.model
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| sw_vers -productVersion
+cmd| /usr/bin/security -i
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| /usr/bin/security find-generic-password -s io.get2know.running-man.worker -a host_<id> -w
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker network ls --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}
+cmd| docker ps -a --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| docker network ls --filter label=running-man.probe --format {{.ID}}	{{.Label "running-man.probe"}}
+cmd| /usr/bin/security delete-generic-password -s io.get2know.running-man.worker -a host_<id>
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+## binary-x86: commands of the rest
+cmd| docker info --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| sysctl -n hw.optional.arm64
+cmd| uname -m
+cmd| sysctl -n sysctl.proc_translated
+cmd| sysctl -n machdep.cpu.brand_string
+cmd| docker context inspect --format {{json .}}
+cmd| docker info --format {{json .}}
+cmd| docker image inspect --format {{json .}} ghcr.io/actions/actions-runner:latest
+cmd| docker run --rm --platform linux/arm64 --network none --entrypoint /bin/sh sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -c p=/home/runner/bin/Runner.Listener; [ -f "$p" ] || p=$(command -v Runner.Listener); echo "path=$p"; echo "uname=$(uname -m)"; echo "elf=$(od -An -tx1 -j18 -N2 "$p")"
+cmd| docker image inspect --format {{json .}} sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+cmd| docker info --format {{json .}}
+cmd| docker ps -a --filter label=running-man.runner --format {{.ID}}	{{.Label "running-man.runner"}}	{{.State}}	{{.Label "running-man.host"}}	{{.Status}}	{{.Label "running-man.slot"}}
+cmd| docker info --format {{json .}}

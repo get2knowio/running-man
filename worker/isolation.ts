@@ -35,6 +35,8 @@ export async function sweepProbes(docker: Docker, now: number, olderThanMs = PRO
 export interface IsolationOptions {
   /** The image that has just been verified; the probe runs nothing else. */
   imageId: string;
+  /** The engine platform that image was verified for. */
+  platform: string;
   now: () => number;
   /** Makes the names of this probe's networks its own. */
   tag?: string;
@@ -56,7 +58,7 @@ export async function measureIsolation(docker: Docker, options: IsolationOptions
       networkIds.push(id);
     }
 
-    const started = await docker.probePeer(names[0], stamp, options.imageId);
+    const started = await docker.probePeer(names[0], stamp, options.imageId, options.platform);
     peer = started.stdout.trim().split("\n").at(-1) || null;
     if (started.exitCode !== 0 || !peer) return unknown(`docker run (peer): ${said(started)}`);
 
@@ -67,8 +69,8 @@ export async function measureIsolation(docker: Docker, options: IsolationOptions
       return unknown(`docker inspect (peer address): ${inspected.exitCode === 0 ? `unexpected "${address.slice(0, 60)}"` : said(inspected)}`);
     }
 
-    const control = await docker.probeConnect(names[0], stamp, options.imageId, address);
-    const across = await docker.probeConnect(names[1], stamp, options.imageId, address);
+    const control = await docker.probeConnect(names[0], stamp, options.imageId, address, options.platform);
+    const across = await docker.probeConnect(names[1], stamp, options.imageId, address, options.platform);
     const text = (result: CommandResult) => `${result.stdout}\n${result.stderr}`;
     return judgeIsolation(text(control), text(across));
   } finally {

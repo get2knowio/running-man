@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bringUp, checkImage, claim, enable, launch, pollMac, ready, reconcileMac, report, setCapacity, startAndDeliver, view } from "../../tests/support";
+import { bringUp, checkImage, claim, enable, launch, pollMac, ready, reconcileMac, report, setCapacity, startAndDeliver, view, revokePath } from "../../tests/support";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { getSettings } from "../db/settings";
 import { listHostRunners } from "../db/runners";
@@ -97,7 +97,7 @@ describe("logging", () => {
     const amd64 = nativeFacts(getSettings(h.db).runnerImage);
     amd64.image.architecture = "amd64";
     await checkImage(h, token, getSettings(h.db).runnerImage, amd64);
-    await h.operator("POST", "/api/host/revoke", { confirm: true, confirmBusy: true });
+    await h.operator("POST", revokePath(h), { confirm: true, confirmBusy: true });
 
     const messages = new Set(h.logs.map((line) => JSON.parse(line).message));
     for (const message of [

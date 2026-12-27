@@ -1,6 +1,6 @@
 /**
- * The `run` command: say what is on this Mac, then poll, verify, claim, run
- * containers up to this Mac's limit, report, clean up. Polling continues while
+ * The `run` command: say what is on this machine and what it offers, then poll, verify, claim, run
+ * containers up to this machine's limit, report, clean up. Polling continues while
  * runners are up so that stop and retire can arrive. Containers kept from an
  * earlier process are adopted, never swept away.
  */
@@ -15,6 +15,7 @@ import {
   type InventoryEntry,
   type JournalEntry,
   type NetworkItem,
+  type OfferingReport,
   type PollRequest,
   type ReconcileCause,
   type RunnerEventReport,
@@ -22,14 +23,16 @@ import {
 } from "../shared/protocol";
 import { VERSION } from "../shared/version";
 import { WAKE_EVERY_MS } from "../shared/recovery";
-import { evaluate, evaluateEngine, type Facts } from "../shared/verification";
-import { ISOLATION_SENTENCES, type Isolation } from "../shared/isolation";
+import { evaluateEngine, evaluateNative, type Facts } from "../shared/verification";
+import { normalizeArch, offeringKey, parseOffering, type OfferingArch } from "../shared/offerings";
+import { isolationSentences, type Isolation } from "../shared/isolation";
 import { capacityRefusal, cpusetFor, DEFAULT_RUNNER_LIMITS, freeSlot, isRootUser, type RunnerLimits } from "../shared/resources";
 import { createBackoff } from "./backoff";
 import { WorkerApiError, type WorkerClient } from "./client";
 import { createDocker, jobProcess, parseContainerList, parseNetworkList, parseSlots } from "./docker";
 import type { CommandResult, CommandRunner } from "./exec";
-import { collectFacts, measureEngine, measureHost, measureImageId } from "./facts";
+import { collectFacts, measureEngine, measureImageId } from "./facts";
+import { enginePlatform, measureOfferings, PLATFORMS, type Platform } from "./platform";
 import { measureIsolation } from "./isolation";
 import type { Journal } from "./journal";
 import type { Limit } from "./limits";
@@ -46,6 +49,8 @@ export interface LoopDeps {
   runner: CommandRunner;
   env: Record<string, string | undefined>;
   processArch: string;
+  /** The operating system this runs on, as measured. macOS where a caller says nothing, as before there was another. */
+  platform?: Platform;
   log: (line: string) => void;
   signal: AbortSignal;
   /** Delay between retries and while waiting for the container to appear. */
@@ -54,9 +59,9 @@ export interface LoopDeps {
   onReconciled?: (cause: ReconcileCause) => void | Promise<void>;
   /** Whether runners here can reach each other, each time it has been measured. */
   onIsolation?: (isolation: Isolation) => void | Promise<void>;
-  /** The Mac owner's limit, read before every poll and every start. */
+  /** The machine owner's limit, read before every poll and every start. */
   limit?: () => Promise<Limit>;
-  /** What the Mac owner has each runner given, read before every start and every report. */
+  /** What the machine's owner has each runner given, read before every start and every report. */
   resources?: () => Promise<StoredResources>;
   /** For pacing measurements and noticing sleep. */
   clocks?: WakeClocks;
@@ -118,6 +123,9 @@ function newLaunch(runnerId: string, name: string, up: boolean): Launch {
 export async function runLoop(deps: LoopDeps): Promise<void> {
   const { client, log, signal } = deps;
   const docker = createDocker(deps.runner);
+  const platform = deps.platform ?? PLATFORMS.darwin;
+  /** "this Mac", "this host": what the machine is called in what is said on it. */
+  const machine = platform.noun;
   const delayMs = deps.delayMs ?? 1000;
   const clocks = deps.clocks ?? systemClocks;
   const now = clocks.wall;
@@ -132,9 +140,46 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   let engineOk: boolean | null = null;
   let checking = false;
   /** Asked for after what is being sent was measured, so not answered by it. */
-  let askedAgain: string | null = null;
+  let askedAgain: { imageRef: string; offering: string | undefined } | null = null;
   let measuring = false;
-  let lastImage: { ref: string; id: string | null; at: number } | null = null;
+  let lastImage: { ref: string; id: string | null; at: number; offering: string | undefined } | null = null;
+  /** What this machine is, as last measured: at the first engine measurement, and at every reconciliation. */
+  let hostFacts: Facts["host"] | null = null;
+  /** What this machine offers, and when that was measured. Null until an engine has answered: nothing is then said. */
+  let offered: { set: Array<Omit<OfferingReport, "measuredAgoMs">>; at: number } | null = null;
+  let offeredSaid: string | null = null;
+
+  /** The architecture checks are made for where the server names none: the machine's own; ARM64 where it has neither, which that check then refuses. */
+  const ownArch = (host: Facts["host"] | null): OfferingArch => (host ? platform.nativeArch(host) : null) ?? "arm64";
+
+  /**
+   * The architecture of the offering a command names. Undefined when it names one this worker
+   * cannot run: nothing is then measured or started for it.
+   */
+  function archFor(offering: string | undefined): OfferingArch | null | undefined {
+    if (offering === undefined) return null;
+    const parsed = parseOffering(offering);
+    const arch = parsed ? normalizeArch(parsed.arch) : null;
+    return parsed && parsed.os === "linux" && parsed.method === "docker-container" && arch ? arch : undefined;
+  }
+
+  /** The complete set, as every poll carries it: the server replaces what it had. Nothing until an engine has answered. */
+  function offeringsNow(): { offerings?: OfferingReport[] } {
+    const measured = offered as { set: Array<Omit<OfferingReport, "measuredAgoMs">>; at: number } | null;
+    if (!measured) return {};
+    const measuredAgoMs = Math.max(0, now() - measured.at);
+    return { offerings: measured.set.map((offering) => ({ ...offering, measuredAgoMs })) };
+  }
+
+  /** What was just measured of the machine and its engine, as the set it offers. An engine that did not answer leaves the last set standing. */
+  function noteOfferings(host: Facts["host"], engine: Facts["engine"], at: number): void {
+    const set = measureOfferings(platform, host, engine);
+    if (set === null) return;
+    offered = { set, at };
+    const said = set.map((offering) => offeringKey(offering)).join(", ") || "nothing";
+    if (said !== offeredSaid) log(`This ${machine} offers: ${said}.`);
+    offeredSaid = said;
+  }
   /** The image and its user that were last said in the log. */
   let imageUserSaid: string | null = null;
   let resourcesProblem: string | undefined;
@@ -334,8 +379,17 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
   async function launch(start: StartRunner, self: Launch): Promise<void> {
     const say = (line: string) => log(`${start.name}: ${line}`);
-    log(`Start requested: ${start.name}. Checking this Mac...`);
-    const facts = await collectFacts(deps.runner, { imageRef: start.imageRef, env: deps.env, processArch: deps.processArch });
+    log(`Start requested: ${start.name}. Checking this ${machine}...`);
+    const asked = archFor(start.offering);
+    if (asked === undefined) {
+      // Never claimed: GitHub is not asked for a registration nothing here could use.
+      say(`Declined: this worker cannot run ${start.offering!.slice(0, 80)}.`);
+      await report(start.id, { type: "start_failed", reason: "this worker does not run that offering" });
+      return;
+    }
+    const facts = await collectFacts(deps.runner, { imageRef: start.imageRef, env: deps.env, processArch: deps.processArch, platform, arch: asked ?? undefined });
+    const arch = asked ?? ownArch(facts.host);
+    const evaluate = (measured: Facts) => evaluateNative(arch, measured);
     for (const reason of evaluate(facts).reasons) say(`  refused (${reason.code}): ${reason.message}`);
     if (self.stopRequested) return say("Stopped before launch.");
     // Looked at again: a first image pull takes minutes, in which the owner can lower
@@ -344,7 +398,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     if (evaluate(facts).pass) {
       const [limit, present] = [await maxRunners(), await occupying()];
       if (present === null || present.size > limit) return decline(start, limit, present === null);
-      // Before the claim as well: this Mac knows its own limits, and a claim costs a GitHub
+      // Before the claim as well: this machine knows its own limits, and a claim costs a GitHub
       // registration. The slot chosen here is held by this launch until it ends.
       const chosen = await place(self);
       if ("refused" in chosen) return declineLimits(start, chosen.refused);
@@ -362,7 +416,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const { jitConfig } = claimed;
     const imageId = facts.image.id;
     if (!imageId || claimed.imageId !== imageId || !evaluate(facts).pass) {
-      await report(start.id, { type: "start_failed", reason: "the claim did not match what this Mac verified" });
+      await report(start.id, { type: "start_failed", reason: `the claim did not match what this ${machine} verified` });
       return cleanUp(start.id, start.name, self);
     }
 
@@ -382,7 +436,8 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     let result: CommandResult | null = null;
     self.containerRunning = true;
     const running = docker
-      .runRunner({ name: start.name, runnerId: start.id, hostId: deps.hostId, imageId, jitConfig, ...placed })
+      // The platform is the one measured for this launch; the slot and limits are this host's own.
+      .runRunner({ name: start.name, runnerId: start.id, hostId: deps.hostId, imageId, jitConfig, platform: enginePlatform(arch), ...placed })
       .then((r) => (result = r));
 
     // `docker run` stays attached, so look for the container to report it started.
@@ -416,12 +471,12 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
   /** Before `claim`, so GitHub is never asked for a registration. */
   async function decline(start: StartRunner, limit: number, uncounted = false): Promise<void> {
-    const why = uncounted ? "the containers already here cannot be counted" : `this Mac allows at most ${limit} runner(s) at once`;
+    const why = uncounted ? "the containers already here cannot be counted" : `this ${machine} allows at most ${limit} runner(s) at once`;
     log(`${start.name}: Declined: ${why}.`);
     await report(start.id, { type: "declined", reason: "local_limit" });
   }
 
-  /** Before `claim` too: what this Mac's owner set, or what its engine has, does not allow another runner. */
+  /** Before `claim` too: what this machine's owner set, or what its engine has, does not allow another runner. */
   async function declineLimits(start: StartRunner, why: string): Promise<void> {
     log(`${start.name}: Declined: ${why}`);
     // A server before 0.5.1 reads the reason and ignores the detail.
@@ -533,9 +588,12 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     era++;
     const until = AbortSignal.any([signal, interrupt.signal]);
     const errors: Facts["errors"] = [];
-    const host = await measureHost(deps.runner, deps.processArch, errors);
+    const host = await platform.measureHost(deps.runner, deps.processArch, errors);
+    hostFacts = host;
+    const measuredAt = now();
     const engine = await measureEngine(docker, deps.env, errors);
-    engineOk = evaluateEngine(engine, errors.filter((e) => e.check.startsWith("engine"))).pass;
+    engineOk = evaluateEngine(engine, errors.filter((e) => e.check.startsWith("engine")), ownArch(host)).pass;
+    noteOfferings(host, engine, measuredAt);
     // Before the containers are listed: a launch whose container appears meanwhile is then in
     // both, never in neither, which would read as a launch that came to nothing.
     const launching = [...launches.values()].filter((l) => !l.started && !l.stopRequested).map((l) => l.runnerId);
@@ -595,10 +653,15 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   }
 
   /** The early check the server asks for. Runs beside the loop: a first pull takes minutes. */
-  function check(imageRef: string, trigger: "requested" | "image_changed"): void {
+  function check(imageRef: string, trigger: "requested" | "image_changed", offering?: string): void {
     if (!isValidImageRef(imageRef)) return;
+    const asked = archFor(offering);
+    if (asked === undefined) {
+      log(`Ignoring a check for ${offering!.slice(0, 80)}, which this worker cannot run.`);
+      return;
+    }
     if (checking) {
-      if (!measuring && trigger === "requested") askedAgain = imageRef;
+      if (!measuring && trigger === "requested") askedAgain = { imageRef, offering };
       return;
     }
     checking = measuring = true;
@@ -606,31 +669,38 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       let verification: Facts;
       let isolation: Isolation | undefined;
       let begun: number;
+      let arch: OfferingArch;
       // Measured on both sides of a sleep or a reconciliation, it would pass for one made since.
       do {
         begun = era;
-        verification = await collectFacts(deps.runner, { imageRef, env: deps.env, processArch: deps.processArch });
+        verification = await collectFacts(deps.runner, { imageRef, env: deps.env, processArch: deps.processArch, platform, arch: asked ?? undefined });
+        arch = asked ?? ownArch(verification.host);
         // With the checks and from the image they verified; never for each launch.
         const imageId = verification.image.id;
-        isolation = evaluate(verification).pass && imageId && !signal.aborted ? await measureIsolation(docker, { imageId, now }) : undefined;
+        isolation =
+          evaluateNative(arch, verification).pass && imageId && !signal.aborted
+            ? await measureIsolation(docker, { imageId, now, platform: enginePlatform(arch) })
+            : undefined;
         noticeSleep();
       } while (begun !== era && !signal.aborted);
       measuring = false;
-      lastImage = { ref: imageRef, id: verification.image.id, at: now() };
+      lastImage = { ref: imageRef, id: verification.image.id, at: now(), offering };
       if (verification.image.id) await sayImageUser(imageRef, verification.image.id);
       if (isolation) {
-        if (isolation.result !== isolationSaid) log(`${ISOLATION_SENTENCES[isolation.result]} (${isolation.observed})`);
+        if (isolation.result !== isolationSaid) log(`${isolationSentences(machine)[isolation.result]} (${isolation.observed})`);
         isolationSaid = isolation.result;
         await deps.onIsolation?.(isolation);
       }
-      await client.checks({ imageRef, verification, trigger, ...(isolation ? { isolation } : {}) });
+      // Which offering was measured: the one asked for, else this machine's own.
+      const measured = offering ?? offeringKey({ os: "linux", arch, method: "docker-container" });
+      await client.checks({ imageRef, verification, trigger, offering: measured, ...(isolation ? { isolation } : {}) });
     })()
       .catch((error) => log(`Could not send the image check: ${message(error)}`))
       .finally(() => {
         checking = measuring = false;
         const again = askedAgain;
         askedAgain = null;
-        if (again !== null && !signal.aborted) check(again, "requested");
+        if (again !== null && !signal.aborted) check(again.imageRef, "requested", again.offering);
       });
   }
 
@@ -657,7 +727,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     if (!lastImage || checking || now() - lastImage.at < IMAGE_EVERY_MS) return;
     lastImage.at = now();
     const id = await measureImageId(docker, lastImage.ref);
-    if (id !== null && id !== lastImage.id) check(lastImage.ref, "image_changed");
+    if (id !== null && id !== lastImage.id) check(lastImage.ref, "image_changed", lastImage.offering);
   }
 
   async function begin(start: StartRunner): Promise<void> {
@@ -728,8 +798,11 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     if (engineMeasuredAt !== null && at - engineMeasuredAt < ENGINE_EVERY_MS) return undefined;
     engineMeasuredAt = at;
     const errors: Facts["errors"] = [];
+    // What the machine is does not change while this runs: measured once, and again at every reconciliation.
+    hostFacts ??= await platform.measureHost(deps.runner, deps.processArch, []);
     const facts = await measureEngine(docker, deps.env, errors);
-    const ok = evaluateEngine(facts, errors).pass;
+    const ok = evaluateEngine(facts, errors, ownArch(hostFacts)).pass;
+    noteOfferings(hostFacts, facts, at);
     if (engineOk !== null && ok !== engineOk) owed = { cause: ok ? "engine_restored" : "engine_stopped", gapMs: 0 };
     engineOk = ok;
     return { measuredAgoMs: Math.max(0, now() - at), facts, errors, ...(await perRunner()) };
@@ -751,7 +824,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   function noticeSleep(): void {
     const gap = detector.check();
     if (gap === null) return;
-    log(`This Mac was asleep for about ${Math.round(gap / 1000)} s.`);
+    log(`This ${machine} was asleep for about ${Math.round(gap / 1000)} s.`);
     owed = { cause: "wake", gapMs: gap };
     era++;
     backoff.reset();
@@ -767,7 +840,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     await deps.onContact?.(false, message(error));
     if (error instanceof WorkerApiError && error.status === 401) {
       await stopAll();
-      throw new CredentialRefused();
+      throw new CredentialRefused(machine);
     }
     if (contact !== false) log(`Cannot reach the server: ${message(error)}. Retrying.`);
     contact = false;
@@ -809,6 +882,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         maxRunners: await maxRunners(),
         ...(await inventory()),
         engine: await engine(),
+        ...offeringsNow(),
       };
       let command;
       try {
@@ -841,7 +915,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
           if (++resyncs > 1) await sleep((resyncBackoff.next() * delayMs) / 1000, AbortSignal.any([signal, interrupt.signal]));
           continue;
         case "check":
-          check(command.imageRef, "requested");
+          check(command.imageRef, "requested", command.offering);
           break;
         case "start":
           await begin(command.runner);
@@ -879,7 +953,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 }
 
 export class CredentialRefused extends Error {
-  constructor() {
-    super("The server no longer accepts this Mac's credential. Run `unpair`, then pair again.");
+  constructor(noun: "Mac" | "host" = "Mac") {
+    super(`The server no longer accepts this ${noun}'s credential. Run \`unpair\`, then pair again.`);
   }
 }

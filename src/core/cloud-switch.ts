@@ -6,6 +6,7 @@
  */
 import {
   confirmationsFor,
+  containsLabels,
   deriveState,
   parseVariableValue,
   stateKey,
@@ -18,7 +19,7 @@ import {
   type DerivedState,
   type SwitchState,
 } from "../../shared/cloud";
-import { buildLabels } from "../../shared/labels";
+import { isKnown, labelsOf } from "../../shared/offerings";
 import { periodOf } from "../../shared/spend";
 import { appendCloudEvent, changedAfter, type CloudEventCause } from "../db/cloud-events";
 import {
@@ -33,19 +34,56 @@ import {
   type Destination,
   type Pending,
 } from "../db/cloud";
+import { listActiveHosts } from "../db/hosts";
+import { listOfferings } from "../db/offerings";
 import { getSettings } from "../db/settings";
 import { listMarks, setMark } from "../db/usage";
 import type { GitHubFailure, VariableValue } from "../github/client";
 import { AppError, type Core } from "./context";
 import type { RequestPriority } from "./request-budget";
 
-export const ownLabelsOf = (core: Core): string[] => buildLabels(getSettings(core.db).deploymentLabel);
+/** One own label set: what the runners of one offering of one host carry — the five labels, then the host's extra labels. */
+export interface OwnLabelSet {
+  hostId: string;
+  hostName: string;
+  offering: string;
+  labels: string[];
+}
+
+/**
+ * "Own runners" (FR-037): one label set for every offering this release can run that a host
+ * not revoked still reports. A withdrawn or unknown offering, and a revoked host, give none.
+ */
+export function ownLabelSetsOf(core: Pick<Core, "db">): OwnLabelSet[] {
+  return listActiveHosts(core.db).flatMap((host) =>
+    listOfferings(core.db, host.id)
+      .filter((offering) => offering.withdrawnAt === null && isKnown(offering.offering))
+      .map((offering) => ({
+        hostId: host.id,
+        hostName: host.name,
+        offering: offering.offering,
+        labels: labelsOf(offering.offering, host.deploymentLabel, host.extraLabels),
+      }))
+  );
+}
+
+/** The sets alone, for the pure functions of `shared/cloud.ts`. */
+export const ownSetsOf = (core: Pick<Core, "db">): string[][] => ownLabelSetsOf(core).map((set) => set.labels);
+
+/** The hosts some of whose runners carry every one of these labels. */
+export function hostsReached(core: Pick<Core, "db">, labels: readonly string[]): Array<{ hostId: string; name: string }> {
+  const reached = new Map<string, string>();
+  for (const set of ownLabelSetsOf(core)) {
+    if (labels.length > 0 && containsLabels(set.labels, labels)) reached.set(set.hostId, set.hostName);
+  }
+  return [...reached].map(([hostId, name]) => ({ hostId, name }));
+}
 
 /** The connected repository, while the App is installed. */
 export const connectedRepo = (core: Core) => (core.credentials.status().installed ? getSettings(core.db).repo : null);
 
 export function stateFrom(settings: CloudSettings, core: Core, now = core.clock.now()): DerivedState {
-  return deriveState({ ...settings, now }, ownLabelsOf(core), listDestinations(core.db));
+  return deriveState({ ...settings, now }, ownSetsOf(core), listDestinations(core.db));
 }
 
 export const currentState = (core: Core): DerivedState => stateFrom(getCloudSettings(core.db), core);
@@ -53,7 +91,7 @@ export const currentState = (core: Core): DerivedState => stateFrom(getCloudSett
 /** The state of the last good reading, whatever its age. */
 export function lastKnownState(core: Core, settings = getCloudSettings(core.db)): SwitchState | null {
   if (settings.goodAt === null) return null;
-  return stateOfValue(settings.goodPresent === true, settings.goodValue, settings.goodTruncated, ownLabelsOf(core), listDestinations(core.db));
+  return stateOfValue(settings.goodPresent === true, settings.goodValue, settings.goodTruncated, ownSetsOf(core), listDestinations(core.db));
 }
 
 /** The labels a value hands to workflows; null when it is absent, empty or not a usable list. */
@@ -157,7 +195,7 @@ export function recordGood(core: Core, variable: VariableValue | null, at: numbe
   const before = getCloudSettings(core.db);
   // A late answer to an earlier question says nothing about now.
   if (before.goodAt !== null && at < before.goodAt) return;
-  const own = ownLabelsOf(core);
+  const own = ownSetsOf(core);
   const destinations = listDestinations(core.db);
   const previous = lastKnownState(core, before);
   const kept = variable ? storedValue(variable.value) : null;
@@ -289,8 +327,8 @@ export interface SwitchRequest {
   switchBack?: unknown;
   confirm?: unknown;
   by: string;
-  /** The own runners' architecture as measured on the Mac; never read from a label. */
-  ownMeasuredArch: string | null;
+  /** Every architecture the own hosts measured for what they offer; never read from a label. */
+  ownMeasuredArchs: readonly (string | null)[];
 }
 
 const permissionMissing = (access: Access) =>
@@ -349,7 +387,7 @@ export function requestSwitch(core: Core, request: SwitchRequest): Promise<void>
       currentValue: settings.goodPresent ? settings.goodValue : null,
       target: destination ?? "own",
       destinations,
-      ownMeasuredArch: request.ownMeasuredArch,
+      ownMeasuredArchs: request.ownMeasuredArchs,
       actedBudgets: actedBudgets(core),
     });
     const confirmed = new Set(Array.isArray(request.confirm) ? request.confirm.filter((code) => typeof code === "string") : []);

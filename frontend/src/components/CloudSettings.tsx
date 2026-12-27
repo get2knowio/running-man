@@ -40,6 +40,10 @@ function VariableName({ view, api, onSaved }: { view: CloudView; api: CloudApi; 
       {message && <p className={`message message-flush ${message.ok ? 'message-info' : 'message-error'}`} role="alert">{message.text}</p>}
       <p>A workflow follows the switch when its job has this line. Running Man does not read or edit workflows.</p>
       <pre className="command">{view.workflowLine}</pre>
+      <p>
+        The list after <code>||</code> is that workflow’s own choice of where to run while the switch is off. It is shown here
+        naming one host by its label; a workflow may instead name a kind of runner on any host, as each host’s card shows.
+      </p>
       <label className="field">
         <span>Variable name</span>
         <input className="input mono" value={name} disabled={!own} onChange={(e) => setName(e.target.value)} />

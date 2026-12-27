@@ -8,6 +8,8 @@ import {
   ON_WITHOUT_SWITCH_BACK_MS,
   UNSERVED_AFTER_MS,
   VALUE_SHOWN,
+  containsLabels,
+  sameLabelSet,
   stateKey,
   type SwitchState,
 } from "../../shared/cloud";
@@ -17,34 +19,47 @@ import type {
   CloudView,
   CloudWarning,
   DestinationView,
+  HostAvailability,
   JobView,
   OwnReason,
   StateView,
   ValueView,
 } from "../../shared/cloud-view";
-import type { CapacityView } from "../../shared/snapshot";
+import type { CapacityView, HostView } from "../../shared/snapshot";
 import { periodOf } from "../../shared/spend";
+import { getSettings } from "../db/settings";
+import { SELF_HOSTED } from "../../shared/offerings";
 import { listCloudEvents } from "../db/cloud-events";
 import { getCloudSettings, listDestinations, type CloudSettings, type Destination } from "../db/cloud";
 import { notRoutedJobs, queuedJobs, type JobObservation } from "../db/jobs";
 import { listMarks } from "../db/usage";
 import type { Core } from "./context";
-import { connectedRepo, heldLabels, lastKnownState, ownLabelsOf, stateFrom } from "./cloud-switch";
+import { connectedRepo, heldLabels, hostsReached, lastKnownState, ownLabelSetsOf, stateFrom } from "./cloud-switch";
 import { permissionsInUse } from "./installations";
 import { REQUESTS_PER_HOUR } from "./request-budget";
 import { accountTypeInUse, budgetsNow, spendSummary } from "./spend";
 
 export interface PoolFacts {
-  /** The pool as the dashboard already shows it; null when no Mac is paired. */
-  capacity: CapacityView | null;
-  /** The own runners' architecture as measured on the Mac. */
-  measuredArch: string | null;
+  /** Every host as the dashboard already shows it; empty when nothing is paired. */
+  hosts: HostView[];
 }
 
-function valueView(state: SwitchState, settings: CloudSettings, destinations: readonly Destination[]): ValueView {
+/** Every architecture the hosts measured for an offering this release can run. Never from a label. */
+export const measuredArchs = (pool: PoolFacts): string[] => [
+  ...new Set(pool.hosts.flatMap((host) => host.offerings.filter((offering) => offering.known && offering.withdrawnAt === null).map((offering) => offering.arch))),
+];
+
+function valueView(
+  state: SwitchState,
+  settings: CloudSettings,
+  destinations: readonly Destination[],
+  reach: (labels: readonly string[]) => Array<{ hostId: string; name: string }>
+): ValueView {
   const value = settings.goodPresent ? settings.goodValue : null;
   const labels = heldLabels(value);
-  if (state.kind === "own") return { kind: "own", explicit: state.explicit, labels };
+  if (state.kind === "own") {
+    return { kind: "own", explicit: state.explicit, labels, ...(state.explicit && labels ? { reaches: reach(labels) } : {}) };
+  }
   if (state.kind === "destination") {
     return { kind: "destination", destinationId: state.destinationId, name: destinations.find((entry) => entry.id === state.destinationId)?.name, labels };
   }
@@ -61,6 +76,7 @@ function changedBy(core: Core): StateView["changedBy"] {
 
 function stateView(core: Core, settings: CloudSettings, destinations: readonly Destination[], now: number): StateView {
   const derived = stateFrom(settings, core, now);
+  const reach = (labels: readonly string[]) => hostsReached(core, labels);
   const known = derived.kind === "unknown" ? derived.lastKnown : derived;
   const base = {
     changedOutside: settings.changedOutside,
@@ -75,13 +91,13 @@ function stateView(core: Core, settings: CloudSettings, destinations: readonly D
     error: settings.readingOk ? null : settings.readingError,
   };
   if (derived.kind === "unknown") {
-    return { kind: "unknown", reason: derived.reason, lastKnown: derived.lastKnown ? valueView(derived.lastKnown, settings, destinations) : null, ...base };
+    return { kind: "unknown", reason: derived.reason, lastKnown: derived.lastKnown ? valueView(derived.lastKnown, settings, destinations, reach) : null, ...base };
   }
-  return { kind: derived.kind, current: valueView(derived, settings, destinations), ...base };
+  return { kind: derived.kind, current: valueView(derived, settings, destinations, reach), ...base };
 }
 
-/** Whether the own runners can take a job now, from the pool as it already stands. Changes nothing. */
-export function ownAvailability(capacity: CapacityView | null): Pick<Availability, "ownCanTakeWork" | "reason" | "idle"> {
+/** Whether one offering can take a job now, from its state as it already stands. Changes nothing. */
+export function ownAvailability(capacity: CapacityView | null): { ownCanTakeWork: boolean; reason: OwnReason | null; idle: number } {
   const no = (reason: OwnReason, idle = 0) => ({ ownCanTakeWork: false, reason, idle });
   if (!capacity) return no("not_paired");
   const idle = capacity.actual.idle;
@@ -93,16 +109,56 @@ export function ownAvailability(capacity: CapacityView | null): Pick<Availabilit
   return { ownCanTakeWork: true, reason: null, idle };
 }
 
-const jobView = (job: JobObservation, destinations: readonly Destination[], now: number): JobView => ({
-  jobId: job.jobId,
-  labels: job.labels,
-  askedFor: job.askedFor,
-  askedForName: job.askedFor.startsWith("dst:") ? (destinations.find((entry) => `dst:${entry.id}` === job.askedFor)?.name ?? null) : null,
-  workflowName: job.workflowName,
-  since: job.createdAt,
-  waitedMs: Math.max(0, now - job.createdAt),
-  url: job.htmlUrl,
-});
+/** Nearest to serving first: when no host can take work, the reason shown is the one most easily cured. */
+const NEAREST: OwnReason[] = ["all_busy", "held", "draining", "pool_off", "reconciling", "not_in_contact", "nothing_offered", "not_paired"];
+export const nearest = (reasons: Array<OwnReason | null>): OwnReason | null =>
+  NEAREST.find((reason) => reasons.includes(reason)) ?? null;
+
+/** One host, over the offerings named (all it can run, when none is named). */
+export function hostAvailability(host: HostView, offerings?: ReadonlySet<string>): HostAvailability {
+  const usable = host.offerings.filter((o) => o.known && o.withdrawnAt === null && (!offerings || offerings.has(o.offering)));
+  const each = usable.map((offering) => ownAvailability(offering.capacity));
+  const idle = each.reduce((sum, one) => sum + one.idle, 0);
+  const canTakeWork = each.some((one) => one.ownCanTakeWork);
+  const reason = canTakeWork ? null : usable.length ? nearest(each.map((one) => one.reason)) : "nothing_offered";
+  return { hostId: host.id, name: host.name, canTakeWork, reason, idle };
+}
+
+/** Every host by itself, and whether any can take a job. With one host this is what 0.5.0 showed. */
+export function poolAvailability(pool: PoolFacts): Pick<Availability, "ownCanTakeWork" | "reason" | "idle" | "hosts"> {
+  const hosts = pool.hosts.map((host) => hostAvailability(host));
+  const ownCanTakeWork = hosts.some((host) => host.canTakeWork);
+  return {
+    ownCanTakeWork,
+    reason: ownCanTakeWork ? null : hosts.length ? nearest(hosts.map((host) => host.reason)) : "not_paired",
+    idle: hosts.reduce((sum, host) => sum + host.idle, 0),
+    hosts,
+  };
+}
+
+function jobView(core: Core, pool: PoolFacts, job: JobObservation, destinations: readonly Destination[], now: number): JobView {
+  // As things stand now: which hosts carry every label the job names, and whether each can take it.
+  const sets = ownLabelSetsOf(core).filter((set) => job.labels.length > 0 && containsLabels(set.labels, job.labels));
+  const eligible = pool.hosts
+    .filter((host) => sets.some((set) => set.hostId === host.id))
+    .map((host) => {
+      const one = hostAvailability(host, new Set(sets.filter((set) => set.hostId === host.id).map((set) => set.offering)));
+      return { hostId: host.id, name: host.name, reason: one.reason };
+    });
+  const destination = destinations.some((entry) => sameLabelSet(entry.labels, job.labels));
+  return {
+    jobId: job.jobId,
+    labels: job.labels,
+    askedFor: job.askedFor,
+    askedForName: job.askedFor.startsWith("dst:") ? (destinations.find((entry) => `dst:${entry.id}` === job.askedFor)?.name ?? null) : null,
+    workflowName: job.workflowName,
+    since: job.createdAt,
+    waitedMs: Math.max(0, now - job.createdAt),
+    url: job.htmlUrl,
+    eligible,
+    noHostOffers: eligible.length === 0 && !destination,
+  };
+}
 
 interface Parts {
   settings: CloudSettings;
@@ -125,13 +181,13 @@ function assemble(core: Core, pool: PoolFacts): Parts {
   const queued = repo ? queuedJobs(core.db, repo.id) : [];
   const waitingOwn = queued.filter((job) => job.askedFor === "own");
   const availability: Availability = {
-    ...ownAvailability(pool.capacity),
+    ...poolAvailability(pool),
     waiting: waitingOwn.length,
     oldestWaitingSince: waitingOwn[0]?.createdAt ?? null,
   };
-  const unserved = queued.filter((job) => now - job.createdAt > UNSERVED_AFTER_MS).map((job) => jobView(job, destinations, now));
+  const unserved = queued.filter((job) => now - job.createdAt > UNSERVED_AFTER_MS).map((job) => jobView(core, pool, job, destinations, now));
   // Since the state last changed: what the switch did not hand out.
-  const notRouted = repo ? notRoutedJobs(core.db, repo.id, settings.stateSince ?? 0).map((job) => jobView(job, destinations, now)) : [];
+  const notRouted = repo ? notRoutedJobs(core.db, repo.id, settings.stateSince ?? 0).map((job) => jobView(core, pool, job, destinations, now)) : [];
   const canAct = settings.readingAccess === "write";
   const notOwn = known !== null && known.kind !== "own";
   const warnings: CloudWarning[] = [];
@@ -163,6 +219,11 @@ function assemble(core: Core, pool: PoolFacts): Parts {
     else if (!availability.ownCanTakeWork) warnings.push({ code: "cloud_would_help", reason: "own_cannot_take_work", waitedMs: oldest });
   }
   if (known?.kind === "own" && notRouted.length) warnings.push({ code: "not_routed", jobs: notRouted.length });
+  // A host was paired or relabelled after the destination was defined: its runners now carry all the destination's labels (FR-038).
+  for (const destination of destinations) {
+    const hosts = hostsReached(core, destination.labels);
+    if (hosts.length) warnings.push({ code: "destination_also_served_by_host", destinationId: destination.id, name: destination.name, hosts });
+  }
 
   // Budgets: the highest threshold crossed of each, and any that is reached.
   const marks = listMarks(core.db, periodOf(now));
@@ -224,16 +285,18 @@ export function buildCloudView(core: Core, pool: PoolFacts): CloudView {
   const parts = assemble(core, pool);
   const { settings, destinations } = parts;
   const repo = connectedRepo(core);
-  const own = ownLabelsOf(core);
+  const own = ownLabelSetsOf(core);
   const pending = settings.pending;
   return {
     ...summaryOf(core, parts),
     at: core.clock.now(),
     repository: repo?.fullName ?? null,
     variableName: settings.variableName,
-    workflowLine: `runs-on: \${{ fromJSON(vars.${settings.variableName} || '${JSON.stringify(own)}') }}`,
-    ownLabels: own,
-    ownMeasuredArch: pool.measuredArch,
+    // The fallback is each workflow's own choice among own targets (labels.md §3). Offered here: one named host, the
+    // first paired, or the label the first host will be offered while none is.
+    workflowLine: `runs-on: \${{ fromJSON(vars.${settings.variableName} || '${JSON.stringify([SELF_HOSTED, pool.hosts[0]?.deploymentLabel ?? getSettings(core.db).defaultDeploymentLabel])}') }}`,
+    ownLabelSets: own,
+    ownMeasuredArchs: measuredArchs(pool),
     permissions: permissionsInUse(core),
     pendingDetail: pending ? { target: pending.target, name: destinationName(destinations, pending.target), at: pending.at, by: pending.by, cause: pending.cause } : null,
     switchBackDetail:

@@ -44,15 +44,15 @@ export interface PlanInput {
   /** A drain was asked for. A pool that was never started retires nothing. */
   drainRequested: boolean;
   target: number;
-  /** null when the Mac has reported none. */
+  /** null when the host has reported none. */
   localMax: number | null;
   hostInContact: boolean;
-  /** null when the Mac has reported nothing about its engine, which holds nothing. */
+  /** null when the host has reported nothing about its engine, which holds nothing. */
   engineOk: boolean | null;
   accessOk: boolean | null;
   nextLaunchAt: number | null;
   now: number;
-  /** The launch gate: true until the Mac has reconciled and passed its checks. */
+  /** The launch gate: true until the host has reconciled and passed its checks. */
   gateClosed?: boolean;
   /** A failure retrying cannot fix is waiting for a person or a change. */
   held?: boolean;
@@ -122,4 +122,92 @@ export function planCapacity(input: PlanInput): Plan {
     launch = starting ? 0 : Math.min(launch, 1);
   }
   return { launch, retire, lowerTargetTo, hold };
+}
+
+// ── Host allocation across offerings (008 data-model.md "Host allocation") ────────────────
+
+/** One offering of a host, as far as the allocation needs it. */
+export interface OfferingDemand {
+  offering: string;
+  enabled: boolean;
+  target: number;
+  /** The host no longer reports it. */
+  withdrawn: boolean;
+  /** This release can verify and launch it. */
+  known: boolean;
+  /** The offering's own maximum, as the host reported it; null when it has none. */
+  offeringMax: number | null;
+  /** When the desired state last changed. */
+  updatedAt: number;
+}
+
+/** How many runners the operator wants of one offering. Nothing is ever wanted of one that is withdrawn or not known. */
+export const wanted = (o: OfferingDemand): number =>
+  o.enabled && !o.withdrawn && o.known ? Math.min(o.target, o.offeringMax ?? MAX_SLOTS) : 0;
+
+export type LimitCause = "host-limit" | "offering-limit";
+
+export interface Lowering {
+  offering: string;
+  from: number;
+  to: number;
+  limit: number;
+  cause: LimitCause;
+}
+
+/**
+ * The targets a fallen maximum lowers (FR-024), never below 1 and never raising any.
+ * First each target on its own, to its offering's maximum and to the host's. Then, while
+ * the offerings together still want more than the host allows, the offering whose desired
+ * state changed latest gives way first. With one offering this is 003's rule exactly.
+ */
+export function loweredTargets(hostMax: number, offerings: OfferingDemand[]): Lowering[] {
+  const lowered: Lowering[] = [];
+  const targets = new Map(offerings.map((o) => [o.offering, o.target]));
+  const lower = (o: OfferingDemand, to: number, limit: number, cause: LimitCause) => {
+    const from = targets.get(o.offering)!;
+    const next = Math.max(MIN_SLOTS, to);
+    if (next >= from) return;
+    targets.set(o.offering, next);
+    lowered.push({ offering: o.offering, from, to: next, limit, cause });
+  };
+  for (const o of offerings) {
+    if (o.offeringMax !== null && o.offeringMax < hostMax) lower(o, o.offeringMax, o.offeringMax, "offering-limit");
+    lower(o, hostMax, hostMax, "host-limit");
+  }
+  const want = (o: OfferingDemand) => wanted({ ...o, target: targets.get(o.offering)! });
+  let excess = offerings.reduce((sum, o) => sum + want(o), 0) - hostMax;
+  const latestFirst = [...offerings].sort((a, b) => b.updatedAt - a.updatedAt || b.offering.localeCompare(a.offering));
+  for (const o of latestFirst) {
+    if (excess <= 0) break;
+    const before = want(o);
+    if (before <= MIN_SLOTS) continue;
+    lower(o, before - excess, hostMax, "host-limit");
+    excess -= before - want(o);
+  }
+  // One change per offering is recorded: from where it stood to where it ends.
+  const merged = new Map<string, Lowering>();
+  for (const entry of lowered) {
+    const first = merged.get(entry.offering);
+    merged.set(entry.offering, first ? { ...entry, from: first.from } : entry);
+  }
+  return [...merged.values()];
+}
+
+/**
+ * What each offering may hold at most: `localMax` for its own plan. The host's maximum is
+ * shared out in the order the desired states were set, so that an offering never takes a slot
+ * another was already given; an offering's own maximum caps it further. Their sum never
+ * exceeds `hostMax` (FR-021, FR-025). With one offering it is the host's maximum.
+ */
+export function allocate(hostMax: number, offerings: OfferingDemand[]): Map<string, number> {
+  const shares = new Map<string, number>();
+  let remaining = Math.max(0, hostMax);
+  const earliestFirst = [...offerings].sort((a, b) => a.updatedAt - b.updatedAt || a.offering.localeCompare(b.offering));
+  for (const o of earliestFirst) {
+    const cap = Math.min(remaining, o.offeringMax ?? MAX_SLOTS);
+    shares.set(o.offering, cap);
+    remaining -= Math.min(wanted(o), cap);
+  }
+  return shares;
 }

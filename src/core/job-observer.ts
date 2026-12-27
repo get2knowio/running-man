@@ -7,7 +7,7 @@ import { heldChanges } from "../db/cloud-events";
 import { getCloudSettings, listDestinations, writeCloud } from "../db/cloud";
 import { forgetUnfinished, runIsComplete, setRouted, unfinishedRunIds, unroutedSince, upsertJob, type ListedJob } from "../db/jobs";
 import type { Core } from "./context";
-import { connectedRepo, heldLabels, ownLabelsOf } from "./cloud-switch";
+import { connectedRepo, heldLabels, ownSetsOf } from "./cloud-switch";
 
 export const OBSERVE_EVERY_MS = 60_000;
 export const SWEEP_EVERY_MS = 5 * 60_000;
@@ -48,7 +48,7 @@ function ownRunner(core: Core, repoId: number, githubRunnerId: number | null): s
 const SETTLE_WITHIN_MS = 15 * 60_000;
 
 function record(core: Core, repoId: number, jobs: readonly ListedJob[], now: number): void {
-  const own = ownLabelsOf(core);
+  const own = ownSetsOf(core);
   const destinations = listDestinations(core.db);
   const readAt = getCloudSettings(core.db).goodAt;
   for (const job of jobs) {
@@ -71,7 +71,7 @@ function record(core: Core, repoId: number, jobs: readonly ListedJob[], now: num
 function settleRouting(core: Core, repoId: number, now: number): void {
   const readAt = getCloudSettings(core.db).goodAt;
   if (readAt === null) return;
-  const own = ownLabelsOf(core);
+  const own = ownSetsOf(core);
   for (const job of unroutedSince(core.db, repoId, now - SETTLE_WITHIN_MS, readAt)) {
     const held = heldAt(core, job.createdAt);
     if (held.known) setRouted(core.db, job.jobId, wasRouted(job.labels, own, held.held));

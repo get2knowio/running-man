@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { nativeFacts } from "../../shared/verification.fixtures";
-import { claim, createHarness, launch, ready, reconcileMac, record, SESSION, startAndDeliver, view, type Harness } from "../../tests/support";
-import { getPairedHost, markAllReconcileRequired } from "../db/hosts";
+import { claim, createHarness, launch, ready, reconcileMac, record, SESSION, startAndDeliver, view, type Harness, soleHost } from "../../tests/support";
+import { markAllReconcileRequired } from "../db/hosts";
 import { latestReconciliation } from "../db/reconciliations";
 import { launchGate } from "./reconcile";
 
 const state = async (h: Harness, id: string) => (await record(h, id)).runner;
-const gate = (h: Harness) => launchGate(h.core, getPairedHost(h.db)!);
+const gate = (h: Harness) => launchGate(h.core, soleHost(h.db)!);
 
 async function running() {
   const context = await ready();
@@ -44,7 +44,7 @@ async function exchange(h: Harness, token: string, request: object, result: obje
 }
 
 describe("reconciliation", () => {
-  test("keeps what the Mac still runs", async () => {
+  test("keeps what the host still runs", async () => {
     const { h, token, runner } = await running();
     const answer = await reconcileMac(h, token, { running: [runner.id] });
     expect(answer.decisions).toMatchObject([{ runnerId: runner.id, action: "keep" }]);
@@ -68,9 +68,9 @@ describe("reconciliation", () => {
     expect((await state(h, runner.id)).state).toBe("waiting");
     h.github.unreachable = false;
     await h.reconciler.tick();
-    expect(getPairedHost(h.db)!.reconcileState).toBe("required");
+    expect(soleHost(h.db)!.reconcileState).toBe("required");
     await reconcileMac(h, token, { running: [runner.id] });
-    expect(getPairedHost(h.db)!.reconcileState).toBe("complete");
+    expect(soleHost(h.db)!.reconcileState).toBe("complete");
   });
 
   test("a removal that failed completes the reconciliation and leaves the slot held", async () => {
@@ -101,7 +101,7 @@ describe("reconciliation", () => {
     expect(answer.decisions).toMatchObject([{ action: "remove" }]);
     const result = { removed: [{ runnerId: runner.id, removed: false }], inventoryOk: true, containers, networks: [] };
     expect((await h.worker(`/reconcile/${answer.reconciliationId}/result`, result, token)).status).toBe(204);
-    expect(latestReconciliation(h.db, getPairedHost(h.db)!.id)!.state).toBe("complete");
+    expect(latestReconciliation(h.db, soleHost(h.db)!.id)!.state).toBe("complete");
     expect((await state(h, runner.id)).containerRemoved).not.toBe(true);
   });
 
@@ -125,7 +125,7 @@ describe("reconciliation", () => {
     expect(h.github.runners.size).toBe(1);
   });
 
-  test("a runner GitHub saw busy had started, whether or not the Mac got to say so", async () => {
+  test("a runner GitHub saw busy had started, whether or not the host got to say so", async () => {
     const { h, token } = await ready();
     const runner = await startAndDeliver(h, token);
     await claim(h, token, runner);
@@ -145,7 +145,7 @@ describe("reconciliation", () => {
     expect(await state(h, runner.id)).toMatchObject({ state: "finished", stateReason: null, interruption: null });
   });
 
-  test("another round keeps why the Mac came back, and when", async () => {
+  test("another round keeps why the host came back, and when", async () => {
     const { h, token, runner } = await running();
     h.github.takeJob(runner.name);
     await h.reconciler.tick();
@@ -158,7 +158,7 @@ describe("reconciliation", () => {
     h.github.unreachable = false;
     await h.reconciler.tick();
     await exchange(h, token, { cause: "server_requested" });
-    expect(getPairedHost(h.db)!.reconcileState).toBe("complete");
+    expect(soleHost(h.db)!.reconcileState).toBe("complete");
     expect((await view(h)).contactEpisodes).toMatchObject([{ cause: "wake", restoredAt: back, reconciliation: { interrupted: 1 } }]);
     expect((await state(h, runner.id)).interruption).toMatchObject({ interrupted: true, cause: "mac_sleep" });
   });
@@ -166,7 +166,7 @@ describe("reconciliation", () => {
   test("without a list of containers to begin with, it is not complete", async () => {
     const { h, token } = await running();
     await exchange(h, token, { inventoryOk: false });
-    expect(getPairedHost(h.db)!.reconcileState).toBe("waiting_for_engine");
+    expect(soleHost(h.db)!.reconcileState).toBe("waiting_for_engine");
     expect(await h.json(h.worker("/poll", { workerVersion: "0.4.0", sessionId: SESSION, inventoryOk: true, runners: [] }, token))).toEqual({
       command: "resync",
     });
@@ -209,12 +209,12 @@ describe("a reconciliation overtaken by events", () => {
     const finish = await begun(h, token);
     h.clock.advance(61_000);
     await h.reconciler.tick();
-    expect(getPairedHost(h.db)!.reconcileState).toBe("required");
+    expect(soleHost(h.db)!.reconcileState).toBe("required");
     expect((await finish()).status).toBe(409);
     expect(gate(h)).toBe("reconciling");
   });
 
-  test("says that it is waiting for the engine when the Mac could not list its containers", async () => {
+  test("says that it is waiting for the engine when the host could not list its containers", async () => {
     const { h, token } = await ready();
     expect(await exchange(h, token, { inventoryOk: false }, { inventoryOk: false })).toMatchObject({ state: "waiting_for_engine" });
     expect(gate(h)).toBe("waiting_for_engine");

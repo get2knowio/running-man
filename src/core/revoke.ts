@@ -1,8 +1,8 @@
-/** Ending a pairing at once, whatever the Mac is doing (FR-028 to FR-030). Not reversible. */
-import { setDesiredCapacity } from "../db/capacity";
+/** Ending a pairing at once, whatever the host is doing (FR-028 to FR-030). Not reversible. */
+import { listCapacities, setDesiredCapacity } from "../db/capacity";
 import { appendRunnerEvent } from "../db/events";
 import { appendHostEvent } from "../db/host-events";
-import { getPairedHost, listRevokedHosts, revokeHost as revokeCredential } from "../db/hosts";
+import { getActiveHost, listRevokedHosts, revokeHost as revokeCredential } from "../db/hosts";
 import { ACTIVE_STATES, getRunner, isTerminal, listHostRunners, transition, updateRunner } from "../db/runners";
 import { AppError, type Core } from "./context";
 import { correlateJob, logState, repoName } from "./lifecycle";
@@ -11,11 +11,12 @@ import { errorMessage } from "./log";
 /** How long between attempts at a registration GitHub will not yet let go. */
 export const REVOKE_RETRY_MS = 60_000;
 
-const REASON = "host_revoked: The Mac was revoked. Its container is not confirmed removed.";
+const REASON = "host_revoked: The host was revoked. Its container is not confirmed removed.";
 
-export async function revokeHost(core: Core, operator: string, options: { confirmBusy: boolean }): Promise<void> {
-  const host = getPairedHost(core.db);
-  if (!host) throw new AppError(409, "host_not_paired", "No Mac is paired.");
+/** Revokes one host. Nothing of any other host is read or changed. */
+export async function revokeHost(core: Core, operator: string, hostId: string, options: { confirmBusy: boolean }): Promise<void> {
+  const host = getActiveHost(core.db, hostId);
+  if (!host) throw new AppError(404, "host_not_found", "No such host.");
   const unfinished = () => listHostRunners(core.db, host.id).filter((r) => !isTerminal(r.state));
   const busy = unfinished().filter((r) => r.state === "busy");
   if (busy.length && !options.confirmBusy) {
@@ -26,9 +27,12 @@ export async function revokeHost(core: Core, operator: string, options: { confir
   }
 
   const now = core.clock.now();
-  // One transaction: from here on nothing this Mac asks is answered.
+  // One transaction: from here on nothing this host asks is answered.
   core.db.transaction(() => {
-    setDesiredCapacity(core.db, host.id, { enabled: false }, operator, now, unfinished().length);
+    for (const capacity of listCapacities(core.db, host.id)) {
+      const occupied = unfinished().filter((r) => r.offering === capacity.offering).length;
+      setDesiredCapacity(core.db, host.id, capacity.offering, { enabled: false }, operator, now, occupied);
+    }
     revokeCredential(core.db, host.id, now, "revoked");
     for (const runner of unfinished()) {
       // A launch never claimed has nothing in GitHub and no container.
@@ -47,7 +51,11 @@ export async function revokeHost(core: Core, operator: string, options: { confir
     updateRunner(core.db, runner.id, { jobInterruptedAt: now, interruptionCause: "revoked" }, now);
     logState(core, runner.id);
   }
-  core.sent.clear();
+  // The resend throttle of this host's commands only.
+  for (const key of [...core.sent.keys()]) {
+    const id = key.slice(key.indexOf(":") + 1);
+    if (id === host.id || getRunner(core.db, id)?.hostId === host.id) core.sent.delete(key);
+  }
   core.bus.publish();
 
   for (const runner of busy) await lookForJob(core, runner.id);
@@ -65,7 +73,7 @@ async function lookForJob(core: Core, runnerId: string): Promise<void> {
   core.bus.publish();
 }
 
-/** Withdraws what revoked Macs still have registered. One GitHub calls busy is asked about again later. */
+/** Withdraws what revoked hosts still have registered. One GitHub calls busy is asked about again later. */
 export async function retryRevocations(core: Core): Promise<void> {
   for (const host of listRevokedHosts(core.db)) {
     for (const runner of listHostRunners(core.db, host.id)) {

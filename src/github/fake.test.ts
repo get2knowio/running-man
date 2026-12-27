@@ -181,4 +181,42 @@ describe("fake variables, jobs, installations and billing (006)", () => {
     expect(github.count("getVariable", "listRuns")).toBe(2);
     expect(github.count()).toBe(3);
   });
+  test("a workflow is dispatched only with Actions: write, only if it exists and has the trigger; its run is listed newest first by branch", async () => {
+    const github = new FakeGitHub();
+    let now = 1_000;
+    github.now = () => now;
+    const FILE = "runner-heartbeat.yml";
+    // As every App is created: it may read Actions and not write.
+    expect(await github.dispatchWorkflow(REPO, FILE, "main")).toEqual({ ok: false, failure: "not_permitted" });
+    github.grantActions("write");
+    expect(github.app.permissions.actions).toBe("write");
+    expect(await github.dispatchWorkflow(REPO, FILE, "main")).toEqual({ ok: false, failure: "gone" });
+    expect(await github.listWorkflowRuns(REPO, FILE, { branch: "main" })).toEqual({ ok: false, failure: "gone" });
+    github.addWorkflow("ci.yml", { dispatchable: false });
+    expect(await github.dispatchWorkflow(REPO, "ci.yml", "main")).toEqual({ ok: false, failure: "not_dispatchable" });
+    github.addWorkflow(FILE, { labels: ["self-hosted", "x"] });
+    expect(await github.listWorkflowRuns(REPO, FILE, { branch: "main" })).toEqual({ ok: true, value: [] });
+    expect(await github.dispatchWorkflow(REPO, FILE, "main")).toEqual({ ok: true });
+    const { runId, jobId } = github.dispatches[0]!;
+    expect(github.workflowJobs.get(jobId)).toMatchObject({ labels: ["self-hosted", "x"], status: "queued", workflowName: FILE });
+    expect(await github.listWorkflowRuns(REPO, FILE, { branch: "main" })).toEqual({ ok: true, value: [{ id: runId, status: "queued", conclusion: null, createdAt: 1_000, updatedAt: 1_000 }] });
+    expect(await github.listWorkflowRuns(REPO, FILE, { branch: "main", status: "success" })).toEqual({ ok: true, value: [] });
+    expect(await github.listWorkflowRuns(REPO, FILE, { branch: "other" })).toEqual({ ok: true, value: [] });
+    now = 31_000;
+    github.assign(jobId, { id: 5, name: "runner-5" });
+    github.complete(jobId);
+    expect(await github.listWorkflowRuns(REPO, FILE, { branch: "main", status: "success" })).toEqual({ ok: true, value: [{ id: runId, status: "completed", conclusion: "success", createdAt: 1_000, updatedAt: 31_000 }] });
+    // A later run that fails is the newest, and is not a success.
+    now = 60_000;
+    await github.dispatchWorkflow(REPO, FILE, "main");
+    github.complete(github.dispatches[1]!.jobId, "failure");
+    expect(await github.listWorkflowRuns(REPO, FILE, { branch: "main" })).toMatchObject({ value: [{ id: github.dispatches[1]!.runId, conclusion: "failure" }] });
+    expect(await github.listWorkflowRuns(REPO, FILE, { branch: "main", status: "success" })).toMatchObject({ value: [{ id: runId }] });
+    // A dispatch is a write, and the only writes here.
+    expect(github.writes().map((entry) => entry.method)).toEqual(["dispatchWorkflow", "dispatchWorkflow", "dispatchWorkflow", "dispatchWorkflow", "dispatchWorkflow"]);
+    // The job observer sees the dispatched run like any other.
+    expect(await github.listRuns(REPO, { completedSince: 0 })).toMatchObject({ value: [{ id: runId }, { id: github.dispatches[1]!.runId }] });
+    expect(await github.getDefaultBranch(REPO)).toEqual({ ok: true, value: "main" });
+    expect(await github.getDefaultBranch("octo/nowhere")).toEqual({ ok: false, failure: "gone" });
+  });
 });

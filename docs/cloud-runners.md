@@ -22,7 +22,9 @@ anyone, never starts, cancels or re-runs a job, and never talks to a provider.
 - **A change affects only jobs queued afterwards.** Jobs already queued keep the
   labels they were queued with; running jobs stay where they are.
 - **Own runners are the safe state.** "Own runners" means the variable does not
-  exist. A workflow then uses its own fallback, which names your runners.
+  exist. A workflow then uses its own fallback, which names your runners — on
+  whichever of your hosts carries the labels that fallback lists
+  ([several hosts](#several-hosts)).
 - **Pull requests from forks do not receive the variable.** They use the
   fallback: your own runners.
 - **Running Man cannot move, cancel or re-run a job.**
@@ -31,6 +33,11 @@ anyone, never starts, cancels or re-runs a job, and never talks to a provider.
   take over, and Running Man cannot see it.
 - **One repository.** This release switches the connected repository only.
   Spend figures from GitHub are for the whole account that owns it, and say so.
+
+If a workflow of yours is to choose between your own runners and a fallback
+**by itself**, from evidence that a runner is alive, see the
+[availability heartbeat](./availability-heartbeat.md). It is separate from the
+switch, and off by default.
 
 ## Moving an existing workflow
 
@@ -52,9 +59,12 @@ your variable name. A complete example is
 
 Things to know before you move a workflow:
 
-- **The fallback is your own runners' labels.** If you change the deployment
-  label in Settings, change the fallback in every workflow too. A fallback that
-  names labels nobody serves leaves jobs waiting in GitHub's queue.
+- **The fallback is each workflow's own choice among your own runners**: one
+  host by its label, or a kind of runner on any host
+  ([the table](./hosts.md#labels-how-a-workflow-asks-for-a-host)). If you change
+  a host's label on its card, change the fallback in every workflow that names
+  it. A fallback that names labels no host carries leaves jobs waiting in
+  GitHub's queue, listed on the dashboard as **No host offers this**.
 - **Pull requests from forks use the fallback**, so they run on your own
   runners whatever the switch says. If you do not want fork pull requests on
   your runners at all, exclude them with a job-level condition:
@@ -120,6 +130,33 @@ earlier, **do not re-create the App**:
 Without the permission the dashboard says what is missing and offers no
 destination. Runners, capacity, draining, recovery and evidence are unaffected.
 With read access only, the state is shown and changes are not offered.
+
+## Several hosts
+
+From 0.6.0 there may be several runner hosts, each with its own label and, per
+host, its own measured architecture.
+
+- **"Own runners" means every host's.** A job counts as asking for your own
+  runners when at least one host's runners carry every label it names — not
+  only when it names one exact list, as in 0.5.0. With one host and the four
+  labels of 0.5.0, every result is what it was.
+- **A destination's labels must not be labels your own runners would also
+  match.** A destination whose label list is contained in some host's five
+  labels is refused. If you pair or relabel a host so that it comes to carry an
+  existing destination's labels, the destination keeps its meaning and the
+  dashboard warns that the host serves those labels too.
+- **Switching back** leaves each workflow on its own fallback; Running Man does
+  not choose a host. When several hosts carry a fallback's labels, GitHub
+  chooses among them.
+- **The architecture confirmation** compares the destination's declared
+  architecture with every architecture measured on your hosts, and names them
+  all when they differ among themselves.
+- **Availability** is shown in all and per host, with the reason a host cannot
+  take a job now. A waiting job is listed with the hosts that could run it, or
+  as **No host offers this** when none carries its labels; Running Man cannot
+  serve or move such a job.
+- **Savings** are counted in total and per host, by the record of the runner
+  that ran each job — never by labels. A revoked host keeps its line.
 
 ## Destinations
 
@@ -192,7 +229,8 @@ it, and when it was last read.
 
 Running Man never switches because of load. The **Availability** card shows
 whether your own runners can take a job now, how many jobs wait for them, and
-which queued jobs nothing has picked up for more than two minutes.
+which queued jobs nothing has picked up for more than two minutes. With several
+hosts it says so for each ([several hosts](#several-hosts)).
 
 ## Spend
 
@@ -229,7 +267,8 @@ it has acted you can turn a destination on again, with a confirmation.
 The Spend page counts the jobs and minutes your own runners ran this month.
 Choose a destination to compare with, and it shows what those minutes would
 have cost at that destination's declared rate — **always an estimate**, with
-the rate used. Other runners may be faster or slower.
+the rate used. Other runners may be faster or slower. With several hosts the
+count and the estimate are also shown per host.
 
 ### Usage sources
 

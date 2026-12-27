@@ -3,7 +3,7 @@ import { MIN_RECONCILING_WORKER, supportsReconcile, VERSION } from "./version";
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.5.1");
+    expect(VERSION).toBe("0.6.0");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -18,6 +18,18 @@ describe("versions", () => {
     // What each runner is given travels as an optional part of the engine report (shared/protocol.test.ts).
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
     expect(supportsReconcile("0.5.0")).toBe(true);
+  });
+
+  test("0.6.0 asks nothing new of the worker either: a 0.4.0, 0.5.0 or 0.5.1 worker, which reports no offerings, is still given runners to start", () => {
+    // The pool of hosts (008) adds only optional fields to the protocol; the least worker that is served does not move.
+    expect(supportsReconcile("0.5.1")).toBe(true);
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(supportsReconcile("0.5.0")).toBe(true);
+  });
+
+  test("the availability heartbeat, which also arrives in 0.6.0, asks nothing of the worker: it is the server's alone", () => {
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(supportsReconcile("0.5.1")).toBe(true);
   });
 
   test.each([

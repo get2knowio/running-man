@@ -1,0 +1,26 @@
+# Copy to .github/workflows/ on the default branch of the trusted repository.
+#
+# Runs on any of your hosts that offers Linux x64 in a container: the three
+# labels below are carried by every such runner, whichever host it is on. To
+# run on one particular host, name its own label instead:
+#   runs-on: [self-hosted, <that host's label>]
+# See docs/hosts.md.
+name: Running Man x64 proof
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  proof:
+    runs-on: [self-hosted, linux, X64]
+    timeout-minutes: 5
+    steps:
+      - name: Assert native Linux x64
+        run: |
+          echo "$RUNNER_NAME $RUNNER_OS $RUNNER_ARCH"
+          echo "$(uname -s) $(uname -m)"
+          test "$RUNNER_OS" = "Linux"
+          test "$RUNNER_ARCH" = "X64"
+          test "$(uname -m)" = "x86_64"

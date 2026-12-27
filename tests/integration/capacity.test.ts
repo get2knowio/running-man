@@ -18,7 +18,7 @@ afterEach(async () => {
 
 async function deployment(limit = 2) {
   let h: Harness | null = null;
-  /** The Mac cannot reach the server: asleep, off the network, or the worker hung. */
+  /** The host cannot reach the server: asleep, off the network, or the worker hung. */
   const link = { down: false };
   const server = Bun.serve({
     port: 0,
@@ -79,7 +79,7 @@ async function deployment(limit = 2) {
     });
   };
 
-  /** Time passes: the reconciler ticks and the Mac keeps polling. */
+  /** Time passes: the reconciler ticks and the host keeps polling. */
   const settle = (condition: () => boolean | Promise<boolean>) =>
     until(async () => {
       current.clock.advance(50);
@@ -120,7 +120,11 @@ async function deployment(limit = 2) {
     });
   };
   const start = async (target: number) => {
-    await until(async () => (await pool()).localMax === limit && (await view(current)).host!.inContact);
+    // Until its worker has said what it offers and what it allows, there is nothing to enable.
+    await until(async () => {
+      const shown = await view(current);
+      return shown.capacity?.localMax === limit && shown.host!.inContact;
+    });
     return setCapacity(current, { enabled: true, target });
   };
 
@@ -150,7 +154,7 @@ async function deployment(limit = 2) {
 describe("two slots", () => {
   test("never more than two at once, and every job on a fresh runner", async () => {
     const d = await deployment();
-    expect((await d.start(3)).status).toBe(422);
+    expect((await d.start(3)).status).toBe(409);
     expect((await d.start(2)).status).toBe(200);
     for (let i = 0; i < 10; i++) expect((await d.start(2)).status).toBe(200);
     await d.idle(2);
@@ -227,7 +231,7 @@ describe("drain and resume", () => {
     expect(d.running()).toEqual([long!]);
     expect((await d.pool()).status).toBe("draining");
     expect(d.github().map((r) => r.name)).toEqual([long!]);
-    // The container goes first; what the Mac says about it arrives after.
+    // The container goes first; what the host says about it arrives after.
     await d.settle(async () => (await d.record(spare!)).state === "finished");
     expect((await d.record(spare!)).outcome).toBe("retired");
 
@@ -266,7 +270,7 @@ describe("drain and resume", () => {
     await d.start(2);
     await d.idle(2);
     const names = d.running();
-    // The Mac goes silent before it can be told anything, leaving its containers.
+    // The host goes silent before it can be told anything, leaving its containers.
     d.link.down = true;
     await setCapacity(d.h, { enabled: false });
     await d.settle(async () => d.github().length === 0);

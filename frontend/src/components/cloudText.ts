@@ -1,4 +1,4 @@
-import type { CloudEventView, CloudWarning, DestinationView, StateView, ValueView } from '../../../shared/cloud-view'
+import type { CloudEventView, CloudWarning, DestinationView, OwnReason, StateView, ValueView } from '../../../shared/cloud-view'
 import { formatTime } from './format'
 import { ARCH, BASIS, formatDuration, formatMoney } from './money'
 
@@ -68,6 +68,8 @@ export function warningText(warning: CloudWarning): string {
       return warning.reason === 'own_job_waiting'
         ? `A job has waited ${formatDuration(warning.waitedMs ?? 0)} for your own runners. A destination would take new jobs; this one stays where it is. Nothing was switched.`
         : 'Your own runners cannot take a job right now. A destination would take new jobs. Nothing was switched.'
+    case 'destination_also_served_by_host':
+      return `${warning.name} asks for labels that ${warning.hosts.map((host) => host.name).join(' and ')} also ${warning.hosts.length === 1 ? 'carries' : 'carry'} in full, so a job sent there can be taken by your own runner instead. Give the destination a label none of your hosts has.`
     case 'not_routed':
       return `${warning.jobs === 1 ? 'A job' : `${warning.jobs} jobs`} asked for a destination's labels while the switch read "own runners": the workflow named them itself.`
     case 'threshold':
@@ -138,6 +140,8 @@ export function eventText(event: CloudEventView, names: (id: string) => string):
       return withWho(`Installation on ${detail.account} accepted`)
     case 'repository_left_with_variable':
       return withWho('Repository changed while the variable was left as it was')
+    case 'heartbeat_changed':
+      return withWho(detail.enabled ? `Availability heartbeat on: ${detail.workflow} on ${detail.ref}, every ${detail.intervalMinutes} minutes${detail.label ? `, for hosts that carry ${detail.label}` : ''}` : 'Availability heartbeat turned off')
     default:
       return withWho(event.type.replaceAll('_', ' '))
   }
@@ -150,4 +154,28 @@ export function observationText(completeSince: number | null, behindSince: numbe
     return `Incomplete: jobs have not all been looked at since ${formatTime(behindSince)}, so some may be missing. Jobs before ${formatTime(completeSince)} were not observed either.`
   }
   return `Complete since ${formatTime(completeSince)}; incomplete before that: jobs before then were not all observed.`
+}
+
+/** Why one host cannot take a job now. */
+export const OWN_REASON: Record<OwnReason, string> = {
+  not_paired: 'nothing has registered',
+  not_in_contact: 'out of contact',
+  reconciling: 'being reconciled',
+  pool_off: 'not started',
+  draining: 'draining',
+  held: 'launches are held',
+  all_busy: 'every runner is busy or still starting',
+  nothing_offered: 'it offers nothing this release can run',
+}
+
+/** Why none of the hosts can: the reason of the host that is nearest to taking one. */
+export const POOL_REASON: Record<OwnReason, string> = {
+  not_paired: 'nothing has registered',
+  not_in_contact: 'no host is in contact',
+  reconciling: 'the hosts are being reconciled',
+  pool_off: 'nothing is started',
+  draining: 'the hosts are draining',
+  held: 'launches are held',
+  all_busy: 'every runner is busy or still starting',
+  nothing_offered: 'no host offers anything this release can run',
 }

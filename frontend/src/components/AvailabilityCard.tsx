@@ -1,20 +1,11 @@
-import type { CloudView, OwnReason } from '../../../shared/cloud-view'
+import type { CloudView } from '../../../shared/cloud-view'
 import { cloudApi, type CloudApi } from '../api/cloud'
 import { useAppState } from '../context/appStateStore'
 import { useCloud } from '../context/useCloud'
-import { observationText } from './cloudText'
+import { observationText, OWN_REASON, POOL_REASON } from './cloudText'
 import { formatTime } from './format'
+import HeartbeatLine from './HeartbeatLine'
 import UnservedJobs from './UnservedJobs'
-
-const REASON: Record<OwnReason, string> = {
-  not_paired: 'no Mac is paired',
-  not_in_contact: 'the Mac is out of contact',
-  reconciling: 'the pool is being reconciled with the Mac',
-  pool_off: 'the pool is not started',
-  draining: 'the pool is draining',
-  held: 'launches are held',
-  all_busy: 'every runner is busy or still starting',
-}
 
 /** Whether the own runners can take work, and which jobs nobody is picking up. It reports; it switches nothing. */
 export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi }) {
@@ -35,19 +26,33 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
           </h2>
         </div>
         <span className={`status ${availability.ownCanTakeWork ? 'status-success' : 'status-warning'}`}>
-          {availability.ownCanTakeWork ? `${availability.idle} idle` : REASON[availability.reason ?? 'all_busy']}
+          {availability.ownCanTakeWork ? `${availability.idle} idle` : POOL_REASON[availability.reason ?? 'all_busy']}
         </span>
       </div>
       <div className="card-body">
         <p role="status">
           {availability.ownCanTakeWork
             ? `${availability.idle} ${availability.idle === 1 ? 'runner is' : 'runners are'} idle.`
-            : `Not now: ${REASON[availability.reason ?? 'all_busy']}.`}{' '}
+            : `Not now: ${POOL_REASON[availability.reason ?? 'all_busy']}.`}{' '}
           {availability.waiting === 0
             ? 'No job is waiting for them.'
             : `${availability.waiting} ${availability.waiting === 1 ? 'job is' : 'jobs are'} waiting for them${availability.oldestWaitingSince ? `, the oldest since ${formatTime(availability.oldestWaitingSince)}` : ''}.`}
         </p>
+        {availability.hosts.length > 1 && (
+          <ul aria-label="Each host">
+            {availability.hosts.map((host) => (
+              <li key={host.hostId}>
+                {host.name}: {host.canTakeWork ? `${host.idle} idle` : `cannot take a job now — ${OWN_REASON[host.reason ?? 'all_busy']}`}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p>
+          When several idle runners carry every label a job names, GitHub chooses among them. Running Man does not choose, and
+          does not predict.
+        </p>
         <p>Running Man never switches by itself because of this. It shows it, and you decide.</p>
+        <HeartbeatLine heartbeat={snapshot.heartbeat} />
         {detail && (
           <>
             <UnservedJobs jobs={detail.unservedJobs} title="Jobs waiting more than two minutes" empty="None." />

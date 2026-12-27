@@ -6,8 +6,9 @@ import { afterAll, describe, expect, test } from "bun:test";
 import type { GitHubPort } from "../../src/github/client";
 import type { FakeGitHub } from "../../src/github/fake";
 import { getCloudSettings } from "../../src/db/cloud";
-import { addDestination, choose, cloud, cloudHarness, cloudReady, eventTypes, HOSTED, OWN_LABELS, PROVIDER, refresh, run, takeElsewhere, VARIABLE } from "../cloud-support";
-import { bringUp, createHarness, enable, pollMac, ready, report, selectRepo, setCapacity, view, type Harness } from "../support";
+import { getJob } from "../../src/db/jobs";
+import { addDestination, choose, cloud, cloudHarness, cloudReady, eventTypes, HOSTED, OWN_LABELS, PROVIDER, refresh, run, spend, takeElsewhere, takeWithOwnRunner, VARIABLE } from "../cloud-support";
+import { bringUp, createHarness, enable, pairHost, pairHosts, pollMac, ready, report, selectRepo, setCapacity, view, type Harness } from "../support";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -207,6 +208,8 @@ describe("the switch (US1)", () => {
   test("an upgrade writes nothing: a variable somebody set before is read, shown and left", async () => {
     const h = track(createHarness());
     await selectRepo(h);
+    // The Mac that was paired before the upgrade: its runners carry every label the variable names.
+    await pairHost(h);
     h.github.grantVariables("write");
     h.github.changeOutside(VARIABLE, JSON.stringify(OWN_LABELS));
     await run(h, HOUR);
@@ -248,7 +251,7 @@ describe("the request budget over a day (SC-017)", () => {
           const job = h.github.queueJob(minute % 2 ? HOSTED.labels : ["label-nobody-serves"]);
           setTimeoutOnClock.push({ at: h.clock.now() + 15 * MIN, run: () => (takeElsewhere(h, job), h.github.complete(job)) });
         }
-        // Two ticks a minute: the feature's own steps are a minute apart, and the Mac stays in contact.
+        // Two ticks a minute: the feature's own steps are a minute apart, and the host stays in contact.
         for (let step = 0; step < 2; step++) {
           h.clock.advance(30_000);
           for (const due of setTimeoutOnClock.filter((entry) => entry.at <= h.clock.now())) {
@@ -285,4 +288,169 @@ describe("the request budget over a day (SC-017)", () => {
     expect(count(before, ["getVariable", "setVariable", "deleteVariable", "organizationBillingUsage"])).toEqual({ getVariable: 0, setVariable: 0, deleteVariable: 0, organizationBillingUsage: 0 });
     expect(before.filter((entry) => CLOUD.includes(entry.method)).length).toBeLessThanOrEqual(24 * 600);
   }, 60_000);
+});
+
+describe("several hosts (008 US4)", () => {
+  /** An ARM64 Mac and an x64 Linux host, each with one idle runner, and the switch readable and writable. */
+  async function twoHosts() {
+    const h = track({ h: createHarness() }).h;
+    await selectRepo(h);
+    const hosts = await pairHosts(h, ["mac", "linux-x64"]);
+    const up = new Map<string, Array<{ id: string; name: string }>>();
+    for (const host of hosts) {
+      await enable(h, host.token, 1, 1, host.hostId);
+      up.set(host.hostId, await bringUp(h, host.token));
+    }
+    h.github.grantVariables("write");
+    await refresh(h);
+    /** Time passes with every host that is not `silent` in contact. */
+    const pass = async (ms: number, silent: string[] = []) => {
+      for (let elapsed = 0; elapsed < ms; elapsed += 10_000) {
+        h.clock.advance(10_000);
+        for (const host of hosts) if (!silent.includes(host.hostId)) await pollMac(h, host.token, 1, up.get(host.hostId)!.map((runner) => runner.id));
+        await h.reconciler.tick();
+      }
+    };
+    return { h, hosts, up, pass, arm: hosts[0]!, x64: hosts[1]! };
+  }
+
+  test("four queued jobs are classified by what own runners carry: any host, one kind, one host, and nobody", async () => {
+    const { h, pass, arm, x64 } = await twoHosts();
+    const any = h.github.queueJob(["self-hosted", "linux"]);
+    const kind = h.github.queueJob(["self-hosted", "linux", "X64"]);
+    const one = h.github.queueJob(["self-hosted", arm.deploymentLabel]);
+    const nobody = h.github.queueJob(["self-hosted", "macOS", "ARM64"]);
+    await pass(MIN);
+    expect([any, kind, one].map((id) => getJob(h.db, id)!.askedFor)).toEqual(["own", "own", "own"]);
+    expect(getJob(h.db, nobody)!.askedFor).toBe("other");
+    const shown = await cloud(h);
+    expect(shown.ownLabelSets).toEqual([
+      { hostId: arm.hostId, hostName: "host-a", offering: "linux/arm64/docker-container", labels: ["self-hosted", "linux", "ARM64", "docker-container", arm.deploymentLabel] },
+      { hostId: x64.hostId, hostName: "host-b", offering: "linux/x64/docker-container", labels: ["self-hosted", "linux", "X64", "docker-container", x64.deploymentLabel] },
+    ]);
+    expect(shown.availability).toMatchObject({ ownCanTakeWork: true, idle: 2, waiting: 3, hosts: [{ name: "host-a", canTakeWork: true, idle: 1 }, { name: "host-b", canTakeWork: true, idle: 1 }] });
+  });
+
+  test("a job nobody offers is listed after two minutes and not before, with its labels, its wait and its link, and nothing is done to it", async () => {
+    const { h, pass } = await twoHosts();
+    const nobody = h.github.queueJob(["self-hosted", "macOS", "ARM64"], { workflowName: "ios" });
+    const writes = h.github.writes().length;
+    await pass(MIN + 50_000);
+    expect((await cloud(h)).unservedJobs).toEqual([]);
+    await pass(20_000);
+    const listed = (await cloud(h)).unservedJobs;
+    expect(listed).toEqual([
+      {
+        jobId: nobody,
+        labels: ["self-hosted", "macOS", "ARM64"],
+        askedFor: "other",
+        askedForName: null,
+        workflowName: "ios",
+        since: expect.any(Number),
+        waitedMs: expect.any(Number),
+        url: expect.stringContaining(`/job/${nobody}`),
+        eligible: [],
+        noHostOffers: true,
+      },
+    ]);
+    expect(listed[0]!.waitedMs).toBeGreaterThanOrEqual(2 * MIN);
+    // It is neither served nor moved: nothing is written, nothing is started for it.
+    await pass(5 * MIN);
+    expect(h.github.writes().slice(writes)).toEqual([]);
+    expect(h.github.workflowJobs.get(nobody)).toMatchObject({ status: "queued", runnerId: null });
+  });
+
+  test("a job whose hosts cannot take it names each eligible host with its own reason", async () => {
+    const { h, pass, arm, x64, up } = await twoHosts();
+    // Both ARM64-capable and x64 hosts are eligible for a Linux job; one is drained and the other falls silent.
+    expect((await h.operator("PUT", `/api/hosts/${arm.hostId}/capacity`, { drain: true })).status).toBe(200);
+    const [idle] = up.get(arm.hostId)!;
+    await pollMac(h, arm.token, 1, [idle!.id]);
+    await report(h, arm.token, idle!.id, { type: "container_exited", exitCode: 0 });
+    await report(h, arm.token, idle!.id, { type: "cleanup", containerRemoved: true });
+    up.set(arm.hostId, []);
+    const waiting = h.github.queueJob(["self-hosted", "linux"]);
+    await pass(3 * MIN, [x64.hostId]);
+    const shown = await cloud(h);
+    const job = shown.unservedJobs.find((candidate) => candidate.jobId === waiting)!;
+    expect(job.noHostOffers).toBe(false);
+    expect(job.eligible).toEqual([
+      { hostId: arm.hostId, name: "host-a", reason: "pool_off" },
+      { hostId: x64.hostId, name: "host-b", reason: "not_in_contact" },
+    ]);
+    expect(shown.availability).toMatchObject({ ownCanTakeWork: false, idle: 0 });
+    expect(shown.availability.hosts.map((host) => [host.name, host.canTakeWork, host.reason])).toEqual([
+      ["host-a", false, "pool_off"],
+      ["host-b", false, "not_in_contact"],
+    ]);
+    // A job for the x64 kind names only the host of that kind.
+    const forKind = h.github.queueJob(["self-hosted", "linux", "X64"]);
+    await pass(3 * MIN, [x64.hostId]);
+    expect((await cloud(h)).unservedJobs.find((candidate) => candidate.jobId === forKind)!.eligible.map((host) => host.name)).toEqual(["host-b"]);
+  });
+
+  test("the architecture confirmation names every architecture the hosts measured", async () => {
+    const { h } = await twoHosts();
+    const id = await addDestination(h, PROVIDER);
+    const refused = await choose(h, id);
+    expect(refused.status).toBe(409);
+    const body = (await refused.json()) as { needed: string[]; details: Array<Record<string, any>> };
+    expect(body.needed).toEqual(["architecture_changes"]);
+    expect(body.details).toEqual([
+      { code: "architecture_changes", from: { arch: "arm64 and x64", basis: "measured", archs: ["arm64", "x64"] }, to: { arch: "arm64", basis: "declared" } },
+    ]);
+    expect((await choose(h, id, { confirm: ["architecture_changes"] })).status).toBe(200);
+    expect(h.github.variable(VARIABLE)).toBe(JSON.stringify(PROVIDER.labels));
+  });
+
+  test("a destination whose labels a host's runners all carry is refused, and one that only overlaps is not", async () => {
+    const { h, arm } = await twoHosts();
+    for (const labels of [["self-hosted", "linux"], ["self-hosted", "linux", "X64"], [arm.deploymentLabel], ["SELF-HOSTED", "Linux", "arm64"]]) {
+      const res = await h.operator("POST", "/api/cloud/destinations", { ...PROVIDER, name: `d-${labels.length}-${labels[0]}`, labels });
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ error: "invalid_destination", field: "labels", reason: "not_distinct" });
+    }
+    await addDestination(h, { ...PROVIDER, labels: ["self-hosted", "linux", "provider-pool"] });
+    expect((await cloud(h)).warnings.filter((warning) => warning.code === "destination_also_served_by_host")).toEqual([]);
+  });
+
+  test("minutes on own runners and the saving are counted per host, and add up to the total", async () => {
+    const { h, pass, arm, x64, up } = await twoHosts();
+    const hosted = await addDestination(h, { ...HOSTED, rateMicrosPerMinute: 8_000 });
+    expect((await h.operator("PUT", "/api/cloud/settings", { comparisonDestinationId: hosted })).status).toBeLessThan(500);
+    const onArm = h.github.queueJob(["self-hosted", "linux", "ARM64"]);
+    const onX64 = h.github.queueJob(["self-hosted", x64.deploymentLabel]);
+    await pass(MIN);
+    takeWithOwnRunner(h, onArm, up.get(arm.hostId)![0]!.name);
+    takeWithOwnRunner(h, onX64, up.get(x64.hostId)![0]!.name);
+    await pass(2 * MIN);
+    h.github.complete(onArm);
+    h.github.completeJob(up.get(arm.hostId)![0]!.name);
+    await pass(3 * MIN);
+    h.github.complete(onX64);
+    h.github.completeJob(up.get(x64.hostId)![0]!.name);
+    await pass(MIN);
+    expect([getJob(h.db, onArm), getJob(h.db, onX64)].map((job) => [job!.askedFor, job!.ownHostId, job!.minutes])).toEqual([
+      ["own", arm.hostId, 2],
+      ["own", x64.hostId, 5],
+    ]);
+    const own = (await spend(h)).ownRunners;
+    expect(own).toMatchObject({ jobs: 2, minutes: 7 });
+    expect(own.byHost.map((line) => [line.name, line.revoked, line.jobs, line.minutes])).toEqual([
+      ["host-a", false, 1, 2],
+      ["host-b", false, 1, 5],
+    ]);
+    expect(own.byHost.reduce((sum, line) => sum + line.minutes, 0)).toBe(own.minutes);
+    if (own.savingMicros !== null) expect(own.byHost.reduce((sum, line) => sum + (line.savingMicros ?? 0), 0)).toBe(own.savingMicros);
+
+    // A revoked host's minutes stay counted, under its name.
+    expect((await h.operator("POST", `/api/hosts/${x64.hostId}/revoke`, { confirm: true, confirmBusy: true })).status).toBe(200);
+    await pass(MIN, [x64.hostId]);
+    const after = (await spend(h)).ownRunners;
+    expect(after.minutes).toBe(7);
+    expect(after.byHost.map((line) => [line.name, line.revoked, line.minutes])).toEqual([
+      ["host-a", false, 2],
+      ["host-b", true, 5],
+    ]);
+  });
 });

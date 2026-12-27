@@ -1,13 +1,19 @@
-/** The early native-ARM64 check: measured on the Mac, judged here (research R10). Never a substitute for a launch's own. */
+/**
+ * The early native check of one offering: measured on the host, judged here for that offering's
+ * architecture (004 research R10; 008 FR-019). Never a substitute for a launch's own.
+ */
 import { CHECK_RESEND_MS, classify } from "../../shared/recovery";
 import type { ChecksRequest } from "../../shared/protocol";
 import { parseIsolation } from "../../shared/isolation";
-import { evaluate, parseFacts } from "../../shared/verification";
+import { evaluateNative, parseFacts } from "../../shared/verification";
 import { appendHostEvent } from "../db/host-events";
 import { storeCheck, storeIsolation, requestCheck, type Host } from "../db/hosts";
 import { getSettings } from "../db/settings";
 import { AppError, type Core } from "./context";
 import { applyVerdict, isImageUnread, noteCheckPassed, noteUnreadImage } from "./hold";
+import { isKnown } from "../../shared/offerings";
+import { archOfOffering, offeringState, primaryOffering } from "./offerings";
+import { noteHostOs } from "./reconcile";
 
 export function recordCheck(core: Core, host: Host, body: Record<string, unknown>): void {
   const { imageRef, trigger } = body as Partial<ChecksRequest>;
@@ -15,19 +21,30 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
     throw new AppError(400, "invalid_request", "Send `imageRef`, `verification` and `trigger`.");
   }
   const now = core.clock.now();
+  // A worker older than 0.6.0 names no offering: it measured the only one it has.
+  const named = (body as Partial<ChecksRequest>).offering;
+  const offering = typeof named === "string" ? named.toLowerCase() : primaryOffering(core.db, host.id);
+  const state = offeringState(core.db, host.id, offering);
+  // What this release cannot judge is not judged.
+  if (!isKnown(offering)) throw new AppError(409, "offering_not_supported", "This host is not asked to check that offering.");
+  // A check of something the host does not offer is kept and shown — it is how an operator sees why
+  // the host offers nothing (an engine or a machine of another architecture) — and decides nothing:
+  // there is no desired state for it, and nothing is started for what is not offered.
+  const offered = state !== null;
   // Measured for an image that is no longer the configured one: ask again.
   if (imageRef !== getSettings(core.db).runnerImage) return requestCheck(core.db, host.id, now);
 
   const facts = parseFacts(body.verification);
   if (facts.image.ref !== imageRef) facts.errors.push({ check: "image", message: "measured another image" });
-  const verdict = evaluate(facts);
+  noteHostOs(core, host, facts.host);
+  const verdict = evaluateNative(archOfOffering(offering), facts);
   const before = host.lastCheck?.imageRef === imageRef ? host.lastCheck.facts.image.id : null;
   // A failure that may pass by itself is asked about again.
   const reason = verdict.reasons[0];
   let again: number | null = null;
-  if (reason && isImageUnread(reason)) again = noteUnreadImage(core, host.id, reason, facts.image.id);
+  if (reason && isImageUnread(reason) && offered) again = noteUnreadImage(core, host.id, offering, reason, facts.image.id);
   else if (reason && classify(reason.code) === "transient") again = now + CHECK_RESEND_MS;
-  storeCheck(core.db, host.id, { imageRef, facts, trigger }, now, again);
+  storeCheck(core.db, host.id, { imageRef, facts, trigger, ...(typeof named === "string" ? { offering } : {}) }, now, again);
   core.sent.delete(`check:${host.id}`);
   // Recorded and shown; it decides nothing. How many runners run together is the operator's choice.
   const isolation = parseIsolation(body.isolation);
@@ -44,12 +61,15 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
   appendHostEvent(core.db, host.id, verdict.pass ? "check_passed" : "check_failed", now, {
     imageRef,
     imageId: facts.image.id,
+    ...(typeof named === "string" ? { offering } : {}),
     ...(isolation ? { isolation: isolation.result } : {}),
     ...(verdict.pass ? {} : { code: verdict.reasons[0]!.code, observed: verdict.reasons[0]!.observed }),
   });
   core.log[verdict.pass ? "info" : "warn"]("preflight", { hostId: host.id, pass: verdict.pass, code: verdict.reasons[0]?.code });
-  if (verdict.pass) noteCheckPassed(core, host.id);
-  applyVerdict(core, host, verdict, facts.image.id);
+  if (offered) {
+    if (verdict.pass) noteCheckPassed(core, host.id, offering);
+    applyVerdict(core, host, offering, verdict, facts.image.id);
+  }
   core.bus.publish();
   core.kick();
 }

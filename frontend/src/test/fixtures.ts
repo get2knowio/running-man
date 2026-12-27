@@ -1,7 +1,8 @@
 import type { CloudSummary, CloudView, DestinationView, SpendView, DestinationSpend, StateView } from '../../../shared/cloud-view'
 import { PERMISSIONS_NEEDED, type PermissionComparison } from '../../../shared/cloud'
+import type { HeartbeatSetting, HeartbeatView } from '../../../shared/heartbeat'
 import type { Figure } from '../../../shared/spend'
-import type { CapacityView, RunnerView, Snapshot } from '../../../shared/snapshot'
+import type { CapacityView, HostView, OfferingView, RunnerView, Snapshot } from '../../../shared/snapshot'
 import type { CloudApi, InstallationsView } from '../api/cloud'
 
 export function capacityView(overrides: Partial<CapacityView> = {}): CapacityView {
@@ -37,7 +38,8 @@ export function runnerView(overrides: Partial<RunnerView> = {}): RunnerView {
     hostId: 'host_1',
     hostName: 'Build Mac',
     repoFullName: 'octo/private-repo',
-    labels: ['self-hosted', 'linux', 'ARM64', 'running-man-mac'],
+    labels: ['self-hosted', 'linux', 'ARM64', 'docker-container', 'running-man-mac'],
+    offering: 'linux/arm64/docker-container',
     runnerOs: 'linux',
     runnerArch: 'arm64',
     executionMethod: 'docker-container',
@@ -66,46 +68,118 @@ export function runnerView(overrides: Partial<RunnerView> = {}): RunnerView {
   }
 }
 
+export function offeringView(overrides: Partial<OfferingView> = {}): OfferingView {
+  return {
+    offering: 'linux/arm64/docker-container',
+    os: 'linux',
+    arch: 'arm64',
+    method: 'docker-container',
+    labels: ['self-hosted', 'linux', 'ARM64', 'docker-container', 'running-man-mac'],
+    known: true,
+    withdrawnAt: null,
+    offeringMax: null,
+    source: 'reported',
+    capacity: capacityView(),
+    ...overrides,
+  }
+}
+
+/** A Linux x64 offering, as a second host reports it. */
+export const x64Offering = (overrides: Partial<OfferingView> = {}): OfferingView =>
+  offeringView({
+    offering: 'linux/x64/docker-container',
+    arch: 'x64',
+    labels: ['self-hosted', 'linux', 'X64', 'docker-container', 'running-man-2'],
+    ...overrides,
+  })
+
+/**
+ * One paired host. `capacity` is a shorthand for the capacity of its one offering (null: it has
+ * reported no offering yet).
+ */
+export function hostView(overrides: Partial<HostView> & { capacity?: CapacityView | null } = {}): HostView {
+  const { capacity, ...rest } = overrides
+  return {
+    id: 'host_1',
+    name: 'Build Mac',
+    deploymentLabel: 'running-man-mac',
+    extraLabels: [],
+    sharedLabels: [],
+    kind: 'paired',
+    os: 'darwin',
+    maximum: { value: 1, setOn: 'host', known: true },
+    offerings: capacity === null ? [] : [offeringView(capacity ? { capacity } : {})],
+    counts: { records: { active: 0, at: 1 }, github: null, host: null, agree: null },
+    recovery: { contactEpisodes: [], unrecognised: { containers: [], registrations: [] } },
+    worker: { version: '0.6.0', match: true, supported: true },
+    displayName: 'Build Mac',
+    model: 'Mac14,12',
+    chip: 'Apple M2',
+    osVersion: '15.1',
+    hwArch: 'arm64',
+    workerVersion: '0.6.0',
+    pairedAt: 1,
+    lastSeenAt: 1,
+    inContact: true,
+    maxRunners: 1,
+    maxRunnersKnown: true,
+    architecture: { value: 'arm64', source: 'pairing', verifiedAt: 1 },
+    engine: { available: true, observed: 'local, linux/aarch64', reason: null, reportedAt: 1 },
+    perRunner: { cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: true },
+    reconcile: { state: 'complete', reason: null, since: null },
+    lastCheck: null,
+    isolation: { result: 'isolated', observed: 'same network: connection refused (the peer answered); other network: no answer (timed out)', at: 1 },
+    ...rest,
+  }
+}
+
+/** A second host: a Linux x64 machine with its own name and label. */
+export const linuxHost = (overrides: Partial<HostView> & { capacity?: CapacityView | null } = {}): HostView =>
+  hostView({
+    id: 'host_2',
+    name: 'rack-01',
+    deploymentLabel: 'running-man-2',
+    os: 'linux',
+    displayName: 'rack-01',
+    model: 'x86_64',
+    chip: 'Intel(R) Xeon(R)',
+    osVersion: 'Debian GNU/Linux 12',
+    hwArch: 'x86_64',
+    architecture: { value: 'x86_64', source: 'pairing', verifiedAt: 1 },
+    engine: { available: true, observed: 'local, linux/x86_64', reason: null, reportedAt: 1 },
+    offerings: [x64Offering(overrides.capacity ? { capacity: overrides.capacity } : {})],
+    ...overrides,
+  })
+
 export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
+  const hosts = overrides.hosts ?? [hostView()]
   return {
     operator: 'alice',
     github: { appCreated: true, connected: true, owner: 'octo', accessOk: true, missing: [], installations: { count: 1, approvalPending: false } },
     repo: { id: 1, fullName: 'octo/private-repo' },
-    settings: { deploymentLabel: 'running-man-mac', runnerImage: 'ghcr.io/actions/actions-runner:latest' },
-    host: {
-      id: 'host_1',
-      displayName: 'Build Mac',
-      model: 'Mac14,12',
-      chip: 'Apple M2',
-      osVersion: '15.1',
-      hwArch: 'arm64',
-      workerVersion: '0.4.0',
-      pairedAt: 1,
-      lastSeenAt: 1,
-      inContact: true,
-      maxRunners: 1,
-      maxRunnersKnown: true,
-      architecture: { value: 'arm64', source: 'pairing', verifiedAt: 1 },
-      engine: { available: true, observed: 'local, linux/aarch64', reason: null, reportedAt: 1 },
-      perRunner: { cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: true },
-      reconcile: { state: 'complete', reason: null, since: null },
-      lastCheck: null,
-      isolation: { result: 'isolated', observed: 'same network: connection refused (the peer answered); other network: no answer (timed out)', at: 1 },
-    },
-    capacity: capacityView(),
+    settings: { defaultDeploymentLabel: 'running-man-mac', runnerImage: 'ghcr.io/actions/actions-runner:latest' },
+    hosts,
+    pool: { hosts: hosts.length, hostCeiling: 16, runners: { wanted: 0, idle: 0, busy: 0 } },
     runners: [],
     recentRunners: [],
-    versions: { server: '0.4.0', worker: '0.4.0', match: true, workerSupported: true },
-    counts: null,
-    contactEpisodes: [],
-    unrecognised: { containers: [], registrations: [] },
+    versions: { server: '0.6.0' },
     lastRevocation: null,
     cloud: cloudSummary(),
+    heartbeat: heartbeatView(),
     ...overrides,
   }
 }
 
 export const NOW = 1_700_000_000_000
+
+/** Off, as it is until an operator turns it on. */
+export function heartbeatView(overrides: Partial<HeartbeatView> = {}): HeartbeatView {
+  return { setting: null, status: 'off', reason: null, everyHost: true, lastDispatchedAt: null, lastSuccessAt: null, checkedAt: null, nextAttemptAt: null, permission: 'granted', ...overrides }
+}
+
+export function heartbeatSetting(overrides: Partial<HeartbeatSetting> = {}): HeartbeatSetting {
+  return { enabled: true, workflow: 'runner-heartbeat.yml', ref: 'main', refIsDefault: false, intervalMinutes: 10, label: null, changedBy: 'alice', changedAt: NOW - 3_600_000, ...overrides }
+}
 
 export function stateView(overrides: Partial<StateView> = {}): StateView {
   return {
@@ -131,7 +205,14 @@ export function cloudSummary(overrides: Partial<CloudSummary> = {}): CloudSummar
     pending: null,
     switchBack: null,
     warnings: [],
-    availability: { ownCanTakeWork: true, reason: null, idle: 1, waiting: 0, oldestWaitingSince: null },
+    availability: {
+      ownCanTakeWork: true,
+      reason: null,
+      idle: 1,
+      hosts: [{ hostId: 'host_1', name: 'Build Mac', canTakeWork: true, reason: null, idle: 1 }],
+      waiting: 0,
+      oldestWaitingSince: null,
+    },
     unserved: 0,
     spend: { period: '2023-11', totalMicros: null, budgetMicros: null, includesEstimate: false, incomplete: false, readAt: null },
     ...overrides,
@@ -157,7 +238,9 @@ export function destinationView(overrides: Partial<DestinationView> = {}): Desti
 }
 
 export const permissions = (statuses: Partial<Record<string, PermissionComparison['status']>> = {}): PermissionComparison[] =>
-  PERMISSIONS_NEEDED.map((need) => ({ ...need, status: statuses[need.key] ?? (need.group === 'spend' ? 'not_requested' : 'granted') }))
+  // `heartbeat:actions` names the heartbeat's need apart from the runners' need of the same permission.
+  // The two optional groups are not requested, as for every App Running Man creates.
+  PERMISSIONS_NEEDED.map((need) => ({ ...need, status: statuses[`${need.group}:${need.key}`] ?? (need.group === 'heartbeat' ? undefined : statuses[need.key]) ?? (need.group === 'spend' || need.group === 'heartbeat' ? 'not_requested' : 'granted') }))
 
 export function cloudView(overrides: Partial<CloudView> = {}): CloudView {
   return {
@@ -166,8 +249,8 @@ export function cloudView(overrides: Partial<CloudView> = {}): CloudView {
     repository: 'octo/private-repo',
     variableName: 'RUNNING_MAN_RUNS_ON',
     workflowLine: `runs-on: \${{ fromJSON(vars.RUNNING_MAN_RUNS_ON || '["self-hosted","linux","ARM64","running-man-mac"]') }}`,
-    ownLabels: ['self-hosted', 'linux', 'ARM64', 'running-man-mac'],
-    ownMeasuredArch: 'arm64',
+    ownLabelSets: [{ hostId: 'host_1', hostName: 'Build Mac', offering: 'linux/arm64/docker-container', labels: ['self-hosted', 'linux', 'ARM64', 'docker-container', 'running-man-mac'] }],
+    ownMeasuredArchs: ['arm64'],
     permissions: permissions(),
     pendingDetail: null,
     switchBackDetail: null,
@@ -236,7 +319,7 @@ export function spendView(overrides: Partial<SpendView> = {}): SpendView {
     thresholds: [50, 80, 100],
     action: 'warn',
     crossed: [],
-    ownRunners: { jobs: 40, minutes: 310, comparison: null, savingMicros: null, basis: 'estimate', completeSince: NOW - 86_400_000, behindSince: null, observedAt: NOW - 60_000 },
+    ownRunners: { jobs: 40, minutes: 310, comparison: null, savingMicros: null, byHost: [], basis: 'estimate', completeSince: NOW - 86_400_000, behindSince: null, observedAt: NOW - 60_000 },
     ...overrides,
   }
 }

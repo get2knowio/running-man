@@ -20,7 +20,7 @@ import { createAuthRouter } from "./routes/auth";
 import { createGitHubAppRouter } from "./routes/github-app";
 import { createWorkerRouter } from "./routes/worker";
 import { appendHostEvent } from "./db/host-events";
-import { getPairedHost, markAllReconcileRequired } from "./db/hosts";
+import { listActiveHosts, markAllReconcileRequired } from "./db/hosts";
 
 export interface AppDeps extends CoreDeps {
   pollHoldMs?: number;
@@ -32,10 +32,9 @@ export interface AppDeps extends CoreDeps {
 
 export function createApp(deps: AppDeps) {
   const core = createCore(deps);
-  // A restart is a loss of contact seen from here: nothing starts until the Mac has reported.
+  // A restart is a loss of contact seen from here: nothing starts until the host has reported.
   markAllReconcileRequired(core.db);
-  const paired = getPairedHost(core.db);
-  if (paired) appendHostEvent(core.db, paired.id, "server_started", core.clock.now());
+  for (const host of listActiveHosts(core.db)) appendHostEvent(core.db, host.id, "server_started", core.clock.now());
   const auth = createOperatorAuth(core);
   const app = new Hono();
 

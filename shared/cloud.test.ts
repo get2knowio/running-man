@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  anyOwnContains,
   classifyLabels,
   comparePermissions,
   confirmationsFor,
+  containsLabels,
   deriveState,
   isValidVariableName,
   parseVariableValue,
@@ -15,7 +17,11 @@ import {
   type VariableReading,
 } from "./cloud";
 
-const OWN = ["self-hosted", "linux", "ARM64", "running-man-mac"];
+/** The four labels a 0.5.0 workflow names. */
+const OWN_4 = ["self-hosted", "linux", "ARM64", "running-man-mac"];
+/** The one own label set of an upgraded installation: one host, one offering, five labels. */
+const OWN_5 = ["self-hosted", "linux", "ARM64", "docker-container", "running-man-mac"];
+const OWN = [OWN_5];
 const HOSTED: DestinationLabels = { id: "dst_hosted", labels: ["ubuntu-24.04-arm"], declaredArch: "arm64" };
 const PROVIDER: DestinationLabels = { id: "dst_provider", labels: ["fast-4cpu", "Linux"], declaredArch: "x64" };
 const DESTINATIONS = [HOSTED, PROVIDER];
@@ -101,8 +107,14 @@ describe("the state of the switch, row by row (contracts/switch-variable.md)", (
     for (const value of ["", "   ", "\n"]) expect(derive(holding(value))).toEqual({ kind: "own", explicit: false, stale: false });
   });
 
-  test("5: exactly the own-runner labels is own runners, said to be explicit", () => {
+  test("5: labels that some own runner carries all of is own runners, said to be explicit", () => {
     expect(derive(holding('["self-hosted","linux","ARM64","running-man-mac"]'))).toEqual({ kind: "own", explicit: true, stale: false });
+    expect(derive(holding(JSON.stringify(OWN_5)))).toEqual({ kind: "own", explicit: true, stale: false });
+    expect(derive(holding('["self-hosted","running-man-mac"]'))).toEqual({ kind: "own", explicit: true, stale: false });
+    // One label more than any own runner carries is not own runners.
+    expect(derive(holding('["self-hosted","linux","ARM64","running-man-mac","gpu"]'))).toEqual({ kind: "unrecognised", usable: true, stale: false });
+    // With no host there is no own runner to carry anything.
+    expect(deriveState(holding(JSON.stringify(OWN_4)), [], DESTINATIONS)).toEqual({ kind: "unrecognised", usable: true, stale: false });
     // Order, letter case and repetition do not matter.
     expect(derive(holding('["running-man-mac","arm64","LINUX","Self-Hosted","linux"]'))).toMatchObject({ kind: "own", explicit: true });
   });
@@ -151,7 +163,10 @@ describe("what a job asked for", () => {
     [["ubuntu-24.04-arm"], "dst:dst_hosted"],
     [["linux", "fast-4cpu"], "dst:dst_provider"],
     [["ubuntu-latest"], "other"],
-    [["self-hosted", "linux", "ARM64"], "other"],
+    // 0.5.0 compared for equality and called this "other"; a runner that carries every label named is eligible (labels.md §4).
+    [["self-hosted", "linux", "ARM64"], "own"],
+    [["self-hosted", "linux", "X64"], "other"],
+    [["self-hosted", "linux", "ARM64", "running-man-mac", "gpu"], "other"],
     [[], "other"],
   ])("%j → %s", (labels, expected) => {
     expect(classifyLabels(labels, OWN, DESTINATIONS)).toBe(expected);
@@ -159,25 +174,117 @@ describe("what a job asked for", () => {
 
   test("no pattern on any name: a label that only looks like a destination's is not it", () => {
     expect(classifyLabels(["ubuntu-24.04-arm64"], OWN, DESTINATIONS)).toBe("other");
-    expect(classifyLabels(["running-man-mac"], OWN, DESTINATIONS)).toBe("other");
+    expect(classifyLabels(["running-man-mac-2"], OWN, DESTINATIONS)).toBe("other");
+    // The host's own label, whole, is carried by its runners.
+    expect(classifyLabels(["running-man-mac"], OWN, DESTINATIONS)).toBe("own");
   });
 
   test("routed: the own-runner labels, or what the variable held when the job was queued", () => {
-    expect(wasRouted(OWN, OWN, null)).toBe(true);
-    expect(wasRouted(OWN, OWN, ["ubuntu-24.04-arm"])).toBe(true);
+    expect(wasRouted(OWN_4, OWN, null)).toBe(true);
+    expect(wasRouted(OWN_4, OWN, ["ubuntu-24.04-arm"])).toBe(true);
+    expect(wasRouted(["self-hosted", "linux"], OWN, null)).toBe(true);
+    expect(wasRouted(OWN_4, [], null)).toBe(false);
     expect(wasRouted(["ubuntu-24.04-arm"], OWN, ["ubuntu-24.04-arm"])).toBe(true);
     expect(wasRouted(["ubuntu-24.04-arm"], OWN, null)).toBe(false);
     expect(wasRouted(["ubuntu-latest"], OWN, ["ubuntu-24.04-arm"])).toBe(false);
   });
 });
 
+describe("several own label sets (008 contracts/labels.md §5)", () => {
+  const set = (arch: "ARM64" | "X64", label: string) => ["self-hosted", "linux", arch, "docker-container", label];
+  const A = set("ARM64", "studio");
+  const B = set("ARM64", "mini");
+  const X = set("X64", "rack");
+  const eligible = (labels: string[], own: string[][]) => own.filter((candidate) => containsLabels(candidate, labels));
+
+  test("one host, one offering: every result for the four 0.5.0 labels is 0.5.0's", () => {
+    expect(classifyLabels(OWN_4, OWN, DESTINATIONS)).toBe("own");
+    expect(wasRouted(OWN_4, OWN, null)).toBe(true);
+    expect(derive(holding(JSON.stringify(OWN_4)))).toEqual({ kind: "own", explicit: true, stale: false });
+    expect(derive(reading())).toEqual({ kind: "own", explicit: false, stale: false });
+    expect(classifyLabels(["ubuntu-24.04-arm"], OWN, DESTINATIONS)).toBe("dst:dst_hosted");
+    expect(classifyLabels(["ubuntu-latest"], OWN, DESTINATIONS)).toBe("other");
+  });
+
+  test("two hosts, the same offering: the kind is eligible for both, each deployment label for one", () => {
+    expect(eligible(["self-hosted", "linux", "ARM64"], [A, B])).toEqual([A, B]);
+    expect(eligible(["self-hosted", "studio"], [A, B])).toEqual([A]);
+    expect(eligible(["self-hosted", "mini"], [A, B])).toEqual([B]);
+    expect(classifyLabels(["self-hosted", "mini"], [A, B], [])).toBe("own");
+    // Both labels at once are carried by no one runner.
+    expect(eligible(["studio", "mini"], [A, B])).toEqual([]);
+    expect(classifyLabels(["studio", "mini"], [A, B], [])).toBe("other");
+  });
+
+  test("two hosts, different architectures: any Linux is eligible for both, X64 for one", () => {
+    expect(eligible(["self-hosted", "linux"], [A, X])).toEqual([A, X]);
+    expect(eligible(["self-hosted", "linux", "X64"], [A, X])).toEqual([X]);
+    expect(eligible(["self-hosted", "linux", "ARM64"], [A, X])).toEqual([A]);
+    expect(anyOwnContains([A, X], ["self-hosted", "linux", "X64"])).toBe(true);
+  });
+
+  test("a label no host carries is other; no host at all carries nothing", () => {
+    expect(classifyLabels(["self-hosted", "macOS", "ARM64"], [A, X], [])).toBe("other");
+    expect(classifyLabels(["self-hosted", "linux", "ARM64"], [], [])).toBe("other");
+    expect(anyOwnContains([], ["self-hosted"])).toBe(false);
+    // Naming nothing is asking for nothing of ours.
+    expect(anyOwnContains([A], [])).toBe(false);
+  });
+
+  test("letter case, order and repetition are ignored", () => {
+    expect(containsLabels(A, ["STUDIO", "arm64", "Self-Hosted", "studio"])).toBe(true);
+    expect(classifyLabels(["Rack", "x64", "LINUX"], [A, X], [])).toBe("own");
+  });
+
+  test("an extra label two hosts share: a job naming it is eligible for both, of either architecture, and each own label still for one", () => {
+    const shared = "team-ci";
+    const AS = [...A, shared];
+    const XS = [...X, shared, "gpu"];
+    expect(eligible(["self-hosted", shared], [AS, B, XS])).toEqual([AS, XS]);
+    expect(eligible([shared], [AS, B, XS])).toEqual([AS, XS]);
+    expect(eligible(["self-hosted", "studio"], [AS, B, XS])).toEqual([AS]);
+    // With the architecture named as well, only the hosts of that architecture.
+    expect(eligible(["self-hosted", shared, "X64"], [AS, B, XS])).toEqual([XS]);
+    expect(eligible(["self-hosted", shared, "gpu"], [AS, B, XS])).toEqual([XS]);
+    expect(classifyLabels(["self-hosted", shared], [AS, B, XS], [])).toBe("own");
+    expect(classifyLabels(["TEAM-CI", "Self-Hosted"], [AS, B, XS], [])).toBe("own");
+    expect(wasRouted(["self-hosted", shared], [AS, B, XS], null)).toBe(true);
+    // The variable, or a workflow's fallback, naming the extra label is own runners, said to be explicit.
+    expect(deriveState(holding(JSON.stringify(["self-hosted", shared])), [AS, B, XS], [])).toEqual({ kind: "own", explicit: true, stale: false });
+    // Without the extra label on any host, the same job is nobody's.
+    expect(classifyLabels(["self-hosted", shared], [A, B, X], [])).toBe("other");
+    expect(deriveState(holding(JSON.stringify(["self-hosted", shared])), [A, B, X], [])).toMatchObject({ kind: "unrecognised", usable: true });
+  });
+
+  test("a destination whose labels equal the job's wins over containment", () => {
+    const also: DestinationLabels = { id: "dst_also", labels: ["linux", "self-hosted"], declaredArch: "arm64" };
+    expect(classifyLabels(["self-hosted", "linux"], [A], [also])).toBe("dst:dst_also");
+    expect(deriveState(holding('["self-hosted","linux"]'), [A], [also])).toMatchObject({ kind: "destination", destinationId: "dst_also" });
+    // More labels than the destination has: not the destination, and still ours.
+    expect(classifyLabels(["self-hosted", "linux", "ARM64"], [A], [also])).toBe("own");
+  });
+
+  test("the architecture question names every architecture the own hosts measured", () => {
+    const base = { currentValue: null, destinations: DESTINATIONS, actedBudgets: [] as string[], current: { kind: "own" as const, explicit: false } };
+    // Both measured: a destination of either is a change for some jobs, and both are named.
+    expect(confirmationsFor({ ...base, target: HOSTED, ownMeasuredArchs: ["arm64", "x86_64"] })).toEqual([
+      { code: "architecture_changes", from: { arch: "arm64 and x64", basis: "measured", archs: ["arm64", "x64"] }, to: { arch: "arm64", basis: "declared" } },
+    ]);
+    // Two hosts of one architecture are one architecture.
+    expect(confirmationsFor({ ...base, target: HOSTED, ownMeasuredArchs: ["arm64", "aarch64"] })).toEqual([]);
+    expect(confirmationsFor({ ...base, target: PROVIDER, ownMeasuredArchs: ["amd64"] })).toEqual([]);
+    // Nothing measured: nothing to compare with, as with no host in 0.5.0.
+    expect(confirmationsFor({ ...base, target: HOSTED, ownMeasuredArchs: [] })).toEqual(confirmationsFor({ ...base, target: HOSTED, ownMeasuredArchs: [null] }));
+  });
+});
+
 describe("what needs confirming before a change", () => {
-  const base = { currentValue: null, destinations: DESTINATIONS, ownMeasuredArch: "arm64", actedBudgets: [] as string[] };
+  const base = { currentValue: null, destinations: DESTINATIONS, ownMeasuredArchs: ["arm64"] as (string | null)[], actedBudgets: [] as string[] };
   const own = { kind: "own" as const, explicit: false };
 
-  test("nothing, to a destination declared with the architecture measured on the Mac", () => {
+  test("nothing, to a destination declared with the architecture measured on the host", () => {
     expect(confirmationsFor({ ...base, current: own, target: HOSTED })).toEqual([]);
-    expect(confirmationsFor({ ...base, current: own, target: HOSTED, ownMeasuredArch: "aarch64" })).toEqual([]);
+    expect(confirmationsFor({ ...base, current: own, target: HOSTED, ownMeasuredArchs: ["aarch64"] })).toEqual([]);
   });
 
   test("an architecture change names both and says which is declared", () => {
@@ -247,14 +354,25 @@ describe("permissions granted against requested against needed", () => {
     expect(status({ ...all, organization_administration: "read" }, all, "Organization").organization_administration).toBe("granted");
   });
 
-  test("groups: runners, the switch, and reading spend", () => {
+  test("groups: runners, the switch, the heartbeat, and reading spend", () => {
     expect(comparePermissions(all, all, "Organization").map((entry) => [entry.group, entry.key, entry.level])).toEqual([
       ["runners", "administration", "write"],
       ["runners", "actions", "read"],
       ["runners", "metadata", "read"],
       ["switch", "actions_variables", "write"],
+      ["heartbeat", "actions", "write"],
       ["spend", "organization_administration", "read"],
     ]);
+  });
+
+  test("the heartbeat needs Actions to be written; reading it, as every App may, is enough for runners only (0.6.0)", () => {
+    const of = (granted: Record<string, string>, requested: Record<string, string> | null) =>
+      Object.fromEntries(comparePermissions(granted, requested, "Organization").map((entry) => [`${entry.group}:${entry.key}`, entry.status]));
+    // An App as Running Man creates it: runners work, and the heartbeat's permission is not requested.
+    expect(of(all, all)).toMatchObject({ "runners:actions": "granted", "heartbeat:actions": "not_requested" });
+    // Its owner added it; the account has not approved yet.
+    expect(of(all, { ...all, actions: "write" })).toMatchObject({ "runners:actions": "granted", "heartbeat:actions": "approval_pending" });
+    expect(of({ ...all, actions: "write" }, { ...all, actions: "write" })).toMatchObject({ "runners:actions": "granted", "heartbeat:actions": "granted" });
   });
 
   test("the level an installation holds for variables", () => {

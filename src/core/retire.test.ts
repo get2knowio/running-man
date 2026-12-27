@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bringUp, claim, enable, pollMac, ready, record, report, setCapacity, type Harness } from "../../tests/support";
+import { bringUp, claim, enable, pollMac, ready, record, report, setCapacity, type Harness, LINUX_ARM64 } from "../../tests/support";
 import { getCapacity } from "../db/capacity";
 import { listActiveRunners, listHostRunners } from "../db/runners";
 import { setDesired } from "./capacity";
@@ -28,10 +28,10 @@ describe("retirement", () => {
     expect(runner).toMatchObject({ state: "finished", containerRemoved: true, registrationRetired: true, retireReason: "drain" });
     expect(runner!.stateReason).toStartWith("retired_before_start");
     expect(h.github.deleteCalls).toHaveLength(0);
-    expect(getCapacity(h.db, hostId).launchFailures).toBe(0);
+    expect(getCapacity(h.db, hostId, LINUX_ARM64).launchFailures).toBe(0);
   });
 
-  test("withdraws the registration first, then asks the Mac, then records how it ended", async () => {
+  test("withdraws the registration first, then asks the host, then records how it ended", async () => {
     const { h, token, runner } = await idle();
     await drain(h);
     expect(await state(h, runner.id)).toMatchObject({ state: "waiting", retireReason: "drain", registrationRetired: true, display: "draining" });
@@ -52,10 +52,10 @@ describe("retirement", () => {
     expect(await state(h, runner.id)).toMatchObject({ state: "busy", retireRequestedAt: null, registrationRetired: null });
     expect(await eventTypes(h, runner.id)).toContain("retire_yielded_to_job");
     expect(h.github.runners.size).toBe(1);
-    expect(getCapacity(h.db, hostId).drainedConfirmedAt).toBeNull();
+    expect(getCapacity(h.db, hostId, LINUX_ARM64).drainedConfirmedAt).toBeNull();
   });
 
-  test.each(["job_running", "cannot_tell"] as const)("the Mac can refuse (%s), and the container stays", async (reason) => {
+  test.each(["job_running", "cannot_tell"] as const)("the host can refuse (%s), and the container stays", async (reason) => {
     const { h, token, runner } = await idle();
     await drain(h);
     await report(h, token, runner.id, { type: "retire_declined", reason });
@@ -67,7 +67,7 @@ describe("retirement", () => {
     await report(h, token, runner.id, { type: "container_exited", exitCode: 0 });
   });
 
-  test("a runner the Mac kept ends once the Mac no longer lists its container", async () => {
+  test("a runner the host kept ends once the host no longer lists its container", async () => {
     const { h, token, runner } = await idle();
     await drain(h);
     await report(h, token, runner.id, { type: "retire_declined", reason: "job_running" });
@@ -84,7 +84,7 @@ describe("retirement", () => {
       expect((await state(h, runner.id)).state).toBe("busy");
     }
 
-    // The Mac was restarted: the container went, and nobody was left to report it.
+    // The host was restarted: the container went, and nobody was left to report it.
     h.clock.advance(1000);
     await pollMac(h, token, 1, []);
     await h.reconciler.tick();
@@ -98,13 +98,13 @@ describe("retirement", () => {
     const { h, up, hostId } = await idle(3);
     h.github.beforeRetire = () => {
       h.github.beforeRetire = null;
-      setDesired(h.core, "alice", { enabled: true });
+      setDesired(h.core, "alice", hostId, LINUX_ARM64, { enabled: true });
     };
     await drain(h);
     await h.reconciler.tick();
     const states = await Promise.all(up.map((r) => state(h, r.id)));
     expect(states.map((r) => r.retireRequestedAt !== null)).toEqual([false, false, true]);
-    expect(getCapacity(h.db, hostId).enabled).toBe(true);
+    expect(getCapacity(h.db, hostId, LINUX_ARM64).enabled).toBe(true);
   });
 
   test("removes nothing while GitHub cannot say, and tries again", async () => {
@@ -184,7 +184,7 @@ describe("retirement", () => {
     const { h, token, up } = await idle(2);
     await pollMac(h, token, 1, up.map((r) => r.id));
     await h.reconciler.tick();
-    expect(getCapacity(h.db, (await state(h, up[0]!.id)).hostId).target).toBe(1);
+    expect(getCapacity(h.db, (await state(h, up[0]!.id)).hostId, LINUX_ARM64).target).toBe(1);
     expect((await state(h, up[1]!.id)).retireReason).toBe("local_limit");
     expect((await state(h, up[0]!.id)).retireReason).toBeNull();
   });

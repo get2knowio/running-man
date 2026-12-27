@@ -17,8 +17,11 @@ describe("the job observer", () => {
   });
 
   test("looks once a minute: waiting and running runs, then their jobs", async () => {
-    const h = await cloudHarness();
+    // A job asks for own runners when a runner of a paired host carries every label it names.
+    const { h } = await cloudReady();
     const job = h.github.queueJob(OWN_LABELS);
+    // Pairing already looked once; the sweep of completed runs is due again five minutes on.
+    h.clock.advance(5 * MIN);
     const from = h.github.log.length;
     await run(h, MIN);
     expect(h.github.log.slice(from).filter((entry) => entry.method.startsWith("listRun")).map((entry) => entry.method)).toEqual(["listRuns", "listRuns", "listRuns", "listRunJobs"]);
@@ -29,18 +32,28 @@ describe("the job observer", () => {
   });
 
   test("what a job asked for is told by its labels as a set, and never by a name", async () => {
-    const h = await cloudHarness();
+    // A job asks for own runners when a runner of a paired host carries every label it names.
+    const { h } = await cloudReady();
     const id = await addDestination(h, { ...PROVIDER, labels: ["Big", "arm"] });
     const jobs = {
       own: h.github.queueJob([...OWN_LABELS].reverse().map((label) => label.toUpperCase())),
       destination: h.github.queueJob(["ARM", "big"]),
-      // Looks like ours, is not.
-      other: h.github.queueJob(["self-hosted", "running-man-mac"]),
+      // One named host: every label of it is carried by that host's runners (008 labels.md §3).
+      named: h.github.queueJob(["self-hosted", "running-man-mac"]),
+      // Look like ours, are not: a label no runner of ours carries, and a name that only resembles the host's.
+      other: h.github.queueJob(["self-hosted", "running-man-mac", "gpu"]),
+      alike: h.github.queueJob(["self-hosted", "running-man-ma"]),
+      // Another architecture than any host offers.
+      x64: h.github.queueJob(["self-hosted", "linux", "X64"]),
     };
-    await run(h, MIN);
+    // Six runs, four looked at each minute.
+    await run(h, 2 * MIN);
     expect(getJob(h.db, jobs.own)!.askedFor).toBe("own");
     expect(getJob(h.db, jobs.destination)!.askedFor).toBe(`dst:${id}`);
+    expect(getJob(h.db, jobs.named)!.askedFor).toBe("own");
     expect(getJob(h.db, jobs.other)!.askedFor).toBe("other");
+    expect(getJob(h.db, jobs.alike)!.askedFor).toBe("other");
+    expect(getJob(h.db, jobs.x64)!.askedFor).toBe("other");
   });
 
   test("a job is counted as run on our own runners only when its runner's id is one the server has a record of", async () => {
@@ -63,7 +76,8 @@ describe("the job observer", () => {
   });
 
   test("whether the switch routed a job is told from what the variable held when it was queued", async () => {
-    const h = await cloudHarness();
+    // A job asks for own runners when a runner of a paired host carries every label it names.
+    const { h } = await cloudReady();
     const id = await addDestination(h, HOSTED);
     const before = h.github.queueJob(OWN_LABELS);
     const direct = h.github.queueJob(HOSTED.labels);

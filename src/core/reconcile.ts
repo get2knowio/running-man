@@ -6,7 +6,8 @@ import { decide, type RunnerRecordView } from "../../shared/reconcile";
 import type { ContainerItem, ReconcileCause, ReconcileRequest, ReconcileResponse, ReconcileResult } from "../../shared/protocol";
 import type { ContactEpisode, InterruptionCause } from "../../shared/snapshot";
 import { supportsReconcile } from "../../shared/version";
-import { evaluate, evaluateEngine, evaluateHost, type Verdict } from "../../shared/verification";
+import { LINUX_ARM64, type OfferingArch } from "../../shared/offerings";
+import { evaluateEngine, evaluateHost, evaluateNative, type Verdict } from "../../shared/verification";
 import { appendRunnerEvent, listRunnerEvents } from "../db/events";
 import { appendHostEvent, listHostEvents } from "../db/host-events";
 import {
@@ -15,6 +16,7 @@ import {
   getHost,
   recordHostReport,
   setContactLost,
+  setHostOs,
   setReconcileState,
   storeHostFacts,
   type Host,
@@ -33,6 +35,7 @@ import type { ListedRunner } from "../github/client";
 import { applyLocalMaximum } from "./capacity";
 import { AppError, securityEvent, type Core } from "./context";
 import { applyVerdict } from "./hold";
+import { archOfOffering, offeringState, offeringStates, primaryOffering } from "./offerings";
 import { markInterrupted } from "./interrupted";
 import {
   applyWorkerReport,
@@ -43,39 +46,77 @@ import {
 } from "./lifecycle";
 import { errorMessage } from "./log";
 
-export type GateReason = "worker_update_required" | "reconciling" | "waiting_for_github" | "waiting_for_engine" | "check_pending";
+export type GateReason =
+  | "worker_update_required"
+  | "reconciling"
+  | "waiting_for_github"
+  | "waiting_for_engine"
+  | "check_pending"
+  /** The host no longer reports the offering, or this release cannot launch it. */
+  | "offering_unavailable";
 
+const ARCH_NAME: Record<OfferingArch, string> = { arm64: "ARM64", x64: "x64" };
+
+/** Why nothing is being started, in words. They name no kind of machine: any host may be meant (FR-033). */
 export const GATE_SENTENCES: Record<GateReason, string> = {
-  worker_update_required: "The worker on the Mac must be updated before it can be given anything to start.",
-  reconciling: "Reconciling: the Mac has not yet said what it has. Nothing will start until it has.",
+  worker_update_required: "The worker on this host must be updated before it can be given anything to start.",
+  reconciling: "Reconciling: the host has not yet said what it has. Nothing will start until it has.",
   waiting_for_github: "Reconciling: waiting for GitHub to be reachable. Nothing will start until then.",
-  waiting_for_engine: "Reconciling: waiting for the Mac to be able to list its containers. Nothing will start until then.",
-  check_pending: "Waiting for this Mac to pass the native ARM64 check of the runner image.",
+  waiting_for_engine: "Reconciling: waiting for the host to be able to list its containers. Nothing will start until then.",
+  check_pending: "Waiting for this host to pass the native check of the runner image.",
+  offering_unavailable: "The host does not offer this now. Nothing will start for it.",
 };
 
-/** The preflight that the gate asks for: of the configured image, and made since the Mac last came back. */
-export function preflight(core: Core, host: Host): { current: boolean; verdict: Verdict } | null {
+/** The sentence for one offering: the check is named by the architecture that offering was measured to have. */
+export function gateSentence(reason: GateReason, offering: string = LINUX_ARM64): string {
+  if (reason !== "check_pending") return GATE_SENTENCES[reason];
+  return `Waiting for this host to pass the native ${ARCH_NAME[archOfOffering(offering)]} check of the runner image.`;
+}
+
+/** The offering a stored check was made for. One that names none was made by a worker that has only the one. */
+export const checkOffering = (core: Pick<Core, "db">, host: Host): string => host.lastCheck?.offering ?? primaryOffering(core.db, host.id);
+
+/**
+ * The preflight that the gate asks for: of the configured image, and made since the host last
+ * came back. Judged for the architecture of the offering it measured.
+ */
+export function preflight(core: Core, host: Host): { current: boolean; verdict: Verdict; offering: string } | null {
   const check = host.lastCheck;
   if (!check) return null;
+  const offering = checkOffering(core, host);
   return {
     current: check.imageRef === getSettings(core.db).runnerImage && host.lastCheckAt! >= (host.reconciledAt ?? Infinity),
-    verdict: evaluate(check.facts),
+    verdict: evaluateNative(archOfOffering(offering), check.facts),
+    offering,
   };
 }
 
-/** Why nothing may be started on this Mac, or null. */
-export function launchGate(core: Core, host: Host): GateReason | null {
+/** Why nothing may be started on this host at all, or null: 004's gate, for this host alone. */
+export function hostGate(host: Host): GateReason | null {
   if (!supportsReconcile(host.workerVersion)) return "worker_update_required";
   if (host.reconcileState === "waiting_for_github" || host.reconcileState === "waiting_for_engine") return host.reconcileState;
   if (host.reconcileState !== "complete") return "reconciling";
-  const check = preflight(core, host);
-  return check?.current && check.verdict.pass ? null : "check_pending";
+  return null;
 }
 
-/** Whether what the Mac says now can be relied on: it has been reconciled with, or cannot be. */
+/**
+ * Why nothing may be started for one offering of this host, or null. Per host, then per
+ * offering: reconciled; the offering known and still reported; its check of this image passed
+ * since the host came back. Without `offering`: the one a measurement that names none is about.
+ */
+export function launchGate(core: Core, host: Host, offering: string = primaryOffering(core.db, host.id)): GateReason | null {
+  const gate = hostGate(host);
+  if (gate) return gate;
+  const state = offeringState(core.db, host.id, offering);
+  if (!state || state.known === null || state.reported.withdrawnAt !== null) return "offering_unavailable";
+  const check = preflight(core, host);
+  return check?.current && check.offering === offering && check.verdict.pass ? null : "check_pending";
+}
+
+/** Whether what the host says now can be relied on: it has been reconciled with, or cannot be. */
 export const isSettled = (host: Host) => host.reconcileState === "complete" || !supportsReconcile(host.workerVersion);
 
-/** Recorded once per episode. Lost again before it was reconciled, the Mac has to begin again. */
+/** Recorded once per episode. Lost again before it was reconciled, the host has to begin again. */
 export function noteContactLost(core: Core, host: Host): void {
   if (host.lastSeenAt === null) return;
   if (host.contactLostAt !== null) {
@@ -108,7 +149,7 @@ function episodeCause(core: Core, host: Host, cause: ReconcileCause): ContactEpi
   return restarted ? "server_restart" : "unknown";
 }
 
-/** The Mac has reported that this runner's container ended. */
+/** The host has reported that this runner's container ended. */
 export const hasExited = (core: Core, runnerId: string) =>
   listRunnerEvents(core.db, runnerId).some((e) => e.type === "container_exited");
 
@@ -146,7 +187,7 @@ function recordView(core: Core, runner: Runner, listedRepoId: number | null): Ru
 async function endLost(core: Core, runnerId: string, exit: ContainerItem | undefined, cause: InterruptionCause): Promise<void> {
   const runner = getRunner(core.db, runnerId)!;
   if (isTerminal(runner.state)) return;
-  // The Mac has said how it ended. GitHub may still be catching up, and the reconciler asks again.
+  // The host has said how it ended. GitHub may still be catching up, and the reconciler asks again.
   if (hasExited(core, runnerId)) return;
   if (exit?.exitCode !== undefined && exit.exitCode !== null) {
     return applyWorkerReport(core, runnerId, { type: "container_exited", exitCode: exit.exitCode }, cause);
@@ -159,8 +200,8 @@ async function endLost(core: Core, runnerId: string, exit: ContainerItem | undef
     runnerId,
     "failed",
     after.jobInterruptedAt !== null
-      ? "container_lost: The Mac no longer has the container, and its job did not finish."
-      : "container_lost_while_offline: The Mac no longer has the container."
+      ? "container_lost: The host no longer has the container, and its job did not finish."
+      : "container_lost_while_offline: The host no longer has the container."
   );
 }
 
@@ -199,7 +240,7 @@ async function listing(core: Core): Promise<ListedRunner[] | null> {
 
 export async function beginReconciliation(core: Core, host: Host, request: ReconcileRequest): Promise<ReconcileResponse> {
   const now = core.clock.now();
-  // Another round of one that is still open: why the Mac came back has not changed.
+  // Another round of one that is still open: why the host came back has not changed.
   const previous = latestReconciliation(core.db, host.id);
   const continued =
     request.cause === "server_requested" &&
@@ -209,6 +250,7 @@ export async function beginReconciliation(core: Core, host: Host, request: Recon
   const cause = INTERRUPTION[reportedCause];
   storeHostFacts(core.db, host.id, request, now);
   applyLocalMaximum(core, host, request.maxRunners);
+  noteHostOs(core, host, request.host);
   inventoryReport(core, host, request);
   if (host.workerVersion !== request.workerVersion) {
     appendHostEvent(core.db, host.id, "worker_version_changed", now, { from: host.workerVersion, to: request.workerVersion });
@@ -226,11 +268,11 @@ export async function beginReconciliation(core: Core, host: Host, request: Recon
     now
   );
   setReconcileState(core.db, host.id, "in_progress", request.sessionId);
-  core.sent.clear();
+  forgetSent(core, host.id);
   core.bus.publish();
   const superseded = () => {
     if (getReconciliation(core.db, record.id)!.state === "superseded") {
-      throw new AppError(409, "superseded", "A newer reconciliation of this Mac has begun.");
+      throw new AppError(409, "superseded", "A newer reconciliation of this host has begun.");
     }
   };
 
@@ -265,13 +307,13 @@ export async function beginReconciliation(core: Core, host: Host, request: Recon
   for (const runnerId of decisions.cancel) {
     const runner = getRunner(core.db, runnerId)!;
     if (runner.state === "requested" || runner.state === "verifying") {
-      failUnlaunched(core, runnerId, "launch_abandoned: The launch had not been claimed when the Mac reported back.");
+      failUnlaunched(core, runnerId, "launch_abandoned: The launch had not been claimed when the host reported back.");
     } else {
       updateRunner(core.db, runnerId, { containerRemoved: true }, core.clock.now());
-      await endRunner(core, runnerId, "failed", "launch_interrupted: The Mac has no container for this launch.");
+      await endRunner(core, runnerId, "failed", "launch_interrupted: The host has no container for this launch.");
     }
     appendRunnerEvent(core.db, runnerId, "launch_cancelled", core.clock.now(), { reason: "reconciliation" });
-    log.push({ runnerId, item: "launch", action: "cancel", reason: "not in progress on the Mac", done: true });
+    log.push({ runnerId, item: "launch", action: "cancel", reason: "not in progress on the host", done: true });
   }
 
   for (const entry of decisions.end) {
@@ -335,7 +377,7 @@ export async function completeReconciliation(core: Core, host: Host, id: string,
   // The server restarted, or contact was lost again, since this one began.
   const outdated = () => {
     if (getHost(core.db, host.id)!.reconcileState !== "required") return;
-    throw new AppError(409, "superseded", "The Mac has to be reconciled with again.");
+    throw new AppError(409, "superseded", "The host has to be reconciled with again.");
   };
   outdated();
 
@@ -374,7 +416,7 @@ export async function completeReconciliation(core: Core, host: Host, id: string,
   }
 
   if (getReconciliation(core.db, id)!.state === "superseded") {
-    throw new AppError(409, "superseded", "A newer reconciliation of this Mac has begun.");
+    throw new AppError(409, "superseded", "A newer reconciliation of this host has begun.");
   }
   outdated();
   // Without a list to begin with, nothing was concluded from what is missing and nothing was adopted.
@@ -407,15 +449,31 @@ export async function completeReconciliation(core: Core, host: Host, id: string,
   core.kick();
 }
 
-/** The host and engine as just measured. A failure holds before a single launch is tried. */
+/** The host and engine as just measured. A failure holds before a single launch is tried, for each offering it concerns. */
 export function applyMachineVerdict(core: Core, host: Host): void {
   const facts = core.db.query<{ host_facts: string | null }, [string]>("SELECT host_facts FROM hosts WHERE id = ?").get(host.id)!;
   if (!facts.host_facts || !host.engine) return;
-  const machine = evaluateHost(JSON.parse(facts.host_facts), []);
-  const engine = evaluateEngine(host.engine.facts, host.engine.errors);
-  const failed = [machine, engine].find((verdict) => !verdict.pass);
-  const reasons = failed ? [{ check: "host" as const, code: failed.code!, observed: failed.observed, message: failed.message }] : [];
-  // Passing releases an architecture hold only: the image was not looked at.
-  applyVerdict(core, host, { pass: !failed, reasons }, host.lastCheck?.facts.image.id ?? null);
+  for (const state of offeringStates(core.db, host.id)) {
+    if (state.known === null || state.reported.withdrawnAt !== null) continue;
+    const machine = evaluateHost(JSON.parse(facts.host_facts), [], state.known.arch);
+    const engine = evaluateEngine(host.engine.facts, host.engine.errors, state.known.arch);
+    const failed = [machine, engine].find((verdict) => !verdict.pass);
+    const reasons = failed ? [{ check: "host" as const, code: failed.code!, observed: failed.observed, message: failed.message }] : [];
+    // Passing releases an architecture hold only: the image was not looked at.
+    applyVerdict(core, host, state.key, { pass: !failed, reasons }, host.lastCheck?.facts.image.id ?? null);
+  }
 }
 
+/** What the host's own operating system was measured to be, stored once it says. Never taken from a name. */
+export function noteHostOs(core: Core, host: Host, facts: { os?: string | null } | null | undefined): void {
+  const os = facts?.os;
+  if ((os === "linux" || os === "darwin") && os !== host.os) setHostOs(core.db, host.id, os);
+}
+
+/** The resend throttle of this host's commands only: a reconciliation of one host says nothing of another's. */
+function forgetSent(core: Core, hostId: string): void {
+  for (const key of [...core.sent.keys()]) {
+    const id = key.slice(key.indexOf(":") + 1);
+    if (id === hostId || getRunner(core.db, id)?.hostId === hostId) core.sent.delete(key);
+  }
+}

@@ -3,11 +3,13 @@
  * (003 data-model.md). Built from an explicit list of fields, then scrubbed
  * again as a whole.
  */
-import { listCapacityEvents, MAC_LIMIT } from "../db/capacity";
+import { listCapacityEvents, SYSTEM_ACTORS as LIMIT_ACTORS } from "../db/capacity";
 import { listRunnerEvents, listSecurityEvents, scrubText } from "../db/events";
 import { contactEpisodes, listHostEvents } from "../db/host-events";
-import { getHost, getPairedHost, listHosts, type Host } from "../db/hosts";
+import { getHost, listActiveHosts, listHosts, type Host } from "../db/hosts";
+import { listOfferings } from "../db/offerings";
 import { listReconciliations } from "../db/reconciliations";
+import { isReservedLabel } from "../../shared/offerings";
 import { VERSION } from "../../shared/version";
 import { getRunner, listHostRunners, type Runner } from "../db/runners";
 import { getSettings } from "../db/settings";
@@ -17,9 +19,49 @@ import { counts } from "./snapshot";
 
 const REDACTED_REPO = "<owner>/<repo>";
 /** Names the system writes where an operator's identity could stand. */
-const SYSTEM_ACTORS = new Set([POOL, MAC_LIMIT]);
+const SYSTEM_ACTORS = new Set([POOL, ...LIMIT_ACTORS]);
+/** What stands where a deployment label was: the operator chose it, and it may identify. */
+export const WITHHELD_LABEL = "<deployment-label>";
 
 type Scrub = (value: unknown) => unknown;
+
+/**
+ * Stable replacements for the hosts' names: `host-1`, `host-2`, … in the order they were
+ * paired, revoked ones included, so that a host keeps its replacement from one export to the next.
+ */
+export function replacementNames(core: Pick<Core, "db">): Map<string, string> {
+  return new Map(listHosts(core.db).map((host, index) => [host.id, `host-${index + 1}`]));
+}
+
+/** What stands where an extra label was: the operator chose it too. */
+export const WITHHELD_EXTRA_LABEL = "<extra-label>";
+
+/**
+ * A runner's labels with every label an operator chose withheld, unless they are asked for: the
+ * host's own label, and after it the extra labels the runner was registered with. What Running Man
+ * assigns itself is kept. Told from the labels themselves, so a host relabelled since is covered.
+ */
+function shownLabels(labels: string[], include: boolean): string[] {
+  if (include) return labels;
+  let chosen = 0;
+  return labels.map((label) => (isReservedLabel(label) ? label : chosen++ === 0 ? WITHHELD_LABEL : WITHHELD_EXTRA_LABEL));
+}
+
+/** A host's extra labels, or as many placeholders: how many there are identifies nobody. */
+const shownExtraLabels = (host: Host, include: boolean): string[] => (include ? host.extraLabels : host.extraLabels.map(() => WITHHELD_EXTRA_LABEL));
+
+/** What a host offers, as it reported: no name, no label. */
+const offeringsOf = (core: Core, host: Host) =>
+  listOfferings(core.db, host.id).map((offering) => ({
+    offering: offering.offering,
+    operatingSystem: offering.os,
+    architecture: offering.arch,
+    executionMethod: offering.method,
+    source: offering.source,
+    withdrawnAt: offering.withdrawnAt,
+    maximum: offering.offeringMax,
+    measured: offering.measured,
+  }));
 
 function scrubber(people: Array<string | null | undefined>, repoNames: string[], includeRepo: boolean): Scrub {
   const identities = new Set(people.filter((v): v is string => Boolean(v) && !SYSTEM_ACTORS.has(v as string)));
@@ -28,7 +70,7 @@ function scrubber(people: Array<string | null | undefined>, repoNames: string[],
   const scrub: Scrub = (value) => {
     if (typeof value === "string") {
       let text = scrubText(value)
-        // The Mac account name appears in socket paths.
+        // The host account name appears in socket paths.
         .replace(/\/Users\/[^/]+/g, "/Users/<user>");
       if (!includeRepo) for (const repo of repos) text = text.replace(repo, REDACTED_REPO);
       return identities.has(text) ? "operator" : text;
@@ -47,7 +89,7 @@ function scrubber(people: Array<string | null | undefined>, repoNames: string[],
   return scrub;
 }
 
-export function buildEvidence(core: Core, runnerId: string, includeRepo: boolean) {
+export function buildEvidence(core: Core, runnerId: string, includeRepo: boolean, includeLabels = false) {
   const runner = getRunner(core.db, runnerId)!;
   const host = getHost(core.db, runner.hostId);
   const events = listRunnerEvents(core.db, runnerId);
@@ -64,6 +106,9 @@ export function buildEvidence(core: Core, runnerId: string, includeRepo: boolean
     // The four facts kept apart (FR-033).
     host: host && {
       id: host.id,
+      // A stable replacement for the name the operator gave it.
+      name: replacementNames(core).get(host.id),
+      operatingSystem: host.os,
       hardwareIdHashPrefix: host.hardwareIdHash.slice(0, 8),
       model: host.model,
       chip: host.chip,
@@ -71,6 +116,7 @@ export function buildEvidence(core: Core, runnerId: string, includeRepo: boolean
       hardwareArchitecture: host.hwArch,
       workerVersion: host.workerVersion,
     },
+    offering: runner.offering,
     operatingSystem: runner.runnerOs,
     architecture: runner.runnerArch,
     executionMethod: runner.executionMethod,
@@ -78,7 +124,7 @@ export function buildEvidence(core: Core, runnerId: string, includeRepo: boolean
       id: runner.id,
       name: runner.name,
       repository: includeRepo ? runner.repoFullName : REDACTED_REPO,
-      labels: runner.labels,
+      labels: shownLabels(runner.labels, includeLabels),
       state: runner.state,
       stateReason: runner.stateReason,
       githubRunnerId: runner.githubRunnerId,
@@ -123,8 +169,8 @@ function peakConcurrent(core: Core, runners: Runner[]): number {
   return peak;
 }
 
-/** The redacted record of the pool since `since` (data-model.md "Redacted pool evidence"). */
-export function buildPoolEvidence(core: Core, host: Host, since: number) {
+/** The redacted record of one host's pool since `since` (003 data-model.md "Redacted pool evidence"; 008: of one host, by a replacement name). */
+export function buildPoolEvidence(core: Core, host: Host, since: number, includeLabels = false) {
   const all = listHostRunners(core.db, host.id);
   const runners = all.filter((r) => r.createdAt >= since);
   const events = listCapacityEvents(core.db, host.id, { since });
@@ -140,17 +186,27 @@ export function buildPoolEvidence(core: Core, host: Host, since: number) {
     since,
     host: {
       id: host.id,
+      name: replacementNames(core).get(host.id),
+      kind: host.kind,
+      operatingSystem: host.os,
+      deploymentLabel: includeLabels ? host.deploymentLabel : WITHHELD_LABEL,
+      extraLabels: shownExtraLabels(host, includeLabels),
+      offerings: offeringsOf(core, host),
       chip: host.chip,
       osVersion: host.osVersion,
       workerVersion: host.workerVersion,
       localMaximum: host.maxRunners,
-      // Measured on the Mac; null when it never reported one.
+      // Measured on the host; null when it never reported one.
       runnerIsolation: host.isolation?.result ?? null,
     },
     peakConcurrent: peakConcurrent(core, runners),
-    capacityEvents: events.map(({ at, type, by, detail }) => ({ at, type, by, detail })),
+    capacityEvents: events.map(({ at, type, by, offering, detail }) => ({ at, type, by, offering, detail })),
     runners: runners.map((runner) => ({
       name: runner.name,
+      offering: runner.offering,
+      operatingSystem: runner.runnerOs,
+      architecture: runner.runnerArch,
+      executionMethod: runner.executionMethod,
       startCause: runner.startCause,
       state: runner.state,
       stateReason: runner.stateReason,
@@ -171,9 +227,10 @@ export function buildPoolEvidence(core: Core, host: Host, since: number) {
  * What a qualification run needs (FR-056): every pairing's contact losses,
  * reconciliations, interrupted jobs, holds, refusals and the three counts.
  */
-export function buildQualificationEvidence(core: Core, since: number, includeRepo: boolean) {
-  const paired = getPairedHost(core.db);
+export function buildQualificationEvidence(core: Core, since: number, includeRepo: boolean, includeLabels = false) {
   const hosts = listHosts(core.db);
+  const names = replacementNames(core);
+  const active = new Set(listActiveHosts(core.db).map((host) => host.id));
   const runners = hosts.flatMap((host) => listHostRunners(core.db, host.id));
   const events = hosts.map((host) => listCapacityEvents(core.db, host.id, { since }));
   const { repo } = getSettings(core.db);
@@ -199,10 +256,17 @@ export function buildQualificationEvidence(core: Core, since: number, includeRep
     generatedAt: new Date(core.clock.now()).toISOString(),
     since,
     serverVersion: VERSION,
-    counts: paired ? counts(core, paired) : null,
     securityRefusals: refusals,
     hosts: hosts.map((host, index) => ({
       id: host.id,
+      name: names.get(host.id),
+      kind: host.kind,
+      operatingSystem: host.os,
+      deploymentLabel: includeLabels ? host.deploymentLabel : WITHHELD_LABEL,
+      extraLabels: shownExtraLabels(host, includeLabels),
+      offerings: offeringsOf(core, host),
+      // The three counts of a host that is still paired; a revoked one has none to compare.
+      counts: active.has(host.id) ? counts(core, host) : null,
       model: host.model,
       chip: host.chip,
       osVersion: host.osVersion,
@@ -213,11 +277,15 @@ export function buildQualificationEvidence(core: Core, since: number, includeRep
       contactEpisodes: contactEpisodes(core.db, host.id).filter((e) => e.lostAt >= since),
       events: listHostEvents(core.db, host.id, { since }).map(({ at, type, detail }) => ({ at, type, detail })),
       reconciliations: listReconciliations(core.db, host.id, since).map(({ hostId: _host, sessionId: _session, ...record }) => record),
-      capacityEvents: events[index]!.map(({ at, type, by, detail }) => ({ at, type, by, detail })),
+      capacityEvents: events[index]!.map(({ at, type, by, offering, detail }) => ({ at, type, by, offering, detail })),
       runners: listHostRunners(core.db, host.id)
         .filter((r) => r.createdAt >= since || (r.endedAt ?? since) >= since)
         .map((runner) => ({
           name: runner.name,
+          offering: runner.offering,
+          operatingSystem: runner.runnerOs,
+          architecture: runner.runnerArch,
+          executionMethod: runner.executionMethod,
           state: runner.state,
           stateReason: runner.stateReason,
           containerRemoved: runner.containerRemoved,

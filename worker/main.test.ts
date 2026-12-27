@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { createHarness, selectRepo, type Harness } from "../tests/support";
+import { createHarness, selectRepo, type Harness, hostPath } from "../tests/support";
 import { cli, pairingToken } from "./harness";
 import { journalPath } from "./journal";
 import { EXIT, main } from "./main";
@@ -133,7 +133,7 @@ describe("the service commands", () => {
 
     const revoked = await paired();
     revoked.c.io.env.RUNNING_MAN_SERVICE = "1";
-    await revoked.h.operator("DELETE", "/api/host");
+    await revoked.h.operator("DELETE", hostPath(revoked.h));
     expect(await main(["run"], revoked.c.io)).toBe(EXIT.ok);
     expect((await loadStopped(revoked.c.io.home))!.stoppedBecause).toContain("unpair");
   });

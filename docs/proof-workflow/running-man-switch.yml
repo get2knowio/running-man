@@ -3,9 +3,14 @@
 # The job runs wherever Running Man's cloud switch points: on your own runners
 # while the repository variable RUNNING_MAN_RUNS_ON is absent, and on the
 # destination whose labels the variable holds otherwise. The list after "||" is
-# the fallback: this installation's own-runner labels. Change "running-man-mac"
-# there if you set a different deployment label, and the variable's name if you
-# changed it in Settings.
+# the fallback, and it is this workflow's own choice among your own runners:
+#   one named host            ["self-hosted","<that host's label>"]
+#   Linux ARM64 on any host   ["self-hosted","linux","ARM64"]
+#   Linux x64 on any host     ["self-hosted","linux","X64"]
+# Here it names the ARM64 runners of the host labelled "running-man-mac", as
+# 0.5.0 documented; a host must carry every label listed, or the job waits.
+# When several hosts qualify, GitHub chooses. Change the variable's name if you
+# changed it in Settings. See docs/hosts.md.
 #
 # A pull request from a fork is not given repository variables, so it uses the
 # fallback: your own runners. See docs/cloud-runners.md.

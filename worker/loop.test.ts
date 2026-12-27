@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
-import { createHarness, record, selectRepo, setCapacity, startOne, view, type Harness } from "../tests/support";
+import { createHarness, record, selectRepo, setCapacity, startOne, view, type Harness, hostPath, soleHost } from "../tests/support";
 import { cli, pairingToken } from "./harness";
 import { EXIT, main } from "./main";
-import { getPairedHost } from "../src/db/hosts";
 import { launchGate } from "../src/core/reconcile";
 import { loadLastContact, loadLastIsolation, loadState } from "./state";
 import { resourcesPath } from "./resources";
@@ -13,7 +12,7 @@ import { FakeMac, until } from "./testing";
 /** Until the worker has reconciled and passed the preflight, nothing may be started. */
 const reconciled = (h: Harness) =>
   until(() => {
-    const host = getPairedHost(h.db)!;
+    const host = soleHost(h.db)!;
     return launchGate(h.core, host) === null;
   });
 
@@ -61,7 +60,7 @@ describe("run", () => {
       "--label",
       `running-man.runner=${id}`,
       "--label",
-      `running-man.host=${getPairedHost(h.db)!.id}`,
+      `running-man.host=${soleHost(h.db)!.id}`,
       "--label",
       "running-man.slot=0",
       "--network",
@@ -201,7 +200,7 @@ describe("run", () => {
 
   test("stops with an explanation once the Mac is unpaired", async () => {
     const { h, c, done } = await running();
-    await h.operator("DELETE", "/api/host");
+    await h.operator("DELETE", hostPath(h));
     expect(await done).toBe(EXIT.error);
     expect(c.output()).toContain("unpair");
   });
@@ -365,7 +364,7 @@ describe("run with several runners", () => {
       const id = launch.argv[8]!.split("=")[1]!;
       expect(launch.argv).toEqual([
         "docker", "run", "--rm", "--name", name, "--platform", "linux/arm64", "--label", `running-man.runner=${id}`,
-        "--label", `running-man.host=${getPairedHost(h.db)!.id}`, "--label", expect.stringMatching(/^running-man\.slot=[01]$/),
+        "--label", `running-man.host=${soleHost(h.db)!.id}`, "--label", expect.stringMatching(/^running-man\.slot=[01]$/),
         "--network", `rm-${id}`, "--pids-limit", "4096", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
         "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64),
       ]);
@@ -600,7 +599,7 @@ describe("run with per-runner limits", () => {
     const { h, c, mac, events, finish } = await limited(2, ["--cpus", "4", "--memory", "8g"]);
     const launches = mac.runnerRuns;
     expect(launches).toHaveLength(2);
-    const host = getPairedHost(h.db)!.id;
+    const host = soleHost(h.db)!.id;
     // In the order they were started: the first has slot 0.
     launches.forEach((launch, slot) => {
       const name = launch.argv[4]!;
@@ -639,7 +638,7 @@ describe("run with per-runner limits", () => {
     await until(() => mac.containers.size === 1);
     expect(mac.runnerRun!.argv).toEqual([
       "docker", "run", "--rm", "--name", name, "--platform", "linux/arm64",
-      "--label", `running-man.runner=${id}`, "--label", `running-man.host=${getPairedHost(h.db)!.id}`, "--label", "running-man.slot=0",
+      "--label", `running-man.runner=${id}`, "--label", `running-man.host=${soleHost(h.db)!.id}`, "--label", "running-man.slot=0",
       "--network", `rm-${id}`, "--pids-limit", "4096",
       "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64),
     ]);
@@ -688,12 +687,12 @@ describe("run with per-runner limits", () => {
     const kept = startOne(h);
     h.db.run("UPDATE runners SET state = 'waiting', launch_claimed_at = created_at, github_runner_id = 500 WHERE id = ?", [kept.id]);
     h.github.addForeign(kept.name, "octo/private-repo", 500);
-    mac.place({ name: kept.name, runnerId: kept.id, hostId: getPairedHost(h.db)!.id, slot: "0" });
+    mac.place({ name: kept.name, runnerId: kept.id, hostId: soleHost(h.db)!.id, slot: "0" });
     // And one that holds slot 2, with slot 1 free between them.
     const other = startOne(h);
     h.db.run("UPDATE runners SET state = 'waiting', launch_claimed_at = created_at, github_runner_id = 501 WHERE id = ?", [other.id]);
     h.github.addForeign(other.name, "octo/private-repo", 501);
-    mac.place({ name: other.name, runnerId: other.id, hostId: getPairedHost(h.db)!.id, slot: "2" });
+    mac.place({ name: other.name, runnerId: other.id, hostId: soleHost(h.db)!.id, slot: "2" });
 
     const done = main(["run"], c.io);
     await reconciled(h);
@@ -723,7 +722,7 @@ describe("run with per-runner limits", () => {
     const { id } = startOne(h);
     await until(async () => (await runner(h, id)).state === "failed");
     expect((await runner(h, id)).stateReason).toBe(
-      "runner_limits: The Mac declined: 2 runners at once with 4 CPUs each need 8 CPUs, but the container engine has 6. Lower `running-man-worker limit` or `resources --cpus`, or give the engine more."
+      "runner_limits: The host declined: 2 runners at once with 4 CPUs each need 8 CPUs, but the container engine has 6. Lower `running-man-worker limit` or `resources --cpus`, or give the engine more."
     );
     expect(mac.runnerRuns).toHaveLength(0);
     expect(mac.networks.size).toBe(0);
@@ -740,7 +739,7 @@ describe("run with per-runner limits", () => {
     writeFileSync(resourcesPath(c.io.home), '{"cpus":"all of them"}');
     const { id } = startOne(h);
     await until(async () => (await runner(h, id)).state === "failed");
-    expect((await runner(h, id)).stateReason).toStartWith("runner_limits: The Mac declined: ");
+    expect((await runner(h, id)).stateReason).toStartWith("runner_limits: The host declined: ");
     expect((await runner(h, id)).stateReason).toContain("does not hold valid runner limits");
     expect(mac.runnerRuns).toHaveLength(0);
     expect(h.github.jitCalls).toHaveLength(0);
@@ -782,9 +781,9 @@ describe("run with per-runner limits", () => {
     const set = { cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: false };
     await until(async () => (await view(h)).host!.perRunner?.cpus === 4);
     expect((await view(h)).host!.perRunner).toEqual(set);
-    // Apart from that one optional part, a poll is what it was before 0.5.1.
+    // Apart from that one optional part, and the offerings 0.6.0 reports, a poll is what it was before 0.5.1.
     const poll = bodies("/poll").findLast((p) => p.engine);
-    expect(Object.keys(poll).sort()).toEqual(["engine", "inventoryOk", "maxRunners", "runners", "sessionId", "workerVersion"]);
+    expect(Object.keys(poll).sort()).toEqual(["engine", "inventoryOk", "maxRunners", "offerings", "runners", "sessionId", "workerVersion"]);
     expect(Object.keys(poll.engine).sort()).toEqual(["errors", "facts", "measuredAgoMs", "perRunner"]);
     await finish();
   });

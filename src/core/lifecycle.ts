@@ -6,6 +6,7 @@ import { appendRunnerEvent, listRunnerEvents, scrubText } from "../db/events";
 import { ACTIVE_STATES, getRunner, isTerminal, transition, updateRunner, type Runner, type RunnerPatch } from "../db/runners";
 import { getSettings } from "../db/settings";
 import { getHost } from "../db/hosts";
+import { normalizeArch } from "../../shared/offerings";
 import { evaluateEngine } from "../../shared/verification";
 import { noteRunnerAvailable, noteRunnerEnded } from "./backoff";
 import type { Core } from "./context";
@@ -77,13 +78,13 @@ export function yieldToJob(core: Core, runnerId: string, source: "github" | "mac
     updateRunner(core.db, runnerId, patch, now);
   }
   appendRunnerEvent(core.db, runnerId, "retire_yielded_to_job", now, { source });
-  noteRunnerAvailable(core, runner.hostId);
+  noteRunnerAvailable(core, runner);
   core.log.info("retirement", { runnerId, outcome: "yielded_to_job", source });
   logState(core, runnerId);
   core.bus.publish();
 }
 
-/** Asks the Mac to remove this runner's container again and report. Saved, so a restart keeps it. */
+/** Asks the runner's host to remove its container again and report. Saved, so a restart keeps it. */
 export function requestCleanup(core: Core, runnerId: string): void {
   const now = core.clock.now();
   updateRunner(core.db, runnerId, { cleanupRequestedAt: now }, now);
@@ -165,10 +166,11 @@ export async function correlateJob(core: Core, runnerId: string): Promise<Runner
   return getRunner(core.db, runnerId)!;
 }
 
-/** What took a container away, as far as the Mac's latest engine report tells. */
-function lossCause(core: Core, hostId: string): InterruptionCause {
-  const engine = getHost(core.db, hostId)?.engine;
-  return engine && !evaluateEngine(engine.facts, engine.errors).pass ? "engine_stopped" : "container_lost";
+/** What took a container away, as far as its host's latest engine report tells. */
+function lossCause(core: Core, runner: Pick<Runner, "hostId" | "runnerArch">): InterruptionCause {
+  const engine = getHost(core.db, runner.hostId)?.engine;
+  const arch = normalizeArch(runner.runnerArch) ?? "arm64";
+  return engine && !evaluateEngine(engine.facts, engine.errors, arch).pass ? "engine_stopped" : "container_lost";
 }
 
 /**
@@ -199,7 +201,7 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
 
   if (tookJob) {
     // It came online, took its job and ended without a tick in between.
-    if (runner.state === "starting") noteRunnerAvailable(core, runner.hostId);
+    if (runner.state === "starting") noteRunnerAvailable(core, runner);
     if (retiring) yieldToJob(core, runnerId, "github");
     if (stopped && runner.jobConclusion !== "success") {
       await markInterrupted(core, runnerId, "operator_stop");
@@ -207,7 +209,7 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
     }
     // The runner itself exits 0 after its job; anything else means it was killed.
     if (exitCode !== 0 && runner.jobConclusion !== "success") {
-      await markInterrupted(core, runnerId, cause ?? lossCause(core, runner.hostId));
+      await markInterrupted(core, runnerId, cause ?? lossCause(core, runner));
       if (getRunner(core.db, runnerId)!.jobConclusion === null) {
         const code = exitCode === null ? "exit code unknown" : `code ${exitCode}`;
         return endRunner(core, runnerId, "failed", `container_lost: The container ended (${code}) while a job was running.`);
@@ -239,7 +241,7 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
   return endRunner(core, runnerId, "failed", `exited_before_job: The runner exited (${code}) before taking a job.`);
 }
 
-/** Applies a report from the paired Mac about one of its runners. */
+/** Applies a report from a paired host about one of its own runners. */
 export async function applyWorkerReport(
   core: Core,
   runnerId: string,
@@ -283,13 +285,13 @@ export async function applyWorkerReport(
       failUnlaunched(
         core,
         runnerId,
-        detail ? `runner_limits: The Mac declined: ${detail}` : "local_limit: The Mac declined: it is at its local maximum of runners."
+        detail ? `runner_limits: The host declined: ${detail}` : "local_limit: The host declined: it is at its local maximum of runners."
       );
       core.kick();
       return;
     }
     case "retire_declined":
-      // The Mac is asked only after GitHub let the registration go, so that stays recorded.
+      // The host is asked only after GitHub let the registration go, so that stays recorded.
       if (runner.retireRequestedAt !== null && runner.registrationRetired === true) yieldToJob(core, runnerId, "mac");
       return;
     case "cleanup":

@@ -1,0 +1,174 @@
+/**
+ * On macOS the worker does what the last release before the pool of hosts did (spec 008,
+ * FR-044): the same lines, word for word, for the same commands in eight configurations of a
+ * Mac, and no command run on the Mac that the release did not run. What may be added is listed
+ * here and nowhere else.
+ *
+ * FR-044 was written against 0.5.0. Release 0.5.1 then changed what a Mac's operator reads
+ * (hardening and per-runner limits), so the current worker is held to a recording of 0.5.1, and
+ * that recording is held to the one of 0.5.0: every difference between 0.5.0 and now is on one
+ * of the two lists below.
+ */
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "fs";
+import { join } from "path";
+import { darwinTranscript } from "./darwin-transcript";
+
+/** Lines 0.6.0 adds to what a Mac's operator reads. Each says something 0.5.1 had no word for. */
+const ADDED_OUTPUT = [
+  // `status` and `check`: what this machine reports to the server as offered.
+  /^out\| Offers: (linux\/arm64\/docker-container|nothing|nothing \(this machine and its engine cannot run a runner natively\)|unknown \(the engine did not answer\))$/,
+  // `pair`: the label the server gave this host's runners.
+  /^out\| Its runners carry the label [A-Za-z0-9._-]+\.$/,
+];
+/** Commands 0.6.0 may run on a Mac that 0.5.1 did not. */
+const ADDED_COMMANDS = new Set(["uname -s"]);
+
+/** Lines 0.5.1 added to what 0.5.0 printed for the same commands. */
+const ADDED_BY_0_5_1 = [
+  // `status`, and `check` with its mark: what each runner is given, and whether it is hardened.
+  /^out\| (INFO  )?Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes$/,
+  // `check`: the user the image is configured to run as, read from the image.
+  /^out\| INFO  Image user: runner \(not root\)$/,
+  // The usage text names the two new commands.
+  /^  running-man-worker resources \[--cpus <n>\] \[--memory <size>\] \[--pids <n>\]$/,
+  /^  running-man-worker resources --clear$/,
+  /^  running-man-worker hardening \[on\|off\]$/,
+];
+/** Commands 0.5.1 ran on a Mac that 0.5.0 did not, for the commands both have: it reads the image's user by the image's id. */
+const COMMANDS_ADDED_BY_0_5_1 = [/^docker image inspect --format \{\{json \.\}\} sha256:[0-9a-f]{64}$/];
+/** The one command 0.5.1 changed: the container list also asks for the slot each container holds. */
+const SLOT_COLUMN = '\t{{.Label "running-man.slot"}}';
+
+/** The commands the script has always run for each Mac; the rest are the ones 0.5.1 added. */
+const ORIGINAL_COMMANDS = 14;
+const COMMANDS = 24;
+
+const read = (name: string) => readFileSync(join(import.meta.dir, "testdata", name), "utf8").trimEnd().split("\n");
+const recorded = read("darwin-cli-0.5.1.txt");
+const before = read("darwin-cli-0.5.0.txt");
+
+/** The two lists of commands run that end each Mac: for the first fourteen commands, and for the rest. */
+const FIRST = ": commands";
+const REST = ": commands of the rest";
+const isList = (line: string) => line.startsWith("## ") && (line.endsWith(FIRST) || line.endsWith(REST));
+const isSection = (line: string) => line.startsWith("## ") && !isList(line);
+/** What an operator reads: each command with its exit code, and what it printed. */
+const spoken = (lines: string[]) => lines.filter((line) => !line.startsWith("cmd| ") && !isList(line));
+/** The commands run on each Mac: all of them, or only those run for the first fourteen commands. */
+const commands = (lines: string[], only: "all" | "first" = "all") => {
+  const by = new Map<string, string[]>();
+  let variant = "";
+  let counted = true;
+  for (const line of lines) {
+    if (line.startsWith("## ")) {
+      variant = line.slice(3, line.indexOf(":"));
+      counted = only === "all" || !line.endsWith(REST);
+    } else if (line.startsWith("cmd| ") && counted) by.set(variant, [...(by.get(variant) ?? []), line.slice(5)]);
+  }
+  return by;
+};
+/** What was said for the first `count` commands of each Mac. */
+function firstSections(lines: string[], count: number): string[] {
+  const kept: string[] = [];
+  let [variant, seen] = ["", 0];
+  for (const line of spoken(lines)) {
+    if (isSection(line)) {
+      const of = line.slice(3, line.indexOf(":"));
+      seen = of === variant ? seen + 1 : 1;
+      variant = of;
+    }
+    if (seen <= count) kept.push(line);
+  }
+  return kept;
+}
+
+describe("the worker on macOS, against what 0.5.1 printed and ran", async () => {
+  // One printed line may hold several (the usage text): compared as the file holds them.
+  const now = (await darwinTranscript(join(import.meta.dir, ".."))).join("\n").split("\n");
+
+  test("the recording is the one that was made: eight Macs, twenty-four commands each", () => {
+    expect(recorded.filter(isSection)).toHaveLength(8 * COMMANDS);
+    expect(recorded.filter((line) => line.endsWith(FIRST))).toHaveLength(8);
+    expect(recorded.filter((line) => line.endsWith(REST))).toHaveLength(8);
+    expect(recorded.length).toBeGreaterThan(1300);
+    // It predates offerings.
+    expect(recorded.some((line) => ADDED_OUTPUT.some((added) => added.test(line)))).toBe(false);
+    // It is of 0.5.1: it knows the commands that release added, and says what each runner is given.
+    expect(recorded.filter((line) => /^## \w[\w-]*: (resources|hardening)\b.* -> 0$/.test(line)).length).toBeGreaterThan(8 * 5);
+    expect(recorded).toContain("out| Hardening is on: runners cannot gain privileges and have no capabilities. `sudo` does not work in them.");
+  });
+
+  test("every line an operator reads is word for word what it was; only the listed lines are new", () => {
+    const added = spoken(now).filter((line) => ADDED_OUTPUT.some((pattern) => pattern.test(line)));
+    const kept = spoken(now).filter((line) => !ADDED_OUTPUT.some((pattern) => pattern.test(line)));
+    expect(kept).toEqual(spoken(recorded));
+    // The additions are there, so the comparison above is not empty of meaning.
+    expect(added.length).toBeGreaterThan(30);
+  });
+
+  test("every exit code is what it was", () => {
+    expect(now.filter(isSection)).toEqual(recorded.filter(isSection));
+  });
+
+  test("no command is run on a Mac that 0.5.1 did not run, but asking which operating system it is; and none it ran is dropped", () => {
+    const [was, is] = [commands(recorded), commands(now)];
+    expect([...is.keys()]).toEqual([...was.keys()]);
+    for (const [variant, ran] of is) {
+      const old = new Set(was.get(variant));
+      expect([...new Set(ran)].filter((command) => !old.has(command) && !ADDED_COMMANDS.has(command))).toEqual([]);
+      expect([...old].filter((command) => !ran.includes(command))).toEqual([]);
+    }
+  });
+
+  test("nothing run to look at a Mac or its engine loosens a container: no privilege, no added capability, no security option but the one that confines", () => {
+    // The transcript starts no runner: what a runner itself is started with is held word for word
+    // in worker/loop.test.ts and worker/docker.test.ts.
+    const all = [...commands(now).values()].flat();
+    expect(all.filter((command) => /--privileged|--cap-add|--security-opt(?! no-new-privileges)/.test(command))).toEqual([]);
+  });
+
+  test("nothing of Linux is asked of a Mac", () => {
+    const all = [...commands(now).values()].flat();
+    expect(all.filter((command) => /^cat |\/etc\/|\/proc\/|systemctl/.test(command))).toEqual([]);
+    expect(all.filter((command) => command.includes("linux/amd64"))).toEqual([]);
+  });
+});
+
+describe("what 0.5.1 changed on macOS, against what 0.5.0 printed and ran", () => {
+  const shared = firstSections(recorded, ORIGINAL_COMMANDS);
+
+  test("the 0.5.0 recording is the one that was made: eight Macs, fourteen commands each", () => {
+    expect(before.filter(isSection)).toHaveLength(8 * ORIGINAL_COMMANDS);
+    expect(before.filter((line) => line.endsWith(FIRST))).toHaveLength(8);
+    expect(before.some((line) => line.endsWith(REST))).toBe(false);
+    expect(before.length).toBeGreaterThan(800);
+    // It predates offerings, and what each runner is given.
+    expect(before.some((line) => [...ADDED_OUTPUT, ...ADDED_BY_0_5_1].some((added) => added.test(line)))).toBe(false);
+  });
+
+  test("for the commands 0.5.0 had, every line is word for word what it was; only the listed lines are new", () => {
+    const added = shared.filter((line) => ADDED_BY_0_5_1.some((pattern) => pattern.test(line)));
+    const kept = shared.filter((line) => !ADDED_BY_0_5_1.some((pattern) => pattern.test(line)));
+    expect(kept).toEqual(spoken(before));
+    expect(added.length).toBeGreaterThan(30);
+  });
+
+  test("for those commands, every exit code is what it was", () => {
+    expect(shared.filter(isSection)).toEqual(before.filter(isSection));
+  });
+
+  test("0.5.1 dropped no command 0.5.0 ran, and added only reading the image's user; the container list gained the slot", () => {
+    const [was, is] = [commands(before), commands(recorded, "first")];
+    expect([...is.keys()]).toEqual([...was.keys()]);
+    for (const [variant, ran] of is) {
+      const asBefore = new Set(ran.map((command) => command.replace(SLOT_COLUMN, "")));
+      const old = new Set(was.get(variant));
+      expect([...old].filter((command) => !asBefore.has(command))).toEqual([]);
+      expect([...asBefore].filter((command) => !old.has(command) && !COMMANDS_ADDED_BY_0_5_1.some((pattern) => pattern.test(command)))).toEqual([]);
+      // The slot is asked for wherever containers are listed, and nowhere else.
+      expect(ran.filter((command) => command.includes(SLOT_COLUMN)).every((command) => command.startsWith("docker ps -a "))).toBe(true);
+      expect(ran.filter((command) => command.startsWith("docker ps -a --filter label=running-man.runner ")).every((command) => command.includes(SLOT_COLUMN))).toBe(true);
+    }
+  });
+});

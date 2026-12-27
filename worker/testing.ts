@@ -1,7 +1,8 @@
-/** A fake Mac with a fake Docker engine, for worker tests. */
+/** A fake Mac, and a fake Linux machine, each with a fake Docker engine, for worker tests. */
 import type { JournalEntry } from "../shared/protocol";
 import type { CommandResult, CommandRunner, RunOptions } from "./exec";
 import type { Journal } from "./journal";
+import { LINUX_MACHINES } from "./platform/fixtures";
 
 const ok = (stdout = ""): CommandResult => ({ exitCode: 0, stdout, stderr: "" });
 const failed = (stderr: string, exitCode = 1): CommandResult => ({ exitCode, stdout: "", stderr });
@@ -162,14 +163,19 @@ export class FakeMac implements CommandRunner {
     this.calls.push({ argv, env: options?.env, ...(options?.stdin === undefined ? {} : { stdin: options.stdin }) });
     const line = argv.join(" ");
     for (const [prefix, stderr] of this.failures) if (line.startsWith(prefix)) return failed(stderr);
-
     const [path, ...args] = argv;
+    if (path === "docker") return this.docker(args, options);
+    return this.system(path!, args, options);
+  }
+
+  /** Everything but the engine: what this operating system's own programs answer. */
+  protected system(path: string, args: string[], options?: RunOptions): CommandResult {
     // As on macOS, where these three are.
-    const program = ["/usr/bin/security", "/bin/launchctl", "/usr/bin/id"].includes(path!) ? path!.split("/").at(-1) : path;
+    const program = ["/usr/bin/security", "/bin/launchctl", "/usr/bin/id"].includes(path) ? path.split("/").at(-1) : path;
     if (program === "security") return this.security(args, options);
     if (program === "launchctl") return this.launchctl(args);
     if (program === "id") return ok(`${this.uid}\n`);
-    if (program === "uname") return ok(`${this.host.unameM}\n`);
+    if (program === "uname") return ok(args[0] === "-s" ? "Darwin\n" : `${this.host.unameM}\n`);
     if (program === "hostname") return ok("Build-Mac.local\n");
     if (program === "sw_vers") return ok("15.1\n");
     if (program === "ioreg") return ok(`  |   "IOPlatformUUID" = "${FAKE_UUID}"\n`);
@@ -183,8 +189,7 @@ export class FakeMac implements CommandRunner {
       const value = values[args[1]!];
       return value == null ? failed(`sysctl: unknown oid '${args[1]}'`) : ok(`${value}\n`);
     }
-    if (program !== "docker") return failed(`${program}: command not found`, 127);
-    return this.docker(args, options);
+    return failed(`${program}: command not found`, 127);
   }
 
   private async docker(args: string[], _options?: RunOptions): Promise<CommandResult> {
@@ -211,10 +216,13 @@ export class FakeMac implements CommandRunner {
     if (command === "pull") {
       const ref = args[args.length - 1]!;
       const image = this.images[ref];
-      if (!image?.remote.includes("arm64")) {
-        return failed("Error response from daemon: no matching manifest for linux/arm64 in the manifest list entries");
+      // What was asked for: `linux/arm64` or `linux/amd64`.
+      const platform = args[args.indexOf("--platform") + 1]!;
+      const wanted = platform.split("/")[1]!;
+      if (!image?.remote.includes(wanted)) {
+        return failed(`Error response from daemon: no matching manifest for ${platform} in the manifest list entries`);
       }
-      image.local = "arm64";
+      image.local = wanted;
       return ok("Pulled\n");
     }
     const probeStamp = args.find((a) => a.startsWith("running-man.probe="))?.slice("running-man.probe=".length);
@@ -330,6 +338,38 @@ export class FakeMac implements CommandRunner {
       return ok(rows.join("\n") + "\n");
     }
     return failed(`unexpected docker command ${command}`);
+  }
+}
+
+/** What a Linux machine's own files and programs say: an x64 server and an ARM64 one (worker/platform/fixtures.ts). */
+export class FakeLinux extends FakeMac {
+  /** What `cat` prints for each path; a path that is missing fails as `cat` does. */
+  files: Record<string, string>;
+  unameS = "Linux";
+  hostname = "rack-01";
+
+  constructor(public readonly arch: "x64" | "arm64" = "x64") {
+    super();
+    const machine = LINUX_MACHINES[arch];
+    this.files = { "/proc/cpuinfo": machine.cpuinfo, "/etc/os-release": machine.osRelease, "/etc/machine-id": machine.machineId };
+    this.host = { hwOptionalArm64: null, unameM: machine.unameM, procTranslated: null, chip: machine.chip };
+    this.endpoint = "unix:///var/run/docker.sock";
+    this.engine = { OSType: "linux", Architecture: machine.unameM, ServerVersion: "29.1.0", NCPU: 10, MemTotal: 16 * 1024 ** 3 };
+    const image = arch === "x64" ? "amd64" : "arm64";
+    this.images = { "ghcr.io/actions/actions-runner:latest": { local: image, remote: ["amd64", "arm64"] } };
+    this.binary = arch === "x64" ? { uname: "x86_64", elf: " 3e 00" } : { uname: "aarch64", elf: " b7 00" };
+    this.imageId = "sha256:" + (arch === "x64" ? "c" : "a").repeat(64);
+  }
+
+  protected override system(path: string, args: string[]): CommandResult {
+    if (path === "uname") return ok(args[0] === "-s" ? `${this.unameS}\n` : `${this.host.unameM}\n`);
+    if (path === "hostname") return ok(`${this.hostname}\n`);
+    if (path === "cat") {
+      const content = this.files[args[0]!];
+      return content === undefined ? failed(`cat: ${args[0]}: No such file or directory`) : ok(content);
+    }
+    // No `sysctl`, `ioreg`, `sw_vers`, `security` or `launchctl` here.
+    return failed(`${path}: command not found`, 127);
   }
 }
 

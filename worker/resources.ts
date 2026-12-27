@@ -1,7 +1,8 @@
 /**
- * What each runner on this Mac is given, and whether it is hardened: set on the
- * Mac by its owner and by nothing else, like the limit.
- * `~/.config/running-man/resources.json`.
+ * What each runner on this machine is given, and whether it is hardened: set on the
+ * machine by its owner and by nothing else, like the limit. The same on macOS and on
+ * Linux, and each host's own: `~/.config/running-man/resources.json`, beside the
+ * pairing (on Linux under `$XDG_CONFIG_HOME` when that is set), readable only by its owner.
  */
 import { readFile } from "fs/promises";
 import { join } from "path";

@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { bringUp, claim, enable, launch, pairHost, ready, record, report, startAndDeliver, view, type Harness } from "../../tests/support";
+import { bringUp, claim, enable, launch, pairHost, ready, record, report, startAndDeliver, view, type Harness, revokePath, LINUX_ARM64 } from "../../tests/support";
 import { getCapacity } from "../db/capacity";
 import { listSecurityEvents } from "../db/events";
 import { listHostRunners } from "../db/runners";
 import { REVOKE_RETRY_MS } from "./revoke";
 
-const revoke = (h: Harness, body: object = { confirm: true }, user?: string) => h.operator("POST", "/api/host/revoke", body, user);
+const revoke = (h: Harness, body: object = { confirm: true }, user?: string) => h.operator("POST", revokePath(h), body, user);
 const state = async (h: Harness, id: string) => (await record(h, id)).runner;
 
 async function idlePool() {
@@ -22,7 +22,7 @@ describe("revoke", () => {
     const res = await revoke(h);
     expect(res.status).toBe(200);
     expect((await h.worker("/poll", {}, token)).status).toBe(401);
-    expect(getCapacity(h.db, hostId).enabled).toBe(false);
+    expect(getCapacity(h.db, hostId, LINUX_ARM64).enabled).toBe(false);
     expect([...h.github.runners.keys()]).toEqual([other]);
     for (const runner of up) {
       expect(await state(h, runner.id)).toMatchObject({ state: "failed", registrationRetired: true, containerRemoved: null });
@@ -32,8 +32,11 @@ describe("revoke", () => {
     const snapshot = await view(h);
     expect(snapshot.host).toBeNull();
     expect(snapshot.lastRevocation).toMatchObject({ withdrawn: 2, outstanding: [] });
-    expect(snapshot.lastRevocation!.macSteps.join(" ")).toContain("cleanup");
-    expect((await revoke(h)).status).toBe(409);
+    expect(snapshot.lastRevocation!.hostSteps.join(" ")).toContain("cleanup");
+    // Revoked is gone: there is no such host to revoke again.
+    const again = await h.operator("POST", revokePath(h, hostId), { confirm: true });
+    expect(again.status).toBe(404);
+    expect(await again.json()).toMatchObject({ error: "host_not_found" });
   });
 
   test("asks for confirmation, and for another one while a job runs", async () => {
@@ -67,7 +70,7 @@ describe("revoke", () => {
     expect([await interruptions(up[0]!.id), await interruptions(up[1]!.id)]).toEqual([0, 1]);
   });
 
-  test("is accepted while the Mac is offline and GitHub unreachable, and finishes later", async () => {
+  test("is accepted while the host is offline and GitHub unreachable, and finishes later", async () => {
     const { h } = await idlePool();
     h.clock.advance(5 * 60_000);
     h.github.unreachable = true;
@@ -108,7 +111,7 @@ describe("revoke", () => {
     await launch(h, token);
     await revoke(h);
     const again = await pairHost(h);
-    expect(getCapacity(h.db, again.hostId)).toMatchObject({ enabled: false, target: 1 });
+    expect(getCapacity(h.db, again.hostId, LINUX_ARM64)).toMatchObject({ enabled: false, target: 1 });
     await report(h, again.token, "rnr_unknown", { type: "cleanup", containerRemoved: true });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { claim, createHarness, launch, ready, startAndDeliver } from "../../tests/support";
+import { claim, createHarness, launch, ready, startAndDeliver, capacityPath, hostPath, singleHostView } from "../../tests/support";
 import { createBus } from "./context";
 import { VERSION } from "../../shared/version";
 import { buildSnapshot } from "./snapshot";
@@ -13,8 +13,19 @@ describe("snapshot", () => {
       operator: "alice",
       github: { connected: true, accessOk: true, missing: [] },
       repo: { id: 1, fullName: "octo/private-repo" },
-      host: { displayName: "Build Mac", inContact: true },
-      runners: [{ state: "starting", runnerOs: "linux", runnerArch: "arm64", executionMethod: "docker-container" }],
+      hosts: [
+        {
+          name: "Build Mac",
+          displayName: "Build Mac",
+          deploymentLabel: "running-man-mac",
+          kind: "paired",
+          inContact: true,
+          offerings: [{ offering: "linux/arm64/docker-container", os: "linux", arch: "arm64", method: "docker-container", known: true, withdrawnAt: null }],
+        },
+      ],
+      pool: { hosts: 1, hostCeiling: 16 },
+      settings: { runnerImage: "ghcr.io/actions/actions-runner:latest", defaultDeploymentLabel: "running-man-mac" },
+      runners: [{ state: "starting", runnerOs: "linux", runnerArch: "arm64", executionMethod: "docker-container", offering: "linux/arm64/docker-container" }],
       recentRunners: [],
     });
     const text = JSON.stringify(snapshot);
@@ -28,11 +39,11 @@ describe("snapshot", () => {
     const runner = await launch(h, token);
     h.github.goOnline(runner.name);
     await h.reconciler.tick();
-    expect(buildSnapshot(h.core, "a").counts!.github).toMatchObject({ owned: 1, unrecognised: 0 });
+    expect(singleHostView(buildSnapshot(h.core, "a")).counts!.github).toMatchObject({ owned: 1, unrecognised: 0 });
     // Launched for a repository used before this one. GitHub's ids are per repository.
     h.db.run("UPDATE runners SET repo_id = 77, repo_full_name = 'octo/earlier-repo'");
     h.core.listing!.runners.forEach((entry) => (entry.name = "rm-build-mac-zzzzzz"));
-    const snapshot = buildSnapshot(h.core, "a");
+    const snapshot = singleHostView(buildSnapshot(h.core, "a"));
     expect(snapshot.counts!.github).toMatchObject({ owned: 0, unrecognised: 1 });
     expect(snapshot.unrecognised.registrations).toMatchObject([{ name: "rm-build-mac-zzzzzz" }]);
   });
@@ -43,8 +54,8 @@ describe("snapshot", () => {
     const runner = await launch(h, token);
     h.github.goOnline(runner.name);
     await h.reconciler.tick();
-    expect(buildSnapshot(h.core, "a").unrecognised.registrations).toMatchObject([{ name: "rm-build-mac-zzzzzz" }]);
-    await h.operator("PUT", "/api/capacity", { enabled: false });
+    expect(singleHostView(buildSnapshot(h.core, "a")).unrecognised.registrations).toMatchObject([{ name: "rm-build-mac-zzzzzz" }]);
+    await h.operator("PUT", capacityPath(h), { enabled: false });
     await h.reconciler.tick();
     await h.operator("POST", `/api/runners/${runner.id}/stop`, {});
     await h.reconciler.tick();
@@ -55,16 +66,23 @@ describe("snapshot", () => {
 
   test("says which versions are running and whether the worker can reconcile", async () => {
     const { h, token } = await ready();
-    // 0.5.0 asks nothing new of the worker: a 0.4.0 worker is supported, though it is not the same release.
-    expect(buildSnapshot(h.core, "a").versions).toMatchObject({ server: "0.5.1", worker: "0.4.0", match: false, workerSupported: true });
+    // 0.6.0 asks nothing new of the worker: a 0.4.0 worker is supported, though it is not the same release.
+    // The server's version is the installation's; a worker's is its host's.
+    const versions = () => {
+      const snapshot = singleHostView(buildSnapshot(h.core, "a"));
+      return { server: snapshot.versions.server, ...snapshot.host!.worker };
+    };
+    expect(versions()).toEqual({ server: "0.6.0", version: "0.4.0", match: false, supported: true });
     await h.worker("/poll", { workerVersion: VERSION }, token);
-    expect(buildSnapshot(h.core, "a").versions).toMatchObject({ worker: VERSION, match: true, workerSupported: true });
+    expect(versions()).toMatchObject({ version: VERSION, match: true, supported: true });
     await h.worker("/poll", { workerVersion: "0.3.0" }, token);
-    expect(buildSnapshot(h.core, "a").versions).toMatchObject({ worker: "0.3.0", match: false, workerSupported: false });
+    expect(versions()).toMatchObject({ version: "0.3.0", match: false, supported: false });
   });
 
-  test("has no capacity and no runners without a paired Mac", () => {
-    expect(buildSnapshot(createHarness().core, "a")).toMatchObject({ host: null, capacity: null, runners: [] });
+  test("has no host, no capacity and no runners when nothing has paired", () => {
+    const snapshot = buildSnapshot(createHarness().core, "a");
+    expect(snapshot).toMatchObject({ hosts: [], pool: { hosts: 0, hostCeiling: 16, runners: { wanted: 0, idle: 0, busy: 0 } }, runners: [] });
+    expect(singleHostView(snapshot)).toMatchObject({ host: null, capacity: null, counts: null });
   });
 
   test("shows a silent Mac as offline, with nothing reported removed", async () => {
@@ -72,7 +90,7 @@ describe("snapshot", () => {
     await launch(h, token);
     h.clock.advance(61_000);
     await h.reconciler.tick();
-    const snapshot = buildSnapshot(h.core, "a");
+    const snapshot = singleHostView(buildSnapshot(h.core, "a"));
     expect(snapshot.capacity!.status).toBe("offline");
     expect(snapshot.runners[0]).toMatchObject({ display: "offline", containerRemoved: null, outcome: null, job: { known: false } });
   });
@@ -80,9 +98,9 @@ describe("snapshot", () => {
   test("takes the architecture from a measurement, never from a label or name", async () => {
     const { h, token } = await ready();
     h.db.run("UPDATE hosts SET display_name = 'arm64 mac', hw_arch = 'x86_64'");
-    expect(buildSnapshot(h.core, "a").host!.architecture).toMatchObject({ value: "x86_64", source: "pairing" });
+    expect(singleHostView(buildSnapshot(h.core, "a")).host!.architecture).toMatchObject({ value: "x86_64", source: "pairing" });
     const runner = await launch(h, token);
-    expect(buildSnapshot(h.core, "a").host!.architecture).toMatchObject({
+    expect(singleHostView(buildSnapshot(h.core, "a")).host!.architecture).toMatchObject({
       value: "arm64",
       source: "runner_verification",
       runnerId: runner.id,
@@ -96,7 +114,7 @@ describe("snapshot", () => {
       await claim(h, token, runner, { ...(await import("../../shared/verification.fixtures")).nativeFacts("other") });
       h.clock.advance(1000);
     }
-    expect(buildSnapshot(h.core, "a").recentRunners).toHaveLength(20);
+    expect(singleHostView(buildSnapshot(h.core, "a")).recentRunners).toHaveLength(20);
   });
 
   test("publishes to every subscriber until unsubscribed", () => {
@@ -117,7 +135,7 @@ describe("snapshot", () => {
     const reader = res.body!.getReader();
     const next = async () => new TextDecoder().decode((await reader.read()).value);
     expect(await next()).toContain("event: snapshot");
-    await h.operator("PUT", "/api/settings", { deploymentLabel: "streamed-label" });
+    await h.operator("PUT", hostPath(h), { deploymentLabel: "streamed-label" });
     expect(await next()).toContain("streamed-label");
     await reader.cancel();
   });

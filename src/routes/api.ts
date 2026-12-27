@@ -6,23 +6,50 @@ import type { PairingOffer } from "../../shared/snapshot";
 import { AppError, githubUnavailable, type Core } from "../core/context";
 import { buildRunnerRecord, buildSnapshot } from "../core/snapshot";
 import { retryCleanup, stopRunner } from "../core/start";
-import { setDesired } from "../core/capacity";
+import { setDesired, setHostDraining } from "../core/capacity";
+import { isLaunchable, offeringState, offeringStates } from "../core/offerings";
 import { buildEvidence, buildPoolEvidence, buildQualificationEvidence } from "../core/evidence";
+import { retryHeartbeat, setHeartbeat } from "../core/heartbeat";
 import { releaseHold } from "../core/hold";
 import { revokeHost as revoke } from "../core/revoke";
-import { getCapacity } from "../db/capacity";
-import { requestCheck } from "../db/hosts";
-import { getPairedHost, isInContact, revokeHost } from "../db/hosts";
+import { appendHostEvent } from "../db/host-events";
+import {
+  assertExtraLabelsUsable,
+  assertLabelFree,
+  assertNameFree,
+  countActiveHosts,
+  freeDeploymentLabel,
+  getActiveHost,
+  HOST_CEILING,
+  HostConflictError,
+  isInContact,
+  listActiveHosts,
+  renameHost,
+  requestCheck,
+  revokeHost,
+  setDeploymentLabel,
+  setExtraLabels,
+  type Host,
+} from "../db/hosts";
 import { createPairingCode } from "../db/pairing";
 import { getRunner } from "../db/runners";
-import { assertPoolDrained, assertUnpairable, getSettings, setRepo, updateRunnerSettings } from "../db/settings";
+import {
+  assertHostDrained,
+  assertPoolDrained,
+  assertUnpairable,
+  CapacityEnabledError,
+  getSettings,
+  RunnerActiveError,
+  setRepo,
+  updateRunnerSettings,
+} from "../db/settings";
 import { MISSING_REPOSITORY } from "../github/client";
 import type { OperatorAuth, OperatorEnv } from "../middleware/auth";
 import { stateKey } from "../../shared/cloud";
 import { currentState, rederive } from "../core/cloud-switch";
 import { acceptInstallation, installationsView, refreshInstallations, usableInstallations } from "../core/installations";
 import { appendCloudEvent } from "../db/cloud-events";
-import { clearReadings, getCloudSettings } from "../db/cloud";
+import { clearReadings, getCloudSettings, listDestinations } from "../db/cloud";
 import { registerCloudRoutes } from "./cloud";
 import { errorHandler } from "./errors";
 
@@ -61,6 +88,33 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   function requireConnection() {
     if (!core.credentials.status().installed) {
       throw new AppError(409, "github_not_connected", "Connect and install the GitHub App first.");
+    }
+  }
+
+  /** The host a route names. One that is revoked, or that never was, is not found: no route reaches another host through it. */
+  function hostOf(id: string): Host {
+    const host = getActiveHost(core.db, id);
+    if (!host) throw new AppError(404, "host_not_found", "No such host.");
+    return host;
+  }
+
+  /** The offering a route names, of the host it names. */
+  function offeringOf(host: Host, raw: string) {
+    const state = offeringState(core.db, host.id, raw.toLowerCase());
+    if (!state) throw new AppError(404, "offering_not_found", `${host.name} has never reported that offering.`);
+    return state;
+  }
+
+  /** Releases holds of the given kinds on every offering of every host, and asks each host to check again. */
+  function releaseEverywhere(kinds: string[], operator: string, recheck: boolean): void {
+    for (const host of listActiveHosts(core.db)) {
+      for (const state of offeringStates(core.db, host.id)) {
+        if (kinds.includes(state.capacity.holdKind ?? "")) releaseHold(core, host.id, state.key, "setting_changed", operator);
+      }
+      if (recheck) {
+        requestCheck(core.db, host.id, core.clock.now());
+        core.sent.delete(`check:${host.id}`);
+      }
     }
   }
 
@@ -205,11 +259,8 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     setRepo(core.db, repo, operator, core.clock.now());
     // What was read was read in the repository that was left.
     if (leaving || moveTo) clearReadings(core.db);
-    const host = getPairedHost(core.db);
-    // Another repository is another matter for what permission or retries had held.
-    if (host && previous?.id !== repo.id && ["permission", "too_many_failures"].includes(getCapacity(core.db, host.id).holdKind ?? "")) {
-      releaseHold(core, host.id, "setting_changed", operator);
-    }
+    // Another repository is another matter for what permission or retries had held, on every host.
+    if (previous?.id !== repo.id) releaseEverywhere(["permission", "too_many_failures"], operator, false);
     if (moveTo) core.access.invalidate();
     core.access.record(repo.id, access);
     core.log.info("repository_selected", { repoId: repo.id });
@@ -231,66 +282,157 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     return c.json(installationsView(core));
   });
 
+  // The runner image is the one setting of every host. A host's label is changed on the host.
   api.put("/settings", async (c) => {
     const body = await jsonBody(c.req.raw);
+    if (body.deploymentLabel !== undefined) {
+      throw new AppError(400, "invalid_request", "A deployment label belongs to a host. Change it on the host.");
+    }
     const image = getSettings(core.db).runnerImage;
-    updateRunnerSettings(core.db, { deploymentLabel: body.deploymentLabel, runnerImage: body.runnerImage });
-    // The own-runner labels may have changed: what the stored value means is worked out again, with no request.
-    rederive(core);
-    const host = getPairedHost(core.db);
-    if (host && getSettings(core.db).runnerImage !== image) {
-      if (["image", "architecture", "too_many_failures"].includes(getCapacity(core.db, host.id).holdKind ?? "")) {
-        releaseHold(core, host.id, "setting_changed", c.get("session").userId);
-      }
-      requestCheck(core.db, host.id, core.clock.now());
-      core.sent.delete(`check:${host.id}`);
+    updateRunnerSettings(core.db, { runnerImage: body.runnerImage });
+    if (getSettings(core.db).runnerImage !== image) {
+      releaseEverywhere(["image", "architecture", "too_many_failures"], c.get("session").userId, true);
     }
     core.bus.publish();
     return c.json(snapshot(c.get("session").userId));
   });
 
-  api.post("/pairing", (c) => {
-    if (getPairedHost(core.db)) {
-      throw new AppError(409, "host_already_paired", "A Mac is already paired. Remove that pairing first; this release supports one.");
+  // The availability heartbeat: off unless set here. Saving dispatches nothing: the next tick looks.
+  api.put("/heartbeat", async (c) => {
+    const operator = c.get("session").userId;
+    await setHeartbeat(core, await jsonBody(c.req.raw), operator);
+    return c.json(snapshot(operator));
+  });
+
+  api.post("/heartbeat/retry", async (c) => {
+    await retryHeartbeat(core);
+    return c.json(snapshot(c.get("session").userId));
+  });
+
+  // Issues a single-use command for one new host, whether or not others are paired.
+  api.post("/pairing", async (c) => {
+    const body = await jsonBody(c.req.raw);
+    if (countActiveHosts(core.db) >= HOST_CEILING) {
+      throw new AppError(409, "host_ceiling", `${HOST_CEILING} hosts are paired, which is the most this release is tested with. Unpair one first.`);
     }
-    const { code, expiresAt } = createPairingCode(core.db, c.get("session").userId, core.clock.now());
+    for (const field of ["name", "deploymentLabel"] as const) {
+      if (body[field] !== undefined && body[field] !== null && typeof body[field] !== "string") {
+        throw new AppError(400, "invalid_request", `${field} must be text.`);
+      }
+    }
+    const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : null;
+    if (name !== null) assertNameFree(core.db, name);
+    const wanted = typeof body.deploymentLabel === "string" && body.deploymentLabel ? body.deploymentLabel : null;
+    if (wanted !== null) assertLabelFree(core.db, wanted);
+    // The installation's label for the first host; the next free `running-man-<n>` for a further one.
+    const deploymentLabel = wanted ?? freeDeploymentLabel(core.db, getSettings(core.db).defaultDeploymentLabel);
+    const { code, expiresAt } = createPairingCode(core.db, c.get("session").userId, core.clock.now(), { name, deploymentLabel });
     const token = encodePairingToken({ url: core.config.workerUrl, code });
     const flag = core.config.workerUrl.startsWith("http://") ? " --allow-insecure-loopback" : "";
     core.log.info("pairing_started");
-    const offer: PairingOffer = { command: `running-man-worker pair '${token}'${flag}`, token, expiresAt };
+    const offer: PairingOffer = { command: `running-man-worker pair '${token}'${flag}`, token, expiresAt, name, deploymentLabel };
     c.header("Cache-Control", "no-store");
     return c.json(offer, 201);
   });
 
-  api.delete("/host", (c) => {
-    const host = getPairedHost(core.db);
-    if (host) {
-      try {
-        assertUnpairable(core.db, isInContact(host, core.clock.now()));
-      } catch (error) {
-        if (error instanceof Error) error.message += " Or use Revoke, which ends the pairing at once.";
-        throw error;
-      }
-      revokeHost(core.db, host.id, core.clock.now());
-      core.log.info("host_unpaired", { hostId: host.id });
-      core.bus.publish();
-    }
-    return c.json(snapshot(c.get("session").userId));
-  });
-
-  api.post("/host/revoke", async (c) => {
+  // A host's name, and its own label and extra labels while every offering of that host is drained.
+  api.put("/hosts/:hostId", async (c) => {
+    const host = hostOf(c.req.param("hostId"));
     const operator = c.get("session").userId;
     const body = await jsonBody(c.req.raw);
-    if (body.confirm !== true) throw new AppError(400, "confirm_required", "Send `confirm: true`. A revoked Mac has to be paired again.");
-    await revoke(core, operator, { confirmBusy: body.confirmBusy === true });
+    const { name, deploymentLabel, extraLabels } = body;
+    const absent = name === undefined && deploymentLabel === undefined && extraLabels === undefined;
+    if (absent || [name, deploymentLabel].some((v) => v !== undefined && typeof v !== "string")) {
+      throw new AppError(400, "invalid_request", "Send `name` or `deploymentLabel` as text, `extraLabels` as a list of labels, or several of them.");
+    }
+    if (extraLabels !== undefined && !(Array.isArray(extraLabels) && extraLabels.every((label) => typeof label === "string"))) {
+      throw new AppError(400, "invalid_request", "`extraLabels` is the whole list of the host's extra labels, each as text. Send an empty list for none.");
+    }
+    const now = core.clock.now();
+    const drained = () => {
+      try {
+        assertHostDrained(core.db, host.id);
+      } catch (error) {
+        if (!(error instanceof CapacityEnabledError) && !(error instanceof RunnerActiveError)) throw error;
+        throw new AppError(
+          409,
+          "host_not_drained",
+          `Drain ${host.name} first, and wait until nothing of it is left: its runners carry the labels they were started with.`
+        );
+      }
+    };
+    core.db.transaction(() => {
+      if (typeof name === "string" && name.trim() !== host.name) {
+        renameHost(core.db, host.id, name);
+        appendHostEvent(core.db, host.id, "renamed", now, { by: operator });
+      }
+      const labelChanges = typeof deploymentLabel === "string" && deploymentLabel !== host.deploymentLabel;
+      const wanted = extraLabels as string[] | undefined;
+      // The same list in the same order and letter case is no change; anything else is what new runners would be registered with.
+      const extraChanges = wanted !== undefined && JSON.stringify(wanted) !== JSON.stringify(host.extraLabels);
+      // Checked first, so that labels that cannot be used are said to be so whatever the host is doing.
+      if (labelChanges) assertLabelFree(core.db, deploymentLabel, host.id);
+      if (extraChanges) {
+        assertExtraLabelsUsable(core.db, host.id, wanted, {
+          destinationLabels: listDestinations(core.db).flatMap((entry) => entry.labels),
+          ownLabel: labelChanges ? deploymentLabel : host.deploymentLabel,
+          now,
+        });
+      } else if (labelChanges && host.extraLabels.some((label) => label.toLowerCase() === deploymentLabel.toLowerCase())) {
+        throw new HostConflictError(
+          "extra_label_taken",
+          `The label ${deploymentLabel} is one of this host's extra labels. Take it out of them in the same change.`
+        );
+      }
+      if (labelChanges || extraChanges) drained();
+      if (labelChanges) {
+        setDeploymentLabel(core.db, host.id, deploymentLabel);
+        appendHostEvent(core.db, host.id, "label_changed", now, { by: operator });
+      }
+      if (extraChanges) {
+        setExtraLabels(core.db, host.id, wanted);
+        appendHostEvent(core.db, host.id, "extra_labels_changed", now, { by: operator, count: wanted.length });
+      }
+    })();
+    // The own-runner labels may have changed: what the stored value means is worked out again, with no request.
+    rederive(core);
+    core.log.info("host_changed", { hostId: host.id });
+    core.bus.publish();
     return c.json(snapshot(operator));
   });
 
-  api.post("/capacity/retry", async (c) => {
+  // Unpair one host. Only its own runners are consulted.
+  api.delete("/hosts/:hostId", (c) => {
+    const host = hostOf(c.req.param("hostId"));
+    try {
+      assertUnpairable(core.db, host.id, isInContact(host, core.clock.now()));
+    } catch (error) {
+      if (error instanceof Error) error.message += " Or use Revoke, which ends the pairing at once.";
+      throw error;
+    }
+    revokeHost(core.db, host.id, core.clock.now());
+    core.log.info("host_unpaired", { hostId: host.id });
+    rederive(core);
+    core.bus.publish();
+    return c.json(snapshot(c.get("session").userId));
+  });
+
+  api.post("/hosts/:hostId/revoke", async (c) => {
+    const host = hostOf(c.req.param("hostId"));
     const operator = c.get("session").userId;
-    const host = getPairedHost(core.db);
-    if (!host) throw new AppError(409, "host_not_paired", "Pair a runner host first.");
-    if (releaseHold(core, host.id, "operator", operator)) {
+    const body = await jsonBody(c.req.raw);
+    if (body.confirm !== true) throw new AppError(400, "confirm_required", "Send `confirm: true`. A revoked host has to be paired again.");
+    await revoke(core, operator, host.id, { confirmBusy: body.confirmBusy === true });
+    rederive(core);
+    return c.json(snapshot(operator));
+  });
+
+  // Releases the hold of one offering for one attempt.
+  api.post("/hosts/:hostId/offerings/:os/:arch/:method/retry", async (c) => {
+    const operator = c.get("session").userId;
+    const host = hostOf(c.req.param("hostId"));
+    const state = offeringOf(host, `${c.req.param("os")}/${c.req.param("arch")}/${c.req.param("method")}`);
+    if (releaseHold(core, host.id, state.key, "operator", operator)) {
       requestCheck(core.db, host.id, core.clock.now());
       core.sent.delete(`check:${host.id}`);
     } else if (core.access.refusal()) {
@@ -306,12 +448,15 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     const since = Number(c.req.query("since") ?? 0);
     if (!Number.isSafeInteger(since) || since < 0) throw new AppError(400, "invalid_request", "since must be a time in milliseconds.");
     c.header("Content-Disposition", 'attachment; filename="qualification-evidence.json"');
-    return c.json(buildQualificationEvidence(core, since, c.req.query("includeRepo") === "1"));
+    return c.json(buildQualificationEvidence(core, since, c.req.query("includeRepo") === "1", c.req.query("includeLabels") === "1"));
   });
 
-  api.put("/capacity", async (c) => {
+  // States what should be true of one offering of one host.
+  api.put("/hosts/:hostId/offerings/:os/:arch/:method/capacity", async (c) => {
     const operator = c.get("session").userId;
-    const changed = setDesired(core, operator, await jsonBody(c.req.raw));
+    const host = hostOf(c.req.param("hostId"));
+    const state = offeringOf(host, `${c.req.param("os")}/${c.req.param("arch")}/${c.req.param("method")}`);
+    const changed = setDesired(core, operator, host.id, state.key, await jsonBody(c.req.raw));
     // Taken before the control step runs: the response never holds a new runner.
     // That step also asks about access: a Drain must not wait for GitHub to answer.
     const body = snapshot(operator);
@@ -319,13 +464,29 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     return c.json(body);
   });
 
-  api.get("/capacity/evidence", (c) => {
-    const host = getPairedHost(core.db);
-    if (!host) throw new AppError(409, "host_not_paired", "Pair a runner host first.");
+  // Drain or Resume every offering of one host.
+  api.put("/hosts/:hostId/capacity", async (c) => {
+    const operator = c.get("session").userId;
+    const host = hostOf(c.req.param("hostId"));
+    const { drain, ...rest } = await jsonBody(c.req.raw);
+    if (typeof drain !== "boolean" || Object.keys(rest).length) {
+      throw new AppError(400, "invalid_request", "Send `drain` (true or false) only. A capacity is set on an offering.");
+    }
+    if (!drain && !offeringStates(core.db, host.id).some((state) => state.capacity.everEnabled && isLaunchable(state))) {
+      throw new AppError(409, "nothing_to_resume", `Nothing on ${host.name} was started before. Start an offering.`);
+    }
+    const changed = setHostDraining(core, operator, host.id, drain);
+    const body = snapshot(operator);
+    if (changed) core.kick();
+    return c.json(body);
+  });
+
+  api.get("/hosts/:hostId/evidence", (c) => {
+    const host = hostOf(c.req.param("hostId"));
     const since = Number(c.req.query("since") ?? 0);
     if (!Number.isSafeInteger(since) || since < 0) throw new AppError(400, "invalid_request", "since must be a time in milliseconds.");
     c.header("Content-Disposition", 'attachment; filename="pool-evidence.json"');
-    return c.json(buildPoolEvidence(core, host, since));
+    return c.json(buildPoolEvidence(core, host, since, c.req.query("includeLabels") === "1"));
   });
 
   const record = (id: string) => {
@@ -351,7 +512,7 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     const id = c.req.param("id");
     if (!getRunner(core.db, id)) throw new AppError(404, "unknown_runner", "No such runner.");
     c.header("Content-Disposition", `attachment; filename="evidence-${id.replace(/[^A-Za-z0-9_-]/g, "")}.json"`);
-    return c.json(buildEvidence(core, id, c.req.query("includeRepo") === "1"));
+    return c.json(buildEvidence(core, id, c.req.query("includeRepo") === "1", c.req.query("includeLabels") === "1"));
   });
 
   return api;

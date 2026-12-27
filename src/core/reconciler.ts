@@ -1,12 +1,15 @@
 /**
- * Always-on reconciliation of runner state with GitHub and the Mac's contact,
- * followed by the capacity step, independent of any connected browser.
+ * Always-on reconciliation of runner state with GitHub and each host's contact,
+ * followed by each host's capacity step, independent of any connected browser.
  * Everything it needs is in the database, so it resumes where it left off.
+ * GitHub is listed once per repository for every host (008 research R5); what
+ * is then done for one host is fenced off, so that one host's failure never
+ * stops another's step.
  */
 import { cloudTick } from "./cloud-guards";
-import { getCapacity } from "../db/capacity";
+import { listCapacities } from "../db/capacity";
 import { appendRunnerEvent, listRunnerEvents } from "../db/events";
-import { getPairedHost, isInContact, setReconcileState, type Host } from "../db/hosts";
+import { getActiveHost, isInContact, listActiveHosts, setReconcileState, type Host } from "../db/hosts";
 import { appendHostEvent } from "../db/host-events";
 import { OFFLINE_WITHDRAW_MS } from "../../shared/recovery";
 import { getRunner, isTerminal, listActiveRunners, listEndedSince, transition, updateRunner, type Runner } from "../db/runners";
@@ -39,28 +42,39 @@ export const OFFLINE_GRACE_MS = 2 * 60 * 1000;
 export const CONCLUSION_WINDOW_MS = 5 * 60 * 1000;
 /** The least time between two searches of a repository, however many runners are looked for. */
 const CORRELATE_EVERY_MS = 15_000;
-/** The Mac never reported a container, so there is no job to find: a pool that keeps failing must not keep searching GitHub. */
+/** The host never reported a container, so there is no job to find: a pool that keeps failing must not keep searching GitHub. */
 const NEVER_STARTED = /^(start_failed|container_start_timeout):/;
-const LOST_WITH_JOB = "container_lost: Contact with the Mac was lost and the job did not finish.";
+const LOST_WITH_JOB = "container_lost: Contact with the host was lost and the job did not finish.";
 
 export function createReconciler(core: Core) {
   let timer: ReturnType<typeof setInterval> | null = null;
   let running: Promise<void> | null = null;
   let again = false;
-  let lastInContact: boolean | null = null;
+  /** Whether each host was in contact at the last pass, to tell the dashboard when that changes. */
+  const lastInContact = new Map<string, boolean>();
   const offlineSince = new Map<string, number>();
-  /** When GitHub was first seen to have let go of a busy runner whose Mac is away. */
+  /** When GitHub was first seen to have let go of a busy runner whose host is away. */
   const letGoSince = new Map<string, number>();
   const correlatedAt = new Map<string, number>();
   const searchedAt = new Map<string, number>();
 
-  function trackContact(): boolean {
-    const host = getPairedHost(core.db);
-    const inContact = host !== null && isInContact(host, core.clock.now());
-    if (host && !inContact) noteContactLost(core, host);
-    if (lastInContact !== null && lastInContact !== inContact) core.bus.publish();
-    lastInContact = inContact;
+  /** Notes for one host whether it is in contact. Says nothing of any other. */
+  function trackContact(host: Host): boolean {
+    const inContact = isInContact(host, core.clock.now());
+    if (!inContact) noteContactLost(core, host);
+    const before = lastInContact.get(host.id);
+    if (before !== undefined && before !== inContact) core.bus.publish();
+    lastInContact.set(host.id, inContact);
     return inContact;
+  }
+
+  /** What is done for one host is fenced: its failure is logged and the next host still has its turn. */
+  async function fenced(host: Host, step: string, work: () => Promise<void> | void): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      core.log.error("host_step_failed", { hostId: host.id, step, error: errorMessage(error) });
+    }
   }
 
   /** One listing per repository (in practice one) answers for every runner. */
@@ -104,11 +118,11 @@ export function createReconciler(core: Core) {
     }
   }
 
-  /** The Mac listed its containers since this runner last changed state, and has nothing of it. */
-  function goneFromMac(runner: Runner): boolean {
-    const host = getPairedHost(core.db);
+  /** The host listed its containers since this runner last changed state, and has nothing of it. */
+  function goneFromHost(runner: Runner): boolean {
+    const host = getActiveHost(core.db, runner.hostId);
     return (
-      host?.id === runner.hostId &&
+      host !== null &&
       host.inventory?.ok === true &&
       (host.inventoryReportedAt ?? 0) > runner.stateChangedAt &&
       !host.inventory.runners.some((entry) => entry.runnerId === runner.id)
@@ -138,22 +152,22 @@ export function createReconciler(core: Core) {
     }
 
     const containerStarted = events.some((event) => event.type === "container_started" || event.type === "adopted");
-    // What the Mac has is only known once it has said so.
-    const host = getPairedHost(core.db);
+    // What the host has is only known once it has said so.
+    const host = getActiveHost(core.db, runner.hostId);
     const settled = inContact && host !== null && isSettled(host);
     if (settled && runner.state === "starting" && !containerStarted && now - runner.launchClaimedAt! >= CONTAINER_START_TIMEOUT_MS) {
       requestCleanup(core, runner.id);
       if (runner.retireRequestedAt !== null) {
         return endRunner(core, runner.id, "finished", "retired_before_start: Withdrawn before it came online.");
       }
-      return endRunner(core, runner.id, "failed", "container_start_timeout: The Mac did not start the container within 2 minutes.");
+      return endRunner(core, runner.id, "failed", "container_start_timeout: The host did not start the container within 2 minutes.");
     }
     if (runner.githubRunnerId === null) return;
 
     const hostLost = async () => {
       requestCleanup(core, runner.id);
       if (getRunner(core.db, runner.id)!.state === "busy") await markInterrupted(core, runner.id, "operator_stop");
-      return endRunner(core, runner.id, "failed", "host_lost: Stopped by the operator while neither the Mac nor GitHub could be reached.");
+      return endRunner(core, runner.id, "failed", "host_lost: Stopped by the operator while neither the host nor GitHub could be reached.");
     };
     const stoppedLongAgo = () => {
       const { state, stopRequestedAt } = getRunner(core.db, runner.id)!;
@@ -161,25 +175,25 @@ export function createReconciler(core: Core) {
     };
 
     // Its registration was withdrawn on purpose, so GitHub has nothing more to
-    // say about it. Only the Mac can say that the container is gone.
+    // say about it. Only the host can say that the container is gone.
     if (runner.registrationRetired === true) {
       if (stoppedLongAgo()) return hostLost();
-      // Kept for a job by the Mac, so no command asks about it any more. Should its
-      // worker have died with it, the Mac's own list is the only sign that it went.
-      if (settled && containerStarted && runner.retireRequestedAt === null && goneFromMac(runner)) {
+      // Kept for a job by the host, so no command asks about it any more. Should its
+      // worker have died with it, the host's own list is the only sign that it went.
+      if (settled && containerStarted && runner.retireRequestedAt === null && goneFromHost(runner)) {
         const { jobConclusion } = await correlateJob(core, runner.id);
         requestCleanup(core, runner.id);
         if (jobConclusion !== "success") await markInterrupted(core, runner.id, "container_lost");
         return jobConclusion !== null
           ? endRunner(core, runner.id, "finished", null)
-          : endRunner(core, runner.id, "failed", "container_lost: The Mac no longer has the container and did not report how it ended.");
+          : endRunner(core, runner.id, "failed", "container_lost: The host no longer has the container and did not report how it ended.");
       }
       return;
     }
 
     // Not knowing is not the same as the runner being gone.
     if (status === undefined) {
-      // With the Mac gone too, nothing would ever end a runner the operator has stopped.
+      // With the host gone too, nothing would ever end a runner the operator has stopped.
       if (stoppedLongAgo()) return hostLost();
       return;
     }
@@ -189,7 +203,7 @@ export function createReconciler(core: Core) {
     if (status?.status === "online") {
       offlineSince.delete(runner.id);
       if (transition(core.db, runner.id, ["starting"], "waiting", now, { event: "online" })) {
-        noteRunnerAvailable(core, runner.hostId);
+        noteRunnerAvailable(core, runner);
         logState(core, runner.id);
         core.bus.publish();
       }
@@ -228,7 +242,7 @@ export function createReconciler(core: Core) {
     return endRunner(core, runner.id, "failed", "runner_lost: GitHub reported the runner gone or offline for 2 minutes.");
   }
 
-  /** A busy runner of an out-of-contact Mac ends when its job has concluded or GitHub has let it go. */
+  /** A busy runner of an out-of-contact host ends when its job has concluded or GitHub has let it go. */
   async function endedWhileOffline(runnerId: string, unregistered: boolean): Promise<void> {
     const { jobConclusion } = await correlateJob(core, runnerId);
     if (jobConclusion === null) {
@@ -259,7 +273,7 @@ export function createReconciler(core: Core) {
   }
 
   /**
-   * Ten minutes without the Mac: its idle registrations go, so that GitHub does
+   * Ten minutes without the host: its idle registrations go, so that GitHub does
    * not list runners nobody answers for. Their containers stay unconfirmed.
    */
   async function withdrawIdle(host: Host): Promise<void> {
@@ -278,7 +292,7 @@ export function createReconciler(core: Core) {
           gone = runner.githubRunnerId !== null && (await core.github.getRunner(repo, runner.githubRunnerId)) === null;
           if (githubRunnerId !== null && runner.githubRunnerId === null) updateRunner(core.db, runner.id, { githubRunnerId }, now);
           if (githubRunnerId !== null && !gone && (await core.github.retireIdleRunner(repo, githubRunnerId)) === "busy") {
-            // It took a job just before the Mac went away.
+            // It took a job just before the host went away.
             if (transition(core.db, runner.id, ["starting", "waiting"], "busy", core.clock.now(), { event: "busy" })) {
               logState(core, runner.id);
               core.bus.publish();
@@ -290,12 +304,12 @@ export function createReconciler(core: Core) {
           continue;
         }
       }
-      // The Mac came back while GitHub was answering: reconciliation settles the rest.
+      // The host came back while GitHub was answering: reconciliation settles the rest.
       updateRunner(core.db, runner.id, { registrationRetired: true }, core.clock.now());
       // GitHub lets a one-job runner go by itself only after its job: it took one unseen (FR-027).
       if (gone && (await tookJobUnseen(runner.id))) continue;
       appendRunnerEvent(core.db, runner.id, "withdrawn_offline", core.clock.now());
-      await endRunner(core, runner.id, "failed", "withdrawn_while_offline: The Mac had been out of contact for 10 minutes.");
+      await endRunner(core, runner.id, "failed", "withdrawn_while_offline: The host had been out of contact for 10 minutes.");
       withdrawn.push(runner.id);
     }
     if (!withdrawn.length) return;
@@ -303,22 +317,30 @@ export function createReconciler(core: Core) {
     core.log.warn("offline_withdrawal", { hostId: host.id, runners: withdrawn.length });
   }
 
-  /** Whether a drain is waiting for GitHub to confirm it. */
-  function drainPending(): string | null {
-    const host = getPairedHost(core.db);
-    if (!host) return null;
-    const capacity = getCapacity(core.db, host.id);
-    if (capacity.enabled || capacity.drainRequestedAt === null || capacity.drainedConfirmedAt !== null) return null;
-    return getSettings(core.db).repo?.fullName ?? null;
+  /** Whether a drain, of any offering of any host, is waiting for GitHub to confirm it. */
+  function drainPending(hosts: Host[]): string | null {
+    const pending = hosts.some((host) =>
+      listCapacities(core.db, host.id).some(
+        (capacity) => !capacity.enabled && capacity.drainRequestedAt !== null && capacity.drainedConfirmedAt === null
+      )
+    );
+    return pending ? (getSettings(core.db).repo?.fullName ?? null) : null;
   }
 
   async function pass(): Promise<void> {
-    const inContact = trackContact();
-    const paired = getPairedHost(core.db);
-    if (paired && !inContact) await withdrawIdle(paired);
+    const hosts = listActiveHosts(core.db);
+    const inContact = new Map<string, boolean>();
+    for (const host of hosts) {
+      await fenced(host, "contact", async () => {
+        inContact.set(host.id, trackContact(host));
+        if (!inContact.get(host.id)) await withdrawIdle(host);
+      });
+    }
+    for (const id of lastInContact.keys()) if (!hosts.some((host) => host.id === id)) lastInContact.delete(id);
     await retryRevocations(core);
     const active = listActiveRunners(core.db);
 
+    // One listing per repository answers for the runners of every host.
     const listings = new Map<string, Listing>();
     for (const runner of active) {
       const repo = repoName(core, runner);
@@ -329,7 +351,13 @@ export function createReconciler(core: Core) {
       const status = listing ? (listing.runners.find((r) => r.id === runner.githubRunnerId) ?? null) : undefined;
       const current = getRunner(core.db, runner.id)!;
       // Registered after the listing was asked for: it says nothing about this one.
-      if (!isTerminal(current.state)) await reconcile({ ...current, githubRunnerId: runner.githubRunnerId }, inContact, status);
+      if (isTerminal(current.state)) continue;
+      try {
+        // A runner's host is its own: no other host's contact is asked about.
+        await reconcile({ ...current, githubRunnerId: runner.githubRunnerId }, inContact.get(runner.hostId) ?? false, status);
+      } catch (error) {
+        core.log.error("runner_step_failed", { runnerId: runner.id, hostId: runner.hostId, error: errorMessage(error) });
+      }
     }
 
     // GitHub can list a job, or its conclusion, some time after the runner has gone.
@@ -342,16 +370,17 @@ export function createReconciler(core: Core) {
     ]);
 
     // A reconciliation that could not reach GitHub is begun again once it can.
-    const waiting = getPairedHost(core.db);
     const selected = getSettings(core.db).repo?.fullName;
-    if (waiting && inContact && waiting.reconcileState === "waiting_for_github" && selected && (await list(selected))) {
-      setReconcileState(core.db, waiting.id, "required");
+    const waiting = listActiveHosts(core.db).filter((host) => inContact.get(host.id) && host.reconcileState === "waiting_for_github");
+    if (waiting.length && selected && (await list(selected))) {
+      for (const host of waiting) setReconcileState(core.db, host.id, "required");
       core.bus.publish();
     }
 
-    const repo = drainPending();
+    const repo = drainPending(hosts);
     if (repo && !listings.has(repo)) listings.set(repo, await list(repo));
-    await runCapacityStep(core, repo ? (listings.get(repo) ?? null) : null);
+    const listing = repo ? (listings.get(repo) ?? null) : null;
+    for (const host of hosts) await fenced(host, "capacity", () => runCapacityStep(core, host.id, listing));
   }
 
   /** Never two passes at once; a call during a pass runs one more and waits for it. */

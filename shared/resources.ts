@@ -1,6 +1,6 @@
 /**
- * What each runner container is given, and how it is confined. Set on the Mac by
- * its owner and by nothing else; the server only shows what the Mac reports.
+ * What each runner container is given, and how it is confined. Set on each host by
+ * its owner and by nothing else; the server only shows what each host reports.
  * Pure: the caller does all I/O.
  */
 

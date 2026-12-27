@@ -1,6 +1,7 @@
 /** The runner state machine (data-model.md). All transitions are guarded updates. */
 import type { Database, SQLQueryBindings } from "bun:sqlite";
 import type { InterruptionCause, RetireReason, RunnerState, StartCause } from "../../shared/snapshot";
+import type { Offering } from "../../shared/offerings";
 import type { Verdict, Facts } from "../../shared/verification";
 import { appendRunnerEvent, type RunnerEventType } from "./events";
 
@@ -23,6 +24,8 @@ export interface Runner {
   repoId: number;
   repoFullName: string;
   labels: string[];
+  /** The offering of its host it was started for. */
+  offering: string;
   runnerOs: string;
   runnerArch: string;
   executionMethod: string;
@@ -115,6 +118,7 @@ function toRunner(row: any): Runner {
     repoId: row.repo_id,
     repoFullName: row.repo_full_name,
     labels: JSON.parse(row.labels),
+    offering: row.offering,
     runnerOs: row.runner_os,
     runnerArch: row.runner_arch,
     executionMethod: row.execution_method,
@@ -163,6 +167,8 @@ export interface NewRunner {
   repoId: number;
   repoFullName: string;
   labels: string[];
+  /** The offering it is started for; its three parts are stored with it, from the measurement and never as literals. */
+  offering: Offering & { key: string };
   imageRef: string;
   launchId: string;
   createdBy: string;
@@ -175,8 +181,8 @@ export function createRunner(db: Database, runner: NewRunner, now: number): Runn
     db.run(
       `INSERT INTO runners (id, name, host_id, repo_id, repo_full_name, labels, runner_os, runner_arch, execution_method,
         image_ref, state, launch_id, launch_issued_at, launch_expires_at, created_at, created_by, updated_at,
-        start_cause, state_changed_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'linux', 'arm64', 'docker-container', ?, 'requested', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        start_cause, state_changed_at, offering)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         runner.id,
         runner.name,
@@ -184,6 +190,9 @@ export function createRunner(db: Database, runner: NewRunner, now: number): Runn
         runner.repoId,
         runner.repoFullName,
         JSON.stringify(runner.labels),
+        runner.offering.os,
+        runner.offering.arch,
+        runner.offering.method,
         runner.imageRef,
         runner.launchId,
         now,
@@ -193,6 +202,7 @@ export function createRunner(db: Database, runner: NewRunner, now: number): Runn
         now,
         runner.startCause,
         now,
+        runner.offering.key,
       ]
     );
     appendRunnerEvent(db, runner.id, "requested", now, { by: runner.createdBy });
@@ -218,19 +228,23 @@ export function listActiveRunners(db: Database, hostId?: string): Runner[] {
     .map(toRunner);
 }
 
-/** Runners occupying a slot: non-terminal, or ended with the container not confirmed removed. */
-export function listSlotRunners(db: Database, hostId: string): Runner[] {
+/** Runners occupying a slot: non-terminal, or ended with the container not confirmed removed. Of one host, or of one of its offerings. */
+export function listSlotRunners(db: Database, hostId: string, offering?: string): Runner[] {
   return db
     .query(
-      `SELECT * FROM runners WHERE host_id = ? AND (state NOT IN ('finished','failed') OR container_removed IS NOT 1)
+      `SELECT * FROM runners WHERE host_id = ?1 AND (?2 IS NULL OR offering = ?2)
+         AND (state NOT IN ('finished','failed') OR container_removed IS NOT 1)
        ORDER BY created_at, rowid`
     )
-    .all(hostId)
+    .all(hostId, offering ?? null)
     .map(toRunner);
 }
 
-export function listHostRunners(db: Database, hostId: string): Runner[] {
-  return db.query("SELECT * FROM runners WHERE host_id = ? ORDER BY created_at, rowid").all(hostId).map(toRunner);
+export function listHostRunners(db: Database, hostId: string, offering?: string): Runner[] {
+  return db
+    .query("SELECT * FROM runners WHERE host_id = ?1 AND (?2 IS NULL OR offering = ?2) ORDER BY created_at, rowid")
+    .all(hostId, offering ?? null)
+    .map(toRunner);
 }
 
 export function listEndedSince(db: Database, since: number): Runner[] {

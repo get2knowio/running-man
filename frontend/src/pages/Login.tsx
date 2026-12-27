@@ -18,7 +18,7 @@ export default function Login() {
       <section className="login-story" aria-label="Running Man">
         <div className="brand"><span className="brand-mark">RM</span><span>running-man</span></div>
         <h1>Keep CI<br /><span>moving.</span></h1>
-        <p className="login-caption">Native ARM64 runners from your own Mac</p>
+        <p className="login-caption">Native runners on your own machines</p>
       </section>
       <section className="login-panel">
         <div className="login-card">

@@ -16,7 +16,9 @@ Running Man has tagged `0.1.x` releases and no `1.0`, which is why it is pre-1.0
 
 ## Security model
 
-Running Man has two parts: a **server** (one container: dashboard, API, SQLite database) that holds the GitHub credential and decides, and a **Mac worker** (one command-line program) that pairs with the server and runs disposable GitHub Actions runner containers, one job each, with the Mac's own Docker. This release is a pilot for **trusted workflows in one private repository**.
+Running Man has two parts: a **server** (one container: dashboard, API, SQLite database) that holds the GitHub credential and decides, and a **worker** (one command-line program) on each runner host, which pairs with the server and runs disposable GitHub Actions runner containers, one job each, with that machine's own Docker. A host is an Apple Silicon Mac or a Linux machine (x86-64 or ARM64); from 0.6.0 there may be up to 16. This release is a pilot for **trusted workflows in one private repository**.
+
+Most of this section was written when the one host was a Mac, and says "the Mac" for it. Everything it says holds for each host on its own; where a Linux host differs, "Several hosts" below says how.
 
 ### What Running Man trusts
 
@@ -34,10 +36,10 @@ Running Man has two parts: a **server** (one container: dashboard, API, SQLite d
 - **Operator actions, from the worker channel.** Operator identity headers are never honoured on `/worker/v1/`, and the worker token grants nothing on operator routes.
 - **The "native ARM64" claim, from misconfiguration.** Architecture is measured on the Mac (host, engine, image, runner binary) and re-evaluated by the server. A start that fails verification makes no GitHub registration call.
 - **Concurrent runners' files and credentials, from each other, to the extent a container allows.** Each runner has its own container and shares no mounts; none holds another's one-job configuration. Each also has its own network, but whether that keeps them apart **on the network** depends on the Mac's container engine: see "Concurrent runners on the network" below.
-- **The Mac owner's share, from the server.** The number of runners at once is limited by a setting on the Mac that no server or dashboard action can change, and the worker enforces it itself. From 0.5.1 the owner can also give each runner whole CPUs of its own (`--cpus` and a `--cpuset-cpus` range that no other runner slot shares), a memory limit with no swap, and a process limit; these too are set on the Mac only, and the worker refuses to start a runner the engine cannot give them to. Nothing is limited until the owner sets it, except processes (4096). Disk is not limited, and none of this protects against a tampered worker.
+- **The Mac owner's share, from the server.** The number of runners at once is limited by a setting on the Mac that no server or dashboard action can change, and the worker enforces it itself. From 0.5.1 the owner can also give each runner whole CPUs of its own (`--cpus` and a `--cpuset-cpus` range that no other runner slot shares), a memory limit with no swap, and a process limit; these too are set on the Mac only, and the worker refuses to start a runner the engine cannot give them to. Nothing is limited until the owner sets it, except processes (4096). Disk is not limited, and none of this protects against a tampered worker. From 0.6.0 this holds for every host, a Mac or a Linux machine: each has its own settings, kept on that machine, and the server only shows what each reports.
 - **The Mac, from a repository that stops being private.** A public repository cannot be connected, and every launch checks again. About once a minute the server also checks that the repository is still private and still accessible to the GitHub App; if GitHub says it is not, runners without a job are withdrawn and none is started until a check passes. This leaves a window: a job can still be taken until the change is noticed, up to about a minute, and longer while GitHub does not answer, while it refuses to remove the runner, or while the server is not running. A job that has started is allowed to finish.
 - **The server host, from runner workloads.** The server has no access to any container engine, on its own host or on the Mac.
-- **The Mac's files and Docker, from the job container, to the extent a container allows.** The job container gets no bind mounts, no Docker socket, no `--privileged`, and neither the host token nor the server URL. From 0.5.1 it is also started with `--security-opt no-new-privileges`, `--cap-drop ALL` and `--pids-limit`, unless the Mac's owner turns the first two off for jobs that need `sudo` (`running-man-worker hardening off`). The worker passes no `--user`: the user is the image's own, read from the image and shown by `check`, with a warning when it is root. The default image runs as the non-root user `runner`.
+- **The Mac's files and Docker, from the job container, to the extent a container allows.** The job container gets no bind mounts, no Docker socket, no `--privileged`, and neither the host token nor the server URL. From 0.5.1 it is also started with `--security-opt no-new-privileges`, `--cap-drop ALL` and `--pids-limit`, unless the Mac's owner turns the first two off for jobs that need `sudo` (`running-man-worker hardening off`). The worker passes no `--user`: the user is the image's own, read from the image and shown by `check`, with a warning when it is root. The default image runs as the non-root user `runner`. The same flags are used on a Linux host, with the platform the host measured.
 
 ### What it does not protect against
 
@@ -50,6 +52,19 @@ Running Man has two parts: a **server** (one container: dashboard, API, SQLite d
 - **Denial of service.** The pairing endpoint is reachable without sign-in and has one global rate limit, so flooding it can block pairing.
 - **Supply-chain compromise of the runner image or of dependencies.** Images are not pinned by digest by default.
 
+### Several hosts
+
+- **Registration is pairing only.** A host exists because a signed-in operator issued a one-time pairing code (single use, 10 minutes) and that code was redeemed on the machine. There is no open enrolment, no discovery and no shared enrolment secret; without a valid code or a host's own credential, nothing can create a host, add an offering to one, or act on a runner. Each such attempt is refused and recorded as a security event. A machine that is already paired is refused a second pairing, by a hash of its hardware identity.
+- **One credential each.** Every host has its own bearer token, issued at its pairing; the server stores only its hash. Revoking or unpairing one host ends that host's token and no other.
+- **What a host can do:** report what it measured (its facts, its offerings, its containers), claim a launch that was issued **to it**, and report on **its own** runners. Its reported offerings are checked against its own measured architecture, and an offering of another architecture is refused.
+- **What a host cannot do to another:** it cannot claim another host's launch, report on another host's runner (`wrong_host`, recorded), read another host's token, name, label or state (the worker channel returns nothing about other hosts), change any capacity, or pair, unpair or revoke anything. During reconciliation the server tells a host to remove only what matches a record of that host's own runners.
+- **What hosts do share:** the repository and the runner image, and therefore GitHub. A compromised host can still run whatever job GitHub hands its runners, and a job on any host is arbitrary code of the same repository. A host whose runners carry labels that another host's also carry may be given jobs meant for either: GitHub chooses among runners that carry every label a job names. Give a host its own label, and name it in the workflows that must run there. Labels are routing, not a security boundary.
+- **A host's reports are still its own word.** The server re-evaluates what a worker says it measured; it cannot verify that the measurement was honest. That is unchanged, and now holds per host.
+- **A Linux host keeps its token in a file**, `~/.config/running-man/worker.json` (mode `0600`, under `$XDG_CONFIG_HOME` when set): there is no Keychain. Anyone who can read that user's home, or who is root on the machine, can read it. Whoever may use Docker on a Linux machine effectively controls that machine; run the worker as a user of its own.
+- **The redacted evidence exports** name hosts `host-1`, `host-2`, … and withhold host names and labels unless asked for (`includeLabels=1`). They keep each host's internal identifier and the runner names, and a runner name contains a short form of its host's name.
+
+None of this has been observed with two real hosts: see the [acceptance report](specs/008-runner-host-pool/evidence/acceptance-report-a.md).
+
 ### Where secrets and credentials live
 
 | Secret | Where | Protection |
@@ -59,7 +74,7 @@ Running Man has two parts: a **server** (one container: dashboard, API, SQLite d
 | GitHub installation tokens | Server memory | Short-lived; never written to disk |
 | Read-only GitHub token for billing figures (optional, supplied by the operator) | Server, SQLite under `DATA_DIR` | AES-256-GCM, key derived from `APP_SECRET`; write-only: never returned by the API, never logged, never in a change record or in evidence |
 | Credential for a destination's usage address (optional) | Server, SQLite under `DATA_DIR` | The same; sent as a bearer token to that one `https` address only |
-| Host token | Mac, the login Keychain; or `~/.config/running-man/worker.json` (mode `0600`) if paired with `--token-store file` | Encrypted by macOS at rest, or a plain file; the server stores only its SHA-256 hash |
+| Host token, one per host | A Mac: the login Keychain; or `~/.config/running-man/worker.json` (mode `0600`) if paired with `--token-store file`. A Linux host: always that file | Encrypted by macOS at rest, or a plain file; the server stores only its SHA-256 hash |
 | Pairing codes | Server, hashed | Single use, 10 minutes |
 | One-job runner configuration | One HTTPS response, then the runner container's environment | Never stored, logged, or placed on a command line by Running Man |
 | Operator session cookie | Browser | `HttpOnly`, `SameSite=Lax`; created only from a proxy-authenticated request |
@@ -68,7 +83,7 @@ The redacted evidence exports (one runner, or the pool) omit tokens and masks th
 
 The Keychain keeps the token out of files, backups of the home directory and command lines. It does not protect it from software running as the same user: that software can ask the Keychain for it, or drive the same Docker. Keychain storage has not yet been verified on a real Mac.
 
-**If a Mac is lost or no longer trusted**, use **Revoke** in the dashboard. The token is refused from then on, the pool stops and idle runners are withdrawn. A job already running on that Mac is beyond the server's reach until GitHub gives it up; containers stay on the Mac until removed there.
+**If a host is lost or no longer trusted**, use **Revoke** on its card in the dashboard. Its token is refused from then on, that host stops and its idle runners are withdrawn; other hosts are not affected. A job already running on that Mac is beyond the server's reach until GitHub gives it up; containers stay on the Mac until removed there.
 
 **What Running Man will change** is limited by one ownership rule: a GitHub runner, container or network must match a record on this server. A name or a label alone is never enough.
 
@@ -84,9 +99,20 @@ From 0.5.0 Running Man can set and remove one Actions repository variable that w
 - **An App installation is used only after an operator accepts it.** Someone else installing a public App gains nothing in this Running Man.
 - The redacted cloud evidence export omits credentials, usage addresses and GitHub's error text, replaces operator identities, and withholds destination, account and repository names unless asked for.
 
+### The availability heartbeat
+
+From 0.6.0, and only when an operator turns it on, Running Man dispatches one workflow file of the connected repository while a runner on at least one of its hosts is idle ([docs/availability-heartbeat.md](docs/availability-heartbeat.md)).
+
+- **The permission is much broader than the use.** Dispatching needs "Actions: Read and write". That permission also lets the App re-run, cancel and delete workflow runs, dispatch any workflow that has a `workflow_dispatch` trigger, and disable or enable workflows, in every repository it is installed on. GitHub offers nothing narrower. Running Man dispatches the one named workflow, and makes no other request that the permission adds; a test reads the list of requests the server can make and fails if another appears.
+- **No App requests this permission unless its owner adds it.** Running Man creates its App with "Actions: Read-only", as before, and a test fails if the manifest asks for more. The permission is listed in Settings as optional; the App's owner raises it to Read and write in GitHub only if the heartbeat is turned on, and can lower it again at any time: only the heartbeat stops working.
+- **Whoever holds the App's credential holds that permission.** The private key stays on the server, encrypted under `APP_SECRET`. Protect dispatchable workflows that deploy or release with a condition on the actor or, better, an environment with required reviewers.
+- **The file name is not free text in a URL.** It must be a plain file name ending `.yml` or `.yaml` (letters, digits, `.`, `_`, `-`); it is checked when saved, when read back from storage, and again before each request. The ref is checked the same way.
+- **The heartbeat workflow runs on your runner like any job.** Give it `permissions: {}` and one `echo`. Anyone who can change that file on the ref changes what runs every interval; that is true of every workflow in a trusted repository.
+- Only a signed-in operator can change the setting, and each change is recorded with who made it.
+
 ### How to verify a release
 
-Releases publish a container image to `ghcr.io/get2knowio/running-man` and attach the worker binary to the GitHub release. **Neither is signed, and no checksums or build provenance are published yet.** What you can do today:
+Releases publish a container image to `ghcr.io/get2knowio/running-man` and attach the worker binaries (macOS ARM64, Linux x64, Linux ARM64) to the GitHub release, with a `SHA256SUMS` file from 0.6.0. **Nothing is signed, and no build provenance is published yet.** The checksums are made by the same workflow that builds the binaries and are stored beside them: they detect a damaged download, not a compromised release. What you can do today:
 
 - Pull the image by digest rather than by tag, and record the digest you deployed.
 - Build the worker from source at the release tag (`bun run build:worker`) instead of downloading it.

@@ -56,7 +56,7 @@ git pull
 docker compose -f deploy/compose.yaml up -d --build
 ```
 
-The GitHub connection and the Mac pairing live in the `running-man-data` volume
+The GitHub connection and every host's pairing live in the `running-man-data` volume
 and survive this. Keep the same `APP_SECRET`, and back up the volume together
 with it. `docker compose down -v` deletes them.
 
@@ -69,7 +69,7 @@ file.
 ### Upgrading to 0.5.1
 
 Nothing to change on the server: no new environment variable, no database
-migration. The change is on the Mac: runners are hardened by default, so
+migration. The change is on the host: runners are hardened by default, so
 **`sudo` no longer works in a job** until `running-man-worker hardening off` is
 run there. See the [operator guide](../operator-guide.md#10-upgrade).
 
@@ -85,6 +85,26 @@ The App of an earlier release lacks "Variables: Read and write". Add it in
 GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
+
+### Upgrading to 0.6.0
+
+Nothing to change in `.env` or the Compose file: the pool of hosts added no
+environment variable. The database is migrated on start (the paired Mac becomes
+the pool's one host, with its name, label, capacity, runners and history) and
+nothing is written to GitHub. A 0.5.0 or 0.5.1 worker keeps working, and what a
+0.5.1 worker said each runner is given stays on its host's card; upgrade it when
+convenient. A Linux host's first worker is 0.6.0, so its runners are hardened
+from the start: run `running-man-worker hardening off` there if its jobs need
+`sudo`. `WORKER_URL` is now the address **every** worker uses, so it must be
+reachable from each machine you pair. More hosts:
+[runner hosts](../hosts.md).
+
+0.6.0 also brings the optional
+[availability heartbeat](../availability-heartbeat.md). It is off until an
+operator turns it on in Settings, adds no environment variable and no table (its
+setting is kept in the change record), and asks nothing of the worker. Neither a
+new App nor an existing one requests the permission it needs: the App's owner
+adds "Actions: Read and write" in GitHub only if the heartbeat is turned on.
 
 ## Single machine: server and worker on the same Mac
 

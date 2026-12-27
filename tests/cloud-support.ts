@@ -3,7 +3,10 @@ import type { CloudView, SpendView } from "../shared/cloud-view";
 import { createHarness, ready, selectRepo, type Harness, type HarnessOptions } from "./support";
 
 export const VARIABLE = "RUNNING_MAN_RUNS_ON";
+/** What a 0.5.0 workflow names for own runners: four labels, all of which the paired Mac's runners still carry. */
 export const OWN_LABELS = ["self-hosted", "linux", "ARM64", "running-man-mac"];
+/** What a runner of the paired Mac is registered with since 0.6.0. */
+export const OWN_RUNNER_LABELS = ["self-hosted", "linux", "ARM64", "docker-container", "running-man-mac"];
 
 /** A GitHub-hosted destination. The label is an example of the shape, declared by the operator. */
 export const HOSTED = {

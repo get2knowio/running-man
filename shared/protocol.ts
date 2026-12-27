@@ -1,6 +1,8 @@
 /**
- * Types and codecs shared by the server and the Mac worker
- * (specs/002-first-arm64-job/contracts/worker-api.md). No I/O.
+ * Types and codecs shared by the server and every worker
+ * (specs/002-first-arm64-job/contracts/worker-api.md, as changed by 004 and by
+ * specs/008-runner-host-pool/contracts/worker-api.md). Everything 008 adds is optional on the
+ * wire, so a 0.5.0 worker keeps working against this server. No I/O.
  */
 import { isSlotCount } from "./capacity";
 import type { Isolation } from "./isolation";
@@ -71,6 +73,11 @@ export type WorkerErrorCode =
   | "pairing_expired"
   | "pairing_used"
   | "host_already_paired"
+  | "machine_already_paired"
+  | "label_taken"
+  | "name_taken"
+  | "host_ceiling"
+  | "offering_not_native"
   | "verification_failed"
   | "launch_already_claimed"
   | "launch_expired"
@@ -92,6 +99,8 @@ export interface HostDescription {
   osVersion: string;
   hwArch: string;
   workerVersion: string;
+  /** The host's own operating system, measured by the worker (`uname -s`). Absent from a worker older than 0.6.0, which was on macOS. */
+  os?: "darwin" | "linux";
 }
 
 export interface PairRequest {
@@ -102,8 +111,48 @@ export interface PairRequest {
 export interface PairResponse {
   hostId: string;
   token: string;
+  /** This host's own label. (0.5.0 sent the installation's one label in the same field.) */
   deploymentLabel: string;
+  /** The host's name as the operator chose it. Absent from a server older than 0.6.0. */
+  name?: string;
 }
+
+/** One thing a host can provide, each part measured on that host. */
+export interface OfferingReport {
+  /** Runner operating system. */
+  os: "linux" | "macos";
+  /** Runner architecture: equal to the machine's own. */
+  arch: "arm64" | "x64";
+  /** "docker-container"; later "tart-vm". */
+  method: string;
+  /** This offering's own maximum, 0-8, where the host has one. */
+  max?: number;
+  measuredAgoMs: number;
+  /** What was measured: uname, engine architecture and the like. No secret. */
+  evidence: Record<string, string>;
+}
+
+/** Optional for a paired host. Parsed and not used by this release; the built-in host of a later one needs it. */
+export interface ResourceReport {
+  cpus: number;
+  memoryBytes: number;
+  memoryAvailableBytes: number;
+  engineCpuLimit?: number;
+  engineMemoryLimitBytes?: number;
+  measuredAgoMs: number;
+}
+
+export interface ParsedOffering {
+  os: string;
+  arch: string;
+  method: string;
+  max: number | null;
+  measuredAgoMs: number;
+  evidence: Record<string, string>;
+}
+
+/** The most offerings one host may report. */
+export const MAX_OFFERINGS = 8;
 
 /** `running`: a container with that runner's label exists. `absent`: none (yet, or any more). */
 export interface InventoryEntry {
@@ -133,7 +182,7 @@ export interface PollRequest {
   workerVersion: string;
   /** New for every worker process: the server reconciles with each one before it starts anything. */
   sessionId?: string;
-  /** The Mac owner's local maximum. */
+  /** The host owner's local maximum. */
   maxRunners?: number;
   /** Whether listing the runner containers succeeded. */
   inventoryOk?: boolean;
@@ -142,6 +191,9 @@ export interface PollRequest {
   engine?: EngineReport;
   /** Sent by a 002 worker only. */
   active?: InventoryEntry;
+  /** The complete set the host offers now. Absent: a worker older than 0.6.0, which has exactly Linux ARM64 in a container. */
+  offerings?: OfferingReport[];
+  resources?: ResourceReport;
 }
 
 export const MAX_INVENTORY = 32;
@@ -154,6 +206,47 @@ export interface ParsedPoll {
   maxRunnersInvalid: boolean;
   inventory: { ok: boolean; runners: InventoryEntry[] };
   engine: EngineReport | null;
+  /** null when the worker sent none: an older worker. */
+  offerings: ParsedOffering[] | null;
+  /** Why the offerings sent cannot be taken; the poll is then refused whole. */
+  offeringsInvalid: "too_many" | "malformed" | null;
+  resources: ResourceReport | null;
+}
+
+const ago = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 24 * 60 * 60 * 1000) : 0);
+const OFFERING_PART = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+
+function parseOfferingReport(input: unknown): ParsedOffering | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
+  const value = input as Record<string, unknown>;
+  const part = (entry: unknown) => (typeof entry === "string" && OFFERING_PART.test(entry.toLowerCase()) ? entry.toLowerCase() : null);
+  const [os, arch, method] = [part(value.os), part(value.arch), part(value.method)];
+  if (!os || !arch || !method) return null;
+  if (value.max !== undefined && !(Number.isInteger(value.max) && (value.max as number) >= 0 && (value.max as number) <= 8)) return null;
+  const evidence: Record<string, string> = {};
+  if (typeof value.evidence === "object" && value.evidence !== null && !Array.isArray(value.evidence)) {
+    for (const [key, entry] of Object.entries(value.evidence).slice(0, 20)) {
+      if (typeof entry === "string") evidence[key.slice(0, 60)] = entry.slice(0, 300);
+    }
+  }
+  return { os, arch, method, max: value.max === undefined ? null : (value.max as number), measuredAgoMs: ago(value.measuredAgoMs), evidence };
+}
+
+function parseResources(input: unknown): ResourceReport | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
+  const value = input as Record<string, unknown>;
+  const positive = (entry: unknown) => (typeof entry === "number" && Number.isFinite(entry) && entry >= 0 ? entry : null);
+  const [cpus, memoryBytes, memoryAvailableBytes] = [positive(value.cpus), positive(value.memoryBytes), positive(value.memoryAvailableBytes)];
+  if (cpus === null || memoryBytes === null || memoryAvailableBytes === null) return null;
+  const [engineCpuLimit, engineMemoryLimitBytes] = [positive(value.engineCpuLimit), positive(value.engineMemoryLimitBytes)];
+  return {
+    cpus,
+    memoryBytes,
+    memoryAvailableBytes,
+    ...(engineCpuLimit === null ? {} : { engineCpuLimit }),
+    ...(engineMemoryLimitBytes === null ? {} : { engineMemoryLimitBytes }),
+    measuredAgoMs: ago(value.measuredAgoMs),
+  };
 }
 
 export const sessionId = (value: unknown): string | null =>
@@ -194,7 +287,19 @@ export function parsePollRequest(body: Record<string, unknown>): ParsedPoll {
     maxRunnersInvalid: body.maxRunners !== undefined && maxRunners === null,
     inventory,
     engine: engineReport(body.engine),
+    ...offeringsOf(body.offerings),
+    resources: parseResources(body.resources),
   };
+}
+
+function offeringsOf(input: unknown): Pick<ParsedPoll, "offerings" | "offeringsInvalid"> {
+  if (input === undefined) return { offerings: null, offeringsInvalid: null };
+  if (!Array.isArray(input)) return { offerings: null, offeringsInvalid: "malformed" };
+  if (input.length > MAX_OFFERINGS) return { offerings: null, offeringsInvalid: "too_many" };
+  const parsed = input.map(parseOfferingReport);
+  // Half a set would withdraw what the host still offers.
+  if (parsed.some((entry) => entry === null)) return { offerings: null, offeringsInvalid: "malformed" };
+  return { offerings: parsed as ParsedOffering[], offeringsInvalid: null };
 }
 
 export interface StartRunner {
@@ -204,6 +309,8 @@ export interface StartRunner {
   launchExpiresAt: number;
   imageRef: string;
   labels: string[];
+  /** The offering of the host this runner is for. Absent from a server older than 0.6.0: Linux ARM64 in a container. */
+  offering?: string;
 }
 
 export type PollResponse =
@@ -213,10 +320,10 @@ export type PollResponse =
   /** The registration is withdrawn: remove the container unless a job is executing in it. */
   | { command: "retire"; runnerId: string }
   | { command: "cleanup"; runnerId: string }
-  /** Say what is really on this Mac before anything else happens. */
+  /** Say what is really on this host before anything else happens. */
   | { command: "resync" }
-  /** Run every native-ARM64 check for this image and post what was measured. */
-  | { command: "check"; imageRef: string };
+  /** Run every native check of `offering` for this image and post what was measured. Without `offering`: Linux ARM64 in a container. */
+  | { command: "check"; imageRef: string; offering?: string };
 
 export interface ClaimRequest {
   sessionId: string;
@@ -245,7 +352,7 @@ export type RunnerEventReport =
   | { type: "cleanup"; containerRemoved: boolean; detail?: string }
   | { type: "start_failed"; reason: string }
   /**
-   * Sent instead of `claim`: the Mac is at its local maximum, or, with `detail`, its
+   * Sent instead of `claim`: the host is at its local maximum, or, with `detail`, its
    * per-runner limits do not allow another runner. A server before 0.5.1 ignores `detail`.
    */
   | { type: "declined"; reason: "local_limit"; detail?: string }
@@ -293,7 +400,7 @@ export const MAX_JOURNAL = 200;
 /** Leaves the rest of a reconciliation room within `MAX_RECONCILE_BODY_BYTES`. */
 export const MAX_RECONCILE_JOURNAL_BYTES = 24 * 1024;
 
-/** Something on the Mac that carries the `running-man.runner` label, as measured. */
+/** Something on the host that carries the `running-man.runner` label, as measured. */
 export interface ContainerItem {
   runnerId: string;
   containerId: string;
@@ -310,7 +417,7 @@ export interface NetworkItem {
 export interface JournalEntry {
   runnerId: string;
   event: RunnerEventReport;
-  /** The Mac's time of the fact. */
+  /** The host's time of the fact. */
   at: number;
 }
 
@@ -350,8 +457,10 @@ export interface ChecksRequest {
   imageRef: string;
   verification: Facts;
   trigger: "requested" | "image_changed";
+  /** Which offering was measured. Absent from a worker older than 0.6.0: Linux ARM64 in a container. */
+  offering?: string;
   /**
-   * Whether runners on this Mac can reach each other, when it was measured: only once the
+   * Whether runners on this host can reach each other, when it was measured: only once the
    * image has been verified. Left out otherwise, and by workers that do not measure it.
    */
   isolation?: Isolation;

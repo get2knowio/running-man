@@ -49,7 +49,7 @@ describe("commands", () => {
     expect(await h.json(h.worker("/poll", { workerVersion: "0.2.0" }, token))).toEqual({ command: "stop", runnerId: runner.id });
   });
 
-  test("stops a container the Mac reports for a runner that has ended", async () => {
+  test("stops a container the host reports for a runner that has ended", async () => {
     const { h, token } = await ready();
     const runner = await launch(h, token);
     h.db.run("UPDATE runners SET state = 'failed'");
