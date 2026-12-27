@@ -9,6 +9,7 @@
  *
  * One target's trouble is its own: nothing here stops another target.
  */
+import type { Database, Statement } from "bun:sqlite";
 import type { Move } from "../../shared/allocation";
 import { differenceText, groupDifferences, groupName, type TargetState } from "../../shared/targets";
 import { getAccepted, listAccepted } from "../db/installations";
@@ -97,16 +98,21 @@ export function isPrimaryTarget(core: Pick<CoreDeps, "db" | "credentials">, targ
  * Then every decision is 0.6.1's, to the letter.
  */
 export function isSingle(core: Pick<CoreDeps, "db">): boolean {
-  // Asked on every pass of every host, so it is one read.
-  const { n, plain } = core.db
-    .query<{ n: number; plain: number | null }, []>(
+  // Asked on every pass of every host, so it is one read, through one statement kept for the database:
+  // `db.query` keeps only the first twenty statements it is asked for and compiles the rest on every call.
+  let statement = singleStatements.get(core.db);
+  if (!statement) {
+    statement = core.db.prepare<{ n: number; plain: number | null }, []>(
       `SELECT COUNT(*) AS n, SUM(t.kind = 'repository' AND t.paused_at IS NULL AND t.max_runners IS NULL AND t.installation_id IS s.primary_installation_id
          AND EXISTS (SELECT 1 FROM target_repositories r WHERE r.target_id = t.id AND r.removed_at IS NULL AND r.repo_id = s.repo_id)) AS plain
        FROM targets t JOIN settings s ON s.id = 1 WHERE t.removed_at IS NULL`
-    )
-    .get()!;
+    );
+    singleStatements.set(core.db, statement);
+  }
+  const { n, plain } = statement.get()!;
   return n === 0 || (n === 1 && plain === 1);
 }
+const singleStatements = new WeakMap<Database, Statement<{ n: number; plain: number | null }, []>>();
 
 function monitorOf(core: Core, target: Target): AccessMonitor {
   if (isPrimaryTarget(core, target)) return core.access;

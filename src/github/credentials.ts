@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createSign, randomBytes } from "crypto";
-import type { Database } from "bun:sqlite";
+import type { Database, Statement } from "bun:sqlite";
 import { systemClock, type Clock } from "../clock";
 
 interface GitHubAppRow {
@@ -158,14 +158,17 @@ export function createCredentialStore({
     const apps = liveApps();
     return apps.length === 1 ? apps[0]! : null;
   }
-  /** Asked on every pass, so it is one read: how many Apps are stored, and the installation in use with its account. */
+  /**
+   * Asked many times on every pass: how many Apps are stored, and the installation in use with its account.
+   * One read, and one statement kept for the life of the store: `db.query` keeps only the first twenty
+   * statements a database is asked for and compiles every other one again on each call.
+   */
+  let inUseStatement: Statement<{ apps: number; id: number | null; owner: string | null }, []> | null = null;
   const inUse = () =>
-    db
-      .query<{ apps: number; id: number | null; owner: string | null }, []>(
-        `SELECT (SELECT COUNT(*) FROM github_apps WHERE removed_at IS NULL) AS apps, s.primary_installation_id AS id, i.account_login AS owner
-         FROM settings s LEFT JOIN github_installations i ON i.id = s.primary_installation_id WHERE s.id = 1`
-      )
-      .get() ?? { apps: 0, id: null, owner: null };
+    (inUseStatement ??= db.prepare<{ apps: number; id: number | null; owner: string | null }, []>(
+      `SELECT (SELECT COUNT(*) FROM github_apps WHERE removed_at IS NULL) AS apps, s.primary_installation_id AS id, i.account_login AS owner
+       FROM settings s LEFT JOIN github_installations i ON i.id = s.primary_installation_id WHERE s.id = 1`
+    )).get() ?? { apps: 0, id: null, owner: null };
   /** The App of the primary repository; the first stored when there is none yet. */
   const primaryApp = (): GitHubAppRow | null => {
     const id = primaryInstallation();
