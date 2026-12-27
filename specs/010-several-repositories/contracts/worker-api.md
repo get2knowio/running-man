@@ -11,7 +11,7 @@ The worker interface of 0.6.1 (`/worker/v1/pair`, `/poll`, `/runners/:id/claim`,
 | Do labels differ by target? | No (FR-035). |
 | Does a 0.6.0 or 0.6.1 worker work? | Yes, unchanged, for every target (FR-060). The minimum worker version is not raised. |
 | Does a host report anything per target? | No. Its inventory lists containers by runner id; the server knows each runner's target. |
-| New refusals a worker may see on claim? | The existing `409` shape with new codes in `error`: `target_unreachable`, `group_changed_outside`, `group_missing`, `no_repositories`. A 0.6.x worker treats an unknown code as it treats `runner_access_missing`: it reports nothing started and polls again. |
+| New refusals a worker may see on claim? | The existing `409` shape with new codes in `error` (as built: `group_changed`, `group_missing`, `permission_missing`, `suspended`, `unreachable`, `target_removed`). A 0.6.x worker treats an unknown code as it treats `runner_access_missing`: it reports nothing started and polls again. |
 | The ten-minute stop of an unreachable target's idle runners (FR-048)? | The existing `stop` command for a runner id. |
 
 ## What never crosses this interface

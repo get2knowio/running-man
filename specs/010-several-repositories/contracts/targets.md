@@ -17,24 +17,28 @@ Targets are derived from served repositories (FR-015). No route creates one by i
 
 ## 2. The runner group of an organization target
 
-**Name**: `Running Man <instance_id>` (`settings.instance_id`, eight hexadecimal characters). If a group of that name exists that Running Man did not create, it is not touched and the name gets a further suffix (`-2`, `-3`).
+**Name**: `running-man-<instance_id>` (`groupName` in `shared/targets.ts`; `settings.instance_id` is eight characters of `0-9a-z`, made the first time it is asked for). If a group of that name exists, whoever created it, it is not touched and never adopted: the new group's name gets a further suffix (`-2`, `-3`).
 
-**Created with** `visibility: "selected"`, `selected_repository_ids: [<the first served repository>]`, `allows_public_repositories: false`, `restricted_to_workflows: false`. The id GitHub returns is recorded in `targets.runner_group_id` and the member ids in `targets.group_written` in the same transaction as the target leaves `setting_up`. If the server stops between the creation and the record, the next start finds a group of its own name with no record: it is listed as unrecognised for the operator, never adopted.
+**Created with** `visibility: "selected"`, `selected_repository_ids:` every repository of that organization the request adds, `allows_public_repositories: false`, `restricted_to_workflows: false`. The id and name GitHub returns are recorded in `targets.runner_group_id` / `runner_group_name` and the member ids in `targets.group_written`, in the one transaction that records the whole request (`changeServed` in `src/core/targets.ts`; there is no `setting_up` state: a target exists only once its group does).
 
-**Expected** (compared at every reading): `visibility = "selected"`; `allows_public_repositories = false`; `restricted_to_workflows = false`; `default = false`; `inherited = false`; member ids, as a set, equal `group_written`.
+*As built, and deferred (tasks.md item 21):* if the server stops between GitHub creating the group and that transaction, the group exists at GitHub with no record here. It is **not** listed anywhere in Running Man and is never adopted or written to; no runner is ever registered into it. What the operator sees: the request did not complete, the repositories are not served; serving them again creates a second group named `running-man-<instance_id>-2`, and the first one stays in the organization's runner-group settings, with the members it was created with and no runners, until somebody deletes it there.
+
+**Expected** (compared at every reading, `groupDifferences` in `shared/targets.ts`): `visibility = "selected"`; `allows_public_repositories = false`; `restricted_to_workflows = false`; member ids, as a set, equal `group_written` (a member list GitHub cut short counts as a difference).
+
+`default` and `inherited` are read and **not compared**. The group is always addressed by the id GitHub returned when Running Man created it, never by name and never id 1; a group created in an organization is neither its default group nor one inherited from an enterprise, and neither property can be changed by editing the group. Comparing them would add a hold that "Put back" has no way to clear, for a state the recorded id already excludes.
 
 **Read** (`GET …/runner-groups/{id}` and `GET …/runner-groups/{id}/repositories`):
 
 - before every registration for the target, unless a reading younger than 10 seconds exists;
 - every 60 seconds while the target has a runner that is not ended, or could launch one.
 
-**On a difference**: `hold_code = group_changed_outside` (or `group_missing` on 404) with the differences as codes (`visibility`, `public_allowed`, `workflows_restricted`, `members_added`, `members_removed`); no registration; the target's idle runners are withdrawn; a `hold_set` event and a security event `runner_group_changed`. Nothing is written to the group.
+**On a difference**: `hold_code = group_changed` (or `group_missing` when the group is gone or was never recorded) with the differences said in words in `hold_detail`, from the codes `visibility`, `public_allowed`, `workflows_restricted`, `members_added`, `members_removed`; no registration; the target's idle runners are withdrawn. It is recorded as a **target event** of the same name (`group_changed` / `group_missing`, with the detail) and logged as one **warn line** `runner_group_held` (target id, code, detail), once for each distinct difference. It is *not* written to the security events table: that table's records are about a host, and this is about a target; the target row on the dashboard says it and needs the operator. Nothing is written to the group.
 
 **Put back** (operator): `PATCH` the group to the expected settings, `PUT …/repositories` with the expected members, read again; the hold clears only when the reading is as expected. On `group_missing`: create anew, record the new id.
 
-**Changing members** (FR-019): read; if the reading is not as expected → hold, stop. Otherwise `PUT …/repositories` with the whole new list, record `group_written`, read again. Adding and removing are the same operation.
+**Changing members** (FR-019): one `PUT …/repositories` with the whole new list for each group a request changes, additions and removals together, then `group_written` is recorded. When the request adds a member the group is read first: if the reading is not as expected → hold, and the whole request is refused (`409 target_held`) with nothing written. A request that only removes members writes the shorter list without reading first, and a held group is not written to at all: what it should hold is recorded for when it is put back. The next timed reading compares the group with what was recorded.
 
-**Deleting**: only when the target is being removed, GitHub lists no runner in the group, and the group's id is the recorded one.
+**Deleting**: only when the target is being removed, none of its runners is still active and every one of its registrations is recorded as removed, and the group's id is the recorded one. If GitHub does not delete it within ten minutes the target is removed all the same, with a `group_left_behind` event naming the group. A group created by a request that is then refused for want of room (`too_many_targets`) is deleted again at once.
 
 **Never**: a write to a group whose id is not recorded; a registration with any other `runner_group_id` for an organization; `visibility` other than `selected`; `allows_public_repositories: true`.
 
@@ -42,11 +46,12 @@ Targets are derived from served repositories (FR-015). No route creates one by i
 
 | Target kind | Asked of GitHub | Refusal → the runner ends as |
 | --- | --- | --- |
-| both | a token for the installation | `target_unreachable` (the target becomes unreachable) |
+| both | a token for the installation | `suspended` or `unreachable` once the target is in that state; before that the claim answers `502 github_unavailable` and the launch ends `github_unavailable` |
 | both | the installation's repositories (one listing, at most 60 s old) | — |
 | `repository` | is it listed, private, under the same name | `repo_unavailable`, `repo_not_private`, `repo_renamed` (as 0.6.1) |
 | `organization` | every member listed and private | a member that turned public or is no longer listed is removed from the group and from the served list first, with a notice; the registration then proceeds for the remaining members, or ends `no_repositories` |
-| `organization` | the group as expected (§2) | `group_changed_outside`, `group_missing` |
+| `organization` | the group as expected (§2) | `group_changed`, `group_missing`, `permission_missing` |
+| both | the target paused or being removed since the launch was planned | `target_removed` |
 
 A refusal ends that one launch with a reason and sets the target's hold or backoff; it never sets a hold on the host offering (FR-033).
 

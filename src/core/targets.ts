@@ -573,7 +573,7 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
         // That needs more targets than there is room for. Nothing has been recorded: the groups just created are taken away again.
         for (const { plan: other, groupId } of created) {
           const deleted = await core.github.deleteRunnerGroup(other.base.installationId, other.base.account, groupId);
-          if (!deleted.ok) core.log.warn("runner_group_left_behind", { account: other.base.account, groupId });
+          if (!deleted.ok) core.log.warn("runner_group_left_behind", { installationId: other.base.installationId, groupId });
         }
         accepted.length = 0;
         throw tooManyTargets();
