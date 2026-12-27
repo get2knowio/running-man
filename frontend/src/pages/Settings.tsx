@@ -4,6 +4,7 @@ import { ApiError, apiFetch, errorText } from '../api/client'
 import CloudSettings from '../components/CloudSettings'
 import HeartbeatSettings from '../components/HeartbeatSettings'
 import InstallationsSection from '../components/InstallationsSection'
+import More from '../components/More'
 import Topbar from '../components/Topbar'
 import TrustedNotice from '../components/TrustedNotice'
 import { useAppState } from '../context/appStateStore'
@@ -128,7 +129,7 @@ function RunnerSettings({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: (s
       <h2 className="section-title">Runner</h2>
       {reason && <p className="message message-info message-flush">{reason}</p>}
       {message && <p className={`message message-flush ${message.ok ? 'message-info' : 'message-error'}`} role="alert">{message.text}</p>}
-      <p>Each host has its own label, edited on its card on the dashboard.</p>
+      <p className="note">Each host has its own label, edited on its card on the dashboard.</p>
       <label className="field">
         <span>Runner image</span>
         <input className="input mono" value={image} disabled={locked} onChange={(e) => setImage(e.target.value)} />
@@ -145,12 +146,22 @@ export default function Settings() {
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main">Skip to the settings</a>
       <Topbar />
-      <main className="form-page">
-        <p className="eyebrow">System / settings</p>
-        <h1 className="page-title">Settings.</h1>
-        <p className="page-lede">Connect GitHub once, choose one private repository, set what the runner looks like, and define where else new jobs may go.</p>
+      <main id="main" className="form-page">
+        <header className="page-head">
+          <h1 className="page-title">Settings</h1>
+          <p className="page-lede">GitHub, the repository, the runner image, the heartbeat and where else new jobs may go.</p>
+        </header>
         <div className="form-layout">
+          <aside className="form-aside">
+            <More label="Credentials stay here">
+              <p>The App's private key is encrypted on this server. A host only ever receives a single-use configuration for one runner.</p>
+              <p>A read-only token for GitHub's billing figures and a credential for a usage address can be stored too. Both are encrypted here, tried once before they are kept, and never shown again.</p>
+              <p>An App created before 0.5.0 lacks the permission for the cloud switch. It can be added in GitHub without re-creating the App: see GitHub App installations.</p>
+              <p>The availability heartbeat is off unless you turn it on. It needs "Actions: Read and write", which allows more than the heartbeat uses and which the App does not request unless its owner adds it; it is added the same way, and only if you turn the heartbeat on.</p>
+            </More>
+          </aside>
           <div className="form-card">
             {!snapshot && <div className="form-section">Loading…</div>}
             {snapshot && github && (
@@ -165,13 +176,6 @@ export default function Settings() {
               </>
             )}
           </div>
-          <aside className="form-aside">
-            <h2>Credentials stay here</h2>
-            <p>The App's private key is encrypted on this server. A host only ever receives a single-use configuration for one runner.</p>
-            <p>A read-only token for GitHub's billing figures and a credential for a usage address can be stored too. Both are encrypted here, tried once before they are kept, and never shown again.</p>
-            <p>An App created before 0.5.0 lacks the permission for the cloud switch. It can be added in GitHub without re-creating the App: see GitHub App installations.</p>
-            <p>The availability heartbeat is off unless you turn it on. It needs "Actions: Read and write", which allows more than the heartbeat uses and which the App does not request unless its owner adds it; it is added the same way, and only if you turn the heartbeat on.</p>
-          </aside>
         </div>
       </main>
     </div>

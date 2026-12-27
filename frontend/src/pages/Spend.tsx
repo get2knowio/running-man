@@ -56,15 +56,13 @@ export default function Spend({ api = cloudApi }: { api?: CloudApi }) {
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main">Skip to the figures</a>
       <Topbar />
       <main id="main" className="page">
-        <section className="dashboard-hero" aria-labelledby="spend-title">
-          <div>
-            <p className="eyebrow">Cloud runners / spend</p>
-            <h1 id="spend-title" className="page-title">Spend.</h1>
-            <p className="page-lede">What each destination has cost this calendar month, where each figure comes from, and what your own runners did meanwhile.</p>
-          </div>
-        </section>
+        <header className="page-head">
+          <h1 id="spend-title" className="page-title">Spend</h1>
+          <p className="page-lede">Each destination this calendar month, with where each figure comes from.</p>
+        </header>
         {error && <p className="message message-error message-flush" role="alert">{error}</p>}
         {!view && !error && <div className="loading-state"><p>Loading…</p></div>}
         {view && (
@@ -72,7 +70,7 @@ export default function Spend({ api = cloudApi }: { api?: CloudApi }) {
             <p className="message message-warning message-flush" role="note" aria-label="Figures lag">
               Figures lag. Sources report with a delay, so every figure is as of its reading time, shown beside it. The budget action acts as of the last reading and cannot cap spend.
             </p>
-            <section className="card card-featured" aria-labelledby="period-title">
+            <section className="card" aria-labelledby="period-title">
               <div className="card-head">
                 <div>
                   <p className="eyebrow">{view.current ? 'This period, in UTC' : 'A past period, in UTC'}</p>

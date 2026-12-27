@@ -8,6 +8,7 @@ import CloudLimits from './CloudLimits'
 import { archText } from './cloudText'
 import DestinationForm from './DestinationForm'
 import { formatMoney, formatRate } from './money'
+import More from './More'
 import PermissionExplainer from './PermissionExplainer'
 import UsageSourceForm from './UsageSourceForm'
 
@@ -40,10 +41,10 @@ function VariableName({ view, api, onSaved }: { view: CloudView; api: CloudApi; 
       {message && <p className={`message message-flush ${message.ok ? 'message-info' : 'message-error'}`} role="alert">{message.text}</p>}
       <p>A workflow follows the switch when its job has this line. Running Man does not read or edit workflows.</p>
       <pre className="command">{view.workflowLine}</pre>
-      <p>
+      <More label="About the list after ||">
         The list after <code>||</code> is that workflow’s own choice of where to run while the switch is off. It is shown here
         naming one host by its label; a workflow may instead name a kind of runner on any host, as each host’s card shows.
-      </p>
+      </More>
       <label className="field">
         <span>Variable name</span>
         <input className="input mono" value={name} disabled={!own} onChange={(e) => setName(e.target.value)} />
@@ -79,30 +80,32 @@ export default function CloudSettings({ api = cloudApi, stamp = '' }: { api?: Cl
     <>
       <section className="form-section" aria-label="Cloud destinations">
         <h2 className="section-title">Cloud destinations</h2>
-        <p>
+        <More label="What a destination is">
           A destination is a set of runner labels you declare: GitHub-hosted runners, or another provider's. The dashboard switch sends new jobs of {view.repository ?? 'the connected repository'} to one of them, or to your own runners.
-        </p>
+        </More>
         <PermissionExplainer access={view.access} variableName={view.variableName} permissions={view.permissions} />
         <CloudLimits variableName={view.variableName} />
         {error && <p className="message message-error message-flush" role="alert">{error}</p>}
         {view.destinations.length === 0 && <p>No destination is defined.</p>}
-        <ul aria-label="Defined destinations">
+        <ul aria-label="Defined destinations" className="plain-list">
           {view.destinations.map((destination) => (
             <li key={destination.id}>
               <strong>{destination.name}</strong>{destination.on ? ' (on)' : ''} · {destination.kind === 'github_hosted' ? 'GitHub-hosted' : 'provider'} ·{' '}
               <span className="mono">{destination.labels.join(', ')}</span> · {archText(destination)} ·{' '}
               {destination.rateMicrosPerMinute === null ? 'no rate declared' : `${formatRate(destination.rateMicrosPerMinute)}, declared`} ·{' '}
               {destination.budgetMicros === null ? 'no budget' : `budget ${formatMoney(destination.budgetMicros)}`} · {SOURCE[destination.usageSource]}{' '}
-              <button type="button" className="button button-ghost table-action" onClick={() => setEditing(destination.id)}>Edit {destination.name}</button>{' '}
+              <span className="inline-actions">
+              <button type="button" className="button button-secondary table-action" onClick={() => setEditing(destination.id)}>Edit {destination.name}</button>{' '}
               <button
                 type="button"
-                className="button button-ghost table-action"
+                className="button button-secondary table-action"
                 disabled={destination.on}
                 title={destination.on ? 'Switch back to your own runners first.' : undefined}
                 onClick={() => remove(destination)}
               >
                 Remove {destination.name}
               </button>
+              </span>
             </li>
           ))}
         </ul>
