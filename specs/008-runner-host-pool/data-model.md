@@ -229,5 +229,6 @@ Increment A (0.6.0). Where a document and the code disagreed, or two documents d
 14. Evidence: hosts appear as `host-1`, `host-2`, … and labels are withheld unless `includeLabels=1`. The host's internal id and the runner names are exported as in 0.5.0; a runner name embeds a short form of its host's name (known gap, deferred).
 15. Per-host savings (`byHost`) are in pairing order, revoked hosts included.
 16. The ARM64 fixture for the Linux platform layer (`worker/platform/fixtures.ts`) was written by hand from the kernel's documented `/proc/cpuinfo` format; the x86-64 one was recorded from a real Ubuntu 24.04 machine. The file says which is which.
+17. The notice shown after a revocation (`lastRevocation`: what to do on the revoked machine) is not described for several hosts. In 0.5.0 it went away once a host was paired again. Read literally with a pool, it would never appear while any other host is paired. It is shown until a host is paired *after* that revocation and nothing is left to withdraw — the same as 0.5.0 for one host. Found when revoking one of two hosts in a browser.
 
 `CLAUDE.md`: only its pointer to the current plan was changed (T072). The hard rule "Only the Mac worker runs Docker" was **not** edited; the proposed wording for increment A is "Only workers run containers", for the owner to approve.

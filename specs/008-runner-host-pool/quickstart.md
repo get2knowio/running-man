@@ -23,7 +23,7 @@ Expected: all green, including the suites of 002–006 for one host — the auto
 | Native check as a table over ARM64 and x64, five levels each | `shared/verification.test.ts` | A |
 | Host allocation across offerings; today's arithmetic with one | `shared/capacity.test.ts` | A |
 | Migration 7 from a 0.5.0 database: the one host, its capacity row, runners and events unchanged; nothing written to GitHub | `src/db/schema.test.ts`, `tests/integration/upgrade.test.ts` | A |
-| Pair several; same machine twice; label and name taken; the ceiling; no enrolment without a code | `src/db/hosts.test.ts`, `src/routes/worker.test.ts`, `tests/integration/security.test.ts` | A |
+| Pair several; same machine twice; label and name taken; the ceiling; no enrolment without a code | `src/db/hosts.test.ts`, `src/routes/pairing.test.ts`, `tests/integration/security.test.ts` | A |
 | Offerings: reported, implied, unknown, withdrawn, restored | `src/db/offerings.test.ts`, `src/core/capacity.test.ts` | A |
 | Two and four hosts through drain, lost contact, hold, server restart, revoke; other hosts' rows byte-identical; one runner listing per tick | `tests/integration/hosts.test.ts` | A |
 | Availability per host; eligible hosts; "no host offers this"; savings per host | `src/core/cloud-view.test.ts`, `src/core/spend.test.ts`, `src/core/job-observer.test.ts` | A |
@@ -140,4 +140,4 @@ On a real Hola host, with a bundle built from `docs/deploy/hola.md`: answer H-01
 
 ## Status
 
-Design only. Nothing in this document has been run.
+Section A and section E have been run for increment A; their results are in section 3 of [acceptance-report-a.md](./evidence/acceptance-report-a.md). Sections B, C and D need real machines, GitHub and (for C and D) increment B: none of them has been run.

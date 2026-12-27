@@ -1,6 +1,6 @@
 # Validation Evidence
 
-**Neither increment is accepted, and neither is implemented.** These documents were written with the design on 2026-12-26. No automated suite for this feature exists yet and no live check has been performed. The acceptance runs need a GitHub App installation, a test repository, two machines to pair (increment A), and a deployment with a container engine able to run a nested engine (increment B) — none of which were available where this feature was specified and planned.
+**Neither increment is accepted.** Increment A (the pool, 0.6.0) is implemented and its automated suite passes against stand-ins; increment B is not implemented. No live check has been performed for either. The acceptance runs need a GitHub App installation, a test repository, two machines to pair (increment A), and a deployment with a container engine able to run a nested engine (increment B) — none of which were available where this feature was specified, planned and built.
 
 | What | Where | Status |
 | --- | --- | --- |
@@ -20,7 +20,7 @@
 | Disabling leaves nothing behind; enrolment needs the operator | B-18, B-19 | **LIVE VALIDATION PENDING** |
 | The Hola platform's behaviour on a real host | H-01 to H-08 | **LIVE VALIDATION PENDING** |
 
-Simulated results, once the feature is implemented, come from the automated suite driving the same sequences against a fake GitHub, stand-in workers and a stand-in engine with a controllable clock. They show that the logic does what the design says. They do not show that GitHub's label matching, a real engine's networking and limits, or a platform's rules behave as the design read them, and no simulated row may stand in for a live one.
+Simulated results (section 3 of each report) come from the automated suite driving the same sequences against a fake GitHub, stand-in workers and a stand-in engine with a controllable clock. They show that the logic does what the design says. They do not show that GitHub's label matching, a real engine's networking and limits, or a platform's rules behave as the design read them, and no simulated row may stand in for a live one.
 
 ## What the design read but could not try
 
@@ -29,7 +29,7 @@ Kept here so that nobody mistakes the design's confidence for knowledge. Sources
 - That GitHub matches runner labels without regard to letter case (`X64` / `x64`). **A-07.**
 - In what order GitHub offers a job to several idle runners that all qualify. **A-08.**
 - That the worker built for Linux behaves under `systemd` as it does under `launchd`, and how large its bundle is. **A-12.**
-- That a 0.5.0 worker, unchanged, works against the 0.6.0 server. **A-18.**
+- That a 0.5.0 worker, unchanged, works against the 0.6.0 server on a real Mac. (Its unchanged source does, on a stand-in Mac, in the automated suite.) **A-18.**
 - Everything about a nested engine: that it starts privileged and runs containers; that its `info` reports the machine's totals rather than its own ceilings; that packet-filter rules placed before it starts are kept and apply to every network it creates; that `--cpus`, `--memory` and `--pids-limit` are enforced inside it. **B-07, B-08, B-10 to B-14.**
 - Which restarts of a deployment take the nested engine down. **B-16, B-17, H-07.**
 - Everything about Hola beyond what a package may declare: its rules were read from `try-hola/hola` and `try-hola/apps` (including the validator's source); its documentation site could not be reached; neither of the two catalog entries that ship a nested engine has a recorded run on a real host. **H-01 to H-08.**

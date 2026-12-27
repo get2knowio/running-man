@@ -1,6 +1,6 @@
 # Acceptance Report A: The Pool of Runner Hosts (increment A)
 
-> **Summary: NOT YET ACCEPTED — NOT YET IMPLEMENTED.** Written with the design on 2026-12-26. No automated check for this increment exists yet and no acceptance run has been carried out. Every row below reads **LIVE VALIDATION PENDING** or `PENDING`. No simulated row stands in for a live one.
+> **Summary: NOT YET ACCEPTED.** Increment A is implemented (0.6.0, migration 7) and its automated suite passes against stand-ins (section 3). No acceptance run on real machines against GitHub has been carried out: every live row below reads **LIVE VALIDATION PENDING**. No simulated row stands in for a live one.
 
 Status values: `PASSED` · `FAILED` · `BLOCKED` (could not be carried out — give the reason) · `PENDING` (not yet attempted). A row is **live** if it was observed on a real installation against GitHub with real machines, and **simulated** if it comes from the automated suite running against stand-ins.
 
@@ -49,14 +49,31 @@ Job links are written as `<owner>/<repo>/actions/runs/<id>`.
 
 ## 3. Simulated checks
 
+Run on 2026-12-27 with `bun test <suite>` on Linux x64, against the fake GitHub, stand-in workers and a controllable clock. They show the logic; they are not live results.
+
 | Id | Sequence | Suite | Status |
 | --- | --- | --- | --- |
-| SA-01 | The steps of User Story 5 in order, against stand-ins | `tests/integration/pool-acceptance.test.ts` | PENDING (not implemented) |
-| SA-02 | Two and four hosts through drain, lost contact, hold, server restart, revoke; other hosts' rows unchanged | `tests/integration/hosts.test.ts` | PENDING (not implemented) |
-| SA-03 | Migration 7 from a 0.5.0 database; nothing written to GitHub | `tests/integration/upgrade.test.ts` | PENDING (not implemented) |
-| SA-04 | Labels, containment, native check for both architectures, as tables | `shared/offerings.test.ts`, `shared/cloud.test.ts`, `shared/verification.test.ts` | PENDING (not implemented) |
-| SA-05 | The Linux platform layer against recorded command output | `worker/platform/linux.test.ts` | PENDING (not implemented) |
+| SA-01 | The steps of User Story 5 in order, against stand-ins | `tests/integration/pool-acceptance.test.ts` | PASSED (simulated) — 1 test |
+| SA-02 | Two and four hosts through drain, lost contact, hold, server restart, revoke; other hosts' rows unchanged | `tests/integration/hosts.test.ts` | PASSED (simulated) — 34 tests |
+| SA-03 | Migration 7 from a 0.5.0 database; nothing written to GitHub | `tests/integration/upgrade.test.ts` | PASSED (simulated) — 20 tests |
+| SA-04 | Labels, containment, native check for both architectures, as tables | `shared/offerings.test.ts`, `shared/cloud.test.ts`, `shared/verification.test.ts` | PASSED (simulated) — 9, 69 and 63 tests |
+| SA-05 | The Linux platform layer against recorded command output | `worker/platform/linux.test.ts` | PASSED (simulated) — 28 tests. The x64 input was recorded on a real Linux x64 machine; the ARM64 input was written by hand from the same formats. |
+
+### Quickstart section A and section E, as run
+
+| What | Result |
+| --- | --- |
+| `bun tsc --noEmit` | no errors |
+| `bun test` | every test passed, three runs and one pinned to a single CPU (counts are in the change that carries this report) |
+| `bun run build:worker` | three programs built: darwin-arm64, linux-x64, linux-arm64 |
+| `bun scripts/scan-evidence.ts specs/*/evidence` | clean |
+| `cd frontend && bun run build && bun run lint && bun run test` | built; no lint finding; every test passed |
+| `grep -ri hola src shared worker frontend/src` | no output |
+| `grep -rn getPairedHost src` | no output |
+| The dashboard with no host paired | says "Nothing has registered yet" (component test, and seen in a browser against a local server with stand-in machines) |
+| The macOS worker's output and commands compared with 0.5.0 | `worker/darwin-compat.test.ts`: only the two new lines about offerings and the label, and one `uname -s`, differ |
+| The 0.5.0 worker's own source, unchanged, against this server | paired, checked, served a job and drained, on a stand-in Mac; neither side sent the word `offering`. Not a live result: **A-18** stays pending. |
 
 ## 4. Findings and corrections
 
-(None yet.)
+None from a live run yet. Corrections made to the design documents during implementation are listed at the end of [data-model.md](../data-model.md).

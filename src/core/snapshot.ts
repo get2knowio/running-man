@@ -483,7 +483,10 @@ function lastRevocation(core: Core): RevocationView | null {
   const event = listHostEvents(core.db, host.id).findLast((e) => e.type === "revoked")!;
   const runners = listHostRunners(core.db, host.id).filter((r) => r.stateReason?.startsWith("host_revoked:"));
   const outstanding = runners.filter((r) => r.registrationRetired !== true);
-  if (!outstanding.length && countActiveHosts(core.db) > 0) return null;
+  // As before, the notice goes once a host has been paired since and nothing is left to withdraw. Hosts that were
+  // already paired do not hide it: what is left to do on the revoked machine is still to be said.
+  const pairedSince = listActiveHosts(core.db).some((other) => other.pairedAt > host.revokedAt!);
+  if (!outstanding.length && pairedSince) return null;
   const listed = (name: string) => core.listing?.runners.find((r) => r.name === name);
   return {
     at: event.at,

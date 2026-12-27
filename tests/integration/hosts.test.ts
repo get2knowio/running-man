@@ -376,6 +376,28 @@ describe("after a server restart (US2)", () => {
   });
 });
 
+describe("revoking one host of several (FR-030)", () => {
+  test("what is left to do on the revoked machine is shown while the others serve, until a host is paired again", async () => {
+    const { h, hosts, up } = await pool(["mac", "linux-x64"]);
+    const [a, b] = hosts;
+    expect((await h.operator("POST", revokePath(h, a!.hostId), { confirm: true })).status).toBe(200);
+    await h.reconciler.tick();
+
+    const after = await snapshot(h);
+    expect(after.hosts.map((host) => host.id)).toEqual([b!.hostId]);
+    expect(after.lastRevocation).toMatchObject({ hostName: "host-a", withdrawn: 1, outstanding: [] });
+    expect(after.lastRevocation!.hostSteps.join(" ")).toContain("running-man-worker cleanup");
+    // The other host is untouched: paired, enabled, its runner still registered.
+    expect(unended(h, b!.hostId)).toBe(1);
+    expect([...h.github.runners.values()].map((runner) => runner.name)).toEqual(up.get(b!.hostId)!.map((runner) => runner.name));
+
+    // As with one host: the notice goes when a host is paired afterwards.
+    h.clock.advance(1_000);
+    await pairHost(h, { standIn: standInOf("linux-arm64", 2), name: "host-c", deploymentLabel: "host-c" });
+    expect((await snapshot(h)).lastRevocation).toBeNull();
+  });
+});
+
 describe("an interrupted job (US2)", () => {
   test("is shown with its host and cause, is never re-run, and starts nothing on another host", async () => {
     const { h, hosts, up } = await pool(["mac", "linux-x64"]);
