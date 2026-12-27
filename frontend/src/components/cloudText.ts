@@ -138,6 +138,8 @@ export function eventText(event: CloudEventView, names: (id: string) => string):
       return withWho(`Installation on ${detail.account} accepted`)
     case 'repository_left_with_variable':
       return withWho('Repository changed while the variable was left as it was')
+    case 'heartbeat_changed':
+      return withWho(detail.enabled ? `Availability heartbeat on: ${detail.workflow} on ${detail.ref}, every ${detail.intervalMinutes} minutes` : 'Availability heartbeat turned off')
     default:
       return withWho(event.type.replaceAll('_', ' '))
   }

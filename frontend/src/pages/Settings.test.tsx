@@ -49,6 +49,22 @@ describe('Settings', () => {
     for (const name of ['Use this repository', 'Save']) expect(screen.getByRole('button', { name })).toBeDisabled()
   })
 
+  it('offers the availability heartbeat once a repository is connected, off, between the runner settings and the cloud destinations', async () => {
+    await show([{ id: 1, fullName: 'octo/private-repo' }])
+    const heartbeat = screen.getByRole('form', { name: 'Availability heartbeat' })
+    expect(within(heartbeat).getByLabelText(/Dispatch the heartbeat workflow/)).not.toBeChecked()
+    expect(within(heartbeat).getByRole('button', { name: 'Save heartbeat' })).toBeEnabled()
+    expect(screen.getByRole('heading', { name: 'Runner' }).compareDocumentPosition(heartbeat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByText(/The availability heartbeat is off unless you turn it on\./)).toBeInTheDocument()
+  })
+
+  it('does not offer the heartbeat before a repository is connected', async () => {
+    vi.mocked(apiFetch).mockImplementation(async () => [{ id: 1, fullName: 'octo/private-repo' }])
+    render(<WithState initial={snapshot({ repo: null })}><Settings /></WithState>)
+    await screen.findByRole('option', { name: 'octo/private-repo' })
+    expect(screen.queryByRole('form', { name: 'Availability heartbeat' })).toBeNull()
+  })
+
   it('keeps one way to save the runner settings and one repository picker, whatever the new sections show', async () => {
     await show([{ id: 1, fullName: 'octo/private-repo' }])
     expect(screen.getAllByRole('combobox')).toHaveLength(1)

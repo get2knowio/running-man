@@ -4,6 +4,7 @@ import { useAppState } from '../context/appStateStore'
 import { useCloud } from '../context/useCloud'
 import { observationText } from './cloudText'
 import { formatTime } from './format'
+import HeartbeatLine from './HeartbeatLine'
 import UnservedJobs from './UnservedJobs'
 
 const REASON: Record<OwnReason, string> = {
@@ -48,6 +49,7 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
             : `${availability.waiting} ${availability.waiting === 1 ? 'job is' : 'jobs are'} waiting for them${availability.oldestWaitingSince ? `, the oldest since ${formatTime(availability.oldestWaitingSince)}` : ''}.`}
         </p>
         <p>Running Man never switches by itself because of this. It shows it, and you decide.</p>
+        <HeartbeatLine heartbeat={snapshot.heartbeat} />
         {detail && (
           <>
             <UnservedJobs jobs={detail.unservedJobs} title="Jobs waiting more than two minutes" empty="None." />

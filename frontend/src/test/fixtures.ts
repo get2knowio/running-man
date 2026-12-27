@@ -1,5 +1,6 @@
 import type { CloudSummary, CloudView, DestinationView, SpendView, DestinationSpend, StateView } from '../../../shared/cloud-view'
 import { PERMISSIONS_NEEDED, type PermissionComparison } from '../../../shared/cloud'
+import type { HeartbeatSetting, HeartbeatView } from '../../../shared/heartbeat'
 import type { Figure } from '../../../shared/spend'
 import type { CapacityView, RunnerView, Snapshot } from '../../../shared/snapshot'
 import type { CloudApi, InstallationsView } from '../api/cloud'
@@ -101,11 +102,21 @@ export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     unrecognised: { containers: [], registrations: [] },
     lastRevocation: null,
     cloud: cloudSummary(),
+    heartbeat: heartbeatView(),
     ...overrides,
   }
 }
 
 export const NOW = 1_700_000_000_000
+
+/** Off, as it is until an operator turns it on. */
+export function heartbeatView(overrides: Partial<HeartbeatView> = {}): HeartbeatView {
+  return { setting: null, status: 'off', reason: null, lastDispatchedAt: null, lastSuccessAt: null, checkedAt: null, nextAttemptAt: null, permission: 'granted', ...overrides }
+}
+
+export function heartbeatSetting(overrides: Partial<HeartbeatSetting> = {}): HeartbeatSetting {
+  return { enabled: true, workflow: 'runner-heartbeat.yml', ref: 'main', refIsDefault: false, intervalMinutes: 10, changedBy: 'alice', changedAt: NOW - 3_600_000, ...overrides }
+}
 
 export function stateView(overrides: Partial<StateView> = {}): StateView {
   return {
@@ -157,7 +168,8 @@ export function destinationView(overrides: Partial<DestinationView> = {}): Desti
 }
 
 export const permissions = (statuses: Partial<Record<string, PermissionComparison['status']>> = {}): PermissionComparison[] =>
-  PERMISSIONS_NEEDED.map((need) => ({ ...need, status: statuses[need.key] ?? (need.group === 'spend' ? 'not_requested' : 'granted') }))
+  // `heartbeat:actions` names the heartbeat's need apart from the runners' need of the same permission.
+  PERMISSIONS_NEEDED.map((need) => ({ ...need, status: statuses[`${need.group}:${need.key}`] ?? (need.group === 'heartbeat' ? undefined : statuses[need.key]) ?? (need.group === 'spend' ? 'not_requested' : 'granted') }))
 
 export function cloudView(overrides: Partial<CloudView> = {}): CloudView {
   return {

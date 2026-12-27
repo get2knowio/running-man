@@ -3,10 +3,12 @@ import type { PermissionComparison, PermissionGroup } from '../../../shared/clou
 import { errorText } from '../api/client'
 import { cloudApi, isInstallationsView, type CloudApi, type InstallationsView, type InstallationView } from '../api/cloud'
 import { formatTime } from './format'
+import { HeartbeatPermissionCaveat } from './HeartbeatSettings'
 
 const GROUPS: Array<[PermissionGroup, string]> = [
   ['runners', 'Needed for runners'],
   ['switch', 'Needed for the cloud switch'],
+  ['heartbeat', 'Optional, for the availability heartbeat'],
   ['spend', 'Optional, for reading spend through the App'],
 ]
 
@@ -17,7 +19,11 @@ function permissionText(permission: PermissionComparison): string {
     case 'approval_pending':
       return 'requested by the App; this account has not approved it yet'
     case 'not_requested':
-      return permission.group === 'spend' ? 'not requested by the App (it is optional and off by default)' : 'not requested by the App yet'
+      return permission.group === 'spend'
+        ? 'not requested by the App (it is optional and off by default)'
+        : permission.group === 'heartbeat'
+          ? 'not requested by the App (it is optional: only the availability heartbeat, which is off by default, uses it)'
+          : 'not requested by the App yet'
     case 'not_applicable':
       return 'does not apply: only an organization has it'
   }
@@ -118,7 +124,10 @@ export default function InstallationsSection({
   }
 
   const app = view?.app
-  const missing = view?.installations.find((installation) => installation.inUse)?.permissions.filter((permission) => permission.status === 'not_requested' && permission.group !== 'spend') ?? []
+  const inUse = view?.installations.find((installation) => installation.inUse)?.permissions ?? []
+  const missing = inUse.filter((permission) => permission.status === 'not_requested' && permission.group !== 'spend' && permission.group !== 'heartbeat')
+  // An App created before 0.5.2 may read Actions and not write: enough for everything but the heartbeat.
+  const heartbeat = inUse.find((permission) => permission.group === 'heartbeat' && permission.status === 'not_requested')
 
   return (
     <section className="form-section" aria-label="GitHub App">
@@ -145,9 +154,16 @@ export default function InstallationsSection({
           )}
           <p>Only the installation that covers the connected repository is in use. Every other one is listed and never acted on.</p>
 
-          {missing.length > 0 && (
+          {(missing.length > 0 || heartbeat) && (
             <div className="message message-warning message-flush" role="note" aria-label="Adding a permission">
-              The App does not request: {missing.map((permission) => permission.label).join('; ')}. It can be added without re-creating the App:
+              {missing.length > 0 && <>The App does not request: {missing.map((permission) => permission.label).join('; ')}. It can be added without re-creating the App:</>}
+              {heartbeat && (
+                <div>
+                  {missing.length > 0 ? 'Also, optional' : 'Optional'}: the App does not request {heartbeat.label}, which only the availability heartbeat needs. Everything else works without it; add it only if you turn the heartbeat on.
+                  <HeartbeatPermissionCaveat />
+                  {missing.length === 0 && 'It can be added without re-creating the App:'}
+                </div>
+              )}
               <ul>
                 <li>
                   Only the App's owner ({app?.owner ?? 'the owning account'}) can change its permissions, in GitHub, under the App's settings → Permissions &amp; events.{' '}

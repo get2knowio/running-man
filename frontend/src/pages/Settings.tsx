@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import type { Snapshot } from '../../../shared/snapshot'
 import { ApiError, apiFetch, errorText } from '../api/client'
 import CloudSettings from '../components/CloudSettings'
+import HeartbeatSettings from '../components/HeartbeatSettings'
 import InstallationsSection from '../components/InstallationsSection'
 import Topbar from '../components/Topbar'
 import TrustedNotice from '../components/TrustedNotice'
@@ -161,6 +162,9 @@ export default function Settings() {
                 <InstallationsSection connected={github.connected} appCreated={github.appCreated} owner={github.owner} />
                 {github.connected && <RepositoryPicker snapshot={snapshot} onSaved={apply} />}
                 <RunnerSettings snapshot={snapshot} onSaved={apply} />
+                {github.connected && snapshot.repo && (
+                  <HeartbeatSettings key={snapshot.repo.id} snapshot={snapshot} onSaved={apply} />
+                )}
                 {github.connected && snapshot.repo && <CloudSettings stamp={`${snapshot.repo.id}:${snapshot.cloud?.access ?? ''}:${snapshot.settings.deploymentLabel}`} />}
               </>
             )}
@@ -170,6 +174,7 @@ export default function Settings() {
             <p>The App's private key is encrypted on this server. The Mac only ever receives a single-use configuration for one runner.</p>
             <p>A read-only token for GitHub's billing figures and a credential for a usage address can be stored too. Both are encrypted here, tried once before they are kept, and never shown again.</p>
             <p>An App created before 0.5.0 lacks the permission for the cloud switch. It can be added in GitHub without re-creating the App: see GitHub App installations.</p>
+            <p>The availability heartbeat is off unless you turn it on. It needs "Actions: Read and write", which an App created before 0.5.2 does not request; it can be added the same way.</p>
           </aside>
         </div>
       </main>
