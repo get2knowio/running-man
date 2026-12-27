@@ -27,7 +27,9 @@ export type CloudEventType =
   | "repository_left_with_variable"
   | "installation_accepted"
   | "overbudget_confirmed"
-  | "reading_entered";
+  | "reading_entered"
+  /** The availability heartbeat's setting (0.5.2): the newest entry of this type is the setting. */
+  | "heartbeat_changed";
 
 export interface CloudEvent {
   id: number;

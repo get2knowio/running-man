@@ -1,4 +1,5 @@
 import { cloudSummary, type PoolFacts } from "./cloud-view";
+import { heartbeatView } from "./heartbeat";
 import { installationsSummary } from "./installations";
 import { effectiveCapacity, holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
@@ -476,6 +477,7 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
       installations: installationsSummary(core),
     },
     cloud: cloudSummary(core, poolFacts(core)),
+    heartbeat: heartbeatView(core, poolFacts(core)),
     repo: settings.repo,
     settings: { deploymentLabel: settings.deploymentLabel, runnerImage: settings.runnerImage },
     host: hostView(core),

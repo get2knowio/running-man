@@ -1,0 +1,219 @@
+/**
+ * The availability heartbeat (0.5.2). While it is on, and only while a runner of the pool can really
+ * take a job, it dispatches the one named workflow of the connected repository about once an interval,
+ * so that a router there has recent, positive evidence that the self-hosted runners are alive.
+ *
+ * It asks GitHub little: two listings and one dispatch an interval when all is well, and nothing at all
+ * while no runner could take the workflow. It dispatches no other workflow, re-runs and cancels nothing.
+ */
+import {
+  HEARTBEAT_INTERVAL_DEFAULT,
+  HEARTBEAT_STOPS,
+  heartbeatReasonText,
+  isValidInterval,
+  isValidRef,
+  isValidWorkflowFile,
+  type HeartbeatReason,
+  type HeartbeatSetting,
+  type HeartbeatView,
+} from "../../shared/heartbeat";
+import type { PermissionStatus } from "../../shared/cloud";
+import { latestHeartbeat, saveHeartbeat } from "../db/heartbeat";
+import type { GitHubFailure } from "../github/client";
+import { connectedRepo } from "./cloud-switch";
+import { ownAvailability, type PoolFacts } from "./cloud-view";
+import { AppError, freshHeartbeat, type Core } from "./context";
+import { permissionsInUse, refreshInstallations } from "./installations";
+
+const MINUTE_MS = 60_000;
+/** How long after a dispatch its run is looked at. A heartbeat is one echo: a minute is enough for a runner to take it and finish. */
+export const FOLLOW_UP_MS = MINUTE_MS;
+/** The first wait after a failed request; each further failure doubles it, up to the longest. */
+export const RETRY_MIN_MS = MINUTE_MS;
+export const RETRY_MAX_MS = 60 * MINUTE_MS;
+/** While the newest run has not finished it is looked at again this many times an interval, and no more often than once a minute. */
+const RECHECKS_PER_INTERVAL = 5;
+
+/** The setting of the connected repository; null when none was saved for it. */
+export function heartbeatSetting(core: Core): HeartbeatSetting | null {
+  const repo = connectedRepo(core);
+  const stored = latestHeartbeat(core.db);
+  if (!repo || !stored || stored.repoId !== repo.id) return null;
+  const { repoId: _repoId, ...setting } = stored;
+  return setting;
+}
+
+/** "Actions: Read and write" for the installation in use, as GitHub last listed it; null until it has. */
+function permission(core: Core): PermissionStatus | null {
+  return permissionsInUse(core)?.find((entry) => entry.group === "heartbeat")?.status ?? null;
+}
+
+/**
+ * What stands in the way without asking GitHub anything: the permission as GitHub last listed it,
+ * then whether a runner of the pool can take a job, from the pool as it stands.
+ */
+function localReason(core: Core, pool: PoolFacts): HeartbeatReason | null {
+  const granted = permission(core);
+  // Known to be missing. This one clears by itself, when GitHub lists the permission as granted.
+  if (granted !== null && granted !== "granted") return "permission_missing";
+  const own = ownAvailability(pool.capacity);
+  return own.ownCanTakeWork ? null : (own.reason ?? "all_busy");
+}
+
+function say(core: Core, reason: HeartbeatReason | null): void {
+  const runtime = core.heartbeat;
+  if (runtime.reason === reason) return;
+  runtime.reason = reason;
+  // One line when the reason changes, not one a tick.
+  if (reason === null) core.log.info("heartbeat_clear");
+  else core.log[HEARTBEAT_STOPS.includes(reason) ? "warn" : "info"]("heartbeat_not_dispatching", { reason });
+  core.bus.publish();
+}
+
+function wait(core: Core, reason: HeartbeatReason | null, until: number): void {
+  core.heartbeat.nextCheckAt = until;
+  core.heartbeat.waitReason = reason;
+  say(core, reason);
+}
+
+function stop(core: Core, reason: HeartbeatReason): void {
+  core.heartbeat.stopped = reason;
+  say(core, reason);
+}
+
+/** A request that did not succeed: stop on what only a person can change, wait longer and longer on the rest. */
+function failed(core: Core, failure: GitHubFailure | "not_dispatchable", now: number): void {
+  const runtime = core.heartbeat;
+  if (failure === "not_permitted") return stop(core, "permission_missing");
+  if (failure === "gone") return stop(core, "workflow_missing");
+  if (failure === "not_dispatchable") return stop(core, "not_dispatchable");
+  runtime.retryMs = Math.min(RETRY_MAX_MS, Math.max(RETRY_MIN_MS, runtime.retryMs * 2));
+  wait(core, failure === "rate_limited" ? "rate_limited" : "github_unreachable", now + runtime.retryMs);
+}
+
+/** One step, on every reconciler tick. Most ticks make no request. */
+export async function heartbeatTick(core: Core, pool: () => PoolFacts): Promise<void> {
+  const repo = connectedRepo(core);
+  const setting = heartbeatSetting(core);
+  const runtime = core.heartbeat;
+  if (!repo || !setting?.enabled) {
+    if (runtime.reason !== null || runtime.stopped !== null || runtime.nextCheckAt !== 0) {
+      Object.assign(runtime, freshHeartbeat(), { lastDispatchedAt: runtime.lastDispatchedAt });
+      core.bus.publish();
+    }
+    return;
+  }
+  const now = core.clock.now();
+
+  // Stopped by what GitHub answered: it does not ask again until an operator saves the setting or says "Try again".
+  if (runtime.stopped !== null) return;
+  const local = localReason(core, pool());
+  if (local !== null) return say(core, local);
+
+  if (now < runtime.nextCheckAt) return say(core, runtime.waitReason);
+
+  if (!core.requests.charge("heartbeat")) return wait(core, "request_budget", now + MINUTE_MS);
+  const intervalMs = setting.intervalMinutes * MINUTE_MS;
+  const newest = await core.github.listWorkflowRuns(repo.fullName, setting.workflow, { branch: setting.ref });
+  if (!newest.ok) return failed(core, newest.failure, now);
+  runtime.checkedAt = now;
+  const run = newest.value[0] ?? null;
+  // Never two at once: a run that is waiting or running is the heartbeat still under way.
+  if (run && run.status !== "completed") {
+    runtime.retryMs = 0;
+    return wait(core, "run_in_progress", now + Math.max(MINUTE_MS, intervalMs / RECHECKS_PER_INTERVAL));
+  }
+  let success = run?.conclusion === "success" ? run : null;
+  if (run && !success) {
+    // The newest run did not succeed: what counts is the newest one that did.
+    if (!core.requests.charge("heartbeat")) return wait(core, "request_budget", now + MINUTE_MS);
+    const succeeded = await core.github.listWorkflowRuns(repo.fullName, setting.workflow, { branch: setting.ref, status: "success" });
+    if (!succeeded.ok) return failed(core, succeeded.failure, now);
+    success = succeeded.value[0] ?? null;
+  }
+  runtime.retryMs = 0;
+  if (runtime.lastSuccessAt !== (success?.updatedAt ?? null)) {
+    runtime.lastSuccessAt = success?.updatedAt ?? null;
+    core.bus.publish();
+  }
+  // Recent enough: look again when it no longer is. And never two dispatches inside one interval, whatever became of the first.
+  const dueAt = Math.max(success ? success.createdAt + intervalMs : 0, runtime.lastDispatchedAt === null ? 0 : runtime.lastDispatchedAt + intervalMs);
+  if (now < dueAt) return wait(core, run && run.conclusion !== "success" ? "last_run_failed" : null, dueAt);
+
+  if (!core.requests.charge("heartbeat")) return wait(core, "request_budget", now + MINUTE_MS);
+  const dispatched = await core.github.dispatchWorkflow(repo.fullName, setting.workflow, setting.ref);
+  if (!dispatched.ok) return failed(core, dispatched.failure, now);
+  runtime.lastDispatchedAt = now;
+  core.log.info("heartbeat_dispatched", { intervalMinutes: setting.intervalMinutes });
+  // One look a minute later says whether it succeeded, and when exactly GitHub stamped it.
+  wait(core, null, now + FOLLOW_UP_MS);
+  core.bus.publish();
+}
+
+/** What the dashboard and Settings show. Read from memory and the change record: asks nobody. */
+export function heartbeatView(core: Core, pool: PoolFacts): HeartbeatView {
+  const setting = heartbeatSetting(core);
+  const runtime = core.heartbeat;
+  const on = setting?.enabled === true;
+  // As things stand now, not as the last tick left them: a stop first, then what is in the way here, then what GitHub last answered.
+  const reason = !on ? null : (runtime.stopped ?? localReason(core, pool) ?? runtime.waitReason);
+  return {
+    setting,
+    status: !on ? "off" : reason === null ? "ok" : HEARTBEAT_STOPS.includes(reason) ? "stopped" : "not_dispatching",
+    reason,
+    lastDispatchedAt: on ? runtime.lastDispatchedAt : null,
+    lastSuccessAt: on ? runtime.lastSuccessAt : null,
+    checkedAt: on ? runtime.checkedAt : null,
+    nextAttemptAt: on && runtime.retryMs > 0 && runtime.stopped === null && reason === runtime.waitReason ? runtime.nextCheckAt : null,
+    permission: permission(core),
+  };
+}
+
+const refuse = (field: string, reason: string, message: string) => new AppError(422, "invalid_heartbeat", message, { field, reason });
+
+/** Saves the setting for the connected repository, as the signed-in operator. Turning it on asks GitHub for nothing but, when no ref is given, the default branch. */
+export async function setHeartbeat(core: Core, body: Record<string, unknown>, by: string): Promise<void> {
+  const repo = connectedRepo(core);
+  if (!repo) throw new AppError(409, "github_not_connected", "Connect a repository first: the heartbeat is a setting of the connected repository.");
+  const before = heartbeatSetting(core);
+  if (typeof body.enabled !== "boolean") throw refuse("enabled", "form", "enabled must be true or false.");
+  const workflow = body.workflow === undefined ? before?.workflow : body.workflow;
+  if (!isValidWorkflowFile(workflow)) {
+    throw refuse("workflow", "form", "The workflow must be a plain file name ending .yml or .yaml, such as runner-heartbeat.yml: letters, digits, '.', '_' and '-', with no folder.");
+  }
+  const intervalMinutes = body.intervalMinutes === undefined ? (before?.intervalMinutes ?? HEARTBEAT_INTERVAL_DEFAULT) : body.intervalMinutes;
+  if (!isValidInterval(intervalMinutes)) throw refuse("intervalMinutes", "range", "The interval must be a whole number of minutes from 5 to 60.");
+
+  let ref: unknown = body.ref === undefined ? (before?.refIsDefault ? "" : (before?.ref ?? "")) : body.ref;
+  let refIsDefault = false;
+  if (ref === "" || ref === null) {
+    // Left empty: the repository's default branch, as GitHub names it now.
+    if (!body.enabled && before) {
+      ref = before.ref;
+      refIsDefault = before.refIsDefault;
+    } else {
+      const answer = core.requests.charge("operator") ? await core.github.getDefaultBranch(repo.fullName) : null;
+      if (!answer?.ok) throw new AppError(502, "github_unavailable", "GitHub could not be asked for the repository's default branch. Try again, or type the branch.");
+      ref = answer.value;
+      refIsDefault = true;
+    }
+  }
+  if (!isValidRef(ref)) throw refuse("ref", "form", "The ref must be a branch or tag name, such as main.");
+
+  const now = core.clock.now();
+  saveHeartbeat(core.db, { repoId: repo.id, enabled: body.enabled, workflow, ref, refIsDefault, intervalMinutes }, by, now);
+  // A changed setting is looked at afresh; what the last one was stopped for no longer stands.
+  Object.assign(core.heartbeat, freshHeartbeat());
+  core.log.info("heartbeat_changed", { enabled: body.enabled, intervalMinutes });
+  core.bus.publish();
+}
+
+/** The operator's "Try again": forgets a stop and a wait, and reads the installation's permissions afresh. */
+export async function retryHeartbeat(core: Core): Promise<void> {
+  if (!heartbeatSetting(core)?.enabled) throw new AppError(409, "heartbeat_off", "The heartbeat is off.");
+  await refreshInstallations(core, true);
+  Object.assign(core.heartbeat, freshHeartbeat(), { lastDispatchedAt: core.heartbeat.lastDispatchedAt, lastSuccessAt: core.heartbeat.lastSuccessAt });
+  core.bus.publish();
+}
+
+export { heartbeatReasonText };

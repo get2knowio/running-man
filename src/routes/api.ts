@@ -8,6 +8,7 @@ import { buildRunnerRecord, buildSnapshot } from "../core/snapshot";
 import { retryCleanup, stopRunner } from "../core/start";
 import { setDesired } from "../core/capacity";
 import { buildEvidence, buildPoolEvidence, buildQualificationEvidence } from "../core/evidence";
+import { retryHeartbeat, setHeartbeat } from "../core/heartbeat";
 import { releaseHold } from "../core/hold";
 import { revokeHost as revoke } from "../core/revoke";
 import { getCapacity } from "../db/capacity";
@@ -246,6 +247,18 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
       core.sent.delete(`check:${host.id}`);
     }
     core.bus.publish();
+    return c.json(snapshot(c.get("session").userId));
+  });
+
+  // The availability heartbeat: off unless set here. Saving dispatches nothing: the next tick looks.
+  api.put("/heartbeat", async (c) => {
+    const operator = c.get("session").userId;
+    await setHeartbeat(core, await jsonBody(c.req.raw), operator);
+    return c.json(snapshot(operator));
+  });
+
+  api.post("/heartbeat/retry", async (c) => {
+    await retryHeartbeat(core);
     return c.json(snapshot(c.get("session").userId));
   });
 

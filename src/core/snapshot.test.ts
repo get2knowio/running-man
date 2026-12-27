@@ -56,7 +56,7 @@ describe("snapshot", () => {
   test("says which versions are running and whether the worker can reconcile", async () => {
     const { h, token } = await ready();
     // 0.5.0 asks nothing new of the worker: a 0.4.0 worker is supported, though it is not the same release.
-    expect(buildSnapshot(h.core, "a").versions).toMatchObject({ server: "0.5.1", worker: "0.4.0", match: false, workerSupported: true });
+    expect(buildSnapshot(h.core, "a").versions).toMatchObject({ server: "0.5.2", worker: "0.4.0", match: false, workerSupported: true });
     await h.worker("/poll", { workerVersion: VERSION }, token);
     expect(buildSnapshot(h.core, "a").versions).toMatchObject({ worker: VERSION, match: true, workerSupported: true });
     await h.worker("/poll", { workerVersion: "0.3.0" }, token);
