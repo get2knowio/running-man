@@ -137,6 +137,13 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.5.2: nothing changes until you turn the
+[availability heartbeat](#13-availability-heartbeat) on. The database is not
+migrated, there is no new environment variable, and the worker is unchanged, so
+only the server needs upgrading. A GitHub App **created** by 0.5.2 requests
+"Actions: Read and write" instead of Read-only; an existing App keeps what it
+has, and Settings names the permission as optional.
+
 Coming to 0.5.1: **`sudo` stops working in jobs.** Every runner the new worker
 starts is hardened: no new privileges, no capabilities, at most 4096 processes.
 The default image runs as an ordinary user and relied on `sudo` for anything
@@ -216,3 +223,44 @@ What to keep in mind:
 **Status: not yet accepted** — see the
 [acceptance report](../specs/006-cloud-runners/evidence/acceptance-report.md).
 No live check has been carried out.
+
+## 13. Availability heartbeat
+
+Optional, and off unless you turn it on. If a workflow of yours decides between
+your own runners and a paid fallback by asking "did the heartbeat workflow
+succeed in the last N minutes?", Running Man can be what starts that heartbeat:
+while the Mac is in contact, the pool is started and a runner is idle, it
+dispatches the one workflow file you name, about once every interval. The full
+guide is [availability-heartbeat.md](./availability-heartbeat.md); in short:
+
+1. **Add the heartbeat workflow** to the default branch: a single job on
+   `[self-hosted, <your label>]` that runs one `echo`, with `workflow_dispatch`.
+   [The heartbeat workflow](./availability-heartbeat.md#the-heartbeat-workflow).
+2. **Grant the permission** "Actions: Read and write" to the App, without
+   re-creating it.
+   [The permission](./availability-heartbeat.md#the-permission-and-what-else-it-allows).
+3. **Turn it on** in Settings → Availability heartbeat: the file name, the ref
+   (empty for the default branch) and the interval (5 to 60 minutes, default 10).
+4. **Read the line** on the dashboard's Availability card: when it last
+   dispatched and last saw a success, or why it is not dispatching.
+
+What to keep in mind:
+
+- **The permission allows more than the heartbeat uses**: re-running and
+  cancelling runs, dispatching any workflow with a `workflow_dispatch` trigger,
+  and disabling workflows. Running Man dispatches the one named workflow and
+  nothing else. Guard your other dispatchable workflows against a bot actor.
+- **Each heartbeat uses up one runner** for a few seconds, and the pool
+  replaces it. With a capacity of 1, a job that arrives at that moment waits
+  for the replacement.
+- It dispatches **only while a runner is idle**. When every runner is busy, or
+  the pool is drained, or the Mac is away, no heartbeat is sent, and that is
+  the signal.
+- It **stops with a warning** when GitHub answers that the permission is
+  missing (403), the workflow does not exist (404), or the workflow has no
+  `workflow_dispatch` trigger (422).
+- Your router's window should be at least twice the interval.
+
+**Status: not checked against GitHub.** The heartbeat has been exercised
+against an in-memory stand-in for GitHub only. No live dispatch has been
+carried out.

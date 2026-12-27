@@ -206,6 +206,6 @@ describe("upgrading from 0.4.0 to the cloud switch (006)", () => {
     expect(res.status).toBe(200);
     expect(Object.keys((await res.json()) as object)).toContain("command");
     expect((await reconcileMac(h, TOKEN, { running: [ID] })).decisions).toMatchObject([{ runnerId: ID, action: "keep" }]);
-    expect((await view(h)).versions).toMatchObject({ server: "0.5.1", worker: "0.4.0", workerSupported: true });
+    expect((await view(h)).versions).toMatchObject({ server: "0.5.2", worker: "0.4.0", workerSupported: true });
   });
 });

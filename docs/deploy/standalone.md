@@ -66,6 +66,13 @@ GitHub App lacks the permissions this release needs: use **Settings →
 Re-create GitHub App**, and remove the Docker socket mount from your own Compose
 file.
 
+### Upgrading to 0.5.2
+
+Nothing to change: no new environment variable, no database migration, and the
+worker is unchanged. The optional
+[availability heartbeat](../availability-heartbeat.md) is off until an operator
+turns it on in Settings.
+
 ### Upgrading to 0.5.1
 
 Nothing to change on the server: no new environment variable, no database

@@ -32,6 +32,11 @@ anyone, never starts, cancels or re-runs a job, and never talks to a provider.
 - **One repository.** This release switches the connected repository only.
   Spend figures from GitHub are for the whole account that owns it, and say so.
 
+If a workflow of yours is to choose between your own runners and a fallback
+**by itself**, from evidence that a runner is alive, see the
+[availability heartbeat](./availability-heartbeat.md). It is separate from the
+switch, and off by default.
+
 ## Moving an existing workflow
 
 Replace the job's `runs-on` line. Before:

@@ -12,6 +12,7 @@ not run macOS jobs.
 - **Mac worker** (one executable): makes outbound HTTPS calls to the server, measures that the Mac and image are natively ARM64, and runs the container with the Mac's own Docker.
 - A runner is registered with GitHub only after those measurements pass, takes one job, and is removed. While the pool is started, a new one takes its place.
 - You choose how many runners to keep, up to a limit set on the Mac, and can **Drain** and **Resume** ([capacity](docs/capacity.md)).
+- From 0.5.2, optionally, an [availability heartbeat](docs/availability-heartbeat.md): while a runner is idle, Running Man dispatches one small workflow you name, about every ten minutes, so that a router in your repository can tell that the self-hosted runners are alive. Off by default; it needs the App permission "Actions: Read and write", which allows more than the heartbeat uses.
 - From 0.5.1 each runner container is hardened by default (no new privileges, no capabilities, a process limit), and the Mac's owner can give each runner its own CPUs and a memory limit with no swap. **`sudo` no longer works in a job unless hardening is turned off on the Mac** ([what each runner is given](docs/mac-worker.md#what-each-runner-is-given)).
 - After the Mac sleeps, or anything restarts, it asks the Mac what is really there before starting anything, and says when a job was interrupted. Nothing is re-run ([recovery](docs/recovery.md)).
 - This release is deliberately small: one operator, one repository, one Mac.

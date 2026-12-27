@@ -3,7 +3,7 @@ import { MIN_RECONCILING_WORKER, supportsReconcile, VERSION } from "./version";
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.5.1");
+    expect(VERSION).toBe("0.5.2");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -18,6 +18,11 @@ describe("versions", () => {
     // What each runner is given travels as an optional part of the engine report (shared/protocol.test.ts).
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
     expect(supportsReconcile("0.5.0")).toBe(true);
+  });
+
+  test("0.5.2 asks nothing new of the worker: the availability heartbeat is the server's alone", () => {
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(supportsReconcile("0.5.1")).toBe(true);
   });
 
   test.each([

@@ -84,6 +84,17 @@ From 0.5.0 Running Man can set and remove one Actions repository variable that w
 - **An App installation is used only after an operator accepts it.** Someone else installing a public App gains nothing in this Running Man.
 - The redacted cloud evidence export omits credentials, usage addresses and GitHub's error text, replaces operator identities, and withholds destination, account and repository names unless asked for.
 
+### The availability heartbeat
+
+From 0.5.2, and only when an operator turns it on, Running Man dispatches one workflow file of the connected repository while a runner of its pool is idle ([docs/availability-heartbeat.md](docs/availability-heartbeat.md)).
+
+- **The permission is much broader than the use.** Dispatching needs "Actions: Read and write". That permission also lets the App re-run, cancel and delete workflow runs, dispatch any workflow that has a `workflow_dispatch` trigger, and disable or enable workflows, in every repository it is installed on. GitHub offers nothing narrower. Running Man dispatches the one named workflow, and makes no other request that the permission adds; a test reads the list of requests the server can make and fails if another appears.
+- **An App created by 0.5.2 or later requests this permission from the start**, whether or not the heartbeat is ever turned on. An App created earlier keeps "Actions: Read-only" until its owner changes it. Either way the owner can set it to Read-only in GitHub; only the heartbeat stops working.
+- **Whoever holds the App's credential holds that permission.** The private key stays on the server, encrypted under `APP_SECRET`. Protect dispatchable workflows that deploy or release with a condition on the actor or, better, an environment with required reviewers.
+- **The file name is not free text in a URL.** It must be a plain file name ending `.yml` or `.yaml` (letters, digits, `.`, `_`, `-`); it is checked when saved, when read back from storage, and again before each request. The ref is checked the same way.
+- **The heartbeat workflow runs on your runner like any job.** Give it `permissions: {}` and one `echo`. Anyone who can change that file on the ref changes what runs every interval; that is true of every workflow in a trusted repository.
+- Only a signed-in operator can change the setting, and each change is recorded with who made it.
+
 ### How to verify a release
 
 Releases publish a container image to `ghcr.io/get2knowio/running-man` and attach the worker binary to the GitHub release. **Neither is signed, and no checksums or build provenance are published yet.** What you can do today:
