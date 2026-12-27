@@ -97,7 +97,8 @@ export class FakeLinuxHost extends FakeLinux implements Machine {
     return super.run(argv, options);
   }
 
-  private asAccount = false;
+  /** The command runs as the service account, which is in the engine's group. */
+  asAccount = false;
 
   protected override system(path: string, args: string[]): CommandResult {
     if (path === "id") {
@@ -271,11 +272,29 @@ export function lifecycle<M extends FakeLinuxHost | FakeMacHost = FakeLinuxHost>
     stop,
     program: join(download, LIFECYCLE.program),
     io: (program = join(download, LIFECYCLE.program), stdin?: string) => ioFor(program, linux && machine.uid === "0" ? join(root, "root") : userHome, stdin, { out, err }),
-    /** The operator runs the downloaded program (or the one given). */
-    async run(argv: string[], options: { code?: string; program?: string } = {}): Promise<number> {
+    /** The operator runs the downloaded program (or the one given); `as: "service"` is `sudo -u <account>` with the installed one. */
+    async run(argv: string[], options: { code?: string; program?: string; as?: "service" } = {}): Promise<number> {
       out.length = 0;
       err.length = 0;
-      return main(argv, ioFor(options.program ?? join(download, LIFECYCLE.program), linux && machine.uid === "0" ? join(root, "root") : userHome, options.code, { out, err }));
+      if (options.as === "service" && linux) {
+        const before = machine.uid;
+        machine.uid = "999";
+        machine.asAccount = true;
+        try {
+          return await main(argv, ioFor(options.program ?? this.installed(), serviceHome, options.code, { out, err }));
+        } finally {
+          machine.uid = before;
+          machine.asAccount = false;
+        }
+      }
+      return main(argv, ioFor(options.program ?? (options.as === "service" ? this.installed() : join(download, LIFECYCLE.program)), linux && machine.uid === "0" ? join(root, "root") : userHome, options.code, { out, err }));
+    },
+    /** A directory that stands for a published release of `version`. */
+    release(version: string, change: { asset?: string; sums?: string } = {}): string {
+      const directory = mkdtempSync(join(tmpdir(), "rm-release-"));
+      for (const name of WORKER_ASSETS) writeFileSync(join(directory, name), change.asset ?? programBytes(version));
+      writeFileSync(join(directory, SUMS_FILE), change.sums ?? sums(version));
+      return directory;
     },
     /** The installed program, as the operator would call it by name. */
     installed: () => (linux ? join(root, LIFECYCLE.linux.programRoot, "current", LIFECYCLE.program) : join(userHome, "Library", "Application Support", "running-man", "current", LIFECYCLE.program)),

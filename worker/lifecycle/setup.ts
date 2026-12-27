@@ -12,9 +12,9 @@
  */
 import { randomBytes } from "crypto";
 import { existsSync } from "fs";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "fs/promises";
 import { tmpdir } from "os";
-import { dirname, join, resolve } from "path";
+import { basename, dirname, join, resolve } from "path";
 import { LIFECYCLE, ROOT_EQUIVALENCE, STEPS, type ReasonCode, type StepRecord } from "../../shared/lifecycle";
 import { offeringKey } from "../../shared/offerings";
 import { fitsMeasurement, propose, reserveOf, type Proposal } from "../../shared/proposal";
@@ -136,13 +136,27 @@ export async function setup(io: Io, platform: Platform, options: SetupOptions): 
       await hostStage(io, platform, options, report, options.codeStdin ? ((await io.readCode?.("stdin")) ?? null) : null);
       return report.exitCode();
     }
-    return await run(io, platform, options, report);
+    const exit = await run(io, platform, options, report);
+    await discardStaged(options);
+    return exit;
   } catch (error) {
     // Something the contract did not foresee: reported as the step that was under way, never as a stack.
     const next = STEPS.setup.find((step) => !report.records.some((record) => record.step === step.step) && (options.staged || options.system ? step.by === "worker" : true));
     report.step(next?.step ?? "contact", "failed", message(error));
     return report.exitCode();
   }
+}
+
+/**
+ * The script's temporary directory, removed at the end of the part the script started. Only a directory
+ * that is what the script makes — its name, and nothing in it but what the script and this command put there.
+ */
+const STAGED_FILES = new Set([LIFECYCLE.program, SUMS_FILE, "error", ".rights-given"]);
+async function discardStaged(options: SetupOptions): Promise<void> {
+  if (!options.staged || options.system || options.hostStage) return;
+  const entries = await readdir(options.staged).catch(() => null);
+  if (!entries || !/^running-man\.[A-Za-z0-9]{6,}$/.test(basename(options.staged)) || entries.some((entry) => !STAGED_FILES.has(entry))) return;
+  await rm(options.staged, { recursive: true, force: true });
 }
 
 async function run(io: Io, platform: Platform, options: SetupOptions, report: Reporter): Promise<number> {
