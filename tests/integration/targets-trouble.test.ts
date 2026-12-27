@@ -11,8 +11,8 @@ import type { Snapshot } from "../../shared/snapshot";
 import { LIST_RETRY_MAX_MS } from "../../src/core/listing";
 import { migrate, openDatabase, SCHEMA_VERSION } from "../../src/db/schema";
 import { listTargets } from "../../src/db/targets";
-import { bringUp, createHarness, enable, pairHost, pollMac, reconcileMac, selectRepo, type Harness } from "../support";
-import { ACME, ALICE, fleet, JOB_LABELS, serve, severalAccounts, standing, state, targetOf } from "../targets-support";
+import { bringUp, createHarness, enable, pairHost, pollMac, reconcileMac, selectRepo, TEST_PRIVATE_KEY, type Harness } from "../support";
+import { ACME, ALICE, fleet, JOB_LABELS, ORG_PERMISSIONS, serve, severalAccounts, standing, state, targetOf } from "../targets-support";
 
 const MIN = 60_000;
 const THREE = [
@@ -225,6 +225,36 @@ describe("what is served", () => {
     // And it is not offered.
     const offered = (await h.json(h.operator("GET", "/api/github/repos"))) as Array<{ fullName: string }>;
     expect(offered.map((repo) => repo.fullName)).toEqual(["octo/private-repo", "acme/api", "acme/web", "acme/tools", "alice/dotfiles"]);
+  });
+
+  test("an organization is served through one installation: a second App installed on it adds nothing to the first one's group and writes nothing there", async () => {
+    const { h } = await severalAccounts();
+    expect((await serve(h, [{ installationId: ACME, repoId: 21 }])).status).toBe(200);
+    // A further App, installed on the same organization, that reaches the same repositories.
+    const OTHER = 40;
+    const otherApp = h.credentials.addApp("45", "running-man-acme-2", TEST_PRIVATE_KEY, { public: false, owner: "acme" });
+    h.github.appsByRef.set(otherApp, { slug: "running-man-acme-2", owner: "acme", ownerType: "Organization", permissions: { ...ORG_PERMISSIONS } });
+    h.github.addInstallation({ id: OTHER, account: "acme", appRef: otherApp, permissions: { ...ORG_PERMISSIONS } }, [
+      { id: 21, fullName: "acme/api", private: true },
+      { id: 22, fullName: "acme/web", private: true },
+    ]);
+    expect((await h.operator("POST", `/api/github/installations/${OTHER}/accept`, {})).status).toBe(200);
+    const before = h.github.log.length;
+    const group = { ...h.github.groups.get(targetOf(h, "acme").runnerGroupId!)! };
+
+    const another = await serve(h, [{ installationId: OTHER, repoId: 22 }]);
+    expect(another.status).toBe(409);
+    expect(await another.json()).toMatchObject({ error: "already_served" });
+    const same = await serve(h, [{ installationId: OTHER, repoId: 21 }]);
+    expect(same.status).toBe(409);
+    expect(await same.json()).toMatchObject({ error: "already_served" });
+
+    expect(h.github.log.slice(before).filter((call) => /Group/.test(call.method) && call.method !== "getRunnerGroup" && call.method !== "listRunnerGroupRepositories")).toEqual([]);
+    expect(h.github.groups.get(group.id)).toEqual(group);
+    expect(listTargets(h.db).map((target) => [target.account, target.installationId])).toEqual([["octo", 7], ["acme", ACME]]);
+    // Through the installation that serves it, the repository is added as ever.
+    expect((await serve(h, [{ installationId: ACME, repoId: 22 }])).status).toBe(200);
+    expect(h.github.groups.get(group.id)!.repositoryIds).toEqual([21, 22]);
   });
 
   test("a served repository that turns public is stopped, taken out of the group, and said on the dashboard", async () => {

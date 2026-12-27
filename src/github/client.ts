@@ -318,7 +318,8 @@ export function createOctokitGitHub(
     id: Number(data.id),
     name: String(data.name ?? ""),
     visibility: String(data.visibility ?? ""),
-    allowsPublicRepositories: data.allows_public_repositories === true,
+    // Only an explicit "no" is a no: a description that does not say is read as allowing them, which holds the target.
+    allowsPublicRepositories: data.allows_public_repositories !== false,
     restrictedToWorkflows: data.restricted_to_workflows === true,
     isDefault: data.default === true,
     inherited: data.inherited === true,

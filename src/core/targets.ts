@@ -421,6 +421,13 @@ async function createGroup(core: Core, installationId: number, org: string, repo
  */
 export async function serveRepositories(core: Core, wanted: Array<{ installationId: number; repoId: number }>, by: string): Promise<ServeResult> {
   const result: ServeResult = { added: [], removed: [] };
+  // A repository is served through one installation: the one it was first served through.
+  for (const item of wanted) {
+    const through = targetOfRepo(core.db, item.repoId);
+    if (through && through.installationId !== item.installationId) {
+      throw new AppError(409, "already_served", "That repository is already served through another GitHub App installation. Stop serving it there first.");
+    }
+  }
   const fresh = wanted.filter((item) => !targetOfRepo(core.db, item.repoId));
   if (!fresh.length) return result;
   if (listServed(core.db).length + fresh.length > SERVED_CEILING) {
@@ -456,6 +463,10 @@ export async function serveRepositories(core: Core, wanted: Array<{ installation
     if (installation.accountType === "Organization") {
       const existing = organizationTarget(core.db, installation.account);
       if (existing && existing.removeRequestedAt === null) {
+        // The group is written with the token of the installation that created it, never with another App's.
+        if (existing.installationId !== installationId) {
+          throw new AppError(409, "already_served", `${installation.account} is already served through another GitHub App installation. Add its repositories through that one.`);
+        }
         if (existing.holdCode !== null) throw new AppError(409, "target_held", "Put the organization's runner group back before adding a repository to it.");
         // Read first: a group that was changed is not written over.
         if (!(await readGroup(core, existing.id, 0))) {
