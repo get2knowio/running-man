@@ -16,6 +16,8 @@ export interface InstallationView {
   repositorySelection: "all" | "selected";
   suspended: boolean;
   inUse: boolean;
+  /** Repositories of it are served (0.7.0), the primary one or others. */
+  serving: boolean;
   accepted: boolean;
   /** Granted against what this release needs, grouped. */
   permissions: PermissionComparison[];
@@ -119,6 +121,7 @@ function viewOf(core: Core, installation: InstallationInfo): InstallationView {
     repositorySelection: installation.repositorySelection,
     suspended: installation.suspended,
     inUse: core.credentials.installationId() === installation.id,
+    serving: listTargets(core.db).some((target) => target.installationId === installation.id),
     accepted: accepted !== null && accepted.goneAt === null,
     permissions: comparePermissions(
       installation.permissions,

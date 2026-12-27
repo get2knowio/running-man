@@ -64,6 +64,7 @@ export function listPlace<T>(core: Core, where: Where, map?: (answer: PlaceListi
       }
       // The counts of the dashboard are the primary repository's.
       if (typeof where === "string") core.listing = { at, repoFullName: where, runners };
+      else core.targets.listed.set(key, { at, runners });
       return done({ ok: true, at, runners });
     },
     (error) => {

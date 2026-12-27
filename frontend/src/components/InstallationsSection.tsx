@@ -41,7 +41,7 @@ function Installation({ installation, onAccept }: { installation: InstallationVi
     <li>
       <strong>{installation.account}</strong> · {installation.accountType === 'Organization' ? 'organization' : installation.accountType === 'User' ? 'personal account' : 'kind of account not known'} ·{' '}
       {installation.repositorySelection === 'all' ? 'all repositories' : 'selected repositories'} ·{' '}
-      <strong>{installation.inUse ? 'in use for the primary repository' : installation.suspended ? 'suspended, not in use' : installation.accepted ? 'accepted, not in use' : 'not in use'}</strong>
+      <strong>{installation.inUse ? 'in use for the primary repository' : installation.serving ? 'serving repositories' : installation.suspended ? 'suspended, not in use' : installation.accepted ? 'accepted, not in use' : 'not in use'}</strong>
       {!installation.accepted && !installation.inUse && (
         <>
           {' '}

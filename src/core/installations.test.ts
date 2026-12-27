@@ -34,8 +34,8 @@ describe("the installations of the App", () => {
     const shown = await installations(h);
     expect(shown.fresh).toBe(true);
     expect(shown.installations.map(({ permissions: _permissions, ...rest }) => rest)).toEqual([
-      { id: 7, account: "octo", accountType: "Organization", repositorySelection: "selected", suspended: false, inUse: true, accepted: true, settingsUrl: "https://github.com/organizations/octo/settings/installations/7", appRef: "app_1" },
-      { id: SECOND, account: "alice", accountType: "User", repositorySelection: "all", suspended: true, inUse: false, accepted: false, settingsUrl: "https://github.com/settings/installations/8", appRef: "app_1" },
+      { id: 7, account: "octo", accountType: "Organization", repositorySelection: "selected", suspended: false, inUse: true, serving: false, accepted: true, settingsUrl: "https://github.com/organizations/octo/settings/installations/7", appRef: "app_1" },
+      { id: SECOND, account: "alice", accountType: "User", repositorySelection: "all", suspended: true, inUse: false, serving: false, accepted: false, settingsUrl: "https://github.com/settings/installations/8", appRef: "app_1" },
     ]);
     expect(shown.gone).toEqual([]);
   });

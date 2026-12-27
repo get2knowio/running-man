@@ -50,7 +50,8 @@ import { queuedJobs } from "../db/jobs";
 import { getTarget, listRepositories, listTargets } from "../db/targets";
 import { listActiveRunners } from "../db/runners";
 import { isPrimaryTarget, targetStatus } from "./targets";
-import { repoName } from "./lifecycle";
+import { placeOf, repoName } from "./lifecycle";
+import { placeKey } from "../github/client";
 import { hostMaximum, isLaunchable, offeringStates, sharesOf, type OfferingState } from "./offerings";
 import { GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
 
@@ -469,7 +470,23 @@ export function counts(core: Core, host: Host): CountsView {
   const runners = listHostRunners(core.db, host.id);
   const listing = core.listing;
   let github = null;
-  if (listing) {
+  // Several targets: GitHub's count is over every place this host's runners are registered in, and is not
+  // known until each of them has been listed.
+  const active = runners.filter((r) => !isTerminal(r.state));
+  const elsewhere = [...new Set(active.map((r) => placeOf(core, r)).filter((where) => typeof where !== "string").map(placeKey))];
+  if (elsewhere.length) {
+    const lists = elsewhere.map((key) => core.targets.listed.get(key));
+    const primary = active.some((r) => typeof placeOf(core, r) === "string") ? listing : { at: now, runners: [], repoFullName: "" };
+    if (primary && lists.every((list) => list !== undefined)) {
+      const mine = new Map(active.map((r) => [r.name, r]));
+      const entries = [...primary.runners, ...lists.flatMap((list) => list!.runners)];
+      github = {
+        owned: entries.filter((entry) => mine.get(entry.name)?.githubRunnerId === entry.id).length,
+        unrecognised: 0,
+        at: Math.min(primary.at, ...lists.map((list) => list!.at)),
+      };
+    }
+  } else if (listing) {
     const all = ownersIn(core, listing.repoFullName);
     const owned = listing.runners.map((entry) => ownsRegistration(entry, all));
     github = {

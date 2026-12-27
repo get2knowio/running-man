@@ -100,6 +100,11 @@ describe("two organizations and a person's repository, from two hosts", () => {
     const before = standing(h);
     // Two hosts of four: a runner for each target on each, and the spare where it first went.
     expect(before).toEqual({ acme: 2, alice: 2, octo: 4 });
+    // The three counts of each host are taken over every place its runners are registered in: they agree.
+    for (const host of (await state(h)).hosts) {
+      expect(host.counts.github).toMatchObject({ owned: 4, unrecognised: 0 });
+      expect(host.counts.agree).not.toBe(false);
+    }
     for (let n = 0; n < 6; n++) h.github.queueJob(JOB_LABELS, { repoFullName: "acme/api" });
     await hosts.pass(4 * MIN);
     // The spare slots went to the organization; the others kept their minimum on every host.

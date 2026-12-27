@@ -32,7 +32,7 @@ import {
   updateTarget,
   type Target,
 } from "../db/targets";
-import { ORG_RUNNERS_PERMISSION, type GitHubRefusal, type Place, type RepoInfo, type Where } from "../github/client";
+import { ORG_RUNNERS_PERMISSION, type GitHubRefusal, type ListedRunner, type Place, type RepoInfo, type Where } from "../github/client";
 import { createAccessMonitor, type AccessMonitor } from "./access";
 import { AppError, type Core, type CoreDeps, type Bus } from "./context";
 import type { ListingTrouble } from "./listing";
@@ -61,6 +61,8 @@ export interface TargetsRuntime {
   observers: Map<number, { observedAt: number | null; sweptAt: number | null; runListedAt: Map<number, number>; sweepBacklog: Set<number> }>;
   /** Places whose runner listing GitHub refused or did not answer: when each is asked again (src/core/listing.ts). */
   listings: Map<string, ListingTrouble>;
+  /** GitHub's last list of each place but the primary repository, for the counts of a host. */
+  listed: Map<string, { at: number; runners: ListedRunner[] }>;
 }
 
 export const createTargetsRuntime = (): TargetsRuntime => ({
@@ -71,6 +73,7 @@ export const createTargetsRuntime = (): TargetsRuntime => ({
   budgets: new Map(),
   observers: new Map(),
   listings: new Map(),
+  listed: new Map(),
 });
 
 /** The request budget of an installation: the primary repository's is the one 0.6.x had. */

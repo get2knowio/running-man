@@ -11,6 +11,7 @@ export interface InstallationView {
   suspended: boolean
   inUse: boolean
   accepted: boolean
+  serving?: boolean
   /** The stored App it belongs to (0.7.0). */
   appRef?: string | null
   permissions: PermissionComparison[]
