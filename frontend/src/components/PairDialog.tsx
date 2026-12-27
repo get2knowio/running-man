@@ -19,6 +19,7 @@ export default function PairDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [machine, setMachine] = useState<'linux' | 'macos'>('linux')
   // How many hosts there were when the command was issued: one more means it was redeemed.
   const [before, setBefore] = useState<number | null>(null)
   const count = snapshot?.hosts.length ?? 0
@@ -46,8 +47,8 @@ export default function PairDialog({ onClose }: { onClose: () => void }) {
     setSending(false)
   }
 
-  function copy() {
-    navigator.clipboard?.writeText(offer!.command).then(() => setCopied(true), () => {})
+  function copy(text: string) {
+    navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {})
   }
 
   if (!offer) {
@@ -104,21 +105,89 @@ export default function PairDialog({ onClose }: { onClose: () => void }) {
     )
   }
 
+  const setup = offer.setup
+  const facts = (
+    <dl className="facts facts-mono">
+      <div><dt>Name</dt><dd>{offer.name ?? 'the machine’s own name'}</dd></div>
+      <div><dt>Label</dt><dd>{offer.deploymentLabel}</dd></div>
+      <div><dt>Extra labels</dt><dd>{offer.extraLabels.length > 0 ? offer.extraLabels.join(', ') : 'none'}</dd></div>
+    </dl>
+  )
+  // A worker that is already on the machine: it asks for the code and does not show it.
+  const byHand = (
+    <>
+      <p>Run <code>{offer.command}</code> there and paste this code when it asks. The code is never part of a command.</p>
+      <pre className="command" aria-label="Pairing code">{offer.token}</pre>
+    </>
+  )
+
+  if (!setup.available) {
+    return (
+      <Modal label="Pair a runner host" wide>
+        <p>
+          The code works one time and expires at <strong>{formatTime(offer.expiresAt)}</strong>. It will not be shown again.
+        </p>
+        <p className="note">{setup.unavailableReason}</p>
+        {byHand}
+        {facts}
+        <p>Asking for another code makes this one stop working.</p>
+        <div className="modal-actions">
+          <button type="button" className="button button-secondary" onClick={() => copy(offer.token)}>{copied ? 'Copied' : 'Copy code'}</button>
+          <button type="button" className="button button-primary" onClick={onClose}>Done</button>
+        </div>
+      </Modal>
+    )
+  }
+
+  const line = setup.oneLine[machine]
   return (
     <Modal label="Pair a runner host" wide>
       <p>
-        Run this once in a terminal on that machine. It works one time and expires at{' '}
+        Paste this once into a terminal on that machine, as yourself. It works one time and expires at{' '}
         <strong>{formatTime(offer.expiresAt)}</strong>. It will not be shown again.
       </p>
-      <pre className="command">{offer.command}</pre>
-      <dl className="facts facts-mono">
-        <div><dt>Name</dt><dd>{offer.name ?? 'the machine’s own name'}</dd></div>
-        <div><dt>Label</dt><dd>{offer.deploymentLabel}</dd></div>
-        <div><dt>Extra labels</dt><dd>{offer.extraLabels.length > 0 ? offer.extraLabels.join(', ') : 'none'}</dd></div>
-      </dl>
+      <div className="segmented" role="radiogroup" aria-label="The machine">
+        {(['linux', 'macos'] as const).map((kind) => (
+          <label key={kind} className={machine === kind ? 'is-on' : undefined}>
+            <input type="radio" name="machine" checked={machine === kind} onChange={() => { setMachine(kind); setCopied(false) }} />
+            {kind === 'linux' ? 'Linux' : 'macOS'}
+          </label>
+        ))}
+      </div>
+      <pre className="command" aria-label="Setup command">{line}</pre>
+      {machine === 'linux' ? (
+        <p className="note">
+          Asks for your password once. The worker gets a user of its own in the <code>docker</code> group, and whoever can use
+          Docker can take control of the machine: use it for runners only.
+        </p>
+      ) : (
+        <p className="note">Needs no password. The worker starts when you log in.</p>
+      )}
+      {facts}
+      <More label="What the command does">
+        <p>
+          It downloads the setup script of version {setup.version} from this project’s GitHub release, checks it against the
+          SHA-256 this server states, and only then runs it. This server sends nothing that is run.
+        </p>
+        <p>
+          The script picks the worker built for the machine, checks it against the release’s checksums and this server’s, and
+          starts it. The worker installs itself, pairs, proposes limits from what the engine has, and installs its service.
+          Run again, it repairs and never pairs twice.
+        </p>
+        <dl className="facts facts-mono">
+          <div><dt>Script</dt><dd>{setup.scriptUrl}</dd></div>
+          <div><dt>Its SHA-256</dt><dd>{setup.scriptSha256}</dd></div>
+        </dl>
+      </More>
+      <More label="Without the code in the command">
+        <p>This form asks for the code on the machine and does not show it as you paste it.</p>
+        <pre className="command" aria-label="Setup command without the code">{setup.askOnMachine[machine]}</pre>
+        <pre className="command" aria-label="Pairing code">{offer.token}</pre>
+      </More>
+      <More label="A worker that is already on the machine">{byHand}</More>
       <p>Asking for another command makes this one stop working.</p>
       <div className="modal-actions">
-        <button type="button" className="button button-secondary" onClick={copy}>{copied ? 'Copied' : 'Copy command'}</button>
+        <button type="button" className="button button-secondary" onClick={() => copy(line)}>{copied ? 'Copied' : 'Copy command'}</button>
         <button type="button" className="button button-primary" onClick={onClose}>Done</button>
       </div>
     </Modal>
