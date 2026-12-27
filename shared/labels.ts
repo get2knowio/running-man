@@ -25,7 +25,8 @@ export const MAX_RUNNER_LABELS = 5 + MAX_EXTRA_LABELS;
  * has `minItems: 1`, `maxItems: 100` ("Minimum items: 1. Maximum items: 100."). Read on 2026-12-27 in GitHub's published
  * OpenAPI description of the REST API (github/rest-api-description, api.github.com, version 1.1.4), from which the reference
  * page https://docs.github.com/en/rest/actions/self-hosted-runners#create-configuration-for-a-just-in-time-runner-for-a-repository
- * is generated. That a runner registered with 13 labels takes a job naming the last one is a live check (A-20, A-21).
+ * is generated. Read, not tried: that a runner registered with 13 labels takes a job naming the last one is left to
+ * the live checks A-20 and A-21, which have not been run.
  */
 export const GITHUB_JIT_LABEL_LIMIT = 100;
 

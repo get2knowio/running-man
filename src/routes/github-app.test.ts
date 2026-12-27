@@ -235,10 +235,10 @@ describe("installing the App on a further account (006)", () => {
 
 describe("the suggested App name", () => {
   test("names the owner and a short form of the address, whole, within GitHub's limit", () => {
-    expect(appName("https://running-man.lab.example.org", "my-org")).toBe("Running Man (my-org/lab)");
+    expect(appName("https://running-man.lab.example.org", "my-org")).toBe("Running Man (my-org lab)");
     expect(appName("https://running-man.lab.example.org")).toBe("Running Man (lab.example.org)");
     expect(appName("http://localhost:3000")).toBe("Running Man (localhost:3000)");
-    expect(appName("https://ci.example.org", "octo")).toBe("Running Man (octo/ci.example.org)");
+    expect(appName("https://ci.example.org", "octo")).toBe("Running Man (octo ci.example.org)");
   });
 
   test("never exceeds the limit and never loses its closing bracket", () => {
@@ -254,9 +254,23 @@ describe("the suggested App name", () => {
     }
   });
 
+  test("has only what a name suggested before had: letters, digits, hyphens, dots, a port's colon, spaces and the brackets; no slash", () => {
+    const owners = ["", "my-org", "octo", "x".repeat(39), "an-organization-with-a-long-name", "exactly-nineteen-ch", "twenty-characters-ab"];
+    const urls = ["https://running-man.lab.example.org", "https://ci.example.org", "http://localhost:3000", "https://running-man.a-very-long-subdomain-name.example.org", "https://x.org"];
+    for (const owner of owners) {
+      for (const url of urls) {
+        const name = appName(url, owner);
+        expect(name).toMatch(/^Running Man \([A-Za-z0-9.:-]+( [A-Za-z0-9.:-]+)?\)$/);
+        expect(name.length).toBeLessThanOrEqual(APP_NAME_LIMIT);
+        // The owner comes first and whole, as far as there is room.
+        if (owner) expect(name.startsWith(`Running Man (${owner.slice(0, 20)}`)).toBe(true);
+      }
+    }
+  });
+
   test("two owners of one address are suggested different names", () => {
     const url = "https://running-man.lab.example.org";
     expect(appName(url, "my-org")).not.toBe(appName(url));
-    expect(appManifest(url, false, "my-org").name).toBe("Running Man (my-org/lab)");
+    expect(appManifest(url, false, "my-org").name).toBe("Running Man (my-org lab)");
   });
 });
