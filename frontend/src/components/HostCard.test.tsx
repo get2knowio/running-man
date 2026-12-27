@@ -159,6 +159,28 @@ describe('HostCard', () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: 'rack-02', level: 2 })).toBeInTheDocument())
     expect(apiFetch).toHaveBeenLastCalledWith('/api/hosts/host_2', { method: 'PUT', body: JSON.stringify({ name: 'rack-02' }) })
   })
+
+  it('opens the form with the name and label the host has now, not the ones it had when the card was first shown', async () => {
+    show(snapshot({ hosts: [linuxHost()] }))
+    fireEvent.click(within(card('rack-01')).getByRole('button', { name: 'Rename or relabel' }))
+    let form = within(card('rack-01')).getByRole('form', { name: 'Rename rack-01' })
+    fireEvent.change(within(form).getByLabelText(/^Label/), { target: { value: 'running-man-8' } })
+    // Another operator renamed it meanwhile, and the server stored the label in its own spelling: the snapshot that comes back says so.
+    vi.mocked(apiFetch).mockResolvedValueOnce(snapshot({ hosts: [linuxHost({ name: 'rack-09', deploymentLabel: 'running-man-9' })] }))
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'rack-09', level: 2 })).toBeInTheDocument())
+    await waitFor(() => expect(within(card('rack-09')).queryByRole('form')).not.toBeInTheDocument())
+
+    fireEvent.click(within(card('rack-09')).getByRole('button', { name: 'Rename or relabel' }))
+    form = within(card('rack-09')).getByRole('form', { name: 'Rename rack-09' })
+    expect(within(form).getByLabelText('Name')).toHaveValue('rack-09')
+    expect(within(form).getByLabelText(/^Label/)).toHaveValue('running-man-9')
+    // Saving without a change sends nothing: the other operator's name is not put back.
+    vi.mocked(apiFetch).mockClear()
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(within(card('rack-09')).queryByRole('form')).not.toBeInTheDocument())
+    expect(apiFetch).not.toHaveBeenCalled()
+  })
 })
 
 describe('HostCard revocation and checks', () => {

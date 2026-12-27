@@ -68,6 +68,13 @@ export default function HostCard({ host }: { host: HostView }) {
     if (Object.keys(body).length === 0 || (await request(`/api/hosts/${host.id}`, { method: 'PUT', body: JSON.stringify(body) }))) setEditing(false)
   }
 
+  /** The form starts from what the host is called now: it may have been renamed or relabelled since this card was first shown. */
+  function startEditing() {
+    setName(host.name)
+    setLabel(host.deploymentLabel)
+    setEditing(true)
+  }
+
   const drainAll = (drain: boolean) => request(`/api/hosts/${host.id}/capacity`, { method: 'PUT', body: JSON.stringify({ drain }) })
 
   return (
@@ -197,7 +204,7 @@ export default function HostCard({ host }: { host: HostView }) {
             <button type="button" className="button button-primary" disabled={sending} onClick={() => drainAll(false)}>Resume this host</button>
           )
         )}
-        {!editing && <button type="button" className="button button-secondary" onClick={() => setEditing(true)}>Rename or relabel</button>}
+        {!editing && <button type="button" className="button button-secondary" onClick={startEditing}>Rename or relabel</button>}
         <button
           type="button"
           className="button button-secondary"
