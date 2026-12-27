@@ -4,8 +4,13 @@ The worker is one program on the Mac. Run it in a terminal, or install it as a
 login service. It only makes outbound HTTPS calls to your Running Man server;
 nothing needs to reach the Mac.
 
-The paired Mac is a runner host for **Linux ARM64 jobs in Docker**. It does not
+A paired Mac is a runner host for **Linux ARM64 jobs in Docker**. It does not
 run macOS jobs: a workflow that asks for `macos-*` will not be picked up.
+
+A Mac is one kind of host. You can pair several Macs, and Linux machines beside
+them ([runner hosts](./hosts.md), [Linux worker](./linux-worker.md)): one worker
+per machine, many machines. A Mac that is not Apple Silicon is refused. Each
+host's maximum is set on that host, with `running-man-worker limit`.
 
 ## Prerequisites
 
@@ -41,21 +46,27 @@ xattr -d com.apple.quarantine /usr/local/bin/running-man-worker 2>/dev/null || t
 running-man-worker check
 ```
 
-Each line shows one check and what was measured. It pulls the default runner
+Each line shows one check and what was measured; the last says what this Mac
+offers (`Offers: linux/arm64/docker-container`), which is what it reports to the
+server. It pulls the default runner
 image if it is absent, so the first run takes a while. Do this before your first
 start: a start must be claimed within 2 minutes, including any pull. If you set a
 different runner image in the dashboard, check it with `--image <ref>`.
 
 ## 3. Pair
 
-In the dashboard choose **Pair a runner host**, then paste the command it shows:
+In the dashboard choose **Pair a runner host** — you may give the host a name
+and a label there; left empty, it takes the Mac's own name and a free label —
+then paste the command it shows:
 
 ```sh
 running-man-worker pair 'rmpair1....'
 ```
 
 The code works once and expires after 10 minutes. Add `--ca-cert <file>` if your
-server uses a private certificate authority.
+server uses a private certificate authority. The command prints the label this
+host's runners carry. A Mac that is already paired with this server is refused,
+naming the host it is paired as: unpair that one first.
 
 The host token is kept in your login Keychain (service
 `io.get2know.running-man.worker`); the rest of the pairing is in
@@ -71,8 +82,9 @@ runs.
 running-man-worker run
 ```
 
-The dashboard shows the Mac as **in contact**. **Start** there now keeps
-disposable runners ready, each for one job ([capacity](./capacity.md)).
+The dashboard shows this host as **in contact**, with what it offers. **Start**
+on its card now keeps disposable runners ready on it, each for one job
+([capacity](./capacity.md)). Other hosts are not affected by anything done here.
 
 Before starting anything, the worker and the server compare what is really on the
 Mac with the server's records ([recovery](./recovery.md)). Containers that are
@@ -88,7 +100,7 @@ still wanted are kept and watched again; leftovers are removed.
 - **Clean up:** `running-man-worker cleanup [--yes]` lists every container and
   network carrying Running Man's label and, after asking, removes them. It needs no
   server. Stop the worker first.
-- **Unpair:** choose **Unpair** in the dashboard (this revokes the credential),
+- **Unpair:** choose **Unpair** on this host's card (this revokes its credential),
   then `running-man-worker unpair` on the Mac (this deletes the local files and
   the Keychain item).
 
@@ -155,4 +167,9 @@ contributors you trust.
 
 
 Outside Docker it runs `security -i` (the token goes in on standard input, never
-as an argument), `launchctl` and `id -u` for the service.
+as an argument), `launchctl` and `id -u` for the service, and `uname -s` to
+confirm which operating system it is on.
+
+From 0.6.0 the same program is also built for Linux. On a Mac it runs the same
+commands and prints the same lines as 0.5.0, plus the `Offers:` line of `check`
+and `status` and the label line of `pair`.

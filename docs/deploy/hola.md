@@ -18,7 +18,8 @@ published there may still describe the earlier pool-based release.
   `manifest.ingress.port` (`3000`).
 - A bind mount under `${HOLA_APP_DATA}` for `/app/data`. No named volumes.
 - **No sidecar, no host socket and no privileged grant.** The Docker-in-Docker
-  sidecar of earlier packaging is not needed: jobs run on your Mac.
+  sidecar of earlier packaging is not needed: jobs run on the machines you pair
+  (Macs, or Linux machines with the Linux worker), never in this container.
 - Pin the image by tag and digest. Hola requires a `linux/amd64` image.
 
 ## Operator sign-in
@@ -50,15 +51,17 @@ the worker channel:
 | `FORWARD_AUTH_SECRET` | `${IDENTITY_SECRET}` |
 | `DATA_DIR` | `/app/data` |
 
-The cloud switch of 0.5.0 added no environment variable. `APP_SECRET` also
-encrypts the optional usage credentials, so it must stay stable.
+The cloud switch of 0.5.0 and the pool of hosts of 0.6.0 added no environment
+variable. `APP_SECRET` also encrypts the optional usage credentials, so it must
+stay stable. Every paired host reaches the server at the same address
+(`WORKER_URL`, by default `APP_URL`).
 
 `/health` is not in `bypassPaths` above; add it if something outside the
 platform needs to reach it.
 
 ## Certificates
 
-Whether the Mac trusts the host depends on how that Hola host's domain and TLS
+Whether a paired machine trusts the host depends on how that Hola host's domain and TLS
 are set up. A certificate from a public CA needs nothing; for a self-signed one,
 pair with `--ca-cert` (see [standalone.md](./standalone.md#private-certificate-authority)).
 

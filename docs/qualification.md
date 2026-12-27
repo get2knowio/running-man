@@ -9,6 +9,16 @@ first ARM64 job (issue #16) and from capacity control (Q-07).
 [002](../specs/002-first-arm64-job/quickstart.md) and
 [003](../specs/003-mac-capacity-control/quickstart.md).
 
+This procedure qualifies an installation with **one** host, a Mac. Several hosts
+at once, a Linux host, and the upgrade of a 0.5.0 installation are accepted
+separately, by the checks of the
+[pool's acceptance report](../specs/008-runner-host-pool/evidence/acceptance-report-a.md)
+(procedure: [quickstart](../specs/008-runner-host-pool/quickstart.md), section B);
+none of those has been run either. From 0.6.0 the dashboard's controls named
+below are on the host's card, and the evidence export covers every host under a
+replacement name (`host-1`, `host-2`, …) with labels withheld unless
+`includeLabels=1` is asked for.
+
 It needs an Apple Silicon Mac with a local Docker-compatible engine, a GitHub account and a private repository you administer. **Nothing else**: no second machine, no public address, no cloud service (profile **S**). Record every result in [the qualification report](../specs/004-sleep-recovery-qualification/evidence/qualification-report.md) under the check's id.
 
 Conventions:

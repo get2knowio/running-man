@@ -2,7 +2,18 @@
 
 A release is a tag `vMAJOR.MINOR.PATCH` on `main`, a GitHub release, the image
 `ghcr.io/get2knowio/running-man:<version>` for `linux/amd64` and `linux/arm64`,
-and the Mac worker binary attached to the release.
+and the worker binaries attached to the release:
+
+| Asset | For |
+| --- | --- |
+| `running-man-worker` | macOS on Apple Silicon (the name it has always had) |
+| `running-man-worker-linux-x64` | Linux on x86-64 |
+| `running-man-worker-linux-arm64` | Linux on ARM64 |
+| `SHA256SUMS` | the three checksums, as `sha256sum` writes them |
+
+All three are built from the same source by `bun run build:worker`; verify a
+download with `sha256sum -c SHA256SUMS --ignore-missing` (`shasum -a 256 -c` on
+macOS).
 
 ## One click
 
@@ -11,7 +22,7 @@ and the Mac worker binary attached to the release.
 
 The workflow runs the tests, refuses a version that already has a tag or a
 release, creates the tag and the release with generated notes, then builds and
-publishes the image and the worker binary. Edit the release notes afterwards if
+publishes the image and the worker binaries. Edit the release notes afterwards if
 you want to say more.
 
 It only runs on `main`. If a step after "Create the release" fails, fix the

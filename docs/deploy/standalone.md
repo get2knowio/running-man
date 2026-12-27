@@ -56,7 +56,7 @@ git pull
 docker compose -f deploy/compose.yaml up -d --build
 ```
 
-The GitHub connection and the Mac pairing live in the `running-man-data` volume
+The GitHub connection and every host's pairing live in the `running-man-data` volume
 and survive this. Keep the same `APP_SECRET`, and back up the volume together
 with it. `docker compose down -v` deletes them.
 
@@ -78,6 +78,16 @@ The App of an earlier release lacks "Variables: Read and write". Add it in
 GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
+
+### Upgrading to 0.6.0
+
+Nothing to change in `.env` or the Compose file: the pool of hosts added no
+environment variable. The database is migrated on start (the paired Mac becomes
+the pool's one host, with its name, label, capacity, runners and history) and
+nothing is written to GitHub. A 0.5.0 worker keeps working; upgrade it when
+convenient. `WORKER_URL` is now the address **every** worker uses, so it must be
+reachable from each machine you pair. More hosts:
+[runner hosts](../hosts.md).
 
 ## Single machine: server and worker on the same Mac
 

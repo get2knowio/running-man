@@ -1,0 +1,149 @@
+/**
+ * What the documents must say, and what a report may not claim (spec 008: FR-035, FR-045, FR-046).
+ * These read the files as an operator would; they do not check that the prose is good.
+ */
+import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "fs";
+import { join } from "path";
+
+const ROOT = join(import.meta.dir, "..", "..");
+const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
+/** One line per sentence-ish unit, so that a phrase broken over two lines is still found. */
+const flat = (text: string) => text.replace(/\s+/g, " ");
+
+describe("the documents state the limits of a pool of hosts (FR-045)", () => {
+  const LIMITS: Array<[string, RegExp]> = [
+    ["a remote Linux machine needs the Linux worker installed on it", /remote Linux machine needs (the Linux|this) worker installed on it/i],
+    ["a Mac that is not Apple Silicon is still refused", /Mac that is not Apple Silicon is still refused/i],
+    ["one worker per machine, many machines", /one worker per machine, many machines/i],
+    ["a host's maximum is set on that host", /host's maximum is set on that host/i],
+  ];
+
+  test.each(["docs/hosts.md", "docs/linux-worker.md"])("%s states all four", (path) => {
+    const text = flat(read(path));
+    for (const [what, pattern] of LIMITS) expect([what, pattern.test(text)]).toEqual([what, true]);
+  });
+
+  test("the operator guide's chapter on several hosts states them too, and points at both guides", () => {
+    const guide = read("docs/operator-guide.md");
+    const chapter = flat(guide.slice(guide.indexOf("## 13. Several hosts")));
+    expect(chapter.length).toBeGreaterThan(500);
+    for (const [what, pattern] of LIMITS) expect([what, pattern.test(chapter)]).toEqual([what, true]);
+    expect(chapter).toContain("./hosts.md");
+    expect(chapter).toContain("./linux-worker.md");
+  });
+});
+
+describe("the documents say how a workflow asks for a host, and who chooses (FR-035)", () => {
+  const hosts = flat(read("docs/hosts.md"));
+
+  test("one named host, a kind on any host, and any Linux runner are each given as a runs-on line", () => {
+    expect(hosts).toContain("`[self-hosted, <that host's label>]`");
+    expect(hosts).toContain("`[self-hosted, linux, ARM64]`");
+    expect(hosts).toContain("`[self-hosted, linux, X64]`");
+    expect(hosts).toContain("`[self-hosted, linux]`");
+  });
+
+  test.each(["docs/hosts.md", "docs/operator-guide.md", "README.md"])("%s says that GitHub chooses among runners that share labels, and that this is not yet observed", (path) => {
+    const text = flat(read(path));
+    expect(text).toMatch(/GitHub chooses/);
+    expect(text).toMatch(/not (yet )?(been )?observed/i);
+    // Nothing promises an order.
+    expect(text).not.toMatch(/round[- ]robin|load[- ]balanc|evenly (split|spread|distribut)/i);
+  });
+
+  test("what waits when nobody offers it is said, with that it cannot be served or moved", () => {
+    expect(hosts).toMatch(/No host offers this/);
+    expect(hosts).toMatch(/cannot serve it and cannot move it/);
+  });
+
+  test("every document the worker and the guides point at exists", () => {
+    for (const path of ["docs/hosts.md", "docs/linux-worker.md", "docs/mac-worker.md", "docs/proof-workflow/running-man-x64.yml", "docs/proof-workflow/running-man-any.yml"]) {
+      expect([path, existsSync(join(ROOT, path))]).toEqual([path, true]);
+    }
+    // The worker's own pointer on Linux.
+    expect(read("worker/platform/linux.ts")).toContain("docs/linux-worker.md");
+    expect(read("docs/linux-worker.md")).toContain("/etc/systemd/system/running-man-worker.service");
+  });
+
+  test("no guide still says that there is exactly one host", () => {
+    // The sentences of the 0.5.0 guides that said so, and the general forms of the claim.
+    const SINGLE = [
+      /one operator, one repository, one Mac/i,
+      /You need one Apple Silicon Mac/i,
+      /The runner host is your Apple Silicon Mac/i,
+      /The paired Mac is a/i,
+      /only one (Mac|host|machine) (can|may) be paired/i,
+      /(a|the) single (Mac|host)\b/i,
+      /Pair one runner host/i,
+    ];
+    for (const path of ["README.md", "docs/operator-guide.md", "docs/mac-worker.md", "docs/capacity.md", "docs/recovery.md", "docs/hosts.md", "docs/linux-worker.md", "docs/cloud-runners.md", "SECURITY.md"]) {
+      const text = flat(read(path));
+      for (const pattern of SINGLE) expect([path, pattern.exec(text)?.[0] ?? null]).toEqual([path, null]);
+    }
+    // And each of the guides written for one Mac now says that everything in it is per host.
+    for (const path of ["docs/capacity.md", "docs/recovery.md"]) expect(flat(read(path))).toMatch(/per host/);
+  });
+});
+
+describe("an acceptance report cannot read accepted while a required check is pending (FR-046)", () => {
+  /** The rows of the live-checks table: id, class and status. */
+  function liveRows(report: string) {
+    const from = report.indexOf("Live checks");
+    const to = report.indexOf("Simulated checks");
+    return report
+      .slice(from, to === -1 ? undefined : to)
+      .split("\n")
+      .filter((line) => /^\| [A-Z]+-\d+ \|/.test(line))
+      .map((line) => line.split("|").map((cell) => cell.trim()))
+      .map((cells) => ({ id: cells[1]!, klass: cells[6]!, status: cells[7]! }));
+  }
+  /** What a report's summary may say, given its rows. */
+  function summaryAllowed(report: string): { accepted: boolean; pending: string[] } {
+    const summary = /^> \*\*Summary: ([^*]+)\*\*/m.exec(report)?.[1] ?? "";
+    const pending = liveRows(report)
+      .filter((row) => /^Required/.test(row.klass) && !/^\**PASSED\**$/.test(row.status) && !/^\**BLOCKED\**/.test(row.status))
+      .map((row) => row.id);
+    return { accepted: /\bACCEPTED\b/.test(summary) && !/\bNOT (YET )?ACCEPTED\b/.test(summary), pending };
+  }
+
+  const report = read("specs/008-runner-host-pool/evidence/acceptance-report-a.md");
+
+  test("report A: its summary says not accepted, and every live row is still pending", () => {
+    const rows = liveRows(report);
+    expect(rows.map((row) => row.id)).toEqual(Array.from({ length: 19 }, (_, i) => `A-${String(i + 1).padStart(2, "0")}`));
+    for (const row of rows) expect([row.id, row.status]).toEqual([row.id, "**LIVE VALIDATION PENDING**"]);
+    const { accepted, pending } = summaryAllowed(report);
+    expect(accepted).toBe(false);
+    expect(pending.length).toBeGreaterThan(10);
+    expect(report).toMatch(/^> \*\*Summary: NOT YET ACCEPTED/m);
+  });
+
+  test("the rule itself: accepted with a required row pending is caught; with all required rows passed it is allowed", () => {
+    const claimed = report.replace(/^> \*\*Summary: [^*]+\*\*/m, "> **Summary: ACCEPTED.**");
+    expect(summaryAllowed(claimed)).toMatchObject({ accepted: true });
+    expect(summaryAllowed(claimed).pending.length).toBeGreaterThan(0);
+    const passed = claimed.replaceAll("**LIVE VALIDATION PENDING**", "PASSED");
+    expect(summaryAllowed(passed)).toEqual({ accepted: true, pending: [] });
+    // "Not yet accepted" is never read as accepted.
+    expect(summaryAllowed(report.replace(/^> \*\*Summary: [^*]+\*\*/m, "> **Summary: NOT YET ACCEPTED — every check passed in simulation.**")).accepted).toBe(false);
+  });
+
+  test("every report of this feature obeys it, and no simulated row stands in for a live one", () => {
+    for (const name of ["acceptance-report-a.md", "acceptance-report-b.md"]) {
+      const text = read(`specs/008-runner-host-pool/evidence/${name}`);
+      const { accepted, pending } = summaryAllowed(text);
+      expect([name, accepted && pending.length > 0]).toEqual([name, false]);
+      // A live row never carries a simulated result.
+      for (const row of liveRows(text)) expect([row.id, /simulat/i.test(row.status)]).toEqual([row.id, false]);
+    }
+    expect(read("specs/008-runner-host-pool/evidence/README.md")).toMatch(/no simulated row may stand in for a live one/);
+  });
+
+  test("the simulated rows of report A name suites that exist", () => {
+    const section = report.slice(report.indexOf("## 3. Simulated checks"), report.indexOf("## 4."));
+    const files = [...section.matchAll(/`((?:tests|shared|worker|src|frontend)\/[^`]+\.tsx?)`/g)].map((match) => match[1]!);
+    expect(files.length).toBeGreaterThanOrEqual(5);
+    for (const file of files) expect([file, existsSync(join(ROOT, file))]).toEqual([file, true]);
+  });
+});

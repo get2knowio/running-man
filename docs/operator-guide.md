@@ -1,12 +1,20 @@
 # Operator guide
 
-From a clean machine to a working installation, and back to nothing. You need one
-Apple Silicon Mac and one private GitHub repository you administer. A second
-machine, a public address and a cloud service are not needed, and neither is any
-particular hosting platform.
+From a clean machine to a working installation, and back to nothing. You need
+one machine to run runners on — an Apple Silicon Mac, or a Linux machine with
+Docker — and one private GitHub repository you administer. More machines can be
+paired later ([chapter 13](#13-several-hosts)); none is required. A public
+address and a cloud service are not needed, and neither is any particular
+hosting platform.
+
+The chapters below are written for a first host that is a Mac. For a Linux host,
+read "the Mac" as "the host" and follow [the Linux worker](./linux-worker.md) in
+place of chapters 3 and 4; everything else is the same.
 
 > The installation described here has **not yet been qualified** on real
 > hardware: see the [qualification report](../specs/004-sleep-recovery-qualification/evidence/qualification-report.md).
+> Several hosts at once have **not yet been accepted** either: see the
+> [acceptance report](../specs/008-runner-host-pool/evidence/acceptance-report-a.md).
 
 ## 1. Install the server
 
@@ -32,10 +40,11 @@ The App's private key stays on the server.
 
 ## 3. Pair the runner host
 
-The runner host is your Apple Silicon Mac. It runs Linux ARM64 jobs in Docker,
-not macOS jobs. Install the worker and pair it (**Pair a runner host** in the
-dashboard): [Mac worker](./mac-worker.md), steps 1 to 3. The
-server and the worker should be the same version; the dashboard shows both.
+A runner host is a machine you pair. An Apple Silicon Mac runs Linux ARM64 jobs
+in Docker, not macOS jobs. Install the worker and pair it (**Pair a runner
+host** in the dashboard, where you may give the host a name and a label):
+[Mac worker](./mac-worker.md), steps 1 to 3. The server and each worker should
+be the same version; the dashboard shows both for every host.
 
 ## 4. Start the worker after login
 
@@ -50,15 +59,16 @@ to start at login too. Details: [Mac worker](./mac-worker.md#run-as-a-login-serv
 ## 5. Prove it
 
 Add [running-man-arm64.yml](./proof-workflow/running-man-arm64.yml) to
-`.github/workflows/` on the repository's default branch, choose **Start** in the
-dashboard, and run the workflow in GitHub. It passes only on native linux/arm64.
+`.github/workflows/` on the repository's default branch, choose **Start** on the
+host's card, and run the workflow in GitHub. It passes only on native linux/arm64
+(for an x86-64 Linux host use [running-man-x64.yml](./proof-workflow/running-man-x64.yml)).
 Then try the [negative test](./negative-test.md). For a real build, add
 [running-man-build.yml](./proof-workflow/running-man-build.yml) with its sample.
 
 ## 6. Capacity and draining
 
-[Running capacity](./capacity.md): **Start**, the number of runners, the Mac's own
-limit, **Drain** and **Resume**.
+[Running capacity](./capacity.md): **Start**, the number of runners, the host's own
+limit, **Drain** and **Resume** — each of them per host.
 
 ## 7. Sleep, and what it does to a job
 
@@ -78,13 +88,14 @@ Everything else about interruptions: [Recovery](./recovery.md).
 | | Unpair | Revoke |
 | --- | --- | --- |
 | When | Planned: moving on, or retiring the Mac | The Mac is lost, or you no longer trust it |
-| Allowed | When the pool is not started and nothing is left | Always |
-| Effect | The credential ends | The credential ends at once, the pool stops, idle runners are withdrawn |
+| Allowed | When that host is not started and nothing of it is left | Always |
+| Effect | That host's credential ends | That host's credential ends at once, it stops, its idle runners are withdrawn |
+| Other hosts | Not affected | Not affected |
 | A running job | There is none | Is interrupted |
 | Containers on the Mac | Already removed | Stay until removed on the Mac |
 
-To unpair: **Drain**, choose **Unpair**, then run `running-man-worker unpair` on
-the Mac. After revoking, run on the Mac, if you still have it:
+Both are on the host's card and act on that host only. To unpair: **Drain** it,
+choose **Unpair**, then run `running-man-worker unpair` on the Mac. After revoking, run on the Mac, if you still have it:
 
 ```sh
 running-man-worker service uninstall
@@ -96,12 +107,13 @@ running-man-worker unpair
 
 Running Man removes only what it has a record of. It recognises its own like this:
 
-- **In GitHub** — a runner named `rm-<mac>-<random>` whose name or id is on this
+- **In GitHub** — a runner named `rm-<host>-<random>` whose name or id is on this
   server's records.
-- **On the Mac** — containers and networks labelled `running-man.runner`.
+- **On a host** — containers and networks labelled `running-man.runner` whose
+  runner is on this server's records **for that host**.
 
-Something that looks like its own but has no record is listed on the dashboard
-under **Not ours — not touched** and left alone. To remove one yourself:
+Something that looks like its own but has no record is listed on that host's
+card under **Not ours — not touched** and left alone. To remove one yourself:
 
 - **Dashboard:** on a runner, **Stop**, or **Retry cleanup** if it is held.
 - **GitHub:** *Settings → Actions → Runners* on the repository, then remove the
@@ -118,13 +130,14 @@ under **Not ours — not touched** and left alone. To remove one yourself:
 
 ## 10. Upgrade
 
-Upgrade the server and the worker to the same release, server first.
+Upgrade the server and every worker to the same release, server first.
 
-1. **Drain** and wait for **drained**.
+1. **Drain** each host and wait for **drained**.
 2. Server: [upgrade or re-apply](./deploy/standalone.md#upgrade-or-re-apply).
-3. Mac: replace the `running-man-worker` binary, then
-   `running-man-worker service install` again.
-4. **Resume**.
+3. On each Mac: replace the `running-man-worker` binary, then
+   `running-man-worker service install` again. On each Linux host: replace the
+   binary and `systemctl restart running-man-worker`.
+4. **Resume** each host.
 
 Coming from 0.2, which has no **Drain**: instead of step 1, wait until no runner
 is active and stop the worker with Ctrl-C. After step 3, click **Start**.
@@ -140,12 +153,20 @@ for the cloud switch; add it in GitHub without re-creating the App, as
 [chapter 12](#12-cloud-runners-and-spend) describes. Until then everything else
 works as before.
 
+Coming to 0.6.0: nothing needs doing. Your paired Mac becomes the pool's one
+host, with its name, label, capacity, runners and history; the upgrade writes
+nothing to GitHub and nothing on the Mac. A 0.5.0 worker keeps working against
+the 0.6.0 server. Runners carry a fifth label (`docker-container`); the four of
+0.5.0 are still among them. The label moved from **Settings** to the host's
+card, and the dashboard's addresses for scripts changed
+([upgrading from 0.5.0](./hosts.md#upgrading-from-050)).
+
 ## 11. Remove everything
 
 In this order:
 
-1. Dashboard: **Drain**, wait for **drained**, then **Unpair**.
-2. Mac:
+1. Dashboard: for every host, **Drain**, wait for **drained**, then **Unpair**.
+2. On each Mac (for a Linux host: [remove](./linux-worker.md#remove)):
 
    ```sh
    running-man-worker service uninstall   # the LaunchAgent and its logs
@@ -197,4 +218,42 @@ What to keep in mind:
 
 **Status: not yet accepted** — see the
 [acceptance report](../specs/006-cloud-runners/evidence/acceptance-report.md).
+No live check has been carried out.
+
+## 13. Several hosts
+
+Running Man manages whatever has registered with it. A machine registers only
+when a signed-in operator pairs it; there is no open enrolment. The full guide
+is [hosts.md](./hosts.md); in short:
+
+1. **Pair another host.** **Pair a runner host** on the dashboard, with a name
+   and a label for it, then the one-time command on that machine. A Mac:
+   [Mac worker](./mac-worker.md). A Linux machine, x86-64 or ARM64:
+   [Linux worker](./linux-worker.md), including the `systemd` unit. Up to 16
+   hosts; a machine that is already paired is refused.
+2. **Offerings.** Each host reports what its worker measured it can run: Linux
+   ARM64 in a container, or Linux x64 in a container. Nothing is decided from a
+   name or a label, and nothing runs under emulation. An offering this release
+   does not know is shown as not supported and never started.
+3. **Labels.** Every runner carries `self-hosted`, its operating system, its
+   architecture, `docker-container` and its host's label. A workflow asks for
+   one host by that host's label (`[self-hosted, <label>]`), for a kind on any
+   host (`[self-hosted, linux, ARM64]` or `[self-hosted, linux, X64]`), or for
+   any Linux runner (`[self-hosted, linux]`).
+   [The table](./hosts.md#labels-how-a-workflow-asks-for-a-host).
+4. **When hosts share labels, GitHub chooses** among the idle runners that
+   carry every label a job names. Running Man does not choose and does not
+   predict, and how GitHub chooses has not yet been observed with it. Name a
+   host's label when it matters where a job runs.
+5. **Per-host rules.** Capacity, Drain and Resume, holds, loss of contact,
+   recovery, Unpair and Revoke each act on one host; the others keep serving.
+   The repository and the runner image are the same for every host and change
+   only while all are drained.
+
+The limits: a remote Linux machine needs the Linux worker installed on it; a
+Mac that is not Apple Silicon is still refused; one worker per machine, many
+machines; a host's maximum is set on that host.
+
+**Status: not yet accepted** — see the
+[acceptance report](../specs/008-runner-host-pool/evidence/acceptance-report-a.md).
 No live check has been carried out.

@@ -1,24 +1,25 @@
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan
-at specs/006-cloud-runners/plan.md
+at specs/008-runner-host-pool/plan.md
 <!-- SPECKIT END -->
 
 <!-- Everything below is hand-maintained. Do not move it inside the SPECKIT
      markers above: `speckit.agent-context.update` regenerates that block and
      will silently discard anything added there. -->
 
-Key design artifacts (current feature, `specs/006-cloud-runners/`):
-- Spec: `specs/006-cloud-runners/spec.md`
-- Research decisions: `specs/006-cloud-runners/research.md`
-- Data model: `specs/006-cloud-runners/data-model.md`
-- Operator API: `specs/006-cloud-runners/contracts/operator-api.md`
-- Switch variable: `specs/006-cloud-runners/contracts/switch-variable.md`
-- GitHub requests and permissions: `specs/006-cloud-runners/contracts/github-port.md`
-- Usage sources: `specs/006-cloud-runners/contracts/usage-source.md`
-- Validation guide: `specs/006-cloud-runners/quickstart.md`
-- Worker API, worker CLI and env vars are unchanged by 006: see
-  `specs/004-sleep-recovery-qualification/contracts/` and
+Key design artifacts (current feature, `specs/008-runner-host-pool/`; increment A
+is built, increment B is gated on owner decisions — see tasks.md T074):
+- Spec: `specs/008-runner-host-pool/spec.md`
+- Research decisions: `specs/008-runner-host-pool/research.md`
+- Data model: `specs/008-runner-host-pool/data-model.md`
+- Offerings, labels and matching: `specs/008-runner-host-pool/contracts/labels.md`
+- Operator API: `specs/008-runner-host-pool/contracts/operator-api.md`
+- Worker API: `specs/008-runner-host-pool/contracts/worker-api.md`
+- Worker CLI and the platform layer: `specs/008-runner-host-pool/contracts/worker-cli.md`
+- Validation guide: `specs/008-runner-host-pool/quickstart.md`
+- The cloud switch (006) and env vars are unchanged in shape by 008: see
+  `specs/006-cloud-runners/contracts/` and
   `specs/002-first-arm64-job/contracts/env.md`
 
 Hard rules:

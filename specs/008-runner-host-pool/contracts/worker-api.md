@@ -27,10 +27,10 @@ Refusals (each a typed reason, each a security event where marked ★):
 
 | Reason | When |
 | --- | --- |
-| `code_invalid` ★, `code_expired`, `code_used` ★ | as today |
-| `machine_already_paired` ★ | a host not revoked has the same `hardwareIdHash`; the message names it |
+| `pairing_invalid` ★ (404), `pairing_expired` ★ (410), `pairing_used` ★ (409) | as today, under the names 0.5.0 and its workers use (this table first called them `code_invalid`, `code_expired`, `code_used`; no such names exist in the code or in a released worker). Security events `pair_invalid`, `pair_expired`, `pair_reused` |
+| `machine_already_paired` ★ (409) | a host not revoked has the same `hardwareIdHash`; the body is `{ error, message }` and the **message** names the host ("This machine is already paired as <name>.") — the host's id is not returned to an unauthenticated caller. Security event `pair_refused_duplicate_machine` |
 | `label_taken`, `name_taken` | another host took the name or label after the code was issued; the code is **not** consumed |
-| `host_ceiling` ★ | 16 hosts not revoked |
+| `host_ceiling` ★ | 16 hosts not revoked. Security event `pair_refused_ceiling` |
 
 A host is paired whether or not others are; pairing changes nothing for them.
 

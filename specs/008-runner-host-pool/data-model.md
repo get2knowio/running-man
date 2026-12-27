@@ -206,4 +206,28 @@ Every (host, offering) whose own label set contains all of the job's labels. Emp
 
 ## Corrections made during implementation
 
-(None yet — nothing is implemented.)
+Increment A (0.6.0). Where a document and the code disagreed, or two documents disagreed, the document was changed; each is listed here.
+
+**Contradictions between documents, or with released behaviour**
+
+1. `contracts/worker-api.md` named the pairing refusals `code_invalid`, `code_expired`, `code_used`. The code and every released worker use `pairing_invalid` (404), `pairing_expired` (410), `pairing_used` (409), and a 0.5.0 worker must keep working, so the names stay and the contract was corrected.
+2. `contracts/operator-api.md` said `POST /api/pairing` defaults to "a free name" and answers `{ command, expiresAt, name, deploymentLabel }`. A name cannot be chosen before the machine is known: without one the host takes the machine's own name at redemption (suffixed if taken) and the answer's `name` is `null`. The answer also keeps `token`, as 0.5.0 returned it. Added `400 name_invalid`.
+3. `machine_already_paired` "names the host": it does so in its message only. The pair route is unauthenticated, so no host id is returned.
+4. Only the newest unused pairing code is valid (0.5.0's behaviour, kept). The contracts did not say; several open codes at once are deferred.
+5. `tasks.md` names test files `src/routes/api.test.ts` and `src/routes/worker.test.ts`. The repository splits route tests by subject (`src/routes/pairing.test.ts`, `capacity.test.ts`, `runners.test.ts`, `worker-poll.test.ts`, `worker-checks.test.ts`, `worker-reconcile.test.ts`, …); the tests are there and in `tests/integration/hosts.test.ts`.
+
+**Decisions the documents left open**
+
+6. `hosts.last_check` stays one per host and carries the optional `offering` it measured; a check that names none (a worker older than 0.6.0) is taken for the host's one offering. A check from a host that offers nothing is stored and shown and decides nothing.
+7. `Facts.host.os` is optional. A Mac's reported host facts are unchanged; only the description sent at pairing carries `os: "darwin"`. The server sends `offering` on `check` and `start` only to a worker that has reported offerings, so a 0.5.0 worker never receives a field it does not know.
+8. A withdrawn offering is emptied like a drain (retire reason `offering_withdrawn`) and keeps its desired state. Lowering its target or draining it is allowed while withdrawn; only asking for more is refused (`offering_withdrawn`). A restored offering is checked afresh before anything is started.
+9. New host events: `offering_reported`, `offering_withdrawn`, `offering_restored`, `renamed`, `label_changed`. New security events: `offering_not_native`, `report_wrong_host` (a host reported on another host's runner — refused before, now also recorded), `pair_refused_duplicate_machine`, `pair_refused_ceiling`.
+10. With no host paired there is no own label set. A destination whose labels are contained in an own label set is refused with `422 invalid_destination { field: "labels", reason: "not_distinct" }`.
+11. The line Settings shows for a workflow falls back to `["self-hosted", "<first host's label>"]`. The reference workflow `docs/proof-workflow/running-man-switch.yml` keeps the four labels 0.5.0 documented.
+12. The worker reports no `offerings` field until its engine has answered, and `[]` when the machine and engine cannot run a runner natively. `check` and `status` print an `Offers:` line and `check --json` gains `offerings`; `pair` prints the label. These are the only additions to what a Mac's operator reads; `worker/darwin-compat.test.ts` holds every other line and every command to a recording of 0.5.0.
+13. The platform is chosen from `process.platform` and confirmed by `uname -s` (one new command on a Mac). On Linux: the credential is always in the state file (no Keychain; `--token-store keychain` is refused before the code is spent), state is under `$XDG_CONFIG_HOME` when that is absolute, and `service` prints where the `systemd` unit is and changes nothing.
+14. Evidence: hosts appear as `host-1`, `host-2`, … and labels are withheld unless `includeLabels=1`. The host's internal id and the runner names are exported as in 0.5.0; a runner name embeds a short form of its host's name (known gap, deferred).
+15. Per-host savings (`byHost`) are in pairing order, revoked hosts included.
+16. The ARM64 fixture for the Linux platform layer (`worker/platform/fixtures.ts`) was written by hand from the kernel's documented `/proc/cpuinfo` format; the x86-64 one was recorded from a real Ubuntu 24.04 machine. The file says which is which.
+
+`CLAUDE.md`: only its pointer to the current plan was changed (T072). The hard rule "Only the Mac worker runs Docker" was **not** edited; the proposed wording for increment A is "Only workers run containers", for the owner to approve.
