@@ -39,6 +39,12 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
     })
   }
 
+  // A runner that has not ended, on a host that is asked to keep runners ready, is replaced when stopped.
+  const started = new Set(
+    (snapshot?.hosts ?? []).filter((host) => host.offerings.some((offering) => offering.capacity?.enabled)).map((host) => host.id),
+  )
+  const replaced = runners.some((runner) => runner.endedAt === null && started.has(runner.hostId))
+
   return (
     <section className="card" aria-labelledby={headingId}>
       <div className="card-head"><h2 id={headingId} className="card-title">{title}</h2></div>
@@ -49,7 +55,7 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
         <div className="runner-wrap">
           <table className="runner-table">
             <thead>
-              <tr><th>Name</th><th>State</th><th>Since</th><th>Runner outcome</th><th>Job result</th><th>Details</th><th>Actions</th></tr>
+              <tr><th>Name</th><th>Host</th><th>State</th><th>Since</th><th>Runner outcome</th><th>Job result</th><th>Details</th><th>Actions</th></tr>
             </thead>
             <tbody>
               {runners.map((runner) => {
@@ -58,12 +64,13 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
                 return (
                   <tr key={runner.id}>
                     <td className="mono"><Link to={`/runners/${runner.id}`}>{runner.name}</Link></td>
+                    <td>{runner.hostName}</td>
                     <td><StatusBadge state={runner.display} /></td>
                     <td>{formatTime(runner.stateChangedAt)}</td>
                     <td>{runner.outcome ? OUTCOMES[runner.outcome] : '—'}</td>
                     <td><JobResult job={runner.job} /></td>
                     <td>
-                      {runner.contactLost && <div>Contact with the Mac is lost; this may be out of date.</div>}
+                      {runner.contactLost && <div>Contact with {runner.hostName} is lost; this may be out of date.</div>}
                       {runner.lastConfirmedAt !== null && runner.endedAt === null && runner.contactLost && (
                         <div>Last known {runner.display}, at {formatTime(runner.lastConfirmedAt)}.</div>
                       )}
@@ -102,8 +109,8 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
           </table>
         </div>
       )}
-      {snapshot?.capacity?.enabled && runners.some((runner) => runner.endedAt === null) && (
-        <div className="card-body"><p>A runner you stop is replaced while the pool is started. Use Drain to stop them all.</p></div>
+      {replaced && (
+        <div className="card-body"><p>A runner you stop is replaced while its host is started. Use Drain on the host to stop them all.</p></div>
       )}
       {confirming && (
         <ConfirmDialog

@@ -193,7 +193,7 @@ describe('the cloud card', () => {
     }))
     fireEvent.click(button('Send new jobs to Provider A'))
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Send new jobs to Provider A' }))
-    const architecture = await screen.findByLabelText(/The architecture changes: from arm64 \(measured on your Mac\) to x64 \(declared by you, not measured\)/)
+    const architecture = await screen.findByLabelText(/The architecture changes: from arm64 \(measured on your hosts\) to x64 \(declared by you, not measured\)/)
     const budget = screen.getByLabelText(/A budget was reached this period/)
     const confirm = screen.getByRole('button', { name: 'Confirm and change' })
     expect(confirm).toBeDisabled()

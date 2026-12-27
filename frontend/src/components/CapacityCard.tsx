@@ -1,12 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { isolationNotice } from '../../../shared/isolation'
-import type { CapacityEvent, Snapshot } from '../../../shared/snapshot'
+import type { CapacityEvent, HostView, OfferingView, Snapshot } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
 import { formatTime } from './format'
+import { hostNoun, offeringTitle } from './hostText'
 import StatusBadge from './StatusBadge'
 
-/** Why Start is unavailable, or null. A Mac out of contact is not a reason: the wish is saved. */
+/** Why Start is unavailable, or null. A host out of contact is not a reason: the wish is saved. */
 function blockedReason({ repo, github }: Snapshot): string | null {
   if (!github.connected || !repo) return 'Connect GitHub and select a repository first.'
   return null
@@ -18,14 +19,14 @@ const ACCESS_LOST: Record<string, string> = {
   runner_access_missing: 'The GitHub App may no longer manage runners',
 }
 
-const CHANGES: Record<CapacityEvent['type'], (detail: Record<string, unknown>) => string> = {
+const CHANGES: Record<CapacityEvent['type'], (detail: Record<string, unknown>, noun: string) => string> = {
   started: ({ target }) => `Started with ${target}`,
   resumed: ({ target }) => `Resumed with ${target}`,
   drain_requested: () => 'Drain requested',
   drained: () => 'Drain confirmed',
   target_changed: ({ from, to }) => `Capacity changed from ${from} to ${to}`,
-  limit_reported: ({ to }) => (to === null ? 'The Mac no longer reports a local maximum' : `The Mac reported a local maximum of ${to}`),
-  limit_lowered_target: ({ from, to }) => `The Mac's limit lowered the capacity from ${from} to ${to}`,
+  limit_reported: ({ to }, noun) => (to === null ? `The ${noun} no longer reports a maximum` : `The ${noun} reported a maximum of ${to}`),
+  limit_lowered_target: ({ from, to }, noun) => `The ${noun}'s limit lowered the capacity from ${from} to ${to}`,
   launch_backoff: ({ reason }) => `A runner failed to start: ${reason ?? 'no reason recorded'}`,
   launch_recovered: () => 'Runners are starting again',
   access_lost: ({ reason, withdrawing }) =>
@@ -42,23 +43,34 @@ const AGREEMENT = {
   unconfirmed: 'unconfirmed',
 }
 
-/** What changed, and which operator changed it. The Mac's own limit is named in the sentence. */
-const describeChange = ({ type, by, detail }: CapacityEvent) =>
-  `${CHANGES[type](detail)}${by && type !== 'limit_lowered_target' ? `, by ${by}` : ''}`
+/** What changed, and which operator changed it. The host's own limit is named in the sentence. */
+const describeChange = ({ type, by, detail }: CapacityEvent, noun: string) =>
+  `${CHANGES[type](detail, noun)}${by && type !== 'limit_lowered_target' ? `, by ${by}` : ''}`
 
-export default function CapacityCard() {
+/** Who set a limit or a system change: not an operator. */
+const SYSTEM = new Set(['mac-limit', 'host-limit', 'offering-limit'])
+
+/**
+ * What is wanted of one offering of one host, what the host confirms, and Start, Drain and the
+ * capacity for it. Every host has its own; nothing here acts on another host.
+ */
+export default function CapacityCard({ host, offering }: { host: HostView; offering: OfferingView }) {
   const { snapshot, apply } = useAppState()
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [choice, setChoice] = useState<number | null>(null)
-  if (!snapshot) return null
-  const { capacity, host } = snapshot
+  const capacity = offering.capacity
+  if (!snapshot || !capacity) return null
+  const base = `/api/hosts/${host.id}/offerings/${encodeURIComponent(offering.offering)}`
+  const noun = hostNoun(host)
+  const id = `${host.id}-${offering.offering.replaceAll('/', '-')}`
+  const withdrawn = offering.withdrawnAt !== null
 
   async function retry() {
     setError(null)
     setSending(true)
     try {
-      const current = await apiFetch<Snapshot>('/api/capacity/retry', { method: 'POST' })
+      const current = await apiFetch<Snapshot>(`${base}/retry`, { method: 'POST' })
       if (current) apply(current)
     } catch (e) {
       setError(errorText(e))
@@ -70,7 +82,7 @@ export default function CapacityCard() {
     setError(null)
     setSending(true)
     try {
-      const current = await apiFetch<Snapshot>('/api/capacity', { method: 'PUT', body: JSON.stringify(body) })
+      const current = await apiFetch<Snapshot>(`${base}/capacity`, { method: 'PUT', body: JSON.stringify(body) })
       if (current) apply(current)
       setChoice(null)
     } catch (e) {
@@ -79,26 +91,14 @@ export default function CapacityCard() {
     setSending(false)
   }
 
-  if (!capacity || !host) {
-    return (
-      <section className="card card-featured" aria-labelledby="capacity-title">
-        <div className="card-head">
-          <div>
-            <p className="eyebrow">Capacity</p>
-            <h2 id="capacity-title" className="card-title">No runners</h2>
-          </div>
-        </div>
-        <div className="card-body"><p>Pair a runner host first.</p></div>
-      </section>
-    )
-  }
-
   const blocked = blockedReason(snapshot)
   const { actual } = capacity
-  const target = choice ?? Math.min(capacity.target, capacity.localMax)
+  // The most this offering may be asked for: the host's maximum, and its own where the host reports one.
+  const most = Math.max(1, Math.min(capacity.localMax, offering.offeringMax ?? capacity.localMax))
+  const target = choice ?? Math.min(capacity.target, most)
 
   // Said about what is wanted and about what is being chosen. A warning only: the operator decides.
-  const isolation = isolationNotice(host.isolation, Math.max(capacity.target, target))
+  const isolation = isolationNotice(host.isolation, Math.max(capacity.target, target), noun)
 
   function save(event: FormEvent) {
     event.preventDefault()
@@ -106,17 +106,23 @@ export default function CapacityCard() {
   }
 
   return (
-    <section className="card card-featured" aria-labelledby="capacity-title">
+    <section className="offering" aria-labelledby={`capacity-${id}`}>
       <div className="card-head">
         <div>
-          <p className="eyebrow">Capacity</p>
-          <h2 id="capacity-title" className="card-title">{capacity.target} wanted on {host.displayName}</h2>
+          <p className="eyebrow">Capacity · {offeringTitle(offering)}</p>
+          <h3 id={`capacity-${id}`} className="card-title">{capacity.target} wanted on {host.name}</h3>
         </div>
         <StatusBadge state={capacity.status} />
       </div>
       <div className="card-body">
         {error && <p className="message message-error message-flush" role="alert">{error}</p>}
         <p role="status">{capacity.sentence}</p>
+        {withdrawn && (
+          <p className="message message-warning message-flush">
+            No longer offered since {formatTime(offering.withdrawnAt!)}: {host.name} stopped reporting it. Nothing is started for it.
+            What you set here is kept for when it is offered again.
+          </p>
+        )}
         {capacity.hold && !capacity.hold.kind && !capacity.sentence.includes(capacity.hold.reason) && (
           <p className="message message-warning message-flush">{capacity.hold.reason}</p>
         )}
@@ -143,7 +149,7 @@ export default function CapacityCard() {
             <dd>{capacity.desired.enabled ? `${capacity.desired.target} kept ready` : 'none'} · set {formatTime(capacity.desired.changedAt)}</dd>
           </div>
           <div>
-            <dt>Confirmed by the Mac</dt>
+            <dt>Confirmed by the {noun}</dt>
             <dd>
               {capacity.confirmed.containers === null ? 'not known' : `${capacity.confirmed.containers} running`}
               {capacity.confirmed.at !== null && ` · as of ${formatTime(capacity.confirmed.at)}`}
@@ -153,18 +159,21 @@ export default function CapacityCard() {
           <div><dt>Actual</dt><dd>{actual.starting} starting · {actual.idle} idle · {actual.busy} busy</dd></div>
           <div><dt>Slots occupied</dt><dd>{capacity.occupied} of {capacity.localMax}</dd></div>
           <div>
-            <dt>Local maximum</dt>
+            <dt>Host maximum</dt>
             <dd>
-              {capacity.localMax}{host.maxRunnersKnown ? '' : ' (not reported)'}. Set on the Mac with{' '}
-              <code>running-man-worker limit &lt;n&gt;</code>.
+              {capacity.localMax}{host.maximum.known ? '' : ' (not reported)'}. Set on this host: run{' '}
+              <code>running-man-worker limit &lt;n&gt;</code> on the {noun}.
             </dd>
           </div>
+          {offering.offeringMax !== null && (
+            <div><dt>Of this kind</dt><dd>at most {offering.offeringMax}, as the host reports</dd></div>
+          )}
         </dl>
         <form onSubmit={save}>
           <label className="field">
             <span>Runners to keep ready</span>
             <select className="input" value={target} onChange={(e) => setChoice(Number(e.target.value))}>
-              {Array.from({ length: capacity.localMax }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
+              {Array.from({ length: most }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>
           <button type="submit" className="button button-secondary" disabled={sending || target === capacity.target}>Set capacity</button>
@@ -178,13 +187,13 @@ export default function CapacityCard() {
             {isolation.text}
           </p>
         )}
-        {!capacity.enabled && blocked && <p id="start-blocked">{blocked}</p>}
+        {!capacity.enabled && blocked && <p id={`start-blocked-${id}`}>{blocked}</p>}
         {capacity.recentChanges.length > 0 && (
           <>
-            <p id="recent-changes">Recent changes</p>
-            <ul aria-labelledby="recent-changes">
+            <p id={`recent-changes-${id}`}>Recent changes</p>
+            <ul aria-labelledby={`recent-changes-${id}`}>
               {capacity.recentChanges.toReversed().map((change) => (
-                <li key={change.id}>{formatTime(change.at)}: {describeChange(change)}</li>
+                <li key={change.id}>{formatTime(change.at)}: {describeChange(SYSTEM.has(change.by ?? '') ? { ...change, by: null } : change, noun)}</li>
               ))}
             </ul>
           </>
@@ -199,8 +208,8 @@ export default function CapacityCard() {
           <button
             type="button"
             className="button button-primary"
-            disabled={blocked !== null || sending}
-            aria-describedby={blocked ? 'start-blocked' : undefined}
+            disabled={blocked !== null || sending || withdrawn}
+            aria-describedby={blocked ? `start-blocked-${id}` : undefined}
             onClick={() => send({ enabled: true })}
           >
             {capacity.everEnabled ? `Resume with ${capacity.target}` : 'Start'}

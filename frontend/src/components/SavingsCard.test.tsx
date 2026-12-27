@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { NOW, spendView } from '../test/fixtures'
 import SavingsCard from './SavingsCard'
 
@@ -8,6 +8,22 @@ afterEach(cleanup)
 const own = spendView().ownRunners
 
 describe('what the own runners did', () => {
+  it('breaks the count down by host, a revoked host included, and says how a job is attributed', () => {
+    const byHost = [
+      { hostId: 'host_1', name: 'Build Mac', revoked: false, jobs: 30, minutes: 250, savingMicros: 2_000_000 },
+      { hostId: 'host_2', name: 'rack-01', revoked: true, jobs: 1, minutes: 1, savingMicros: null },
+    ]
+    render(<SavingsCard own={{ ...own, byHost }} repository="octo/private-repo" />)
+    const lines = within(screen.getByRole('list', { name: 'By host' })).getAllByRole('listitem').map((item) => item.textContent)
+    expect(lines).toEqual(['Build Mac: 30 jobs, 250 minutes · $2.00 at the declared rate', 'rack-01 (revoked): 1 job, 1 minute'])
+    expect(screen.getByText(/counted for the host whose runner ran it/)).toHaveTextContent('by that runner’s record and never by its labels.')
+  })
+
+  it('shows no breakdown when no host ran a job', () => {
+    render(<SavingsCard own={own} repository="octo/private-repo" />)
+    expect(screen.queryByRole('list', { name: 'By host' })).toBeNull()
+  })
+
   it('counts jobs and whole minutes, and says since when the count is complete', () => {
     render(<SavingsCard own={own} repository="octo/private-repo" />)
     expect(screen.getByRole('heading', { name: '40 jobs, 310 minutes' })).toBeInTheDocument()

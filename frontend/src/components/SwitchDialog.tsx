@@ -30,7 +30,7 @@ const CHOICES: Array<[string, number | null]> = [
 function confirmationText(needed: Confirmation, target: 'own' | DestinationView): string {
   switch (needed.code) {
     case 'architecture_changes':
-      return `The architecture changes: from ${needed.from.arch} (${needed.from.basis === 'measured' ? 'measured on your Mac' : 'declared by you, not measured'}) to ${ARCH[needed.to.arch]} (declared by you, not measured). A job built for one may fail on the other.`
+      return `The architecture changes: from ${needed.from.arch} (${needed.from.basis === 'measured' ? (needed.from.archs ? 'measured on your hosts, which differ' : 'measured on your hosts') : 'declared by you, not measured'}) to ${ARCH[needed.to.arch]} (declared by you, not measured). A job built for one may fail on the other.`
     case 'architecture_unstated':
       return `No architecture is declared for ${target === 'own' ? 'the target' : target.name}. Running Man cannot say whether jobs will run on the architecture they expect.`
     case 'replaces_unrecognised':

@@ -67,7 +67,7 @@ export default function RunnerRecord() {
                 <Interruption interruption={runner.interruption} />
                 {runner.adopted && <p>The worker re-attached to this container after restarting.</p>}
                 {runner.contactLost && (
-                  <p className="message message-warning message-flush">Contact with the Mac is lost; this may be out of date.</p>
+                  <p className="message message-warning message-flush">Contact with {runner.hostName} is lost; this may be out of date.</p>
                 )}
                 {left.length > 0 && (
                   <p className="message message-error message-flush" role="alert">Cleanup did not finish. Still there: {left.join(' and ')}.</p>
@@ -75,6 +75,8 @@ export default function RunnerRecord() {
                 {unconfirmed && <p className="message message-info message-flush">{CONTAINER_UNCONFIRMED}</p>}
                 <dl className="facts">
                   <div><dt>Host</dt><dd>{runner.hostName}</dd></div>
+                  <div><dt>Offering</dt><dd>{runner.offering}</dd></div>
+                  <div><dt>Labels</dt><dd>{runner.labels.join(', ')}</dd></div>
                   <div><dt>Operating system</dt><dd>{runner.runnerOs}</dd></div>
                   <div><dt>Architecture</dt><dd>{runner.runnerArch}</dd></div>
                   <div><dt>Execution method</dt><dd>{runner.executionMethod}</dd></div>

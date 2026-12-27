@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import CapacityCard from './CapacityCard'
 import { ApiError, apiFetch } from '../api/client'
-import { capacityView, snapshot } from '../test/fixtures'
+import { capacityView, hostView, linuxHost, x64Offering, snapshot } from '../test/fixtures'
+import { useAppState } from '../context/appStateStore'
 import { WithState } from '../test/WithState'
-import type { Snapshot } from '../../../shared/snapshot'
+import type { CapacityView, HostView, Snapshot } from '../../../shared/snapshot'
 
 vi.mock('../api/client', async (original) => ({ ...(await original<typeof import('../api/client')>()), apiFetch: vi.fn() }))
 
@@ -13,14 +14,21 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-const show = (value: Snapshot) => render(<WithState initial={value}><CapacityCard /></WithState>)
-const put = (body: string) => expect(apiFetch).toHaveBeenCalledWith('/api/capacity', { method: 'PUT', body })
+const BASE = '/api/hosts/host_1/offerings/linux%2Farm64%2Fdocker-container'
+/** The capacity of the first offering of the first host, as the host's card shows it. */
+function First() {
+  const host = useAppState().snapshot!.hosts[0]!
+  return <CapacityCard host={host} offering={host.offerings[0]!} />
+}
+const show = (value: Snapshot) => render(<WithState initial={value}><First /></WithState>)
+/** One Mac whose one offering has this capacity. */
+const withCapacity = (capacity: Partial<CapacityView>, host: Partial<HostView> = {}) => snapshot({ hosts: [hostView({ ...host, capacity: capacityView(capacity) })] })
+const put = (body: string) => expect(apiFetch).toHaveBeenCalledWith(`${BASE}/capacity`, { method: 'PUT', body })
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
 
 describe('runner isolation', () => {
   const NOT_ISOLATED = { result: 'not_isolated', observed: 'other network: connection refused (the peer answered)', at: 1 } as const
-  const withHost = (isolation: NonNullable<Snapshot['host']>['isolation'], target: number, localMax = 4) =>
-    snapshot({ host: { ...snapshot().host!, isolation, maxRunners: localMax }, capacity: capacityView({ target, localMax }) })
+  const withHost = (isolation: HostView['isolation'], target: number, localMax = 4) => withCapacity({ target, localMax }, { isolation, maxRunners: localMax })
   const notice = () => screen.queryByRole('note', { name: 'Runner isolation' })
 
   it('warns when more than one is wanted on a Mac whose runners can reach each other', () => {
@@ -78,15 +86,14 @@ describe('CapacityCard', () => {
     fireEvent.click(button('Start'))
     expect(apiFetch).toHaveBeenCalledTimes(1)
     put('{"enabled":true}')
-    answer(snapshot({ capacity: capacityView({ enabled: true, status: 'starting', sentence: 'Starting — 0 of 1 ready.' }) }))
+    answer(withCapacity({ enabled: true, status: 'starting', sentence: 'Starting — 0 of 1 ready.' }))
     await waitFor(() => expect(button('Drain')).toBeEnabled())
     expect(screen.getByText('Starting — 0 of 1 ready.')).toBeInTheDocument()
   })
 
   it('shows what is wanted, what exists and why nothing is starting', () => {
     show(
-      snapshot({
-        capacity: capacityView({
+      withCapacity({
           enabled: true,
           status: 'starting',
           sentence: 'Starting — 1 of 3 ready.',
@@ -96,7 +103,6 @@ describe('CapacityCard', () => {
           actual: { starting: 1, idle: 1, busy: 0 },
           hold: { reason: 'Nothing will start until the Mac is back in contact.' },
         }),
-      }),
     )
     expect(screen.getByRole('heading', { name: '3 wanted on Build Mac' })).toBeInTheDocument()
     expect(screen.getByText('1 starting · 1 idle · 0 busy')).toBeInTheDocument()
@@ -107,19 +113,17 @@ describe('CapacityCard', () => {
   it('says what to do when the repository may no longer be served', () => {
     const reason = 'The repository is no longer private. Make the repository private again.'
     show(
-      snapshot({
-        capacity: capacityView({
+      withCapacity({
           enabled: true,
           everEnabled: true,
           status: 'needs_action',
           sentence: `Needs action — ${reason}`,
           hold: { reason },
           recentChanges: [
-            { id: 1, at: 1000, type: 'access_lost', by: null, detail: { reason: 'repo_not_private', withdrawing: 2, busy: 0 } },
-            { id: 2, at: 2000, type: 'access_restored', by: null, detail: {} },
+            { id: 1, at: 1000, type: 'access_lost', offering: 'linux/arm64/docker-container', by: null, detail: { reason: 'repo_not_private', withdrawing: 2, busy: 0 } },
+            { id: 2, at: 2000, type: 'access_restored', offering: 'linux/arm64/docker-container', by: null, detail: {} },
           ],
         }),
-      }),
     )
     expect(screen.getByText('needs action')).toBeInTheDocument()
     expect(screen.getAllByText(/Make the repository private again/)).toHaveLength(1)
@@ -130,7 +134,7 @@ describe('CapacityCard', () => {
 
   it('offers 1 up to the local maximum and sends the chosen target', async () => {
     vi.mocked(apiFetch).mockResolvedValue(snapshot())
-    show(snapshot({ capacity: capacityView({ localMax: 3 }) }))
+    show(withCapacity({ localMax: 3 }))
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['1', '2', '3'])
     expect(screen.getByText(/running-man-worker limit/)).toBeInTheDocument()
     expect(button('Set capacity')).toBeDisabled()
@@ -141,7 +145,7 @@ describe('CapacityCard', () => {
 
   it("shows the server's refusal", async () => {
     vi.mocked(apiFetch).mockRejectedValue(new ApiError(422, 'above_local_maximum', 'This Mac allows at most 1.'))
-    show(snapshot({ capacity: capacityView({ localMax: 2 }) }))
+    show(withCapacity({ localMax: 2 }))
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
     fireEvent.click(button('Set capacity'))
     expect(await screen.findByRole('alert')).toHaveTextContent('This Mac allows at most 1.')
@@ -149,7 +153,7 @@ describe('CapacityCard', () => {
 
   it('drains a started pool', async () => {
     vi.mocked(apiFetch).mockResolvedValue(snapshot())
-    show(snapshot({ capacity: capacityView({ enabled: true, everEnabled: true }) }))
+    show(withCapacity({ enabled: true, everEnabled: true }))
     expect(screen.queryByRole('button', { name: /start|resume/i })).not.toBeInTheDocument()
     fireEvent.click(button('Drain'))
     await waitFor(() => put('{"enabled":false}'))
@@ -157,15 +161,13 @@ describe('CapacityCard', () => {
 
   it('lists what a drain is waiting for, and offers to resume what it restores', () => {
     show(
-      snapshot({
-        capacity: capacityView({
+      withCapacity({
           status: 'draining',
           everEnabled: true,
           target: 2,
           localMax: 2,
           waitingFor: ['the job running on rm-a'],
         }),
-      }),
     )
     expect(within(screen.getByRole('list', { name: 'Still awaited' })).getByText('the job running on rm-a')).toBeInTheDocument()
     expect(button('Resume with 2')).toBeEnabled()
@@ -174,16 +176,14 @@ describe('CapacityCard', () => {
 
   it('lists the recent changes, newest first, with who or what caused them', () => {
     show(
-      snapshot({
-        capacity: capacityView({
+      withCapacity({
           enabled: true,
           recentChanges: [
-            { id: 1, at: 1000, type: 'started', by: 'alice', detail: { target: 2 } },
-            { id: 2, at: 2000, type: 'limit_lowered_target', by: 'mac-limit', detail: { from: 2, to: 1, limit: 1 } },
-            { id: 3, at: 3000, type: 'launch_backoff', by: null, detail: { failures: 1, nextAt: 4000, reason: 'start_failed: no space left' } },
+            { id: 1, at: 1000, type: 'started', offering: 'linux/arm64/docker-container', by: 'alice', detail: { target: 2 } },
+            { id: 2, at: 2000, type: 'limit_lowered_target', offering: 'linux/arm64/docker-container', by: 'mac-limit', detail: { from: 2, to: 1, limit: 1 } },
+            { id: 3, at: 3000, type: 'launch_backoff', offering: 'linux/arm64/docker-container', by: null, detail: { failures: 1, nextAt: 4000, reason: 'start_failed: no space left' } },
           ],
         }),
-      }),
     )
     const items = within(screen.getByRole('list', { name: 'Recent changes' })).getAllByRole('listitem').map((li) => li.textContent)
     expect(items).toHaveLength(3)
@@ -202,29 +202,41 @@ describe('CapacityCard', () => {
     expect(button('Start')).toHaveAccessibleDescription(text)
   })
 
-  it('asks for a Mac when none is paired', () => {
-    show(snapshot({ host: null, capacity: null }))
-    expect(screen.getByText('Pair a runner host first.')).toBeInTheDocument()
+  it('speaks of a host, not a Mac, where Linux was measured, and uses that host’s own routes', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(snapshot())
+    const capacity = capacityView({
+      localMax: 2,
+      recentChanges: [{ id: 1, at: 1000, type: 'limit_lowered_target', offering: 'linux/x64/docker-container', by: 'host-limit', detail: { from: 2, to: 1, limit: 1 } }],
+    })
+    const rack = linuxHost({ offerings: [x64Offering({ capacity })], isolation: null })
+    render(<WithState initial={snapshot({ hosts: [hostView(), rack] })}><CapacityCard host={rack} offering={rack.offerings[0]!} /></WithState>)
+    expect(screen.getByRole('heading', { name: '1 wanted on rack-01' })).toBeInTheDocument()
+    expect(screen.getByText('Capacity · Linux x64 in a container')).toBeInTheDocument()
+    expect(screen.getByText('Confirmed by the host')).toBeInTheDocument()
+    expect(screen.getByText('Host maximum').nextElementSibling).toHaveTextContent('Set on this host: run running-man-worker limit <n> on the host.')
+    expect(document.body).not.toHaveTextContent(/\bMac\b/)
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
+    expect(screen.getByRole('note', { name: 'Runner isolation' })).toHaveTextContent('Whether runners on this host can reach each other')
+    fireEvent.click(button('Set capacity'))
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/hosts/host_2/offerings/linux%2Fx64%2Fdocker-container/capacity', { method: 'PUT', body: '{"target":2}' }))
   })
 })
 
 describe('CapacityCard holds', () => {
   it('shows the cause, the recovery action and Retry now, and desired beside confirmed', async () => {
-    vi.mocked(apiFetch).mockResolvedValue(snapshot({ capacity: capacityView() }))
+    vi.mocked(apiFetch).mockResolvedValue(withCapacity({}))
     render(
-      <WithState initial={snapshot({
-        capacity: capacityView({
+      <WithState initial={withCapacity({
           status: 'needs_action', enabled: true, agreement: 'unconfirmed',
           hold: { reason: 'The image is not ARM64.', kind: 'image', code: 'image_not_arm64', detail: 'linux/amd64', since: 1, action: 'Choose an ARM64 image.' },
-        }),
-      })}>
-        <CapacityCard />
+        })}>
+        <First />
       </WithState>,
     )
     expect(screen.getByText('Choose an ARM64 image.')).toBeInTheDocument()
     expect(screen.getByText('Observed: linux/amd64')).toBeInTheDocument()
     expect(screen.getByText(/unconfirmed/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Retry now' }))
-    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/capacity/retry', { method: 'POST' }))
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith(`${BASE}/retry`, { method: 'POST' }))
   })
 })

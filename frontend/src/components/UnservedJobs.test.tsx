@@ -18,8 +18,8 @@ describe('the list of waiting jobs', () => {
         title="Jobs waiting more than two minutes"
         empty="None."
         jobs={[
-          { jobId: 1, labels: ['self-hosted', 'linux', 'ARM64', 'running-man-mac'], askedFor: 'own', askedForName: null, workflowName: 'ci', since: NOW - 7_500_000, waitedMs: 7_500_000, url: 'https://github.com/octo/private-repo/actions/runs/1/job/1' },
-          { jobId: 2, labels: ['gone'], askedFor: 'dst:dst_removed', askedForName: null, workflowName: 'old', since: NOW, waitedMs: 130_000, url: null },
+          { jobId: 1, labels: ['self-hosted', 'linux', 'ARM64', 'running-man-mac'], askedFor: 'own', askedForName: null, workflowName: 'ci', since: NOW - 7_500_000, waitedMs: 7_500_000, url: 'https://github.com/octo/private-repo/actions/runs/1/job/1', eligible: [], noHostOffers: false },
+          { jobId: 2, labels: ['gone'], askedFor: 'dst:dst_removed', askedForName: null, workflowName: 'old', since: NOW, waitedMs: 130_000, url: null, eligible: [], noHostOffers: false },
         ]}
       />
     )

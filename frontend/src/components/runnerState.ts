@@ -4,17 +4,17 @@ import type { RunnerOutcome, RunnerView } from '../../../shared/snapshot'
 export function cleanupLeft(runner: Pick<RunnerView, 'containerRemoved' | 'registrationRetired' | 'endedAt'>): string[] {
   if (runner.endedAt === null) return []
   const left: string[] = []
-  if (runner.containerRemoved === false) left.push('container on the Mac')
+  if (runner.containerRemoved === false) left.push('container on its host')
   if (runner.registrationRetired === false) left.push('runner registration in GitHub')
   return left
 }
 
-/** The runner has ended, but the Mac never reported whether its container is gone. */
+/** The runner has ended, but its host never reported whether its container is gone. */
 export function containerUnconfirmed(runner: Pick<RunnerView, 'containerRemoved' | 'endedAt'>): boolean {
   return runner.endedAt !== null && runner.containerRemoved === null
 }
 
-export const CONTAINER_UNCONFIRMED = 'The Mac has not confirmed that the container is gone.'
+export const CONTAINER_UNCONFIRMED = 'Its host has not confirmed that the container is gone.'
 
 /** How the runner itself ended. Never the job's result. */
 export const OUTCOMES: Record<RunnerOutcome, string> = {

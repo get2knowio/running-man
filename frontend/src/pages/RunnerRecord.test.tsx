@@ -30,7 +30,7 @@ function show(older: Partial<RunnerView>) {
 describe('RunnerRecord', () => {
   it('retries the cleanup of a runner that is no longer the latest', async () => {
     await show({ containerRemoved: false })
-    expect(screen.getByRole('alert')).toHaveTextContent('container on the Mac')
+    expect(screen.getByRole('alert')).toHaveTextContent('container on its host')
     fireEvent.click(screen.getByRole('button', { name: 'Retry cleanup' }))
     await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/runners/rnr_old/cleanup', { method: 'POST' }))
   })
@@ -57,7 +57,7 @@ describe('RunnerRecord', () => {
     const run = { known: true, runId: 11, jobId: 22, url: 'https://github.test/runs/11', conclusion: null } as const
     await show({ state: 'failed', display: 'failed', interruption: { interrupted: true, cause: 'mac_sleep', at: 2, run } })
     expect(screen.getByText('job interrupted')).toBeInTheDocument()
-    expect(screen.getByText(/because the Mac was asleep/)).toBeInTheDocument()
+    expect(screen.getByText(/because the host was asleep/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Run 11' })).toHaveAttribute('href', 'https://github.test/runs/11')
     // It only links: nothing here runs a job again.
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Sign out'])

@@ -1,12 +1,14 @@
 import { useState, type FormEvent } from 'react'
-import type { Snapshot } from '../../../shared/snapshot'
+import type { HostView, Snapshot } from '../../../shared/snapshot'
 import { ApiError, apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
+import { hostNoun } from './hostText'
 import Modal from './Modal'
 
 const WORD = 'REVOKE'
 
-export default function RevokeDialog({ busy, onClose }: { busy: string[]; onClose: () => void }) {
+/** Revokes one host. No other host's credential, pool or runner is touched. */
+export default function RevokeDialog({ host, busy, onClose }: { host: HostView; busy: string[]; onClose: () => void }) {
   const { apply } = useAppState()
   const [typed, setTyped] = useState('')
   /** The server may know of a job this page does not. */
@@ -20,7 +22,7 @@ export default function RevokeDialog({ busy, onClose }: { busy: string[]; onClos
     setError(null)
     setSending(true)
     try {
-      apply(await apiFetch<Snapshot>('/api/host/revoke', { method: 'POST', body: JSON.stringify({ confirm: true, confirmBusy: running }) }))
+      apply(await apiFetch<Snapshot>(`/api/hosts/${host.id}/revoke`, { method: 'POST', body: JSON.stringify({ confirm: true, confirmBusy: running }) }))
       onClose()
       return
     } catch (e) {
@@ -31,10 +33,10 @@ export default function RevokeDialog({ busy, onClose }: { busy: string[]; onClos
   }
 
   return (
-    <Modal label="Revoke this Mac?" role="alertdialog">
+    <Modal label={`Revoke ${host.name}?`} role="alertdialog">
       <p>
-        Its credential stops working at once, the pool is stopped and its idle runners are withdrawn from GitHub. Its
-        containers stay until someone removes them on the Mac. This cannot be undone.
+        Its credential stops working at once, nothing more is started on it and its idle runners are withdrawn from GitHub. Its
+        containers stay until someone removes them on the {hostNoun(host)}. This cannot be undone. Other hosts keep serving.
       </p>
       {running && (
         <p className="message message-warning message-flush">

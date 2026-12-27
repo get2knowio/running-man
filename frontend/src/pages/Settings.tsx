@@ -15,9 +15,10 @@ interface Repo {
   account?: string
 }
 
-/** Why the repository, label and image cannot change now, or null. */
-function lockedReason({ capacity, runners }: Snapshot): string | null {
-  if (capacity?.enabled) return 'Drain the pool first, then change this.'
+/** Why the repository and the image cannot change now, or null. They are one for every host, so every host must be drained. */
+function lockedReason({ hosts, runners }: Snapshot): string | null {
+  const started = hosts.filter((host) => host.offerings.some((offering) => offering.capacity?.enabled))
+  if (started.length > 0) return `Drain ${started.map((host) => host.name).join(', ')} first, then change this. It is the same for every host.`
   if (runners.length > 0) return 'Wait until every runner has been removed. The dashboard shows what is still awaited.'
   return null
 }
@@ -105,7 +106,6 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
 }
 
 function RunnerSettings({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: (snapshot: Snapshot) => void }) {
-  const [label, setLabel] = useState(snapshot.settings.deploymentLabel)
   const [image, setImage] = useState(snapshot.settings.runnerImage)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
   const reason = lockedReason(snapshot)
@@ -115,7 +115,7 @@ function RunnerSettings({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: (s
     event.preventDefault()
     setMessage(null)
     try {
-      onSaved(await apiFetch<Snapshot>('/api/settings', { method: 'PUT', body: JSON.stringify({ deploymentLabel: label, runnerImage: image }) }))
+      onSaved(await apiFetch<Snapshot>('/api/settings', { method: 'PUT', body: JSON.stringify({ runnerImage: image }) }))
       setMessage({ ok: true, text: 'Saved.' })
     } catch (e) {
       setMessage({ ok: false, text: errorText(e) })
@@ -127,15 +127,11 @@ function RunnerSettings({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: (s
       <h2 className="section-title">Runner</h2>
       {reason && <p className="message message-info message-flush">{reason}</p>}
       {message && <p className={`message message-flush ${message.ok ? 'message-info' : 'message-error'}`} role="alert">{message.text}</p>}
-      <label className="field">
-        <span>Deployment label</span>
-        <input className="input mono" value={label} disabled={locked} onChange={(e) => setLabel(e.target.value)} />
-        <small>Added to self-hosted, linux and ARM64.</small>
-      </label>
+      <p>Each host has its own label, edited on its card on the dashboard.</p>
       <label className="field">
         <span>Runner image</span>
         <input className="input mono" value={image} disabled={locked} onChange={(e) => setImage(e.target.value)} />
-        <small>Verified on the Mac as linux/arm64 before every start.</small>
+        <small>The same for every host. Each host verifies it for its own architecture before every start; a host the image has no build for is held.</small>
       </label>
       <div><button type="submit" className="button button-primary" disabled={locked}>Save</button></div>
     </form>
@@ -161,13 +157,13 @@ export default function Settings() {
                 <InstallationsSection connected={github.connected} appCreated={github.appCreated} owner={github.owner} />
                 {github.connected && <RepositoryPicker snapshot={snapshot} onSaved={apply} />}
                 <RunnerSettings snapshot={snapshot} onSaved={apply} />
-                {github.connected && snapshot.repo && <CloudSettings stamp={`${snapshot.repo.id}:${snapshot.cloud?.access ?? ''}:${snapshot.settings.deploymentLabel}`} />}
+                {github.connected && snapshot.repo && <CloudSettings stamp={`${snapshot.repo.id}:${snapshot.cloud?.access ?? ''}:${snapshot.hosts.map((host) => host.deploymentLabel).join(',')}`} />}
               </>
             )}
           </div>
           <aside className="form-aside">
             <h2>Credentials stay here</h2>
-            <p>The App's private key is encrypted on this server. The Mac only ever receives a single-use configuration for one runner.</p>
+            <p>The App's private key is encrypted on this server. A host only ever receives a single-use configuration for one runner.</p>
             <p>A read-only token for GitHub's billing figures and a credential for a usage address can be stored too. Both are encrypted here, tried once before they are kept, and never shown again.</p>
             <p>An App created before 0.5.0 lacks the permission for the cloud switch. It can be added in GitHub without re-creating the App: see GitHub App installations.</p>
           </aside>

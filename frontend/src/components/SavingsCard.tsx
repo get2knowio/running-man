@@ -19,6 +19,17 @@ export default function SavingsCard({ own, repository }: { own: OwnRunnerSpend; 
           Jobs of {repository ?? 'the connected repository'} that ran on runners this server started, each rounded up to a whole minute.
           {' '}{observationText(own.completeSince, own.behindSince)}
         </p>
+        {own.byHost.length > 0 && (
+          <ul aria-label="By host">
+            {own.byHost.map((line) => (
+              <li key={line.hostId}>
+                {line.name}{line.revoked ? ' (revoked)' : ''}: {line.jobs} {line.jobs === 1 ? 'job' : 'jobs'}, {formatMinutes(line.minutes)}
+                {line.savingMicros !== null && ` · ${formatMoney(line.savingMicros)} at the declared rate`}
+              </li>
+            ))}
+          </ul>
+        )}
+        {own.byHost.length > 0 && <p>A job is counted for the host whose runner ran it, by that runner’s record and never by its labels.</p>}
         {own.savingMicros !== null && own.comparison ? (
           <p role="status">
             Estimate: at the rate you declared for {own.comparison.name} ({formatRate(own.comparison.rateMicrosPerMinute ?? 0)}), these minutes would have cost <strong>{formatMoney(own.savingMicros)}</strong>. This is an estimate, not a bill avoided: the other runners may be faster or slower.

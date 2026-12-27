@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { apiFetch } from '../api/client'
-import { capacityView, cloudView, installationsView, runnerView, snapshot } from '../test/fixtures'
+import { capacityView, cloudView, hostView, installationsView, linuxHost, runnerView, snapshot, x64Offering } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import Settings from './Settings'
 
@@ -39,7 +39,7 @@ describe('Settings', () => {
   })
 
   it.each([
-    ['the pool is started', { capacity: capacityView({ enabled: true }) }, /drain the pool first/i],
+    ['a host is started', { hosts: [hostView({ capacity: capacityView({ enabled: true }) })] }, /Drain Build Mac first, then change this\. It is the same for every host\./],
     ['runners are still being removed', { runners: [runnerView()] }, /until every runner has been removed/i],
   ])('refuses changes while %s and says what to do', async (_name, overrides, text) => {
     vi.mocked(apiFetch).mockImplementation(async () => [{ id: 1, fullName: 'octo/private-repo' }])
@@ -47,6 +47,24 @@ describe('Settings', () => {
     await screen.findByRole('option', { name: 'octo/private-repo' })
     expect(screen.getAllByText(text).length).toBeGreaterThan(0)
     for (const name of ['Use this repository', 'Save']) expect(screen.getByRole('button', { name })).toBeDisabled()
+  })
+
+  it('sets the runner image only: a label belongs to a host and is set on its card', async () => {
+    await show([{ id: 1, fullName: 'octo/private-repo' }])
+    expect(screen.queryByLabelText(/label/i)).toBeNull()
+    expect(screen.getByText(/Each host has its own label/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/Runner image/), { target: { value: 'ghcr.io/octo/runner:2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/settings', { method: 'PUT', body: JSON.stringify({ runnerImage: 'ghcr.io/octo/runner:2' }) }))
+  })
+
+  it('refuses changes while any host is started, and names them all', async () => {
+    vi.mocked(apiFetch).mockImplementation(async () => [{ id: 1, fullName: 'octo/private-repo' }])
+    const started = { capacity: capacityView({ enabled: true }) }
+    render(<WithState initial={snapshot({ hosts: [hostView(started), linuxHost({ offerings: [x64Offering(started)] }), hostView({ id: 'host_3', name: 'idle-one' })] })}><Settings /></WithState>)
+    await screen.findByRole('option', { name: 'octo/private-repo' })
+    expect(screen.getAllByText('Drain Build Mac, rack-01 first, then change this. It is the same for every host.').length).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 
   it('keeps one way to save the runner settings and one repository picker, whatever the new sections show', async () => {
