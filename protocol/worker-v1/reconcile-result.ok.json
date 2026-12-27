@@ -1,0 +1,23 @@
+{
+  "name": "reconcile-result.ok",
+  "description": "What the Mac did about the decisions.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/reconcile/<RECONCILIATION_1>/result",
+    "headers": {
+      "authorization": "Bearer <HOST_TOKEN>",
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "removed": [],
+      "inventoryOk": true,
+      "containers": [],
+      "networks": []
+    }
+  },
+  "response": {
+    "status": 204,
+    "body": null
+  }
+}

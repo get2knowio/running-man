@@ -1,0 +1,23 @@
+{
+  "name": "reconcile-result.after-wake",
+  "description": "Closing the reconciliation after the wake.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/reconcile/<RECONCILIATION_2>/result",
+    "headers": {
+      "authorization": "Bearer <HOST_TOKEN>",
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "removed": [],
+      "inventoryOk": true,
+      "containers": [],
+      "networks": []
+    }
+  },
+  "response": {
+    "status": 204,
+    "body": null
+  }
+}

@@ -1,0 +1,31 @@
+[package]
+name = "rm-engine"
+description = "Everything the worker's loop does: measure, poll, launch, reconcile, report, clean up."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rm-protocol.workspace = true
+rm-platform.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+rustls-pemfile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+webpki-roots.workspace = true
+
+[dev-dependencies]
+rm-testing.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

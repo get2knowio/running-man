@@ -1,0 +1,26 @@
+{
+  "name": "reconcile-result.superseded",
+  "description": "A result for a reconciliation that is not the open one.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/reconcile/rec_0000000000000000/result",
+    "headers": {
+      "authorization": "Bearer <HOST_TOKEN>",
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "removed": [],
+      "inventoryOk": true,
+      "containers": [],
+      "networks": []
+    }
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "error": "unknown_reconciliation",
+      "message": "No such reconciliation."
+    }
+  }
+}

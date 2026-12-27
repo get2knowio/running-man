@@ -1,0 +1,408 @@
+[
+  {
+    "function": "reconnectDelay",
+    "source": "shared/recovery.ts#reconnectDelay",
+    "cases": [
+      {
+        "name": "0 failure(s), random 0",
+        "input": {
+          "failures": 0,
+          "random": 0
+        },
+        "expected": 1000
+      },
+      {
+        "name": "0 failure(s), random 0.25",
+        "input": {
+          "failures": 0,
+          "random": 0.25
+        },
+        "expected": 1000
+      },
+      {
+        "name": "0 failure(s), random 0.5",
+        "input": {
+          "failures": 0,
+          "random": 0.5
+        },
+        "expected": 1000
+      },
+      {
+        "name": "0 failure(s), random 0.75",
+        "input": {
+          "failures": 0,
+          "random": 0.75
+        },
+        "expected": 1100
+      },
+      {
+        "name": "0 failure(s), random 0.999999",
+        "input": {
+          "failures": 0,
+          "random": 0.999999
+        },
+        "expected": 1200
+      },
+      {
+        "name": "1 failure(s), random 0",
+        "input": {
+          "failures": 1,
+          "random": 0
+        },
+        "expected": 1000
+      },
+      {
+        "name": "1 failure(s), random 0.25",
+        "input": {
+          "failures": 1,
+          "random": 0.25
+        },
+        "expected": 1000
+      },
+      {
+        "name": "1 failure(s), random 0.5",
+        "input": {
+          "failures": 1,
+          "random": 0.5
+        },
+        "expected": 1000
+      },
+      {
+        "name": "1 failure(s), random 0.75",
+        "input": {
+          "failures": 1,
+          "random": 0.75
+        },
+        "expected": 1100
+      },
+      {
+        "name": "1 failure(s), random 0.999999",
+        "input": {
+          "failures": 1,
+          "random": 0.999999
+        },
+        "expected": 1200
+      },
+      {
+        "name": "2 failure(s), random 0",
+        "input": {
+          "failures": 2,
+          "random": 0
+        },
+        "expected": 1600
+      },
+      {
+        "name": "2 failure(s), random 0.25",
+        "input": {
+          "failures": 2,
+          "random": 0.25
+        },
+        "expected": 1800
+      },
+      {
+        "name": "2 failure(s), random 0.5",
+        "input": {
+          "failures": 2,
+          "random": 0.5
+        },
+        "expected": 2000
+      },
+      {
+        "name": "2 failure(s), random 0.75",
+        "input": {
+          "failures": 2,
+          "random": 0.75
+        },
+        "expected": 2200
+      },
+      {
+        "name": "2 failure(s), random 0.999999",
+        "input": {
+          "failures": 2,
+          "random": 0.999999
+        },
+        "expected": 2400
+      },
+      {
+        "name": "3 failure(s), random 0",
+        "input": {
+          "failures": 3,
+          "random": 0
+        },
+        "expected": 3200
+      },
+      {
+        "name": "3 failure(s), random 0.25",
+        "input": {
+          "failures": 3,
+          "random": 0.25
+        },
+        "expected": 3600
+      },
+      {
+        "name": "3 failure(s), random 0.5",
+        "input": {
+          "failures": 3,
+          "random": 0.5
+        },
+        "expected": 4000
+      },
+      {
+        "name": "3 failure(s), random 0.75",
+        "input": {
+          "failures": 3,
+          "random": 0.75
+        },
+        "expected": 4400
+      },
+      {
+        "name": "3 failure(s), random 0.999999",
+        "input": {
+          "failures": 3,
+          "random": 0.999999
+        },
+        "expected": 4800
+      },
+      {
+        "name": "4 failure(s), random 0",
+        "input": {
+          "failures": 4,
+          "random": 0
+        },
+        "expected": 6400
+      },
+      {
+        "name": "4 failure(s), random 0.25",
+        "input": {
+          "failures": 4,
+          "random": 0.25
+        },
+        "expected": 7200
+      },
+      {
+        "name": "4 failure(s), random 0.5",
+        "input": {
+          "failures": 4,
+          "random": 0.5
+        },
+        "expected": 8000
+      },
+      {
+        "name": "4 failure(s), random 0.75",
+        "input": {
+          "failures": 4,
+          "random": 0.75
+        },
+        "expected": 8800
+      },
+      {
+        "name": "4 failure(s), random 0.999999",
+        "input": {
+          "failures": 4,
+          "random": 0.999999
+        },
+        "expected": 9600
+      },
+      {
+        "name": "5 failure(s), random 0",
+        "input": {
+          "failures": 5,
+          "random": 0
+        },
+        "expected": 12800
+      },
+      {
+        "name": "5 failure(s), random 0.25",
+        "input": {
+          "failures": 5,
+          "random": 0.25
+        },
+        "expected": 14400
+      },
+      {
+        "name": "5 failure(s), random 0.5",
+        "input": {
+          "failures": 5,
+          "random": 0.5
+        },
+        "expected": 16000
+      },
+      {
+        "name": "5 failure(s), random 0.75",
+        "input": {
+          "failures": 5,
+          "random": 0.75
+        },
+        "expected": 17600
+      },
+      {
+        "name": "5 failure(s), random 0.999999",
+        "input": {
+          "failures": 5,
+          "random": 0.999999
+        },
+        "expected": 19200
+      },
+      {
+        "name": "6 failure(s), random 0",
+        "input": {
+          "failures": 6,
+          "random": 0
+        },
+        "expected": 24000
+      },
+      {
+        "name": "6 failure(s), random 0.25",
+        "input": {
+          "failures": 6,
+          "random": 0.25
+        },
+        "expected": 27000
+      },
+      {
+        "name": "6 failure(s), random 0.5",
+        "input": {
+          "failures": 6,
+          "random": 0.5
+        },
+        "expected": 30000
+      },
+      {
+        "name": "6 failure(s), random 0.75",
+        "input": {
+          "failures": 6,
+          "random": 0.75
+        },
+        "expected": 30000
+      },
+      {
+        "name": "6 failure(s), random 0.999999",
+        "input": {
+          "failures": 6,
+          "random": 0.999999
+        },
+        "expected": 30000
+      },
+      {
+        "name": "7 failure(s), random 0",
+        "input": {
+          "failures": 7,
+          "random": 0
+        },
+        "expected": 24000
+      },
+      {
+        "name": "7 failure(s), random 0.25",
+        "input": {
+          "failures": 7,
+          "random": 0.25
+        },
+        "expected": 27000
+      },
+      {
+        "name": "7 failure(s), random 0.5",
+        "input": {
+          "failures": 7,
+          "random": 0.5
+        },
+        "expected": 30000
+      },
+      {
+        "name": "7 failure(s), random 0.75",
+        "input": {
+          "failures": 7,
+          "random": 0.75
+        },
+        "expected": 30000
+      },
+      {
+        "name": "7 failure(s), random 0.999999",
+        "input": {
+          "failures": 7,
+          "random": 0.999999
+        },
+        "expected": 30000
+      },
+      {
+        "name": "30 failure(s), random 0",
+        "input": {
+          "failures": 30,
+          "random": 0
+        },
+        "expected": 24000
+      },
+      {
+        "name": "30 failure(s), random 0.25",
+        "input": {
+          "failures": 30,
+          "random": 0.25
+        },
+        "expected": 27000
+      },
+      {
+        "name": "30 failure(s), random 0.5",
+        "input": {
+          "failures": 30,
+          "random": 0.5
+        },
+        "expected": 30000
+      },
+      {
+        "name": "30 failure(s), random 0.75",
+        "input": {
+          "failures": 30,
+          "random": 0.75
+        },
+        "expected": 30000
+      },
+      {
+        "name": "30 failure(s), random 0.999999",
+        "input": {
+          "failures": 30,
+          "random": 0.999999
+        },
+        "expected": 30000
+      },
+      {
+        "name": "100 failure(s), random 0",
+        "input": {
+          "failures": 100,
+          "random": 0
+        },
+        "expected": 24000
+      },
+      {
+        "name": "100 failure(s), random 0.25",
+        "input": {
+          "failures": 100,
+          "random": 0.25
+        },
+        "expected": 27000
+      },
+      {
+        "name": "100 failure(s), random 0.5",
+        "input": {
+          "failures": 100,
+          "random": 0.5
+        },
+        "expected": 30000
+      },
+      {
+        "name": "100 failure(s), random 0.75",
+        "input": {
+          "failures": 100,
+          "random": 0.75
+        },
+        "expected": 30000
+      },
+      {
+        "name": "100 failure(s), random 0.999999",
+        "input": {
+          "failures": 100,
+          "random": 0.999999
+        },
+        "expected": 30000
+      }
+    ]
+  }
+]

@@ -1,0 +1,31 @@
+{
+  "name": "pair.refused",
+  "description": "A pairing code the server does not know.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/pair",
+    "headers": {
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "code": "not-a-pairing-code",
+      "host": {
+        "displayName": "Build-Mac.local",
+        "hardwareIdHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "model": "Mac14,12",
+        "chip": "Apple M2",
+        "osVersion": "15.1",
+        "hwArch": "arm64",
+        "workerVersion": "<VERSION>"
+      }
+    }
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "error": "pairing_invalid",
+      "message": "That pairing code is not valid."
+    }
+  }
+}

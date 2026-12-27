@@ -1,0 +1,80 @@
+{
+  "name": "reconcile.wake",
+  "description": "After a sleep, with the running container and an outcome kept meanwhile.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/reconcile",
+    "headers": {
+      "authorization": "Bearer <HOST_TOKEN>",
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "workerVersion": "<VERSION>",
+      "sessionId": "fixture-session-0001",
+      "cause": "wake",
+      "gapMs": 600000,
+      "maxRunners": 2,
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2"
+      },
+      "engine": {
+        "facts": {
+          "contextName": "desktop-linux",
+          "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+          "dockerHostEnv": null,
+          "osType": "linux",
+          "architecture": "aarch64",
+          "serverVersion": "29.1.0"
+        },
+        "errors": []
+      },
+      "inventoryOk": true,
+      "containers": [
+        {
+          "runnerId": "<RUNNER_1>",
+          "containerId": "0123456789abcdef",
+          "state": "running",
+          "hostLabel": "<HOST_ID>"
+        }
+      ],
+      "networks": [
+        {
+          "runnerId": "<RUNNER_1>",
+          "networkId": "fedcba9876543210"
+        }
+      ],
+      "launching": [],
+      "journal": [
+        {
+          "runnerId": "rnr_0000000000000000",
+          "event": {
+            "type": "container_exited",
+            "exitCode": null
+          },
+          "at": 1700000000000
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "reconciliationId": "<RECONCILIATION_2>",
+      "state": "in_progress",
+      "decisions": [
+        {
+          "runnerId": "<RUNNER_1>",
+          "action": "keep",
+          "reason": "registered and running"
+        }
+      ],
+      "cancelled": [],
+      "journalAccepted": 0
+    }
+  }
+}

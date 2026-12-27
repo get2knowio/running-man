@@ -1,0 +1,21 @@
+{
+  "name": "events.declined",
+  "description": "Sent instead of a claim: the Mac is at its own maximum.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/runners/<RUNNER_2>/events",
+    "headers": {
+      "authorization": "Bearer <HOST_TOKEN>",
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "type": "declined",
+      "reason": "local_limit"
+    }
+  },
+  "response": {
+    "status": 204,
+    "body": null
+  }
+}

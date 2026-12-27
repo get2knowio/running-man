@@ -1,0 +1,63 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/rm-protocol",
+  "crates/rm-platform",
+  "crates/rm-engine",
+  "crates/rm-cli",
+  "crates/rm-app",
+  "crates/rm-testing",
+]
+# The interface needs a desktop toolkit; `cargo test` on Linux must not.
+default-members = [
+  "crates/rm-protocol",
+  "crates/rm-platform",
+  "crates/rm-engine",
+  "crates/rm-cli",
+  "crates/rm-testing",
+]
+
+[workspace.package]
+# Equal to package.json, which is the version of record (tests on both sides).
+version = "0.5.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+rm-protocol = { path = "crates/rm-protocol" }
+rm-platform = { path = "crates/rm-platform" }
+rm-engine = { path = "crates/rm-engine" }
+rm-cli = { path = "crates/rm-cli" }
+rm-testing = { path = "crates/rm-testing" }
+async-trait = "0.1"
+base64 = "0.22"
+getrandom = "0.3"
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-pemfile = "2"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt", "time", "process", "signal", "net", "io-util", "macros", "sync"] }
+tokio-util = { version = "0.7", default-features = false }
+url = "2"
+webpki-roots = "1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1

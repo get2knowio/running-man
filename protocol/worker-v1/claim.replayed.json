@@ -1,0 +1,58 @@
+{
+  "name": "claim.replayed",
+  "description": "The same claim again: the configuration is not handed over twice.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/runners/<RUNNER_1>/claim",
+    "headers": {
+      "authorization": "Bearer <HOST_TOKEN>",
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "sessionId": "fixture-session-0001",
+      "launchId": "<LAUNCH_1>",
+      "verification": {
+        "host": {
+          "hwOptionalArm64": "1",
+          "unameM": "arm64",
+          "procTranslated": "0",
+          "processArch": "arm64",
+          "chip": "Apple M2"
+        },
+        "engine": {
+          "contextName": "desktop-linux",
+          "endpoint": "unix:///Users/someone/.docker/run/docker.sock",
+          "dockerHostEnv": null,
+          "osType": "linux",
+          "architecture": "aarch64",
+          "serverVersion": "29.1.0"
+        },
+        "image": {
+          "ref": "ghcr.io/actions/actions-runner:latest",
+          "present": true,
+          "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "repoDigests": [
+            "ghcr.io/actions/actions-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ],
+          "os": "linux",
+          "architecture": "arm64",
+          "pullError": null
+        },
+        "runnerBinary": {
+          "path": "/home/runner/bin/Runner.Listener",
+          "containerUnameM": "aarch64",
+          "elfMachine": "b7 00"
+        },
+        "errors": []
+      }
+    }
+  },
+  "response": {
+    "status": 409,
+    "body": {
+      "error": "launch_already_claimed",
+      "message": "This launch configuration has already been claimed."
+    }
+  }
+}

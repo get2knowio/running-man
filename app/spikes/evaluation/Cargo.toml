@@ -1,0 +1,35 @@
+# The evaluation gate's throw-away programs (specs/007-worker-menu-bar-app,
+# tasks T008–T010). A workspace of its own: nothing here is product code, the
+# interface libraries stay out of the product's lock file, and the whole
+# directory is deleted once the gate is recorded (T011).
+[workspace]
+resolver = "3"
+members = ["native", "engine", "app"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+eval-native = { path = "native" }
+rm-protocol = { path = "../../crates/rm-protocol" }
+rm-platform = { path = "../../crates/rm-platform" }
+rm-engine = { path = "../../crates/rm-engine" }
+rm-testing = { path = "../../crates/rm-testing" }
+libc = "0.2"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+dbg_macro = "deny"
+
+# What the idle measurement (E-08) is made with. No link-time optimisation:
+# the build is made on a Mac or a CI runner for one use.
+[profile.release]
+opt-level = "s"
+strip = true
+panic = "abort"

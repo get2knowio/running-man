@@ -1,0 +1,24 @@
+{
+  "name": "events.unknown-runner",
+  "description": "An event about a runner the server never made.",
+  "request": {
+    "method": "POST",
+    "path": "/worker/v1/runners/rnr_0000000000000000/events",
+    "headers": {
+      "authorization": "Bearer <HOST_TOKEN>",
+      "content-type": "application/json",
+      "x-running-man-worker": "<VERSION>"
+    },
+    "body": {
+      "type": "container_exited",
+      "exitCode": 0
+    }
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "error": "unknown_runner",
+      "message": "No such runner."
+    }
+  }
+}

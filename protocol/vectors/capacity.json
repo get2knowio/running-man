@@ -1,0 +1,65 @@
+[
+  {
+    "function": "isSlotCount",
+    "source": "shared/capacity.ts#isSlotCount",
+    "cases": [
+      {
+        "name": "one",
+        "input": 1,
+        "expected": true
+      },
+      {
+        "name": "eight",
+        "input": 8,
+        "expected": true
+      },
+      {
+        "name": "zero",
+        "input": 0,
+        "expected": false
+      },
+      {
+        "name": "nine",
+        "input": 9,
+        "expected": false
+      },
+      {
+        "name": "a fraction",
+        "input": 1.5,
+        "expected": false
+      },
+      {
+        "name": "a whole number written as a fraction",
+        "input": 2,
+        "expected": true
+      },
+      {
+        "name": "negative",
+        "input": -1,
+        "expected": false
+      },
+      {
+        "name": "a string",
+        "input": "3",
+        "expected": false
+      },
+      {
+        "name": "null",
+        "input": null,
+        "expected": false
+      },
+      {
+        "name": "true",
+        "input": true,
+        "expected": false
+      },
+      {
+        "name": "an array",
+        "input": [
+          1
+        ],
+        "expected": false
+      }
+    ]
+  }
+]

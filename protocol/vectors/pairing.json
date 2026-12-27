@@ -1,0 +1,730 @@
+[
+  {
+    "function": "decodePairingToken",
+    "source": "shared/protocol.ts#decodePairingToken",
+    "cases": [
+      {
+        "name": "a token",
+        "input": "rmpair1.eyJ1cmwiOiJodHRwczovL3JtLmV4YW1wbGUuY29tIiwiY29kZSI6ImFiYzEyMyJ9",
+        "expected": {
+          "ok": {
+            "url": "https://rm.example.com",
+            "code": "abc123"
+          }
+        }
+      },
+      {
+        "name": "a loopback token",
+        "input": "rmpair1.eyJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjMwMDAiLCJjb2RlIjoieHl6In0",
+        "expected": {
+          "ok": {
+            "url": "http://127.0.0.1:3000",
+            "code": "xyz"
+          }
+        }
+      },
+      {
+        "name": "no prefix",
+        "input": "eyJ1cmwiOiJodHRwczovL3giLCJjb2RlIjoiYyJ9",
+        "expected": {
+          "error": "Not a valid Running Man pairing token."
+        }
+      },
+      {
+        "name": "another prefix",
+        "input": "rmpair2.eyJ1cmwiOiJodHRwczovL3giLCJjb2RlIjoiYyJ9",
+        "expected": {
+          "error": "Not a valid Running Man pairing token."
+        }
+      },
+      {
+        "name": "nothing after the prefix",
+        "input": "rmpair1.",
+        "expected": {
+          "error": "Not a valid Running Man pairing token."
+        }
+      },
+      {
+        "name": "characters outside the alphabet",
+        "input": "rmpair1.ab+/=",
+        "expected": {
+          "error": "Not a valid Running Man pairing token."
+        }
+      },
+      {
+        "name": "not JSON",
+        "input": "rmpair1.bm90IGpzb24",
+        "expected": {
+          "error": "Not a valid Running Man pairing token."
+        }
+      },
+      {
+        "name": "a JSON string",
+        "input": "rmpair1.InRleHQi",
+        "expected": {
+          "error": "Not a valid Running Man pairing token."
+        }
+      },
+      {
+        "name": "a JSON null",
+        "input": "rmpair1.bnVsbA",
+        "expected": {
+          "error": "Not a valid Running Man pairing token."
+        }
+      },
+      {
+        "name": "an array",
+        "input": "rmpair1.WzEsMl0",
+        "expected": {
+          "error": "Not a valid Running Man pairing token."
+        }
+      },
+      {
+        "name": "no code",
+        "input": "rmpair1.eyJ1cmwiOiJodHRwczovL3gifQ",
+        "expected": {
+          "error": "Not a valid Running Man pairing token."
+        }
+      },
+      {
+        "name": "an empty url",
+        "input": "rmpair1.eyJ1cmwiOiIiLCJjb2RlIjoiYyJ9",
+        "expected": {
+          "error": "Not a valid Running Man pairing token."
+        }
+      },
+      {
+        "name": "a numeric code",
+        "input": "rmpair1.eyJ1cmwiOiJodHRwczovL3giLCJjb2RlIjo1fQ",
+        "expected": {
+          "error": "Not a valid Running Man pairing token."
+        }
+      },
+      {
+        "name": "extra keys are dropped",
+        "input": "rmpair1.eyJ1cmwiOiJodHRwczovL3giLCJjb2RlIjoiYyIsIm1vcmUiOjF9",
+        "expected": {
+          "ok": {
+            "url": "https://x",
+            "code": "c"
+          }
+        }
+      },
+      {
+        "name": "non-ASCII in the url",
+        "input": "rmpair1.eyJ1cmwiOiJodHRwczovL2V4w6RtcGxlLmNvbSIsImNvZGUiOiLDpyJ9",
+        "expected": {
+          "ok": {
+            "url": "https://exämple.com",
+            "code": "ç"
+          }
+        }
+      },
+      {
+        "name": "a length base64 cannot have",
+        "input": "rmpair1.eyJ1cmwiOiJodHRwczovL3giLCJjb2RlIjoiYyJ9A",
+        "expected": {
+          "ok": {
+            "url": "https://x",
+            "code": "c"
+          }
+        }
+      },
+      {
+        "name": "a trailing newline",
+        "input": "rmpair1.eyJ1cmwiOiJodHRwczovL3giLCJjb2RlIjoiYyJ9\n",
+        "expected": {
+          "error": "Not a valid Running Man pairing token."
+        }
+      }
+    ]
+  },
+  {
+    "function": "isSecureServerUrl",
+    "source": "shared/protocol.ts#isSecureServerUrl",
+    "cases": [
+      {
+        "name": "https://rm.example.com without the flag",
+        "input": {
+          "url": "https://rm.example.com",
+          "allowInsecureLoopback": false
+        },
+        "expected": true
+      },
+      {
+        "name": "https://rm.example.com with the flag",
+        "input": {
+          "url": "https://rm.example.com",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      },
+      {
+        "name": "HTTPS://RM.EXAMPLE.COM/path without the flag",
+        "input": {
+          "url": "HTTPS://RM.EXAMPLE.COM/path",
+          "allowInsecureLoopback": false
+        },
+        "expected": true
+      },
+      {
+        "name": "HTTPS://RM.EXAMPLE.COM/path with the flag",
+        "input": {
+          "url": "HTTPS://RM.EXAMPLE.COM/path",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      },
+      {
+        "name": "http://rm.example.com without the flag",
+        "input": {
+          "url": "http://rm.example.com",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "http://rm.example.com with the flag",
+        "input": {
+          "url": "http://rm.example.com",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "http://localhost:3000 without the flag",
+        "input": {
+          "url": "http://localhost:3000",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "http://localhost:3000 with the flag",
+        "input": {
+          "url": "http://localhost:3000",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      },
+      {
+        "name": "http://127.0.0.1:3000 without the flag",
+        "input": {
+          "url": "http://127.0.0.1:3000",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "http://127.0.0.1:3000 with the flag",
+        "input": {
+          "url": "http://127.0.0.1:3000",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      },
+      {
+        "name": "http://[::1]:3000 without the flag",
+        "input": {
+          "url": "http://[::1]:3000",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "http://[::1]:3000 with the flag",
+        "input": {
+          "url": "http://[::1]:3000",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      },
+      {
+        "name": "http://127.0.0.2:3000 without the flag",
+        "input": {
+          "url": "http://127.0.0.2:3000",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "http://127.0.0.2:3000 with the flag",
+        "input": {
+          "url": "http://127.0.0.2:3000",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "http://localhost.example.com without the flag",
+        "input": {
+          "url": "http://localhost.example.com",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "http://localhost.example.com with the flag",
+        "input": {
+          "url": "http://localhost.example.com",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "http://LOCALHOST without the flag",
+        "input": {
+          "url": "http://LOCALHOST",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "http://LOCALHOST with the flag",
+        "input": {
+          "url": "http://LOCALHOST",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      },
+      {
+        "name": "https://user:secret@rm.example.com without the flag",
+        "input": {
+          "url": "https://user:secret@rm.example.com",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "https://user:secret@rm.example.com with the flag",
+        "input": {
+          "url": "https://user:secret@rm.example.com",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "https://user@rm.example.com without the flag",
+        "input": {
+          "url": "https://user@rm.example.com",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "https://user@rm.example.com with the flag",
+        "input": {
+          "url": "https://user@rm.example.com",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "http://user@localhost without the flag",
+        "input": {
+          "url": "http://user@localhost",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "http://user@localhost with the flag",
+        "input": {
+          "url": "http://user@localhost",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "ftp://localhost without the flag",
+        "input": {
+          "url": "ftp://localhost",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "ftp://localhost with the flag",
+        "input": {
+          "url": "ftp://localhost",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "not a url without the flag",
+        "input": {
+          "url": "not a url",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "not a url with the flag",
+        "input": {
+          "url": "not a url",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "(empty) without the flag",
+        "input": {
+          "url": "",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "(empty) with the flag",
+        "input": {
+          "url": "",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "localhost:3000 without the flag",
+        "input": {
+          "url": "localhost:3000",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "localhost:3000 with the flag",
+        "input": {
+          "url": "localhost:3000",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "https:// without the flag",
+        "input": {
+          "url": "https://",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "https:// with the flag",
+        "input": {
+          "url": "https://",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "http://0x7f.1 without the flag",
+        "input": {
+          "url": "http://0x7f.1",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "http://0x7f.1 with the flag",
+        "input": {
+          "url": "http://0x7f.1",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      }
+    ]
+  },
+  {
+    "function": "isLoopbackUrl",
+    "source": "shared/protocol.ts#isLoopbackUrl",
+    "cases": [
+      {
+        "name": "https://rm.example.com without the flag",
+        "input": {
+          "url": "https://rm.example.com",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "https://rm.example.com with the flag",
+        "input": {
+          "url": "https://rm.example.com",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "HTTPS://RM.EXAMPLE.COM/path without the flag",
+        "input": {
+          "url": "HTTPS://RM.EXAMPLE.COM/path",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "HTTPS://RM.EXAMPLE.COM/path with the flag",
+        "input": {
+          "url": "HTTPS://RM.EXAMPLE.COM/path",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "http://rm.example.com without the flag",
+        "input": {
+          "url": "http://rm.example.com",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "http://rm.example.com with the flag",
+        "input": {
+          "url": "http://rm.example.com",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "http://localhost:3000 without the flag",
+        "input": {
+          "url": "http://localhost:3000",
+          "allowInsecureLoopback": false
+        },
+        "expected": true
+      },
+      {
+        "name": "http://localhost:3000 with the flag",
+        "input": {
+          "url": "http://localhost:3000",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      },
+      {
+        "name": "http://127.0.0.1:3000 without the flag",
+        "input": {
+          "url": "http://127.0.0.1:3000",
+          "allowInsecureLoopback": false
+        },
+        "expected": true
+      },
+      {
+        "name": "http://127.0.0.1:3000 with the flag",
+        "input": {
+          "url": "http://127.0.0.1:3000",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      },
+      {
+        "name": "http://[::1]:3000 without the flag",
+        "input": {
+          "url": "http://[::1]:3000",
+          "allowInsecureLoopback": false
+        },
+        "expected": true
+      },
+      {
+        "name": "http://[::1]:3000 with the flag",
+        "input": {
+          "url": "http://[::1]:3000",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      },
+      {
+        "name": "http://127.0.0.2:3000 without the flag",
+        "input": {
+          "url": "http://127.0.0.2:3000",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "http://127.0.0.2:3000 with the flag",
+        "input": {
+          "url": "http://127.0.0.2:3000",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "http://localhost.example.com without the flag",
+        "input": {
+          "url": "http://localhost.example.com",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "http://localhost.example.com with the flag",
+        "input": {
+          "url": "http://localhost.example.com",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "http://LOCALHOST without the flag",
+        "input": {
+          "url": "http://LOCALHOST",
+          "allowInsecureLoopback": false
+        },
+        "expected": true
+      },
+      {
+        "name": "http://LOCALHOST with the flag",
+        "input": {
+          "url": "http://LOCALHOST",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      },
+      {
+        "name": "https://user:secret@rm.example.com without the flag",
+        "input": {
+          "url": "https://user:secret@rm.example.com",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "https://user:secret@rm.example.com with the flag",
+        "input": {
+          "url": "https://user:secret@rm.example.com",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "https://user@rm.example.com without the flag",
+        "input": {
+          "url": "https://user@rm.example.com",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "https://user@rm.example.com with the flag",
+        "input": {
+          "url": "https://user@rm.example.com",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "http://user@localhost without the flag",
+        "input": {
+          "url": "http://user@localhost",
+          "allowInsecureLoopback": false
+        },
+        "expected": true
+      },
+      {
+        "name": "http://user@localhost with the flag",
+        "input": {
+          "url": "http://user@localhost",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      },
+      {
+        "name": "ftp://localhost without the flag",
+        "input": {
+          "url": "ftp://localhost",
+          "allowInsecureLoopback": false
+        },
+        "expected": true
+      },
+      {
+        "name": "ftp://localhost with the flag",
+        "input": {
+          "url": "ftp://localhost",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      },
+      {
+        "name": "not a url without the flag",
+        "input": {
+          "url": "not a url",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "not a url with the flag",
+        "input": {
+          "url": "not a url",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "(empty) without the flag",
+        "input": {
+          "url": "",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "(empty) with the flag",
+        "input": {
+          "url": "",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "localhost:3000 without the flag",
+        "input": {
+          "url": "localhost:3000",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "localhost:3000 with the flag",
+        "input": {
+          "url": "localhost:3000",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "https:// without the flag",
+        "input": {
+          "url": "https://",
+          "allowInsecureLoopback": false
+        },
+        "expected": false
+      },
+      {
+        "name": "https:// with the flag",
+        "input": {
+          "url": "https://",
+          "allowInsecureLoopback": true
+        },
+        "expected": false
+      },
+      {
+        "name": "http://0x7f.1 without the flag",
+        "input": {
+          "url": "http://0x7f.1",
+          "allowInsecureLoopback": false
+        },
+        "expected": true
+      },
+      {
+        "name": "http://0x7f.1 with the flag",
+        "input": {
+          "url": "http://0x7f.1",
+          "allowInsecureLoopback": true
+        },
+        "expected": true
+      }
+    ]
+  }
+]
