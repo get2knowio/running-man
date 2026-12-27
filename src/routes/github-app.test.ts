@@ -235,8 +235,8 @@ describe("installing the App on a further account (006)", () => {
 
 describe("the suggested App name", () => {
   test("names the owner and a short form of the address, whole, within GitHub's limit", () => {
-    expect(appName("https://running-man.hola.example.org", "my-org")).toBe("Running Man (my-org/hola)");
-    expect(appName("https://running-man.hola.example.org")).toBe("Running Man (hola.example.org)");
+    expect(appName("https://running-man.lab.example.org", "my-org")).toBe("Running Man (my-org/lab)");
+    expect(appName("https://running-man.lab.example.org")).toBe("Running Man (lab.example.org)");
     expect(appName("http://localhost:3000")).toBe("Running Man (localhost:3000)");
     expect(appName("https://ci.example.org", "octo")).toBe("Running Man (octo/ci.example.org)");
   });
@@ -245,7 +245,7 @@ describe("the suggested App name", () => {
     const cases: [string, string][] = [
       ["https://running-man.a-very-long-subdomain-name.example.org", "an-organization-with-a-long-name"],
       ["https://a-very-long-subdomain-name-indeed.example.org", ""],
-      ["https://running-man.hola.example.org", "my-org"],
+      ["https://running-man.lab.example.org", "my-org"],
     ];
     for (const [url, owner] of cases) {
       const name = appName(url, owner);
@@ -255,8 +255,8 @@ describe("the suggested App name", () => {
   });
 
   test("two owners of one address are suggested different names", () => {
-    const url = "https://running-man.hola.example.org";
+    const url = "https://running-man.lab.example.org";
     expect(appName(url, "my-org")).not.toBe(appName(url));
-    expect(appManifest(url, false, "my-org").name).toBe("Running Man (my-org/hola)");
+    expect(appManifest(url, false, "my-org").name).toBe("Running Man (my-org/lab)");
   });
 });
