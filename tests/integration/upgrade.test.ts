@@ -10,9 +10,11 @@ import { createHarness, LINUX_ARM64, pairHosts, pollMac, reconcileMac, record, r
 const TOKEN = "token-issued-by-002";
 const ID = "rnr_from002";
 const NAME = "rm-mac-from002";
+/** What the Mac's owner had set under 0.5.1, as its worker reported it. */
+const GIVEN_BY_0_5_1 = { cpus: 4, memoryBytes: 8 * 1024 ** 3, pidsLimit: 4096, hardened: false };
 
 /** The database as 002, or 003 after it, leaves it, then opened by this release. */
-function upgraded(state: string, columns: Record<string, string | number | null> = {}, from: 2 | 3 | 5 | 6 = 2) {
+function upgraded(state: string, columns: Record<string, string | number | null> = {}, from: 2 | 3 | 5 | 6 = 2, release: "0.5.0" | "0.5.1" = "0.5.0") {
   const db = new Database(":memory:");
   db.run("PRAGMA foreign_keys=ON");
   migrate(db, 2);
@@ -46,6 +48,13 @@ function upgraded(state: string, columns: Record<string, string | number | null>
     db.run("UPDATE hosts SET worker_version = '0.5.0'");
     db.run("UPDATE settings SET deployment_label = 'mini'");
     db.run(`UPDATE runners SET labels = '["self-hosted","linux","ARM64","mini"]'`);
+  }
+  // 0.5.1 changed no table: the same migration 6, with what its worker said each runner is given kept in the engine report.
+  if (from === 6 && release === "0.5.1") {
+    db.run("UPDATE hosts SET worker_version = '0.5.1', engine = ?, engine_reported_at = ?", [
+      JSON.stringify({ facts: nativeFacts().engine, errors: [], perRunner: GIVEN_BY_0_5_1 }),
+      now,
+    ]);
   }
   migrate(db);
   const h = createHarness({ db });
@@ -342,5 +351,94 @@ describe("upgrading from 0.5.0 to a pool of hosts (008)", () => {
     expect(empty.settings.defaultDeploymentLabel).toBe("mini");
     const offer = await h.json(h.operator("POST", "/api/pairing", {}));
     expect(offer.deploymentLabel).toBe("mini");
+  });
+});
+
+describe("upgrading from 0.5.1 to a pool of hosts (008)", () => {
+  const claimed = { github_runner_id: 50, launch_claimed_at: 1_700_000_000_000 };
+  const SESSION_0_5_1 = "session-of-the-0-5-1-worker";
+  const facts = nativeFacts("ghcr.io/actions/actions-runner:latest");
+  /** A poll exactly as a 0.5.1 worker sends it: no offerings, and, with its engine report, what each runner is given. */
+  const poll = (running: string[], perRunner?: object | null) => ({
+    workerVersion: "0.5.1",
+    sessionId: SESSION_0_5_1,
+    maxRunners: 2,
+    inventoryOk: true,
+    runners: running.map((runnerId) => ({ runnerId, container: "running" })),
+    ...(perRunner === undefined ? {} : { engine: { measuredAgoMs: 0, facts: facts.engine, errors: [], ...(perRunner ? { perRunner } : {}) } }),
+  });
+
+  test("the one paired Mac keeps what it said each runner is given, with everything a 0.5.0 database keeps", async () => {
+    const { h, register } = upgraded("waiting", claimed, 6, "0.5.1");
+    register();
+    const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
+    expect(shown.hosts).toHaveLength(1);
+    const host = shown.hosts[0]!;
+    expect(host).toMatchObject({ id: "host_1", name: "Build Mac", deploymentLabel: "mini", kind: "paired", os: null, perRunner: GIVEN_BY_0_5_1 });
+    expect(host.worker).toMatchObject({ version: "0.5.1", supported: true, match: false });
+    expect(host.engine).toMatchObject({ available: true });
+    expect(host.offerings.map((o) => [o.offering, o.source, o.known, o.withdrawnAt])).toEqual([[LINUX_ARM64, "implied", true, null]]);
+    expect(host.offerings[0]!.capacity).toMatchObject({ enabled: true, everEnabled: true, target: 2 });
+    // A 0.5.0 database beside it says nothing of this, and nothing is made up for it.
+    const older = (await h.json(upgraded("waiting", claimed, 6).h.operator("GET", "/api/state"))) as Snapshot;
+    expect(older.hosts[0]).toMatchObject({ perRunner: null, worker: { version: "0.5.0" } });
+    // The upgrade itself writes nothing to GitHub and starts nothing.
+    for (let i = 0; i < 5; i++) {
+      await h.reconciler.tick();
+      h.clock.advance(5_000);
+    }
+    expect(h.github.writes()).toEqual([]);
+    expect(h.github.jitCalls).toHaveLength(0);
+    expect((await record(h, ID)).runner.state).toBe("waiting");
+  });
+
+  test("an unchanged 0.5.1 worker goes on: its limits are shown and follow what it reports, a start it declines for them says why, and it never hears the word offering", async () => {
+    const { h, register } = upgraded("waiting", claimed, 6, "0.5.1");
+    register();
+    const heard: string[] = [];
+    const say = async (path: string, body: unknown) => {
+      const response = await h.worker(path, body, TOKEN);
+      const text = await response.text();
+      heard.push(text);
+      return { status: response.status, body: text ? JSON.parse(text) : null };
+    };
+    const perRunner = async () => ((await h.json(h.operator("GET", "/api/state"))) as Snapshot).hosts[0]!.perRunner;
+    expect((await say("/poll", poll([ID]))).body.command).toBe("resync");
+    // The reconcile request of 0.5.1's `shared/protocol.ts`: that of 0.5.0, with the one optional part in its engine report.
+    const containers = [{ runnerId: ID, containerId: "c1", state: "running", hostLabel: null }];
+    const hardenedAgain = { ...GIVEN_BY_0_5_1, hardened: true };
+    const reconciled = await say("/reconcile", {
+      workerVersion: "0.5.1", sessionId: SESSION_0_5_1, cause: "start", gapMs: 0, maxRunners: 2,
+      host: facts.host, engine: { facts: facts.engine, errors: [], perRunner: hardenedAgain }, inventoryOk: true, containers, networks: [], launching: [], journal: [],
+    });
+    expect(reconciled.status).toBe(200);
+    expect(reconciled.body.decisions).toMatchObject([{ runnerId: ID, action: "keep" }]);
+    // What it says when reconciling replaces what the database held.
+    expect(await perRunner()).toEqual(hardenedAgain);
+    expect((await say(`/reconcile/${reconciled.body.reconciliationId}/result`, { removed: [], inventoryOk: true, containers, networks: [] })).status).toBe(204);
+    // An engine report with new limits changes what is shown, with whatever else that poll is answered.
+    const limited = { cpus: 2, memoryBytes: null, pidsLimit: 512, hardened: true };
+    const check = await say("/poll", poll([ID], limited));
+    expect(check.body).toMatchObject({ command: "check", imageRef: "ghcr.io/actions/actions-runner:latest" });
+    expect(await perRunner()).toEqual(limited);
+    expect((await say("/checks", { imageRef: check.body.imageRef, verification: facts, trigger: "requested" })).status).toBe(204);
+    await h.reconciler.tick();
+    // A poll between engine reports takes nothing away.
+    const start = await say("/poll", poll([ID]));
+    expect(await perRunner()).toEqual(limited);
+    expect(start.body.command).toBe("start");
+    expect(Object.keys(start.body.runner).sort()).toEqual(["id", "imageRef", "labels", "launchExpiresAt", "launchId", "name"]);
+    // It declines before claiming, as 0.5.1 does when its limits do not allow another runner.
+    const why = "2 runners at once with 2 CPUs each need 4 CPUs, but the container engine has 2.";
+    expect((await say(`/runners/${start.body.runner.id}/events`, { type: "declined", reason: "local_limit", detail: why })).status).toBe(204);
+    const { runner } = await record(h, start.body.runner.id);
+    expect(runner).toMatchObject({ state: "failed", hostId: "host_1", offering: LINUX_ARM64, stateReason: `runner_limits: The host declined: ${why}` });
+    expect(h.github.jitCalls).toHaveLength(0);
+    expect(heard.join("\n")).not.toMatch(/offering/i);
+    // The runner 0.5.1 left is untouched by all of it.
+    expect((await record(h, ID)).runner).toMatchObject({ name: NAME, state: "waiting" });
+    // An engine report that says nothing of them shows as not reported.
+    await say("/poll", poll([ID], null));
+    expect(await perRunner()).toBeNull();
   });
 });

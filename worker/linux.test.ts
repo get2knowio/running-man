@@ -9,6 +9,7 @@ import { listSecurityEvents } from "../src/db/events";
 import { VERSION } from "../shared/version";
 import { cli, pairingToken } from "./harness";
 import { EXIT, main } from "./main";
+import { resourcesPath } from "./resources";
 import { loadState, statePath } from "./state";
 import { FakeLinux, FakeMac, until } from "./testing";
 
@@ -112,7 +113,140 @@ describe.each(["x64", "arm64"] as Array<"x64" | "arm64">)("a Linux %s host", (ar
   });
 });
 
+describe.each(["x64", "arm64"] as Array<"x64" | "arm64">)("what each runner is given on a Linux %s host (0.5.1)", (arch) => {
+  const platform = arch === "x64" ? "linux/amd64" : "linux/arm64";
+  const other = arch === "x64" ? "linux/arm64" : "linux/amd64";
+  const imageId = "sha256:" + (arch === "x64" ? "c" : "a").repeat(64);
+  const GIB = 1024 ** 3;
+
+  test("a runner is hardened by default, and started for the platform that was measured", async () => {
+    const machine = new FakeLinux(arch);
+    const { h, finish } = await running(machine);
+    expect((await setCapacity(h, { enabled: true })).status).toBe(200);
+    await until(async () => (await h.reconciler.tick(), machine.containers.size === 1));
+    const argv = machine.runnerRun!.argv;
+    const [name, id] = [argv[4]!, argv[8]!.split("=")[1]!];
+    // Word for word what a Mac is given, but for the platform: the one this machine measured.
+    expect(argv).toEqual([
+      "docker", "run", "--rm", "--name", name, "--platform", platform,
+      "--label", `running-man.runner=${id}`, "--label", `running-man.host=${soleHost(h.db)!.id}`, "--label", "running-man.slot=0",
+      "--network", `rm-${id}`, "--pids-limit", "4096", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+      "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", imageId,
+    ]);
+    expect(machine.dockerCalls.flat()).not.toContain(other);
+    // The host says what it gives each runner, and its card shows it.
+    expect((await view(h)).host!.perRunner).toEqual({ cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: true });
+    await finish();
+  });
+
+  test("with limits set on the host, two runners are each pinned to CPUs of their own, with memory and no swap; hardening off drops only its two flags", async () => {
+    const machine = new FakeLinux(arch);
+    const { h, c } = await paired(machine);
+    expect(await main(["limit", "2"], c.io)).toBe(EXIT.ok);
+    expect(await main(["resources", "--cpus", "4", "--memory", "8g", "--pids", "512"], c.io)).toBe(EXIT.ok);
+    expect(await main(["hardening", "off"], c.io)).toBe(EXIT.ok);
+    const done = main(["run"], c.io);
+    await until(() => soleHost(h.db)!.offeringsReportedAt !== null && launchGate(h.core, soleHost(h.db)!) === null);
+    expect((await setCapacity(h, { enabled: true, target: 2 })).status).toBe(200);
+    await until(async () => (await h.reconciler.tick(), machine.containers.size === 2));
+    const tails = machine.runnerRuns.map((run) => run.argv.slice(run.argv.indexOf("--network") + 2));
+    expect(tails).toEqual(
+      ["0-3", "4-7"].map((cpuset) => [
+        "--pids-limit", "512", "--cpus", "4", "--cpuset-cpus", cpuset, "--memory", "8589934592", "--memory-swap", "8589934592",
+        "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", imageId,
+      ])
+    );
+    for (const run of machine.runnerRuns) expect(run.argv[run.argv.indexOf("--platform") + 1]).toBe(platform);
+    expect(machine.runnerRuns.map((run) => run.argv.find((argument) => argument.startsWith("running-man.slot=")))).toEqual(["running-man.slot=0", "running-man.slot=1"]);
+    expect((await view(h)).host!.perRunner).toEqual({ cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 512, hardened: false });
+    c.stop.abort();
+    expect(await done).toBe(EXIT.ok);
+  });
+
+  test("a start its limits do not allow is declined before it is claimed, for this host and its offering", async () => {
+    const machine = new FakeLinux(arch);
+    const { h, c } = await paired(machine);
+    expect(await main(["resources", "--cpus", "4"], c.io)).toBe(EXIT.ok);
+    // The engine was given fewer CPUs after the limit was set.
+    machine.engine.NCPU = 2;
+    const done = main(["run"], c.io);
+    await until(() => soleHost(h.db)!.offeringsReportedAt !== null && launchGate(h.core, soleHost(h.db)!) === null);
+    expect((await setCapacity(h, { enabled: true })).status).toBe(200);
+    await until(async () => (await h.reconciler.tick(), (await view(h)).recentRunners.some((runner) => runner.state === "failed")));
+    const [failed] = (await view(h)).recentRunners;
+    expect(failed).toMatchObject({ offering: `linux/${arch}/docker-container`, hostId: soleHost(h.db)!.id });
+    expect((await record(h, failed!.id)).runner.stateReason).toBe(
+      "runner_limits: The host declined: Each runner is given 4 CPUs, but the container engine has 2. Set fewer with `running-man-worker resources --cpus <n>`, or give the engine more."
+    );
+    expect(machine.runnerRuns).toHaveLength(0);
+    expect(h.github.jitCalls).toHaveLength(0);
+    c.stop.abort();
+    expect(await done).toBe(EXIT.ok);
+  });
+});
+
 describe("a Linux host, where it differs from a Mac", () => {
+  test("the limits are kept beside the pairing, in a file only its owner can read: under $XDG_CONFIG_HOME when that is set", async () => {
+    const h = createHarness();
+    const machine = new FakeLinux("x64");
+    const c = cli(h, machine);
+    const config = mkdtempSync(join(tmpdir(), "rm-xdg-"));
+    c.io.env.XDG_CONFIG_HOME = config;
+    expect(await main(["resources", "--cpus", "2", "--memory", "4g"], c.io)).toBe(EXIT.ok);
+    expect(await main(["hardening", "off"], c.io)).toBe(EXIT.ok);
+    const stored = join(config, "running-man", "resources.json");
+    expect(resourcesPath(c.io.home)).toBe(stored);
+    expect(JSON.parse(readFileSync(stored, "utf8"))).toEqual({ cpus: 2, memoryBytes: 4 * 1024 ** 3, pidsLimit: 4096, hardened: false });
+    // The same private mode as on a Mac, and as the credential beside it.
+    expect(statSync(stored).mode & 0o777).toBe(0o600);
+    expect(statSync(dirname(stored)).mode & 0o777).toBe(0o700);
+    expect(existsSync(join(c.io.home, ".config"))).toBe(false);
+    c.out.length = 0;
+    expect(await main(["resources"], c.io)).toBe(EXIT.ok);
+    expect(c.out).toEqual([
+      "Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no",
+      "Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.",
+      `Stored in: ${stored}`,
+    ]);
+    // Without it, under ~/.config: where a host that never set the variable has always kept its state.
+    const plain = cli(h, new FakeLinux("arm64"));
+    expect(await main(["hardening", "off"], plain.io)).toBe(EXIT.ok);
+    const fallback = join(plain.io.home, ".config", "running-man", "resources.json");
+    expect(resourcesPath(plain.io.home)).toBe(fallback);
+    expect(statSync(fallback).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(fallback, "utf8"))).toMatchObject({ hardened: false });
+    // Reading and switching hardening asks nothing of the machine; only a CPU or memory limit asks the engine what it has.
+    expect(plain.mac.calls).toEqual([]);
+    expect(machine.calls.map((call) => call.argv.join(" "))).toEqual(["docker info --format {{json .}}"]);
+  });
+
+  test("check and status say what each runner is given, in the words a Mac reads, and call the machine a host", async () => {
+    const machine = new FakeLinux("x64");
+    const { c } = await paired(machine);
+    expect(await main(["resources", "--cpus", "4"], c.io)).toBe(EXIT.ok);
+    c.out.length = 0;
+    expect(await main(["check"], c.io)).toBe(EXIT.ok);
+    expect(c.out.slice(-4)).toEqual([
+      "INFO  Image user: runner (not root)",
+      "INFO  Per runner: 4 CPUs, no memory limit, 4096 processes; hardened: yes",
+      "Offers: linux/x64/docker-container",
+      "Ready: this host can run a native linux/amd64 runner.",
+    ]);
+    c.out.length = 0;
+    expect(await main(["status"], c.io)).toBe(EXIT.ok);
+    expect(c.out).toContain("Per runner: 4 CPUs, no memory limit, 4096 processes; hardened: yes");
+    // An engine with fewer CPUs than one runner is given fails the check, and the host is told why.
+    machine.engine.NCPU = 2;
+    c.out.length = 0;
+    expect(await main(["check"], c.io)).toBe(EXIT.checkFailed);
+    expect(c.out).toContain(
+      "FAIL  Per-runner limits: Each runner is given 4 CPUs, but the container engine has 2. Set fewer with `running-man-worker resources --cpus <n>`, or give the engine more."
+    );
+    expect(c.out.at(-1)).toBe("Refused: no runner is started with these per-runner limits.");
+    expect(c.output()).not.toContain("Mac");
+  });
+
+
   test("there is no Keychain to ask for: the pairing is refused before the code is spent", async () => {
     const h = createHarness();
     const c = cli(h, new FakeLinux("x64"));

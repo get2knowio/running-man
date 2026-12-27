@@ -23,7 +23,8 @@ run under emulation.
   already paired is refused. Two machines cloned from one image share a machine
   id; give each its own (`systemd-machine-id-setup`) before pairing.
 - **A host's maximum is set on that host**, with `running-man-worker limit <n>`
-  (1 to 8), not in the dashboard.
+  (1 to 8), not in the dashboard. So is what each runner is given
+  ([below](#what-each-runner-is-given)).
 - The engine must be **local** (a Unix socket; no `DOCKER_HOST` pointing
   elsewhere) and of the **machine's own architecture**.
 - The worker does not install or manage a service on Linux. The `systemd` unit
@@ -67,8 +68,9 @@ running-man-worker check
 ```
 
 Each line is one check and what was measured: the machine, the worker process,
-the engine, the image, the runner program inside it. The last line says what
-this machine **offers**. It pulls the runner image if it is absent, so the first
+the engine, the image, the runner program inside it. Then come the user the
+image runs as, what each runner is given, what this machine **offers**
+(`Offers: linux/x64/docker-container`), and last the verdict. It pulls the runner image if it is absent, so the first
 run takes a while.
 
 ## 3. Pair
@@ -126,6 +128,49 @@ what is really there before anything is started, exactly as on a Mac
 ([recovery](./recovery.md)). A job that was running when the machine went down
 is shown as interrupted; it is never re-run.
 
+## What each runner is given
+
+Exactly as on a Mac, and with the same commands: every runner container is
+started **hardened** (`--security-opt no-new-privileges`, `--cap-drop ALL`,
+`--pids-limit 4096`), and you can give each runner CPUs of its own and a memory
+limit with no swap. It is set on this host, for this host alone; the dashboard
+shows it on this host's card and cannot change it.
+
+```sh
+running-man-worker hardening                          # show it
+running-man-worker hardening off                      # sudo works in jobs again; the process limit stays
+running-man-worker resources                          # show the limits
+running-man-worker resources --cpus 4 --memory 8g     # for each runner
+running-man-worker resources --pids 8192
+running-man-worker resources --clear                  # no CPU or memory limit, 4096 processes
+```
+
+**With hardening on, `sudo` does not work in a job.** A Linux host's first
+worker is 0.6.0, so this is how it starts. Use an image that already contains
+what your jobs install, or turn hardening off on this host.
+
+What differs from a Mac:
+
+- The values are kept in `~/.config/running-man/resources.json` (under
+  `$XDG_CONFIG_HOME` when that is set), beside the pairing and readable only by
+  its owner. Set them as the user the unit runs as. If the file cannot be read,
+  no runner is started until it is set again or deleted.
+- What the engine has (`docker info`: `NCPU`, `MemTotal`) is the machine itself,
+  not a virtual machine. With `--cpus`, each runner is pinned to its own range
+  of the machine's CPUs: slot 0 has the first `n`, slot 1 the next, and so on.
+  Slots are this host's own; another host's runners have nothing to do with
+  them.
+- The container is started for the platform this machine measured,
+  `linux/amd64` or `linux/arm64`.
+
+A start the limits do not allow is declined before GitHub is asked for a
+registration, and the dashboard shows why on this host's offering
+(`runner_limits: …`). Everything else — what is refused and when, how slots are
+chosen, jobs that count CPUs — is in the
+[Mac guide](./mac-worker.md#what-each-runner-is-given), and applies here
+unchanged. Like the Linux worker as a whole, this has not yet been run on a real
+engine.
+
 ## Commands
 
 | Command | Does |
@@ -133,8 +178,11 @@ is shown as interrupted; it is never re-run.
 | `running-man-worker check [--image <ref>] [--json]` | Measures the machine and says what it offers |
 | `running-man-worker pair '<token>'` | Pairs this machine, once |
 | `running-man-worker run` | Serves until stopped |
-| `running-man-worker status` | Pairing, last contact, the maximum, what it offers |
+| `running-man-worker status` | Pairing, last contact, the maximum, what each runner is given, what it offers |
 | `running-man-worker limit [<1-8>]` | Shows or sets this host's maximum |
+| `running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]` | Shows or sets what each runner on this host is given |
+| `running-man-worker resources --clear` | Removes the CPU and memory limits |
+| `running-man-worker hardening [on\|off]` | Shows or sets whether runners are hardened (on by default) |
 | `running-man-worker cleanup [--yes]` | Lists and removes containers and networks marked as Running Man's |
 | `running-man-worker unpair` | Forgets the pairing on this machine |
 

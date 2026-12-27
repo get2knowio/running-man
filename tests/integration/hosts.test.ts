@@ -241,6 +241,56 @@ describe.each([2, 4])("independence with %d hosts (US2)", (count) => {
     for (const host of hosts.slice(1)) expect(getCapacity(h.db, host.hostId, host.offering)).toMatchObject({ launchFailures: 0, nextLaunchAt: null });
   });
 
+  test("a start one host declines for its per-runner limits fails that host's offering with the reason, asks GitHub for nothing, and touches no other", async () => {
+    const why = "Each runner is given 12 CPUs, but the container engine has 8.";
+    const { h, hosts } = await unaffected(async ({ h, hosts, up }) => {
+      const [first] = hosts;
+      await serve(h, first!, up.get(first!.hostId)![0]!);
+      const registrations = h.github.jitCalls.length;
+      const command = await pollMac(h, first!.token, 1);
+      expect(command.command).toBe("start");
+      // Declined before the claim, as a 0.5.1 worker does.
+      await report(h, first!.token, command.runner.id, { type: "declined", reason: "local_limit", detail: why });
+      await h.reconciler.tick();
+      const { runner } = await record(h, command.runner.id);
+      expect(runner).toMatchObject({ state: "failed", hostId: first!.hostId, offering: first!.offering, stateReason: `runner_limits: The host declined: ${why}` });
+      expect(runner.whatToDo).toContain("running-man-worker resources");
+      expect(h.github.jitCalls).toHaveLength(registrations);
+      expect(getCapacity(h.db, first!.hostId, first!.offering)).toMatchObject({ launchFailures: 1 });
+      expect((await offeringView(h, first!)).capacity!.status).toBe("failing");
+    });
+    for (const host of hosts.slice(1)) expect(getCapacity(h.db, host.hostId, host.offering)).toMatchObject({ launchFailures: 0, nextLaunchAt: null });
+  });
+
+  test("what each runner is given is each host's own: stored and shown for the host that said it, and for no other", async () => {
+    const { h, hosts, up } = await pool(kinds);
+    const GIB = 1024 ** 3;
+    const engineOf = (host: PairedStandIn) => (host.kind === "mac" ? nativeFacts() : linuxFacts(host.kind === "linux-x64" ? "x64" : "arm64")).engine;
+    const say = (host: PairedStandIn, perRunner?: object) =>
+      pollMac(h, host.token, 1, up.get(host.hostId)!.map((runner) => runner.id), {
+        engine: { measuredAgoMs: 0, facts: engineOf(host), errors: [], ...(perRunner ? { perRunner } : {}) },
+      });
+    const given = (index: number) => ({ cpus: index + 1, memoryBytes: (index + 1) * GIB, pidsLimit: 512 * (index + 1), hardened: index % 2 === 0 });
+    const shown = async () => (await snapshot(h)).hosts.map((host) => host.perRunner);
+    // Before any of them has said: nothing is made up for a host.
+    expect(await shown()).toEqual(hosts.map(() => null));
+    // All but the last say, each something different; the last reports its engine as a worker before 0.5.1 does.
+    for (const [index, host] of hosts.slice(0, -1).entries()) await say(host, given(index));
+    await say(hosts.at(-1)!);
+    expect(await shown()).toEqual([...hosts.slice(0, -1).map((_, index) => given(index)), null]);
+    // One host turns hardening off: its card changes, and no other.
+    await say(hosts[0]!, { ...given(0), hardened: false });
+    expect(await shown()).toEqual([{ ...given(0), hardened: false }, ...hosts.slice(1, -1).map((_, index) => given(index + 1)), null]);
+    // It decides nothing: every offering is as it was, and no runner was started or stopped for it.
+    for (const host of hosts) {
+      expect((await offeringView(h, host)).capacity).toMatchObject({ status: "idle", actual: { idle: 1, busy: 0 } });
+      expect(unended(h, host.hostId)).toBe(1);
+    }
+    // Revoking the host that said it takes its description with it.
+    expect((await h.operator("POST", revokePath(h, hosts[0]!.hostId), { confirm: true })).status).toBe(200);
+    expect(await shown()).toEqual([...hosts.slice(1, -1).map((_, index) => given(index + 1)), null]);
+  });
+
   test("revoking one host ends its credential and its runners, and nothing of any other", async () => {
     const { h, hosts } = await unaffected(async ({ h, hosts }) => {
       const [first] = hosts;
