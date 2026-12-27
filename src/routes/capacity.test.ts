@@ -139,6 +139,8 @@ describe("changing settings or the pairing", () => {
     await report(h, token, runner!.id, { type: "container_exited", exitCode: 1 });
     await report(h, token, runner!.id, { type: "cleanup", containerRemoved: true });
     await setCapacity(h, { enabled: false });
+    // The pass the change asked for is waited for, so that the replacement it withdraws is gone whatever else a pass does.
+    await h.reconciler.tick();
     await refusedWith(h.operator("DELETE", hostPath(h)), 409, {
       error: "runner_active",
       message: expect.stringContaining(`registration of ${runner!.name}`),

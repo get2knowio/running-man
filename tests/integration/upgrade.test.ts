@@ -442,3 +442,73 @@ describe("upgrading from 0.5.1 to a pool of hosts (008)", () => {
     expect(await perRunner()).toBeNull();
   });
 });
+
+describe("the availability heartbeat after upgrading to a pool of hosts (008)", () => {
+  const claimed = { github_runner_id: 50, launch_claimed_at: 1_700_000_000_000 };
+  const FILE = "runner-heartbeat.yml";
+  const heartbeatAsked = (h: Upgraded) => h.github.count("listWorkflowRuns", "dispatchWorkflow", "getDefaultBranch");
+
+  test.each(["0.5.0", "0.5.1"] as const)("a %s database holds no heartbeat record: it is off, asks GitHub nothing, and can be turned on", async (release) => {
+    const { h, register } = upgraded("waiting", claimed, 6, release);
+    register();
+    expect(h.db.query("SELECT COUNT(*) AS n FROM cloud_events WHERE type = 'heartbeat_changed'").get()).toEqual({ n: 0 });
+    const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
+    expect(shown.heartbeat).toMatchObject({ setting: null, status: "off", reason: null });
+    for (let i = 0; i < 5; i++) {
+      await h.reconciler.tick();
+      h.clock.advance(5_000);
+    }
+    expect(heartbeatAsked(h)).toBe(0);
+    // Turned on, it is stored in the change record migration 7 kept, and names no label.
+    const res = await h.operator("PUT", "/api/heartbeat", { enabled: true, workflow: FILE, ref: "main" });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Snapshot).heartbeat.setting).toMatchObject({ enabled: true, workflow: FILE, ref: "main", intervalMinutes: 10, label: null });
+    expect(h.db.query("SELECT COUNT(*) AS n FROM cloud_events WHERE type = 'heartbeat_changed'").get()).toEqual({ n: 1 });
+  });
+
+  test("a setting stored in the change record before migration 7, without a label, is still the setting after it: on, for any host", async () => {
+    const db = new Database(":memory:");
+    db.run("PRAGMA foreign_keys=ON");
+    migrate(db, 6);
+    db.run("UPDATE settings SET repo_id = 1, repo_full_name = 'octo/private-repo', deployment_label = 'mini'");
+    const before = db.query("SELECT COUNT(*) AS n FROM cloud_events").get();
+    // Exactly what a single-host server wrote: no label.
+    db.run("INSERT INTO cloud_events (at, type, cause, by, detail) VALUES (?, 'heartbeat_changed', 'operator', 'alice', ?)", [
+      1_700_000_000_000,
+      JSON.stringify({ repoId: 1, enabled: true, workflow: FILE, ref: "trunk", refIsDefault: true, intervalMinutes: 15 }),
+    ]);
+    migrate(db);
+    expect(db.query("SELECT COUNT(*) AS n FROM cloud_events").get()).toEqual({ n: (before as { n: number }).n + 1 });
+    const h = createHarness({ db });
+    const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
+    expect(shown.heartbeat.setting).toEqual({
+      enabled: true, workflow: FILE, ref: "trunk", refIsDefault: true, intervalMinutes: 15, label: null, changedBy: "alice", changedAt: 1_700_000_000_000,
+    });
+    // No host is paired, so nothing is dispatched; and it is said in the pool's words.
+    expect(shown.heartbeat).toMatchObject({ status: "not_dispatching", reason: "not_paired" });
+    await h.reconciler.tick();
+    expect(heartbeatAsked(h)).toBe(0);
+    // The record of it is listed with the other changes.
+    const listed = (await h.json(h.operator("GET", "/api/cloud/events"))).events;
+    expect(listed.find((event: { type: string }) => event.type === "heartbeat_changed")).toMatchObject({ by: "alice" });
+  });
+
+  test("the upgraded Mac, once it is reconciled and its runner is idle, has its heartbeat dispatched as before", async () => {
+    const { h, register } = upgraded("waiting", claimed, 6, "0.5.1");
+    register();
+    h.github.grantActions("write");
+    h.github.addWorkflow(FILE, { labels: ["self-hosted", "mini"] });
+    expect((await h.operator("PUT", "/api/heartbeat", { enabled: true, workflow: FILE, ref: "main", label: "mini" })).status).toBe(200);
+    // Before the worker has been heard from since the upgrade, nothing is dispatched.
+    await h.reconciler.tick();
+    expect(heartbeatAsked(h)).toBe(0);
+    expect((await reconcileMac(h, TOKEN, { running: [ID] })).decisions).toMatchObject([{ runnerId: ID, action: "keep" }]);
+    await pollMac(h, TOKEN, 2, [ID]);
+    await h.reconciler.tick();
+    h.clock.advance(5_000);
+    await pollMac(h, TOKEN, 2, [ID]);
+    await h.reconciler.tick();
+    expect(h.github.dispatches).toMatchObject([{ workflowFile: FILE, ref: "main" }]);
+    expect(((await h.json(h.operator("GET", "/api/state"))) as Snapshot).heartbeat).toMatchObject({ status: "ok", reason: null });
+  });
+});

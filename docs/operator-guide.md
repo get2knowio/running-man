@@ -151,6 +151,13 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.6.0, the [availability heartbeat](#14-availability-heartbeat) is
+there and off: nothing about it changes anything until you turn it on. It has no
+table of its own and no environment variable, and asks nothing of the worker.
+No GitHub App requests the permission it needs, whether created by this release
+or an earlier one: Settings names "Actions: Read and write" as optional, and
+the App's owner adds it in GitHub only if the heartbeat is turned on.
+
 Coming to 0.5.1: **`sudo` stops working in jobs.** Every runner the new worker
 starts is hardened: no new privileges, no capabilities, at most 4096 processes.
 The default image runs as an ordinary user and relied on `sudo` for anything
@@ -288,3 +295,54 @@ machines; a host's maximum is set on that host.
 **Status: not yet accepted** — see the
 [acceptance report](../specs/008-runner-host-pool/evidence/acceptance-report-a.md).
 No live check has been carried out.
+
+## 14. Availability heartbeat
+
+Optional, and off unless you turn it on. If a workflow of yours decides between
+your own runners and a paid fallback by asking "did the heartbeat workflow
+succeed in the last N minutes?", Running Man can be what starts that heartbeat:
+while at least one host is in contact, started and has an idle runner, it
+dispatches the one workflow file you name, about once every interval. It is one
+heartbeat for all the hosts together, not one for each. The full
+guide is [availability-heartbeat.md](./availability-heartbeat.md); in short:
+
+1. **Add the heartbeat workflow** to the default branch: a single job on
+   `[self-hosted, <your label>]` that runs one `echo`, with `workflow_dispatch`.
+   [The heartbeat workflow](./availability-heartbeat.md#the-heartbeat-workflow).
+2. **Grant the permission** "Actions: Read and write" to the App, without
+   re-creating it. No App has it until its owner adds it: Running Man does not
+   request it when it creates an App.
+   [The permission](./availability-heartbeat.md#the-permission-and-what-else-it-allows).
+3. **Turn it on** in Settings → Availability heartbeat: the file name, the ref
+   (empty for the default branch), the interval (5 to 60 minutes, default 10),
+   and the **label** the workflow's job asks for. With the label set, only hosts
+   whose runners carry it count; set it whenever your hosts do not all carry it
+   — for instance when the job names an extra label only some hosts share.
+   Without it Running Man may dispatch a heartbeat no runner can take, which
+   then sits queued.
+4. **Read the line** on the dashboard's Availability card: when it last
+   dispatched and last saw a success, or why it is not dispatching.
+
+What to keep in mind:
+
+- **The permission allows more than the heartbeat uses**: re-running and
+  cancelling runs, dispatching any workflow with a `workflow_dispatch` trigger,
+  and disabling workflows. Running Man dispatches the one named workflow and
+  nothing else. Guard your other dispatchable workflows against a bot actor.
+- **Each heartbeat uses up one runner** for a few seconds, on whichever host
+  GitHub hands it to, and that host replaces it. With a capacity of 1, a job
+  that arrives at that moment waits for the replacement.
+- It dispatches **only while some host has an idle runner**. One host is
+  enough: drain one and the heartbeat goes on from another. When every runner
+  is busy, or every host is drained or away, no heartbeat is sent, and that is
+  the signal.
+- **Saving the setting dispatches nothing by itself.** The next heartbeat is
+  still one interval after the last success and the last dispatch.
+- It **stops with a warning** when GitHub answers that the permission is
+  missing (403), the workflow does not exist (404), or the workflow has no
+  `workflow_dispatch` trigger (422).
+- Your router's window should be at least twice the interval.
+
+**Status: not checked against GitHub.** The heartbeat has been exercised
+against an in-memory stand-in for GitHub and stand-in hosts only. No live
+dispatch has been carried out, with one host or with several.

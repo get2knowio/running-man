@@ -8,9 +8,9 @@ afterEach(cleanup)
 
 const OTHER = { id: 8, account: 'alice', accountType: 'User' as const, repositorySelection: 'all' as const, suspended: false, inUse: false, accepted: false, permissions: permissions({ organization_administration: 'not_applicable' }), settingsUrl: 'https://github.com/settings/installations/8' }
 
-async function show(view: Partial<InstallationsView> = {}) {
+async function show(view: Partial<InstallationsView> = {}, heartbeatOn = false) {
   const fake = fakeCloudApi({ installations: installationsView(view) })
-  render(<InstallationsSection api={fake.api} connected appCreated owner="octo" />)
+  render(<InstallationsSection api={fake.api} connected appCreated owner="octo" heartbeatOn={heartbeatOn} />)
   await screen.findByRole('list', { name: 'Installations' })
   return fake
 }
@@ -61,6 +61,51 @@ describe('the GitHub App installations', () => {
     expect(note).toHaveTextContent('Running Man shows the permission as granted once GitHub reports it.')
     expect(within(note).getByRole('link', { name: "Open the App's permissions" })).toHaveAttribute('href', 'https://github.com/organizations/octo/settings/apps/running-man-test/permissions')
     expect(note).toHaveTextContent('GitHub did not confirm it')
+  })
+
+  it('no App requests the heartbeat permission by default: while the heartbeat is off the list says it is optional, and there is no notice', async () => {
+    // The permissions of an App exactly as Running Man creates it.
+    await show()
+    const first = within(screen.getByRole('list', { name: 'Installations' })).getAllByRole('listitem')[0]!
+    expect(first).toHaveTextContent('Repository permissions → Actions: Read-only: granted')
+    expect(first).toHaveTextContent('Optional, for the availability heartbeat:')
+    expect(first).toHaveTextContent('Repository permissions → Actions: Read and write: not requested by the App (it is optional: only the availability heartbeat, which is off by default, uses it)')
+    expect(screen.queryByRole('note', { name: 'Adding a permission' })).toBeNull()
+    expect(first.querySelector('.message-warning')).toBeNull()
+  })
+
+  it('with the heartbeat turned on, an App that lacks the permission is told that it is optional, what it also allows, and how to add it', async () => {
+    await show({ installations: [{ ...installationsView().installations[0]!, permissions: permissions({ 'heartbeat:actions': 'not_requested' }) }] }, true)
+    const first = within(screen.getByRole('list', { name: 'Installations' })).getAllByRole('listitem')[0]!
+    // Reading Actions, which runners need, is granted; writing, which only the heartbeat needs, is not requested.
+    expect(first).toHaveTextContent('Repository permissions → Actions: Read-only: granted')
+    expect(first).toHaveTextContent('Optional, for the availability heartbeat:')
+    expect(first).toHaveTextContent('Repository permissions → Actions: Read and write: not requested by the App (it is optional: only the availability heartbeat, which is off by default, uses it)')
+    const note = screen.getByRole('note', { name: 'Adding a permission' })
+    expect(note).toHaveClass('message-warning')
+    expect(note).toHaveTextContent('Optional: the App does not request Repository permissions → Actions: Read and write, which only the availability heartbeat needs. Everything else works without it. The heartbeat is turned on, and nothing is dispatched until the permission is added; turn the heartbeat off instead if you would rather the App did not hold it.')
+    expect(note).toHaveTextContent('It also allows re-running and cancelling workflow runs, dispatching any workflow that has a workflow_dispatch trigger, and disabling and enabling workflows')
+    expect(note).toHaveTextContent('It never re-runs, cancels, disables or dispatches anything else.')
+    expect(note).toHaveTextContent('Guard your other dispatchable workflows against a bot')
+    expect(note).toHaveTextContent('It can be added without re-creating the App:')
+    expect(note).toHaveTextContent("Only the App's owner (octo) can change its permissions, in GitHub")
+    // It is not said to be a missing needed permission.
+    expect(note).not.toHaveTextContent('The App does not request: ')
+  })
+
+  it('with a needed permission missing too, the needed one is named first and the optional one after it', async () => {
+    await show({ installations: [{ ...installationsView().installations[0]!, permissions: permissions({ actions_variables: 'not_requested', 'heartbeat:actions': 'not_requested' }) }] }, true)
+    const note = screen.getByRole('note', { name: 'Adding a permission' })
+    expect(note).toHaveTextContent('The App does not request: Repository permissions → Variables: Read and write. It can be added without re-creating the App:')
+    expect(note).toHaveTextContent('Also, optional: the App does not request Repository permissions → Actions: Read and write')
+  })
+
+  it('an approval that is pending for the heartbeat permission is asked of the account like any other', async () => {
+    await show({ installations: [{ ...installationsView().installations[0]!, permissions: permissions({ 'heartbeat:actions': 'approval_pending' }) }] })
+    const first = within(screen.getByRole('list', { name: 'Installations' })).getAllByRole('listitem')[0]!
+    expect(first).toHaveTextContent('Repository permissions → Actions: Read and write: requested by the App; this account has not approved it yet')
+    expect(within(first).getByText(/octo must approve the permissions the App now requests\./)).toHaveClass('message-warning')
+    expect(screen.queryByRole('note', { name: 'Adding a permission' })).toBeNull()
   })
 
   it('shows no such guidance when everything needed is granted; the optional permission is never asked for', async () => {

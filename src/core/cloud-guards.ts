@@ -11,9 +11,11 @@ import { pruneReadings, setMark } from "../db/usage";
 import { periodOf } from "../../shared/spend";
 import type { Core } from "./context";
 import { connectedRepo, lastKnownState, readVariable, switchBackNow } from "./cloud-switch";
+import { heartbeatTick } from "./heartbeat";
 import { refreshInstallations } from "./installations";
 import { observeJobs } from "./job-observer";
 import { errorMessage } from "./log";
+import { poolFacts } from "./snapshot";
 import { evaluateSpend, readUsage } from "./spend";
 
 /** A failed switch-back is tried again no sooner than this, doubling to the longest wait. */
@@ -101,6 +103,8 @@ export async function cloudTick(core: Core): Promise<void> {
     ["observe", () => observeJobs(core)],
     ["usage", () => readUsage(core)],
     ["budget", () => budgetAction(core)],
+    // The availability heartbeat: last, with the pool as this tick left it.
+    ["heartbeat", () => heartbeatTick(core, () => poolFacts(core))],
     ["maintain", () => maintain(core)],
   ];
   for (const [step, run] of steps) {

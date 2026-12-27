@@ -14,9 +14,11 @@ import { errorHandler } from "./errors";
 const STATE_COOKIE = "rm_github_app_state";
 
 /**
- * Repository runner registration needs administration; job correlation needs actions;
- * the cloud switch reads and writes one Actions variable. Nothing else is requested:
- * in particular not the organization permission for billing figures, which is opt-in.
+ * Repository runner registration needs administration; job correlation needs to read actions;
+ * the cloud switch reads and writes one Actions variable. Nothing else is requested. In particular
+ * not "Actions: Read and write", which only the availability heartbeat needs and which allows far
+ * more than the heartbeat does: an operator who turns the heartbeat on adds it to the App in GitHub.
+ * Nor the organization permission for billing figures, which is opt-in too.
  */
 export const APP_PERMISSIONS = { administration: "write", actions: "read", metadata: "read", actions_variables: "write" } as const;
 

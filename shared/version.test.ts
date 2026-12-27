@@ -27,6 +27,11 @@ describe("versions", () => {
     expect(supportsReconcile("0.5.0")).toBe(true);
   });
 
+  test("the availability heartbeat, which also arrives in 0.6.0, asks nothing of the worker: it is the server's alone", () => {
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(supportsReconcile("0.5.1")).toBe(true);
+  });
+
   test.each([
     ["0.4.0", true],
     ["0.4.1", true],

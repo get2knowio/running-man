@@ -354,14 +354,25 @@ describe("permissions granted against requested against needed", () => {
     expect(status({ ...all, organization_administration: "read" }, all, "Organization").organization_administration).toBe("granted");
   });
 
-  test("groups: runners, the switch, and reading spend", () => {
+  test("groups: runners, the switch, the heartbeat, and reading spend", () => {
     expect(comparePermissions(all, all, "Organization").map((entry) => [entry.group, entry.key, entry.level])).toEqual([
       ["runners", "administration", "write"],
       ["runners", "actions", "read"],
       ["runners", "metadata", "read"],
       ["switch", "actions_variables", "write"],
+      ["heartbeat", "actions", "write"],
       ["spend", "organization_administration", "read"],
     ]);
+  });
+
+  test("the heartbeat needs Actions to be written; reading it, as every App may, is enough for runners only (0.6.0)", () => {
+    const of = (granted: Record<string, string>, requested: Record<string, string> | null) =>
+      Object.fromEntries(comparePermissions(granted, requested, "Organization").map((entry) => [`${entry.group}:${entry.key}`, entry.status]));
+    // An App as Running Man creates it: runners work, and the heartbeat's permission is not requested.
+    expect(of(all, all)).toMatchObject({ "runners:actions": "granted", "heartbeat:actions": "not_requested" });
+    // Its owner added it; the account has not approved yet.
+    expect(of(all, { ...all, actions: "write" })).toMatchObject({ "runners:actions": "granted", "heartbeat:actions": "approval_pending" });
+    expect(of({ ...all, actions: "write" }, { ...all, actions: "write" })).toMatchObject({ "runners:actions": "granted", "heartbeat:actions": "granted" });
   });
 
   test("the level an installation holds for variables", () => {

@@ -4,6 +4,7 @@
  * Nothing here is decided for one host from another's state. No field carries a credential.
  */
 import { cloudSummary, type PoolFacts } from "./cloud-view";
+import { heartbeatView } from "./heartbeat";
 import { installationsSummary } from "./installations";
 import { holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
@@ -567,6 +568,7 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
       installations: installationsSummary(core),
     },
     cloud: cloudSummary(core, { hosts }),
+    heartbeat: heartbeatView(core, { hosts }),
     repo: settings.repo,
     settings: { runnerImage: settings.runnerImage, defaultDeploymentLabel: settings.defaultDeploymentLabel },
     hosts,

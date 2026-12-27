@@ -51,7 +51,10 @@ describe('Settings', () => {
 
   it('sets the runner image only: a label belongs to a host and is set on its card', async () => {
     await show([{ id: 1, fullName: 'octo/private-repo' }])
-    expect(screen.queryByLabelText(/label/i)).toBeNull()
+    // The runner settings have no label field. The one field that names a label is the heartbeat's own, in its own form.
+    expect(within(screen.getByRole('heading', { name: 'Runner' }).closest('form')!).queryByLabelText(/label/i)).toBeNull()
+    const heartbeat = screen.getByRole('form', { name: 'Availability heartbeat' })
+    expect(screen.queryAllByLabelText(/label/i).filter((input) => !heartbeat.contains(input))).toEqual([])
     expect(screen.getByText(/Each host has its own label/)).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText(/Runner image/), { target: { value: 'ghcr.io/octo/runner:2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -65,6 +68,22 @@ describe('Settings', () => {
     await screen.findByRole('option', { name: 'octo/private-repo' })
     expect(screen.getAllByText('Drain Build Mac, rack-01 first, then change this. It is the same for every host.').length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+
+  it('offers the availability heartbeat once a repository is connected, off, between the runner settings and the cloud destinations', async () => {
+    await show([{ id: 1, fullName: 'octo/private-repo' }])
+    const heartbeat = screen.getByRole('form', { name: 'Availability heartbeat' })
+    expect(within(heartbeat).getByLabelText(/Dispatch the heartbeat workflow/)).not.toBeChecked()
+    expect(within(heartbeat).getByRole('button', { name: 'Save heartbeat' })).toBeEnabled()
+    expect(screen.getByRole('heading', { name: 'Runner' }).compareDocumentPosition(heartbeat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByText(/The availability heartbeat is off unless you turn it on\./)).toBeInTheDocument()
+  })
+
+  it('does not offer the heartbeat before a repository is connected', async () => {
+    vi.mocked(apiFetch).mockImplementation(async () => [{ id: 1, fullName: 'octo/private-repo' }])
+    render(<WithState initial={snapshot({ repo: null })}><Settings /></WithState>)
+    await screen.findByRole('option', { name: 'octo/private-repo' })
+    expect(screen.queryByRole('form', { name: 'Availability heartbeat' })).toBeNull()
   })
 
   it('keeps one way to save the runner settings and one repository picker, whatever the new sections show', async () => {

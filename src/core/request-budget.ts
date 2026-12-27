@@ -1,8 +1,8 @@
 /**
  * What 006 may ask of GitHub: at most 600 requests in any rolling hour, with a
  * fixed order of sacrifice (research R4). Under pressure the completed-run sweeps
- * go first, then per-run job listings, then run listings; reading the switch
- * variable is last to starve. The reconciler's own requests are outside it.
+ * go first, then per-run job listings, then run listings and the availability
+ * heartbeat; reading the switch variable is last to starve. The reconciler's own requests are outside it.
  */
 import type { Clock } from "../clock";
 
@@ -10,7 +10,7 @@ export const REQUESTS_PER_HOUR = 600;
 const HOUR_MS = 60 * 60_000;
 
 /** Highest first. */
-export type RequestPriority = "operator" | "variable" | "billing" | "installations" | "runs" | "jobs" | "sweep";
+export type RequestPriority = "operator" | "variable" | "billing" | "installations" | "heartbeat" | "runs" | "jobs" | "sweep";
 
 /** How many of the hour's requests must still be unspent for a use to be allowed one. */
 const RESERVE: Record<RequestPriority, number> = {
@@ -19,6 +19,8 @@ const RESERVE: Record<RequestPriority, number> = {
   variable: 20,
   billing: 60,
   installations: 80,
+  // The availability heartbeat: a few requests each interval, kept as long as the run listings are.
+  heartbeat: 80,
   runs: 80,
   jobs: 200,
   sweep: 320,

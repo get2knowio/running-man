@@ -1,5 +1,6 @@
 /** Everything the use-cases need, injected. */
 import type { Database } from "bun:sqlite";
+import type { HeartbeatReason } from "../../shared/heartbeat";
 import type { Clock } from "../clock";
 import type { Config } from "../config";
 import type { CredentialStore } from "../github/credentials";
@@ -51,6 +52,33 @@ export interface CloudRuntime {
   maintainedAt: number | null;
 }
 
+/** What the availability heartbeat keeps in memory only. A restart costs one look at GitHub, and nothing else. */
+export interface HeartbeatRuntime {
+  /** Why nothing is being dispatched now; null when nothing is in the way. */
+  reason: HeartbeatReason | null;
+  /** Set when GitHub's answer stopped it: it will not ask again by itself. */
+  stopped: HeartbeatReason | null;
+  /** When GitHub is next asked, and the reason that stands until then. */
+  nextCheckAt: number;
+  waitReason: HeartbeatReason | null;
+  /** The wait after the last failed request; doubled by the next failure. */
+  retryMs: number;
+  checkedAt: number | null;
+  lastDispatchedAt: number | null;
+  lastSuccessAt: number | null;
+}
+
+export const freshHeartbeat = (): HeartbeatRuntime => ({
+  reason: null,
+  stopped: null,
+  nextCheckAt: 0,
+  waitReason: null,
+  retryMs: 0,
+  checkedAt: null,
+  lastDispatchedAt: null,
+  lastSuccessAt: null,
+});
+
 export interface Bus {
   publish(): void;
   subscribe(listener: () => void): () => void;
@@ -86,6 +114,7 @@ export interface Core extends CoreDeps {
   /** What 006 may ask of GitHub in an hour. The reconciler's own requests are outside it. */
   requests: RequestBudget;
   cloud: CloudRuntime;
+  heartbeat: HeartbeatRuntime;
 }
 
 export function createCore(deps: CoreDeps): Core {
@@ -130,6 +159,7 @@ export function createCore(deps: CoreDeps): Core {
       accessAskedAt: null,
       maintainedAt: null,
     },
+    heartbeat: freshHeartbeat(),
   };
 }
 

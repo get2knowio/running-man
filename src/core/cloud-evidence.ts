@@ -20,9 +20,10 @@ const DETAIL_KEYS = new Set([
   "target", "from", "to", "outcome", "reason", "failure", "switchBackAt", "switchBackCleared", "at", "was", "dueAt", "effectiveAt", "requestedAt",
   "threshold", "budget", "figureMicros", "budgetMicros", "basis", "period", "confirmed", "budgets", "first",
   "installationId", "accountType", "fields", "kind", "source", "via", "destinationId", "minutes", "valueMicros", "billedMicros", "leftVariable",
+  "enabled", "intervalMinutes", "refIsDefault",
 ]);
 // What the variable held is labels: given only when names are asked for.
-const NAME_KEYS = new Set(["labels", "held", "heldBefore", "name", "account", "repository", "value", "previousValue"]);
+const NAME_KEYS = new Set(["labels", "held", "heldBefore", "name", "account", "repository", "value", "previousValue", "workflow", "ref", "label"]);
 
 export function buildCloudEvidence(core: Core, since: number, includeNames: boolean) {
   const now = core.clock.now();

@@ -4,6 +4,7 @@ import { useAppState } from '../context/appStateStore'
 import { useCloud } from '../context/useCloud'
 import { observationText, OWN_REASON, POOL_REASON } from './cloudText'
 import { formatTime } from './format'
+import HeartbeatLine from './HeartbeatLine'
 import UnservedJobs from './UnservedJobs'
 
 /** Whether the own runners can take work, and which jobs nobody is picking up. It reports; it switches nothing. */
@@ -51,6 +52,7 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
           does not predict.
         </p>
         <p>Running Man never switches by itself because of this. It shows it, and you decide.</p>
+        <HeartbeatLine heartbeat={snapshot.heartbeat} />
         {detail && (
           <>
             <UnservedJobs jobs={detail.unservedJobs} title="Jobs waiting more than two minutes" empty="None." />

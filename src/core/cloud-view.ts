@@ -111,7 +111,7 @@ export function ownAvailability(capacity: CapacityView | null): { ownCanTakeWork
 
 /** Nearest to serving first: when no host can take work, the reason shown is the one most easily cured. */
 const NEAREST: OwnReason[] = ["all_busy", "held", "draining", "pool_off", "reconciling", "not_in_contact", "nothing_offered", "not_paired"];
-const nearest = (reasons: Array<OwnReason | null>): OwnReason | null =>
+export const nearest = (reasons: Array<OwnReason | null>): OwnReason | null =>
   NEAREST.find((reason) => reasons.includes(reason)) ?? null;
 
 /** One host, over the offerings named (all it can run, when none is named). */

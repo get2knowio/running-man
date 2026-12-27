@@ -3,6 +3,7 @@ import type { Isolation } from "./isolation";
 import type { RunnerLimits } from "./resources";
 import type { CheckResult, Facts, Reason } from "./verification";
 import type { CloudSummary } from "./cloud-view";
+import type { HeartbeatView } from "./heartbeat";
 
 export type RunnerState = "requested" | "verifying" | "starting" | "waiting" | "busy" | "finished" | "failed";
 
@@ -311,6 +312,8 @@ export interface Snapshot {
   };
   /** The cloud switch in brief; the full view is `GET /api/cloud`. No secret. */
   cloud: CloudSummary;
+  /** The availability heartbeat: its setting and what it last did. Off unless an operator turned it on. */
+  heartbeat: HeartbeatView;
   repo: { id: number; fullName: string } | null;
   /** `defaultDeploymentLabel` is only what is offered for the first host; each host has its own label. */
   settings: { runnerImage: string; defaultDeploymentLabel: string };

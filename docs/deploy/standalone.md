@@ -99,6 +99,13 @@ from the start: run `running-man-worker hardening off` there if its jobs need
 reachable from each machine you pair. More hosts:
 [runner hosts](../hosts.md).
 
+0.6.0 also brings the optional
+[availability heartbeat](../availability-heartbeat.md). It is off until an
+operator turns it on in Settings, adds no environment variable and no table (its
+setting is kept in the change record), and asks nothing of the worker. Neither a
+new App nor an existing one requests the permission it needs: the App's owner
+adds "Actions: Read and write" in GitHub only if the heartbeat is turned on.
+
 ## Single machine: server and worker on the same Mac
 
 No DNS name, public address or second machine is needed. Caddy issues a
