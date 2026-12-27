@@ -230,19 +230,35 @@ One read-only line on the **Availability** card:
 | … among those that carry the label team-ci. | A label is set: the phrase is about the hosts that carry it. |
 | Heartbeat: not dispatching: no host's runners carry the label team-ci. | A label is set and no host has it. Give a host the label on its card, or put the label right in Settings. |
 | Heartbeat: not dispatching: the last heartbeat run has not finished. | Likewise "the last heartbeat run did not succeed, and the next is not due yet". It resumes by itself. |
-| Heartbeat: not dispatching: GitHub could not be reached. | It waits one minute, then twice as long after each further failure, up to an hour. |
+| Heartbeat: not dispatching: GitHub could not be reached. | It waits one minute, then twice as long after each further failure, up to an hour. Likewise "GitHub is limiting requests". |
+| Heartbeat: not dispatching: GitHub does not accept the App's credential: the installation may be suspended or removed. | GitHub answered 401, or issues no token for the installation. Asked again with the same waits; it resumes by itself when the installation is restored. |
+| Heartbeat: not dispatching: GitHub refused the request (403) although the permission is listed as granted. | Asked again with the same waits. |
+| Heartbeat: not dispatching: GitHub did not find the workflow just now; asking again. | One 404. Asked again a minute later. |
 | ⚠ Heartbeat stopped: … | It will not try again by itself. See below. |
 
-It stops, with a warning, on three answers:
+The rule: it **stops** only on what GitHub has said in a way that leaves no
+doubt, and **waits and asks again** on everything else, so that a passing
+answer does not send every job to the paid fallback until somebody notices.
+While it waits after an error the line says when GitHub is asked next, and
+**Try again** in Settings asks at once.
 
-- **The GitHub App may not dispatch workflows** (GitHub's 403, or the
-  installation is listed without "Actions: Read and write"). Add the permission
-  as above. When GitHub lists the permission as granted it resumes by itself;
-  after a 403, use **Try again**.
-- **GitHub does not find the workflow** (404). The file name is wrong, the file
-  is not on the default branch, or the App can no longer read the repository.
+It stops, with a warning, on three things:
+
+- **The GitHub App may not dispatch workflows**: the installation is listed
+  without "Actions: Read and write". Add the permission as above. Nothing is
+  asked meanwhile, and it resumes by itself when GitHub lists the permission as
+  granted. After a 403, Running Man lists the installations afresh at once: if
+  the permission is gone, this is the reason from then on; if it is still
+  listed, the 403 is waited on as above.
+- **GitHub does not find the workflow** (404, twice in a row with nothing
+  answered in between, a minute apart). The file name is wrong, the file is not
+  on the default branch, or the App can no longer read the repository. A single
+  404 is not believed: GitHub answers so for a moment now and then.
 - **GitHub refused the dispatch (422)**. The workflow has no
   `workflow_dispatch` trigger on that ref, or the ref does not exist.
+
+A 401, and an installation that is suspended or removed, never stop it: that is
+a matter of the App's credential, not of the workflow, and the line says so.
 
 Saving the setting again, or **Try again**, makes it look afresh.
 

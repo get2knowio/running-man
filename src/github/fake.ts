@@ -6,7 +6,7 @@ import {
   type AppInfo,
   type BillingUsageItem,
   type DispatchResult,
-  type GitHubFailure,
+  type GitHubRefusal,
   type GitHubPort,
   type GitHubResult,
   type InstallationInfo,
@@ -151,11 +151,12 @@ export class FakeGitHub implements GitHubPort {
   }
 
   /** The answer of a 006 method that is switched to fail, or null to go on. */
-  private refusal(method: keyof GitHubPort): { ok: false; failure: GitHubFailure } | null {
+  private refusal(method: keyof GitHubPort): GitHubRefusal | null {
     if (this.unreachable || this.failing.has(method)) return { ok: false, failure: "unreachable" };
     if (this.notPermitted.has(method)) return { ok: false, failure: "not_permitted" };
     const installation = this.installation(this.inUse());
-    if (!installation || installation.suspended) return { ok: false, failure: "gone" };
+    // No token is issued for an installation that is suspended or gone: the credential, not the thing asked for.
+    if (!installation || installation.suspended) return { ok: false, failure: "gone", credential: true };
     return null;
   }
 
@@ -266,7 +267,7 @@ export class FakeGitHub implements GitHubPort {
     // Read from the installation's token: no request of the rate limit, so not in the log.
     if (this.unreachable || this.failing.has("variableAccess")) return { ok: false, failure: "unreachable" };
     const installation = this.installation(this.inUse());
-    if (!installation || installation.suspended) return { ok: false, failure: "gone" };
+    if (!installation || installation.suspended) return { ok: false, failure: "gone", credential: true };
     return { ok: true, value: this.variableLevel() };
   }
 

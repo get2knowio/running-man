@@ -63,6 +63,8 @@ export interface HeartbeatRuntime {
   waitReason: HeartbeatReason | null;
   /** The wait after the last failed request; doubled by the next failure. */
   retryMs: number;
+  /** How many times in a row GitHub has answered "not found" (404), with no request answered in between. */
+  notFound: number;
   checkedAt: number | null;
   lastDispatchedAt: number | null;
   lastSuccessAt: number | null;
@@ -74,6 +76,7 @@ export const freshHeartbeat = (): HeartbeatRuntime => ({
   nextCheckAt: 0,
   waitReason: null,
   retryMs: 0,
+  notFound: 0,
   checkedAt: null,
   lastDispatchedAt: null,
   lastSuccessAt: null,

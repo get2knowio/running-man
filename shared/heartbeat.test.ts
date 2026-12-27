@@ -48,6 +48,7 @@ describe("reasons", () => {
   const all: HeartbeatReason[] = [
     "not_paired", "not_in_contact", "reconciling", "pool_off", "draining", "held", "all_busy", "nothing_offered", "label_unmatched",
     "run_in_progress", "last_run_failed", "github_unreachable", "rate_limited", "request_budget", "permission_missing", "workflow_missing", "not_dispatchable",
+    "credential_refused", "access_refused", "workflow_unconfirmed",
   ];
 
   test("each has words of its own", () => {
@@ -56,6 +57,14 @@ describe("reasons", () => {
     expect(texts.every((text) => text.length > 5 && !text.includes("_"))).toBe(true);
     expect(heartbeatReasonText("all_busy")).toBe("no host has an idle runner");
     expect(heartbeatReasonText("not_dispatchable")).toContain("422");
+  });
+
+  test("a refused credential is not said to be a missing workflow, nor a passing 404 a stop (#79)", () => {
+    expect(heartbeatReasonText("credential_refused")).toBe("GitHub does not accept the App's credential: the installation may be suspended or removed");
+    expect(heartbeatReasonText("credential_refused")).not.toContain("workflow");
+    expect(heartbeatReasonText("access_refused")).toContain("403");
+    expect(heartbeatReasonText("workflow_unconfirmed")).toBe("GitHub did not find the workflow just now; asking again");
+    for (const reason of ["credential_refused", "access_refused", "workflow_unconfirmed"] as const) expect(HEARTBEAT_STOPS).not.toContain(reason);
   });
 
   test("a reason of the hosts' own is one phrase about all of them, however many there are", () => {

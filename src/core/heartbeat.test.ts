@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { OWN_LABELS, events, takeWithOwnRunner } from "../../tests/cloud-support";
 import { bringUp, createHarness, enable, pollMac, ready, report, selectRepo, setCapacity, view, type Harness } from "../../tests/support";
+import { heartbeatReasonText } from "../../shared/heartbeat";
 import { freshHeartbeat } from "./context";
+import { NOT_FOUND_TO_STOP } from "./heartbeat";
 import { REQUESTS_PER_HOUR } from "./request-budget";
 import { refreshInstallations } from "./installations";
 
@@ -440,31 +442,41 @@ describe("what only a person can put right stops it, with a notice", () => {
     expect(await heartbeat(h)).toMatchObject({ status: "stopped", reason: "permission_missing", permission: "not_requested" });
   });
 
-  test("GitHub refuses the dispatch (403) although the installation was listed with the permission: it stops after that one request", async () => {
-    const { h, token, running } = await idle();
-    h.github.notPermitted.add("dispatchWorkflow");
-    await save(h);
-    await pass(h, token, 60 * MIN, running, HALF);
-    expect(asked(h)).toEqual({ lists: 1, dispatches: 1 });
-    expect(await heartbeat(h)).toMatchObject({ status: "stopped", reason: "permission_missing", lastDispatchedAt: null, nextAttemptAt: null });
-    // "Try again" is the operator's.
-    h.github.notPermitted.delete("dispatchWorkflow");
-    expect((await h.operator("POST", "/api/heartbeat/retry", {})).status).toBe(200);
-    await pass(h, token, 5_000, running);
-    expect(asked(h)).toEqual({ lists: 2, dispatches: 2 });
-    expect(await heartbeat(h)).toMatchObject({ status: "ok", reason: null });
-  });
-
-  test("the workflow file does not exist (404): it stops after one request", async () => {
+  test("the workflow file does not exist (404, twice in a row): it stops after the second answer, a minute after the first", async () => {
     const { h, token, running } = await idle();
     await save(h, { workflow: "no-such-workflow.yml" });
-    await pass(h, token, 60 * MIN, running, HALF);
+    await pass(h, token, 5_000, running);
+    // One answer is not believed yet.
     expect(asked(h)).toEqual({ lists: 1, dispatches: 0 });
-    expect(await heartbeat(h)).toMatchObject({ status: "stopped", reason: "workflow_missing" });
+    expect(await heartbeat(h)).toMatchObject({ status: "not_dispatching", reason: "workflow_unconfirmed", nextAttemptAt: h.clock.now() + MIN });
+    await pass(h, token, 60 * MIN, running, HALF);
+    expect(asked(h)).toEqual({ lists: NOT_FOUND_TO_STOP, dispatches: 0 });
+    expect(await heartbeat(h)).toMatchObject({ status: "stopped", reason: "workflow_missing", nextAttemptAt: null });
+    expect(h.logs.filter((line) => line.includes("heartbeat_not_dispatching") && line.includes("workflow_missing"))).toHaveLength(1);
     // Saving the setting again looks afresh.
     await save(h, { workflow: FILE });
     await pass(h, token, 5_000, running);
-    expect(asked(h)).toEqual({ lists: 2, dispatches: 1 });
+    expect(asked(h)).toEqual({ lists: 3, dispatches: 1 });
+  });
+
+  test("a dispatch answered 404 twice in a row stops it too, though the listing between them was answered", async () => {
+    const { h, token, running } = await idle();
+    // GitHub lists the workflow's runs, and does not find the workflow when it is dispatched.
+    const key = `${REPO}/${FILE}`;
+    const workflow = h.github.workflows.get(key)!;
+    const dispatch = h.github.dispatchWorkflow.bind(h.github);
+    h.github.dispatchWorkflow = async (...args) => {
+      h.github.workflows.delete(key);
+      try {
+        return await dispatch(...args);
+      } finally {
+        h.github.workflows.set(key, workflow);
+      }
+    };
+    await save(h);
+    await pass(h, token, 60 * MIN, running, HALF);
+    expect(asked(h)).toEqual({ lists: 2, dispatches: 2 });
+    expect(await heartbeat(h)).toMatchObject({ status: "stopped", reason: "workflow_missing" });
   });
 
   test("the workflow has no workflow_dispatch trigger (422): it stops, and says so", async () => {
@@ -478,13 +490,136 @@ describe("what only a person can put right stops it, with a notice", () => {
     expect(h.logs.filter((line) => line.includes("heartbeat_not_dispatching") && line.includes("not_dispatchable"))).toHaveLength(1);
   });
 
-  test("the App may not read the workflow's runs (403 on the listing): it stops", async () => {
+});
+
+describe("what may pass by itself is waited on, and says what is wrong (#79)", () => {
+  test("a single 404 followed by success resumes by itself, a minute later", async () => {
+    const { h, token, running } = await idle();
+    const workflow = h.github.workflows.get(`${REPO}/${FILE}`)!;
+    h.github.workflows.delete(`${REPO}/${FILE}`);
+    await save(h);
+    await pass(h, token, 5_000, running);
+    expect(asked(h)).toEqual({ lists: 1, dispatches: 0 });
+    expect(await heartbeat(h)).toMatchObject({ status: "not_dispatching", reason: "workflow_unconfirmed" });
+    h.github.workflows.set(`${REPO}/${FILE}`, workflow);
+    await pass(h, token, MIN, running);
+    expect(asked(h)).toEqual({ lists: 2, dispatches: 1 });
+    expect(await heartbeat(h)).toMatchObject({ status: "ok", reason: null, nextAttemptAt: null });
+  });
+
+  test("a 404 now and then never adds up to a stop: only two in a row do", async () => {
+    const { h, token, running } = await idle();
+    const workflow = h.github.workflows.get(`${REPO}/${FILE}`)!;
+    await save(h, { intervalMinutes: 5 });
+    await pass(h, token, 5_000, running);
+    for (let round = 0; round < 6; round++) {
+      finish(h);
+      // GitHub does not find the workflow at the look a minute after the dispatch, and finds it again after that.
+      h.github.workflows.delete(`${REPO}/${FILE}`);
+      await pass(h, token, MIN, running);
+      expect((await heartbeat(h)).reason).toBe("workflow_unconfirmed");
+      h.github.workflows.set(`${REPO}/${FILE}`, workflow);
+      await pass(h, token, 4 * MIN, running);
+      expect((await heartbeat(h)).status).toBe("ok");
+    }
+    expect(h.github.dispatches).toHaveLength(7);
+  });
+
+  test("a suspended installation is said to be about the credential, not the workflow, is never a stop, and resumes when it is restored", async () => {
+    const { h, token, running } = await idle();
+    await save(h);
+    h.github.installations[0]!.suspended = true;
+    const attempts: number[] = [];
+    for (let elapsed = 0; elapsed < 3 * 60 * MIN; elapsed += HALF) {
+      const before = asked(h).lists;
+      await pass(h, token, HALF, running, HALF);
+      if (asked(h).lists > before) attempts.push(h.clock.now());
+    }
+    // Asked again and again, each wait twice the last, up to an hour: never given up.
+    expect(attempts.map((at) => (at - attempts[0]!) / MIN)).toEqual([0, 1, 3, 7, 15, 31, 63, 123]);
+    expect(asked(h).dispatches).toBe(0);
+    const shown = await heartbeat(h);
+    expect(shown).toMatchObject({ status: "not_dispatching", reason: "credential_refused" });
+    expect(shown.nextAttemptAt).toBeGreaterThan(h.clock.now());
+    expect(heartbeatReasonText(shown.reason!)).toContain("credential");
+    expect(heartbeatReasonText(shown.reason!)).not.toContain("workflow");
+    expect(h.logs.some((line) => line.includes("workflow_missing"))).toBe(false);
+    // The installation is restored. Nobody presses anything.
+    h.github.installations[0]!.suspended = false;
+    for (let elapsed = 0; elapsed < 61 * MIN && asked(h).dispatches === 0; elapsed += HALF) await pass(h, token, HALF, running, HALF);
+    expect(asked(h).dispatches).toBe(1);
+    expect(await heartbeat(h)).toMatchObject({ status: "ok", reason: null, nextAttemptAt: null });
+  });
+
+  test("a 401 on the dispatch is the credential's too, and the next attempt goes through", async () => {
+    const { h, token, running } = await idle();
+    const dispatch = h.github.dispatchWorkflow.bind(h.github);
+    let refusals = 1;
+    h.github.dispatchWorkflow = async (...args) => (refusals-- > 0 ? { ok: false, failure: "gone", credential: true } : dispatch(...args));
+    await save(h);
+    await pass(h, token, 5_000, running);
+    expect(await heartbeat(h)).toMatchObject({ status: "not_dispatching", reason: "credential_refused", lastDispatchedAt: null });
+    await pass(h, token, MIN, running);
+    expect(h.github.dispatches).toHaveLength(1);
+    expect(await heartbeat(h)).toMatchObject({ status: "ok", reason: null });
+  });
+
+  test("GitHub refuses the dispatch (403) although the installation is listed with the permission: it is tried again, longer and longer apart, and goes on by itself", async () => {
+    const { h, token, running } = await idle();
+    h.github.notPermitted.add("dispatchWorkflow");
+    await save(h);
+    await pass(h, token, 5_000, running);
+    expect(asked(h)).toEqual({ lists: 1, dispatches: 1 });
+    expect(await heartbeat(h)).toMatchObject({ status: "not_dispatching", reason: "access_refused", permission: "granted", lastDispatchedAt: null, nextAttemptAt: h.clock.now() + MIN });
+    await pass(h, token, 60 * MIN, running, HALF);
+    // At 0, then after 1, 2, 4, 8, 16 and 32 minutes: the wait is not started over by the listing that goes through before each dispatch.
+    expect(asked(h)).toEqual({ lists: 6, dispatches: 6 });
+    expect(h.github.dispatches).toEqual([]);
+    h.github.notPermitted.delete("dispatchWorkflow");
+    for (let elapsed = 0; elapsed < 33 * MIN && h.github.dispatches.length === 0; elapsed += HALF) await pass(h, token, HALF, running, HALF);
+    expect(h.github.dispatches).toHaveLength(1);
+    expect(await heartbeat(h)).toMatchObject({ status: "ok", reason: null });
+  });
+
+  test("the App may not read the workflow's runs (403 on the listing): the same", async () => {
     const { h, token, running } = await idle();
     h.github.notPermitted.add("listWorkflowRuns");
     await save(h);
     await pass(h, token, 60 * MIN, running, HALF);
-    expect(asked(h)).toEqual({ lists: 1, dispatches: 0 });
-    expect(await heartbeat(h)).toMatchObject({ status: "stopped", reason: "permission_missing" });
+    expect(asked(h)).toEqual({ lists: 6, dispatches: 0 });
+    expect(await heartbeat(h)).toMatchObject({ status: "not_dispatching", reason: "access_refused" });
+  });
+
+  test("a 403 because the permission was withdrawn since the installations were last listed: they are listed afresh, and it stops with that reason, asking nothing more until it is granted again", async () => {
+    const { h, token, running } = await idle();
+    await save(h);
+    // Withdrawn in GitHub. Running Man's listing, read a moment ago, still says it is granted.
+    h.github.grantActions("read");
+    await pass(h, token, 5_000, running);
+    expect(asked(h)).toEqual({ lists: 1, dispatches: 1 });
+    expect(await heartbeat(h)).toMatchObject({ status: "stopped", reason: "permission_missing", permission: "approval_pending", nextAttemptAt: null });
+    await pass(h, token, 60 * MIN, running, HALF);
+    expect(asked(h)).toEqual({ lists: 1, dispatches: 1 });
+    // Granted again: the listing every ten minutes finds it, and it goes on by itself.
+    h.github.grantActions("write");
+    for (let elapsed = 0; elapsed < 11 * MIN && h.github.dispatches.length === 0; elapsed += HALF) await pass(h, token, HALF, running, HALF);
+    expect(h.github.dispatches).toHaveLength(1);
+    expect(await heartbeat(h)).toMatchObject({ status: "ok", reason: null, permission: "granted" });
+  });
+});
+
+describe("retrying", () => {
+  test("\"Try again\" asks at once, whatever it was waiting for", async () => {
+    const { h, token, running } = await idle();
+    h.github.notPermitted.add("dispatchWorkflow");
+    await save(h);
+    await pass(h, token, 10 * MIN, running, HALF);
+    const before = asked(h);
+    h.github.notPermitted.delete("dispatchWorkflow");
+    expect((await h.operator("POST", "/api/heartbeat/retry", {})).status).toBe(200);
+    await pass(h, token, 5_000, running);
+    expect(asked(h)).toEqual({ lists: before.lists + 1, dispatches: before.dispatches + 1 });
+    expect(await heartbeat(h)).toMatchObject({ status: "ok", reason: null });
   });
 
   test("retrying while it is off is refused", async () => {

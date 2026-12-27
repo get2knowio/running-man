@@ -39,6 +39,8 @@ export const RETRY_MIN_MS = MINUTE_MS;
 export const RETRY_MAX_MS = 60 * MINUTE_MS;
 /** While the newest run has not finished it is looked at again this many times an interval, and no more often than once a minute. */
 const RECHECKS_PER_INTERVAL = 5;
+/** How many answers of "not found" in a row, with no request answered in between, it takes to believe that the workflow is not there. */
+export const NOT_FOUND_TO_STOP = 2;
 /** The one event a dispatch starts a run with. A run of any other event was not started by Running Man. */
 const DISPATCH_EVENT = "workflow_dispatch";
 
@@ -116,14 +118,41 @@ function stop(core: Core, reason: HeartbeatReason): void {
   say(core, reason);
 }
 
-/** A request that did not succeed: stop on what only a person can change, wait longer and longer on the rest. */
-function failed(core: Core, failure: GitHubFailure | "not_dispatchable", now: number): void {
+/** A look that GitHub answered, or a dispatch it took: the next failure starts its wait from a minute, and counts as the first. */
+function answered(core: Core): void {
+  core.heartbeat.retryMs = 0;
+  core.heartbeat.notFound = 0;
+}
+
+/**
+ * A request that did not succeed. The rule: it stops, until an operator acts, only on what GitHub has
+ * said in a way that leaves no doubt, and waits on everything else, each wait twice the last up to an hour.
+ *
+ * - 422 on the dispatch: the workflow has no `workflow_dispatch` trigger on the ref, or the ref does not
+ *   exist. GitHub does not answer so by accident. It stops.
+ * - 404 with a credential GitHub accepted: the workflow file is not there, or the App may not read the
+ *   repository. GitHub also answers so for a moment now and then, so one such answer is only waited on;
+ *   `NOT_FOUND_TO_STOP` in a row, with no look or dispatch going through in between, stop it.
+ * - 401, or no token for the installation (suspended or removed): a matter of the credential, not of the
+ *   workflow. It never stops for it: it says so, goes on asking, and resumes when the installation is restored.
+ * - 403 that is no rate limit: the installations are listed afresh. Listed without "Actions: Read and
+ *   write", the permission is known to be missing: that is the standing reason from then on, without a
+ *   request, and it clears by itself when GitHub lists the permission. Listed with it, the refusal is
+ *   taken as passing and waited on.
+ * - A rate limit, a 5xx, or no answer: waited on.
+ */
+async function failed(core: Core, refusal: { failure: GitHubFailure | "not_dispatchable"; credential?: true }, now: number): Promise<void> {
   const runtime = core.heartbeat;
-  if (failure === "not_permitted") return stop(core, "permission_missing");
-  if (failure === "gone") return stop(core, "workflow_missing");
+  const { failure } = refusal;
   if (failure === "not_dispatchable") return stop(core, "not_dispatchable");
+  const notFound = failure === "gone" && !refusal.credential;
+  runtime.notFound = notFound ? runtime.notFound + 1 : 0;
+  if (runtime.notFound >= NOT_FOUND_TO_STOP) return stop(core, "workflow_missing");
+  if (failure === "not_permitted") await refreshInstallations(core, true);
   runtime.retryMs = Math.min(RETRY_MAX_MS, Math.max(RETRY_MIN_MS, runtime.retryMs * 2));
-  wait(core, failure === "rate_limited" ? "rate_limited" : "github_unreachable", now + runtime.retryMs);
+  const reason: HeartbeatReason =
+    failure === "rate_limited" ? "rate_limited" : notFound ? "workflow_unconfirmed" : failure === "gone" ? "credential_refused" : failure === "not_permitted" ? "access_refused" : "github_unreachable";
+  wait(core, reason, now + runtime.retryMs);
 }
 
 /** One step, on every reconciler tick. Most ticks make no request. */
@@ -150,12 +179,12 @@ export async function heartbeatTick(core: Core, pool: () => PoolFacts): Promise<
   if (!core.requests.charge("heartbeat")) return wait(core, "request_budget", now + MINUTE_MS);
   const intervalMs = setting.intervalMinutes * MINUTE_MS;
   const newest = await core.github.listWorkflowRuns(repo.fullName, setting.workflow, { branch: setting.ref });
-  if (!newest.ok) return failed(core, newest.failure, now);
+  if (!newest.ok) return failed(core, newest, now);
   runtime.checkedAt = now;
   const run = newest.value[0] ?? null;
   // Never two at once: a run that is waiting or running is the heartbeat still under way.
   if (run && run.status !== "completed") {
-    runtime.retryMs = 0;
+    answered(core);
     return wait(core, "run_in_progress", now + Math.max(MINUTE_MS, intervalMs / RECHECKS_PER_INTERVAL));
   }
   let success = run?.conclusion === "success" ? run : null;
@@ -163,10 +192,9 @@ export async function heartbeatTick(core: Core, pool: () => PoolFacts): Promise<
     // The newest run did not succeed: what counts is the newest one that did.
     if (!core.requests.charge("heartbeat")) return wait(core, "request_budget", now + MINUTE_MS);
     const succeeded = await core.github.listWorkflowRuns(repo.fullName, setting.workflow, { branch: setting.ref, status: "success" });
-    if (!succeeded.ok) return failed(core, succeeded.failure, now);
+    if (!succeeded.ok) return failed(core, succeeded, now);
     success = succeeded.value[0] ?? null;
   }
-  runtime.retryMs = 0;
   if (runtime.lastSuccessAt !== (success?.updatedAt ?? null)) {
     runtime.lastSuccessAt = success?.updatedAt ?? null;
     core.bus.publish();
@@ -177,11 +205,15 @@ export async function heartbeatTick(core: Core, pool: () => PoolFacts): Promise<
   // server's own. A failed run is still no evidence of life: it only says when the last attempt was.
   const lastAttemptAt = Math.max(runtime.lastDispatchedAt ?? 0, run?.event === DISPATCH_EVENT ? run.createdAt : 0);
   const dueAt = Math.max(success ? success.createdAt + intervalMs : 0, lastAttemptAt === 0 ? 0 : lastAttemptAt + intervalMs);
-  if (now < dueAt) return wait(core, run && run.conclusion !== "success" ? "last_run_failed" : null, dueAt);
+  if (now < dueAt) {
+    answered(core);
+    return wait(core, run && run.conclusion !== "success" ? "last_run_failed" : null, dueAt);
+  }
 
   if (!core.requests.charge("heartbeat")) return wait(core, "request_budget", now + MINUTE_MS);
   const dispatched = await core.github.dispatchWorkflow(repo.fullName, setting.workflow, setting.ref);
-  if (!dispatched.ok) return failed(core, dispatched.failure, now);
+  if (!dispatched.ok) return failed(core, dispatched, now);
+  answered(core);
   runtime.lastDispatchedAt = now;
   core.log.info("heartbeat_dispatched", { intervalMinutes: setting.intervalMinutes });
   // One look a minute later says whether it succeeded, and when exactly GitHub stamped it.

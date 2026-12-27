@@ -107,8 +107,9 @@ describe("fake variables, jobs, installations and billing (006)", () => {
     expect(await github.getVariable(REPO, "V")).toEqual({ ok: false, failure: "unreachable" });
     expect(await github.deleteVariable(REPO, "V")).toEqual({ ok: true, value: null });
     github.installations[0]!.suspended = true;
-    expect(await github.deleteVariable(REPO, "V")).toEqual({ ok: false, failure: "gone" });
-    expect(await github.variableAccess()).toEqual({ ok: false, failure: "gone" });
+    // No token for a suspended installation: the credential is what is gone, and the answer says so.
+    expect(await github.deleteVariable(REPO, "V")).toEqual({ ok: false, failure: "gone", credential: true });
+    expect(await github.variableAccess()).toEqual({ ok: false, failure: "gone", credential: true });
   });
 
   test("jobs queue with the labels they asked for, are picked up, and complete; the run follows", async () => {

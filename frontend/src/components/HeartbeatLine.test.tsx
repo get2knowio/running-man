@@ -50,6 +50,9 @@ describe('the heartbeat line on the dashboard', () => {
     ['last_run_failed', 'the last heartbeat run did not succeed, and the next is not due yet'],
     ['request_budget', "this hour's requests to GitHub are used up"],
     ['rate_limited', 'GitHub is limiting requests'],
+    ['credential_refused', "GitHub does not accept the App's credential: the installation may be suspended or removed"],
+    ['access_refused', 'GitHub refused the request (403) although the permission is listed as granted'],
+    ['workflow_unconfirmed', 'GitHub did not find the workflow just now; asking again'],
   ] as Array<[HeartbeatReason, string]>)('says why it is not dispatching: %s', (reason, text) => {
     const line = show({ status: 'not_dispatching', reason, setting: on, lastSuccessAt: NOW - 600_000 })
     expect(line).toHaveTextContent(`Heartbeat: not dispatching: ${text}. Last success ${formatTime(NOW - 600_000)}.`)
