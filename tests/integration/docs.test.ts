@@ -52,6 +52,37 @@ describe("the documents say how a workflow asks for a host, and who chooses (FR-
     expect(text).not.toMatch(/round[- ]robin|load[- ]balanc|evenly (split|spread|distribut)/i);
   });
 
+  test("how two hosts serve one label is said, with the line a workflow writes and that it is changed only while drained (FR-075)", () => {
+    expect(hosts).toContain("## Extra labels: several hosts under one label");
+    expect(hosts).toContain("`[self-hosted, <extra label>]`");
+    expect(hosts).toMatch(/\*\*Drain\*\* the host/);
+    expect(hosts).toMatch(/up to 8 per host/);
+    // "This host only" stays exact, and the documents say why.
+    expect(hosts).toMatch(/any host's own label/);
+  });
+
+  test.each(["docs/hosts.md", "docs/operator-guide.md", "docs/linux-worker.md", "README.md"])(
+    "%s says that hosts of different architectures under one label mean the job lands on either",
+    (path) => {
+      const text = flat(read(path));
+      expect(text).toMatch(/extra label/i);
+      expect(text).toMatch(/either(\*\*)? ?(\*\*)?architecture|lands on (\*\*)?either/i);
+      expect(text).toMatch(/must not depend on/);
+    }
+  );
+
+  test.each(["docs/hosts.md", "docs/operator-guide.md", "docs/linux-worker.md"])("%s names RUNNER_ARCH as the guard for a job that does depend on it", (path) => {
+    expect(read(path)).toContain("RUNNER_ARCH");
+  });
+
+  test("replacing an existing runner by reusing its label is described both ways: the host's own label, or an extra label", () => {
+    const mac = flat(read("docs/mac-worker.md"));
+    const section = mac.slice(mac.indexOf("## Replacing an existing self-hosted runner: reuse its label"));
+    expect(section).toMatch(/as the host's own \*\*label\*\*/);
+    expect(section).toMatch(/as an \*\*extra label\*\*/);
+    expect(section).toContain("./hosts.md#extra-labels-several-hosts-under-one-label");
+  });
+
   test("what waits when nobody offers it is said, with that it cannot be served or moved", () => {
     expect(hosts).toMatch(/No host offers this/);
     expect(hosts).toMatch(/cannot serve it and cannot move it/);
@@ -111,7 +142,7 @@ describe("an acceptance report cannot read accepted while a required check is pe
 
   test("report A: its summary says not accepted, and every live row is still pending", () => {
     const rows = liveRows(report);
-    expect(rows.map((row) => row.id)).toEqual(Array.from({ length: 19 }, (_, i) => `A-${String(i + 1).padStart(2, "0")}`));
+    expect(rows.map((row) => row.id)).toEqual(Array.from({ length: 23 }, (_, i) => `A-${String(i + 1).padStart(2, "0")}`));
     for (const row of rows) expect([row.id, row.status]).toEqual([row.id, "**LIVE VALIDATION PENDING**"]);
     const { accepted, pending } = summaryAllowed(report);
     expect(accepted).toBe(false);

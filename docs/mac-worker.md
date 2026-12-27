@@ -260,18 +260,28 @@ depending on the tool and what is installed with it.
 ## Replacing an existing self-hosted runner: reuse its label
 
 If your workflows already target a self-hosted runner by a label of its own,
-you do not have to change them. In the dashboard, under **Settings**, set the
-**deployment label** to that label (drain first). Every runner Running Man
-starts is registered with `self-hosted`, `linux`, `ARM64` and the deployment
-label, so a job that asks for the old label, alone or together with any of the
-other three, is picked up.
+you do not have to change them. In the dashboard, on the host's card, choose
+**Rename or relabel** (drain the host first) and give it that label, in one of
+two ways:
+
+- as the host's own **label**, when this one host replaces the old runner; or
+- as an **extra label**, when several hosts should serve it — a Mac and a Linux
+  server both taking the jobs of `[self-hosted, team-ci]`. Give each of them the
+  same extra label. See
+  [extra labels](./hosts.md#extra-labels-several-hosts-under-one-label),
+  including what it means when the hosts differ in architecture.
+
+Every runner Running Man starts on this Mac is registered with `self-hosted`,
+`linux`, `ARM64`, `docker-container`, the host's own label and its extra
+labels, so a job that asks for the old label, alone or together with any of the
+others, is picked up.
 
 - Take the old runner offline or remove its registration first. While both are
   registered with the same label, GitHub gives a job to either.
 - Workflows that ask only for `self-hosted`, `linux` and `ARM64` are picked up
   whatever the deployment label is. Those three cannot be the deployment label.
-- There is one deployment label. If the workflows ask for several custom
-  labels at once, they still need changing.
+- A host has one own label and up to eight extra labels. Workflows that ask for
+  several custom labels at once are served when the host has all of them.
 - If the old runner was started by hand with `--security-opt
   no-new-privileges`, `--cap-drop ALL`, a process limit, a CPU set and a memory
   limit, the two commands above give the same here: hardening is on by default,

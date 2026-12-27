@@ -58,11 +58,12 @@ something to GitHub (`self-hosted`, `linux`, `macOS`, `windows`, `ARM64`, `ARM`,
 `X64`) or to Running Man (`docker-container`, `tart-vm`). You can rename a host
 at any time on its card. Its label can be changed only while that host is
 drained, because runners that are registered keep the labels they were
-registered with.
+registered with. The same holds for its [extra labels](#extra-labels-several-hosts-under-one-label).
 
 ## Labels: how a workflow asks for a host
 
-Every runner carries exactly five labels:
+Every runner carries five labels, and after them its host's
+[extra labels](#extra-labels-several-hosts-under-one-label), if you gave it any:
 
 | # | Label | From |
 | --- | --- | --- |
@@ -77,12 +78,13 @@ A job goes to a runner that carries **every** label the job names:
 | To run on | `runs-on` |
 | --- | --- |
 | one named host | `[self-hosted, <that host's label>]` |
+| any host that has an extra label | `[self-hosted, <extra label>]` — whichever of them has an idle runner |
 | Linux ARM64, on any host that offers it | `[self-hosted, linux, ARM64]` |
 | Linux x64, on any host that offers it | `[self-hosted, linux, X64]` |
 | any Linux runner of yours | `[self-hosted, linux]` — only for a job that does not care about the architecture |
 | what 0.5.0 documented | `[self-hosted, linux, ARM64, <label>]` — still reaches the same host |
 
-Each host's card shows the first two lines with its own labels filled in. The
+Each host's card shows the first lines with its own labels filled in. The
 proof workflows: [ARM64](./proof-workflow/running-man-arm64.yml),
 [x64](./proof-workflow/running-man-x64.yml),
 [any host](./proof-workflow/running-man-any.yml).
@@ -94,6 +96,65 @@ a preference. If a job must run on a particular host, name that host's label.
 
 `[self-hosted]` alone matches every self-hosted runner of the repository,
 including ones Running Man did not start. Do not use it.
+
+## Extra labels: several hosts under one label
+
+A host's own label names that host alone. To have **two or more hosts serve the
+same label** — a Mac and a Linux server in the lab both taking the jobs of
+`runs-on: [self-hosted, team-ci]` — give each of them the same **extra label**:
+
+1. **Drain** the host and wait until nothing of it is left. A newly paired host
+   that was never started is already drained.
+2. On its card choose **Rename or relabel** and type the label under **Extra
+   labels** (several are separated by spaces; up to 8 per host). Save.
+3. Do the same on every other host that should serve the label.
+4. **Resume** the hosts. From now on each runner is registered with its five
+   labels and the extra ones, and each card shows the line
+   `Any host with team-ci: runs-on: [self-hosted, team-ci]`.
+
+A job that asks for `[self-hosted, team-ci]` is then taken by whichever of those
+hosts has an idle runner; two such jobs at once run one on each when each has an
+idle runner. Drain one host and the others go on serving the label. As always,
+GitHub chooses among the idle runners that qualify; Running Man does not.
+
+**Hosts of different architectures under one label.** A Mac measures ARM64; a
+typical Linux server measures x64. If both have the extra label, GitHub gives a
+job that names only that label to **any** idle runner with it, of **either**
+architecture. The cards of both hosts say so in a warning. Such a job must not
+depend on the architecture: no downloaded binary for one architecture, no cache
+keyed without it, no image built for one platform. A job that does depend on it
+should either name the architecture too —
+
+```yaml
+runs-on: [self-hosted, team-ci, X64]
+```
+
+— or check it in its first step and fail clearly:
+
+```yaml
+- run: test "$RUNNER_ARCH" = ARM64 || { echo "needs ARM64, got $RUNNER_ARCH"; exit 1; }
+```
+
+What an extra label may be: 1–64 letters, digits, `.`, `_` or `-`, starting with
+a letter or digit. It is refused when it is a label Running Man assigns itself
+(`self-hosted`, `linux`, `macOS`, `windows`, `ARM64`, `ARM`, `X64`,
+`docker-container`, `tart-vm`), a name of GitHub's own runners (`ubuntu-…`,
+`macos-…`, `windows-…`), a label of one of your cloud destinations, or **any
+host's own label** — so that `[self-hosted, <a host's label>]` always means that
+host and no other. For the same reason a host's own label cannot be a label that
+some host has as an extra one. A host that is given a new own label may keep the
+old one as an extra label in the same change, so workflows that name the old
+one still reach it.
+
+The cloud switch understands extra labels: a variable value or a workflow
+fallback such as `["self-hosted","team-ci"]` counts as your own runners, and a
+queued job that names an extra label is listed with the hosts that could take it
+rather than as "no host offers this". In redacted exports extra labels are
+withheld like a host's own label, unless you ask for labels.
+
+**Not yet tried against GitHub**: that a job naming a shared extra label is
+served as described is shown against stand-ins only (checks A-20 to A-23 of the
+[acceptance report](../specs/008-runner-host-pool/evidence/acceptance-report-a.md)).
 
 **When no host offers what a job names**, the job waits in GitHub's queue.
 The dashboard lists it under jobs waiting, marked **No host offers this**.

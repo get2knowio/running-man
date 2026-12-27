@@ -289,7 +289,7 @@ Automated, against stand-ins: every per-host rule with two and with four hosts; 
 ## R12 — Deferred, to be filed as issues
 
 1. **Revise feature 005's design onto hosts and offerings** — it adds one known offering; drop its capacity re-keying, `hosts.macos_max` and `settings.macos_deployment_label`; renumber its migration and release.
-2. **Extra labels per host and groups of hosts** — so a workflow can name a set of hosts other than by operating system and architecture.
+2. **Groups of hosts as a thing of their own** — a named group with members, a capacity or a drain of its own. (Naming a set of hosts in a workflow is done: extra labels, FR-071 to FR-076, owner decision of 2026-12-27.)
 3. **A runner image per host or per offering** — today one image setting must have a build for every architecture in use.
 4. **Processor and memory limits for runners on paired hosts** — today only the local host limits its runners.
 5. **Let jobs on the local host reach chosen private addresses** — an allow-list beside the block.

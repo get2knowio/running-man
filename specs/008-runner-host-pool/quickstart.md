@@ -29,6 +29,7 @@ Expected: all green, including the suites of 002–006 for one host — the auto
 | Availability per host; eligible hosts; "no host offers this"; savings per host | `src/core/cloud-view.test.ts`, `src/core/spend.test.ts`, `src/core/job-observer.test.ts` | A |
 | The Linux platform layer against recorded command output; the fixed command list with a platform per offering | `worker/platform/linux.test.ts`, `worker/docker.test.ts` | A |
 | The steps of User Story 5, in order | `tests/integration/pool-acceptance.test.ts` | A |
+| Extra labels: every refusal; drained only; registration labels; a Mac and a Linux x64 host sharing one — two jobs at once, each drained in turn; the switch, availability and the warning; the exports | `tests/integration/extra-labels.test.ts`, `src/db/hosts.test.ts`, `shared/labels.test.ts` | A |
 | What the measured resources carry; boundary findings to a hold, fail closed | `shared/resources.test.ts`, `shared/boundary.test.ts` | B |
 | Enrolment: every refusal; the credential exactly once; never logged | `tests/integration/local-host.test.ts` | B |
 | Limits on every launch for the built-in host; no mount, privilege or socket in any command | `worker/docker.test.ts`, `src/core/start.test.ts` | B |
@@ -68,6 +69,15 @@ Report: [evidence/acceptance-report-a.md](./evidence/acceptance-report-a.md).
 4. Hosts of different architectures: a job asking `[self-hosted, linux, X64]` and one asking `[self-hosted, linux, x64]`.
 5. Hosts of the same offering: ten jobs asking only for the kind; record which host ran each.
 6. A job naming a label nobody carries; watch the availability view; cancel it afterwards.
+
+### Part 3b — Two hosts under one label (A-20 to A-23)
+
+Needs two hosts; the checks say most with a Mac and a Linux x64 machine.
+
+1. Drain both hosts. On each card choose **Rename or relabel**, give both the same extra label (for example `team-ci`), save, and resume both. Read the runner labels on each card and GitHub's runner list: each registration carries its five labels and `team-ci` (A-20).
+2. A workflow with `runs-on: [self-hosted, team-ci]` whose first step prints `uname -m` and `echo "$RUNNER_ARCH"`. Drain host B; run it: it runs on host A. Resume B, drain A; run it: it runs on B (A-21).
+3. With both resumed and one idle runner on each, start two such jobs within a minute: one runs on each host (A-22).
+4. Hosts of different architectures: read the warning on both cards; run the job a few times and record which architecture each run printed (A-23).
 
 ### Part 4 — Independence (A-05, A-06, A-09, A-10, A-11, A-13)
 

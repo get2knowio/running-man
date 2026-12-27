@@ -58,6 +58,14 @@ The first three entries are **owner decisions**, recorded in the owner's words. 
 - Q: Is there a ceiling on the number of hosts? → A: The data and rules have no fixed count. A stated ceiling of 16 hosts not revoked is enforced with a clear refusal, as the number this release is tested to; raising it is a constant, not a redesign (assumption).
 - Q: Which isolation findings stop the built-in host, and which only warn? → A: A runner able to reach another runner is a warning, as on the Mac. A runner able to reach the engine's control interface, the server's internal address, or the host's private networks — or a measurement that could not be completed — stops the built-in host from starting runners until a measurement shows otherwise (assumption).
 
+### Session 2026-12-27
+
+- Q: How do two hosts serve one workflow label? → A: The owner wants to go "straight to running man, with lab runner support": a second paired host — a Linux server, probably x64 — serving the **same** workflow label as the Mac, so that a job whose workflow asks for one custom label (for example `runs-on: [self-hosted, team-ci]`) is taken by whichever host has an idle runner. Until now each host had one deployment label, unique among hosts, and a workflow could otherwise name a kind only by operating system and architecture; such a job could reach one host only. Each host therefore keeps its unique deployment label and gains zero or more **extra labels**, which several hosts may share (**owner decision**, 2026-12-27; brings "extra labels per host" in from the deferred list — FR-071 to FR-076).
+- Q: What may an extra label be? → A: What a deployment label may be in form, at most eight per host, none twice. Not a label Running Man assigns itself, in any letter case; not a name of GitHub's own runners (`ubuntu-…`, `macos-…`, `windows-…`); not a label of any cloud destination; and never the deployment label of any host, so that "this host only" stays exact (assumption, following the owner's decision).
+- Q: When may extra labels change? → A: Only while every offering of that host is drained, exactly as its deployment label: a runner is registered with its labels when it is created and keeps them (assumption; the existing rule, applied unchanged).
+- Q: Two hosts of different architectures share an extra label — who takes the job? → A: GitHub gives it to any idle runner that carries every label the job names, of either architecture; Running Man does not choose and does not predict. The dashboard warns on each such host, and the documents say that the job must not depend on the architecture, or must name it too, or must check `RUNNER_ARCH` (assumption; the same rule as FR-035, said where it bites).
+- Q: Does this need a further migration? → A: No. Migration 7 has never been released — 0.6.0 is unreleased and `main` is at schema 6 — so the column is part of migration 7. A 0.5.x database upgrades with no extra labels on any host (assumption).
+
 ## User Scenarios & Testing *(mandatory)*
 
 Stories 1 to 5 are **increment A**. Stories 6 to 10 are **increment B**. Increment A is a complete release on its own.
@@ -121,6 +129,11 @@ Each host reports its offerings — operating system, architecture, execution me
 6. **Given** a host reports an offering this release cannot run (for example macOS in a virtual machine), **When** the operator looks at the host, **Then** the offering is listed as reported but not supported by this release, and nothing is started for it.
 7. **Given** a host stops reporting an offering it had, **When** the next report arrives, **Then** the offering is shown as no longer offered, its idle runners are withdrawn, a busy runner is left to finish, and nothing new is started for it.
 8. **Given** an existing workflow that names the four labels of 0.5.0, **When** the installation is upgraded, **Then** its jobs run on the same Mac as before.
+9. **Given** a Mac and a Linux x64 server that are both drained, **When** an operator gives each the extra label `team-ci` and resumes them, **Then** every runner of either is registered with its five labels and `team-ci`, and each host's card says how a workflow asks for "any host with `team-ci`".
+10. **Given** those two hosts, each with an idle runner, **When** two jobs asking `[self-hosted, team-ci]` are queued at once, **Then** one runs on each; **and when** one host is drained, **Then** the next such job runs on the other.
+11. **Given** those two hosts measured different architectures, **When** the operator looks at either card, **Then** a warning says that the label is carried by runners of both architectures, that GitHub gives the job to any idle one, and that the job must not depend on the architecture.
+12. **Given** a host that is enabled or still has a runner, **When** an operator changes its extra labels, **Then** the change is refused until the host is drained, and nothing changes.
+13. **Given** an extra label that is reserved, is a name of GitHub's own runners, is any host's deployment label, is a cloud destination's label, is listed twice, or is a ninth, **When** it is submitted, **Then** it is refused with the reason and nothing changes.
 
 ---
 
@@ -260,7 +273,11 @@ How the built-in worker reaches an engine is decided by what the deployment prov
 
 - **Two hosts carry every label a job asks for**: GitHub chooses. Running Man shows both as eligible and does not predict which.
 - **A job asks for `self-hosted` alone**: any self-hosted runner of the repository matches, including ones Running Man did not start. The guide says to name at least the operating system.
-- **A host's deployment label is changed**: allowed only while that host is drained; workflows that name the old label wait unserved and appear in the availability view as "no host offers this".
+- **A host's deployment label is changed**: allowed only while that host is drained; workflows that name the old label wait unserved and appear in the availability view as "no host offers this" — unless the old label is kept as an extra label of that host in the same change, which is allowed.
+- **Two hosts of different architectures share an extra label**: a job that names only that label runs on either architecture. Both cards warn; nothing is refused, because a job that does not care is the purpose.
+- **An extra label is wanted as some host's deployment label** (or the reverse): refused either way. A deployment label names one host; an extra label may name several; no label is both.
+- **A job names an extra label and an architecture**: only the hosts that carry the label and measured that architecture are eligible.
+- **A host with extra labels is revoked or unpaired**: its label sets are gone with it; the other hosts that share the label go on serving it.
 - **A host is paired again after being revoked**: it is a new host with a new credential; its earlier records stay under the earlier host, as today.
 - **A machine with two user accounts**: one worker per machine, as today; the second is refused by the worker's own lock.
 - **An older worker that reports no offerings**: it has exactly the one offering that worker version can verify, Linux ARM64 in a container.
@@ -337,6 +354,15 @@ How the built-in worker reaches an engine is decided by what the deployment prov
 - **FR-035**: The documentation and the dashboard MUST say how a workflow asks for: one named host (its deployment label); a kind of runner on any host that offers it (operating system and architecture, optionally the execution method); and any of the operator's runners of an operating system. They MUST say that when several runners carry every label a job asks for, GitHub chooses among them and Running Man does not.
 - **FR-036**: A workflow that names the four labels a runner carried in 0.5.0 MUST be served by the same host after the upgrade.
 
+**Extra labels: several hosts under one label** (increment A; owner decision of 2026-12-27)
+
+- **FR-071**: Besides its deployment label, a host MUST be able to have zero to eight **extra labels**, set and changed by a signed-in operator on that host. Several hosts MAY have the same extra label. An extra label says nothing about what a host is or offers (FR-002).
+- **FR-072**: An extra label MUST be refused, with the reason and without changing anything, when it: has not the form of a deployment label; equals, in any letter case, a label Running Man assigns itself (`self-hosted`, an operating system, an architecture or an execution method label); is a name of GitHub's own runners (`ubuntu-…`, `macos-…`, `windows-…`); is a label of any cloud destination; is the deployment label of any host that is not revoked, of this host, or one promised to a pairing still open; or is listed twice for the host. A ninth extra label MUST be refused, saying that a runner is then registered with thirteen labels at most. Conversely a deployment label MUST be refused when it is an extra label of any host.
+- **FR-073**: A host's extra labels MUST change only while every offering of that host is drained, as its deployment label does (FR-031). No other host needs to be drained. A runner keeps the labels it was registered with.
+- **FR-074**: A runner MUST be registered with the five labels of FR-034 followed by its host's extra labels, in the operator's order; this extends "exactly these labels" of FR-034. The own label sets of FR-037 MUST include the extra labels, so that everything that compares job labels with own runners — the job observer, "no host offers this", the eligible hosts of a queued job, the switch's state and the hosts it reaches, the refusal of a destination a host could serve, and "not routed" — takes them into account by containment. Savings stay attributed by runner record (FR-040).
+- **FR-075**: Each host's card MUST show its extra labels and, for each, how a workflow asks for any host that has it (`runs-on: [self-hosted, <label>]`). Where an extra label is carried by offerings of more than one measured architecture, every host that has it MUST show a warning that GitHub gives such a job to any idle runner with that label, of either architecture, and that the job must not depend on the architecture. The documentation MUST say the same and how to guard a job that does (`RUNNER_ARCH`).
+- **FR-076**: An upgrade from 0.5.x MUST leave every host with no extra label. A worker older than 0.6.0 MUST keep working unchanged: the labels reach it only in the field of the start command it always received, which it does not interpret. Redacted exports MUST withhold extra labels, on the host and on its runners, as they withhold the deployment label, unless labels are asked for.
+
 **The cloud switch, savings and availability with several hosts** (increment A)
 
 - **FR-037**: "Own runners" MUST mean the label sets of every offering this release can run on every host that is not revoked. A job MUST count as asking for own runners when at least one such set contains every label the job asks for.
@@ -397,7 +423,8 @@ How the built-in worker reaches an engine is decided by what the deployment prov
 - **Desired state**: per offering of a host — whether runners are wanted, how many, drained or not, any hold.
 - **Maximum**: per host, shared by its offerings, set on the host (paired) or in the dashboard (built in); optionally a further maximum per offering, reported by the host.
 - **Deployment label**: the operator's handle for one host in workflows. Says nothing about what the host is.
-- **Runner labels**: `self-hosted`, operating system, architecture, execution method, deployment label.
+- **Extra label**: a further handle on a host, which several hosts may share: a workflow that names it reaches whichever of them has an idle runner. Up to eight per host. Says nothing about what a host is.
+- **Runner labels**: `self-hosted`, operating system, architecture, execution method, deployment label, then the host's extra labels.
 - **Own label set**: the labels a runner of one offering on one host carries. The cloud switch, savings and availability compare job labels with these.
 - **Pairing command**: single-use, expiring, issued by a signed-in operator, carrying the new host's name and label.
 - **Built-in worker**: the worker shipped in the deployment as a service of its own, with an engine of its own.
@@ -426,6 +453,7 @@ How the built-in worker reaches an engine is decided by what the deployment prov
 - **SC-011**: A queued job that no host offers appears as "no host offers this" within 3 minutes of passing the 2-minute mark.
 - **SC-012**: An operator can pair a second host, from opening the dialog to seeing its card, in under 5 minutes.
 - **SC-013**: Reading GitHub's list of runners takes the same number of requests per cycle with four hosts as with one.
+- **SC-024**: With a Mac and a Linux x64 host sharing one extra label, two jobs that ask for it at once run one on each host; with either host drained, the next such job runs on the other; and after an upgrade from 0.5.x no host has an extra label.
 
 **Increment B**
 
@@ -475,7 +503,7 @@ These three were named for the owner and are **not decided**. The design follows
 
 - **macOS jobs** (feature 005) — only their place is prepared.
 - **Automatic choice of host by load**, or any preference among hosts that share labels.
-- **Extra labels per host, or groups of hosts** beyond the measured labels and one deployment label.
+- **Groups of hosts as a thing of their own** — a named group with members, a capacity or a drain of its own. Extra labels (FR-071) cover naming a set of hosts in a workflow; nothing else about a group exists.
 - **A runner image, or processor and memory limits, per paired host or per offering.**
 - **More than one built-in local host; a built-in host on a different machine from the server.**
 - **A virtual machine as the local host's boundary; a rootless or alternative-runtime engine as a supported form** (documented as options only).

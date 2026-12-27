@@ -13,6 +13,10 @@
 | Linux x64 measured, labelled and served; emulation refused | A-07, A-13 | **LIVE VALIDATION PENDING** |
 | The Linux worker on a real machine | A-12 | **LIVE VALIDATION PENDING** |
 | Upgrade from 0.5.0; a 0.5.0 worker against the new server | A-14, A-18 | **LIVE VALIDATION PENDING** |
+| Extra labels: GitHub registers a runner with its five labels and the extra ones | A-20 | **LIVE VALIDATION PENDING** |
+| One job labelled with a shared extra label runs on host A while B is drained, and on B while A is drained | A-21 | **LIVE VALIDATION PENDING** |
+| Two such jobs at once run one on each host | A-22 | **LIVE VALIDATION PENDING** |
+| Hosts of two architectures under one extra label: the warning, and which architecture each run landed on | A-23 | **LIVE VALIDATION PENDING** |
 | Local host enabled without a command; jobs on both hosts | B-01 to B-06 | **LIVE VALIDATION PENDING** |
 | Limits, measured resources, refused capacity | B-07 to B-09 | **LIVE VALIDATION PENDING** |
 | A job cannot reach the engine, the server, its data or private addresses | B-10 to B-15 | **LIVE VALIDATION PENDING** |
@@ -28,6 +32,8 @@ Kept here so that nobody mistakes the design's confidence for knowledge. Sources
 
 - That GitHub matches runner labels without regard to letter case (`X64` / `x64`). **A-07.**
 - In what order GitHub offers a job to several idle runners that all qualify. **A-08.**
+- That GitHub registers a just-in-time runner with more than five custom labels — up to thirteen here; its REST reference gives 1 to 100 for `labels` — and matches a job that names one of the later ones. **A-20, A-21.**
+- That two jobs naming one shared label, queued together with one idle runner on each of two hosts, are given one to each rather than both waiting for the same runner. **A-22.**
 - That the worker built for Linux behaves under `systemd` as it does under `launchd`, and how large its bundle is. **A-12.**
 - That a 0.5.0 worker, unchanged, works against the 0.6.0 server on a real Mac. (Its unchanged source does, on a stand-in Mac, in the automated suite.) **A-18.**
 - Everything about a nested engine: that it starts privileged and runs containers; that its `info` reports the machine's totals rather than its own ceilings; that packet-filter rules placed before it starts are kept and apply to every network it creates; that `--cpus`, `--memory` and `--pids-limit` are enforced inside it. **B-07, B-08, B-10 to B-14.**

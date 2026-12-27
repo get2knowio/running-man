@@ -1,5 +1,5 @@
 /**
- * Extra labels (spec 008, FR-048 to FR-053): labels a host's runners carry besides its own, which
+ * Extra labels (spec 008, FR-071 to FR-076): labels a host's runners carry besides its own, which
  * several hosts may share, so that a job naming one runs on whichever of them has an idle runner.
  * Against stand-in workers, a fake GitHub and a manual clock: SIMULATED. Which idle runner takes a
  * job is GitHub's choice; here the test makes it, among the registrations that carry every label

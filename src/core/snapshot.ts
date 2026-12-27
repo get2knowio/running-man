@@ -155,7 +155,7 @@ const offeredArchs = (core: Core, host: Host): string[] =>
     .filter((state) => state.known !== null && state.reported.withdrawnAt === null)
     .map((state) => state.known!.arch);
 
-/** Each extra label of a host against every other host that carries it (FR-051). */
+/** Each extra label of a host against every other host that carries it (FR-075). */
 function sharedLabels(core: Core, host: Host): SharedLabelView[] {
   const hosts = listActiveHosts(core.db);
   return host.extraLabels.map((label) => {

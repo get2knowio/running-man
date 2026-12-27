@@ -84,6 +84,16 @@ running-man-worker pair 'rmpair1....'
 
 Add `--ca-cert <file>` if your server uses a private certificate authority.
 
+**Serving the same label as another host.** To have this machine take the jobs
+a Mac (or another runner you are replacing) already serves under one label,
+give both hosts that label as an **extra label** on their cards — **Rename or
+relabel**, while the host is drained; a host that was just paired and never
+started is. A job asking `[self-hosted, <that label>]` is then taken by
+whichever host has an idle runner. An x86-64 server and an Apple Silicon Mac
+under one label means such a job runs on **either architecture**: it must not
+depend on it, or must name it too, or must check `RUNNER_ARCH`.
+[Extra labels](./hosts.md#extra-labels-several-hosts-under-one-label).
+
 The host's credential is kept in a file only its owner can read:
 `~/.config/running-man/worker.json` (under `$XDG_CONFIG_HOME` when that is set).
 There is no Keychain on Linux; `--token-store keychain` is refused. Protect that

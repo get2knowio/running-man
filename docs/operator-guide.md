@@ -46,8 +46,9 @@ host** in the dashboard, where you may give the host a name and a label):
 [Mac worker](./mac-worker.md), steps 1 to 3. The server and each worker should
 be the same version; the dashboard shows both for every host.
 
-Replacing a self-hosted runner you already have? Set the deployment label to the
-label your workflows already use, and they need no change:
+Replacing a self-hosted runner you already have? Give the host the label your
+workflows already use — as its own label, or as an extra label that several
+hosts share — and they need no change:
 [reuse its label](./mac-worker.md#replacing-an-existing-self-hosted-runner-reuse-its-label).
 
 ## 4. Start the worker after login
@@ -261,11 +262,21 @@ is [hosts.md](./hosts.md); in short:
    host (`[self-hosted, linux, ARM64]` or `[self-hosted, linux, X64]`), or for
    any Linux runner (`[self-hosted, linux]`).
    [The table](./hosts.md#labels-how-a-workflow-asks-for-a-host).
-4. **When hosts share labels, GitHub chooses** among the idle runners that
+4. **Two hosts under one label.** Drain each host, choose **Rename or
+   relabel** on its card, give both the same **extra label** (say `team-ci`),
+   and resume. A job with `runs-on: [self-hosted, team-ci]` is taken by
+   whichever has an idle runner; drain one and the other goes on serving it.
+   Up to 8 extra labels per host; a host's own label stays unique and still
+   means that host alone. If the hosts measured different architectures — a Mac
+   and an x64 server — the job lands on **either**: it must not depend on the
+   architecture, or it names it too (`[self-hosted, team-ci, X64]`), or it
+   checks `RUNNER_ARCH` in its first step. Both cards warn about it.
+   [Extra labels](./hosts.md#extra-labels-several-hosts-under-one-label).
+5. **When hosts share labels, GitHub chooses** among the idle runners that
    carry every label a job names. Running Man does not choose and does not
    predict, and how GitHub chooses has not yet been observed with it. Name a
    host's label when it matters where a job runs.
-5. **Per-host rules.** Capacity, Drain and Resume, holds, loss of contact,
+6. **Per-host rules.** Capacity, Drain and Resume, holds, loss of contact,
    recovery, Unpair and Revoke each act on one host; the others keep serving.
    The repository and the runner image are the same for every host and change
    only while all are drained.

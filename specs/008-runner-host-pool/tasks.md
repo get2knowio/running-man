@@ -177,6 +177,23 @@
 - [x] T072 Propose, in the pull request description and not in `CLAUDE.md`, the one-word change the hard rule needs for increment A ("Only the Mac worker runs Docker" → "Only workers run containers"), for the owner to approve; update `CLAUDE.md`'s pointer to this plan only (FR-004)
 - [x] T073 Run the whole of `quickstart.md` section A; confirm increment A is complete with no file of phases 9–15 present (FR-005)
 
+### Phase 8b: Extra labels — several hosts under one label (owner decision of 2026-12-27; still increment A, 0.6.0, migration 7)
+
+**Goal**: a second host serves the same workflow label as the first. **Independent test**: a stand-in Mac (ARM64) and a stand-in Linux x64 host share an extra label; two jobs that ask for it are served one on each; draining either leaves the other serving it.
+
+- [x] T121 [P] In `shared/labels.ts` add `MAX_EXTRA_LABELS` (8), `MAX_RUNNER_LABELS` (13), `GITHUB_JIT_LABEL_LIMIT` (100), `isGitHubHostedName`, `extraLabelProblem` and `EXTRA_LABEL_RULE`; in `shared/offerings.ts` give `labelsOf` a third argument, the extra labels, appended after the five; table tests in `shared/labels.test.ts` and `shared/offerings.test.ts` (FR-072, FR-074)
+- [x] T122 Extend migration 7 in place in `src/db/schema.ts` with `hosts.extra_labels TEXT NOT NULL DEFAULT '[]'` — migration 7 is unreleased (`main` is at schema 6), so no migration 8 is claimed; test in `src/db/schema.test.ts` and `tests/integration/upgrade.test.ts` that a 0.5.x database upgrades with no extra labels (FR-076)
+- [x] T123 In `src/db/hosts.ts` add `Host.extraLabels`, `assertExtraLabelsUsable`, `setExtraLabels`; make `assertLabelFree` and `freeDeploymentLabel` refuse or skip a label that is another host's extra label; tests in `src/db/hosts.test.ts` for every refusal, the pairing still open, a revoked host, and sharing between hosts (FR-071, FR-072)
+- [x] T124 In `src/routes/api.ts` accept `extraLabels` on `PUT /api/hosts/:hostId`: the whole list, validated before the drained check, changed only while the host is drained, together with the deployment label where both change, recorded as the host event `extra_labels_changed` without the labels; `400 extra_labels_invalid`, `409 extra_label_taken` in `src/routes/errors.ts` (FR-072, FR-073)
+- [x] T125 Pass the host's extra labels to `labelsOf` in `src/core/start.ts` (registration), `src/core/cloud-switch.ts` (own label sets) and `src/core/snapshot.ts` (offering labels), so that the observer, availability, the switch and its warnings follow by containment with no further change (FR-074)
+- [x] T126 Add `extraLabels` and `sharedLabels[]` (`label`, `others[]`, `architectures[]`, `mixedArchitectures`) to `HostView` in `shared/snapshot.ts` and `src/core/snapshot.ts`, the architectures being those the offerings measured (FR-075, FR-002)
+- [x] T127 In `src/core/evidence.ts` withhold extra labels on the host and on its runners (`<extra-label>`) unless labels are asked for, telling an operator's labels from Running Man's by the labels themselves (FR-076, FR-043)
+- [x] T128 [P] In `frontend/src/components/HostCard.tsx` show the extra labels, edit them in "Rename or relabel" as one list, and show a `.message-warning` for each label of mixed architectures; in `OfferingRow.tsx` add "Any host with <label>" lines; tests in `HostCard.test.tsx` (FR-075)
+- [x] T129 Add `tests/integration/extra-labels.test.ts`: the route's refusals and the drained-only rule; registration labels as sent to GitHub and to a worker older than 0.6.0; a Mac and a Linux x64 host sharing a label — two jobs at once, one on each, then each drained in turn; containment in the observer, the switch and availability; the warning by measured architecture; the exports (FR-071 to FR-076, SC-024)
+- [x] T130 [P] Add a table row to `shared/cloud.test.ts` for a shared extra label: eligible for both hosts, narrowed by an architecture, `own` for the switch (FR-074)
+- [x] T131 Update `README.md`, `docs/operator-guide.md`, `docs/mac-worker.md` and `docs/linux-worker.md`: two hosts under one label; mixed architectures and `RUNNER_ARCH`; replacing an existing runner by reusing its label, as a deployment label or as an extra label (FR-075, FR-067)
+- [x] T132 Update this feature's documents: spec (FR-071 to FR-076, the owner's decision), `data-model.md`, `contracts/labels.md`, `contracts/operator-api.md`, `quickstart.md`, and the evidence files with live checks A-20 to A-23, each **LIVE VALIDATION PENDING** (FR-046)
+
 **Checkpoint — increment A is releasable as 0.6.0.** Live acceptance: `quickstart.md` section B.
 
 ---
@@ -349,7 +366,7 @@ T029 independence · T030 capacity per host · T031 restart · T032 interrupted 
 ## Deferred work (to be filed as GitHub issues, never as TODOs)
 
 1. **Revise feature 005's design onto hosts and offerings** — it adds one known offering (macOS ARM64 in a virtual machine); drop its capacity re-keying, `hosts.macos_max` and `settings.macos_deployment_label`; renumber its migration and release.
-2. **Extra labels per host and groups of hosts** — name a set of hosts other than by operating system and architecture.
+2. **Groups of hosts as a thing of their own** — a named group with members, a capacity or a drain of its own. (Naming a set of hosts in a workflow is done: extra labels, FR-071 to FR-076, owner decision of 2026-12-27.)
 3. **A runner image per host or per offering** — today one image must have a build for every architecture in use.
 4. **Processor and memory limits for runners on paired hosts** — today only the local host limits its runners.
 5. **Let jobs on the local host reach chosen private addresses** — an allow-list beside the block.

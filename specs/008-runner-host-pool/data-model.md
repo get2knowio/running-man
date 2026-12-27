@@ -9,7 +9,7 @@ Changes relative to the schema of 0.5.0 (`src/db/schema.ts`, migrations 1–6). 
 In order:
 
 1. `DROP INDEX hosts_one_active` — the single-host constraint.
-2. `hosts`: add `name`, `deployment_label`, `kind`, `os`, `offerings_reported_at`.
+2. `hosts`: add `name`, `deployment_label`, `kind`, `os`, `offerings_reported_at`, `extra_labels` (added to this migration on 2026-12-27, before any release carried it: see "Extra labels" below).
 3. Back-fill every host row: `name` ← `display_name`; `deployment_label` ← `settings.deployment_label`.
 4. Create `hosts_name_active`, `hosts_label_active`, `hosts_hardware_active`, `hosts_one_built_in` (unique, each `WHERE revoked_at IS NULL`).
 5. Create `host_offerings`; insert one row, `LINUX_ARM64`, `source = 'implied'`, for every host that is not revoked.
@@ -36,6 +36,7 @@ Additive only. If the owner declines increment B, migration 8 is never written.
 | --- | --- | --- | --- |
 | `name` | TEXT | 7 | The operator's name for the host. 1–64 characters, trimmed, no control characters. Unique without regard to case among hosts not revoked (`hosts_name_active`). Default at pairing: the machine's own name as the worker reported it (`display_name`), made unique with a numeric suffix. A handle, never evidence of anything |
 | `deployment_label` | TEXT | 7 | The host's own label. Form as `shared/labels.ts` `LABEL_PATTERN`; must not be a reserved label ([contracts/labels.md](./contracts/labels.md) §2). Unique without regard to case among hosts not revoked (`hosts_label_active`). Changed only while every offering of the host is drained |
+| `extra_labels` | TEXT NOT NULL DEFAULT `'[]'` | 7 | A JSON array of 0 to 8 labels the host's runners carry after the five, in the operator's order. Not unique among hosts: sharing one is their purpose. Rules in [contracts/labels.md](./contracts/labels.md) §2a, checked in `src/db/hosts.ts` (`assertExtraLabelsUsable`), not by an index. Changed only while every offering of the host is drained. `'[]'` for every host after an upgrade |
 | `kind` | TEXT NOT NULL DEFAULT `'paired'`, `CHECK (kind IN ('paired','built_in'))` | 7 | How it registered: by a pairing command, or by the built-in enrolment. At most one `built_in` not revoked (`hosts_one_built_in`). Never derived from a name |
 | `os` | TEXT, `CHECK (os IS NULL OR os IN ('darwin','linux'))` | 7 | The host's own operating system as its worker measured it. `NULL` for a host paired by a worker older than this release, which was necessarily macOS |
 | `offerings_reported_at` | INTEGER | 7 | When the worker last sent its set of offerings. `NULL`: never (an older worker) |
@@ -177,7 +178,7 @@ No resource report ⇒ `carried = 0`.
 
 ### Own label sets (FR-037)
 
-One set per (host not revoked, offering that is known and not withdrawn): `labelsOf(offering, host.deployment_label)`. Compared without regard to case. See [contracts/labels.md](./contracts/labels.md) §4 for classification, the switch state and destination validation.
+One set per (host not revoked, offering that is known and not withdrawn): `labelsOf(offering, host.deployment_label, host.extra_labels)` — the five labels and then the host's extra labels (FR-074). Compared without regard to case. See [contracts/labels.md](./contracts/labels.md) §4 for classification, the switch state and destination validation.
 
 ### Eligible hosts of a job (FR-041, FR-042)
 
@@ -194,13 +195,14 @@ Every (host, offering) whose own label set contains all of the job's labels. Emp
 - `OfferingView` = `{ offering, os, arch, method, labels, known, withdrawnAt, offeringMax, capacity: CapacityView | null }` — `capacity` is today's `CapacityView` for that row.
 - `pool` = `{ hosts, hostCeiling: 16, runners: { wanted, idle, busy } }` — totals only.
 - `settings` = `{ runnerImage, defaultDeploymentLabel }`.
+- `HostView` also carries `extraLabels: string[]` and `sharedLabels: { label, others: { hostId, name }[], architectures: string[], mixedArchitectures }[]` — one entry per extra label, with the other hosts not revoked that have it and the architectures measured by every offering that carries it (FR-075). `OfferingView.labels` includes the extra labels.
 - `cloud.ownLabelSets` replaces `cloud.ownLabels`; `cloud.availability.hosts[]`; unserved jobs gain `eligible: { hostId, name, reason | null }[]` and the class `no_host_offers`; savings gain `byHost[]`.
 - Increment B: `localHost: { state, reasons[], offer: { at, arch, engine, resources } | null, notice }`; on the built-in `HostView`: `resources`, `limits`, `carried`, `engineAccess`, `boundary`.
 - No field carries a credential, the enrolment secret, or anything derived from one.
 
 ## Redacted evidence
 
-- Pool and qualification exports take a host id, or cover all hosts; each host appears as `host-1`, `host-2`, … in pairing order unless names are asked for. Deployment labels are withheld unless asked for (they are chosen by the operator and may identify).
+- Pool and qualification exports take a host id, or cover all hosts; each host appears as `host-1`, `host-2`, … in pairing order unless names are asked for. Deployment labels are withheld unless asked for (they are chosen by the operator and may identify), and so are extra labels: a host's appear as that many `<extra-label>` placeholders, and in a runner's labels every label that is not one Running Man assigns itself is replaced — the first by `<deployment-label>`, the rest by `<extra-label>` (FR-076).
 - Each runner entry carries its offering, operating system, architecture, method (002 FR-033) and its host's replacement name.
 - Increment B adds for the built-in host: resource reports, limits, engine access, boundary findings with times, the enabling and disabling events with the operator's identity replaced. Never the enrolment secret or the credential.
 
@@ -233,3 +235,11 @@ Increment A (0.6.0). Where a document and the code disagreed, or two documents d
 18. Release 0.5.1 (hardened runner containers, per-runner CPU and memory limits, the `resources` and `hardening` commands, `engine.perRunner`, the `runner_limits` reason) was made on the main line while this increment was built, and is merged in. It works per host: each worker keeps its own `resources.json` in its own state directory (on Linux under `$XDG_CONFIG_HOME` when that is absolute, with the same private mode), its slots and cpusets are that host's own, `perRunner` is stored in each host's engine report and shown on each host's card, and a `declined` report with `detail` fails that host's offering with `runner_limits`. The flags are the same on every platform; the `--platform` of the runner is the one the host measured. `resources` and `hardening` read and write that file only, so neither asks the machine which operating system it is. `check` prints the `Offers:` line before its verdict, so that the verdict stays the last line as 0.5.1 had it. FR-044's "what 0.5.0 printed" is held in two steps: the current worker against a recording of 0.5.1, and that recording against the one of 0.5.0, with what each step may add listed in `worker/darwin-compat.test.ts` (`worker/testdata/README.md` says how each was made).
 
 `CLAUDE.md`: only its pointer to the current plan was changed (T072). The hard rule "Only the Mac worker runs Docker" was **not** edited; the proposed wording for increment A is "Only workers run containers", for the owner to approve.
+
+## Extra labels (owner decision of 2026-12-27)
+
+- **Stored** as `hosts.extra_labels`, part of migration 7. Migration 7 had not been released when this was added — 0.6.0 is unreleased and `main` is at schema 6 — so the column was added to it in place and no migration 8 was claimed; increment B keeps 8. A database that some build of this branch had already migrated to 7 would lack the column: none is in use, and such a database must be recreated from its 0.5.x copy.
+- **Host event** `extra_labels_changed` with `{ by, count }`: who changed them and how many there are now, never the labels.
+- **No protocol change**: the start command carries the runner's labels in the field it has always had; the worker does not read them. Nothing new is sent to, or expected from, a worker of any version.
+- **Limit**: 5 + 8 = 13 labels on a registration. GitHub's `generate-jitconfig` accepts 1 to 100 labels (as its REST reference describes the `labels` parameter; read, not tried — live check A-20).
+

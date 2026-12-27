@@ -46,6 +46,10 @@ Job links are written as `<owner>/<repo>/actions/runs/<id>`.
 | A-17 | Export redacted evidence for both hosts; run the credential scan | No credential; hosts appear under replacement names | | | Required | **LIVE VALIDATION PENDING** | US5.6, FR-043 |
 | A-18 | Leave one Mac on the 0.5.0 worker against the 0.6.0 server | It keeps serving with one implied offering | | | Finding | **LIVE VALIDATION PENDING** | FR-017 |
 | A-19 | With the cloud switch: hosts of two architectures, switch to a destination | The warning names every measured architecture; own-runner minutes are shown per host | | | Required if a destination is defined | **LIVE VALIDATION PENDING** | US4.4, US4.5 |
+| A-20 | Drain two hosts, give both the same extra label on their cards, resume; read GitHub's runner list | Each registration carries its five labels and the extra label; each card shows "Any host with <label>" | | | Required | **LIVE VALIDATION PENDING** | US3.9, FR-071, FR-074 |
+| A-21 | A job asking `[self-hosted, <extra label>]` while host B is drained; the same while host A is drained instead | The first runs on A, the second on B; each prints the `uname -m` of the host it ran on | | | Required | **LIVE VALIDATION PENDING** | US3.10, SC-024 |
+| A-22 | Both hosts resumed with one idle runner each; two such jobs queued within a minute | One runs on each host, at the same time | | | Required | **LIVE VALIDATION PENDING** | US3.10, SC-024 |
+| A-23 | Hosts of different architectures under the shared label: read both cards; run the job several times printing `RUNNER_ARCH` | Both cards warn that the label is carried by both architectures; record the architecture of each run | | | Required when the hosts differ in architecture (warning) + Finding (the split) | **LIVE VALIDATION PENDING** | US3.11, FR-075 |
 
 ## 3. Simulated checks
 
@@ -72,6 +76,7 @@ Run on 2026-12-27 with `bun test <suite>` on Linux x64, against the fake GitHub,
 | `grep -rn getPairedHost src` | no output |
 | The dashboard with no host paired | says "Nothing has registered yet" (component test, and seen in a browser against a local server with stand-in machines) |
 | The macOS worker's output and commands compared with 0.5.0 | `worker/darwin-compat.test.ts`: only the two new lines about offerings and the label, and one `uname -s`, differ |
+| Extra labels against stand-ins (`tests/integration/extra-labels.test.ts`) | a stand-in Mac (ARM64) and a stand-in Linux x64 host share a label: two jobs asking for it were taken one on each, and with each host drained in turn the other took the next. Which idle runner takes a job is GitHub's choice; the test made it among the registrations carrying every label the job named. Not a live result: **A-20 to A-23** stay pending. |
 | The 0.5.0 worker's own source, unchanged, against this server | paired, checked, served a job and drained, on a stand-in Mac; neither side sent the word `offering`. Not a live result: **A-18** stays pending. |
 
 ## 4. Findings and corrections
