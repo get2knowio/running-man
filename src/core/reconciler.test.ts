@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { listActiveRunners } from "../db/runners";
-import { bringUp, claim, createHarness, enable, launch, poll, pollMac, ready, record, reconcileMac, report, startAndDeliver, type Harness, capacityPath, hostPath } from "../../tests/support";
+import { bringUp, claim, createHarness, enable, launch, poll, pollMac, ready, record, reconcileMac, report, startAndDeliver, type Harness, capacityPath, hostPath, pairHosts, selectRepo, type StandInKind } from "../../tests/support";
 
 const state = async (h: Harness, id: string) => (await record(h, id)).runner;
 
@@ -50,6 +50,30 @@ describe("reconciler", () => {
     await h.reconciler.tick();
     expect(h.github.listCalls - before).toBe(1);
     expect((await Promise.all([a, b, c].map((r) => state(h, r!.id)))).map((r) => r.state)).toEqual(["waiting", "busy", "starting"]);
+  });
+
+  test("one tick with four hosts asks GitHub for the runner list exactly as often as with one", async () => {
+    const listed = async (kinds: StandInKind[]) => {
+      const h = createHarness();
+      await selectRepo(h);
+      const hosts = await pairHosts(h, kinds);
+      for (const host of hosts) {
+        await enable(h, host.token, 1, 1, host.hostId);
+        await bringUp(h, host.token);
+      }
+      const counts: number[] = [];
+      for (let tick = 0; tick < 5; tick++) {
+        h.clock.advance(5_000);
+        const before = h.github.count("listRunners");
+        await h.reconciler.tick();
+        counts.push(h.github.count("listRunners") - before);
+      }
+      return counts;
+    };
+    const one = await listed(["mac"]);
+    const four = await listed(["mac", "linux-x64", "linux-arm64", "linux-x64"]);
+    expect(one).toEqual([1, 1, 1, 1, 1]);
+    expect(four).toEqual(one);
   });
 
   test("collects the conclusions of several ended runners", async () => {

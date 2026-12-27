@@ -1,0 +1,26 @@
+# Copy to .github/workflows/ on the default branch of the trusted repository.
+#
+# Runs on any Linux runner of yours, on whichever host and of whichever
+# architecture: use this only for a job that does not care which. When several
+# runners qualify, GitHub chooses; Running Man does not, and does not predict.
+# The job therefore asserts nothing about where it ran: it says it.
+# See docs/hosts.md.
+name: Running Man any-host proof
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  proof:
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 5
+    steps:
+      - name: Say where this job ran
+        run: |
+          echo "runner: $RUNNER_NAME"
+          echo "os:     $RUNNER_OS"
+          echo "arch:   $RUNNER_ARCH"
+          echo "uname:  $(uname -s) $(uname -m)"
+          test "$RUNNER_OS" = "Linux"

@@ -167,6 +167,12 @@ export function getHost(db: Database, id: string): Host | null {
 export const listActiveHosts = (db: Database): Host[] =>
   db.query<HostRow, []>("SELECT * FROM hosts WHERE revoked_at IS NULL ORDER BY paired_at, rowid").all().map(toHost);
 
+/** Where each host that was ever paired, revoked or not, stands in the order they were paired. */
+export function pairingOrder(db: Database): Map<string, number> {
+  const rows = db.query<{ id: string }, []>("SELECT id FROM hosts ORDER BY paired_at, rowid").all();
+  return new Map(rows.map((row, index) => [row.id, index]));
+}
+
 /** A host by its id, unless it has been revoked or unpaired. */
 export function getActiveHost(db: Database, id: string): Host | null {
   const row = db.query<HostRow, [string]>("SELECT * FROM hosts WHERE id = ? AND revoked_at IS NULL").get(id);

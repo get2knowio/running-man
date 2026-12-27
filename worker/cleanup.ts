@@ -11,11 +11,13 @@ export interface CleanupOptions {
   out: (line: string) => void;
   /** Asked before anything is removed; `--yes` answers it. */
   confirm: () => Promise<boolean>;
+  /** What the machine is called in a sentence: a Mac unless said otherwise. */
+  noun?: "Mac" | "host";
 }
 
 export type CleanupResult = "done" | "declined" | "incomplete" | "engine_unavailable";
 
-export async function cleanup({ runner, out, confirm }: CleanupOptions): Promise<CleanupResult> {
+export async function cleanup({ runner, out, confirm, noun = "Mac" }: CleanupOptions): Promise<CleanupResult> {
   const docker = createDocker(runner);
   async function marked() {
     const [containers, networks] = [await docker.list(), await docker.networks()];
@@ -38,7 +40,7 @@ export async function cleanup({ runner, out, confirm }: CleanupOptions): Promise
     return "engine_unavailable";
   }
   if (!found.containers.length && !found.networks.length && !found.probes.length) {
-    out("Nothing on this Mac carries Running Man's mark.");
+    out(`Nothing on this ${noun} carries Running Man's mark.`);
     return "done";
   }
   for (const c of found.containers) out(`container ${c.containerId}  ${c.state}  runner ${c.runnerId}`);

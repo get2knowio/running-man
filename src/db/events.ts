@@ -45,7 +45,9 @@ export type SecurityEventKind =
   | "claim_after_revoke"
   | "pair_refused_duplicate_machine"
   | "pair_refused_ceiling"
-  | "offering_not_native";
+  | "offering_not_native"
+  /** A host reported an event for a runner that is another host's. */
+  | "report_wrong_host";
 
 export interface RunnerEvent {
   id: number;

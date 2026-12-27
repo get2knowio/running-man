@@ -274,7 +274,7 @@ async function run(io: Io, platform: Platform): Promise<number> {
   }
 }
 
-async function cleanupCommand(io: Io, yes: boolean): Promise<number> {
+async function cleanupCommand(io: Io, platform: Platform, yes: boolean): Promise<number> {
   const lock = await acquireRunLock(io.home);
   if (!lock) {
     io.err("`running-man-worker run` is running. Stop it first (Ctrl-C, or `service stop`).");
@@ -282,7 +282,7 @@ async function cleanupCommand(io: Io, yes: boolean): Promise<number> {
   }
   try {
     const confirm = async () => yes || (await (io.confirm?.() ?? Promise.resolve(false)));
-    const result = await cleanup({ runner: io.runner, out: io.out, confirm });
+    const result = await cleanup({ runner: io.runner, out: io.out, confirm, noun: platform.noun });
     return result === "done" ? EXIT.ok : result === "declined" ? EXIT.refused : EXIT.error;
   } finally {
     lock.release();
@@ -483,8 +483,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         return await pair(io, measured, argument, values["ca-cert"], values["allow-insecure-loopback"] ?? false, store);
       }
       case "cleanup":
-        await measured();
-        return await cleanupCommand(io, values.yes ?? false);
+        return await cleanupCommand(io, await measured(), values.yes ?? false);
       case "service": {
         const lines = Number(values.lines ?? 100);
         return await service(io, await measured(), argument, Number.isSafeInteger(lines) && lines > 0 ? lines : 100);

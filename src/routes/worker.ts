@@ -358,7 +358,11 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
     if (!report) throw invalid("Unknown or incomplete event.");
     const runner = getRunner(core.db, c.req.param("id"));
     if (!runner) throw new AppError(404, "unknown_runner", "No such runner.");
-    if (runner.hostId !== c.get("host").id) throw new AppError(403, "wrong_host", "That runner belongs to another host.");
+    if (runner.hostId !== c.get("host").id) {
+      // One host has no say about another's runner; that it tried is kept (FR-003).
+      securityEvent(core, "report_wrong_host", { hostId: c.get("host").id, runnerId: runner.id, detail: { type: report.type } });
+      throw new AppError(403, "wrong_host", "That runner belongs to another host.");
+    }
     await applyWorkerReport(core, runner.id, report);
     return c.body(null, 204);
   });

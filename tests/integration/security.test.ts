@@ -1,6 +1,8 @@
 /** Replay, forgery and revocation (FR-029, FR-032 to FR-035), against the in-process server. */
 import { describe, expect, test } from "bun:test";
-import { claim, createHarness, pairHost, ready, selectRepo, SESSION, startAndDeliver, hostDescription, type Harness, hostPath, retryPath, revokePath } from "../support";
+import { readdirSync, readFileSync } from "fs";
+import { join } from "path";
+import { bringUp, claim, createHarness, enable, evidencePath, pairHost, pairHosts, pollMac, ready, record, report, selectRepo, SESSION, startAndDeliver, hostDescription, standInOf, type Harness, hostPath, retryPath, revokePath } from "../support";
 import { listSecurityEvents } from "../../src/db/events";
 import { githubTokenSealed, usageCredentialSealed } from "../../src/db/cloud";
 import { buildSnapshot } from "../../src/core/snapshot";
@@ -148,5 +150,139 @@ describe("stored credentials of the cloud switch (006)", () => {
       ["github_hosted", "estimate", 0, null],
       ["provider", "unknown", null, "set_a_rate_or_a_source"],
     ]);
+  });
+});
+
+describe("a pool of hosts (008)", () => {
+  /** Two hosts, each with one idle runner. */
+  async function two() {
+    const h = createHarness();
+    await selectRepo(h);
+    const hosts = await pairHosts(h, ["mac", "linux-x64"]);
+    const up = [];
+    for (const host of hosts) {
+      await enable(h, host.token, 1, 1, host.hostId);
+      up.push((await bringUp(h, host.token))[0]!);
+    }
+    return { h, hosts, up };
+  }
+
+  test("nothing creates a host but a code a signed-in operator issued: not a guess, not another host's credential, not a request without a session", async () => {
+    const { h, hosts } = await two();
+    const before = h.db.query("SELECT COUNT(*) AS n FROM hosts").get();
+    const machine = standInOf("linux-arm64", 5).description;
+    // A code nobody issued.
+    const guessed = await h.worker("/pair", { code: "A".repeat(43), host: machine });
+    expect([guessed.status, ((await guessed.json()) as { error: string }).error]).toEqual([404, "pairing_invalid"]);
+    // A paired host's credential is not a pairing code, and does not make the request any more welcome.
+    const withCredential = await h.worker("/pair", { code: hosts[0]!.token, host: machine }, hosts[0]!.token);
+    expect(withCredential.status).toBeGreaterThanOrEqual(400);
+    // Asking for a code needs an operator's session.
+    const unsigned = await h.app.request("/api/pairing", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    expect(unsigned.status).toBe(401);
+    // So does every route that names a host.
+    for (const [method, path] of [["PUT", hostPath(h, hosts[0]!.hostId)], ["DELETE", hostPath(h, hosts[0]!.hostId)], ["POST", revokePath(h, hosts[0]!.hostId)], ["GET", evidencePath(h, hosts[0]!.hostId)]] as const) {
+      expect((await h.app.request(path, { method, headers: { "content-type": "application/json" }, ...(method === "GET" || method === "DELETE" ? {} : { body: "{}" }) })).status).toBe(401);
+    }
+    expect(h.db.query("SELECT COUNT(*) AS n FROM hosts").get()).toEqual(before);
+    expect(kinds(h)).toContain("pair_invalid");
+  });
+
+  test("a host says what it offers only with its own credential, and only for itself", async () => {
+    const { h, hosts } = await two();
+    const offerings = [{ os: "linux", arch: "arm64", method: "docker-container", measuredAgoMs: 0, evidence: {} }];
+    const body = { workerVersion: "0.6.0", sessionId: "an-intruder-session-0001", maxRunners: 8, inventoryOk: true, runners: [], offerings };
+    for (const token of [undefined, "rmh_" + "x".repeat(43), "not-a-token"]) {
+      expect((await h.worker("/poll", body, token)).status).toBe(401);
+    }
+    // Neither host's offerings, maximum or session moved.
+    const rows = h.db.query("SELECT host_id, offering FROM host_offerings ORDER BY host_id, offering").all();
+    expect(rows).toHaveLength(2);
+    expect(h.db.query("SELECT max_runners FROM hosts ORDER BY paired_at, rowid").all()).toEqual([{ max_runners: 1 }, { max_runners: 1 }]);
+    // There is no request by which one host names another: a poll is about the host whose credential it carries.
+    await pollMac(h, hosts[1]!.token, 1, [], { hostId: hosts[0]!.hostId, offerings: [{ os: "linux", arch: "x64", method: "docker-container", measuredAgoMs: 0, evidence: {} }] });
+    expect(h.db.query("SELECT offering FROM host_offerings WHERE host_id = ?").all(hosts[0]!.hostId)).toEqual([{ offering: "linux/arm64/docker-container" }]);
+  });
+
+  test("one host's credential does nothing to another host's runner, and each attempt is recorded", async () => {
+    const { h, hosts, up } = await two();
+    const [mine, theirs] = up;
+    const intruder = hosts[0]!.token;
+    const before = JSON.stringify(h.db.query("SELECT * FROM runners WHERE id = ?").get(theirs!.id));
+    const attempts = [
+      await h.worker(`/runners/${theirs!.id}/events`, { type: "container_exited", exitCode: 0 }, intruder),
+      await h.worker(`/runners/${theirs!.id}/events`, { type: "cleanup", containerRemoved: true }, intruder),
+      await h.worker(`/runners/${theirs!.id}/claim`, { sessionId: "standin-session-mac-0-0001", launchId: theirs!.launchId, verification: {} }, intruder),
+    ];
+    for (const attempt of attempts) {
+      expect(attempt.status).toBe(403);
+      const answer = (await attempt.json()) as Record<string, unknown>;
+      expect(answer.error).toBe("wrong_host");
+      // Nothing of the other host or its runner is given away.
+      expect(JSON.stringify(answer)).not.toContain(hosts[1]!.hostId);
+      expect(JSON.stringify(answer)).not.toContain("jit");
+    }
+    expect(JSON.stringify(h.db.query("SELECT * FROM runners WHERE id = ?").get(theirs!.id))).toBe(before);
+    expect(kinds(h).filter((kind) => kind === "report_wrong_host" || kind === "claim_wrong_host")).toEqual(["report_wrong_host", "report_wrong_host", "claim_wrong_host"]);
+    // Reporting a container of the other host's runner in its own inventory changes nothing of that runner either.
+    await pollMac(h, intruder, 1, [mine!.id, theirs!.id]);
+    await h.reconciler.tick();
+    expect((await record(h, theirs!.id)).runner).toMatchObject({ hostId: hosts[1]!.hostId, state: "waiting" });
+  });
+
+  test("with two hosts paired, no host credential or its hash, and no runner configuration, is in the snapshot, a response, a log line, the stream or an export", async () => {
+    const { h, hosts, up } = await two();
+    const bodies: string[] = [];
+    const get = async (path: string) => {
+      const res = await h.operator("GET", path);
+      bodies.push(await res.text());
+      return res.status;
+    };
+    // A job on each, so that the records and exports have something in them.
+    for (const [index, host] of hosts.entries()) {
+      h.github.takeJob(up[index]!.name);
+      await h.reconciler.tick();
+      h.github.completeJob(up[index]!.name);
+      await report(h, host.token, up[index]!.id, { type: "container_exited", exitCode: 0 });
+      await report(h, host.token, up[index]!.id, { type: "cleanup", containerRemoved: true });
+      await h.reconciler.tick();
+    }
+    const paths = ["/api/state", "/api/settings", "/api/evidence/qualification", "/api/evidence/qualification?includeLabels=1", "/api/cloud", "/api/cloud/evidence"];
+    for (const host of hosts) paths.push(hostPath(h, host.hostId), evidencePath(h, host.hostId), `${evidencePath(h, host.hostId)}?includeLabels=1`);
+    for (const runner of up) paths.push(`/api/runners/${runner.id}`, `/api/runners/${runner.id}/evidence`);
+    for (const path of paths) await get(path);
+    expect((await get("/api/state")) === 200).toBe(true);
+
+    const hashes = h.db.query<{ token_hash: string }, []>("SELECT token_hash FROM hosts").all().map((row) => row.token_hash);
+    expect(hashes).toHaveLength(2);
+    const jit = h.github.jitCalls.map((call) => `fake-jit-config-for-${call.name}`);
+    expect(jit.length).toBeGreaterThanOrEqual(2);
+    const everything = [...bodies, ...h.logs].join("\n");
+    expect(everything.length).toBeGreaterThan(5_000);
+    for (const secret of [...hosts.map((host) => host.token), ...hashes, ...jit]) expect(everything).not.toContain(secret);
+    // The exports name hosts by a replacement, and withhold their labels unless asked.
+    const exported = (await h.json(h.operator("GET", "/api/evidence/qualification"))) as Record<string, unknown>;
+    const text = JSON.stringify(exported);
+    for (const host of hosts) {
+      // As a label and as a name: a runner's own name, which GitHub shows too, is built from its host's name as it always was.
+      expect(text).not.toContain(`"${host.deploymentLabel}"`);
+      expect(text).not.toContain(`"${host.name}"`);
+    }
+    expect(text).toContain("host-1");
+    expect(text).toContain("host-2");
+    expect(JSON.stringify(await h.json(h.operator("GET", "/api/evidence/qualification?includeLabels=1")))).toContain(`"${hosts[0]!.deploymentLabel}"`);
+  });
+
+  test("nothing in the product names a deployment platform", () => {
+    const root = join(import.meta.dir, "..", "..");
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+        entry.isDirectory() ? (entry.name === "node_modules" ? [] : files(join(dir, entry.name))) : /\.(ts|tsx|css|html)$/.test(entry.name) ? [join(dir, entry.name)] : []
+      );
+    const sources = ["src", "shared", "worker", "frontend/src"].flatMap((dir) => files(join(root, dir)));
+    expect(sources.length).toBeGreaterThan(200);
+    // The one platform the documents describe a deployment on; built from parts so that this file does not name it either.
+    const platform = new RegExp(["ho", "la"].join(""), "i");
+    expect(sources.filter((file) => platform.test(readFileSync(file, "utf8")))).toEqual([]);
   });
 });
