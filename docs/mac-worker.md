@@ -223,9 +223,17 @@ lists, so a worker that restarts and finds its containers still running gives
 the next runner CPUs that none of them holds. A slot is free again when its
 container is gone.
 
-A change of `--cpus` while runners are up applies to the next runner only. Slots
-are counted in the new size from then on, so until the runners started with the
-old size have ended, a new runner's CPUs can overlap theirs.
+A change of `--cpus` while runners are up applies to the next runner only; the
+ones running keep the CPUs they were started with. From 0.6.1 the next runner
+still gets CPUs of its own: with a CPU limit set, the worker asks the engine
+which CPUs each runner container here is really pinned to
+(`docker inspect`, `HostConfig.CpusetCpus`) and takes the lowest slot, counted
+in the new size, whose CPUs nobody holds. After `--cpus 2` is raised to 4 with a
+runner still on CPUs `2-3`, the next one is not given `0-3` but `8-11`. If the
+only such CPUs are past what the engine has, that start is declined like any
+other that does not fit, and goes through once the older runners have ended.
+A container the engine does not answer for is taken to hold its slot's CPUs in
+the present size.
 
 The values are stored in `~/.config/running-man/resources.json`, readable only
 by you. If that file cannot be read, or names anything other than the four

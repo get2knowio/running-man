@@ -4,7 +4,7 @@
  * machine's own: `linux/arm64` or `linux/amd64`, and nothing else. No mounts, no --privileged.
  */
 import type { ContainerItem, NetworkItem } from "../shared/protocol";
-import { cpusetFor, type RunnerLimits } from "../shared/resources";
+import { cpusetFor, parseCpuset, type RunnerLimits } from "../shared/resources";
 import { RUNNER_BINARY_PATH } from "../shared/verification";
 import type { CommandResult, CommandRunner } from "./exec";
 
@@ -131,6 +131,9 @@ export function createDocker(runner: CommandRunner) {
         `{{.ID}}\t{{.Label "${RUNNER_LABEL_KEY}"}}\t{{.State}}\t{{.Label "${HOST_LABEL_KEY}"}}\t{{.Status}}\t{{.Label "${SLOT_LABEL_KEY}"}}`,
       ]),
 
+    /** The CPUs each of these containers is pinned to, as the engine holds them: one line each, the id and `HostConfig.CpusetCpus`. */
+    cpusets: (containerIds: string[]) => docker(["inspect", "--format", "{{.Id}}\t{{.HostConfig.CpusetCpus}}", ...containerIds]),
+
     /** By id, found through the label: never by name. */
     remove: (containerId: string) => docker(["rm", "-f", containerId]),
     /** Blocks until a kept container ends, and prints its exit code. */
@@ -224,6 +227,32 @@ export function parseContainerList(stdout: string): ContainerItem[] {
 /** The slots held by the containers listed, running or not. One without the mark holds none. */
 export const parseSlots = (stdout: string): number[] =>
   rows(stdout).flatMap((parts) => (/^\d{1,4}$/.test(parts[5] ?? "") ? [Number(parts[5])] : []));
+
+/** Every container listed, with the slot it is marked with: null for one without the mark. */
+export const parseHeldSlots = (stdout: string): Array<{ containerId: string; slot: number | null }> =>
+  rows(stdout).map((parts) => ({ containerId: parts[0]!, slot: /^\d{1,4}$/.test(parts[5] ?? "") ? Number(parts[5]) : null }));
+
+/**
+ * What `cpusets` printed, by container id as the engine wrote it (in full). A container the engine did
+ * not answer for, or whose line cannot be read, is not in it.
+ */
+export function parseCpusets(stdout: string): Map<string, number[]> {
+  const read = new Map<string, number[]>();
+  for (const line of stdout.split("\n")) {
+    const [id, cpuset = ""] = line.trim().split("\t");
+    const cpus = id && /^[0-9a-z]{1,64}$/.test(id) ? parseCpuset(cpuset) : null;
+    if (id && cpus) read.set(id, cpus);
+  }
+  return read;
+}
+
+/** What the engine said of the container listed under this id: the list gives the start of the id, the engine all of it. */
+export function cpusOf(read: Map<string, number[]>, containerId: string): number[] | null {
+  const exact = read.get(containerId);
+  if (exact) return exact;
+  const matches = [...read].filter(([id]) => id.startsWith(containerId));
+  return matches.length === 1 ? matches[0]![1] : null;
+}
 
 export const parseNetworkList = (stdout: string): NetworkItem[] =>
   rows(stdout).map(([networkId, runnerId]) => ({ networkId: networkId!, runnerId: runnerId ?? "" }));

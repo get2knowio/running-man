@@ -26,10 +26,10 @@ import { WAKE_EVERY_MS } from "../shared/recovery";
 import { evaluateEngine, evaluateNative, type Facts } from "../shared/verification";
 import { normalizeArch, offeringKey, parseOffering, type OfferingArch } from "../shared/offerings";
 import { isolationSentences, type Isolation } from "../shared/isolation";
-import { capacityRefusal, cpusetFor, DEFAULT_RUNNER_LIMITS, freeSlot, isRootUser, type RunnerLimits } from "../shared/resources";
+import { capacityRefusal, cpusetFor, DEFAULT_RUNNER_LIMITS, isRootUser, parseCpuset, placeSlot, type RunnerLimits } from "../shared/resources";
 import { createBackoff } from "./backoff";
 import { WorkerApiError, type WorkerClient } from "./client";
-import { createDocker, jobProcess, parseContainerList, parseNetworkList, parseSlots } from "./docker";
+import { cpusOf, createDocker, jobProcess, parseContainerList, parseCpusets, parseHeldSlots, parseNetworkList } from "./docker";
 import type { CommandResult, CommandRunner } from "./exec";
 import { collectFacts, measureEngine, measureImageId } from "./facts";
 import { enginePlatform, measureOfferings, PLATFORMS, type Platform } from "./platform";
@@ -98,6 +98,8 @@ interface Launch {
    * covered from here; a container that exists says which slot it holds itself.
    */
   slot: number | null;
+  /** The CPUs chosen with that slot: none when there is no CPU limit; null until a slot is chosen. */
+  cpus: number[] | null;
   /** Resolves once the end of its container is in the journal. */
   exitKept: Promise<void>;
   keptExit: () => void;
@@ -114,6 +116,7 @@ function newLaunch(runnerId: string, name: string, up: boolean): Launch {
     started: up,
     released: false,
     slot: null,
+    cpus: null,
     exitKept: promise,
     keptExit: resolve,
     done: Promise.resolve(),
@@ -241,14 +244,20 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     if (refusal) return { refused: refusal };
     const listed = await docker.list();
     if (listed.exitCode !== 0) return { refused: "the containers already here cannot be listed, so no free slot can be chosen" };
+    const here = parseHeldSlots(listed.stdout);
+    // With a CPU limit, what each container here is really pinned to is asked of the engine: one started
+    // when `--cpus` had another value holds other CPUs than its slot would have now. One the engine does
+    // not answer for (it has just gone, or the engine is in trouble) is taken to hold its slot's CPUs.
+    const pinned = limits.cpus !== null && here.length > 0 ? parseCpusets((await docker.cpusets(here.map((c) => c.containerId))).stdout) : new Map<string, number[]>();
     // Nothing is awaited between choosing and marking: two launches cannot choose the same.
-    const reserved = [...launches.values()].flatMap((l) => (l.slot !== null && !l.released ? [l.slot] : []));
-    const slot = freeSlot([...parseSlots(listed.stdout), ...reserved]);
+    const reserved = [...launches.values()].flatMap((l) => (l.slot !== null && !l.released ? [{ slot: l.slot, cpus: l.cpus }] : []));
+    const slot = placeSlot([...here.map((c) => ({ slot: c.slot, cpus: cpusOf(pinned, c.containerId) })), ...reserved], limits.cpus);
     if (limits.cpus !== null && (slot + 1) * limits.cpus > capacity!.cpus!) {
       return {
-        refused: `No CPUs are free for another runner: slot ${slot} would be CPUs ${cpusetFor(slot, limits.cpus)}, and the container engine has ${capacity!.cpus}. Runner containers already here hold the lower slots.`,
+        refused: `No CPUs are free for another runner: the next that nobody holds would be CPUs ${cpusetFor(slot, limits.cpus)}, and the container engine has ${capacity!.cpus}. Runner containers already here hold the others.`,
       };
     }
+    self.cpus = limits.cpus === null ? [] : parseCpuset(cpusetFor(slot, limits.cpus));
     self.slot = slot;
     return { slot, limits };
   }

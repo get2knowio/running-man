@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_RUNNER_LIMITS, type RunnerLimits } from "../shared/resources";
-import { createDocker, ENGINE_PLATFORMS, JIT_CONFIG_ENV, parseContainerList, parseNetworkList, parseSlots } from "./docker";
+import { cpusOf, createDocker, ENGINE_PLATFORMS, JIT_CONFIG_ENV, parseContainerList, parseCpusets, parseHeldSlots, parseNetworkList, parseSlots } from "./docker";
 import { FakeMac } from "./testing";
 
 describe("docker commands", () => {
@@ -126,6 +126,7 @@ function everyCommand(platform: string, limits: RunnerLimits = { cpus: 2, memory
     probe: () => docker.probe("sha256:abc", platform),
     runRunner: () => docker.runRunner({ name: "rm-a-b", runnerId: "rnr_a", hostId: "host_a", imageId: "sha256:abc", jitConfig: "SECRET-JIT", platform, slot: 1, limits }),
     list: () => (docker.list(), docker.list("rnr_a")),
+    cpusets: () => docker.cpusets(["c1", "c2"]),
     remove: () => docker.remove("c1"),
     wait: () => docker.wait("c1"),
     networkCreate: () => docker.networkCreate("rnr_a"),
@@ -142,6 +143,32 @@ function everyCommand(platform: string, limits: RunnerLimits = { cpus: 2, memory
   for (const call of Object.values(calls)) void call();
   return { mac, names: Object.keys(calls), all: Object.keys(docker) };
 }
+
+describe("the CPUs each container is pinned to (#77)", () => {
+  test("are asked of the engine for the containers listed, in one command that reads and changes nothing", async () => {
+    const mac = new FakeMac();
+    await createDocker(mac).cpusets(["abc", "def"]);
+    expect(mac.dockerCalls).toEqual([["docker", "inspect", "--format", "{{.Id}}\t{{.HostConfig.CpusetCpus}}", "abc", "def"]]);
+  });
+
+  test("are read by container id; a container pinned to none holds none, and a line that cannot be read is left out", () => {
+    const full = "abc123abc123" + "0".repeat(52);
+    const read = parseCpusets(`${full}\t0-3\ndef456def456\t\nghi789\tsome\n\nError: No such object: gone\n`);
+    expect([...read]).toEqual([[full, [0, 1, 2, 3]], ["def456def456", []]]);
+    // The list gives the start of the id, the engine all of it.
+    expect(cpusOf(read, "abc123abc123")).toEqual([0, 1, 2, 3]);
+    expect(cpusOf(read, "def456def456")).toEqual([]);
+    expect(cpusOf(read, "ghi789")).toBeNull();
+    expect(cpusOf(read, "zzz")).toBeNull();
+  });
+
+  test("every container listed is read with its slot, also one without the mark", () => {
+    expect(parseHeldSlots("abc\trnr_a\trunning\thost_1\tUp 3 minutes\t1\nghi\trnr_c\trunning\thost_1\tUp 3 minutes\t\n")).toEqual([
+      { containerId: "abc", slot: 1 },
+      { containerId: "ghi", slot: null },
+    ]);
+  });
+});
 
 describe("every engine command the worker can build (008 contracts/worker-cli.md)", () => {
   /** Never, in any command: what would let a job reach the machine, another container, or a secret on a command line. */
