@@ -230,7 +230,7 @@ export function confirmationsFor(context: ConfirmationContext): Confirmation[] {
 
 // ── Permissions ──────────────────────────────────────────────────────────────
 
-export type PermissionGroup = "runners" | "switch" | "spend";
+export type PermissionGroup = "runners" | "switch" | "heartbeat" | "spend";
 export type PermissionStatus = "granted" | "approval_pending" | "not_requested" | "not_applicable";
 
 export interface PermissionNeed {
@@ -248,6 +248,8 @@ export const PERMISSIONS_NEEDED: readonly PermissionNeed[] = [
   { group: "runners", key: "actions", level: "read", label: "Repository permissions → Actions: Read-only" },
   { group: "runners", key: "metadata", level: "read", label: "Repository permissions → Metadata: Read-only" },
   { group: "switch", key: "actions_variables", level: "write", label: "Repository permissions → Variables: Read and write" },
+  // Optional: only the availability heartbeat dispatches a workflow, and only when an operator turned it on.
+  { group: "heartbeat", key: "actions", level: "write", label: "Repository permissions → Actions: Read and write" },
   {
     group: "spend",
     key: "organization_administration",

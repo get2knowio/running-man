@@ -14,11 +14,13 @@ import { errorHandler } from "./errors";
 const STATE_COOKIE = "rm_github_app_state";
 
 /**
- * Repository runner registration needs administration; job correlation needs actions;
- * the cloud switch reads and writes one Actions variable. Nothing else is requested:
- * in particular not the organization permission for billing figures, which is opt-in.
+ * Repository runner registration needs administration; job correlation needs to read actions;
+ * the cloud switch reads and writes one Actions variable; the availability heartbeat, which is
+ * off unless an operator turns it on, dispatches one named workflow and so needs to write actions.
+ * Nothing else is requested: in particular not the organization permission for billing figures,
+ * which is opt-in.
  */
-export const APP_PERMISSIONS = { administration: "write", actions: "read", metadata: "read", actions_variables: "write" } as const;
+export const APP_PERMISSIONS = { administration: "write", actions: "write", metadata: "read", actions_variables: "write" } as const;
 
 const CREATED_COOKIE = "rm_github_app_created";
 /** A GitHub organization's login. */
