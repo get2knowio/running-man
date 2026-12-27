@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { HEARTBEAT_STOPS, heartbeatReasonText, isValidHeartbeatLabel, isValidInterval, isValidRef, isValidWorkflowFile, type HeartbeatReason } from "./heartbeat";
+import { HEARTBEAT_STOPS, branchOfRef, heartbeatReasonText, isValidHeartbeatLabel, isValidInterval, isValidRef, isValidWorkflowFile, type HeartbeatReason } from "./heartbeat";
 
 describe("a workflow file name", () => {
   test.each(["runner-heartbeat.yml", "heartbeat.yaml", "a.yml", "A_b.c-d.yml", "9.yaml"])("%s is one", (name) => {
@@ -25,6 +25,18 @@ describe("a workflow file name", () => {
 describe("a ref", () => {
   test.each(["main", "release/1.x", "v1.2.3", "feature/a_b-c"])("%s is one", (ref) => expect(isValidRef(ref)).toBe(true));
   test.each(["", "a b", "a..b", "-a", "/a", "a/", "a//b", "a.", "a.lock", "a?b", "a&b", "a#b", "a:b", "a~1", "a^", "a\n"])("%p is not", (ref) => expect(isValidRef(ref)).toBe(false));
+});
+
+describe("the branch a typed ref names (#81)", () => {
+  test("a branch written out in full is the branch; a short name is itself", () => {
+    expect(branchOfRef("refs/heads/main")).toBe("main");
+    expect(branchOfRef("refs/heads/release/1.x")).toBe("release/1.x");
+    expect(branchOfRef("main")).toBe("main");
+    expect(branchOfRef("heads/main")).toBe("heads/main");
+    expect(branchOfRef("refs-and-more")).toBe("refs-and-more");
+  });
+
+  test.each(["refs/tags/v1", "refs/pull/7/merge", "refs/remotes/origin/main", "refs/main", "refs"])("%s names no branch", (ref) => expect(branchOfRef(ref)).toBeNull());
 });
 
 describe("an interval", () => {

@@ -205,7 +205,7 @@ Settings → **Availability heartbeat**, as a signed-in operator:
 | --- | --- |
 | Dispatch the heartbeat workflow | On or off. Off by default. |
 | Workflow file | The file's name under `.github/workflows`, ending `.yml` or `.yaml`: letters, digits, `.`, `_` and `-`, with no folder. |
-| Ref | The branch to dispatch on, whose runs are looked at. Leave it empty for the repository's default branch, which is read from GitHub when you save. If the default branch is renamed later, save again. |
+| Ref | The branch to dispatch on, whose runs are looked at, by its name: `main`. `refs/heads/main` is taken as `main`, and stored and shown so. A tag or another full ref (`refs/tags/…`) is refused: the workflow's runs are looked up by branch. Leave it empty for the repository's default branch, which is read from GitHub when you save. If the default branch is renamed later, save again. |
 | Interval | Minutes between heartbeats, 5 to 60. Default 10. |
 | Label the job asks for | Optional. The one label, besides `self-hosted`, that the workflow's job names. Set: only hosts whose runners carry it count. Empty: any host counts. The form says which hosts carry what you typed. See [above](#several-hosts-and-the-label). |
 

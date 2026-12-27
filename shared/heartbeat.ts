@@ -36,6 +36,16 @@ export function isValidRef(ref: unknown): ref is string {
   );
 }
 
+/**
+ * The branch a typed ref names. `refs/heads/<branch>` is the branch written out in full: GitHub takes it
+ * for a dispatch, but lists a workflow's runs by the branch's short name, so the short name is what is
+ * kept. A tag or any other full ref (`refs/tags/…`, `refs/pull/…`) names no branch: null.
+ */
+export function branchOfRef(ref: string): string | null {
+  if (ref.startsWith("refs/heads/")) return ref.slice("refs/heads/".length);
+  return ref === "refs" || ref.startsWith("refs/") ? null : ref;
+}
+
 export function isValidInterval(minutes: unknown): minutes is number {
   return Number.isSafeInteger(minutes) && (minutes as number) >= HEARTBEAT_INTERVAL_MIN && (minutes as number) <= HEARTBEAT_INTERVAL_MAX;
 }

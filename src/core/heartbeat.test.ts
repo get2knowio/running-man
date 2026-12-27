@@ -329,6 +329,17 @@ describe("the newest run of the workflow", () => {
     expect((await heartbeat(h)).lastSuccessAt).toBeNull();
   });
 
+  test("a ref saved as refs/heads/<branch> finds that branch's runs: a success inside the interval holds the dispatch back (#81)", async () => {
+    const { h, token, running } = await idle();
+    runElsewhere(h, "success", "release");
+    await save(h, { ref: "refs/heads/release" });
+    await pass(h, token, 5_000, running);
+    expect(asked(h)).toEqual({ lists: 1, dispatches: 0 });
+    expect(await heartbeat(h)).toMatchObject({ status: "ok", setting: { ref: "release" }, lastSuccessAt: expect.any(Number) });
+    await pass(h, token, 10 * MIN, running);
+    expect(h.github.dispatches).toMatchObject([{ ref: "release" }]);
+  });
+
   test("only runs on the ref count: a success on another branch does not stand for this one", async () => {
     const { h, token, running } = await idle();
     runElsewhere(h, "success", "feature");

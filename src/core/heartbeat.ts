@@ -13,6 +13,7 @@
 import {
   HEARTBEAT_INTERVAL_DEFAULT,
   HEARTBEAT_STOPS,
+  branchOfRef,
   heartbeatReasonText,
   isValidHeartbeatLabel,
   isValidInterval,
@@ -296,7 +297,15 @@ export async function setHeartbeat(core: Core, body: Record<string, unknown>, by
       refIsDefault = true;
     }
   }
-  if (!isValidRef(ref)) throw refuse("ref", "form", "The ref must be a branch or tag name, such as main.");
+  if (typeof ref === "string") {
+    // Written out in full: the branch's own name is what is kept and shown, because runs are listed by it.
+    const branch = branchOfRef(ref);
+    if (branch === null) {
+      throw refuse("ref", "not_a_branch", "The ref must be a branch, by its name, such as main. A tag or another full ref (refs/tags/…, refs/pull/…) cannot be used: the workflow's runs are looked up by branch.");
+    }
+    ref = branch;
+  }
+  if (!isValidRef(ref)) throw refuse("ref", "form", "The ref must be a branch name, such as main.");
   // Empty or null: no label, and any host counts. Left out: as it was.
   const given = body.label === undefined ? (before?.label ?? null) : body.label === "" ? null : body.label;
   if (given !== null && !isValidHeartbeatLabel(given)) {
