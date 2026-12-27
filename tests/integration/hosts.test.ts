@@ -13,6 +13,7 @@ import { getCapacity } from "../../src/db/capacity";
 import { listSecurityEvents } from "../../src/db/events";
 import { listActiveHosts } from "../../src/db/hosts";
 import { launchGate } from "../../src/core/reconcile";
+import { REVOKE_RETRY_MS } from "../../src/core/revoke";
 import {
   bringUp,
   capacityPath,
@@ -395,6 +396,28 @@ describe("revoking one host of several (FR-030)", () => {
     h.clock.advance(1_000);
     await pairHost(h, { standIn: standInOf("linux-arm64", 2), name: "host-c", deploymentLabel: "host-c" });
     expect((await snapshot(h)).lastRevocation).toBeNull();
+  });
+
+  test("a registration GitHub will not let go stays shown when another host is revoked after it", async () => {
+    const { h, hosts, up } = await pool(["mac", "linux-x64", "linux-arm64"]);
+    const [a, b] = hosts;
+    const [busy] = up.get(a!.hostId)!;
+    h.github.takeJob(busy!.name);
+    await h.reconciler.tick();
+    expect((await h.operator("POST", revokePath(h, a!.hostId), { confirm: true, confirmBusy: true })).status).toBe(200);
+    expect((await snapshot(h)).lastRevocation).toMatchObject({ hostName: "host-a", outstanding: [{ runnerName: busy!.name }] });
+
+    // Host b had nothing busy: its revocation leaves nothing to withdraw, and must not hide what host a still has in GitHub.
+    h.clock.advance(1_000);
+    expect((await h.operator("POST", revokePath(h, b!.hostId), { confirm: true })).status).toBe(200);
+    expect([...h.github.runners.values()].map((runner) => runner.name)).toContain(busy!.name);
+    expect((await snapshot(h)).lastRevocation).toMatchObject({ hostName: "host-a", outstanding: [{ runnerName: busy!.name, githubStatus: "busy with a job" }] });
+
+    // Once GitHub lets it go, the latest revocation is the one shown, as before.
+    h.github.completeJob(busy!.name);
+    h.clock.advance(REVOKE_RETRY_MS);
+    await h.reconciler.tick();
+    expect((await snapshot(h)).lastRevocation).toMatchObject({ hostName: "host-b", outstanding: [] });
   });
 });
 

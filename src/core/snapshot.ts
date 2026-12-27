@@ -476,13 +476,23 @@ function unrecognised(core: Core, host: Host): Unrecognised {
   };
 }
 
-/** The latest revocation, until a host is paired again and nothing of the revoked one is left in GitHub. */
+/** The runners a revocation ended, and those of them GitHub has not yet let go. */
+function revokedRunners(core: Core, host: Host) {
+  const runners = listHostRunners(core.db, host.id).filter((r) => r.stateReason?.startsWith("host_revoked:"));
+  return { runners, outstanding: runners.filter((r) => r.registrationRetired !== true) };
+}
+
+/**
+ * The latest revocation, until a host is paired again and nothing of the revoked one is left in GitHub.
+ * A revoked host that GitHub still lists a runner of comes first, however many were revoked after it:
+ * a later revocation must not hide what is still registered.
+ */
 function lastRevocation(core: Core): RevocationView | null {
-  const host = listRevokedHosts(core.db).at(-1);
+  const revoked = listRevokedHosts(core.db);
+  const host = revoked.findLast((candidate) => revokedRunners(core, candidate).outstanding.length > 0) ?? revoked.at(-1);
   if (!host) return null;
   const event = listHostEvents(core.db, host.id).findLast((e) => e.type === "revoked")!;
-  const runners = listHostRunners(core.db, host.id).filter((r) => r.stateReason?.startsWith("host_revoked:"));
-  const outstanding = runners.filter((r) => r.registrationRetired !== true);
+  const { runners, outstanding } = revokedRunners(core, host);
   // As before, the notice goes once a host has been paired since and nothing is left to withdraw. Hosts that were
   // already paired do not hide it: what is left to do on the revoked machine is still to be said.
   const pairedSince = listActiveHosts(core.db).some((other) => other.pairedAt > host.revokedAt!);
