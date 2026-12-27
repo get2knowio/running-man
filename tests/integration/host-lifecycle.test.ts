@@ -1,0 +1,140 @@
+/**
+ * The host lifecycle contract's vectors (`protocol/host-lifecycle/`) against the TypeScript worker:
+ * every scenario is run through `worker/main.ts` on a stand-in machine, and what it reports — the
+ * steps, their order, their results and reason codes, the exit code — and the machine afterwards
+ * must be what the vector says. Another implementation is held to the same files.
+ */
+import { describe, expect, test } from "bun:test";
+import { existsSync, readdirSync, readFileSync, readlinkSync } from "fs";
+import { join } from "path";
+import { drift, DIRECTORY } from "../../scripts/lifecycle-vectors";
+import { exitCodeOf, REASONS, sentence, STEPS, type Procedure, type ReasonCode, type StepRecord } from "../../shared/lifecycle";
+import { fitsMeasurement, propose } from "../../shared/proposal";
+import { assetFor } from "../../shared/release";
+import { VERSION } from "../../shared/version";
+import { pairingToken } from "../../worker/harness";
+import { sha256 } from "../../worker/lifecycle/release";
+import { parseRecords } from "../../worker/lifecycle/report";
+import { FakeLinuxHost, FakeMacHost, lifecycle, programBytes } from "../../worker/lifecycle/testing";
+import { restartRequested } from "../../worker/lifecycle/update";
+import { loadState } from "../../worker/state";
+import { createHarness, selectRepo } from "../support";
+
+const read = (name: string) => JSON.parse(readFileSync(join(DIRECTORY, name), "utf8"));
+const NEXT = "0.8.1";
+
+interface Vector {
+  name: string;
+  procedure: Procedure;
+  given: string[];
+  command: string[];
+  token: boolean;
+  exit: number;
+  steps: Array<{ id: string; step: string; result: StepRecord["result"]; code?: ReasonCode }>;
+  after: string[];
+}
+const vectors: Vector[] = readdirSync(join(DIRECTORY, "vectors"))
+  .map((name) => read(`vectors/${name}`))
+  .filter((vector) => !Array.isArray(vector));
+
+describe("protocol/host-lifecycle", () => {
+  test("is what the contract's source says: `bun scripts/lifecycle-vectors.ts --check`", () => {
+    expect(drift()).toEqual([]);
+  });
+
+  test("every reason code has a sentence, and every step's refusals are reason codes", () => {
+    const reasons = read("reasons.json") as Record<string, { template: string; placeholders: string[] }>;
+    expect(Object.keys(reasons).sort()).toEqual(Object.keys(REASONS).sort());
+    for (const procedure of Object.values(read("steps.json").procedures) as Array<Array<{ refusals: string[] }>>) {
+      for (const step of procedure) for (const code of step.refusals) expect(reasons[code]).toBeDefined();
+    }
+    // A sentence is built from what was measured and nothing else.
+    for (const [code, { template, placeholders }] of Object.entries(reasons)) {
+      expect(sentence(code as ReasonCode, Object.fromEntries(placeholders.map((key) => [key, `<${key}>`])))).toBe(template);
+    }
+  });
+
+  test("the asset each measured machine takes", () => {
+    for (const vector of read("vectors/assets.json")) expect(assetFor(vector.measured)).toEqual(vector.expect);
+  });
+
+  test("the limits proposed from a measurement never exceed it", () => {
+    for (const vector of read("vectors/proposal.json")) {
+      expect(propose(vector.measured)).toEqual(vector.expect);
+      if (vector.expect) expect(fitsMeasurement(vector.expect, vector.measured)).toBeNull();
+    }
+  });
+
+  test("there are scenarios for each procedure", () => {
+    expect(new Set(vectors.map((vector) => vector.procedure))).toEqual(new Set(["setup", "update", "remove"]));
+    expect(vectors.length).toBeGreaterThanOrEqual(15);
+  });
+});
+
+describe.each(vectors.map((vector) => [vector.name, vector] as const))("%s", (_, vector) => {
+  test("the worker reports the vector's steps and leaves the machine as it says", async () => {
+    const given = new Set(vector.given);
+    const h = createHarness();
+    await selectRepo(h);
+    const machine = given.has("macos") ? new FakeMacHost() : new FakeLinuxHost(given.has("arm64") ? "arm64" : "x64");
+    const l = lifecycle(h, machine);
+    const linux = machine instanceof FakeLinuxHost ? machine : null;
+    if (linux) {
+      if (given.has("sudo-declines")) linux.sudo = "declines";
+      else if (!given.has("sudo")) linux.sudo = "missing";
+      if (given.has("account-of-that-name")) linux.accounts.set("running-man", { groups: new Set(["running-man"]), home: "/home/running-man" });
+      if (given.has("managed-host")) {
+        linux.uid = "0";
+        expect(await l.run(["setup", "--code-stdin"], { code: await pairingToken(h) })).toBe(0);
+      }
+      if (given.has("paired-by-hand")) {
+        linux.mayUseEngine = true;
+        expect(await l.run(["pair", "--code-stdin"], { code: await pairingToken(h) })).toBe(0);
+      }
+      linux.uid = given.has("user:root") ? "0" : "1000";
+    }
+    if (given.has("revoked-at-server")) {
+      const [host] = (await h.json(h.operator("GET", "/api/state"))).hosts;
+      await h.operator("POST", `/api/hosts/${host.id}/revoke`, { confirm: true });
+    }
+    const release = given.has("release:tampered") ? l.release(NEXT, { asset: "tampered\n" }) : given.has("release:next") ? l.release(NEXT) : "";
+    const command = vector.command.map((word) => word.replace("<next>", NEXT).replace("<release>", release).replace("<sha256 of the next worker>", sha256(Buffer.from(programBytes(NEXT)))));
+    l.escalations.length = 0;
+
+    const exit = await l.run([...command, "--json"], {
+      code: vector.token ? await pairingToken(h) : undefined,
+      ...(given.has("user:service") ? { as: "service" as const } : given.has("managed-host") ? { program: l.installed() } : {}),
+    });
+
+    const { records } = parseRecords(l.out.join("\n"));
+    expect(records.map(({ step, result, code }: StepRecord) => ({ id: STEPS[vector.procedure].find((entry) => entry.step === step)!.id, step, result, ...(code ? { code } : {}) }))).toEqual(vector.steps);
+    expect(exit).toBe(vector.exit);
+    expect(exitCodeOf(records)).toBe(vector.exit as 0 | 1 | 2);
+    for (const record of records) expect(record.procedure).toBe(vector.procedure);
+
+    const root = linux ? join(l.root, "opt/running-man") : join(l.userHome, "Library/Application Support/running-man");
+    const hosts = (await h.json(h.operator("GET", "/api/state"))).hosts as unknown[];
+    const link = (name: string) => (readlinkSync(join(root, name)) === `versions/${VERSION}` ? "this" : "next");
+    const facts: Record<string, () => unknown> = {
+      account: () => linux!.accounts.get("running-man")?.groups.has("docker"),
+      program: () => existsSync(join(root, "current", "running-man-worker")),
+      "paired-as-account": async () => (await loadState(l.serviceHome)) !== null,
+      "unit-enabled": () => linux!.unit.enabled,
+      "unit-active": () => linux!.unit.active,
+      "login-service": () => existsSync(join(l.userHome, "Library/LaunchAgents/io.get2know.running-man.worker.plist")),
+      "operator-home-untouched": () => !existsSync(join(l.userHome, ".config/running-man/worker.json")),
+      "nothing-installed": () => !existsSync(root) && !existsSync(join(l.root, "etc/systemd/system/running-man-worker.service")) && (linux?.accounts.size ?? 0) === 0,
+      "nothing-staged": () => !existsSync(join(root, "staging")) && !existsSync(join(root, "versions", NEXT)),
+      "engine-group-kept": () => linux!.groups.has("docker"),
+      "restart-requested": () => restartRequested(l.serviceHome),
+      "current:next": () => link("current") === "next",
+      "current:this": () => link("current") === "this",
+      "known-good:this": () => link("known-good") === "this",
+    };
+    for (const fact of vector.after) {
+      const counted = /^(hosts|escalations):(\d+)$/.exec(fact);
+      if (counted) expect({ [counted[1]!]: counted[1] === "hosts" ? hosts.length : l.escalations.length }).toEqual({ [counted[1]!]: Number(counted[2]) });
+      else expect({ [fact]: await facts[fact]!() }).toEqual({ [fact]: true });
+    }
+  });
+});

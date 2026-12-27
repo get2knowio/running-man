@@ -1,0 +1,69 @@
+{
+  "name": "remove.ok",
+  "procedure": "remove",
+  "given": [
+    "linux",
+    "x64",
+    "managed-host",
+    "user:operator",
+    "sudo"
+  ],
+  "command": [
+    "remove"
+  ],
+  "token": false,
+  "exit": 0,
+  "steps": [
+    {
+      "id": "X1",
+      "step": "drain",
+      "result": "done"
+    },
+    {
+      "id": "X2",
+      "step": "unpair",
+      "result": "done"
+    },
+    {
+      "id": "X3",
+      "step": "stop",
+      "result": "done"
+    },
+    {
+      "id": "X4",
+      "step": "containers",
+      "result": "done"
+    },
+    {
+      "id": "X5",
+      "step": "service",
+      "result": "done"
+    },
+    {
+      "id": "X6",
+      "step": "credential",
+      "result": "done"
+    },
+    {
+      "id": "X7",
+      "step": "files",
+      "result": "done"
+    },
+    {
+      "id": "X8",
+      "step": "account",
+      "result": "done"
+    },
+    {
+      "id": "X9",
+      "step": "report",
+      "result": "done"
+    }
+  ],
+  "after": [
+    "nothing-installed",
+    "hosts:0",
+    "engine-group-kept",
+    "escalations:1"
+  ]
+}

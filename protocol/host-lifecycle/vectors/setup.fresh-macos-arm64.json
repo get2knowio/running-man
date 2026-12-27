@@ -1,0 +1,93 @@
+{
+  "name": "setup.fresh-macos-arm64",
+  "procedure": "setup",
+  "given": [
+    "macos",
+    "arm64",
+    "engine",
+    "user:operator"
+  ],
+  "command": [
+    "setup",
+    "--code-stdin"
+  ],
+  "token": true,
+  "exit": 0,
+  "steps": [
+    {
+      "id": "S1",
+      "step": "platform",
+      "result": "done"
+    },
+    {
+      "id": "S2",
+      "step": "engine",
+      "result": "done"
+    },
+    {
+      "id": "S3",
+      "step": "fetch",
+      "result": "not_applicable"
+    },
+    {
+      "id": "S4",
+      "step": "verify",
+      "result": "done"
+    },
+    {
+      "id": "S5",
+      "step": "runnable",
+      "result": "done"
+    },
+    {
+      "id": "S6",
+      "step": "existing",
+      "result": "done"
+    },
+    {
+      "id": "S7",
+      "step": "privileges",
+      "result": "not_applicable"
+    },
+    {
+      "id": "S8",
+      "step": "account",
+      "result": "not_applicable"
+    },
+    {
+      "id": "S9",
+      "step": "program",
+      "result": "done"
+    },
+    {
+      "id": "S10",
+      "step": "offer",
+      "result": "done"
+    },
+    {
+      "id": "S11",
+      "step": "pair",
+      "result": "done"
+    },
+    {
+      "id": "S12",
+      "step": "defaults",
+      "result": "done"
+    },
+    {
+      "id": "S13",
+      "step": "service",
+      "result": "done"
+    },
+    {
+      "id": "S14",
+      "step": "contact",
+      "result": "done"
+    }
+  ],
+  "after": [
+    "program",
+    "login-service",
+    "escalations:0"
+  ]
+}

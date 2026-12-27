@@ -62,7 +62,7 @@ const goodRelease = (text = worker()): Record<string, string> => ({
 
 async function run(shell: string[], scene: Scene = {}, script = SCRIPT) {
   const home = mkdtempSync(join(tmpdir(), "rm-install-"));
-  const [bin, root, tmp] = ["bin", "root", "tmp"].map((name) => join(home, name));
+  const [bin, root, tmp] = [join(home, "bin"), join(home, "root"), join(home, "tmp")];
   for (const dir of [bin, tmp, join(root, "proc")]) mkdirSync(dir, { recursive: true });
   if (scene.systemd !== false) mkdirSync(join(root, "run/systemd/system"), { recursive: true });
   writeFileSync(join(root, "proc/cpuinfo"), `model name\t: Test CPU @ 2.10GHz\nflags\t\t: ${scene.cpuFlags ?? "fpu sse sse2 sse4_2 popcnt avx avx2"}\n`);

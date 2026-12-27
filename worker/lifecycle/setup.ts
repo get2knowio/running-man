@@ -618,7 +618,7 @@ async function hostStage(io: Io, platform: Platform, options: SetupOptions, repo
 
   // S12: limits from what was measured, where the host has none.
   if (limits.kept) report.step("defaults", "already", `kept: at most ${limits.kept.maxRunners} runner(s); per runner: ${limits.kept.text}`);
-  else if (!limits.values) report.step("defaults", "warning", "the engine did not say what it has, so nothing was proposed: at most 1 runner, with no limits. Set them with `limit` and `resources`");
+  else if (!limits.values) report.step("defaults", "warning", `${limits.measured ? `the engine has ${limits.measured}, too little to propose limits from` : "the engine did not say what it has, so nothing was proposed"}: at most 1 runner, with no limits. Set them with \`limit\` and \`resources\``);
   else {
     await writeLimit(io.home, limits.values.maxRunners);
     await writeResources(io.home, { ...DEFAULT_RUNNER_LIMITS, cpus: limits.values.cpus, memoryBytes: limits.values.memoryBytes });
@@ -652,7 +652,7 @@ async function chooseLimits(io: Io, options: SetupOptions, capacity: { cpus: num
   if (capacity.cpus === null || capacity.memoryBytes === null) return { kept: null, values: null, measured: "", reserve: 0 };
   const measured = { cpus: capacity.cpus, memoryBytes: capacity.memoryBytes };
   const proposed = propose(measured, given.max);
-  if (!proposed) return { kept: null, values: null, measured: "", reserve: 0 };
+  if (!proposed) return { kept: null, values: null, measured: `${measured.cpus} CPUs and ${formatBytes(measured.memoryBytes)}`, reserve: 0 };
   const values: Proposal = { ...proposed, cpus: given.cpus ?? proposed.cpus, memoryBytes: given.memory ?? proposed.memoryBytes };
   const refusal = fitsMeasurement(values, measured);
   if (refusal) return { refusal };

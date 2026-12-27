@@ -1,0 +1,126 @@
+[
+  {
+    "measured": {
+      "cpus": 1,
+      "memoryBytes": 1073741824
+    },
+    "expect": null
+  },
+  {
+    "measured": {
+      "cpus": 2,
+      "memoryBytes": 2147483648
+    },
+    "expect": {
+      "maxRunners": 1,
+      "cpus": 2,
+      "memoryBytes": 1073741824
+    }
+  },
+  {
+    "measured": {
+      "cpus": 2,
+      "memoryBytes": 4294967296
+    },
+    "expect": {
+      "maxRunners": 1,
+      "cpus": 2,
+      "memoryBytes": 3221225472
+    }
+  },
+  {
+    "measured": {
+      "cpus": 4,
+      "memoryBytes": 8589934592
+    },
+    "expect": {
+      "maxRunners": 1,
+      "cpus": 4,
+      "memoryBytes": 7247757312
+    }
+  },
+  {
+    "measured": {
+      "cpus": 4,
+      "memoryBytes": 17179869184
+    },
+    "expect": {
+      "maxRunners": 2,
+      "cpus": 2,
+      "memoryBytes": 7247757312
+    }
+  },
+  {
+    "measured": {
+      "cpus": 8,
+      "memoryBytes": 17179869184
+    },
+    "expect": {
+      "maxRunners": 3,
+      "cpus": 2,
+      "memoryBytes": 4831838208
+    }
+  },
+  {
+    "measured": {
+      "cpus": 8,
+      "memoryBytes": 34359738368
+    },
+    "expect": {
+      "maxRunners": 4,
+      "cpus": 2,
+      "memoryBytes": 7247757312
+    }
+  },
+  {
+    "measured": {
+      "cpus": 10,
+      "memoryBytes": 17179869184
+    },
+    "expect": {
+      "maxRunners": 3,
+      "cpus": 3,
+      "memoryBytes": 4831838208
+    }
+  },
+  {
+    "measured": {
+      "cpus": 16,
+      "memoryBytes": 68719476736
+    },
+    "expect": {
+      "maxRunners": 8,
+      "cpus": 2,
+      "memoryBytes": 7247757312
+    }
+  },
+  {
+    "measured": {
+      "cpus": 32,
+      "memoryBytes": 137438953472
+    },
+    "expect": {
+      "maxRunners": 8,
+      "cpus": 4,
+      "memoryBytes": 14495514624
+    }
+  },
+  {
+    "measured": {
+      "cpus": 64,
+      "memoryBytes": 274877906944
+    },
+    "expect": {
+      "maxRunners": 8,
+      "cpus": 8,
+      "memoryBytes": 28991029248
+    }
+  },
+  {
+    "measured": {
+      "cpus": 4,
+      "memoryBytes": 536870912
+    },
+    "expect": null
+  }
+]

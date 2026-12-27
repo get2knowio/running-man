@@ -5,6 +5,8 @@
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
 
+import { MIN_MEMORY_BYTES } from "./resources";
+
 export const PROPOSAL = {
   /** Left to the machine and the engine: the larger of the two. */
   reserveMinBytes: GIB,
@@ -45,8 +47,10 @@ export function propose(measured: Measurement, runners?: number): Proposal | nul
   const cpus = Math.max(1, Math.floor(measured.cpus / maxRunners));
   const share = Math.floor(usable / maxRunners);
   const stepped = Math.floor(share / PROPOSAL.memoryStepBytes) * PROPOSAL.memoryStepBytes;
-  // A machine too small for one step still gets a limit that fits, never one rounded up.
-  const memoryBytes = stepped > 0 ? stepped : Math.max(share, 1);
+  // A machine too small for one step still gets a limit that fits, never one rounded up —
+  // and one with less than a runner can be given at all gets no proposal.
+  const memoryBytes = stepped > 0 ? stepped : share;
+  if (memoryBytes < MIN_MEMORY_BYTES) return null;
   const proposal: Proposal = { maxRunners, cpus, memoryBytes };
   if (memoryBytes < PROPOSAL.warnBelowBytes) proposal.warning = "This machine has little memory: a runner gets less than 1 GiB.";
   return proposal;

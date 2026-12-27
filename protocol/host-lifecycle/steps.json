@@ -1,0 +1,330 @@
+{
+  "results": [
+    "done",
+    "already",
+    "not_applicable",
+    "warning",
+    "refused",
+    "failed"
+  ],
+  "exitCodes": {
+    "ok": 0,
+    "failed": 1,
+    "refused": 2
+  },
+  "procedures": {
+    "setup": [
+      {
+        "id": "S1",
+        "step": "platform",
+        "title": "Platform",
+        "by": "script",
+        "refusals": [
+          "unsupported_os",
+          "unsupported_arch",
+          "not_apple_silicon",
+          "translated",
+          "cpu_too_old",
+          "no_service_manager"
+        ]
+      },
+      {
+        "id": "S2",
+        "step": "engine",
+        "title": "Engine",
+        "by": "script",
+        "refusals": [
+          "engine_missing",
+          "engine_not_answering"
+        ]
+      },
+      {
+        "id": "S3",
+        "step": "fetch",
+        "title": "Fetch",
+        "by": "script",
+        "refusals": [
+          "release_not_found",
+          "asset_missing",
+          "download_failed",
+          "no_route_to_release"
+        ]
+      },
+      {
+        "id": "S4",
+        "step": "verify",
+        "title": "Checksum",
+        "by": "script",
+        "refusals": [
+          "server_checksum_mismatch",
+          "checksum_mismatch",
+          "checksum_missing"
+        ]
+      },
+      {
+        "id": "S5",
+        "step": "runnable",
+        "title": "Runs here",
+        "by": "script",
+        "refusals": [
+          "not_runnable",
+          "wrong_version"
+        ]
+      },
+      {
+        "id": "S6",
+        "step": "existing",
+        "title": "Existing install",
+        "by": "worker",
+        "refusals": [
+          "other_worker_running"
+        ]
+      },
+      {
+        "id": "S7",
+        "step": "privileges",
+        "title": "Administrator rights",
+        "by": "worker",
+        "refusals": [
+          "privileges_unavailable",
+          "privileges_declined"
+        ]
+      },
+      {
+        "id": "S8",
+        "step": "account",
+        "title": "Service account",
+        "by": "worker",
+        "refusals": [
+          "account_exists",
+          "engine_group_missing"
+        ]
+      },
+      {
+        "id": "S9",
+        "step": "program",
+        "title": "Program",
+        "by": "worker",
+        "refusals": [
+          "busy",
+          "cannot_sign"
+        ]
+      },
+      {
+        "id": "S10",
+        "step": "offer",
+        "title": "Offer",
+        "by": "worker",
+        "refusals": [
+          "engine_denied",
+          "engine_remote",
+          "engine_not_native",
+          "nothing_offered"
+        ]
+      },
+      {
+        "id": "S11",
+        "step": "pair",
+        "title": "Pair",
+        "by": "worker",
+        "refusals": [
+          "credential_refused",
+          "code_missing",
+          "pairing_invalid",
+          "pairing_expired",
+          "pairing_used",
+          "machine_already_paired",
+          "host_ceiling",
+          "name_taken",
+          "label_taken",
+          "server_unreachable",
+          "credential_store_unusable"
+        ]
+      },
+      {
+        "id": "S12",
+        "step": "defaults",
+        "title": "Limits",
+        "by": "worker",
+        "refusals": [
+          "limits_exceed_measurement"
+        ]
+      },
+      {
+        "id": "S13",
+        "step": "service",
+        "title": "Service",
+        "by": "worker",
+        "refusals": [
+          "service_install_failed"
+        ]
+      },
+      {
+        "id": "S14",
+        "step": "contact",
+        "title": "Contact",
+        "by": "worker",
+        "refusals": []
+      }
+    ],
+    "update": [
+      {
+        "id": "U1",
+        "step": "able",
+        "title": "Able to update",
+        "by": "worker",
+        "refusals": [
+          "layout_not_managed",
+          "service_not_managed",
+          "program_not_writable",
+          "update_in_progress",
+          "already_current"
+        ]
+      },
+      {
+        "id": "U2",
+        "step": "fetch",
+        "title": "Fetch",
+        "by": "worker",
+        "refusals": [
+          "release_not_found",
+          "asset_missing",
+          "download_failed",
+          "no_route_to_release",
+          "cpu_too_old",
+          "no_space"
+        ]
+      },
+      {
+        "id": "U3",
+        "step": "verify",
+        "title": "Checksum",
+        "by": "worker",
+        "refusals": [
+          "server_checksum_mismatch",
+          "checksum_mismatch",
+          "checksum_missing"
+        ]
+      },
+      {
+        "id": "U4",
+        "step": "selftest",
+        "title": "Self-test",
+        "by": "worker",
+        "refusals": [
+          "not_runnable",
+          "wrong_version",
+          "credential_unreadable",
+          "refused_by_server",
+          "server_unreachable"
+        ]
+      },
+      {
+        "id": "U5",
+        "step": "quiesce",
+        "title": "No runner held",
+        "by": "worker",
+        "refusals": [
+          "busy"
+        ]
+      },
+      {
+        "id": "U6",
+        "step": "switch",
+        "title": "Switch",
+        "by": "worker",
+        "refusals": []
+      },
+      {
+        "id": "U7",
+        "step": "restart",
+        "title": "Restart",
+        "by": "worker",
+        "refusals": []
+      },
+      {
+        "id": "U8",
+        "step": "confirm",
+        "title": "Confirm",
+        "by": "worker",
+        "refusals": []
+      },
+      {
+        "id": "U9",
+        "step": "rollback",
+        "title": "Roll back",
+        "by": "worker",
+        "refusals": []
+      }
+    ],
+    "remove": [
+      {
+        "id": "X1",
+        "step": "drain",
+        "title": "Drain",
+        "by": "worker",
+        "refusals": [
+          "privileges_unavailable",
+          "privileges_declined",
+          "busy_declined"
+        ]
+      },
+      {
+        "id": "X2",
+        "step": "unpair",
+        "title": "Unpair",
+        "by": "worker",
+        "refusals": []
+      },
+      {
+        "id": "X3",
+        "step": "stop",
+        "title": "Stop the service",
+        "by": "worker",
+        "refusals": []
+      },
+      {
+        "id": "X4",
+        "step": "containers",
+        "title": "Containers",
+        "by": "worker",
+        "refusals": []
+      },
+      {
+        "id": "X5",
+        "step": "service",
+        "title": "Service",
+        "by": "worker",
+        "refusals": []
+      },
+      {
+        "id": "X6",
+        "step": "credential",
+        "title": "Credential",
+        "by": "worker",
+        "refusals": []
+      },
+      {
+        "id": "X7",
+        "step": "files",
+        "title": "Files",
+        "by": "worker",
+        "refusals": []
+      },
+      {
+        "id": "X8",
+        "step": "account",
+        "title": "Service account",
+        "by": "worker",
+        "refusals": []
+      },
+      {
+        "id": "X9",
+        "step": "report",
+        "title": "Report",
+        "by": "worker",
+        "refusals": []
+      }
+    ]
+  }
+}

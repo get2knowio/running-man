@@ -1,0 +1,259 @@
+/**
+ * Writes `protocol/host-lifecycle/`: the host lifecycle contract in a form a program reads
+ * (specs/009-host-setup/contracts/host-lifecycle.md). Steps, reason codes with their sentences,
+ * constants, the asset each measured machine takes, the limits proposed from a measurement, and
+ * the scenarios — what each procedure reports, step by step, on a given machine.
+ *
+ * Any implementation of the worker's lifecycle commands, in any language, is held to these files.
+ * The TypeScript worker is, in `tests/integration/host-lifecycle.test.ts`.
+ *
+ *   bun scripts/lifecycle-vectors.ts          writes the files
+ *   bun scripts/lifecycle-vectors.ts --check  fails when a file is not what this would write
+ */
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { join } from "path";
+import { LIFECYCLE, REASONS, RESULTS, ROLLBACK_CAUSES, sentenceTemplate, STEPS, type Procedure, type ReasonCode, type StepResult } from "../shared/lifecycle";
+import { PROPOSAL, propose } from "../shared/proposal";
+import { assetFor, BASELINE_FLAGS, RELEASE_FILES, type MeasuredMachine } from "../shared/release";
+
+const GIB = 1024 ** 3;
+export const DIRECTORY = join(import.meta.dir, "..", "protocol", "host-lifecycle");
+
+type Expected = [step: string, result: StepResult, code?: ReasonCode];
+export interface Scenario {
+  procedure: Procedure;
+  /** What the machine is and holds before the command. */
+  given: string[];
+  /** The command line, after the program's name. The pairing token is never part of it. */
+  command: string[];
+  /** Whether a pairing token arrives on standard input. */
+  token: boolean;
+  exit: 0 | 1 | 2;
+  steps: Expected[];
+  /** What is true of the machine afterwards. */
+  after: string[];
+}
+
+const ALL_SETUP = (overrides: Record<string, StepResult> = {}): Expected[] =>
+  STEPS.setup.map((step) => [step.step, overrides[step.step] ?? "done"] as Expected);
+const until = (steps: Expected[], step: string, code: ReasonCode): Expected[] => [...steps.slice(0, steps.findIndex(([name]) => name === step)), [step, "refused", code]];
+const UPDATE_OK: Expected[] = STEPS.update.filter((step) => step.by === "worker" && !["confirm", "rollback"].includes(step.step)).map((step) => [step.step, "done"] as Expected);
+const REMOVE_OK: Expected[] = STEPS.remove.map((step) => [step.step, "done"] as Expected);
+
+export const SCENARIOS: Record<string, Scenario> = {
+  "setup.fresh-linux-x64": {
+    procedure: "setup",
+    given: ["linux", "x64", "systemd", "engine", "user:operator", "sudo"],
+    command: ["setup", "--code-stdin"],
+    token: true,
+    exit: 0,
+    steps: ALL_SETUP({ fetch: "not_applicable" }),
+    after: ["account", "program", "paired-as-account", "unit-enabled", "unit-active", "escalations:1", "operator-home-untouched"],
+  },
+  "setup.as-root": {
+    procedure: "setup",
+    given: ["linux", "x64", "systemd", "engine", "user:root"],
+    command: ["setup", "--code-stdin"],
+    token: true,
+    exit: 0,
+    steps: ALL_SETUP({ fetch: "not_applicable", privileges: "already" }),
+    after: ["account", "program", "paired-as-account", "unit-enabled", "unit-active", "escalations:0"],
+  },
+  "setup.second-run": {
+    procedure: "setup",
+    given: ["linux", "x64", "systemd", "engine", "user:operator", "sudo", "managed-host"],
+    command: ["setup"],
+    token: false,
+    exit: 0,
+    steps: ALL_SETUP({ fetch: "already", verify: "already", existing: "already", account: "already", program: "already", pair: "already", defaults: "already", service: "already" }),
+    after: ["account", "program", "paired-as-account", "unit-enabled", "unit-active", "hosts:1"],
+  },
+  "setup.adopt": {
+    procedure: "setup",
+    given: ["linux", "x64", "systemd", "engine", "user:operator", "sudo", "paired-by-hand"],
+    command: ["setup"],
+    token: false,
+    exit: 0,
+    steps: ALL_SETUP({ fetch: "not_applicable", pair: "already" }),
+    after: ["account", "program", "paired-as-account", "unit-active", "hosts:1", "operator-home-untouched"],
+  },
+  "setup.fresh-macos-arm64": {
+    procedure: "setup",
+    given: ["macos", "arm64", "engine", "user:operator"],
+    command: ["setup", "--code-stdin"],
+    token: true,
+    exit: 0,
+    steps: ALL_SETUP({ fetch: "not_applicable", privileges: "not_applicable", account: "not_applicable" }),
+    after: ["program", "login-service", "escalations:0"],
+  },
+  "setup.refused.code-missing": {
+    procedure: "setup",
+    given: ["linux", "x64", "systemd", "engine", "user:root"],
+    command: ["setup"],
+    token: false,
+    exit: 2,
+    steps: until(ALL_SETUP({ fetch: "not_applicable", privileges: "already" }), "pair", "code_missing"),
+    after: ["nothing-installed", "hosts:0"],
+  },
+  "setup.refused.privileges-declined": {
+    procedure: "setup",
+    given: ["linux", "x64", "systemd", "engine", "user:operator", "sudo-declines"],
+    command: ["setup", "--code-stdin"],
+    token: true,
+    exit: 2,
+    steps: [...ALL_SETUP({ fetch: "not_applicable" }).slice(0, 7), ["privileges", "refused", "privileges_declined"]],
+    after: ["nothing-installed", "hosts:0"],
+  },
+  "setup.refused.no-sudo": {
+    procedure: "setup",
+    given: ["linux", "x64", "systemd", "engine", "user:operator"],
+    command: ["setup", "--code-stdin"],
+    token: true,
+    exit: 2,
+    steps: until(ALL_SETUP({ fetch: "not_applicable" }), "privileges", "privileges_unavailable"),
+    after: ["nothing-installed", "hosts:0", "escalations:0"],
+  },
+  "setup.refused.account-exists": {
+    procedure: "setup",
+    given: ["linux", "x64", "systemd", "engine", "user:root", "account-of-that-name"],
+    command: ["setup", "--code-stdin"],
+    token: true,
+    exit: 2,
+    steps: until(ALL_SETUP({ fetch: "not_applicable", privileges: "already" }), "account", "account_exists"),
+    after: ["hosts:0"],
+  },
+  "setup.refused.limits": {
+    procedure: "setup",
+    given: ["linux", "x64", "systemd", "engine", "user:root"],
+    command: ["setup", "--code-stdin", "--max", "4", "--cpus", "64"],
+    token: true,
+    exit: 2,
+    steps: [...until(ALL_SETUP({ fetch: "not_applicable", privileges: "already" }), "pair", "code_missing").slice(0, -1), ["defaults", "refused", "limits_exceed_measurement"]],
+    after: ["nothing-installed", "hosts:0"],
+  },
+  "update.ok": {
+    procedure: "update",
+    given: ["linux", "x64", "managed-host", "user:service", "release:next"],
+    command: ["update", "--to", "<next>", "--sha256", "<sha256 of the next worker>", "--from", "<release>"],
+    token: false,
+    exit: 0,
+    steps: UPDATE_OK,
+    after: ["current:next", "known-good:this", "restart-requested"],
+  },
+  "update.refused.checksum": {
+    procedure: "update",
+    given: ["linux", "x64", "managed-host", "user:service", "release:tampered"],
+    command: ["update", "--to", "<next>", "--from", "<release>"],
+    token: false,
+    exit: 2,
+    steps: [["able", "done"], ["fetch", "done"], ["verify", "refused", "checksum_mismatch"]],
+    after: ["current:this", "known-good:this", "nothing-staged"],
+  },
+  "update.refused.server-checksum": {
+    procedure: "update",
+    given: ["linux", "x64", "managed-host", "user:service", "release:next"],
+    command: ["update", "--to", "<next>", "--sha256", "0000000000000000000000000000000000000000000000000000000000000000", "--from", "<release>"],
+    token: false,
+    exit: 2,
+    steps: [["able", "done"], ["fetch", "done"], ["verify", "refused", "server_checksum_mismatch"]],
+    after: ["current:this", "known-good:this", "nothing-staged"],
+  },
+  "update.refused.not-managed": {
+    procedure: "update",
+    given: ["linux", "x64", "paired-by-hand", "user:operator"],
+    command: ["update", "--to", "<next>"],
+    token: false,
+    exit: 2,
+    steps: [["able", "refused", "layout_not_managed"]],
+    after: [],
+  },
+  "remove.ok": {
+    procedure: "remove",
+    given: ["linux", "x64", "managed-host", "user:operator", "sudo"],
+    command: ["remove"],
+    token: false,
+    exit: 0,
+    steps: REMOVE_OK,
+    after: ["nothing-installed", "hosts:0", "engine-group-kept", "escalations:1"],
+  },
+  "remove.again": {
+    procedure: "remove",
+    given: ["linux", "x64", "systemd", "engine", "user:root"],
+    command: ["remove"],
+    token: false,
+    exit: 0,
+    steps: [["drain", "not_applicable"], ["unpair", "not_applicable"], ["stop", "already"], ["containers", "already"], ["service", "already"], ["credential", "already"], ["files", "already"], ["account", "already"], ["report", "done"]],
+    after: ["nothing-installed"],
+  },
+  "remove.server-not-asked": {
+    procedure: "remove",
+    given: ["linux", "x64", "managed-host", "user:root", "revoked-at-server"],
+    command: ["remove"],
+    token: false,
+    exit: 0,
+    steps: [["drain", "not_applicable"], ["unpair", "not_applicable"], ["stop", "done"], ["containers", "done"], ["service", "done"], ["credential", "done"], ["files", "done"], ["account", "done"], ["report", "warning"]],
+    after: ["nothing-installed"],
+  },
+};
+
+const MACHINES: Array<{ name: string; measured: MeasuredMachine }> = [
+  { name: "Linux x86-64 with AVX2", measured: { os: "Linux", arch: "x86_64", cpuFlags: [...BASELINE_FLAGS, "avx", "avx2"] } },
+  { name: "Linux x86-64 without AVX2", measured: { os: "Linux", arch: "x86_64", cpuFlags: [...BASELINE_FLAGS] } },
+  { name: "Linux x86-64 below the baseline", measured: { os: "Linux", arch: "x86_64", cpuFlags: ["sse2", "popcnt"] } },
+  { name: "Linux x86-64, flags unreadable", measured: { os: "Linux", arch: "x86_64", cpuFlags: [] } },
+  { name: "Linux ARM64 (aarch64)", measured: { os: "Linux", arch: "aarch64" } },
+  { name: "Linux ARM64 (arm64)", measured: { os: "Linux", arch: "arm64" } },
+  { name: "Linux RISC-V", measured: { os: "Linux", arch: "riscv64" } },
+  { name: "macOS on Apple Silicon", measured: { os: "Darwin", arch: "arm64", appleSilicon: true, translated: false } },
+  { name: "macOS, a translated terminal", measured: { os: "Darwin", arch: "x86_64", appleSilicon: true, translated: true } },
+  { name: "macOS on Intel", measured: { os: "Darwin", arch: "x86_64", appleSilicon: false, translated: false } },
+  { name: "FreeBSD", measured: { os: "FreeBSD", arch: "amd64" } },
+];
+
+const MEASUREMENTS = [
+  [1, 1], [2, 2], [2, 4], [4, 8], [4, 16], [8, 16], [8, 32], [10, 16], [16, 64], [32, 128], [64, 256], [4, 0.5],
+].map(([cpus, gib]) => ({ cpus: cpus!, memoryBytes: Math.round(gib! * GIB) }));
+
+export function files(): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    "steps.json": {
+      results: RESULTS,
+      exitCodes: { ok: 0, failed: 1, refused: 2 },
+      procedures: Object.fromEntries((Object.keys(STEPS) as Procedure[]).map((procedure) => [procedure, STEPS[procedure]])),
+    },
+    "reasons.json": Object.fromEntries((Object.keys(REASONS) as ReasonCode[]).sort().map((code) => [code, sentenceTemplate(code)])),
+    "constants.json": { lifecycle: LIFECYCLE, proposal: PROPOSAL, rollbackCauses: ROLLBACK_CAUSES, releaseFiles: RELEASE_FILES, baselineFlags: BASELINE_FLAGS },
+    "vectors/assets.json": MACHINES.map(({ name, measured }) => ({ name, measured, expect: assetFor(measured) })),
+    "vectors/proposal.json": MEASUREMENTS.map((measured) => ({ measured, expect: propose(measured) })),
+  };
+  for (const [name, scenario] of Object.entries(SCENARIOS)) {
+    out[`vectors/${name}.json`] = { name, ...scenario, steps: scenario.steps.map(([step, result, code]) => ({ id: STEPS[scenario.procedure].find((entry) => entry.step === step)!.id, step, result, ...(code ? { code } : {}) })) };
+  }
+  return out;
+}
+
+const text = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+
+/** The paths that are not what this would write, and files that should not be there. */
+export function drift(directory = DIRECTORY): string[] {
+  const wanted = files();
+  const wrong = Object.keys(wanted).filter((name) => !existsSync(join(directory, name)) || readFileSync(join(directory, name), "utf8") !== text(wanted[name]));
+  const present = existsSync(directory) ? [...readdirSync(directory).filter((name) => name.endsWith(".json")), ...(existsSync(join(directory, "vectors")) ? readdirSync(join(directory, "vectors")).map((name) => `vectors/${name}`) : [])] : [];
+  return [...wrong, ...present.filter((name) => !(name in wanted)).map((name) => `${name} (not generated)`)];
+}
+
+if (import.meta.main) {
+  if (process.argv.includes("--check")) {
+    const wrong = drift();
+    if (wrong.length > 0) {
+      console.error(`protocol/host-lifecycle/ is not what shared/lifecycle.ts says. Run \`bun scripts/lifecycle-vectors.ts\`.\n${wrong.map((name) => `  ${name}`).join("\n")}`);
+      process.exit(1);
+    }
+    console.log(`protocol/host-lifecycle/: ${Object.keys(files()).length} file(s), as generated.`);
+  } else {
+    mkdirSync(join(DIRECTORY, "vectors"), { recursive: true });
+    const wanted = files();
+    for (const [name, value] of Object.entries(wanted)) writeFileSync(join(DIRECTORY, name), text(value));
+    console.log(`Wrote ${Object.keys(wanted).length} file(s) to protocol/host-lifecycle/.`);
+  }
+}

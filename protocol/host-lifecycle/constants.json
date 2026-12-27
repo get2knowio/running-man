@@ -1,0 +1,51 @@
+{
+  "lifecycle": {
+    "guardMaxStarts": 3,
+    "guardRollbackAfterMs": 300000,
+    "selfRollbackAfterMs": 180000,
+    "contactWaitMs": 60000,
+    "keptVersions": 2,
+    "updateRecordKeptMs": 604800000,
+    "account": "running-man",
+    "engineGroup": "docker",
+    "unitName": "running-man-worker.service",
+    "linux": {
+      "programRoot": "/opt/running-man",
+      "accountHome": "/var/lib/running-man",
+      "unitPath": "/etc/systemd/system/running-man-worker.service",
+      "binLink": "/usr/local/bin/running-man-worker"
+    },
+    "macos": {
+      "programRoot": "~/Library/Application Support/running-man"
+    },
+    "program": "running-man-worker"
+  },
+  "proposal": {
+    "reserveMinBytes": 1073741824,
+    "reserveFraction": 0.15,
+    "cpusPerRunner": 2,
+    "memoryPerRunnerBytes": 4294967296,
+    "memoryStepBytes": 268435456,
+    "minRunners": 1,
+    "maxRunners": 8,
+    "warnBelowBytes": 1073741824
+  },
+  "rollbackCauses": [
+    "did_not_start",
+    "no_contact",
+    "credential_unreadable",
+    "refused_by_server",
+    "by_hand"
+  ],
+  "releaseFiles": [
+    "running-man-worker",
+    "running-man-worker-linux-x64",
+    "running-man-worker-linux-x64-baseline",
+    "running-man-worker-linux-arm64",
+    "install.sh"
+  ],
+  "baselineFlags": [
+    "sse4_2",
+    "popcnt"
+  ]
+}
