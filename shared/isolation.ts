@@ -60,22 +60,32 @@ export function parseIsolation(input: unknown): Isolation | null {
   return { result, observed: typeof observed === "string" ? observed.slice(0, MAX_OBSERVED) : "" };
 }
 
-/** One sentence per result, the same on the host and in the dashboard. */
-export const ISOLATION_SENTENCES: Record<IsolationResult, string> = {
-  isolated: "Runners on this host cannot reach each other over the network.",
-  not_isolated:
-    "Runners on this host's container engine can reach each other over the network. Use more than one at a time only for workflows you trust.",
-  unknown:
-    "Whether runners on this host can reach each other over the network could not be checked. Until it can, use more than one at a time only for workflows you trust.",
-};
+/** What the machine is called in a sentence: a Mac where macOS was measured, a host otherwise. */
+export type MachineNoun = "Mac" | "host";
+
+/** One sentence per result, the same on the machine and in the dashboard. */
+export const isolationSentences = (noun: MachineNoun = "Mac"): Record<IsolationResult, string> => ({
+  isolated: `Runners on this ${noun} cannot reach each other over the network.`,
+  not_isolated: `Runners on this ${noun}'s container engine can reach each other over the network. Use more than one at a time only for workflows you trust.`,
+  unknown: `Whether runners on this ${noun} can reach each other over the network could not be checked. Until it can, use more than one at a time only for workflows you trust.`,
+});
+
+/** On a Mac, word for word what they were before there was any other kind of host. */
+export const ISOLATION_SENTENCES = isolationSentences("Mac");
 
 /** Said when nothing has been measured, by a worker that does not measure it or before the first check. */
-export const ISOLATION_NOT_MEASURED =
-  "Whether runners on this host can reach each other over the network has not been measured. Until it is, use more than one at a time only for workflows you trust.";
+export const isolationNotMeasured = (noun: MachineNoun = "Mac"): string =>
+  `Whether runners on this ${noun} can reach each other over the network has not been measured. Until it is, use more than one at a time only for workflows you trust.`;
+
+export const ISOLATION_NOT_MEASURED = isolationNotMeasured("Mac");
 
 /** What to say where more than one runner is wanted; null when there is nothing to warn about. */
-export function isolationNotice(isolation: Isolation | null, wanted: number): { level: "warning" | "note"; text: string } | null {
+export function isolationNotice(
+  isolation: Isolation | null,
+  wanted: number,
+  noun: MachineNoun = "Mac"
+): { level: "warning" | "note"; text: string } | null {
   if (wanted <= 1 || isolation?.result === "isolated") return null;
-  if (isolation?.result === "not_isolated") return { level: "warning", text: ISOLATION_SENTENCES.not_isolated };
-  return { level: "note", text: isolation ? ISOLATION_SENTENCES.unknown : ISOLATION_NOT_MEASURED };
+  if (isolation?.result === "not_isolated") return { level: "warning", text: isolationSentences(noun).not_isolated };
+  return { level: "note", text: isolation ? isolationSentences(noun).unknown : isolationNotMeasured(noun) };
 }

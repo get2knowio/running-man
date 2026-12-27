@@ -11,6 +11,7 @@ import { storeCheck, storeIsolation, requestCheck, type Host } from "../db/hosts
 import { getSettings } from "../db/settings";
 import { AppError, type Core } from "./context";
 import { applyVerdict, isImageUnread, noteCheckPassed, noteUnreadImage } from "./hold";
+import { isKnown } from "../../shared/offerings";
 import { archOfOffering, offeringState, primaryOffering } from "./offerings";
 import { noteHostOs } from "./reconcile";
 
@@ -24,8 +25,12 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
   const named = (body as Partial<ChecksRequest>).offering;
   const offering = typeof named === "string" ? named.toLowerCase() : primaryOffering(core.db, host.id);
   const state = offeringState(core.db, host.id, offering);
-  // A check of something the host does not offer, or that this release cannot judge, decides nothing.
-  if (!state || state.known === null) throw new AppError(409, "offering_not_supported", "This host is not asked to check that offering.");
+  // What this release cannot judge is not judged.
+  if (!isKnown(offering)) throw new AppError(409, "offering_not_supported", "This host is not asked to check that offering.");
+  // A check of something the host does not offer is kept and shown — it is how an operator sees why
+  // the host offers nothing (an engine or a machine of another architecture) — and decides nothing:
+  // there is no desired state for it, and nothing is started for what is not offered.
+  const offered = state !== null;
   // Measured for an image that is no longer the configured one: ask again.
   if (imageRef !== getSettings(core.db).runnerImage) return requestCheck(core.db, host.id, now);
 
@@ -37,7 +42,7 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
   // A failure that may pass by itself is asked about again.
   const reason = verdict.reasons[0];
   let again: number | null = null;
-  if (reason && isImageUnread(reason)) again = noteUnreadImage(core, host.id, offering, reason, facts.image.id);
+  if (reason && isImageUnread(reason) && offered) again = noteUnreadImage(core, host.id, offering, reason, facts.image.id);
   else if (reason && classify(reason.code) === "transient") again = now + CHECK_RESEND_MS;
   storeCheck(core.db, host.id, { imageRef, facts, trigger, ...(typeof named === "string" ? { offering } : {}) }, now, again);
   core.sent.delete(`check:${host.id}`);
@@ -61,8 +66,10 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
     ...(verdict.pass ? {} : { code: verdict.reasons[0]!.code, observed: verdict.reasons[0]!.observed }),
   });
   core.log[verdict.pass ? "info" : "warn"]("preflight", { hostId: host.id, pass: verdict.pass, code: verdict.reasons[0]?.code });
-  if (verdict.pass) noteCheckPassed(core, host.id, offering);
-  applyVerdict(core, host, offering, verdict, facts.image.id);
+  if (offered) {
+    if (verdict.pass) noteCheckPassed(core, host.id, offering);
+    applyVerdict(core, host, offering, verdict, facts.image.id);
+  }
   core.bus.publish();
   core.kick();
 }

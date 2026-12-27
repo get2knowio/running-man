@@ -6,7 +6,7 @@ import { homedir } from "os";
 import { DEFAULT_RUNNER_IMAGE, isValidImageRef } from "../shared/labels";
 import { decodePairingToken, isLoopbackUrl } from "../shared/protocol";
 import { VERSION } from "../shared/version";
-import { ISOLATION_NOT_MEASURED, ISOLATION_SENTENCES, isolationNotice, type Isolation } from "../shared/isolation";
+import { isolationNotMeasured, isolationNotice, isolationSentences, type Isolation, type MachineNoun } from "../shared/isolation";
 import { checkTitle, evaluateNative, isLinuxHost } from "../shared/verification";
 import { offeringKey } from "../shared/offerings";
 import { createWorkerClient, WorkerApiError, type FetchLike } from "./client";
@@ -166,10 +166,10 @@ const ISOLATION_MARKS = { isolated: "INFO", not_isolated: "WARN", unknown: "NOTE
 const ISOLATION_TITLE = "Runners kept apart on the network";
 
 /** What `limit` and `status` say about more than one runner, from the latest measurement on this Mac. */
-async function isolationAdvice(io: Io, wanted: number): Promise<string | null> {
-  const notice = isolationNotice(await loadLastIsolation(io.home), wanted);
+async function isolationAdvice(io: Io, wanted: number, noun: MachineNoun): Promise<string | null> {
+  const notice = isolationNotice(await loadLastIsolation(io.home), wanted, noun);
   if (!notice) return null;
-  const how = notice.text === ISOLATION_NOT_MEASURED ? " `running-man-worker check` measures it." : "";
+  const how = notice.text === isolationNotMeasured(noun) ? " `running-man-worker check` measures it." : "";
   return `${notice.level === "warning" ? "Warning" : "Note"}: ${notice.text}${how}`;
 }
 
@@ -204,8 +204,8 @@ async function check(io: Io, measured: Measured, imageRef: string, asJson: boole
     }
     io.out(verdict.pass ? `Ready: this ${platform.noun} can run a native ${enginePlatform(arch)} runner.` : `Refused: ${verdict.reasons[0]!.message}`);
     // What it reports to the server as offered: measured, never chosen.
-    if (offered !== null) io.out(`Offers: ${offered.map((offering) => offeringKey(offering)).join(", ") || "nothing (the engine is not of this machine's own architecture)"}`);
-    if (isolation && isolation.result !== "isolated") io.out(`${isolation.result === "not_isolated" ? "Warning" : "Note"}: ${ISOLATION_SENTENCES[isolation.result]}`);
+    if (offered !== null) io.out(`Offers: ${offered.map((offering) => offeringKey(offering)).join(", ") || "nothing (this machine and its engine cannot run a runner natively)"}`);
+    if (isolation && isolation.result !== "isolated") io.out(`${isolation.result === "not_isolated" ? "Warning" : "Note"}: ${isolationSentences(platform.noun)[isolation.result]}`);
   }
   return verdict.pass ? EXIT.ok : EXIT.checkFailed;
 }
@@ -360,7 +360,7 @@ async function limit(io: Io, platform: Platform, value: string | undefined): Pro
     await writeLimit(io.home, Number(value));
     io.out(`This ${platform.noun} now allows at most ${value} runner(s) at once.`);
     // Said, not enforced: how many run together is the Mac owner's decision.
-    const advice = await isolationAdvice(io, Number(value));
+    const advice = await isolationAdvice(io, Number(value), platform.noun);
     if (advice) io.err(advice);
     return EXIT.ok;
   }
@@ -368,12 +368,12 @@ async function limit(io: Io, platform: Platform, value: string | undefined): Pro
   if (current.warning) io.err(current.warning);
   io.out(`This ${platform.noun} allows at most ${current.maxRunners} runner(s) at once.`);
   io.out(`Stored in: ${limitPath(io.home)}`);
-  const advice = await isolationAdvice(io, current.maxRunners);
+  const advice = await isolationAdvice(io, current.maxRunners, platform.noun);
   if (advice) io.err(advice);
   return EXIT.ok;
 }
 
-async function localState(io: Io): Promise<void> {
+async function localState(io: Io, noun: MachineNoun): Promise<void> {
   io.out(`Local maximum: ${(await readLimit(io.home)).maxRunners}`);
   const isolation = await loadLastIsolation(io.home);
   io.out(
@@ -381,7 +381,7 @@ async function localState(io: Io): Promise<void> {
       ? `Runner isolation: ${isolation.result.replace("_", " ")} (${isolation.observed}; measured ${new Date(isolation.at).toISOString()})`
       : "Runner isolation: not measured (`check` measures it)"
   );
-  if (isolation && isolation.result !== "isolated") io.out(`  ${ISOLATION_SENTENCES[isolation.result]}`);
+  if (isolation && isolation.result !== "isolated") io.out(`  ${isolationSentences(noun)[isolation.result]}`);
   const listed = await createDocker(io.runner).list();
   io.out(`Runner containers: ${listed.exitCode === 0 ? parseContainerList(listed.stdout).length : "unknown (the engine did not answer)"}`);
 }
@@ -398,7 +398,7 @@ async function status(io: Io, platform: Platform): Promise<number> {
   const paired = await loadState(io.home);
   if (!paired) {
     io.out("Not paired.");
-    await localState(io);
+    await localState(io, platform.noun);
     await offeringsLine(io, platform);
     await serviceStatus(io, platform);
     return EXIT.ok;
@@ -423,7 +423,7 @@ async function status(io: Io, platform: Platform): Promise<number> {
   const reconciled = await loadLastReconciliation(io.home);
   io.out(reconciled ? `Last reconciliation: ${new Date(reconciled.at).toISOString()} (${reconciled.cause})` : "Last reconciliation: never");
   io.out(`Outcomes waiting to be sent: ${(await createJournal(io.home)).entries().length}`);
-  await localState(io);
+  await localState(io, platform.noun);
   await offeringsLine(io, platform);
   await serviceStatus(io, platform);
   return EXIT.ok;

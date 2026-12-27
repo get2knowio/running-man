@@ -509,6 +509,30 @@ describe("unknown and withdrawn offerings (US3)", () => {
   const TART = { os: "macos", arch: "arm64", method: "tart-vm", measuredAgoMs: 0, evidence: { tart: "2.0.0" } };
   const DOCKER = { os: "linux", arch: "arm64", method: "docker-container", measuredAgoMs: 0, evidence: {} };
 
+  test("a host that offers nothing may still say what it measured: it is shown, and decides and starts nothing", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const [mac] = await pairHosts(h, ["mac"], { handshake: false });
+    // An engine of another architecture: nothing is offered.
+    await h.worker("/poll", { workerVersion: "0.6.0", sessionId: "nothing-offered-0001", maxRunners: 1, inventoryOk: true, runners: [], offerings: [] }, mac!.token);
+    const facts = standInOf("mac", 1).facts("ghcr.io/actions/actions-runner:latest");
+    facts.engine = { ...facts.engine, architecture: "x86_64" };
+    const sent = await checkImage(h, mac!.token, "ghcr.io/actions/actions-runner:latest", facts, undefined, LINUX_ARM64);
+    expect(sent.status).toBe(204);
+    const shown = await hostView(h, mac!.hostId);
+    expect(shown.offerings).toEqual([]);
+    expect(shown.lastCheck).toMatchObject({ pass: false });
+    expect(shown.lastCheck!.reasons.join(" ")).toMatch(/engine/i);
+    // No desired state came of it, and nothing can be asked of it.
+    expect(h.db.query("SELECT COUNT(*) AS n FROM capacity").get()).toEqual({ n: 0 });
+    const refused = await h.operator("PUT", capacityPath(h, mac!.hostId, LINUX_ARM64), { enabled: true });
+    expect(refused.status).toBe(404);
+    expect(h.github.jitCalls).toHaveLength(0);
+    // What this release cannot judge is still refused.
+    const unknown = await checkImage(h, mac!.token, "ghcr.io/actions/actions-runner:latest", facts, undefined, "macos/arm64/tart-vm");
+    expect([unknown.status, ((await unknown.json()) as any).error]).toEqual([409, "offering_not_supported"]);
+  });
+
   test("an offering this release does not know is shown as not supported, cannot be enabled, and is never started", async () => {
     const h = createHarness();
     await selectRepo(h);

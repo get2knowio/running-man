@@ -25,7 +25,7 @@ import { VERSION } from "../shared/version";
 import { WAKE_EVERY_MS } from "../shared/recovery";
 import { evaluateEngine, evaluateNative, type Facts } from "../shared/verification";
 import { normalizeArch, offeringKey, parseOffering, type OfferingArch } from "../shared/offerings";
-import { ISOLATION_SENTENCES, type Isolation } from "../shared/isolation";
+import { isolationSentences, type Isolation } from "../shared/isolation";
 import { createBackoff } from "./backoff";
 import { WorkerApiError, type WorkerClient } from "./client";
 import { createDocker, jobProcess, parseContainerList, parseNetworkList } from "./docker";
@@ -624,7 +624,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       measuring = false;
       lastImage = { ref: imageRef, id: verification.image.id, at: now(), offering };
       if (isolation) {
-        if (isolation.result !== isolationSaid) log(`${ISOLATION_SENTENCES[isolation.result]} (${isolation.observed})`);
+        if (isolation.result !== isolationSaid) log(`${isolationSentences(machine)[isolation.result]} (${isolation.observed})`);
         isolationSaid = isolation.result;
         await deps.onIsolation?.(isolation);
       }
