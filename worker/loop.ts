@@ -19,6 +19,7 @@ import {
   type PollRequest,
   type ReconcileCause,
   type RunnerEventReport,
+  type InstallReport,
   type StartRunner,
 } from "../shared/protocol";
 import { VERSION } from "../shared/version";
@@ -59,6 +60,10 @@ export interface LoopDeps {
   onReconciled?: (cause: ReconcileCause) => void | Promise<void>;
   /** Whether runners here can reach each other, each time it has been measured. */
   onIsolation?: (isolation: Isolation) => void | Promise<void>;
+  /** How this worker is installed, told to the server at each contact (009). */
+  install?: InstallReport;
+  /** A runner image this worker verified for use, by id: what removal of the host later takes away. */
+  onImage?: (imageId: string) => void | Promise<void>;
   /** The machine owner's limit, read before every poll and every start. */
   limit?: () => Promise<Limit>;
   /** What the machine's owner has each runner given, read before every start and every report. */
@@ -706,6 +711,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       measuring = false;
       lastImage = { ref: imageRef, id: verification.image.id, at: now(), offering };
       if (verification.image.id) await sayImageUser(imageRef, verification.image.id);
+      if (verification.image.id) await deps.onImage?.(verification.image.id);
       if (isolation) {
         if (isolation.result !== isolationSaid) log(`${isolationSentences(machine)[isolation.result]} (${isolation.observed})`);
         isolationSaid = isolation.result;
@@ -903,6 +909,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         ...(await inventory()),
         engine: await engine(),
         ...offeringsNow(),
+        ...(deps.install ? { install: deps.install } : {}),
       };
       let command;
       try {

@@ -9,6 +9,9 @@ import {
   type ReconcileResult,
   type ClaimRequest,
   type ClaimResponse,
+  type HelloResponse,
+  type LeaveDrainResponse,
+  type LeaveUnpairResponse,
   type PairRequest,
   type PairResponse,
   type PollRequest,
@@ -48,16 +51,18 @@ export function createWorkerClient(options: ClientOptions) {
   const base = `${options.url.replace(/\/+$/, "")}/worker/v1`;
   const fetchImpl: FetchLike = options.fetch ?? fetch;
 
-  async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const post = <T>(path: string, body: unknown, signal?: AbortSignal) => send<T>("POST", path, body, signal);
+
+  async function send<T>(method: "POST" | "GET", path: string, body: unknown, signal?: AbortSignal): Promise<T> {
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     const response = await fetchImpl(base + path, {
-      method: "POST",
+      method,
       headers: {
-        "Content-Type": "application/json",
+        ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
         [WORKER_VERSION_HEADER]: VERSION,
         ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
       },
-      body: JSON.stringify(body),
+      ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
       // Never follow a redirect with the host token.
       redirect: "error",
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -74,6 +79,12 @@ export function createWorkerClient(options: ClientOptions) {
 
   return {
     pair: (request: PairRequest) => post<PairResponse>("/pair", request),
+    /** An authenticated request with no effect: is this pairing still accepted, and which version is the server's (009). */
+    hello: () => send<HelloResponse>("GET", "/hello", undefined),
+    /** This host asking to be drained, for its own removal: how many runners it still holds. */
+    leaveDrain: () => post<LeaveDrainResponse>("/leave", { action: "drain" }),
+    /** This host asking to be unpaired. The credential is revoked by the answer. */
+    leaveUnpair: (force: boolean) => post<LeaveUnpairResponse>("/leave", { action: "unpair", force }),
     poll: (request: PollRequest, signal?: AbortSignal) => post<PollResponse>("/poll", request, signal),
     reconcile: (request: ReconcileRequest, signal?: AbortSignal) => post<ReconcileResponse>("/reconcile", request, signal),
     reconcileResult: (id: string, result: ReconcileResult, signal?: AbortSignal) =>

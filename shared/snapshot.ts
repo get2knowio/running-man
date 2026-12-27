@@ -353,8 +353,28 @@ export interface RunnerRecord {
   events: RunnerEventView[];
 }
 
+/** The setup command for a new host (009): one line per kind of machine, or why there is none. */
+export type SetupOffer =
+  | { available: false; unavailableReason: string; version: string }
+  | {
+      available: true;
+      version: string;
+      /** Where the line fetches the script from: the project's release of this server's version. */
+      scriptUrl: string;
+      /** What the line checks the script against before running it. */
+      scriptSha256: string;
+      /** What the script checks the release's `SHA256SUMS` against. */
+      sumsSha256: string;
+      /** The whole command, with the pairing token. */
+      oneLine: { linux: string; macos: string };
+      /** The same command without the token: the worker asks for it on the machine, without showing it. */
+      askOnMachine: { linux: string; macos: string };
+    };
+
 export interface PairingOffer {
+  /** By hand, for a worker that is already on the machine: the token is typed at its prompt or piped in, never an argument. */
   command: string;
+  setup: SetupOffer;
   token: string;
   expiresAt: number;
   /** The name the host will have; null when it takes its machine's own name as it pairs. */

@@ -21,7 +21,10 @@ export type HostEventType =
   | "offering_restored"
   | "renamed"
   | "label_changed"
-  | "extra_labels_changed";
+  | "extra_labels_changed"
+  // The host's own `remove` asked to be drained, and was unpaired (009).
+  | "leaving"
+  | "left";
 
 export interface HostEvent {
   id: number;

@@ -16,6 +16,10 @@ import { isKnown, normalizeArch, offeringKey } from "../../shared/offerings";
 import { supportsReconcile } from "../../shared/version";
 import { applyLocalMaximum, engineVerdict } from "../core/capacity";
 import { claimLaunch } from "../core/claim";
+import { leave } from "../core/leave";
+import { readManifest, workerChecksums } from "../core/setup-command";
+import { parseLeaveRequest, type HelloResponse } from "../../shared/protocol";
+import { VERSION } from "../../shared/version";
 import { AppError, securityEvent, type Core } from "../core/context";
 import { nextCommand } from "../core/dispatch";
 import { applyWorkerReport } from "../core/lifecycle";
@@ -339,6 +343,21 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       signal.removeEventListener("abort", onAbort);
       if (releaseHeld.get(host.id) === release) releaseHeld.delete(host.id);
     }
+  });
+
+  // Who the server takes this host for, and the checksums its release was built with (009).
+  router.get("/hello", authenticated, (c) => {
+    const host = getHost(core.db, c.get("host").id)!;
+    const checksums = workerChecksums(readManifest(core.config.releaseManifest));
+    const hello: HelloResponse = { serverVersion: VERSION, hostId: host.id, name: host.name, deploymentLabel: host.deploymentLabel, ...(checksums ? { checksums } : {}) };
+    return c.json(hello);
+  });
+
+  // A host removing itself (009): drained, then unpaired, with its own credential and for itself only.
+  router.post("/leave", authenticated, async (c) => {
+    const request = parseLeaveRequest(await workerBody(c.req.raw));
+    if (!request) throw invalid("action is `drain` or `unpair`.");
+    return c.json(await leave(core, c.get("host").id, request));
   });
 
   router.post("/runners/:id/claim", authenticated, async (c) => {

@@ -3,7 +3,7 @@ import { MIN_RECONCILING_WORKER, supportsReconcile, VERSION } from "./version";
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.6.2");
+    expect(VERSION).toBe("0.8.0");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });

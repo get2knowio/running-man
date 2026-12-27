@@ -123,6 +123,7 @@ function everyCommand(platform: string, limits: RunnerLimits = { cpus: 2, memory
     info: () => docker.info(),
     imageInspect: () => docker.imageInspect("ghcr.io/actions/actions-runner:latest"),
     pull: () => docker.pull("ghcr.io/actions/actions-runner:latest", platform),
+    imageRemove: () => docker.imageRemove("sha256:abc"),
     probe: () => docker.probe("sha256:abc", platform),
     runRunner: () => docker.runRunner({ name: "rm-a-b", runnerId: "rnr_a", hostId: "host_a", imageId: "sha256:abc", jitConfig: "SECRET-JIT", platform, slot: 1, limits }),
     list: () => (docker.list(), docker.list("rnr_a")),

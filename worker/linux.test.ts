@@ -102,11 +102,13 @@ describe.each(["x64", "arm64"] as Array<"x64" | "arm64">)("a Linux %s host", (ar
     expect(c.output()).toContain(`PASS  Image is ${spelling.platform}`);
     expect(await main(["status"], c.io)).toBe(EXIT.ok);
     expect(c.output()).toContain("Credential store: private file");
-    expect(c.output()).toContain("Service: not managed by this worker on Linux");
+    // 0.8.0 (009): where there is no systemd the worker says so, and manages nothing.
+    expect(c.output()).toContain("Service: no systemd here (docs/linux-worker.md has the way by hand)");
     for (const action of ["install", "start", "stop", "status", "uninstall", "logs"]) {
       c.out.length = 0;
-      expect(await main(["service", action], c.io)).toBe(EXIT.ok);
-      expect(c.out.join("\n")).toContain("docs/linux-worker.md");
+      c.err.length = 0;
+      expect(await main(["service", action], c.io)).toBe(EXIT.refused);
+      expect(c.err.join("\n")).toContain("docs/linux-worker.md");
     }
     expect(machine.calls.filter((call) => call.argv[0] === "/bin/launchctl")).toEqual([]);
     expect(existsSync(join(c.io.home, "Library"))).toBe(false);

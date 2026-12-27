@@ -12,6 +12,8 @@ export interface Config {
   appUrl: string;
   appSecret: string;
   workerUrl: string;
+  /** The checksums of the files published with this server's release; the image is built with it (009). */
+  releaseManifest: string;
   forwardAuth: {
     enabled: boolean;
     header: string;
@@ -62,6 +64,7 @@ export function loadConfig(env: Env): Config {
     appUrl,
     appSecret,
     workerUrl,
+    releaseManifest: env.RELEASE_MANIFEST?.trim() || join(import.meta.dir, "..", "release", "SHA256SUMS"),
     forwardAuth: {
       enabled: env.FORWARD_AUTH_ENABLED === "true",
       header: env.FORWARD_AUTH_HEADER?.trim() || "Remote-User",

@@ -12,13 +12,16 @@ export function cli(h: Harness, mac = new FakeMac()) {
   const err: string[] = [];
   const stop = new AbortController();
   const fetch: FetchLike = async (url, init) => h.app.request(new URL(url).pathname, init);
+  const home = mkdtempSync(join(tmpdir(), "rm-cli-"));
   const io: Io = {
     runner: mac,
     env: {},
     // What the program would be on that machine: its own build, on its own operating system.
     processArch: mac instanceof FakeLinux ? mac.arch : "arm64",
     osPlatform: mac instanceof FakeLinux ? "linux" : "darwin",
-    home: mkdtempSync(join(tmpdir(), "rm-cli-")),
+    home,
+    // The machine's own directories (/opt, /etc, /run) begin under a directory of the test's: never the real ones.
+    root: join(home, ".machine"),
     out: (line) => out.push(line),
     err: (line) => err.push(line),
     fetch,

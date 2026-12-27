@@ -839,7 +839,9 @@ describe("run with per-runner limits", () => {
     expect((await view(h)).host!.perRunner).toEqual(set);
     // Apart from that one optional part, and the offerings 0.6.0 reports, a poll is what it was before 0.5.1.
     const poll = bodies("/poll").findLast((p) => p.engine);
-    expect(Object.keys(poll).sort()).toEqual(["engine", "inventoryOk", "maxRunners", "offerings", "runners", "sessionId", "workerVersion"]);
+    expect(Object.keys(poll).sort()).toEqual(["engine", "install", "inventoryOk", "maxRunners", "offerings", "runners", "sessionId", "workerVersion"]);
+    // 0.8.0 adds how the worker is installed (009): here by hand, so it cannot replace itself.
+    expect(poll.install).toMatchObject({ layout: "manual", selfUpdate: false, reason: "layout_not_managed" });
     expect(Object.keys(poll.engine).sort()).toEqual(["errors", "facts", "measuredAgoMs", "perRunner"]);
     await finish();
   });
