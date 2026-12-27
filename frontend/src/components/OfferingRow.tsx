@@ -37,6 +37,9 @@ export default function OfferingRow({ host, offering }: { host: HostView; offeri
           <div><dt>Runner labels</dt><dd>{offering.labels.join(', ')}</dd></div>
           <div><dt>This host only</dt><dd>{runsOn(['self-hosted', host.deploymentLabel])}</dd></div>
           <div><dt>This kind, any host</dt><dd>{runsOn(kindLabels(offering))}</dd></div>
+          {host.extraLabels.map((label) => (
+            <div key={label}><dt>Any host with {label}</dt><dd>{runsOn(['self-hosted', label])}</dd></div>
+          ))}
           {offering.source === 'implied' && (
             <div><dt>Reported</dt><dd>not by the worker: it is older than 0.6.0, and such a worker runs only this</dd></div>
           )}

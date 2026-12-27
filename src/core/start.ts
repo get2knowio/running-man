@@ -17,7 +17,8 @@ import { errorMessage } from "./log";
 
 /**
  * Issues a 2-minute launch ticket for one offering of one host. Makes no GitHub call. Only the
- * control step calls this. The labels are the offering's three, as measured, and the host's own.
+ * control step calls this. The labels are the offering's three, as measured, the host's own,
+ * and the host's extra labels as they stand now: a runner keeps the ones it was registered with.
  */
 export function launchRunner(core: Core, host: Host, offering: KnownOffering, cause: StartCause): Runner {
   const { repo, runnerImage } = getSettings(core.db);
@@ -30,7 +31,7 @@ export function launchRunner(core: Core, host: Host, offering: KnownOffering, ca
       hostId: host.id,
       repoId: repo.id,
       repoFullName: repo.fullName,
-      labels: labelsOf(offering.key, host.deploymentLabel),
+      labels: labelsOf(offering.key, host.deploymentLabel, host.extraLabels),
       offering,
       imageRef: runnerImage,
       launchId: randomSecret(18),

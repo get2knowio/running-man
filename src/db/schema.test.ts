@@ -353,6 +353,11 @@ describe("migration 7 (a pool of hosts)", () => {
       { id: "gone", name: "Old Mac", deployment_label: "mini", kind: "paired", os: null, token_hash: null, revoked_at: 5, max_runners: 4, reconcile_state: "complete", reconciled_at: 50, offerings_reported_at: null },
       { id: "h", name: "Build Mac", deployment_label: "mini", kind: "paired", os: null, token_hash: "hash", revoked_at: null, max_runners: 4, reconcile_state: "complete", reconciled_at: 50, offerings_reported_at: null },
     ]);
+    // No host has an extra label after the upgrade: nothing matches a job that it did not match before.
+    expect(db.query("SELECT id, extra_labels FROM hosts ORDER BY paired_at, id").all()).toEqual([
+      { id: "gone", extra_labels: "[]" },
+      { id: "h", extra_labels: "[]" },
+    ]);
     // The installation's label stays as the default for the next host.
     expect(db.query("SELECT deployment_label FROM settings").get()).toEqual({ deployment_label: "mini" });
   });

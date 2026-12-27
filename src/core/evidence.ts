@@ -9,6 +9,7 @@ import { contactEpisodes, listHostEvents } from "../db/host-events";
 import { getHost, listActiveHosts, listHosts, type Host } from "../db/hosts";
 import { listOfferings } from "../db/offerings";
 import { listReconciliations } from "../db/reconciliations";
+import { isReservedLabel } from "../../shared/offerings";
 import { VERSION } from "../../shared/version";
 import { getRunner, listHostRunners, type Runner } from "../db/runners";
 import { getSettings } from "../db/settings";
@@ -32,9 +33,22 @@ export function replacementNames(core: Pick<Core, "db">): Map<string, string> {
   return new Map(listHosts(core.db).map((host, index) => [host.id, `host-${index + 1}`]));
 }
 
-/** A runner's labels with its host's own label withheld, unless it is asked for. */
-const shownLabels = (labels: string[], host: Host | null, include: boolean): string[] =>
-  include || !host ? labels : labels.map((label) => (label.toLowerCase() === host.deploymentLabel.toLowerCase() ? WITHHELD_LABEL : label));
+/** What stands where an extra label was: the operator chose it too. */
+export const WITHHELD_EXTRA_LABEL = "<extra-label>";
+
+/**
+ * A runner's labels with every label an operator chose withheld, unless they are asked for: the
+ * host's own label, and after it the extra labels the runner was registered with. What Running Man
+ * assigns itself is kept. Told from the labels themselves, so a host relabelled since is covered.
+ */
+function shownLabels(labels: string[], include: boolean): string[] {
+  if (include) return labels;
+  let chosen = 0;
+  return labels.map((label) => (isReservedLabel(label) ? label : chosen++ === 0 ? WITHHELD_LABEL : WITHHELD_EXTRA_LABEL));
+}
+
+/** A host's extra labels, or as many placeholders: how many there are identifies nobody. */
+const shownExtraLabels = (host: Host, include: boolean): string[] => (include ? host.extraLabels : host.extraLabels.map(() => WITHHELD_EXTRA_LABEL));
 
 /** What a host offers, as it reported: no name, no label. */
 const offeringsOf = (core: Core, host: Host) =>
@@ -110,7 +124,7 @@ export function buildEvidence(core: Core, runnerId: string, includeRepo: boolean
       id: runner.id,
       name: runner.name,
       repository: includeRepo ? runner.repoFullName : REDACTED_REPO,
-      labels: shownLabels(runner.labels, host, includeLabels),
+      labels: shownLabels(runner.labels, includeLabels),
       state: runner.state,
       stateReason: runner.stateReason,
       githubRunnerId: runner.githubRunnerId,
@@ -176,6 +190,7 @@ export function buildPoolEvidence(core: Core, host: Host, since: number, include
       kind: host.kind,
       operatingSystem: host.os,
       deploymentLabel: includeLabels ? host.deploymentLabel : WITHHELD_LABEL,
+      extraLabels: shownExtraLabels(host, includeLabels),
       offerings: offeringsOf(core, host),
       chip: host.chip,
       osVersion: host.osVersion,
@@ -248,6 +263,7 @@ export function buildQualificationEvidence(core: Core, since: number, includeRep
       kind: host.kind,
       operatingSystem: host.os,
       deploymentLabel: includeLabels ? host.deploymentLabel : WITHHELD_LABEL,
+      extraLabels: shownExtraLabels(host, includeLabels),
       offerings: offeringsOf(core, host),
       // The three counts of a host that is still paired; a revoked one has none to compare.
       counts: active.has(host.id) ? counts(core, host) : null,

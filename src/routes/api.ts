@@ -13,6 +13,7 @@ import { releaseHold } from "../core/hold";
 import { revokeHost as revoke } from "../core/revoke";
 import { appendHostEvent } from "../db/host-events";
 import {
+  assertExtraLabelsUsable,
   assertLabelFree,
   assertNameFree,
   countActiveHosts,
@@ -26,6 +27,7 @@ import {
   requestCheck,
   revokeHost,
   setDeploymentLabel,
+  setExtraLabels,
   type Host,
 } from "../db/hosts";
 import { createPairingCode } from "../db/pairing";
@@ -46,7 +48,7 @@ import { stateKey } from "../../shared/cloud";
 import { currentState, rederive } from "../core/cloud-switch";
 import { acceptInstallation, installationsView, refreshInstallations, usableInstallations } from "../core/installations";
 import { appendCloudEvent } from "../db/cloud-events";
-import { clearReadings, getCloudSettings } from "../db/cloud";
+import { clearReadings, getCloudSettings, listDestinations } from "../db/cloud";
 import { registerCloudRoutes } from "./cloud";
 import { errorHandler } from "./errors";
 
@@ -320,36 +322,63 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     return c.json(offer, 201);
   });
 
-  // A host's name, and its label while every offering of that host is drained.
+  // A host's name, and its own label and extra labels while every offering of that host is drained.
   api.put("/hosts/:hostId", async (c) => {
     const host = hostOf(c.req.param("hostId"));
     const operator = c.get("session").userId;
     const body = await jsonBody(c.req.raw);
-    const { name, deploymentLabel } = body;
-    if ((name === undefined && deploymentLabel === undefined) || [name, deploymentLabel].some((v) => v !== undefined && typeof v !== "string")) {
-      throw new AppError(400, "invalid_request", "Send `name`, `deploymentLabel`, or both, as text.");
+    const { name, deploymentLabel, extraLabels } = body;
+    const absent = name === undefined && deploymentLabel === undefined && extraLabels === undefined;
+    if (absent || [name, deploymentLabel].some((v) => v !== undefined && typeof v !== "string")) {
+      throw new AppError(400, "invalid_request", "Send `name` or `deploymentLabel` as text, `extraLabels` as a list of labels, or several of them.");
+    }
+    if (extraLabels !== undefined && !(Array.isArray(extraLabels) && extraLabels.every((label) => typeof label === "string"))) {
+      throw new AppError(400, "invalid_request", "`extraLabels` is the whole list of the host's extra labels, each as text. Send an empty list for none.");
     }
     const now = core.clock.now();
+    const drained = () => {
+      try {
+        assertHostDrained(core.db, host.id);
+      } catch (error) {
+        if (!(error instanceof CapacityEnabledError) && !(error instanceof RunnerActiveError)) throw error;
+        throw new AppError(
+          409,
+          "host_not_drained",
+          `Drain ${host.name} first, and wait until nothing of it is left: its runners carry the labels they were started with.`
+        );
+      }
+    };
     core.db.transaction(() => {
       if (typeof name === "string" && name.trim() !== host.name) {
         renameHost(core.db, host.id, name);
         appendHostEvent(core.db, host.id, "renamed", now, { by: operator });
       }
-      if (typeof deploymentLabel === "string" && deploymentLabel !== host.deploymentLabel) {
-        // Checked first, so that a label that cannot be used is said to be so whatever the host is doing.
-        assertLabelFree(core.db, deploymentLabel, host.id);
-        try {
-          assertHostDrained(core.db, host.id);
-        } catch (error) {
-          if (!(error instanceof CapacityEnabledError) && !(error instanceof RunnerActiveError)) throw error;
-          throw new AppError(
-            409,
-            "host_not_drained",
-            `Drain ${host.name} first, and wait until nothing of it is left: its runners carry the label they were started with.`
-          );
-        }
+      const labelChanges = typeof deploymentLabel === "string" && deploymentLabel !== host.deploymentLabel;
+      const wanted = extraLabels as string[] | undefined;
+      // The same list in the same order and letter case is no change; anything else is what new runners would be registered with.
+      const extraChanges = wanted !== undefined && JSON.stringify(wanted) !== JSON.stringify(host.extraLabels);
+      // Checked first, so that labels that cannot be used are said to be so whatever the host is doing.
+      if (labelChanges) assertLabelFree(core.db, deploymentLabel, host.id);
+      if (extraChanges) {
+        assertExtraLabelsUsable(core.db, host.id, wanted, {
+          destinationLabels: listDestinations(core.db).flatMap((entry) => entry.labels),
+          ownLabel: labelChanges ? deploymentLabel : host.deploymentLabel,
+          now,
+        });
+      } else if (labelChanges && host.extraLabels.some((label) => label.toLowerCase() === deploymentLabel.toLowerCase())) {
+        throw new HostConflictError(
+          "extra_label_taken",
+          `The label ${deploymentLabel} is one of this host's extra labels. Take it out of them in the same change.`
+        );
+      }
+      if (labelChanges || extraChanges) drained();
+      if (labelChanges) {
         setDeploymentLabel(core.db, host.id, deploymentLabel);
         appendHostEvent(core.db, host.id, "label_changed", now, { by: operator });
+      }
+      if (extraChanges) {
+        setExtraLabels(core.db, host.id, wanted);
+        appendHostEvent(core.db, host.id, "extra_labels_changed", now, { by: operator, count: wanted.length });
       }
     })();
     // The own-runner labels may have changed: what the stored value means is worked out again, with no request.

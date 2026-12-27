@@ -4,7 +4,7 @@ import type { EngineReport, HostDescription, InventoryEntry, ParsedPoll } from "
 import { HOST_TOKEN_PREFIX } from "../../shared/scrub";
 import type { Isolation } from "../../shared/isolation";
 import type { Facts } from "../../shared/verification";
-import { isValidDeploymentLabel, isValidHostName } from "../../shared/labels";
+import { EXTRA_LABEL_RULE, extraLabelProblem, isValidDeploymentLabel, isValidHostName, MAX_EXTRA_LABELS } from "../../shared/labels";
 import { hashSecret, randomId, randomSecret } from "../secrets";
 
 /** The number of hosts not revoked that this release is tested to (FR-007). A constant, not a limit of the model. */
@@ -16,7 +16,15 @@ export type HostOs = "darwin" | "linux";
 /** Why a host could not be created or changed. The route says which. */
 export class HostConflictError extends Error {
   constructor(
-    public readonly code: "label_taken" | "name_taken" | "machine_already_paired" | "host_ceiling" | "label_invalid" | "name_invalid",
+    public readonly code:
+      | "label_taken"
+      | "name_taken"
+      | "machine_already_paired"
+      | "host_ceiling"
+      | "label_invalid"
+      | "name_invalid"
+      | "extra_labels_invalid"
+      | "extra_label_taken",
     message: string,
     /** The host that already has what was asked for. */
     public readonly holder: { id: string; name: string } | null = null
@@ -44,6 +52,8 @@ export interface Host {
   name: string;
   /** The host's own label: the fifth label of its runners. Says nothing about what the host is. */
   deploymentLabel: string;
+  /** Labels its runners carry after the five, in the operator's order. Other hosts may carry the same ones; says nothing about what the host is. */
+  extraLabels: string[];
   /** How it registered. Never derived from a name. */
   kind: HostKind;
   /** As its worker measured it; null for a host paired by a worker older than 0.6.0, which was necessarily macOS. */
@@ -89,6 +99,7 @@ interface HostRow {
   id: string;
   name: string | null;
   deployment_label: string | null;
+  extra_labels: string;
   kind: HostKind;
   os: HostOs | null;
   offerings_reported_at: number | null;
@@ -125,6 +136,7 @@ const toHost = (row: HostRow): Host => ({
   id: row.id,
   name: row.name ?? row.display_name,
   deploymentLabel: row.deployment_label ?? "",
+  extraLabels: JSON.parse(row.extra_labels),
   kind: row.kind,
   os: row.os,
   offeringsReportedAt: row.offerings_reported_at,
@@ -204,7 +216,21 @@ export function assertNameFree(db: Database, name: string, except: string | null
   if (holder) throw new HostConflictError("name_taken", `Another host is already named ${holder.name}.`, holder);
 }
 
-/** Throws when the label has the wrong form, is one Running Man assigns itself, or belongs to another host that is not revoked. */
+/** A host, not revoked and other than `except`, that has this label among its extra labels. */
+function extraHolderOf(db: Database, label: string, except: string | null): { id: string; name: string } | null {
+  const wanted = label.toLowerCase();
+  const host = listActiveHosts(db).find(
+    (candidate) => candidate.id !== except && candidate.extraLabels.some((extra) => extra.toLowerCase() === wanted)
+  );
+  return host ? { id: host.id, name: host.name } : null;
+}
+
+/**
+ * Throws when the label has the wrong form, is one Running Man assigns itself, belongs to another
+ * host that is not revoked, or is an extra label of another host: a host's own label names that host
+ * alone. Whether it is among the extra labels of the host being changed is for the caller, who knows
+ * what those are about to be.
+ */
 export function assertLabelFree(db: Database, label: string, except: string | null = null): void {
   if (!isValidDeploymentLabel(label)) {
     throw new HostConflictError(
@@ -214,6 +240,73 @@ export function assertLabelFree(db: Database, label: string, except: string | nu
   }
   const holder = holderOf(db, "deployment_label", label, except);
   if (holder) throw new HostConflictError("label_taken", `The label ${label} is already used by ${holder.name}.`, holder);
+  const extra = extraHolderOf(db, label, except);
+  if (extra) {
+    throw new HostConflictError(
+      "label_taken",
+      `The label ${label} is an extra label of ${extra.name}. A host's own label names that host alone: remove the extra label first.`,
+      extra
+    );
+  }
+}
+
+/** What else an extra label must stay clear of, which this module does not store. */
+export interface ExtraLabelContext {
+  /** Every label of every cloud destination: a job naming one may be meant for that destination. */
+  destinationLabels: readonly string[];
+  /** The host's own label as it will be once the change is made. */
+  ownLabel: string;
+  /** For the label a pairing still open will give its host. */
+  now: number;
+}
+
+/**
+ * Throws unless these can be the extra labels of the host: at most eight, each of the right form and
+ * not reserved, none twice, none the own label of any host (this one's included, and one a pairing
+ * still open has promised), none a label of a cloud destination. Sharing one with another host's
+ * extra labels is allowed: that is what they are for.
+ */
+export function assertExtraLabelsUsable(db: Database, id: string, labels: readonly string[], context: ExtraLabelContext): void {
+  const invalid = (message: string) => new HostConflictError("extra_labels_invalid", message);
+  if (labels.length > MAX_EXTRA_LABELS) {
+    throw invalid(
+      `A host has at most ${MAX_EXTRA_LABELS} extra labels: its runners are registered with five labels of their own and these, ${5 + MAX_EXTRA_LABELS} in all.`
+    );
+  }
+  const seen = new Set<string>();
+  for (const label of labels) {
+    if (extraLabelProblem(label) !== null) throw invalid(`${JSON.stringify(String(label).slice(0, 80))} cannot be an extra label. ${EXTRA_LABEL_RULE}`);
+    const key = label.toLowerCase();
+    if (seen.has(key)) throw invalid(`The extra label ${label} is listed twice.`);
+    seen.add(key);
+    if (context.destinationLabels.some((taken) => taken.toLowerCase() === key)) {
+      throw invalid(`The label ${label} belongs to a cloud destination: a job that names it may be meant for that destination, not for your own runners.`);
+    }
+    if (key === context.ownLabel.toLowerCase()) {
+      throw new HostConflictError("extra_label_taken", `The label ${label} is this host's own label, which its runners already carry.`);
+    }
+    const holder = holderOf(db, "deployment_label", label, id);
+    if (holder) {
+      throw new HostConflictError(
+        "extra_label_taken",
+        `The label ${label} is the own label of ${holder.name}, which names that host alone. Choose another, or change that host's label first.`,
+        holder
+      );
+    }
+    const promised = db
+      .query<{ n: number }, [string, number]>(
+        "SELECT COUNT(*) AS n FROM pairing_codes WHERE deployment_label = ?1 COLLATE NOCASE AND used_at IS NULL AND expires_at > ?2"
+      )
+      .get(label, context.now)!.n;
+    if (promised > 0) {
+      throw new HostConflictError("extra_label_taken", `The label ${label} is promised to a host that is being paired, as its own label.`);
+    }
+  }
+}
+
+/** The caller has checked the labels with `assertExtraLabelsUsable` and that every offering of the host is drained. */
+export function setExtraLabels(db: Database, id: string, labels: readonly string[]): void {
+  db.run("UPDATE hosts SET extra_labels = ? WHERE id = ? AND revoked_at IS NULL", [JSON.stringify(labels), id]);
 }
 
 /** A name that no host not revoked has: the wanted one, or it with the first free number after it. */
@@ -227,10 +320,11 @@ export function freeHostName(db: Database, wanted: string): string {
 
 /** A label that no host not revoked has: the wanted one, else `running-man-<n>` with the first free number. */
 export function freeDeploymentLabel(db: Database, wanted: string): string {
-  if (isValidDeploymentLabel(wanted) && !holderOf(db, "deployment_label", wanted, null)) return wanted;
+  const free = (label: string) => !holderOf(db, "deployment_label", label, null) && !extraHolderOf(db, label, null);
+  if (isValidDeploymentLabel(wanted) && free(wanted)) return wanted;
   for (let n = 2; ; n++) {
     const candidate = `running-man-${n}`;
-    if (!holderOf(db, "deployment_label", candidate, null)) return candidate;
+    if (free(candidate)) return candidate;
   }
 }
 

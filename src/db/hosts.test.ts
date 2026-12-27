@@ -3,7 +3,9 @@ import type { Database } from "bun:sqlite";
 import { openDatabase } from "./schema";
 import { LINUX_ARM64 } from "../../shared/offerings";
 import { machine, pairedAs } from "../../tests/hosts";
+import { createPairingCode } from "./pairing";
 import {
+  assertExtraLabelsUsable,
   assertLabelFree,
   assertNameFree,
   completeHostReconciliation,
@@ -19,6 +21,7 @@ import {
   listActiveHosts,
   renameHost,
   setDeploymentLabel,
+  setExtraLabels,
   setHostOs,
   findHostByToken,
   isInContact,
@@ -151,6 +154,80 @@ describe("a pool of hosts (008)", () => {
     // Its own name and label, in any case, are no conflict.
     expect(refusal(() => assertNameFree(db, "THE STUDIO", a.hostId))).toBeNull();
     expect(refusal(() => assertLabelFree(db, "Studio", a.hostId))).toBeNull();
+  });
+
+  describe("extra labels", () => {
+    const usable = (id: string, labels: string[], destinationLabels: string[] = [], ownLabel?: string) =>
+      refusal(() => assertExtraLabelsUsable(db, id, labels, { destinationLabels, ownLabel: ownLabel ?? getActiveHost(db, id)!.deploymentLabel, now: 10 }));
+
+    test("a host has none until it is given some; they are kept in the order given, and several hosts may have the same one", () => {
+      const a = create(db, machine(1), pairedAs(1), 1);
+      const b = create(db, machine(2), pairedAs(2), 2);
+      expect(getActiveHost(db, a.hostId)!.extraLabels).toEqual([]);
+      expect(usable(a.hostId, ["team-ci", "gpu"])).toBeNull();
+      setExtraLabels(db, a.hostId, ["team-ci", "gpu"]);
+      // The same label on another host, in another letter case: that is what extra labels are for.
+      expect(usable(b.hostId, ["Team-CI"])).toBeNull();
+      setExtraLabels(db, b.hostId, ["Team-CI"]);
+      expect(getActiveHost(db, a.hostId)).toMatchObject({ deploymentLabel: "rm-host-1", extraLabels: ["team-ci", "gpu"] });
+      expect(getActiveHost(db, b.hostId)).toMatchObject({ deploymentLabel: "rm-host-2", extraLabels: ["Team-CI"] });
+    });
+
+    test.each([["self-hosted"], ["LINUX"], ["macOS"], ["windows"], ["arm64"], ["ARM"], ["X64"], ["docker-container"], ["tart-vm"], ["ubuntu-latest"], ["macos-15"], ["Windows-2022"], [""], ["has space"], ["x".repeat(65)]])(
+      "the extra label %p is refused",
+      (label) => {
+        const a = create(db, machine(1), pairedAs(1), 1);
+        expect(usable(a.hostId, ["fine", label])).toBe("extra_labels_invalid");
+      }
+    );
+
+    test("at most eight, and none twice in any letter case", () => {
+      const a = create(db, machine(1), pairedAs(1), 1);
+      const eight = Array.from({ length: 8 }, (_, index) => `extra-${index}`);
+      expect(usable(a.hostId, eight)).toBeNull();
+      expect(usable(a.hostId, [...eight, "one-more"])).toBe("extra_labels_invalid");
+      expect(usable(a.hostId, ["team-ci", "TEAM-CI"])).toBe("extra_labels_invalid");
+    });
+
+    test("never the own label of any host, this one's included, in any letter case; a revoked host's is free", () => {
+      const a = create(db, machine(1), pairedAs(1), 1);
+      const b = create(db, machine(2), pairedAs(2), 2);
+      expect(usable(a.hostId, ["RM-Host-2"])).toBe("extra_label_taken");
+      expect(usable(a.hostId, ["rm-host-1"])).toBe("extra_label_taken");
+      // The label this host is about to have counts, and the one it is about to give up does not.
+      expect(usable(a.hostId, ["studio"], [], "Studio")).toBe("extra_label_taken");
+      expect(usable(a.hostId, ["rm-host-1"], [], "studio")).toBeNull();
+      revokeHost(db, b.hostId, 3);
+      expect(usable(a.hostId, ["rm-host-2"])).toBeNull();
+    });
+
+    test("never the label a pairing still open has promised its host, until that pairing lapses", () => {
+      const a = create(db, machine(1), pairedAs(1), 1);
+      const { expiresAt } = createPairingCode(db, "op", 5, { name: null, deploymentLabel: "rack" });
+      expect(usable(a.hostId, ["Rack"])).toBe("extra_label_taken");
+      expect(refusal(() => assertExtraLabelsUsable(db, a.hostId, ["rack"], { destinationLabels: [], ownLabel: "rm-host-1", now: expiresAt }))).toBeNull();
+    });
+
+    test("never a label of a cloud destination", () => {
+      const a = create(db, machine(1), pairedAs(1), 1);
+      expect(usable(a.hostId, ["provider-a-4vcpu"], ["Provider-A-4vcpu", "big"])).toBe("extra_labels_invalid");
+      expect(usable(a.hostId, ["team-ci"], ["provider-a-4vcpu"])).toBeNull();
+    });
+
+    test("an own label may not be what any other host has as an extra label, at pairing or on a change; the default skips it", () => {
+      const a = create(db, machine(1), pairedAs(1), 1);
+      const b = create(db, machine(2), pairedAs(2), 2);
+      setExtraLabels(db, a.hostId, ["team-ci", "running-man-2"]);
+      expect(refusal(() => create(db, machine(3), pairedAs(3, { deploymentLabel: "Team-CI" }), 3))).toBe("label_taken");
+      expect(refusal(() => setDeploymentLabel(db, b.hostId, "team-ci"))).toBe("label_taken");
+      expect(refusal(() => assertLabelFree(db, "team-ci"))).toBe("label_taken");
+      // Its own extra labels are for whoever changes it to weigh: they may be changing in the same request.
+      expect(refusal(() => assertLabelFree(db, "team-ci", a.hostId))).toBeNull();
+      expect(freeDeploymentLabel(db, "team-ci")).toBe("running-man-3");
+      // A revoked host's extra labels hold nothing.
+      revokeHost(db, a.hostId, 4);
+      expect(refusal(() => setDeploymentLabel(db, b.hostId, "team-ci"))).toBeNull();
+    });
   });
 
   test("defaults are the first that is free", () => {

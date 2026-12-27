@@ -247,7 +247,7 @@ describe("upgrading from 0.5.0 to a pool of hosts (008)", () => {
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
     expect(shown.hosts).toHaveLength(1);
     const host = shown.hosts[0]!;
-    expect(host).toMatchObject({ id: "host_1", name: "Build Mac", deploymentLabel: "mini", kind: "paired", os: null });
+    expect(host).toMatchObject({ id: "host_1", name: "Build Mac", deploymentLabel: "mini", extraLabels: [], sharedLabels: [], kind: "paired", os: null });
     expect(host.worker).toMatchObject({ version: "0.5.0", supported: true });
     expect(host.offerings.map((o) => [o.offering, o.source, o.known, o.withdrawnAt])).toEqual([[LINUX_ARM64, "implied", true, null]]);
     // The four labels of 0.5.0 are among the five of 0.6.0, so every 0.5.0 workflow still matches.

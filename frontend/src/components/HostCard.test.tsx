@@ -230,6 +230,90 @@ describe('HostCard', () => {
   })
 })
 
+describe('extra labels', () => {
+  const shared = (others: Array<{ hostId: string; name: string }>, architectures: string[]) =>
+    ({ label: 'team-ci', others, architectures, mixedArchitectures: architectures.length > 1 })
+
+  it('shows a host its extra labels, among its runner labels, and how a workflow reaches any host that has each', () => {
+    const labels = ['self-hosted', 'linux', 'ARM64', 'docker-container', 'running-man-mac', 'team-ci', 'gpu']
+    const mac = hostView({ extraLabels: ['team-ci', 'gpu'], sharedLabels: [shared([], ['arm64'])] })
+    mac.offerings = mac.offerings.map((offering) => ({ ...offering, labels }))
+    show(snapshot({ hosts: [mac, linuxHost()] }))
+    const card1 = within(card('Build Mac'))
+    expect(card1.getByText('team-ci, gpu')).toBeInTheDocument()
+    expect(card1.getByText('Runner labels').nextElementSibling).toHaveTextContent(labels.join(', '))
+    expect(card1.getByText('This host only').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, running-man-mac]')
+    expect(card1.getByText('Any host with team-ci').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, team-ci]')
+    expect(card1.getByText('Any host with gpu').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, gpu]')
+    // A host with none says nothing of them.
+    const linux = within(card('rack-01'))
+    expect(linux.queryByText(/extra labels/)).not.toBeInTheDocument()
+    expect(linux.queryByText(/^Any host with/)).not.toBeInTheDocument()
+  })
+
+  it('warns on each host that shares an extra label with a host of another measured architecture, and says what the job must not depend on', () => {
+    show(
+      snapshot({
+        hosts: [
+          hostView({ extraLabels: ['team-ci'], sharedLabels: [shared([{ hostId: 'host_2', name: 'rack-01' }], ['arm64', 'x64'])] }),
+          linuxHost({ extraLabels: ['team-ci'], sharedLabels: [shared([{ hostId: 'host_1', name: 'Build Mac' }], ['arm64', 'x64'])] }),
+        ],
+      }),
+    )
+    for (const [name, other] of [['Build Mac', 'rack-01'], ['rack-01', 'Build Mac']] as const) {
+      const warning = card(name).querySelector('.message-warning') as HTMLElement
+      expect(warning).toHaveTextContent(`The label team-ci is carried by runners of more than one architecture (arm64 and x64; also on ${other}).`)
+      expect(warning).toHaveTextContent('GitHub gives a job that asks for [self-hosted, team-ci] to any idle runner with that label, of either architecture.')
+      expect(warning).toHaveTextContent('Such a job must not depend on the architecture; one that does should name it too, or check RUNNER_ARCH in its first step.')
+    }
+  })
+
+  it('does not warn when the hosts that share a label measured the same architecture, or when nobody shares it', () => {
+    show(
+      snapshot({
+        hosts: [
+          hostView({ extraLabels: ['team-ci'], sharedLabels: [shared([{ hostId: 'host_2', name: 'rack-01' }], ['arm64'])] }),
+          linuxHost({ extraLabels: ['team-ci', 'alone'], sharedLabels: [shared([{ hostId: 'host_1', name: 'Build Mac' }], ['arm64']), { label: 'alone', others: [], architectures: ['x64'], mixedArchitectures: false }] }),
+        ],
+      }),
+    )
+    expect(document.querySelector('.message-warning')).toBeNull()
+  })
+
+  it('edits them as one list in the form, sends the whole list only when it changed, and shows the server’s refusal', async () => {
+    show(snapshot({ hosts: [hostView(), linuxHost({ extraLabels: ['team-ci'] })] }))
+    fireEvent.click(within(card('rack-01')).getByRole('button', { name: 'Rename or relabel' }))
+    const form = within(card('rack-01')).getByRole('form', { name: 'Rename rack-01' })
+    const input = within(form).getByLabelText(/^Extra labels/)
+    expect(input).toHaveValue('team-ci')
+    expect(form).toHaveTextContent('several hosts may have the same extra label')
+    expect(form).toHaveTextContent('Only while this host is drained')
+    // Spaces or commas separate them; the order typed is the order sent.
+    fireEvent.change(input, { target: { value: ' team-ci,  gpu   running-man-mac ' } })
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('The label running-man-mac is the own label of Build Mac, which names that host alone.'))
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The label running-man-mac is the own label of Build Mac')
+    expect(apiFetch).toHaveBeenCalledWith('/api/hosts/host_2', { method: 'PUT', body: JSON.stringify({ extraLabels: ['team-ci', 'gpu', 'running-man-mac'] }) })
+    // The form stays open with what was typed.
+    expect(input).toHaveValue(' team-ci,  gpu   running-man-mac ')
+    fireEvent.change(input, { target: { value: '' } })
+    vi.mocked(apiFetch).mockResolvedValueOnce(snapshot({ hosts: [hostView(), linuxHost({ extraLabels: [] })] }))
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(within(card('rack-01')).queryByRole('form')).not.toBeInTheDocument())
+    expect(apiFetch).toHaveBeenLastCalledWith('/api/hosts/host_2', { method: 'PUT', body: JSON.stringify({ extraLabels: [] }) })
+  })
+
+  it('sends nothing for extra labels typed as they already are, however they are spaced', async () => {
+    show(snapshot({ hosts: [linuxHost({ extraLabels: ['team-ci', 'gpu'] })] }))
+    fireEvent.click(within(card('rack-01')).getByRole('button', { name: 'Rename or relabel' }))
+    const form = within(card('rack-01')).getByRole('form', { name: 'Rename rack-01' })
+    fireEvent.change(within(form).getByLabelText(/^Extra labels/), { target: { value: 'team-ci, gpu' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(within(card('rack-01')).queryByRole('form')).not.toBeInTheDocument())
+    expect(apiFetch).not.toHaveBeenCalled()
+  })
+})
+
 describe('HostCard revocation and checks', () => {
   it('revokes only once the word is typed, offers it whatever state the host is in, and names the host', async () => {
     vi.mocked(apiFetch).mockResolvedValue(snapshot({ hosts: [linuxHost()] }))

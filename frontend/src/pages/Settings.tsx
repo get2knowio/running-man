@@ -157,7 +157,7 @@ export default function Settings() {
                 <InstallationsSection connected={github.connected} appCreated={github.appCreated} owner={github.owner} />
                 {github.connected && <RepositoryPicker snapshot={snapshot} onSaved={apply} />}
                 <RunnerSettings snapshot={snapshot} onSaved={apply} />
-                {github.connected && snapshot.repo && <CloudSettings stamp={`${snapshot.repo.id}:${snapshot.cloud?.access ?? ''}:${snapshot.hosts.map((host) => host.deploymentLabel).join(',')}`} />}
+                {github.connected && snapshot.repo && <CloudSettings stamp={`${snapshot.repo.id}:${snapshot.cloud?.access ?? ''}:${snapshot.hosts.map((host) => [host.deploymentLabel, ...host.extraLabels].join('+')).join(',')}`} />}
               </>
             )}
           </div>

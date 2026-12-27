@@ -225,12 +225,27 @@ export interface OfferingView {
   capacity: CapacityView | null;
 }
 
+/** One extra label of a host, with the other hosts that carry it. */
+export interface SharedLabelView {
+  label: string;
+  /** The other hosts, not revoked, that have this extra label; empty when only this host has it. */
+  others: Array<{ hostId: string; name: string }>;
+  /** The architectures, as measured, of every offering that carries the label on this host and the others. */
+  architectures: string[];
+  /** More than one architecture: GitHub gives a job that names only this label to an idle runner of either. */
+  mixedArchitectures: boolean;
+}
+
 export interface HostView {
   id: string;
   /** The operator's name for the host. A handle: nothing is concluded from it. */
   name: string;
   /** The host's own label, carried by every runner on it. */
   deploymentLabel: string;
+  /** Labels its runners carry besides, as the operator listed them. Other hosts may carry the same ones. */
+  extraLabels: string[];
+  /** For each extra label: who else carries it, and whether a job naming it alone can land on more than one architecture. */
+  sharedLabels: SharedLabelView[];
   /** How it registered. */
   kind: "paired" | "built_in";
   /** The host's own operating system as its worker measured it; null when its worker is too old to say (it was macOS). */

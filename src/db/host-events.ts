@@ -20,7 +20,8 @@ export type HostEventType =
   | "offering_withdrawn"
   | "offering_restored"
   | "renamed"
-  | "label_changed";
+  | "label_changed"
+  | "extra_labels_changed";
 
 export interface HostEvent {
   id: number;

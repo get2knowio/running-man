@@ -236,6 +236,26 @@ describe("several own label sets (008 contracts/labels.md §5)", () => {
     expect(classifyLabels(["Rack", "x64", "LINUX"], [A, X], [])).toBe("own");
   });
 
+  test("an extra label two hosts share: a job naming it is eligible for both, of either architecture, and each own label still for one", () => {
+    const shared = "team-ci";
+    const AS = [...A, shared];
+    const XS = [...X, shared, "gpu"];
+    expect(eligible(["self-hosted", shared], [AS, B, XS])).toEqual([AS, XS]);
+    expect(eligible([shared], [AS, B, XS])).toEqual([AS, XS]);
+    expect(eligible(["self-hosted", "studio"], [AS, B, XS])).toEqual([AS]);
+    // With the architecture named as well, only the hosts of that architecture.
+    expect(eligible(["self-hosted", shared, "X64"], [AS, B, XS])).toEqual([XS]);
+    expect(eligible(["self-hosted", shared, "gpu"], [AS, B, XS])).toEqual([XS]);
+    expect(classifyLabels(["self-hosted", shared], [AS, B, XS], [])).toBe("own");
+    expect(classifyLabels(["TEAM-CI", "Self-Hosted"], [AS, B, XS], [])).toBe("own");
+    expect(wasRouted(["self-hosted", shared], [AS, B, XS], null)).toBe(true);
+    // The variable, or a workflow's fallback, naming the extra label is own runners, said to be explicit.
+    expect(deriveState(holding(JSON.stringify(["self-hosted", shared])), [AS, B, XS], [])).toEqual({ kind: "own", explicit: true, stale: false });
+    // Without the extra label on any host, the same job is nobody's.
+    expect(classifyLabels(["self-hosted", shared], [A, B, X], [])).toBe("other");
+    expect(deriveState(holding(JSON.stringify(["self-hosted", shared])), [A, B, X], [])).toMatchObject({ kind: "unrecognised", usable: true });
+  });
+
   test("a destination whose labels equal the job's wins over containment", () => {
     const also: DestinationLabels = { id: "dst_also", labels: ["linux", "self-hosted"], declaredArch: "arm64" };
     expect(classifyLabels(["self-hosted", "linux"], [A], [also])).toBe("dst:dst_also");

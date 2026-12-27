@@ -57,10 +57,13 @@ export const isKnown = (key: string): boolean => knownOffering(key) !== null;
 
 export const SELF_HOSTED = "self-hosted";
 
-/** The five labels of a runner, in order. Empty for an offering this release does not know: nothing is registered for it. */
-export function labelsOf(offering: string, deploymentLabel: string): string[] {
+/**
+ * The labels of a runner, in order: the five every runner has, then its host's extra labels as the
+ * operator listed them. Empty for an offering this release does not know: nothing is registered for it.
+ */
+export function labelsOf(offering: string, deploymentLabel: string, extraLabels: readonly string[] = []): string[] {
   const found = knownOffering(offering);
-  return found ? [SELF_HOSTED, ...found.labels, deploymentLabel] : [];
+  return found ? [SELF_HOSTED, ...found.labels, deploymentLabel, ...extraLabels] : [];
 }
 
 /** The engine platform of a known offering, or null. */

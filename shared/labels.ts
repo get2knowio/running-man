@@ -16,6 +16,31 @@ export function isValidDeploymentLabel(label: unknown): label is string {
   return !isReservedLabel(label);
 }
 
+/** The most extra labels one host may have. With the five every runner carries: 13, far inside GitHub's limit. */
+export const MAX_EXTRA_LABELS = 8;
+/** The most labels a runner of ours is ever registered with: the five of `labelsOf` and a host's extra labels. */
+export const MAX_RUNNER_LABELS = 5 + MAX_EXTRA_LABELS;
+/** What GitHub accepts for one just-in-time runner (`POST …/actions/runners/generate-jitconfig`: `labels`, 1 to 100 items). */
+export const GITHUB_JIT_LABEL_LIMIT = 100;
+
+/** The names GitHub gives its own runners (`ubuntu-latest`, `macos-15`, `windows-11-arm`, …): a job naming one is GitHub's. */
+const GITHUB_HOSTED_PATTERN = /^(ubuntu|macos|windows)-/i;
+export const isGitHubHostedName = (label: string): boolean => GITHUB_HOSTED_PATTERN.test(label);
+
+export type ExtraLabelProblem = "form" | "reserved" | "github_hosted";
+
+/** Why one label cannot be an extra label of any host, whatever the other hosts are; null when it can. */
+export function extraLabelProblem(label: unknown): ExtraLabelProblem | null {
+  if (typeof label !== "string" || !LABEL_PATTERN.test(label)) return "form";
+  if (isReservedLabel(label)) return "reserved";
+  if (isGitHubHostedName(label)) return "github_hosted";
+  return null;
+}
+
+/** Said wherever an extra label is refused for its form, for being reserved, or for being a name of GitHub's own runners. */
+export const EXTRA_LABEL_RULE =
+  "An extra label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit; not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm); and not a name of GitHub's own runners (ubuntu-…, macos-…, windows-…).";
+
 /** Said wherever a label is refused for its form or for being reserved. */
 export const LABEL_RULE =
   "The label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm).";

@@ -42,7 +42,7 @@ import type { GitHubFailure, VariableValue } from "../github/client";
 import { AppError, type Core } from "./context";
 import type { RequestPriority } from "./request-budget";
 
-/** One own label set: the five labels the runners of one offering of one host carry. */
+/** One own label set: what the runners of one offering of one host carry — the five labels, then the host's extra labels. */
 export interface OwnLabelSet {
   hostId: string;
   hostName: string;
@@ -62,7 +62,7 @@ export function ownLabelSetsOf(core: Pick<Core, "db">): OwnLabelSet[] {
         hostId: host.id,
         hostName: host.name,
         offering: offering.offering,
-        labels: labelsOf(offering.offering, host.deploymentLabel),
+        labels: labelsOf(offering.offering, host.deploymentLabel, host.extraLabels),
       }))
   );
 }

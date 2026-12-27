@@ -1,5 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { generateRunnerName, isValidDeploymentLabel, isValidHostName, isValidImageRef, RUNNER_NAME_PATTERN } from "./labels";
+import {
+  extraLabelProblem,
+  generateRunnerName,
+  GITHUB_JIT_LABEL_LIMIT,
+  isGitHubHostedName,
+  isValidDeploymentLabel,
+  isValidHostName,
+  isValidImageRef,
+  MAX_EXTRA_LABELS,
+  MAX_RUNNER_LABELS,
+  RUNNER_NAME_PATTERN,
+} from "./labels";
+import { labelsOf, LINUX_ARM64 } from "./offerings";
 import * as labels from "./labels";
 
 describe("deployment label", () => {
@@ -24,6 +36,37 @@ describe("deployment label", () => {
   test("labels are built from an offering only: the four-label builder is gone", () => {
     expect(Object.keys(labels)).not.toContain("buildLabels");
     expect(Object.keys(labels)).not.toContain("FIXED_LABELS");
+  });
+});
+
+describe("extra label", () => {
+  test("accepts what a deployment label accepts", () => {
+    for (const label of ["team-ci", "a", "Mac.mini_2", "x".repeat(64), "ubuntu", "linux-builders"]) expect(extraLabelProblem(label)).toBeNull();
+  });
+
+  test("refuses a bad form", () => {
+    for (const label of ["", "-lead", ".x", "has space", "a,b", "x".repeat(65), 3, null, undefined]) expect(extraLabelProblem(label)).toBe("form");
+  });
+
+  test("refuses every label Running Man assigns itself, in any letter case", () => {
+    for (const label of ["self-hosted", "linux", "macOS", "windows", "ARM64", "ARM", "X64", "docker-container", "tart-vm"]) {
+      for (const spelled of [label, label.toLowerCase(), label.toUpperCase()]) expect(extraLabelProblem(spelled)).toBe("reserved");
+    }
+  });
+
+  test("refuses the names of GitHub's own runners, in any letter case", () => {
+    for (const label of ["ubuntu-latest", "ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest", "macos-15", "macOS-15-xlarge", "windows-latest", "Windows-2022", "windows-11-arm"]) {
+      expect(extraLabelProblem(label)).toBe("github_hosted");
+      expect(isGitHubHostedName(label)).toBe(true);
+    }
+  });
+
+  test("the most labels a runner is registered with is the five and eight extra, well inside what GitHub accepts", () => {
+    expect(MAX_EXTRA_LABELS).toBe(8);
+    const extra = Array.from({ length: MAX_EXTRA_LABELS }, (_, index) => `extra-${index}`);
+    expect(labelsOf(LINUX_ARM64, "mini", extra)).toHaveLength(MAX_RUNNER_LABELS);
+    expect(MAX_RUNNER_LABELS).toBe(13);
+    expect(MAX_RUNNER_LABELS).toBeLessThanOrEqual(GITHUB_JIT_LABEL_LIMIT);
   });
 });
 

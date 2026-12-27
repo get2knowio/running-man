@@ -378,6 +378,8 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
     `ALTER TABLE hosts ADD COLUMN kind TEXT NOT NULL DEFAULT 'paired' CHECK (kind IN ('paired','built_in'))`,
     `ALTER TABLE hosts ADD COLUMN os TEXT CHECK (os IS NULL OR os IN ('darwin','linux'))`,
     `ALTER TABLE hosts ADD COLUMN offerings_reported_at INTEGER`,
+    // Labels a host's runners carry besides its own, which several hosts may share. None after an upgrade.
+    `ALTER TABLE hosts ADD COLUMN extra_labels TEXT NOT NULL DEFAULT '[]'`,
     // The one host keeps the name it reported and the label the installation had.
     `UPDATE hosts SET name = display_name, deployment_label = (SELECT deployment_label FROM settings WHERE id = 1)`,
     `CREATE UNIQUE INDEX hosts_name_active ON hosts (name COLLATE NOCASE) WHERE revoked_at IS NULL`,

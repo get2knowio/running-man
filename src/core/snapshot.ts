@@ -20,6 +20,7 @@ import type {
   RevocationView,
   RunnerRecord,
   RunnerView,
+  SharedLabelView,
   Snapshot,
   Unrecognised,
 } from "../../shared/snapshot";
@@ -148,6 +149,28 @@ function architecture(core: Core, host: Host): HostView["architecture"] {
   return { value: host.hwArch, source: "pairing", verifiedAt: host.pairedAt };
 }
 
+/** The measured architectures of what a host offers and this release can run. Never read from a label or a name. */
+const offeredArchs = (core: Core, host: Host): string[] =>
+  offeringStates(core.db, host.id)
+    .filter((state) => state.known !== null && state.reported.withdrawnAt === null)
+    .map((state) => state.known!.arch);
+
+/** Each extra label of a host against every other host that carries it (FR-051). */
+function sharedLabels(core: Core, host: Host): SharedLabelView[] {
+  const hosts = listActiveHosts(core.db);
+  return host.extraLabels.map((label) => {
+    const key = label.toLowerCase();
+    const holders = hosts.filter((candidate) => candidate.extraLabels.some((extra) => extra.toLowerCase() === key));
+    const architectures = [...new Set(holders.flatMap((holder) => offeredArchs(core, holder)))].sort();
+    return {
+      label,
+      others: holders.filter((holder) => holder.id !== host.id).map((holder) => ({ hostId: holder.id, name: holder.name })),
+      architectures,
+      mixedArchitectures: architectures.length > 1,
+    };
+  });
+}
+
 export function hostView(core: Core, host: Host): HostView {
   const verdict = engineVerdict(core, host);
   const states = offeringStates(core.db, host.id);
@@ -156,6 +179,8 @@ export function hostView(core: Core, host: Host): HostView {
     id: host.id,
     name: host.name,
     deploymentLabel: host.deploymentLabel,
+    extraLabels: host.extraLabels,
+    sharedLabels: sharedLabels(core, host),
     kind: host.kind,
     os: host.os,
     maximum: { value: hostMaximum(host), setOn: "host", known: host.maxRunners !== null },
@@ -199,7 +224,7 @@ function offeringView(core: Core, host: Host, state: OfferingState, share: numbe
     os: reported.os,
     arch: reported.arch,
     method: reported.method,
-    labels: labelsOf(state.key, host.deploymentLabel),
+    labels: labelsOf(state.key, host.deploymentLabel, host.extraLabels),
     known: state.known !== null,
     withdrawnAt: reported.withdrawnAt,
     offeringMax: reported.offeringMax,

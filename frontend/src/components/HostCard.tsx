@@ -20,6 +20,10 @@ const ISOLATION_LABELS = {
 
 const KIND = { paired: 'paired', built_in: 'built in' } as const
 
+/** The extra labels as typed: separated by spaces or commas, in the order given. */
+const parseLabels = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean)
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((label, index) => label === b[index])
+
 /** One host: what it is as measured, what it offers with the capacity of each, and what may be done to it alone. */
 export default function HostCard({ host }: { host: HostView }) {
   const { snapshot, apply } = useAppState()
@@ -28,6 +32,7 @@ export default function HostCard({ host }: { host: HostView }) {
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(host.name)
   const [label, setLabel] = useState(host.deploymentLabel)
+  const [extra, setExtra] = useState(host.extraLabels.join(' '))
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   if (!snapshot) return null
@@ -39,6 +44,7 @@ export default function HostCard({ host }: { host: HostView }) {
   const drainFirst = enabled || runners.some((runner) => runner.endedAt === null) || (runners.length > 0 && host.inContact)
   const lost = !host.inContact && !enabled
   const titleId = `host-${host.id}`
+  const mixed = host.sharedLabels.filter((shared) => shared.mixedArchitectures)
 
   async function request(path: string, init: RequestInit) {
     setError(null)
@@ -65,6 +71,7 @@ export default function HostCard({ host }: { host: HostView }) {
     const body = {
       ...(name.trim() !== host.name ? { name: name.trim() } : {}),
       ...(label.trim() !== host.deploymentLabel ? { deploymentLabel: label.trim() } : {}),
+      ...(sameList(parseLabels(extra), host.extraLabels) ? {} : { extraLabels: parseLabels(extra) }),
     }
     if (Object.keys(body).length === 0 || (await request(`/api/hosts/${host.id}`, { method: 'PUT', body: JSON.stringify(body) }))) setEditing(false)
   }
@@ -73,6 +80,7 @@ export default function HostCard({ host }: { host: HostView }) {
   function startEditing() {
     setName(host.name)
     setLabel(host.deploymentLabel)
+    setExtra(host.extraLabels.join(' '))
     setEditing(true)
   }
 
@@ -84,7 +92,10 @@ export default function HostCard({ host }: { host: HostView }) {
         <div>
           <p className="eyebrow">Runner host · {KIND[host.kind]} · {hostOs(host)} · {host.architecture.value}</p>
           <h2 id={titleId} className="card-title">{host.name}</h2>
-          <p className="host-label">label <span className="mono">{host.deploymentLabel}</span></p>
+          <p className="host-label">
+            label <span className="mono">{host.deploymentLabel}</span>
+            {host.extraLabels.length > 0 && <> · extra labels <span className="mono">{host.extraLabels.join(', ')}</span></>}
+          </p>
         </div>
         <span className={`status ${host.inContact ? 'status-success' : 'status-danger'}`}>
           {host.inContact ? 'in contact' : 'not in contact'}
@@ -92,6 +103,18 @@ export default function HostCard({ host }: { host: HostView }) {
       </div>
       {error && <div className="card-body"><p className="message message-error message-flush" role="alert">{error}</p></div>}
 
+      {mixed.length > 0 && (
+        <div className="card-body">
+          {mixed.map((shared) => (
+            <p key={shared.label} className="message message-warning message-flush">
+              The label <span className="mono">{shared.label}</span> is carried by runners of more than one architecture ({shared.architectures.join(' and ')}
+              {shared.others.length > 0 && `; also on ${shared.others.map((other) => other.name).join(', ')}`}). GitHub gives a job that
+              asks for <code>[self-hosted, {shared.label}]</code> to any idle runner with that label, of either architecture. Such a job
+              must not depend on the architecture; one that does should name it too, or check <code>RUNNER_ARCH</code> in its first step.
+            </p>
+          ))}
+        </div>
+      )}
       {host.offerings.length === 0 && (
         <div className="card-body">
           <p role="status">
@@ -191,9 +214,17 @@ export default function HostCard({ host }: { host: HostView }) {
                 <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={64} />
                 <small>Only while this host is drained: its runners are registered with the label, and workflows name it.</small>
               </label>
+              <label className="field">
+                <span>Extra labels</span>
+                <input className="input" value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="none" />
+                <small>
+                  Up to 8, separated by spaces. Unlike the label above, several hosts may have the same extra label: a job that asks
+                  for it runs on whichever of them has an idle runner. Only while this host is drained.
+                </small>
+              </label>
             </div>
             <div className="modal-actions">
-              <button type="button" className="button button-secondary" onClick={() => { setEditing(false); setName(host.name); setLabel(host.deploymentLabel) }}>Cancel</button>
+              <button type="button" className="button button-secondary" onClick={() => { setEditing(false); setName(host.name); setLabel(host.deploymentLabel); setExtra(host.extraLabels.join(' ')) }}>Cancel</button>
               <button type="submit" className="button button-primary" disabled={sending}>Save</button>
             </div>
           </form>

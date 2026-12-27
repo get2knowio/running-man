@@ -41,6 +41,15 @@ describe("offerings", () => {
     expect(platformOf("macos/arm64/tart-vm")).toBeNull();
   });
 
+  test("extra labels follow the five, in the order given, and never change the measured labels", () => {
+    expect(labelsOf(LINUX_ARM64, "mini", ["team-ci", "gpu"])).toEqual(["self-hosted", "linux", "ARM64", "docker-container", "mini", "team-ci", "gpu"]);
+    // An extra label that names another architecture is only a handle too.
+    expect(labelsOf(LINUX_X64, "rack", ["arm-builds"]).slice(0, 4)).toEqual(["self-hosted", "linux", "X64", "docker-container"]);
+    expect(labelsOf(LINUX_ARM64, "mini", [])).toEqual(labelsOf(LINUX_ARM64, "mini"));
+    // Nothing is registered for an offering this release does not know, whatever extra labels its host has.
+    expect(labelsOf("macos/arm64/tart-vm", "mini", ["team-ci"])).toEqual([]);
+  });
+
   test("the deployment label never changes the measured labels, whatever it says", () => {
     // A label that names another architecture is only a handle.
     expect(labelsOf(LINUX_ARM64, "my-x64-box").slice(0, 4)).toEqual(["self-hosted", "linux", "ARM64", "docker-container"]);
