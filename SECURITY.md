@@ -65,11 +65,22 @@ Most of this section was written when the one host was a Mac, and says "the Mac"
 
 None of this has been observed with two real hosts: see the [acceptance report](specs/008-runner-host-pool/evidence/acceptance-report-a.md).
 
+### Several repositories and accounts (0.7.0)
+
+- **Each account's App is its own credential.** Every GitHub App has its own private key, sealed as the first one is. Adding an App touches no other; removing one erases its key here. A token is issued for one installation and used only for requests about that installation's repositories.
+- **An installation is acted on only after an operator accepted it as theirs** and chose repositories of it. Anyone can install a public App; that gives them nothing here.
+- **Only private repositories are served.** A public repository cannot be chosen, and a served one that becomes public is stopped. There is no override in this release.
+- **For an organization, the runner group is the boundary.** Runners register with the organization in a group Running Man creates: selected repositories only, public repositories not allowed. A job of any other repository of that organization must not reach them. Running Man reads the group back before each registration and every minute; a change made in GitHub stops registration and withdraws idle runners until an operator puts the group back. Between two readings (at most a minute) a widened group can let another repository's job onto an idle runner: whoever can edit the organization's runner groups can run code on your hosts, as whoever can push to a served repository can.
+- **The permission this needs:** organization "Self-hosted runners: Read and write". It lets the App register and remove any self-hosted runner of the organization and edit its runner groups. Running Man uses it for its own group and its own runners. Repository "Administration: Read and write" is still requested, because repository-level targets need it; narrowing it for organization-only Apps is recorded as later work.
+- **Hosts are shared between accounts.** A host runs jobs of every served repository, one disposable container each. The isolation between two jobs is the container's, as before; do not serve repositories of parties that must not trust each other.
+
+None of this has been observed against GitHub: see the [acceptance report](specs/010-several-repositories/evidence/acceptance-report-a.md). That a runner in a restricted group is offered only its repositories' jobs is the fact the model rests on, and it is unverified.
+
 ### Where secrets and credentials live
 
 | Secret | Where | Protection |
 | --- | --- | --- |
-| GitHub App private key | Server, SQLite under `DATA_DIR` | AES-256-GCM, key derived from `APP_SECRET` |
+| GitHub App private key (one per App, from 0.7.0) | Server, SQLite under `DATA_DIR` | AES-256-GCM, key derived from `APP_SECRET` |
 | `APP_SECRET`, `FORWARD_AUTH_SECRET` | Server environment | Supplied by the operator; never stored by the app |
 | GitHub installation tokens | Server memory | Short-lived; never written to disk |
 | Read-only GitHub token for billing figures (optional, supplied by the operator) | Server, SQLite under `DATA_DIR` | AES-256-GCM, key derived from `APP_SECRET`; write-only: never returned by the API, never logged, never in a change record or in evidence |

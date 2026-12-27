@@ -37,6 +37,7 @@ Kept here so that nobody mistakes the design's confidence for knowledge. Sources
 - Which idle runner GitHub chooses among several of one group. **A-20.**
 - That a waiting job is listed soon enough, with its labels, for capacity to follow it within the stated delay. **A-27.**
 - That withdrawing an idle runner and registering another a few times a minute is not throttled or penalised. **A-28.**
+- That GitHub answers 401, 403 or 404 (and not a rate limit) when an App lists the runners of a repository or organization it cannot see: "App cannot see it" rests on it. Reported once by an operator as "Not Found"; not observed by us. If it is otherwise, such a target reads "No answer" instead, and is still asked about with a growing delay. **LIVE VALIDATION PENDING.**
 - That an existing organization-owned App can gain the organization permission and that the grant reads back under the key the design expects. **A-04.**
 
 ## When a run is made

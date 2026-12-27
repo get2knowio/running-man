@@ -11,6 +11,11 @@ of **offerings** its worker measured: what kind of runner it can run.
 > [acceptance report](../specs/008-runner-host-pool/evidence/acceptance-report-a.md).
 > Every live check in it is still pending.
 
+**Several accounts (0.7.0).** A host's capacity is one pool for every account
+and repository you serve: each keeps a small minimum on the host and the rest
+goes where jobs wait. Labels stay per host. See
+[several repositories](./several-repositories.md).
+
 ## What a host can be
 
 | Machine | Worker | Offers |

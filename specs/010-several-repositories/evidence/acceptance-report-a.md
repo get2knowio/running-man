@@ -65,16 +65,20 @@ From the automated suite of release 0.7.0 (in-memory GitHub, stand-in workers, c
 
 | Area | Where | Result |
 | --- | --- | --- |
-| Upgrade of a 0.6.x database: one App, one repository, paired hosts; nothing written to GitHub; an older worker unchanged | `src/db/schema.test.ts`, `tests/integration/upgrade.test.ts` | simulated: pass |
-| Several Apps: add, list, remove; keys sealed, erased, never logged | `src/github/credentials.test.ts`, `src/routes/github-app.test.ts`, `tests/integration/targets.test.ts` | simulated: pass |
+| Upgrade of a 0.6.x database: one App with its sealed key unchanged, one repository, a paired host and its runner kept; nothing asked of or written to GitHub; an older worker unchanged | `src/db/schema.test.ts`, `tests/integration/targets-trouble.test.ts`, `tests/integration/upgrade.test.ts` | simulated: pass |
+| Upgrade with an App that cannot see the connected repository: said as that on the target and the host, not as waiting for GitHub; asked again with a growing delay; logged on change and then slowly; repositories offered | `tests/integration/targets-trouble.test.ts` | simulated: pass |
+| Several Apps: add, list, remove (refused in use); keys sealed, erased, in no answer or log line | `src/github/credentials.test.ts`, `src/routes/github-app.test.ts`, `tests/integration/apps.test.ts` | simulated: pass |
 | Allocation: table cases and fuzzed properties | `shared/allocation.test.ts` | simulated: pass |
-| Two organizations and a personal repository on two hosts; isolation between targets | `tests/integration/targets.test.ts` | simulated: pass |
-| A burst on one target pulls idle capacity from another and it returns | `tests/integration/targets.test.ts` | simulated: pass |
-| Runner group changed outside; put back | `src/core/targets.test.ts`, `tests/integration/targets.test.ts` | simulated: pass |
-| One App suspended: the other targets keep serving and take its slots | `tests/integration/targets.test.ts` | simulated: pass |
-| The plan refuses a runner group → repository-level targets, said on the dashboard | `src/core/targets.test.ts` | simulated: pass |
-| A public repository is refused; a served one that turns public is stopped | `src/core/targets.test.ts` | simulated: pass |
-| Savings per repository, per account and in total | `src/core/spend.test.ts`, `tests/integration/targets.test.ts` | simulated: pass |
+| An organization and two further accounts on two hosts; a job reaches only a runner whose target reaches its repository | `tests/integration/targets.test.ts` | simulated: pass |
+| A burst on one target pulls idle capacity from another and it returns; no host above its capacity; no busy runner withdrawn | `tests/integration/targets.test.ts` | simulated: pass |
+| Runner group changed outside (four ways), deleted, a name not adopted; put back by the operator only | `tests/integration/targets-trouble.test.ts` | simulated: pass |
+| One App suspended, one installation unreachable or rate-limited: the other targets keep serving and take its slots | `tests/integration/targets-trouble.test.ts` | simulated: pass |
+| The plan refuses a runner group, or the permission is missing → repository-level targets, said on the target | `tests/integration/targets-trouble.test.ts` | simulated: pass |
+| A public repository is refused; a served one that turns public is stopped | `tests/integration/targets-trouble.test.ts` | simulated: pass |
+| Savings per repository, per account and in total; each repository observed within its installation's allowance | `tests/integration/targets.test.ts` | simulated: pass |
+| The redacted host record names targets by placeholder | `tests/integration/apps.test.ts` | simulated: pass |
+| Dashboard: targets table, add-repository dialog, Apps panel, the runner's target | `frontend/src/components/TargetList.test.tsx`, `frontend/src/components/InstallationsSection.test.tsx` | simulated: pass |
+| The real server with an in-memory GitHub in a browser: two Apps, three then four served repositories, two hosts | by hand, 2026-12-27; nothing of GitHub involved | simulated: observed |
 
 ## 4. Findings and corrections
 

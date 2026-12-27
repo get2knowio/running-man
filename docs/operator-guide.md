@@ -34,8 +34,10 @@ created under that organization instead of under your own account. A private
 App can be installed only on the account that owns it, so this is how the App
 stays private and can still be installed on the organization. You must be
 allowed to create Apps in the organization. Leave the field empty to create the
-App under your own account. The same field is next to **Re-create GitHub App**,
-which is refused, as before, while any runner is active.
+App under your own account. The same field is next to **Add another GitHub
+App** (from 0.7.0), which adds an App beside the one you have and can be used
+while runners run. An App is no longer re-created: see
+[several repositories](./several-repositories.md).
 
 GitHub should show exactly these repository permissions:
 
@@ -160,6 +162,29 @@ is active and stop the worker with Ctrl-C. After step 3, click **Start**.
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
+
+Coming to 0.7.0 from 0.6.x: upgrade the server; the workers can follow in any
+order, or stay, because the worker interface did not change. **The database is
+migrated on start (migration 9)**: the GitHub App moves, with its sealed key
+unchanged, into a table that can hold several; the connected repository becomes
+the first served repository and the **primary** one. Nothing is written to
+GitHub, no host is paired again, and runners that were running go on. Keep a copy
+of `DATA_DIR` if you may go back: a 0.6.x server was not written for the
+migrated database. What to know:
+
+- With only that one repository served, everything behaves as in 0.6.1.
+- **Re-create GitHub App is gone.** Add another App instead; the old address
+  answers that it is gone.
+- The repository you had stays registered at repository level, even when an
+  organization owns it. Further repositories of an organization are served from
+  a runner group, which needs one more permission on the App: see
+  [several repositories](./several-repositories.md).
+- If the App can no longer see the connected repository, the dashboard now says
+  **App cannot see it** on the repository's row, with **Choose repositories**,
+  instead of "waiting for GitHub to be reachable"; and it asks GitHub again at
+  a growing interval instead of every few seconds.
+- The cloud switch, budgets, reported spend and heartbeat keep acting on the
+  primary repository only.
 
 Coming to 0.6.1 from 0.6.0: a patch. Upgrade the server and the workers in
 either order; a 0.6.0 worker works with a 0.6.1 server and the other way round.
