@@ -20,7 +20,13 @@ export function isValidDeploymentLabel(label: unknown): label is string {
 export const MAX_EXTRA_LABELS = 8;
 /** The most labels a runner of ours is ever registered with: the five of `labelsOf` and a host's extra labels. */
 export const MAX_RUNNER_LABELS = 5 + MAX_EXTRA_LABELS;
-/** What GitHub accepts for one just-in-time runner (`POST …/actions/runners/generate-jitconfig`: `labels`, 1 to 100 items). */
+/**
+ * What GitHub accepts for one just-in-time runner: `labels` of `POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig`
+ * has `minItems: 1`, `maxItems: 100` ("Minimum items: 1. Maximum items: 100."). Read on 2026-12-27 in GitHub's published
+ * OpenAPI description of the REST API (github/rest-api-description, api.github.com, version 1.1.4), from which the reference
+ * page https://docs.github.com/en/rest/actions/self-hosted-runners#create-configuration-for-a-just-in-time-runner-for-a-repository
+ * is generated. That a runner registered with 13 labels takes a job naming the last one is a live check (A-20, A-21).
+ */
 export const GITHUB_JIT_LABEL_LIMIT = 100;
 
 /** The names GitHub gives its own runners (`ubuntu-latest`, `macos-15`, `windows-11-arm`, …): a job naming one is GitHub's. */
