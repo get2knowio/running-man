@@ -4,6 +4,7 @@
  */
 import { Octokit } from "@octokit/rest";
 import { variableAccessOf } from "../../shared/cloud";
+import { systemClock, type Clock } from "../clock";
 import { isValidRef, isValidWorkflowFile } from "../../shared/heartbeat";
 import type { ListedJob } from "../db/jobs";
 import { GITHUB_TIMEOUT_MS, type AppInfo, type CredentialStore, type InstallationInfo } from "./credentials";
@@ -269,9 +270,9 @@ const time = (value: unknown): number | null => {
 
 export function createOctokitGitHub(
   credentials: Pick<CredentialStore, "installationToken" | "forgetToken"> & Partial<Pick<CredentialStore, "listInstallations" | "appInfo" | "installationId">>,
-  options: { fetch?: typeof fetch; timeoutMs?: number } = {}
+  options: { fetch?: typeof fetch; timeoutMs?: number; /** When an allowance was read. The server's clock; a test's own. */ clock?: Clock } = {}
 ): GitHubPort {
-  const { fetch: fetchImpl = fetch, timeoutMs = GITHUB_TIMEOUT_MS } = options;
+  const { fetch: fetchImpl = fetch, timeoutMs = GITHUB_TIMEOUT_MS, clock = systemClock } = options;
   const request = {
     fetch: (url: string, init?: RequestInit) => fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }),
   };
@@ -287,7 +288,7 @@ export function createOctokitGitHub(
       limit: number(headers["x-ratelimit-limit"]),
       remaining: number(headers["x-ratelimit-remaining"]),
       resetAt: reset === null ? null : reset * 1000,
-      readAt: Date.now(),
+      readAt: clock.now(),
     });
   }
 

@@ -72,7 +72,7 @@ export function start(env: Env = process.env) {
     db,
     clock: systemClock,
     credentials,
-    github: createOctokitGitHub(credentials),
+    github: createOctokitGitHub(credentials, { clock: systemClock }),
     log,
   });
 

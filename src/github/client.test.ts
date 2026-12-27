@@ -706,3 +706,23 @@ describe("the availability heartbeat (0.6.0)", () => {
     expect(await down.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toEqual({ ok: false, failure: "unreachable" });
   });
 });
+
+describe("the request allowance", () => {
+  test("is read from an answer's headers and timed by the clock the client was given, not the machine's", async () => {
+    let now = 1_000;
+    const github = createOctokitGitHub(
+      { installationToken: async () => ({ token: "t", expiresAt: 0, permissions: { administration: "write" } }), forgetToken: () => {}, installationId: () => 7 },
+      {
+        clock: { now: () => now },
+        fetch: (async () =>
+          Response.json({ total_count: 0, runners: [] }, { headers: { "x-ratelimit-limit": "5000", "x-ratelimit-remaining": "4990", "x-ratelimit-reset": "1700000000" } })) as unknown as typeof fetch,
+      }
+    );
+    expect(github.rateOf()).toBeNull();
+    await github.listRunners("o/r");
+    expect(github.rateOf()).toEqual({ limit: 5000, remaining: 4990, resetAt: 1_700_000_000_000, readAt: 1_000 });
+    now = 61_000;
+    await github.listRunners("o/r");
+    expect(github.rateOf()!.readAt).toBe(61_000);
+  });
+});
