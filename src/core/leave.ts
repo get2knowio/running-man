@@ -7,6 +7,7 @@ import { appendHostEvent } from "../db/host-events";
 import { getActiveHost, revokeHost as revokeCredential } from "../db/hosts";
 import { isTerminal, listHostRunners } from "../db/runners";
 import { setHostDraining } from "./capacity";
+import { rederive } from "./cloud-switch";
 import { AppError, type Core } from "./context";
 import { revokeHost } from "./revoke";
 
@@ -31,8 +32,12 @@ export async function leave(core: Core, hostId: string, request: LeaveRequest): 
   if (left.length > 0 && !request.force) {
     throw new AppError(409, "not_drained", `This host still holds ${left.length} runner(s). Ask to drain first, or confirm on the machine that their jobs may end.`);
   }
-  if (left.length > 0) {
-    // What the operator confirmed on the machine, job by job: the same as Revoke in the dashboard.
+  // A runner that has ended may still be registered at GitHub: unpairing in the dashboard waits for that, and a
+  // host that is removing itself cannot. Its registrations are withdrawn as a revoked host's are, and asked about
+  // again until GitHub confirms: nothing of this host is left registered because it went.
+  const registered = core.db.query("SELECT 1 FROM runners WHERE host_id = ? AND registration_retired IS NOT 1").get(host.id) !== null;
+  if (left.length > 0 || registered) {
+    // With runners left: what the operator confirmed on the machine, job by job — the same as Revoke in the dashboard.
     await revokeHost(core, leavingActor(host.id), host.id, { confirmBusy: true });
   } else {
     const now = core.clock.now();
@@ -41,5 +46,7 @@ export async function leave(core: Core, hostId: string, request: LeaveRequest): 
     core.log.info("host_unpaired", { hostId: host.id, by: "host" });
     core.bus.publish();
   }
+  // The pool's own labels no longer include this host's: what the cloud switch's stored value means is worked out again, as when unpairing in the dashboard.
+  rederive(core);
   return { unpaired: true };
 }

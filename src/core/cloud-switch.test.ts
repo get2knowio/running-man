@@ -344,6 +344,20 @@ describe("changes made outside Running Man", () => {
     expect(eventTypes(h)).toHaveLength(recorded);
   });
 
+  test("the same value means something else at once when the host whose label it names removes itself", async () => {
+    const { h, token } = await cloudReady();
+    h.github.changeOutside(VARIABLE, JSON.stringify(OWN_LABELS));
+    await run(h, MIN);
+    expect(getCloudSettings(h.db).stateKey).toBe("own");
+    const reads = h.github.count("getVariable");
+    const left = await h.app.request("/worker/v1/leave", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ action: "unpair" }) });
+    expect(left.status).toBe(200);
+    // As when unpairing in the dashboard: worked out again from what is stored, with no request.
+    expect(currentState(h.core)).toMatchObject({ kind: "unrecognised" });
+    expect(getCloudSettings(h.db).stateKey).toBe("unrecognised");
+    expect(h.github.count("getVariable")).toBe(reads);
+  });
+
   test("the same value means something else at once when the own-runner labels or a destination change", async () => {
     const { h } = await cloudReady();
     h.github.changeOutside(VARIABLE, '["self-hosted","linux","ARM64","other-mac"]');

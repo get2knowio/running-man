@@ -325,6 +325,41 @@ describe("setting up and removing a host (009)", () => {
     expect((await call(h, "GET", "/worker/v1/hello", token)).status).toBe(401);
   });
 
+  test("a host that leaves while GitHub cannot confirm that a runner's registration is removed leaves nothing registered there in the end", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const [host] = await pairHosts(h, ["mac"]);
+    await enable(h, host!.token, 1, 1, host!.hostId);
+    const [runner] = await bringUp(h, host!.token);
+    expect(h.github.runners.size).toBe(1);
+    // The runner has ended and its container is gone; GitHub does not answer, so its registration is not confirmed removed.
+    // Unpairing in the dashboard waits for that; a host removing itself is not asked to wait.
+    h.github.unreachable = true;
+    h.db.run("UPDATE runners SET state = 'failed', ended_at = ?, container_removed = 1, registration_retired = 0 WHERE id = ?", [h.clock.now(), runner!.id]);
+    expect((await h.operator("DELETE", hostPath(h, host!.hostId))).status).toBe(409);
+    expect(await (await call(h, "POST", "/worker/v1/leave", host!.token, { action: "drain" })).json()).toEqual({ runners: 0, busy: [] });
+    expect(await (await call(h, "POST", "/worker/v1/leave", host!.token, { action: "unpair" })).json()).toEqual({ unpaired: true });
+    expect((await call(h, "GET", "/worker/v1/hello", host!.token)).status).toBe(401);
+    expect(h.github.runners.size).toBe(1);
+    // GitHub answers again: the registration of the host that went is withdrawn, and recorded as confirmed.
+    h.github.unreachable = false;
+    h.clock.advance(2 * 60_000);
+    await h.reconciler.tick();
+    expect(h.github.runners.size).toBe(0);
+    expect(h.db.query("SELECT registration_retired FROM runners WHERE id = ?").get(runner!.id)).toEqual({ registration_retired: 1 });
+  });
+
+  test("asking again after leaving is answered as any request without a pairing: it removes nothing more, of this host or another", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const [a, b] = await pairHosts(h, ["mac", "linux-x64"]);
+    expect((await call(h, "POST", "/worker/v1/leave", a!.token, { action: "unpair" })).status).toBe(200);
+    for (const body of [{ action: "unpair" }, { action: "unpair", force: true }, { action: "drain" }]) {
+      expect((await call(h, "POST", "/worker/v1/leave", a!.token, body)).status).toBe(401);
+    }
+    expect(((await h.json(h.operator("GET", "/api/state"))).hosts as Array<{ id: string }>).map((host) => host.id)).toEqual([b!.hostId]);
+  });
+
   test("the pairing offer is the operator's alone, and neither the token nor the setup line is logged or stored", async () => {
     const h = createHarness();
     expect((await h.app.request("/api/pairing", { method: "POST", body: "{}" })).status).toBe(401);
