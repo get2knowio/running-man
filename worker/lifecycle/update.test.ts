@@ -11,7 +11,10 @@ import { until } from "../testing";
 import { FakeMacHost, lifecycle, programBytes } from "./testing";
 import { confirmUpdate, EXIT_RESTART, guard, installReport, overdue, readUpdate, restartRequested, type UpdateRecord } from "./update";
 
-const NEXT = "0.8.1";
+// A release later than this one. It read 0.8.1 until that became this one; it has to be raised again when 0.9.0 is.
+// The same holds for tests/integration/host-lifecycle.test.ts.
+const NEXT = "0.9.0";
+const LATER = "0.9.1";
 async function installed(machine?: FakeMacHost) {
   const h = createHarness();
   const l = machine ? lifecycle(h, machine) : lifecycle(h);
@@ -104,7 +107,7 @@ describe("update on a managed host", () => {
     expect(l.output()).toContain("[already_current]");
     expect(await l.run(["update", "--to", "latest"], { as: "service" })).toBe(EXIT.error);
     expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT)], { as: "service" })).toBe(EXIT.ok);
-    expect(await l.run(["update", "--to", "0.8.2", "--from", l.release("0.8.2")], { as: "service" })).toBe(EXIT.refused);
+    expect(await l.run(["update", "--to", LATER, "--from", l.release(LATER)], { as: "service" })).toBe(EXIT.refused);
     expect(l.output()).toContain("[update_in_progress]");
   });
 
