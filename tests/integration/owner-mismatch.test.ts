@@ -2,7 +2,7 @@
  * A first target whose account is not its repository's owner (0.8.1), through the real routes.
  * SIMULATED against the fake GitHub: it shows what this server does with such a database, and nothing
  * about GitHub. The state itself was reported by an operator and has not been seen by us
- * (specs/010-several-repositories/evidence/owner-mismatch.md).
+ * (specs/010-several-repositories/evidence/owner-mismatch-0.8.1.md).
  */
 import { describe, expect, test } from "bun:test";
 import { SCHEMA_VERSION } from "../../src/db/schema";

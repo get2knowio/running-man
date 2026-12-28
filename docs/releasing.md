@@ -73,8 +73,15 @@ release to be made or changed by hand.
 | The tests, or reading the version | nothing | Fix, merge, **Run workflow** again |
 | After the draft was made: building, attesting, uploading, checking | a draft, without a tag, perhaps with some files | **Re-run failed jobs** if nothing in the repository has to change. If it has: fix, merge, **Run workflow** again — it finds the draft, **takes it over for the new commit**, and every file is uploaded again over the old one |
 | Pushing the image | a complete draft | the same |
-| Attesting the image (from 0.8.1) | a complete draft and the image, under the version's tags, without an attestation | **Re-run failed jobs**: the image is built again from the same commit and files, pushed, and attested |
+| Attesting the image (from 0.8.1) | a complete draft and the image, under the version's tags (and `latest`), without an attestation | **Re-run failed jobs**, soon: the image is built again from the same commit and files, pushed, and attested. If it fails the same way again the fault is in the workflow, not in GitHub's signing service: fix, merge, **Run workflow** again, as for any step after the draft |
 | Publishing | a complete draft and the image | **Re-run failed jobs**: it is the one request that was missing |
+
+Between the image being pushed and the release being published — two steps now, the attestation and
+the publishing, where it was one — the image is out and the release is still a draft, whose files
+nobody can download. A server that takes the image in that time shows a setup command, and tells
+its hosts of a worker, that cannot be fetched yet; nothing already running is affected, and it
+ends when the release is published. That is why a failure here is recovered at once and the run is
+watched to its end.
 
 What a second run does to the first one's leftovers: a draft is retargeted to the commit that is
 being built; an upload replaces the file of the same name; the image's tags move to the new build;
