@@ -53,7 +53,7 @@ export default function PairDialog({ onClose }: { onClose: () => void }) {
 
   if (!offer) {
     return (
-      <Modal label="Pair a runner host" wide>
+      <Modal key="form" label="Pair a runner host" wide>
         <p>Linux runners in a container, ARM64 or x64, on a machine of that same architecture. No macOS jobs.</p>
         {error && <p className="message message-error message-flush" role="alert">{error}</p>}
         <form onSubmit={ask}>
@@ -125,9 +125,10 @@ export default function PairDialog({ onClose }: { onClose: () => void }) {
     </>
   )
 
+  // Keyed apart from the form: a new dialog takes the keyboard, which the form's button held and took with it.
   if (!setup.available) {
     return (
-      <Modal label="Pair a runner host" wide>
+      <Modal key="code" label="Pair a runner host" wide>
         <p>
           The code works one time and expires at <strong>{formatTime(offer.expiresAt)}</strong>. It will not be shown again.
         </p>
@@ -145,7 +146,7 @@ export default function PairDialog({ onClose }: { onClose: () => void }) {
 
   const line = setup.oneLine[machine]
   return (
-    <Modal label="Pair a runner host" wide>
+    <Modal key="command" label="Pair a runner host" wide>
       <p>
         Paste this once into a terminal on that machine, as yourself. It works one time and expires at{' '}
         <strong>{formatTime(offer.expiresAt)}</strong>. It will not be shown again.
@@ -184,7 +185,11 @@ export default function PairDialog({ onClose }: { onClose: () => void }) {
         </dl>
       </More>
       <More label="Without the code in the command">
-        <p>This form asks for the code on the machine and does not show it as you paste it.</p>
+        <p>
+          A pasted line stays in the history of the shell it was pasted into, the code with it. By then the code has been
+          used, and it works once. This form keeps it out of the history as well: it asks for the code on the machine and
+          does not show it as you paste it.
+        </p>
         <pre className="command" aria-label="Setup command without the code">{setup.askOnMachine[machine]}</pre>
         <p>The code to paste when it asks:</p>
         <pre className="command" aria-label="Pairing code">{offer.token}</pre>

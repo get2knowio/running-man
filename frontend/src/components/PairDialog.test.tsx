@@ -194,6 +194,31 @@ describe('pairing', () => {
       for (const code of dialog.querySelectorAll('code')) expect(code.textContent).not.toContain('rmpair1.')
     })
 
+    it('keeps the keyboard in the dialog when the form gives way to the command, and gives it back to the button that opened it', async () => {
+      vi.mocked(apiFetch).mockResolvedValue(OFFER)
+      show(snapshot({ hosts: [] }))
+      const opener = screen.getByRole('button', { name: 'Pair a runner host' })
+      opener.focus()
+      fireEvent.click(opener)
+      const submit = within(await screen.findByRole('dialog')).getByRole('button', { name: 'Show the pairing command' })
+      // As a keyboard user has it: the button that is pressed holds the focus, and is gone a moment later.
+      submit.focus()
+      fireEvent.click(submit)
+      await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent(/expires at/i))
+      const dialog = screen.getByRole('dialog')
+      expect(dialog.contains(document.activeElement)).toBe(true)
+      // And for the page without a line to run.
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
+      expect(document.activeElement).toBe(opener)
+    })
+
+    it('says where the pasted line stays, beside the form that keeps the code out of the shell’s history', async () => {
+      const dialog = await open()
+      const without = [...dialog.querySelectorAll('details')].find((entry) => entry.querySelector('summary')!.textContent === 'Without the code in the command')!
+      expect(without).toHaveTextContent('A pasted line stays in the history of the shell it was pasted into, the code with it.')
+      expect(without).toHaveTextContent('This form keeps it out of the history as well')
+    })
+
     it('a server not built from a release says so and shows the code to paste, with no line to run', async () => {
       const dialog = await open({ ...OFFER, setup: { available: false, unavailableReason: 'This server was not built from a release, so it has no checksum to state. Use the steps by hand.', version: '0.8.0' } })
       expect(dialog).toHaveTextContent('This server was not built from a release')
