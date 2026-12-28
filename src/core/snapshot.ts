@@ -48,7 +48,7 @@ import type { Core } from "./context";
 import { needsAttention, RESTORABLE, targetText, throughText } from "../../shared/targets";
 import type { NotServedView, TargetView } from "../../shared/snapshot";
 import { queuedJobs } from "../db/jobs";
-import { getTarget, listRepositories, listTargets, reachedThrough } from "../db/targets";
+import { getTarget, listRepositories, listTargets, reachedThrough, targetOfRepo } from "../db/targets";
 import { listActiveRunners } from "../db/runners";
 import { isPrimaryTarget, targetStatus } from "./targets";
 import { placeOf, repoName } from "./lifecycle";
@@ -293,8 +293,8 @@ const REFUSALS: Record<AccessRefusal, string> = {
 const plural = (n: number) => `${n} runner${n === 1 ? "" : "s"}`;
 
 /** What happened to the repository, what to do, and what is still running there (FR-042). */
-function needsAction(refusal: AccessRefusal, slots: Runner[]): string {
-  const parts = [REFUSALS[refusal], WHAT_TO_DO[refusal]];
+function needsAction(refusal: AccessRefusal, slots: Runner[], remedy: string): string {
+  const parts = [REFUSALS[refusal], remedy];
   const busy = slots.filter((r) => r.state === "busy").length;
   if (busy) parts.push(`${plural(busy)} may finish the job already running.`);
   // Until GitHub has let the registration go, a job can still arrive.
@@ -306,6 +306,21 @@ function needsAction(refusal: AccessRefusal, slots: Runner[]): string {
   }
   parts.push("Runners start again by themselves once a check passes.");
   return parts.join(" ");
+}
+
+/**
+ * Said in place of "give the App access again" where that cannot be done: the primary repository's owner is
+ * not the account its App is installed on (0.8.1). It names no account: the same words go into redacted records.
+ */
+export const OTHER_ACCOUNT_REMEDY =
+  "Its GitHub App is installed on another account than the repository's owner, so it cannot be given access to this repository. On the dashboard, choose repositories the App does reach, make one of them the primary repository in Settings, then stop serving this one.";
+
+/** What to do about a refusal for the primary repository. */
+function remedyOf(core: Core, refusal: AccessRefusal): string {
+  if (refusal !== "repo_unavailable") return WHAT_TO_DO[refusal];
+  const primary = getSettings(core.db).repo;
+  const target = primary ? targetOfRepo(core.db, primary.id) : null;
+  return target && reachedThrough(target) !== null ? OTHER_ACCOUNT_REMEDY : WHAT_TO_DO[refusal];
 }
 
 /** The state of one offering of one host, as 003 and 004 showed the one pool. `share` is what it may hold of the host's maximum. */
@@ -324,8 +339,9 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
   const refusal = core.access.refusal();
   const gate = launchGate(core, host, key);
   const outdated = gate === "worker_update_required";
+  const remedy = refusal ? remedyOf(core, refusal) : null;
   const action = refusal
-    ? needsAction(refusal, slots)
+    ? needsAction(refusal, slots, remedy!)
     : capacity.holdKind
       ? holdSentence(capacity, host)
       : outdated && capacity.enabled
@@ -337,7 +353,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
       reason: action!,
       kind: "permission",
       code: refusal,
-      action: WHAT_TO_DO[refusal],
+      action: remedy!,
       link: PERMISSION_LINK,
     };
   } else if (capacity.enabled && capacity.holdKind) {

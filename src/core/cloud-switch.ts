@@ -181,8 +181,25 @@ async function readOnce(core: Core, options: { refresh?: boolean; priority?: Req
     }
     return { ok: false, reason: READ_ERROR[result.failure] };
   }
+  // GitHub answers "not found" alike for a variable that is not set and for a repository its App cannot see.
+  // Only the first is a reading: where the repository itself was just said to be out of reach, nothing was read.
+  if (result.value === null && (await repositoryOutOfReach(core))) {
+    const before = getCloudSettings(core.db);
+    storeFailedReading(core.db, asked, READ_ERROR.gone);
+    if (before.readingOk) {
+      core.log.warn("cloud_read_failed", { failure: "gone" });
+      core.bus.publish();
+    }
+    return { ok: false, reason: READ_ERROR.gone };
+  }
   recordGood(core, result.value, at, asked);
   return { ok: true, variable: result.value };
+}
+
+/** Whether GitHub says its App cannot see the primary repository. Asked once when there is no answer yet; not knowing is no. */
+async function repositoryOutOfReach(core: Core): Promise<boolean> {
+  if (core.access.current().accessOk === null) await core.access.refreshIfStale();
+  return core.access.refusal() === "repo_unavailable";
 }
 
 const describe = (state: SwitchState | null) => (state === null ? "not_read" : stateKey(state));

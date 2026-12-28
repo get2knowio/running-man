@@ -39,11 +39,18 @@ A simulated row shows that the logic does what the design says. It does not show
 | M-01 | The dashboard after the upgrade | the target is listed under `<owner-2>`, with "Reached through an App installed on `<owner-1>`, which cannot see it." | PENDING | PENDING |
 | M-02 | What GitHub answers when the App of `<owner-1>` asks about `<owner-2>/<repo-1>` | 401, 403 or 404, so that the state reads "App cannot see it" (see README, "What the design read but could not try") | PENDING | PENDING |
 | M-03 | Choose repositories: tick a private repository of `<owner-1>` | accepted without a drain; an organisation target appears, or a repository-level one with the reason if the App lacks the runner-group permission | PENDING | PENDING |
-| M-04 | Settings → Primary repository: choose it | accepted; the message says what now acts on it and that the heartbeat is off until set | PENDING | PENDING |
+| M-04 | Settings → Primary repository: choose it | asks to confirm leaving the switch variable of `<owner-2>/<repo-1>`, which cannot be read; once confirmed, accepted; the message says what now acts on it and that the heartbeat is off until set | PENDING | PENDING |
 | M-05 | Choose repositories: untick `<owner-2>/<repo-1>` | listed with the reason, accepted; one coherent target remains | PENDING | PENDING |
 | M-06 | Start a host; run a job of the newly served repository | a runner registers and takes the job | PENDING | PENDING |
 | M-07 | The cloud switch after M-04 | reads and writes the variable of the new primary repository; the old repository's variable untouched | PENDING | PENDING |
 
-## 5. Known and not changed in 0.8.1
+## 5. Said differently in 0.8.1 while the primary repository is out of reach
 
-- While the primary repository is out of the App's reach, the cloud switch panel can read "variable not set": GitHub's "not found" for a repository the App cannot see is not told apart there from an absent variable. The target's row and the GitHub connection panel say that access is missing.
+Both SIMULATED (`tests/integration/owner-mismatch.test.ts`), neither seen live:
+
+- The cloud switch panel. GitHub's "not found" for a variable is the same answer for a variable that is not set and for a repository the App cannot see. Where the repository itself was just reported out of the App's reach, that answer is no longer stored as a reading: the panel reads "Not known: the repository can no longer be reached" instead of "the variable is not set", and leaving that repository asks for a confirmation (M-04). A reading 0.8.0 stored there as "not set" grows old after five minutes and is not renewed. Whether GitHub answers 404 there is M-02.
+- A host held for that repository is told the three steps of section 4, not to give the App access. The words name no account.
+
+## 6. Known and not changed in 0.8.1
+
+- After M-05 the old target is removed once none of its runners has a registration left to withdraw. If the database still holds an ended runner of `<owner-2>/<repo-1>` whose registration was never confirmed withdrawn, the server asks GitHub about it through the App of `<owner-1>`: "not found" counts as withdrawn; any other refusal leaves the target listed as "Removing". Not seen, not simulated beyond a scratch run; to be looked at with M-02 and M-05.

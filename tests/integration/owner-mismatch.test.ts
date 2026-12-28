@@ -10,9 +10,11 @@ import { accountTypeOf } from "../../src/db/installations";
 import { createRepositoryTarget, getTarget, listServed, listTargets, organizationTarget, reachedThrough } from "../../src/db/targets";
 import { throughText } from "../../shared/targets";
 import type { Snapshot } from "../../shared/snapshot";
-import { cloud } from "../cloud-support";
+import { cloud, cloudHarness } from "../cloud-support";
 import { mismatched, OLD_REPO, ORG, ORG_API, ORG_INSTALLATION, ORG_WEB, PERSON, shown } from "../mismatch-support";
-import { bringUp, createHarness, evidencePath, pairHosts, pollMac, selectRepo, setCapacity, type Harness } from "../support";
+import { bringUp, createHarness, evidencePath, pairHosts, pollMac, ready, selectRepo, setCapacity, type Harness } from "../support";
+import { OTHER_ACCOUNT_REMEDY } from "../../src/core/snapshot";
+import { WHAT_TO_DO } from "../../shared/reasons";
 import { serve } from "../targets-support";
 
 const LINE = `Reached through an App installed on ${ORG}, which cannot see it.`;
@@ -118,6 +120,47 @@ describe("a first target whose account is not its repository's owner", () => {
   });
 });
 
+describe("the cloud switch while the primary repository is out of its App's reach", () => {
+  test("GitHub's \"not found\" for the variable is not taken for a variable that is not set: nothing was read, and the panel says the repository cannot be reached", async () => {
+    const h = mismatched();
+    await h.reconciler.tick();
+    // What GitHub answers there for any variable: not found. Nothing is held under that name, set or not.
+    expect(h.github.variables.size).toBe(0);
+    expect(h.github.log.map((entry) => entry.method)).toContain("getVariable");
+    const view = await cloud(h);
+    expect(view.state).toMatchObject({ kind: "unknown", reason: "repository_gone", lastKnown: null, stale: true });
+    expect(h.db.query("SELECT good_at, good_present, reading_ok, reading_error FROM cloud_settings").get()).toEqual({ good_at: null, good_present: null, reading_ok: 0, reading_error: "repository_gone" });
+    // No change of the switch is recorded for a reading that was none.
+    expect(h.db.query("SELECT type FROM cloud_events WHERE type IN ('state_changed', 'changed_outside', 'first_reading')").all()).toEqual([]);
+  });
+
+  test("a good reading 0.8.0 took there as \"not set\" grows old and is not renewed", async () => {
+    const h = mismatched();
+    h.db.run("UPDATE cloud_settings SET reading_access = 'write', reading_at = ?, reading_ok = 1, good_at = ?, good_present = 0", [h.clock.now(), h.clock.now()]);
+    for (let minute = 0; minute < 7; minute++) {
+      h.clock.advance(60_000);
+      await h.reconciler.tick();
+    }
+    expect((await cloud(h)).state).toMatchObject({ kind: "unknown", reason: "repository_gone", lastKnown: { kind: "own" } });
+  });
+
+  test("a repository the App does see, whose variable is not set, is read as before: own runners, the variable not set", async () => {
+    const h = await cloudHarness();
+    h.clock.advance(61_000);
+    await h.reconciler.tick();
+    expect((await cloud(h)).state).toMatchObject({ kind: "own", current: { kind: "own", explicit: false }, stale: false });
+    expect(h.db.query("SELECT good_present, reading_ok, reading_error FROM cloud_settings").get()).toEqual({ good_present: 0, reading_ok: 1, reading_error: null });
+  });
+
+  test("with no answer yet about the repository, it is asked about once before \"not set\" is believed", async () => {
+    const h = mismatched();
+    // The first thing asked after a start is the variable: no tick has looked at the repository.
+    expect(h.core.access.current().accessOk).toBeNull();
+    expect((await h.operator("POST", "/api/cloud/refresh", {})).status).toBe(200);
+    expect((await cloud(h)).state).toMatchObject({ kind: "unknown", reason: "repository_gone" });
+  });
+});
+
 describe("the way out of it, step by step", () => {
   /** A host paired and started while nothing could be served: held, with nothing running. */
   async function stranded(options: { orgRunners?: boolean } = {}) {
@@ -160,7 +203,12 @@ describe("the way out of it, step by step", () => {
     ]);
 
     // 2. Settings: the newly served repository becomes the primary one. Nothing is drained for it.
-    const chosen = await h.operator("PUT", "/api/github/repo", { repoId: ORG_API.id });
+    // The variable of the repository being left cannot be read, and is not said to be unset: leaving it is the operator's to confirm.
+    const asked = await h.operator("PUT", "/api/github/repo", { repoId: ORG_API.id });
+    expect(asked.status).toBe(409);
+    expect(await asked.json()).toEqual({ error: "cloud_state_unknown", message: `What the switch variable holds in ${OLD_REPO.fullName} cannot be read just now. Confirm to leave it as it is.`, lastKnown: null });
+    expect((await shown(h)).repo).toEqual(OLD_REPO);
+    const chosen = await h.operator("PUT", "/api/github/repo", { repoId: ORG_API.id, leaveVariable: true });
     expect(chosen.status).toBe(200);
     expect(((await chosen.json()) as Snapshot).repo).toEqual(ORG_API);
     await h.reconciler.tick();
@@ -205,13 +253,33 @@ describe("the way out of it, step by step", () => {
     expect(running.heartbeat).toMatchObject({ setting: null, status: "off" });
   });
 
+  test("a host held there is not told to give the App access, which cannot be done: it is told the way out, in words that name no account", async () => {
+    const { h } = await stranded();
+    const capacity = (await shown(h)).hosts[0]!.offerings[0]!.capacity!;
+    expect(capacity.hold).toMatchObject({ kind: "permission", code: "repo_unavailable", action: OTHER_ACCOUNT_REMEDY });
+    expect(capacity.hold!.reason).toContain(OTHER_ACCOUNT_REMEDY);
+    expect(capacity.hold!.reason).not.toContain("Give the GitHub App access");
+    expect(OTHER_ACCOUNT_REMEDY).not.toMatch(new RegExp(`\\b(${ORG}|${PERSON})\\b`));
+  });
+
+  test("a repository of the App's own account that left its reach keeps the advice it had: access can be given again", async () => {
+    const { h, hostId } = await ready();
+    expect((await setCapacity(h, { enabled: true, target: 1 }, hostId)).status).toBe(200);
+    h.github.repos = [];
+    h.clock.advance(61_000);
+    await h.reconciler.tick();
+    const capacity = (await shown(h)).hosts[0]!.offerings[0]!.capacity!;
+    expect(capacity.hold).toMatchObject({ code: "repo_unavailable", action: WHAT_TO_DO.repo_unavailable });
+    expect(capacity.hold!.reason).toContain("Give the GitHub App access to the repository again");
+  });
+
   test("a heartbeat that was set for the repository left behind does not go on in the new one: it is off there until it is set", async () => {
     const { h } = await stranded();
     const set = await h.operator("PUT", "/api/heartbeat", { enabled: true, workflow: "runner-heartbeat.yml", ref: "main" });
     expect(set.status).toBe(200);
     expect((await shown(h)).heartbeat.setting).toMatchObject({ enabled: true, workflow: "runner-heartbeat.yml" });
     expect((await serve(h, [{ installationId: ORG_INSTALLATION, repoId: ORG_API.id }])).status).toBe(200);
-    expect((await h.operator("PUT", "/api/github/repo", { repoId: ORG_API.id })).status).toBe(200);
+    expect((await h.operator("PUT", "/api/github/repo", { repoId: ORG_API.id, leaveVariable: true })).status).toBe(200);
     for (let step = 0; step < 30; step++) {
       h.clock.advance(60_000);
       await h.reconciler.tick();

@@ -188,8 +188,12 @@ server and the workers in either order, or leave the workers. What changes:
   cannot be given a repository of another, so the way on is: **Choose
   repositories** on the dashboard and tick the repositories the App does
   reach (no drain needed); **Settings → Primary repository**, choose one of
-  them; then **Choose repositories** again and untick the old one, which is
-  listed there with the reason. The cloud switch, the budgets and reported
+  them, and confirm leaving the switch variable of the old repository as it
+  is (it cannot be read there, so Running Man does not say what it holds);
+  then **Choose repositories** again and untick the old one, which is
+  listed there with the reason. Until then the cloud switch panel reads
+  "Not known: the repository can no longer be reached", and a host that is
+  held says the same three steps. The cloud switch, the budgets and reported
   spend act on the new primary repository from that moment, the budgets
   themselves unchanged; the heartbeat is set per repository and is off for
   the new one until you turn it on; the switch variable in the old
