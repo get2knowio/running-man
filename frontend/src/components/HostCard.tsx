@@ -6,7 +6,7 @@ import { useAppState } from '../context/appStateStore'
 import ConfirmDialog from './ConfirmDialog'
 import CountsPanel from './CountsPanel'
 import { formatTime } from './format'
-import { hostNoun, hostOs } from './hostText'
+import { hostNoun, hostOs, hostOsNote } from './hostText'
 import More from './More'
 import OfferingRow from './OfferingRow'
 import RecoveryCard from './RecoveryCard'
@@ -100,6 +100,8 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
   const starting = count((actual) => actual.starting)
   const wanted = capacities.reduce((sum, capacity) => sum + (capacity.enabled ? capacity.target : 0), 0)
   const slots = Math.max(host.maximum.value, busy + idle + starting)
+  /** The words beside the meter, which say all the meter shows. */
+  const held = `${starting > 0 ? `${starting} starting, ` : ''}${busy} busy, ${idle} idle of ${host.maximum.value}`
   const foreign = host.recovery.unrecognised.containers.length + host.recovery.unrecognised.registrations.length
   // One word each, most pressing first; the body says the rest.
   const attention = [
@@ -119,13 +121,13 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
         <summary className="host-row">
           <span className="host-caret" aria-hidden="true" />
           <h2 id={titleId} className="host-name" title={host.name}>{host.name}</h2>
-          <span className="host-kind"><span className="sr-only">Runner host · </span>{KIND[host.kind]} · {hostOs(host)} · {host.architecture.value}</span>
+          <span className="host-kind"><span className="sr-only">Runner host · </span>{KIND[host.kind]} · {hostOs(host)} · {host.architecture.value || 'arch not reported'}</span>
           <span className="host-labels" title={[host.deploymentLabel, ...host.extraLabels].join(', ')}>
             <span className="sr-only">label </span><span className="mono">{host.deploymentLabel}</span>
             {host.extraLabels.length > 0 && <> <span className="sr-only">· extra labels </span>+ <span className="mono">{host.extraLabels.join(', ')}</span></>}
           </span>
           <span className="host-capacity">
-            <span className="slots" aria-hidden="true">
+            <span className="slots" aria-hidden="true" title={held}>
               {Array.from({ length: slots }, (_, slot) => (
                 <span
                   key={slot}
@@ -133,9 +135,7 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
                 />
               ))}
             </span>
-            <span className="host-capacity-text">
-              {starting > 0 && `${starting} starting, `}{busy} busy, {idle} idle of {host.maximum.value}
-            </span>
+            <span className="host-capacity-text">{held}</span>
           </span>
           <span className="host-state">
             {capacities.length === 0
@@ -187,6 +187,7 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
             </p>
           )}
           {!host.inContact && <p>Start <code>running-man-worker run</code> on the {noun}.</p>}
+          {hostOsNote(host) && <p>{hostOsNote(host)}</p>}
           {host.offerings.length === 0 && (
             <p role="status">
               {host.inContact

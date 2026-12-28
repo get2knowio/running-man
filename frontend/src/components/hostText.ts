@@ -3,8 +3,15 @@ import type { HostView, OfferingView } from '../../../shared/snapshot'
 /** What a host is called in a sentence. Chosen from the operating system its worker measured, never from its name. */
 export const hostNoun = (host: Pick<HostView, 'os'> | null | undefined): 'Mac' | 'host' => (host?.os === 'darwin' ? 'Mac' : 'host')
 
-/** The operating system of the machine itself, as measured; a worker older than 0.6.0 does not say, and ran only on macOS. */
-export const hostOs = (host: Pick<HostView, 'os'>): string => (host.os === 'linux' ? 'Linux' : host.os === 'darwin' ? 'macOS' : 'macOS (its worker is too old to say)')
+/**
+ * The operating system of the machine itself, as measured, in one word for a row. A worker older than 0.6.0 does
+ * not say, and ran only on macOS: the row says macOS, and `hostOsNote` says, where there is room, why it is not measured.
+ */
+export const hostOs = (host: Pick<HostView, 'os'>): string => (host.os === 'linux' ? 'Linux' : 'macOS')
+
+/** Said in the opened row, never in the row itself, where it was cut off on a phone. */
+export const hostOsNote = (host: Pick<HostView, 'os'>): string | null =>
+  host.os === 'linux' || host.os === 'darwin' ? null : 'Shown as macOS (its worker is too old to say): a worker older than 0.6.0 ran only on macOS and does not report the system it runs on.'
 
 const OS: Record<string, string> = { linux: 'Linux', macos: 'macOS', windows: 'Windows' }
 const ARCH: Record<string, string> = { arm64: 'ARM64', x64: 'x64' }
