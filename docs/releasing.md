@@ -34,20 +34,48 @@ server serves neither.
 
 The workflow, in this order (from 0.8.0):
 
-1. runs the tests and refuses a version that already has a tag or a release;
+1. runs the tests and refuses a version that already has a tag;
 2. creates the release as a **draft** for the commit, with generated notes. A draft is not
    public and has no tag yet;
 3. builds the four workers, adds `install.sh`, writes `SHA256SUMS`, attests the five files;
-4. builds and pushes the image, with `SHA256SUMS` in it;
-5. uploads the six files to the draft, checks that the draft holds exactly those six, and
-   **only then publishes** the release, which creates the tag.
+4. uploads the six files to the draft, checks that the draft holds exactly those six, and reads
+   them back: the draft's `SHA256SUMS` is the one that was built, and every file matches it;
+5. builds and pushes the image, with that `SHA256SUMS` in it;
+6. **only then publishes** the release, which creates the tag.
 
-Nothing is ever uploaded to a release that is already published.
+Nothing is ever uploaded to a release that is already published, and the image is not pushed
+before the draft is complete. Between 5 and 6 — one request — the image of the new version is out
+and its release is not yet: a server started from it in that moment shows a setup line whose
+download answers "there is no release". Publishing ends that.
 
-It only runs on `main`. If a step after the draft was created fails, fix the cause and re-run the
-failed jobs, or start **Publish Docker Image** by hand with the tag: it finishes a draft. A draft
-that should not be finished is deleted in the GitHub interface; then the version can be released
-again.
+It only runs on `main`.
+
+### If a run fails
+
+Starting the workflow is the whole of releasing, and so is recovering: nothing below needs a
+release to be made or changed by hand.
+
+| Where it stopped | What exists | What to do |
+| --- | --- | --- |
+| The tests, or reading the version | nothing | Fix, merge, **Run workflow** again |
+| After the draft was made: building, attesting, uploading, checking | a draft, without a tag, perhaps with some files | **Re-run failed jobs** if nothing in the repository has to change. If it has: fix, merge, **Run workflow** again — it finds the draft, **takes it over for the new commit**, and every file is uploaded again over the old one |
+| Pushing the image | a complete draft | the same |
+| Publishing | a complete draft and the image | **Re-run failed jobs**: it is the one request that was missing |
+
+What a second run does to the first one's leftovers: a draft is retargeted to the commit that is
+being built; an upload replaces the file of the same name; the image's tags move to the new build;
+attestations of the first attempt stay in GitHub's log and describe files that were never
+published. A whole second run builds the workers again, and their bytes are not guaranteed to be
+the same as the first attempt's — which is why the files are read back from the draft and the
+image is pushed after them, from the same checksum file, in the same run.
+
+A version that has a **tag** is released and is never built again: raise the version. A draft
+that should not be finished at all is deleted in the GitHub interface (Releases → the draft →
+Delete), by someone who may; nothing else needs that. More than one draft of the same version
+stops the workflow, which says so: delete the extra ones.
+
+**Publish Docker Image** can also be started by hand with the tag of a draft: it builds the commit
+the draft names and finishes it.
 
 ### Immutable releases — a repository setting for the owner to turn on
 
@@ -58,8 +86,19 @@ command's checksums rely on. The workflows do not turn it on and cannot. **Turn 
 first release made this way (0.8.0) has been looked at**, not before: a release made by the old
 order — published first, assets uploaded afterwards — would fail with the setting on.
 
-Neither the draft-then-publish order nor the attestation step has been run on GitHub yet: they
-were written from GitHub's documentation and checked with `actionlint` only.
+Turn it on **before the second release**, once these have been looked at on 0.8.0: the release
+has exactly the six files; `sha256sum -c SHA256SUMS` passes on a download of them;
+`gh attestation verify` passes for one worker and for `install.sh`; the tag points at the released
+commit; and `docker run --rm ghcr.io/get2knowio/running-man:0.8.0 cat release/SHA256SUMS` prints
+the release's file. With the setting on, a failed run is recovered exactly as above — a draft is
+not immutable — but a published release with a mistake in it can only be followed by a new
+version.
+
+**LIVE VALIDATION PENDING.** Neither the draft-then-publish order, nor taking over a draft, nor
+reading the files back from a draft, nor the attestation step has been run on GitHub yet: they
+were written from GitHub's documentation, their shell steps were run here against stand-ins for
+`gh` and `git`, and the files were checked with `actionlint`. The first release made this way is
+their first real run; watch it.
 
 ## By hand
 
@@ -71,8 +110,8 @@ workflow refuses a release that is already published.
 ## How the pieces fit
 
 - `.github/workflows/release.yml` — the one-click workflow.
-- `.github/workflows/publish.yml` — builds one version for a draft release and publishes it
-  last. It is called by `release.yml` with a `tag` input, or started by hand for a draft.
+- `.github/workflows/publish.yml` — builds one version for a draft release, puts the files on
+  the draft and checks them there, pushes the image, and publishes last. It is called by `release.yml` with a `tag` input, or started by hand for a draft.
 - `.github/workflows/test.yml` — the checks, also callable.
 
 `latest` moves to every release whose tag has no pre-release suffix.

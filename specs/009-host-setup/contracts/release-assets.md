@@ -16,18 +16,19 @@ Nothing here has been run against a real release. The workflow steps are from th
 | `SHA256SUMS` | one line per asset above — **five** lines — in `sha256sum` format | `sha256sum` |
 | build provenance | an attestation for each of the five assets | `actions/attest-build-provenance` |
 
-The image `ghcr.io/get2knowio/running-man:<version>` additionally contains `release/SHA256SUMS`: that same checksum file, byte for byte. It contains **no copy of the script and no worker**. The server reads the file once at start; no route returns it.
+The image `ghcr.io/get2knowio/running-man:<version>` additionally contains `release/SHA256SUMS`: that same checksum file, byte for byte. It contains **no copy of the script and no worker**. The server reads the file when a pairing or a host asks for what it states; no route returns it.
 
 ### The order of a release (owner, second round: draft, complete, publish)
 
-1. `release.yml`: tests; refuses a version that already has a tag or a release; creates the release as a **draft** for the commit (`gh release create --draft --target <sha>`).
+1. `release.yml`: tests; refuses a version that already has a **tag**; creates the release as a **draft** for the commit (`gh release create --draft --target <sha>`), or — where a run that did not finish left a draft of that version — takes that draft over for the commit it runs on (`gh release edit --draft --target <sha>`). More than one draft of the version, or releases that cannot be listed, stop it.
 2. `publish.yml`, job `worker`: builds the four workers, copies the script, writes `SHA256SUMS`, attests the five files, and keeps all six as a workflow artifact.
-3. job `publish`: fetches the artifact, puts `SHA256SUMS` into `release/`, builds and pushes the image.
-4. job `release`: uploads the six files to the draft, checks that the draft lists exactly those six, and publishes it (`gh release edit --draft=false`). Nothing is uploaded to a published release, ever.
+3. job `assets`: uploads the six files to the draft (replacing a file of the same name), checks that the draft lists exactly those six, downloads them from the draft and checks them against the built `SHA256SUMS`.
+4. job `image`: fetches the artifact, puts `SHA256SUMS` into `release/`, builds and pushes the image. Only after 3, so that no image is out for a release whose files are not there.
+5. job `release`: publishes the draft (`gh release edit --draft=false`). Nothing is uploaded to a published release, ever.
 
-`publish.yml` is called by `release.yml` or started by hand for an existing **draft**; it no longer runs when someone publishes a release in the GitHub interface, and it refuses a release that is already published.
+`publish.yml` is called by `release.yml` or started by hand for an existing **draft**; it no longer runs when someone publishes a release in the GitHub interface, and it refuses a release that is already published. Every job can be run again.
 
-**Permissions**: `worker` needs `contents: read`, `id-token: write`, `attestations: write`; `publish` needs `packages: write`; `release` needs `contents: write`. No secret beyond the workflow's own token.
+**Permissions**: read-only unless named. `draft` needs `contents: write` (a draft is visible only to a token that may write releases); `worker` needs `id-token: write`, `attestations: write`; `assets` and `release` need `contents: write`; `image` needs `packages: write`; the tests need nothing beyond reading. No secret beyond the workflow's own token.
 
 **The repository setting** — immutable releases — is the owner's to turn on after the first release made this way has been looked at (`docs/releasing.md`). With it on, a published release's assets and tag cannot be changed by anyone.
 

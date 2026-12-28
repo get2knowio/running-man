@@ -76,7 +76,57 @@ describe("a release is complete before it is published (009)", () => {
     expect(publish.slice(published)).not.toMatch(/gh release (upload|create)|upload-artifact/);
     // The image is built before the release is published, from the same checksum file.
     expect(publish.indexOf("cp dist/SHA256SUMS release/SHA256SUMS")).toBeGreaterThan(publish.indexOf("sha256sum running-man-worker"));
-    expect(publish.indexOf("Build and push Docker image")).toBeLessThan(upload);
+    // And pushed only once the draft is complete: no image is out for a release whose files are not there.
+    const pushed = publish.indexOf("Build and push Docker image");
+    expect(pushed).toBeGreaterThan(check);
+    expect(pushed).toBeLessThan(published);
+    expect(publish).toMatch(/\n  image:\n    needs: \[draft, worker, assets\]/);
+    expect(publish).toMatch(/\n  release:\n    needs: \[draft, assets, image\]/);
+  });
+
+  test("what is on the draft is read back and compared, byte for byte, before the image is pushed or anything is published", () => {
+    const back = publish.indexOf('gh release download "$TAG"');
+    expect(back).toBeGreaterThan(publish.indexOf("Check that the draft holds exactly those files"));
+    expect(back).toBeLessThan(publish.indexOf("Build and push Docker image"));
+    const step = publish.slice(back, publish.indexOf("\n  image:"));
+    // The checksum file is the one that was built, and every file it lists is there and matches.
+    expect(step).toContain("cmp dist/SHA256SUMS from-draft/SHA256SUMS");
+    expect(step).toContain("sha256sum --check --strict SHA256SUMS");
+    expect(step).not.toContain("--ignore-missing");
+  });
+
+  test("a run that failed can be started again: a draft without a tag is taken over for the commit that is built, a tag is never", () => {
+    const refuse = release.slice(release.indexOf("Refuse a version that is already released"), release.indexOf("- name: Create the release"));
+    // A tag is a published release: refused before anything else is looked at.
+    expect(refuse.indexOf("git ls-remote --exit-code --tags")).toBeGreaterThan(-1);
+    expect(refuse.indexOf("git ls-remote --exit-code --tags")).toBeLessThan(refuse.indexOf("gh api --paginate"));
+    expect(refuse).toMatch(/true\) echo "draft=left"/);
+    // Anything but exactly one draft, or none, stops the run — and so does not being able to list them.
+    expect(refuse).toMatch(/\*\)\n\s+echo "\$TAG is already published, or has more than one draft/);
+    expect(refuse).toContain("could not be listed");
+    expect(release).toMatch(/- name: Create the release\n\s+if: steps\.existing\.outputs\.draft == 'none'/);
+    expect(release).toMatch(/if: steps\.existing\.outputs\.draft == 'left'[\s\S]+gh release edit "\$TAG" --repo "\$GITHUB_REPOSITORY" --draft --target "\$GITHUB_SHA"/);
+    // Never more than one release made by a run, and publishing happens in one place only.
+    expect(release.match(/gh release create/g)).toHaveLength(1);
+    expect(`${release}${publish}`.match(/--draft=false/g)).toHaveLength(1);
+    // Uploading again replaces a file of the same name that an earlier attempt left.
+    expect(publish.slice(publish.indexOf('gh release upload "$TAG"'), publish.indexOf("Check that the draft holds exactly those files"))).toContain("--clobber");
+  });
+
+  test("no job has more rights than it uses: the checks read, and only the jobs that write a release or push the image may", () => {
+    const tests = readFileSync(join(root, ".github/workflows/test.yml"), "utf8");
+    expect(tests).toMatch(/\npermissions:\n  contents: read\n/);
+    expect(publish).toMatch(/\npermissions:\n  contents: read\n/);
+    const jobs = Object.fromEntries(
+      publish
+        .slice(publish.indexOf("\njobs:"))
+        .split(/\n  (?=[a-z]+:\n)/)
+        .slice(1)
+        .map((job) => [job.slice(0, job.indexOf(":")), [...(/\n    permissions:\n((?:      .+\n)+)/.exec(job)?.[1] ?? "").matchAll(/^\s+([a-z-]+): write$/gm)].map((match) => match[1])])
+    );
+    expect(jobs).toEqual({ draft: ["contents"], test: [], worker: ["id-token", "attestations"], assets: ["contents"], image: ["packages"], release: ["contents"] });
+    // Called from release.yml, the checks are given no more than reading either.
+    expect(release).toMatch(/\n  test:\n    if: github\.ref == 'refs\/heads\/main'\n    permissions:\n      contents: read\n/);
   });
 
   test("a draft has no tag: every checkout is of the commit the draft names", () => {
