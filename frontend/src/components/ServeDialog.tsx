@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import type { Snapshot } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
@@ -12,12 +12,18 @@ interface Choice {
   account: string
   served?: boolean
   primary?: boolean
+  /** False: served, and not among what GitHub lists for its App now (0.8.1). It can only be unticked. */
+  reachable?: boolean
+  /** The account that App is installed on, when it is not the repository's owner. */
+  through?: string
 }
 
 /** Which repositories are served: tick, save. Only private repositories of accepted installations are listed. */
 export default function ServeDialog({ onClose, request = apiFetch }: { onClose: () => void; request?: typeof apiFetch }) {
-  const { apply } = useAppState()
-  const [repos, setRepos] = useState<Choice[] | null>(null)
+  const { apply, snapshot } = useAppState()
+  const [listed, setRepos] = useState<Choice[] | null>(null)
+  /** What was served when the dialog opened. */
+  const servedAtOpen = useRef((snapshot?.targets ?? []).flatMap((target) => target.repositories.map((repository) => repository.id)))
   const [ticked, setTicked] = useState<Set<number>>(new Set())
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -28,7 +34,9 @@ export default function ServeDialog({ onClose, request = apiFetch }: { onClose: 
       .then((loaded) => {
         if (!current || !loaded) return
         setRepos(loaded)
-        setTicked(new Set(loaded.filter((repo) => repo.served).map((repo) => repo.id)))
+        // Everything served starts ticked, listed by GitHub or not: only what is unticked is stopped.
+        const unlistedNow = servedAtOpen.current.filter((id) => !loaded.some((repo) => repo.id === id))
+        setTicked(new Set([...loaded.filter((repo) => repo.served).map((repo) => repo.id), ...unlistedNow]))
       })
       .catch((e) => current && setError(errorText(e)))
     return () => {
@@ -36,6 +44,23 @@ export default function ServeDialog({ onClose, request = apiFetch }: { onClose: 
     }
   }, [request])
 
+  // What is served and not listed is out of its App's reach, or no longer private. It is shown all the same,
+  // under its owner, so that serving it can be stopped here: otherwise there would be no way to untick it.
+  const unlisted: Choice[] = (snapshot?.targets ?? []).flatMap((target) =>
+    target.repositories
+      .filter((repository) => !(listed ?? []).some((repo) => repo.id === repository.id))
+      .map((repository) => ({
+        id: repository.id,
+        fullName: repository.fullName,
+        installationId: 0,
+        account: target.kind === 'repository' ? target.account : repository.fullName.split('/')[0]!,
+        served: true,
+        primary: repository.primary,
+        reachable: false,
+        ...(target.through ? { through: target.through.account } : {}),
+      })),
+  )
+  const repos = listed ? [...listed, ...unlisted] : null
   const add = (repos ?? []).filter((repo) => !repo.served && ticked.has(repo.id))
   const remove = (repos ?? []).filter((repo) => repo.served && !ticked.has(repo.id))
   const accounts = [...new Set((repos ?? []).map((repo) => repo.account))]
@@ -80,7 +105,16 @@ export default function ServeDialog({ onClose, request = apiFetch }: { onClose: 
                 <label key={repo.id} className="check">
                   <input type="checkbox" checked={ticked.has(repo.id)} disabled={repo.primary} onChange={() => toggle(repo.id)} />
                   <span className="mono">{repo.fullName}</span>
-                  {repo.primary && <span className="note">primary: changed in Settings</span>}
+                  {(repo.primary || repo.reachable === false) && (
+                    <span className="note">
+                      {[
+                        repo.primary ? 'primary: changed in Settings' : null,
+                        repo.reachable !== false
+                          ? null
+                          : `${repo.through ? `reached through an App installed on ${repo.through}, which cannot see it` : 'not among what GitHub lists for its App now'}${repo.primary ? '' : ': untick to stop serving it'}`,
+                      ].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
                 </label>
               ))}
             </fieldset>

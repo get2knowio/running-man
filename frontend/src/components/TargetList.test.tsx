@@ -14,7 +14,7 @@ function target(overrides: Partial<TargetView> = {}): TargetView {
   const state = overrides.state ?? 'serving'
   const text = targetText(state, overrides.kind ?? 'repository')
   return {
-    id: 'tgt_1', kind: 'repository', account: 'octo', accountType: 'User', appRef: 'app_1', primary: true,
+    id: 'tgt_1', kind: 'repository', account: 'octo', accountType: 'User', through: null, appRef: 'app_1', primary: true,
     repositories: [{ id: 1, fullName: 'octo/private-repo', primary: true }],
     group: null, fallback: null, state, label: text.label, line: text.line, detail: null,
     attention: state !== 'serving' && state !== 'checking' && state !== 'paused', restorable: false, paused: false,
@@ -93,6 +93,83 @@ describe('the accounts served', () => {
     expect(within(row).getByRole('link', { name: 'Change the primary repository' })).toHaveAttribute('href', '/settings')
     fireEvent.click(within(row).getByRole('button', { name: 'Choose repositories' }))
     expect(await screen.findByRole('dialog', { name: 'Repositories to serve' })).toBeInTheDocument()
+  })
+
+  // 0.8.1: the account shown is the repository's owner. The account its App is installed on is said apart, when it is another.
+  describe('a repository whose owner is not the account its App is installed on', () => {
+    const LINE = 'Reached through an App installed on acme, which cannot see it.'
+    const stranded = (overrides: Partial<TargetView> = {}) =>
+      target({
+        account: 'pat', accountType: null, through: { account: 'acme', line: LINE }, state: 'repo_unavailable',
+        repositories: [{ id: 1, fullName: 'pat/tools', primary: true }], runners: { idle: 0, busy: 0, starting: 0 }, ...overrides,
+      })
+
+    it('is listed under its owner, says on the row which account the App is on, and does not suggest giving that App access', () => {
+      show([stranded()], { repo: { id: 1, fullName: 'pat/tools' } })
+      const row = rows()[0] as HTMLDetailsElement
+      expect(row.querySelector('summary')!.textContent).toBe('patrepositorytoolsprimaryApp on acme0 idle · 0 busy1 / noneApp cannot see itneeds a look')
+      expect(row.querySelector('summary .target-through')).toHaveAttribute('title', LINE)
+      expect(within(row).getByRole('heading', { name: 'pat' })).toBeInTheDocument()
+      expect(row.open).toBe(true)
+      expect(within(row).getByRole('alert')).toHaveTextContent(LINE)
+      expect(row).not.toHaveTextContent('Give the App access to it')
+      expect(row).toHaveTextContent('An App installed on acme cannot be given access to a repository of pat.')
+      expect(row).toHaveTextContent('add its repositories with Choose repositories, make one of them the primary repository in Settings, then untick pat/tools under Choose repositories.')
+      expect(within(row).getByRole('button', { name: 'Choose repositories' })).toBeInTheDocument()
+      expect(within(row).getByRole('link', { name: 'Change the primary repository' })).toHaveAttribute('href', '/settings')
+    })
+
+    it('once another repository is the primary one, the way out is to untick it: it is listed although its App cannot see it', async () => {
+      const after = snapshot({ targets: [acme({ primary: true })] })
+      const fake = server({
+        'GET /api/github/repos': [
+          { id: 21, fullName: 'acme/api', installationId: 7, account: 'acme', served: true, primary: true },
+          { id: 22, fullName: 'acme/web', installationId: 7, account: 'acme' },
+        ],
+        'PUT /api/served-repositories': { added: [], removed: [1], snapshot: after },
+      })
+      // GitHub lists what the App reaches; the repository out of its reach is known from what is served.
+      show([stranded({ primary: false, repositories: [{ id: 1, fullName: 'pat/tools', primary: false }] }), acme({ primary: true, repositories: [{ id: 21, fullName: 'acme/api', primary: true }] })], {}, fake.request)
+      const row = rows()[0]!
+      expect(row).toHaveTextContent('To stop serving it, untick pat/tools under Choose repositories.')
+      expect(within(row).queryByRole('link', { name: 'Change the primary repository' })).toBeNull()
+      fireEvent.click(within(row).getByRole('button', { name: 'Choose repositories' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Repositories to serve' })
+      const old = (await within(dialog).findByRole('checkbox', { name: /pat\/tools/ })) as HTMLInputElement
+      // Under its owner, not under the account the App is on.
+      expect(within(dialog).getAllByRole('group').map((group) => [group.querySelector('legend')!.textContent, within(group).getAllByRole('checkbox').length])).toEqual([['acme', 2], ['pat', 1]])
+      expect(old.checked).toBe(true)
+      expect(old).not.toBeDisabled()
+      expect(old.closest('label')).toHaveTextContent('reached through an App installed on acme, which cannot see it: untick to stop serving it')
+      fireEvent.click(old)
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save: stop 1' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(fake.calls.at(-1)).toEqual({ path: '/api/served-repositories', method: 'PUT', body: { add: [], remove: [1] } })
+      expect(screen.getByRole('heading', { name: 'Serving 2 repositories of 1 account' })).toBeInTheDocument()
+    })
+
+    it('while it is still the primary one it cannot be unticked, and the dialog says where that is changed', async () => {
+      const fake = server({
+        'GET /api/github/repos': [
+          { id: 21, fullName: 'acme/api', installationId: 7, account: 'acme' },
+        ],
+      })
+      show([stranded()], { repo: { id: 1, fullName: 'pat/tools' } }, fake.request)
+      fireEvent.click(screen.getByRole('button', { name: 'Add repositories' }))
+      const dialog = await screen.findByRole('dialog')
+      const old = await within(dialog).findByRole('checkbox', { name: /pat\/tools/ })
+      expect(old).toBeDisabled()
+      expect(old.closest('label')).toHaveTextContent('primary: changed in Settings')
+      expect(old.closest('label')).toHaveTextContent('reached through an App installed on acme, which cannot see it')
+    })
+
+    it('a repository of the same account that its App no longer lists is worded as that', async () => {
+      const fake = server({ 'GET /api/github/repos': [{ id: 2, fullName: 'octo/other', installationId: 7, account: 'octo', served: true, primary: true }] })
+      show([target({ id: 'tgt_9', primary: true, repositories: [{ id: 2, fullName: 'octo/other', primary: true }] }), target({ state: 'repo_unavailable', primary: false, repositories: [{ id: 1, fullName: 'octo/private-repo', primary: false }] })], {}, fake.request)
+      fireEvent.click(screen.getByRole('button', { name: 'Add repositories' }))
+      const old = await within(await screen.findByRole('dialog')).findByRole('checkbox', { name: /octo\/private-repo/ })
+      expect(old.closest('label')).toHaveTextContent('not among what GitHub lists for its App now: untick to stop serving it')
+    })
   })
 
   it('GitHub not answering for one account is worded as that, and the other rows stay as they are', () => {
