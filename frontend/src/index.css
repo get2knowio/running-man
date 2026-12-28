@@ -208,7 +208,8 @@ details[open] > .host-row { background: var(--surface-2); border-bottom: 1px sol
 .host-name { margin: 0; font-size: 13px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .host-kind, .host-worker { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .host-labels { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.host-capacity { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+/* The meter and its count stay on one line: with many slots it is the meter's segments that narrow, not the count that drops below. */
+.host-capacity { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px 8px; }
 .host-capacity-text { color: var(--ink-2); white-space: nowrap; }
 .host-state { display: flex; flex-wrap: wrap; gap: 2px; }
 .host-attention { color: var(--warning); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -224,8 +225,8 @@ details[open] > .host-row { background: var(--surface-2); border-bottom: 1px sol
  * coming, wanted, spare. A spare slot is a pale filled part of the track, never an outlined box: beside "0 busy" a row
  * of empty squares read as characters the font could not draw.
  */
-.slots { display: inline-flex; flex: none; gap: 1px; height: 8px; overflow: hidden; border-radius: 4px; background: var(--surface); box-shadow: 0 0 0 1px #d5dae1; }
-.slot { width: 12px; height: 8px; background: #e6e9ee; }
+.slots { display: inline-flex; flex: 0 1 auto; min-width: 0; gap: 1px; height: 8px; overflow: hidden; border-radius: 4px; background: var(--surface); box-shadow: 0 0 0 1px #d5dae1; }
+.slot { flex: 0 1 auto; width: 12px; min-width: 2px; height: 8px; background: #e6e9ee; }
 .slot-busy { background: var(--info); }
 .slot-idle { background: #3fa46c; }
 .slot-starting { background: repeating-linear-gradient(135deg, #e0a422 0 2px, #fff1cf 2px 4px); }
@@ -310,12 +311,16 @@ h3.section-title { font-size: 12.5px; }
   /* A host is two lines: its name and state, then what it is and what it holds. */
   .host-cols { display: none; }
   .host-row { grid-template-columns: 12px minmax(0, 1fr) auto auto; row-gap: 2px; padding: 6px 12px; }
-  /* What the host is — kind, system, architecture — is short and is shown whole: it wraps before it is cut off. */
-  .host-row > .host-kind { grid-column: 2 / 3; grid-row: 2; white-space: normal; overflow: visible; text-overflow: clip; }
-  .host-row > .host-capacity { grid-column: 3 / -1; grid-row: 2; justify-content: flex-end; }
+  /*
+   * What the host is — kind, system, architecture — is short and is shown whole, on a line of its own across the row:
+   * beside the meter it had only what the state and the contact left of the first column, and broke in two. It still
+   * wraps before it is cut off. The meter and its count follow on the next line.
+   */
+  .host-row > .host-kind { grid-column: 2 / -1; grid-row: 2; white-space: normal; overflow: visible; text-overflow: clip; }
+  .host-row > .host-capacity { grid-column: 2 / -1; grid-row: 3; }
   .host-row > .host-state { grid-column: 3; grid-row: 1; justify-content: flex-end; }
   .host-row > .host-contact { grid-column: 4; grid-row: 1; }
-  .host-row > .host-attention { grid-column: 2 / -1; grid-row: 3; }
+  .host-row > .host-attention { grid-column: 2 / -1; grid-row: 4; }
   .host-row > .host-attention:empty { display: none; }
   .host-body { padding: 10px 12px 12px; }
 }
