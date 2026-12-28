@@ -1,11 +1,12 @@
 /** A 002 database is opened by this release while its one runner is part-way (FR-040). */
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { migrate } from "../../src/db/schema";
+import { migrate, SCHEMA_VERSION } from "../../src/db/schema";
 import { hashSecret } from "../../src/secrets";
 import { nativeFacts } from "../../shared/verification.fixtures";
+import { parsePollRequest } from "../../shared/protocol";
 import type { Snapshot } from "../../shared/snapshot";
-import { createHarness, LINUX_ARM64, pairHosts, pollMac, reconcileMac, record, report, setCapacity, view } from "../support";
+import { createHarness, LINUX_ARM64, pairHosts, pollMac, reconcileMac, record, report, setCapacity, standInOf, view } from "../support";
 
 const TOKEN = "token-issued-by-002";
 const ID = "rnr_from002";
@@ -531,5 +532,75 @@ describe("the availability heartbeat after upgrading to a pool of hosts (008)", 
     await h.reconciler.tick();
     expect(h.github.dispatches).toMatchObject([{ workflowFile: FILE, ref: "main" }]);
     expect(((await h.json(h.operator("GET", "/api/state"))) as Snapshot).heartbeat).toMatchObject({ status: "ok", reason: null });
+  });
+});
+
+describe("upgrading from 0.7.0 to one-command host setup (009, 0.8.0)", () => {
+  /** What a 0.7.0 worker sends: no word about how it is installed. */
+  const poll070 = { workerVersion: "0.7.0", sessionId: "session-of-the-0-7-0-worker", maxRunners: 1, inventoryOk: true, runners: [] };
+  const ask = (h: ReturnType<typeof createHarness>, method: string, path: string, token: string, body?: unknown) =>
+    h.app.request(path, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+  test("there is no migration: the database 0.7.0 left is opened as it is, and 0.7.0 opens it again", () => {
+    // 0.7.0 left the database at migration 9, and that is still the last one.
+    expect(SCHEMA_VERSION).toBe(9);
+    const db = new Database(":memory:");
+    db.run("PRAGMA foreign_keys=ON");
+    migrate(db, 9);
+    db.run(
+      "INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, token_hash, paired_at, paired_by) VALUES ('host_1', 'rack', ?, 'NUC', 'x86', '24.04', 'x64', '0.7.0', ?, 1, 'alice')",
+      ["c".repeat(64), hashSecret(TOKEN)]
+    );
+    const everything = () => JSON.stringify([db.query("PRAGMA user_version").get(), db.query("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all(), db.query("SELECT * FROM hosts").all()]);
+    const before = everything();
+    migrate(db);
+    expect(everything()).toBe(before);
+    // Going back needs no copy of the data: a 0.7.0 server refuses only a database newer than its own migration 9.
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+  });
+
+  test("a host paired under 0.7.0 stays paired and is served as before by its unchanged worker; what is new is there for it without pairing again", async () => {
+    const h = createHarness();
+    const [host] = await pairHosts(h, ["linux-x64"]);
+    // The poll of a 0.7.0 worker is answered, and nothing is made up about how it is installed.
+    const res = await h.worker("/poll", poll070, host!.token);
+    expect(res.status).toBe(200);
+    const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
+    expect(shown.versions).toEqual({ server: "0.8.0" });
+    expect(shown.hosts[0]!.worker).toMatchObject({ version: "0.7.0", supported: true, match: false });
+    // The two requests 0.8.0 adds take the credential that was issued before it.
+    const hello = await ask(h, "GET", "/worker/v1/hello", host!.token);
+    expect(hello.status).toBe(200);
+    expect(await hello.json()).toMatchObject({ serverVersion: "0.8.0", hostId: host!.hostId, name: "host-a" });
+    expect(await (await ask(h, "POST", "/worker/v1/leave", host!.token, { action: "drain" })).json()).toEqual({ runners: 0, busy: [] });
+    // Draining for a removal is the drain the dashboard has: it is undone there, and the host is still paired.
+    expect(((await h.json(h.operator("GET", "/api/state"))) as Snapshot).hosts).toHaveLength(1);
+  });
+
+  test("a worker older than 0.8.0 still pairs with the code the dialog shows: the code is the same, only the line around it changed", async () => {
+    const h = createHarness();
+    const offer = await h.json(h.operator("POST", "/api/pairing", { name: "rack-02" }));
+    // The dialog's line by hand no longer carries the code as an argument, which a 0.8.0 worker refuses.
+    expect(offer.command).not.toContain(offer.token);
+    expect(offer.token).toStartWith("rmpair1.");
+    // What an older worker does with the code is unchanged: the same request, answered the same way.
+    const { code } = JSON.parse(Buffer.from(offer.token.split(".")[1], "base64url").toString());
+    const paired = await h.json(h.worker("/pair", { code, host: { ...standInOf("linux-x64", 0).description, workerVersion: "0.7.0" } }));
+    expect(paired.token).toStartWith("rmh_");
+    expect((await h.worker("/poll", poll070, paired.token)).status).toBe(200);
+    expect(((await h.json(h.operator("GET", "/api/state"))) as Snapshot).hosts.map((host) => host.name)).toEqual(["rack-02"]);
+  });
+
+  test("a poll that says how the worker is installed is taken, whatever it says there; an older server or a malformed report changes nothing else", async () => {
+    const h = createHarness();
+    const [host] = await pairHosts(h, ["linux-x64"]);
+    const managed = { layout: "managed", service: "managed", asset: "running-man-worker-linux-x64", selfUpdate: true };
+    for (const install of [managed, { layout: "manual", service: "none", selfUpdate: false, reason: "layout_not_managed" }, { layout: "elsewhere" }, "managed", null]) {
+      const res = await pollMac(h, host!.token, 1, [], { install });
+      expect(res).toMatchObject({ command: expect.anything() });
+    }
+    expect(parsePollRequest({ ...poll070, install: managed })!.install).toEqual(managed as never);
+    expect(parsePollRequest({ ...poll070, install: { layout: "elsewhere" } })!.install).toBeNull();
+    expect(parsePollRequest(poll070)!.install).toBeNull();
   });
 });

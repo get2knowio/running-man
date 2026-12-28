@@ -55,8 +55,15 @@ What then happens, in fourteen numbered steps it prints as it goes:
 > to the group.
 
 Run the same line — or just `running-man-worker setup` — again at any time: it repairs what is
-missing and never pairs twice. A machine that was paired by hand keeps its pairing; setup moves it
-to the service user. A refusal leaves nothing half-installed and says why.
+missing and never pairs twice. A refusal leaves nothing half-installed and says why.
+
+**A machine that was paired by hand** keeps its pairing; setup moves it to the service user. Run
+`running-man-worker setup` (the 0.8.0 worker, no code) **as the user that paired it**, and drain
+the host first: setup refuses while a runner is running there, because the worker is stopped for
+the move. If a unit named `running-man-worker.service` is there and the pairing is not in your own
+home, setup refuses rather than pair the machine a second time, and says what to do. An earlier
+program at `/usr/local/bin/running-man-worker` is left where it is and named; remove it and run
+setup again, so that the name starts the managed program.
 
 Afterwards:
 
@@ -88,10 +95,17 @@ sudo -u running-man running-man-worker update rollback
 
 `update` downloads the worker of that version from the GitHub release, checks it against the
 release's `SHA256SUMS` and against the checksum your server was built with, runs it once, and
-switches only while the host holds no runner (`--wait` waits). The previous version is kept: if the
-new worker does not start three times, or is not accepted by the server within minutes, the
-previous one is put back by itself. `--to <x.y.z> [--sha256 <hex>]` names a version by hand.
-The server never sends the worker or an address to fetch it from.
+switches only while the host holds no runner (`--wait` waits). The running worker then starts again
+by itself, at its next contact with the server, **and not while it holds a runner**: no runner is
+ended for an update or for `update rollback`; it says that it is waiting. The previous version is
+kept: if the new worker does not start three times, or is not accepted by the server within
+minutes of its start, the previous one is put back by itself. `--to <x.y.z> [--sha256 <hex>]` names
+a version by hand. The server never sends the worker or an address to fetch it from.
+
+A mirror of the release is named for one command, in that command's environment, and the worker
+says that it fetches from there; `sudo` does not pass your environment on, so write it after it:
+`sudo -u running-man env RUNNING_MAN_RELEASE_BASE=https://… running-man-worker update`. Nothing
+remembers the address.
 
 ### Remove
 
@@ -103,6 +117,11 @@ Drains the host, waits for its job, unpairs it at the server, stops the service,
 program, the service, the pairing, the runner images the worker used and the `running-man` user —
 and nothing else: not Docker, not its group, not other containers. `--now` does not wait: it names
 the running jobs and asks before ending them. `--keep-images` leaves the images.
+
+When the server cannot be asked — it is unreachable, or the host was already revoked there — the
+worker looks at the machine instead: with no runner running it goes on, and says that the host is
+still to be revoked in the dashboard; with one running it stops and names it, and only `--now`
+with the typed confirmation ends it.
 
 ## Limits
 

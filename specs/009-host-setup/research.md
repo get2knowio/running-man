@@ -93,7 +93,7 @@ It needs `curl` or `wget`, `sha256sum` or `shasum`, `mktemp`, `uname`, `sh`. The
 
 **Where downloads come from.** `github.com` redirects release downloads to a second GitHub host (read; the name has changed over the years, so the guides say "where GitHub serves release downloads from" and name what `curl -v` shows). A host's firewall must allow both.
 
-**A fork or a mirror.** The script and the worker read the base address from a constant. The script accepts `RUNNING_MAN_RELEASE_BASE` (HTTPS only, or loopback for tests); the worker remembers it in its install record for later updates. It is set on the host by the host's administrator and **never by the server**.
+**A fork or a mirror.** The script and the worker read the base address from a constant. The script accepts `RUNNING_MAN_RELEASE_BASE` (HTTPS only, or loopback for tests); the worker reads the same variable from the environment of whoever runs `update`, says in its output that it fetches from there, and **stores it nowhere** (as built, after review: the install record belongs to the service account, and a base written there would be honoured silently by a later step). It is set on the host by the host's administrator and **never by the server**.
 
 ## R3 — Old mini PCs: which processors the Linux x64 worker runs on
 

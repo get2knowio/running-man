@@ -203,6 +203,30 @@ Checked tasks are built and tested. Where a task named a file or a shape and the
 - `remove --now` asks for a typed confirmation and has no test that drives it with a busy runner on the machine side (the server's side has one).
 - A release base other than the project's (`RUNNING_MAN_RELEASE_BASE`) is not carried across `sudo` into `install.json`; a host on a mirror names it again at `update`, or uses `--from`.
 
+### Changed by the review before the pull request (after the merge of 0.7.0)
+
+What the independent review changed in increment A, each with a test that fails without it. Where a line above says something else, this is what is built.
+
+- **T032, T043** — `no_contact` and `credential_unreadable` now have tests that run the service's start end to end (`worker/lifecycle/update.test.ts`). The vectors gained a glossary (`protocol/host-lifecycle/glossary.json`) that defines every word a scenario uses, and three refusals; contract §7 now lists what exists and names what the vectors do not cover.
+- **T045** — a managed install's report is asserted as the server parses it from a poll (`tests/integration/upgrade.test.ts`).
+- **T053** — there is an upgrade case for 0.7.0 → 0.8.0: no migration, a 0.7.0 worker's poll, the two new requests with a credential issued before, pairing by an older worker.
+- `remove --now` has tests with a busy runner on the machine side and as the server names it. **`remove` no longer ends a runner unasked when the server cannot be asked** (FR-053): it looks at the machine, and refuses with `busy_declined` unless `--now` is confirmed.
+- **`RUNNING_MAN_RELEASE_BASE`** is honoured only from the environment of the command that fetches (`install.sh`, `update`), is said in the output, and is stored nowhere; `install.json` no longer has `releaseBase` and is never read for it.
+- **FR-049, the restart after `update` and `update rollback`** — the running worker starts again only at a contact at which the machine holds no running runner; the update's clock starts at that restart. Before, the restart ended the runners the host held.
+- **Interrupted updates** — a record written before the switch that never happened, and a confirmation whose record was not written, are settled at the next start; before, the first left `update_in_progress` for good.
+- `update --to` is validated before any path is made of it.
+- **What the administrator acts on from `install.json`** (which the service account can write): the account's name is checked as a user name before it reaches a unit or a path, and `remove` deletes an account only if it is one as setup makes them.
+- The file that tells the first part that rights were given (`--marker`) is created exclusively, never written through.
+- `privileges` is one record, not two.
+- **Adoption** refuses while a runner is running (contract §2, the adoption column), and where a unit written by hand has its pairing in another account's home, instead of pairing the machine a second time. A program that a by-hand install left at `/usr/local/bin/running-man-worker` is said, not silently kept as what the name starts. The link is put back by a repair.
+- An unexpected error before the pairing undoes what the run created, as a refusal does (contract §6); before, the account stayed and the next run refused it as someone else's.
+- Without `sudo`, the command named for the administrator is the whole `setup`, not its inner part, and never a path in the script's deleted download.
+- `POST /worker/v1/leave`: a leaving host's unconfirmed registrations are withdrawn as a revoked host's are, and the cloud switch's state is derived again.
+- `install.sh`: cleans up when interrupted (dash does not run the EXIT trap on a signal); an https release is fetched over https only; thirty seconds to connect.
+- Release workflows: see `docs/releasing.md`, "If a run fails".
+
+What the review left open, as design questions for the owner, is in the review's report and not in the code.
+
 ---
 
 # Increment B — update from the dashboard

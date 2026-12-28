@@ -75,7 +75,7 @@ A test starts every new command against a recording command runner and asserts t
 | `/opt/running-man/` | `running-man`, `0755` | the program root |
 | `/opt/running-man/versions/<v>/running-man-worker` | `running-man`, `0755` | one per kept version (at most two after a confirmed update) |
 | `/opt/running-man/current`, `known-good` | links | what runs; what last had an accepted contact |
-| `/opt/running-man/install.json` | `running-man`, `0644` | layout version; the account and whether setup created it; the unit's path; the release base if not the default; when and by which version |
+| `/opt/running-man/install.json` | `running-man`, `0644` | layout version; the account and whether setup created it; the unit's path; when and by which version. Never a release base: that is only ever the environment of a command (`RUNNING_MAN_RELEASE_BASE`), and is said when used |
 | `/var/lib/running-man/` | `running-man`, `0700` | the account's home |
 | `/var/lib/running-man/.config/running-man/` | `running-man`, `0700` | `worker.json` (`0600`, the credential), `limits.json`, `resources.json`, the journal, `run.lock`, `update.json`, `pulled-images.json`, `remote-settings.json` |
 | `/etc/systemd/system/running-man-worker.service` | `root`, `0644` | the unit (research R6 has its text) |

@@ -23,7 +23,7 @@ If `main` has gained a migration before an increment starts, that increment take
 
 | File | Holds | Secret |
 | --- | --- | --- |
-| `install.json` (program root) | layout version (`1`); `account` and `createdAccount`; `addedToGroup`; `unit` path; `releaseBase` if not the default; `installedAt`; `installedBy` (version) | no |
+| `install.json` (program root) | layout version (`1`); `account` and `createdAccount`; `addedToGroup`; `unit` path; `installedAt`; `installedBy` (version) | no |
 | `update.json` (state directory) | the one update in flight or last ended: `id`, `from`, `to`, `state`, `switchedAt`, `starts`, `cause`, `reported` | no |
 | `pulled-images.json` (state directory) | image ids the worker pulled, for removal | no |
 | `versions/<v>/`, `current`, `known-good` (program root) | the programs and the two pointers | no |

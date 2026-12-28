@@ -44,6 +44,12 @@ describe("versions", () => {
     expect(supportsReconcile("0.6.1")).toBe(true);
   });
 
+  test("0.8.0 asks nothing of the workers that are there: no migration, the least worker served does not move, and server and workers go in either order", () => {
+    // One-command host setup (009) adds two requests to the worker interface and one optional part to a poll; an older worker sends neither.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(supportsReconcile("0.7.0")).toBe(true);
+  });
+
   test("0.6.2 changes how the web app looks and nothing else: nothing on the wire, no migration", () => {
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
     expect(supportsReconcile("0.6.1")).toBe(true);

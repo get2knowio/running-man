@@ -135,7 +135,9 @@ From 0.6.0, and only when an operator turns it on, Running Man dispatches one wo
   published so that the repository's releases can be made immutable.
 - **The server never tells a host where to download from.** `update` takes a version and a
   checksum; the address is the project's release, fixed in the worker. A host's administrator can
-  point one host elsewhere (`RUNNING_MAN_RELEASE_BASE`, HTTPS only); the server cannot.
+  point one command elsewhere (`RUNNING_MAN_RELEASE_BASE` in that command's own environment, HTTPS
+  only); the worker says so when it does, stores the address nowhere, and takes it from no file. The
+  server cannot.
 - **Downloading and verifying run without privileges.** Administrator rights are asked for once,
   after the worker has said what for: the service user, the program directory, the service.
 - **The pairing code is never an argument of any program and is never printed**; it reaches the
