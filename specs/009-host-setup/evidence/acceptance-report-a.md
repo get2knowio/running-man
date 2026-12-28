@@ -1,6 +1,6 @@
 # Acceptance Report A: One Command to Add, Repair and Remove a Host (increment A)
 
-> **Summary: NOT YET ACCEPTED.** Increment A is designed and not implemented. No acceptance run on real machines has been carried out: every live row below reads **LIVE VALIDATION PENDING**. No simulated row stands in for a live one.
+> **Summary: NOT YET ACCEPTED.** Increment A is implemented (release 0.8.0) and has not been run on a real host. No acceptance run on real machines has been carried out: every live row below reads **LIVE VALIDATION PENDING**. No simulated row stands in for a live one.
 
 Status values: `PASSED` · `FAILED` · `BLOCKED` (could not be carried out — give the reason) · `PENDING` (not yet attempted). A row is **live** if it was observed on real machines against a published release and GitHub, and **simulated** if it comes from the automated suite running against stand-ins.
 
@@ -92,6 +92,26 @@ On one Linux x86-64 container (root; AVX2; no `systemd` running), with a **real 
 What this did **not** exercise: `systemd` itself — the unit's directives (`KillMode`, `Restart`, `ProtectSystem`, `ProtectHome`, `ReadWritePaths`, `SupplementaryGroups`), `enable` at boot, a restart of the machine, the journal — a password prompt of `sudo`, a real GitHub release, a real GitHub repository, a job, a Mac, ARM64, a CPU without AVX2. `systemd-analyze verify` read the generated unit without complaint beyond the two program paths not existing; that is a syntax check.
 
 `KillMode=process` is kept from the design. Its reasoning is from `systemd`'s documented behaviour as this session remembers it (`systemd.kill(5)`: with `process`, only the main process is signalled on stop, and remaining processes of the unit are left running) — the manual pages were not available in the sandbox and nothing was observed. Whether a job really survives a worker crash under it, and whether `systemd` logs its warning about left-over processes, are for the live checks.
+
+### Run again by the review on 2026-12-28 — the same sandbox, after the merge of 0.7.0
+
+Again one Linux x86-64 container with **no `systemd` running**. Real: `dash` as `sh`, `curl`, `sha256sum`, `sudo`, `useradd`, `usermod`, `userdel`, `runuser`, `dockerd` 29.10.2 (started by hand), the compiled worker, the server over HTTP on loopback. **Stand-ins**: a file server on loopback for the GitHub release (the line's address replaced, and `RUNNING_MAN_RELEASE_BASE` set); the test suite's fake GitHub behind the server; the directory `/run/systemd/system` made by hand; and **a shell script in place of `systemctl`**, which this time also did what `Restart=on-failure` with `RestartSec=5` does, and applied none of the unit's sandboxing.
+
+| What ran | Result |
+| --- | --- |
+| The dashboard's line as an ordinary user, the machine as it is | refused at step 1, `no_service_manager`; no temporary directory left |
+| The same with `sudo` needing a password and no terminal | steps 1–6, then `privileges_declined` as **one** record; nothing created; no temporary directory left |
+| The same with `sudo` working (a `NOPASSWD` rule: **no password prompt was exercised**) | all fourteen steps; the user was not added to the `docker` group and has no pairing in its home; `/opt/running-man` and the pairing belong to `running-man`, `worker.json` is `0600`, the home `0700` |
+| The line again, with a new code, as the user and as root | everything `already`; one host at the server; the code not used |
+| A release with one byte of the worker changed; one with the checksum file changed to match | `checksum_mismatch`; `server_checksum_mismatch`; nothing run, no temporary directory left |
+| The line with the script's stated checksum changed; without `curl` and `wget`; without `sha256sum` | the line stops before `sh`; `download_failed`; step 4 `failed` |
+| `update --to 0.8.1` as the service account, the release named in the environment | seven steps, the address said; the running worker ended with 75, was started again by the stand-in, and confirmed |
+| `update --to 0.8.2`, then the pairing file made unreadable, then the service started | first attempt (before the fix this found): an uncaught error and a trace, put back by the guard on the third start as `did_not_start`. After the fix: put back at the first start as `credential_unreadable`, exit 75, the previous version runs once the file is readable |
+| `update --to 0.8.2`, then the server process stopped (`SIGSTOP`), then the service started | the new worker retried for three minutes and eight seconds, put the previous version back as `no_contact`, ended with 75, and the previous version ran; no further restart |
+| `sudo running-man-worker remove` as the user | nine steps; the host gone at the server; the account, program, unit and state gone; the one runner image the worker pulled removed, two other images and the `docker` group left |
+| `systemd-analyze verify` on the unit setup wrote | exit 0, nothing said |
+
+None of this is a live check: every row of section 2 stays **LIVE VALIDATION PENDING**.
 
 ## 4. Findings and corrections
 
