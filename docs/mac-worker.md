@@ -12,6 +12,31 @@ them ([runner hosts](./hosts.md), [Linux worker](./linux-worker.md)): one worker
 per machine, many machines. A Mac that is not Apple Silicon is refused. Each
 host's maximum is set on that host, with `running-man-worker limit`.
 
+## The short way: one command (from 0.8.0)
+
+On the dashboard choose **Pair a runner host**, switch to **macOS**, and paste the line into
+Terminal on the Mac. It fetches the setup script from this project's GitHub release, checks it
+against the SHA-256 your server states (`shasum -a 256 -c -`), and runs it. The script downloads
+the worker, verifies it against the release's `SHA256SUMS` and your server's, and starts
+`running-man-worker setup`, which:
+
+- puts the program in `~/Library/Application Support/running-man` and signs it ad hoc;
+- pairs — the credential goes into your login Keychain;
+- sets the limits it proposes from what Docker has, never more;
+- installs the login service.
+
+It needs **no password**. The pairing code is handed to the worker on standard input: it is never
+an argument and never printed. Run it again and it repairs; it never pairs twice.
+
+**After a restart the worker starts when you log in**, not before: it is a login service. A Mac
+that must serve without anyone logged in is not supported yet; set the Mac to log in automatically
+if you need that.
+
+`running-man-worker update`, `update status`, `update rollback` and `running-man-worker remove`
+work as on Linux ([Linux guide](./linux-worker.md#update)), without `sudo`.
+
+The numbered sections below are the same thing by hand.
+
 ## Prerequisites
 
 - An Apple Silicon Mac, awake and logged in while it should take work.
@@ -62,11 +87,22 @@ and a label there; left empty, it takes the Mac's own name and a free label —
 then paste the command it shows:
 
 ```sh
-running-man-worker pair 'rmpair1....'
+running-man-worker pair        # asks for the code; it is not shown as you paste it
 ```
 
 The code works once and expires after 10 minutes. Add `--ca-cert <file>` if your
-server uses a private certificate authority. The command prints the label this
+server uses a private certificate authority. From a script, pipe the code in
+instead: `running-man-worker pair --code-stdin < file-with-the-code`.
+
+**The code is never typed after the command.** From 0.8.0
+`running-man-worker pair '<code>'` — the form of releases before 0.8.0 — is refused before
+anything is sent: an argument can be read by other users of the Mac while the
+command runs, and is kept in the shell's history. The worker does not use the
+code and does not repeat it; treat that code as exposed and ask the dashboard
+for a new command, which makes the old one stop working. A server older than
+0.8.0 still shows the old line in its dialog: with a 0.8.0 worker, run
+`running-man-worker pair` and paste only the code (the part that begins
+`rmpair1.`). The command prints the label this
 host's runners carry. A Mac that is already paired with this server is refused,
 naming the host it is paired as: unpair that one first.
 

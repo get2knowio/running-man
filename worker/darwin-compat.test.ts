@@ -20,7 +20,25 @@ const ADDED_OUTPUT = [
   /^out\| Offers: (linux\/arm64\/docker-container|nothing|nothing \(this machine and its engine cannot run a runner natively\)|unknown \(the engine did not answer\))$/,
   // `pair`: the label the server gave this host's runners.
   /^out\| Its runners carry the label [A-Za-z0-9._-]+\.$/,
+  // 0.8.0 (009), `status`: how the worker is installed and whether it can replace itself.
+  /^out\| Installed: by hand \(not in the managed layout\)$/,
+  /^out\| Runs: \d+\.\d+\.\d+ · known-good: none$/,
+  /^out\| Can update itself: no — installed by hand; run the setup command once, it keeps the pairing$/,
+  // 0.8.0 (009), the usage text: the three lifecycle commands.
+  /^  running-man-worker (setup|remove|update) /,
 ];
+/**
+ * Lines 0.8.0 says differently on purpose (009 FR-023): the usage text no longer shows the pairing
+ * token as an argument, because an argument is readable in the process list and kept in the shell's
+ * history. From 0.8.0 the worker refuses a code given that way; the transcript's `pair <pairing>`
+ * sections hand it the code to read instead, and must say and exit with what 0.5.1 did.
+ */
+const REWORDED = new Map([
+  [
+    "  running-man-worker pair '<token>' [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]",
+    "  running-man-worker pair [--code-stdin] [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]",
+  ],
+]);
 /** Commands 0.6.0 may run on a Mac that 0.5.1 did not. */
 const ADDED_COMMANDS = new Set(["uname -s"]);
 
@@ -110,7 +128,9 @@ describe("the worker on macOS, against what 0.5.1 printed and ran", async () => 
   test("every line an operator reads is word for word what it was; only the listed lines are new", () => {
     const added = spoken(now).filter((line) => ADDED_OUTPUT.some((pattern) => pattern.test(line)));
     const kept = spoken(now).filter((line) => !ADDED_OUTPUT.some((pattern) => pattern.test(line)));
-    expect(kept).toEqual(spoken(recorded));
+    expect(kept).toEqual(spoken(recorded).map((line) => REWORDED.get(line) ?? line));
+    // The reworded line was there to reword, in every usage text.
+    expect(spoken(recorded).filter((line) => REWORDED.has(line)).length).toBeGreaterThan(0);
     // The additions are there, so the comparison above is not empty of meaning.
     expect(added.length).toBeGreaterThan(30);
   });

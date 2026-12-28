@@ -7,6 +7,7 @@ import { AppError, githubUnavailable, type Core } from "../core/context";
 import { buildRunnerRecord, buildSnapshot } from "../core/snapshot";
 import { retryCleanup, stopRunner } from "../core/start";
 import { setDesired, setHostDraining } from "../core/capacity";
+import { readManifest, setupOffer } from "../core/setup-command";
 import { isLaunchable, offeringState, offeringStates } from "../core/offerings";
 import { buildEvidence, buildPoolEvidence, buildQualificationEvidence } from "../core/evidence";
 import { retryHeartbeat, setHeartbeat } from "../core/heartbeat";
@@ -461,7 +462,16 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     const token = encodePairingToken({ url: core.config.workerUrl, code });
     const flag = core.config.workerUrl.startsWith("http://") ? " --allow-insecure-loopback" : "";
     core.log.info("pairing_started");
-    const offer: PairingOffer = { command: `running-man-worker pair '${token}'${flag}`, token, expiresAt, name, deploymentLabel, extraLabels };
+    // The token is never part of a command's arguments (009 FR-023): the worker reads it at a prompt or from standard input.
+    const offer: PairingOffer = {
+      command: `running-man-worker pair${flag}`,
+      setup: setupOffer(readManifest(core.config.releaseManifest), { token, workerUrl: core.config.workerUrl }),
+      token,
+      expiresAt,
+      name,
+      deploymentLabel,
+      extraLabels,
+    };
     c.header("Cache-Control", "no-store");
     return c.json(offer, 201);
   });

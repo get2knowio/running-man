@@ -1,0 +1,64 @@
+{
+  "name": "update.ok",
+  "procedure": "update",
+  "given": [
+    "linux",
+    "x64",
+    "managed-host",
+    "user:service",
+    "release:next"
+  ],
+  "command": [
+    "update",
+    "--to",
+    "<next>",
+    "--sha256",
+    "<sha256 of the next worker>",
+    "--from",
+    "<release>"
+  ],
+  "token": false,
+  "exit": 0,
+  "steps": [
+    {
+      "id": "U1",
+      "step": "able",
+      "result": "done"
+    },
+    {
+      "id": "U2",
+      "step": "fetch",
+      "result": "done"
+    },
+    {
+      "id": "U3",
+      "step": "verify",
+      "result": "done"
+    },
+    {
+      "id": "U4",
+      "step": "selftest",
+      "result": "done"
+    },
+    {
+      "id": "U5",
+      "step": "quiesce",
+      "result": "done"
+    },
+    {
+      "id": "U6",
+      "step": "switch",
+      "result": "done"
+    },
+    {
+      "id": "U7",
+      "step": "restart",
+      "result": "done"
+    }
+  ],
+  "after": [
+    "current:next",
+    "known-good:this",
+    "restart-requested"
+  ]
+}

@@ -14,6 +14,115 @@ run under emulation.
 > x86-64 machine and, for ARM64, against output written by hand from the
 > kernel's documented format.
 
+## The short way: one command (from 0.8.0)
+
+On the dashboard choose **Pair a runner host**, then paste the line it shows into a
+terminal on the machine, **as yourself** — not as root, and without opening a shell
+as another user:
+
+```sh
+d=$(mktemp -d) && curl -fsSL -o "$d/install.sh" https://github.com/get2knowio/running-man/releases/download/v<version>/install.sh \
+  && echo "<sha256 of install.sh>  $d/install.sh" | sha256sum -c - >/dev/null \
+  && RUNNING_MAN_SUMS=<sha256 of SHA256SUMS> RUNNING_MAN_PAIR='<pairing code>' sh "$d/install.sh"
+```
+
+| Part | Does |
+| --- | --- |
+| `d=$(mktemp -d)` | a private temporary directory |
+| `curl … install.sh` | fetches the setup script of your server's version **from this project's GitHub release**. Your Running Man server sends nothing that is run |
+| `echo "<sha256>  …" \| sha256sum -c -` | checks the script against the SHA-256 your server states; the script runs only if it matches |
+| `RUNNING_MAN_SUMS=…` | the SHA-256 of the release's `SHA256SUMS` as your server's image has it: the worker must match the release **and** your server |
+| `RUNNING_MAN_PAIR='…'` | the one-time pairing code. The script hands it to the worker on standard input. It is never an argument of any program and is never printed. The line itself, like any typed line, stays in your shell's history, with a code that has been used by then; the dialog's **Without the code in the command** asks for the code on the machine instead |
+| `sh "$d/install.sh"` | runs the script |
+
+What then happens, in fourteen numbered steps it prints as it goes:
+
+1. **As you, with no administrator rights**: the script measures the machine (operating system,
+   processor, `systemd`), picks the worker built for it — `running-man-worker-linux-x64` where the
+   processor has AVX2, `running-man-worker-linux-x64-baseline` where it does not,
+   `running-man-worker-linux-arm64` on ARM64 — downloads it and `SHA256SUMS`, verifies both, and
+   runs the verified worker once.
+2. The worker says what it needs administrator rights for, and **asks once** (`sudo`).
+3. **As the administrator**: it creates a user of its own, `running-man`, which cannot log in, and
+   adds it to the `docker` group; puts the program in `/opt/running-man`; installs a `systemd`
+   service that starts at boot.
+4. **As `running-man`**: it asks the container engine what the machine has, pairs, and sets the
+   limits it proposes from that measurement — never more than the machine has.
+
+> **The `docker` group is root.** Anyone who can use Docker on a machine can take control of that
+> machine. The worker's user is in that group because starting runners needs it. Use the machine
+> for runners only, and treat the `running-man` user as you would treat root. You are **not** added
+> to the group.
+
+Run the same line — or just `running-man-worker setup` — again at any time: it repairs what is
+missing and never pairs twice. A refusal leaves nothing half-installed and says why.
+
+**A machine that was paired by hand** keeps its pairing; setup moves it to the service user. Run
+`running-man-worker setup` (the 0.8.0 worker, no code) **as the user that paired it**, and drain
+the host first: setup refuses while a runner is running there, because the worker is stopped for
+the move. If a unit named `running-man-worker.service` is there and the pairing is not in your own
+home, setup refuses rather than pair the machine a second time, and says what to do. An earlier
+program at `/usr/local/bin/running-man-worker` is left where it is and named; remove it and run
+setup again, so that the name starts the managed program.
+
+Afterwards:
+
+```sh
+sudo -u running-man running-man-worker status      # the pairing is that user's
+sudo running-man-worker service status             # or: systemctl status running-man-worker
+sudo running-man-worker service logs               # or: journalctl -u running-man-worker
+```
+
+Options go in `RUNNING_MAN_SETUP_ARGS`, before `sh`: `--max <1-8>`, `--cpus <n>`, `--memory <size>`
+in place of the proposal, `--account <name>` for another user name, `--json` for one record a step.
+`RUNNING_MAN_CA_CERT=<file>` names a private certificate authority. If you would rather not have
+the code in the line you paste, the dialog has a form without it: the worker then asks for the
+code and does not show it.
+
+The pasted line puts the code in the environment of the script's own process, which you and root
+can read while it runs; it is not in any program's arguments, so other users' `ps` does not show it.
+It works once and expires after ten minutes.
+
+**No `systemd`, or you want to do it by hand?** The numbered sections below still work.
+
+### Update
+
+```sh
+sudo -u running-man running-man-worker update            # to your server's version
+sudo -u running-man running-man-worker update status
+sudo -u running-man running-man-worker update rollback
+```
+
+`update` downloads the worker of that version from the GitHub release, checks it against the
+release's `SHA256SUMS` and against the checksum your server was built with, runs it once, and
+switches only while the host holds no runner (`--wait` waits). The running worker then starts again
+by itself, at its next contact with the server, **and not while it holds a runner**: no runner is
+ended for an update or for `update rollback`; it says that it is waiting. The previous version is
+kept: if the new worker does not start three times, or is not accepted by the server within
+minutes of its start, the previous one is put back by itself. `--to <x.y.z> [--sha256 <hex>]` names
+a version by hand. The server never sends the worker or an address to fetch it from.
+
+A mirror of the release is named for one command, in that command's environment, and the worker
+says that it fetches from there; `sudo` does not pass your environment on, so write it after it:
+`sudo -u running-man env RUNNING_MAN_RELEASE_BASE=https://… running-man-worker update`. Nothing
+remembers the address.
+
+### Remove
+
+```sh
+sudo running-man-worker remove
+```
+
+Drains the host, waits for its job, unpairs it at the server, stops the service, and removes the
+program, the service, the pairing, the runner images the worker used and the `running-man` user —
+and nothing else: not Docker, not its group, not other containers. `--now` does not wait: it names
+the running jobs and asks before ending them. `--keep-images` leaves the images.
+
+When the server cannot be asked — it is unreachable, or the host was already revoked there — the
+worker looks at the machine instead: with no runner running it goes on, and says that the host is
+still to be revoked in the dashboard; with one running it stops and names it, and only `--now`
+with the typed confirmation ends it.
+
 ## Limits
 
 - **A remote Linux machine needs this worker installed on it.** The server never
@@ -102,13 +211,26 @@ run takes a while.
 ## 3. Pair
 
 On the dashboard choose **Pair a runner host**, set a name and a label if you
-want to, and paste the command it shows:
+want to, open **A worker that is already on the machine**, run the command it shows, and
+paste the code when the worker asks. The code is not shown as you paste it and is never
+part of a command line:
 
 ```sh
-running-man-worker pair 'rmpair1....'
+running-man-worker pair
 ```
 
-Add `--ca-cert <file>` if your server uses a private certificate authority.
+Add `--ca-cert <file>` if your server uses a private certificate authority. From a
+script, pipe the code in instead: `running-man-worker pair --code-stdin < file-with-the-code`.
+
+**The code is never typed after the command.** From 0.8.0
+`running-man-worker pair '<code>'` — the form of releases before 0.8.0 — is refused before
+anything is sent: an argument can be read by other users of the machine while the
+command runs, and is kept in the shell's history. The worker does not use the code
+and does not repeat it; treat that code as exposed and ask the dashboard for a new
+command, which makes the old one stop working. `setup` refuses a code typed after
+it the same way. A server older than 0.8.0 still shows the old line in its dialog:
+with a 0.8.0 worker, run `running-man-worker pair` and paste only the code (the
+part that begins `rmpair1.`).
 
 **Pair as the user the worker will run as.** The credential is stored in the
 home of whoever runs `pair`, and `run` reads it from the home of whoever runs
@@ -117,7 +239,7 @@ home of whoever runs `pair`, and `run` reads it from the home of whoever runs
 ```sh
 sudo -iu runningman
 running-man-worker check
-running-man-worker pair 'rmpair1....'
+running-man-worker pair
 ```
 
 Paired as yourself or as root, the service finds no pairing and says the machine
@@ -173,7 +295,8 @@ systemctl status running-man-worker
 journalctl -u running-man-worker -f        # what it is doing
 ```
 
-`running-man-worker service …` prints this pointer on Linux and changes nothing.
+On a host set up with `running-man-worker setup` the unit is written for you and
+`sudo running-man-worker service …` manages it. Where there is no `systemd` it says so and changes nothing.
 
 After the unit, the engine or the machine restarts, the worker tells the server
 what is really there before anything is started, exactly as on a Mac
@@ -258,7 +381,11 @@ CPU, has no AVX2: use the [baseline build](#1-get-the-worker).
 | Command | Does |
 | --- | --- |
 | `running-man-worker check [--image <ref>] [--json]` | Measures the machine and says what it offers |
-| `running-man-worker pair '<token>'` | Pairs this machine, once |
+| `running-man-worker setup` | Installs, pairs and starts the service; run again, repairs ([the short way](#the-short-way-one-command-from-080)) |
+| `running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--wait]` · `update status` · `update rollback` | Moves a managed host to a published version, verified; says what happened; goes back |
+| `running-man-worker remove [--now] [--keep-images]` | Drains, unpairs and removes what setup made |
+| `sudo running-man-worker service install\|uninstall\|start\|stop\|status\|logs` | The `systemd` service of a managed host |
+| `running-man-worker pair` | Pairs this machine, once; asks for the code, or reads it from standard input with `--code-stdin`. A code typed after `pair` (or after `setup`) is refused and not used |
 | `running-man-worker run` | Serves until stopped |
 | `running-man-worker status` | Pairing, last contact, the maximum, what each runner is given, what it offers |
 | `running-man-worker limit [<1-8>]` | Shows or sets this host's maximum |
@@ -269,6 +396,8 @@ CPU, has no AVX2: use the [baseline build](#1-get-the-worker).
 | `running-man-worker unpair` | Forgets the pairing on this machine |
 
 ## Remove
+
+A host set up with the one command: `sudo running-man-worker remove` ([above](#remove)). By hand:
 
 1. Dashboard: **Drain** the host, wait for **drained**, then **Unpair** it.
 2. On the machine:

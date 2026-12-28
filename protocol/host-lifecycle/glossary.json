@@ -1,0 +1,49 @@
+{
+  "given": {
+    "linux": "The machine runs Linux (`uname -s` says `Linux`).",
+    "macos": "The machine runs macOS on Apple Silicon, in a native terminal.",
+    "x64": "`uname -m` says `x86_64`; the processor's flags include the baseline flags and `avx2`.",
+    "arm64": "`uname -m` says `arm64` (macOS) or `aarch64` (Linux).",
+    "systemd": "`/run/systemd/system` is a directory: systemd is the service manager.",
+    "engine": "`docker` is on the PATH; the engine is local, native, and answers root and members of the `docker` group; the `docker` group exists.",
+    "user:operator": "The command is typed by an ordinary user (uid 1000) who is not in the `docker` group.",
+    "user:root": "The command is typed by the administrator (uid 0).",
+    "user:service": "The command is run as the service account, as the service itself would.",
+    "sudo": "`sudo` is installed and gives this user rights when asked.",
+    "sudo-declines": "`sudo` is installed and refuses this user.",
+    "account-of-that-name": "An account named `running-man` exists that setup did not create: its home is `/home/running-man`.",
+    "managed-host": "Setup has already been run here, as the administrator, with a code the server accepted: the machine is a paired, managed host whose service is running.",
+    "paired-by-hand": "The typing user ran `pair` before, and may use the engine: the pairing is in that user's own configuration directory, and nothing else of Running Man is installed.",
+    "unit-by-hand": "A unit file of the service's name exists that setup did not write, and the service it defines is active; there is no install record, and no pairing in the typing user's home.",
+    "runner-running": "The engine holds one running container that carries Running Man's labels.",
+    "revoked-at-server": "The server has revoked this host: it refuses the host's credential.",
+    "release:next": "A directory holds the next version's worker for this machine and a `SHA256SUMS` that lists it.",
+    "release:tampered": "As `release:next`, but the worker's bytes are not the ones `SHA256SUMS` lists."
+  },
+  "after": {
+    "account": "The service account `running-man` exists and is a member of the `docker` group.",
+    "program": "`current/running-man-worker` exists under the program root.",
+    "paired-as-account": "A pairing is stored in the service account's configuration directory.",
+    "pairing-in-operator-home": "The pairing made by hand is still in the typing user's configuration directory.",
+    "unit-enabled": "The service's unit is enabled.",
+    "unit-active": "The service is active.",
+    "unit-by-hand-kept": "The unit file holds the bytes it held before, the service is still active, and no command of the service manager was run.",
+    "login-service": "The login item's property list exists in the user's `Library/LaunchAgents`.",
+    "operator-home-untouched": "The typing user's configuration directory holds no pairing.",
+    "nothing-installed": "There is no program root, no unit file, and no account that setup would have made.",
+    "nothing-staged": "No staging directory and no directory of the next version exist under the program root.",
+    "engine-group-kept": "The `docker` group still exists.",
+    "restart-requested": "The file that asks the service to start again is in the service account's state directory.",
+    "runner-kept": "The container of `runner-running` is still there: nothing stopped or removed it.",
+    "current:this": "`current` points at this version.",
+    "current:next": "`current` points at the next version.",
+    "known-good:this": "`known-good` points at this version.",
+    "hosts:<n>": "The server lists exactly n hosts.",
+    "escalations:<n>": "The command started itself through `sudo` exactly n times."
+  },
+  "command": {
+    "<next>": "The version after this one.",
+    "<release>": "The directory of `release:next` or `release:tampered`.",
+    "<sha256 of the next worker>": "The SHA-256, in hexadecimal, of the next version's worker for this machine."
+  }
+}

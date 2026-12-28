@@ -194,6 +194,61 @@ export interface PollRequest {
   /** The complete set the host offers now. Absent: a worker older than 0.6.0, which has exactly Linux ARM64 in a container. */
   offerings?: OfferingReport[];
   resources?: ResourceReport;
+  /** How this worker is installed (009). Absent: a worker older than 0.8.0, which cannot replace itself. */
+  install?: InstallReport;
+}
+
+/** What a worker says about how it is installed, at each contact (009 contracts/worker-api.md). Parsed and not used by this release. */
+export interface InstallReport {
+  /** The program is in the managed layout, or was put somewhere by hand. */
+  layout: "managed" | "manual";
+  service: "managed" | "manual" | "none";
+  /** Which release asset this machine takes, as measured. */
+  asset?: string;
+  /** Whether this worker can replace itself (`update`). */
+  selfUpdate: boolean;
+  /** Present when it cannot. */
+  reason?: "layout_not_managed" | "service_not_managed" | "program_not_writable";
+}
+
+const INSTALL_REASONS = ["layout_not_managed", "service_not_managed", "program_not_writable"] as const;
+
+/** Null for anything that is not a whole report: an older worker, or one that says something else. */
+export function parseInstallReport(input: unknown): InstallReport | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
+  const value = input as Record<string, unknown>;
+  if (value.layout !== "managed" && value.layout !== "manual") return null;
+  if (value.service !== "managed" && value.service !== "manual" && value.service !== "none") return null;
+  if (typeof value.selfUpdate !== "boolean") return null;
+  const reason = INSTALL_REASONS.find((known) => known === value.reason);
+  const asset = typeof value.asset === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(value.asset) ? value.asset : undefined;
+  return { layout: value.layout, service: value.service, selfUpdate: value.selfUpdate, ...(asset ? { asset } : {}), ...(reason ? { reason } : {}) };
+}
+
+/** `GET /worker/v1/hello`: an authenticated request with no effect (009). */
+export interface HelloResponse {
+  serverVersion: string;
+  hostId: string;
+  name: string;
+  deploymentLabel: string;
+  /** Per release asset, the SHA-256 the server's image was built with. Absent where the image carries none. */
+  checksums?: Record<string, string>;
+}
+
+/** `POST /worker/v1/leave`: a host asking to be drained, then unpaired, for its own removal (009). */
+export type LeaveRequest = { action: "drain" } | { action: "unpair"; force?: boolean };
+export interface LeaveDrainResponse {
+  runners: number;
+  busy: Array<{ runnerName: string; jobUrl: string | null }>;
+}
+export interface LeaveUnpairResponse {
+  unpaired: true;
+}
+
+export function parseLeaveRequest(body: Record<string, unknown>): LeaveRequest | null {
+  if (body.action === "drain") return { action: "drain" };
+  if (body.action === "unpair" && (body.force === undefined || typeof body.force === "boolean")) return { action: "unpair", force: body.force === true };
+  return null;
 }
 
 export const MAX_INVENTORY = 32;
@@ -211,6 +266,8 @@ export interface ParsedPoll {
   /** Why the offerings sent cannot be taken; the poll is then refused whole. */
   offeringsInvalid: "too_many" | "malformed" | null;
   resources: ResourceReport | null;
+  /** null when the worker sent none, or something that is not a report. */
+  install: InstallReport | null;
 }
 
 const ago = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 24 * 60 * 60 * 1000) : 0);
@@ -289,6 +346,7 @@ export function parsePollRequest(body: Record<string, unknown>): ParsedPoll {
     engine: engineReport(body.engine),
     ...offeringsOf(body.offerings),
     resources: parseResources(body.resources),
+    install: parseInstallReport(body.install),
   };
 }
 

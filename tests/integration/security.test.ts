@@ -286,3 +286,87 @@ describe("a pool of hosts (008)", () => {
     expect(sources.filter((file) => platform.test(readFileSync(file, "utf8")))).toEqual([]);
   });
 });
+
+describe("setting up and removing a host (009)", () => {
+  const call = (h: Harness, method: string, path: string, token?: string, body?: unknown) =>
+    h.app.request(path, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+  test("hello and leave answer a host's own credential only, and a host can ask about itself alone", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const [a, b] = await pairHosts(h, ["mac", "linux-x64"]);
+    for (const token of [undefined, "nonsense", `${a!.token}x`]) {
+      expect((await call(h, "GET", "/worker/v1/hello", token)).status).toBe(401);
+      expect((await call(h, "POST", "/worker/v1/leave", token, { action: "unpair", force: true })).status).toBe(401);
+    }
+    // Neither request names a host: the credential is the only thing that says which.
+    expect(((await (await call(h, "GET", "/worker/v1/hello", a!.token)).json()) as { hostId: string }).hostId).toBe(a!.hostId);
+    expect(await (await call(h, "POST", "/worker/v1/leave", a!.token, { action: "unpair", hostId: b!.hostId })).json()).toEqual({ unpaired: true });
+    const hosts = (await h.json(h.operator("GET", "/api/state"))).hosts as Array<{ id: string }>;
+    expect(hosts.map((host) => host.id)).toEqual([b!.hostId]);
+    // The other host still serves, and the one that left is answered no more.
+    expect((await call(h, "GET", "/worker/v1/hello", b!.token)).status).toBe(200);
+    expect((await call(h, "GET", "/worker/v1/hello", a!.token)).status).toBe(401);
+  });
+
+  test("a host that holds a runner is not unpaired unless the request says the jobs may end", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const [host] = await pairHosts(h, ["mac"]);
+    const token = host!.token;
+    await enable(h, token, 1, 1, host!.hostId);
+    await bringUp(h, token);
+    const drained = (await (await call(h, "POST", "/worker/v1/leave", token, { action: "drain" })).json()) as { runners: number };
+    expect(drained.runners).toBeGreaterThan(0);
+    const refused = await call(h, "POST", "/worker/v1/leave", token, { action: "unpair" });
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { error: string }).error).toBe("not_drained");
+    expect(await (await call(h, "POST", "/worker/v1/leave", token, { action: "unpair", force: true })).json()).toEqual({ unpaired: true });
+    expect((await call(h, "GET", "/worker/v1/hello", token)).status).toBe(401);
+  });
+
+  test("a host that leaves while GitHub cannot confirm that a runner's registration is removed leaves nothing registered there in the end", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const [host] = await pairHosts(h, ["mac"]);
+    await enable(h, host!.token, 1, 1, host!.hostId);
+    const [runner] = await bringUp(h, host!.token);
+    expect(h.github.runners.size).toBe(1);
+    // The runner has ended and its container is gone; GitHub does not answer, so its registration is not confirmed removed.
+    // Unpairing in the dashboard waits for that; a host removing itself is not asked to wait.
+    h.github.unreachable = true;
+    h.db.run("UPDATE runners SET state = 'failed', ended_at = ?, container_removed = 1, registration_retired = 0 WHERE id = ?", [h.clock.now(), runner!.id]);
+    expect((await h.operator("DELETE", hostPath(h, host!.hostId))).status).toBe(409);
+    expect(await (await call(h, "POST", "/worker/v1/leave", host!.token, { action: "drain" })).json()).toEqual({ runners: 0, busy: [] });
+    expect(await (await call(h, "POST", "/worker/v1/leave", host!.token, { action: "unpair" })).json()).toEqual({ unpaired: true });
+    expect((await call(h, "GET", "/worker/v1/hello", host!.token)).status).toBe(401);
+    expect(h.github.runners.size).toBe(1);
+    // GitHub answers again: the registration of the host that went is withdrawn, and recorded as confirmed.
+    h.github.unreachable = false;
+    h.clock.advance(2 * 60_000);
+    await h.reconciler.tick();
+    expect(h.github.runners.size).toBe(0);
+    expect(h.db.query("SELECT registration_retired FROM runners WHERE id = ?").get(runner!.id)).toEqual({ registration_retired: 1 });
+  });
+
+  test("asking again after leaving is answered as any request without a pairing: it removes nothing more, of this host or another", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const [a, b] = await pairHosts(h, ["mac", "linux-x64"]);
+    expect((await call(h, "POST", "/worker/v1/leave", a!.token, { action: "unpair" })).status).toBe(200);
+    for (const body of [{ action: "unpair" }, { action: "unpair", force: true }, { action: "drain" }]) {
+      expect((await call(h, "POST", "/worker/v1/leave", a!.token, body)).status).toBe(401);
+    }
+    expect(((await h.json(h.operator("GET", "/api/state"))).hosts as Array<{ id: string }>).map((host) => host.id)).toEqual([b!.hostId]);
+  });
+
+  test("the pairing offer is the operator's alone, and neither the token nor the setup line is logged or stored", async () => {
+    const h = createHarness();
+    expect((await h.app.request("/api/pairing", { method: "POST", body: "{}" })).status).toBe(401);
+    const offer = await h.json(h.operator("POST", "/api/pairing", {}));
+    expect(h.logs.join("\n")).not.toContain(offer.token);
+    const stored = JSON.stringify(h.db.query("SELECT * FROM pairing_codes").all());
+    expect(stored).not.toContain(offer.token);
+    expect(offer.command).not.toContain(offer.token);
+  });
+});

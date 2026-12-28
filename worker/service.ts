@@ -51,7 +51,9 @@ const xml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt
  * the `docker run` it left behind, which passes it on to the runner and so cancels the
  * job. The restarted worker is to find that container still running, and adopt it.
  */
-export function plist(options: { program: string; home: string; dockerDirectory: string }): string {
+export function plist(options: { program: string; home: string; dockerDirectory: string; launcher?: boolean }): string {
+  // In the managed layout the service starts a launcher: the guard by the known-good program, then the current worker (009).
+  const argv = options.launcher ? ["/bin/sh", options.program] : [options.program, "run"];
   const path = [...new Set([options.dockerDirectory, "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"])].join(":");
   const string = (value: string) => `<string>${xml(value)}</string>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -61,8 +63,8 @@ export function plist(options: { program: string; home: string; dockerDirectory:
   <key>Label</key>${string(SERVICE_LABEL)}
   <key>ProgramArguments</key>
   <array>
-    ${string(options.program)}
-    ${string("run")}
+    ${string(argv[0]!)}
+    ${string(argv[1]!)}
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key>
@@ -151,7 +153,7 @@ export function createService({ runner, home, stopTimeoutMs = (EXIT_TIMEOUT_S + 
   return {
     installed,
 
-    async install(options: { program: string; dockerDirectory: string }): Promise<void> {
+    async install(options: { program: string; dockerDirectory: string; launcher?: boolean }): Promise<void> {
       await mkdir(join(home, "Library", "LaunchAgents"), { recursive: true });
       await mkdir(logDirectory(home), { recursive: true, mode: 0o700 });
       await clearStopped(home);

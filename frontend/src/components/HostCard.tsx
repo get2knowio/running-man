@@ -331,6 +331,11 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
             Unpair is the tidy way out: the host is drained and has confirmed it is empty. Revoke ends the pairing at once,
             whatever the {noun} is doing, and cannot be undone. Neither touches any other host.
           </More>
+          <More label="Remove it from the machine">
+            On the machine, <code>{host.os === 'linux' ? 'sudo running-man-worker remove' : 'running-man-worker remove'}</code> does
+            all of it for a host set up with the setup command: it drains, waits for the job, unpairs here, and removes the
+            service, the program and the pairing{host.os === 'linux' ? ', and the worker’s own user' : ''}. Docker is left as it is.
+          </More>
         </div>
       </details>
       {revoking && (

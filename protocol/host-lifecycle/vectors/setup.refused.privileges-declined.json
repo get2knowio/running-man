@@ -1,0 +1,60 @@
+{
+  "name": "setup.refused.privileges-declined",
+  "procedure": "setup",
+  "given": [
+    "linux",
+    "x64",
+    "systemd",
+    "engine",
+    "user:operator",
+    "sudo-declines"
+  ],
+  "command": [
+    "setup",
+    "--code-stdin"
+  ],
+  "token": true,
+  "exit": 2,
+  "steps": [
+    {
+      "id": "S1",
+      "step": "platform",
+      "result": "done"
+    },
+    {
+      "id": "S2",
+      "step": "engine",
+      "result": "done"
+    },
+    {
+      "id": "S3",
+      "step": "fetch",
+      "result": "not_applicable"
+    },
+    {
+      "id": "S4",
+      "step": "verify",
+      "result": "done"
+    },
+    {
+      "id": "S5",
+      "step": "runnable",
+      "result": "done"
+    },
+    {
+      "id": "S6",
+      "step": "existing",
+      "result": "done"
+    },
+    {
+      "id": "S7",
+      "step": "privileges",
+      "result": "refused",
+      "code": "privileges_declined"
+    }
+  ],
+  "after": [
+    "nothing-installed",
+    "hosts:0"
+  ]
+}

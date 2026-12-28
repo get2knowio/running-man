@@ -84,6 +84,8 @@ export function createDocker(runner: CommandRunner) {
     info: () => docker(["info", "--format", "{{json .}}"]),
     imageInspect: (ref: string) => docker(["image", "inspect", "--format", "{{json .}}", ref]),
     pull: (ref: string, platform: string) => docker(["pull", "--platform", named(platform), ref]),
+    /** Removal of a host (009): a runner image the worker used, by id, and only where nothing else uses it — the engine refuses otherwise. */
+    imageRemove: (imageId: string) => docker(["image", "rm", imageId]),
 
     /** A throwaway, network-less container that reads the runner program's header. */
     probe: (imageId: string, platform: string) =>

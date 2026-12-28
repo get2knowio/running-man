@@ -1,0 +1,26 @@
+{
+  "name": "update.refused.not-managed",
+  "procedure": "update",
+  "given": [
+    "linux",
+    "x64",
+    "paired-by-hand",
+    "user:operator"
+  ],
+  "command": [
+    "update",
+    "--to",
+    "<next>"
+  ],
+  "token": false,
+  "exit": 2,
+  "steps": [
+    {
+      "id": "U1",
+      "step": "able",
+      "result": "refused",
+      "code": "layout_not_managed"
+    }
+  ],
+  "after": []
+}

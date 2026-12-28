@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { createHarness, record, selectRepo, setCapacity, startOne, view, type Harness, hostPath, soleHost } from "../tests/support";
-import { cli, pairingToken } from "./harness";
+import { cli, pairingToken, withCode } from "./harness";
 import { EXIT, main } from "./main";
 import { launchGate } from "../src/core/reconcile";
 import { loadLastContact, loadLastIsolation, loadState } from "./state";
@@ -21,7 +21,7 @@ async function running(mac = new FakeMac()) {
   const h = createHarness({ pollHoldMs: 30 });
   await selectRepo(h);
   const c = cli(h, mac);
-  await main(["pair", await pairingToken(h)], c.io);
+  await main(["pair"], withCode(c.io, await pairingToken(h)));
   const events: Array<{ path: string; body: string }> = [];
   const forward = c.io.fetch!;
   c.io.fetch = (url, init) => {
@@ -290,7 +290,7 @@ describe("run", () => {
     const h = createHarness({ pollHoldMs: 30 });
     await selectRepo(h);
     const c = cli(h);
-    await main(["pair", await pairingToken(h)], c.io);
+    await main(["pair"], withCode(c.io, await pairingToken(h)));
     mkdirSync(join(c.io.home, ".config", "running-man", "last-contact.json"));
     const done = main(["run"], c.io);
     await reconciled(h);
@@ -303,7 +303,7 @@ describe("run", () => {
   test("backs off when the answers do not come from the server", async () => {
     const h = createHarness();
     const c = cli(h);
-    await main(["pair", await pairingToken(h)], c.io);
+    await main(["pair"], withCode(c.io, await pairingToken(h)));
     let polls = 0;
     c.io.delayMs = 1000;
     c.io.fetch = async () => {
@@ -736,7 +736,7 @@ describe("run with per-runner limits", () => {
     await selectRepo(h);
     const mac = new FakeMac();
     const c = cli(h, mac);
-    await main(["pair", await pairingToken(h)], c.io);
+    await main(["pair"], withCode(c.io, await pairingToken(h)));
     await main(["limit", "3"], c.io);
     await main(["resources", "--cpus", "3"], c.io);
     // Started by an earlier worker process, which has gone: it holds slot 0, and this process never chose that.
@@ -839,7 +839,9 @@ describe("run with per-runner limits", () => {
     expect((await view(h)).host!.perRunner).toEqual(set);
     // Apart from that one optional part, and the offerings 0.6.0 reports, a poll is what it was before 0.5.1.
     const poll = bodies("/poll").findLast((p) => p.engine);
-    expect(Object.keys(poll).sort()).toEqual(["engine", "inventoryOk", "maxRunners", "offerings", "runners", "sessionId", "workerVersion"]);
+    expect(Object.keys(poll).sort()).toEqual(["engine", "install", "inventoryOk", "maxRunners", "offerings", "runners", "sessionId", "workerVersion"]);
+    // 0.8.0 adds how the worker is installed (009): here by hand, so it cannot replace itself.
+    expect(poll.install).toMatchObject({ layout: "manual", selfUpdate: false, reason: "layout_not_managed" });
     expect(Object.keys(poll.engine).sort()).toEqual(["errors", "facts", "measuredAgoMs", "perRunner"]);
     await finish();
   });

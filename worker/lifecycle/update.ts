@@ -1,0 +1,361 @@
+/**
+ * `update`: steps U1 to U9 of the host lifecycle (research R4, R15). A managed host moves to a named
+ * published version: staged beside the running one, checked against the release's checksums and the
+ * expected one, tried once, switched in only when the host holds no runner — and switched back when
+ * the new worker does not start or does not reach the server.
+ *
+ * The worker fetches from the project's release itself. Nothing here takes an address from the server.
+ */
+import { constants } from "fs";
+import { access, chmod, readFile, rm, writeFile } from "fs/promises";
+import { join } from "path";
+import { LIFECYCLE, type ReasonCode, type RollbackCause } from "../../shared/lifecycle";
+import type { InstallReport } from "../../shared/protocol";
+import { isLoopbackUrl } from "../../shared/protocol";
+import { assetFor, isReleaseVersion, isSha256 } from "../../shared/release";
+import { VERSION } from "../../shared/version";
+import { createWorkerClient, WorkerApiError } from "../client";
+import { loadCredential } from "../credential";
+import { createDocker, parseContainerList } from "../docker";
+import type { Io } from "../main";
+import type { Platform } from "../platform";
+import { plistPath } from "../service";
+import { systemPaths } from "../service-systemd";
+import { directory, readJson, writePrivate } from "../state";
+import { discardStaging, installedVersions, PROGRAM, point, pointed, promote, prune, readInstall, stage, stagingDir } from "./layout";
+import { directorySource, fetchVerified, httpSource, ReleaseRefusal } from "./release";
+import { createReporter } from "./report";
+import { measureMachine, programRootOf } from "./setup";
+
+export interface UpdateRecord {
+  id: string;
+  from: string;
+  to: string;
+  state: "switched" | "confirmed" | "rolled_back";
+  switchedAt: number;
+  /** Starts of the service since the switch, counted by the guard. */
+  starts: number;
+  cause?: RollbackCause;
+  endedAt?: number;
+}
+
+const updatePath = (home: string) => join(directory(home), "update.json");
+const restartPath = (home: string) => join(directory(home), "restart-request.json");
+export const readUpdate = (home: string) => readJson<UpdateRecord>(updatePath(home)).catch(() => null);
+const writeUpdate = (home: string, record: UpdateRecord) => writePrivate(home, updatePath(home), record);
+
+/** The running service is asked to end with an error, so that its service manager starts it again on `current`. */
+export const requestRestart = (home: string, at: number) => writePrivate(home, restartPath(home), { at });
+export const restartRequested = async (home: string) => (await readJson<{ at: number }>(restartPath(home)).catch(() => null)) !== null;
+export const clearRestartRequest = (home: string) => rm(restartPath(home), { force: true });
+/** What a worker that ends in order to be started again exits with: an error to the service manager, which restarts on failure only. */
+export const EXIT_RESTART = 75;
+
+const now = (io: Io) => (io.clocks?.wall ?? Date.now)();
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** How this worker is installed, for the server (FR-050) and for `status`. Measured, not remembered. */
+export async function installReport(io: Io, platform: Platform): Promise<InstallReport> {
+  const root = programRootOf(platform, io);
+  const install = await readInstall(root);
+  const current = install ? await pointed(root, "current") : null;
+  // The asset is measured only for a managed install: a worker placed by hand is not replaced, so nothing is asked of the machine for it.
+  const choice = install ? assetFor(await measureMachine(io)) : null;
+  const asset = choice && "asset" in choice ? { asset: choice.asset } : {};
+  const serviceThere = platform.name === "linux" ? await exists(systemPaths(io.root).unitPath) : await exists(plistPath(io.home));
+  const service = install && serviceThere ? "managed" : serviceThere ? "manual" : "none";
+  if (!install || current === null) return { layout: "manual", service, ...asset, selfUpdate: false, reason: "layout_not_managed" };
+  if (service !== "managed") return { layout: "managed", service, ...asset, selfUpdate: false, reason: "service_not_managed" };
+  if (!(await writable(root))) return { layout: "managed", service, ...asset, selfUpdate: false, reason: "program_not_writable" };
+  return { layout: "managed", service, ...asset, selfUpdate: true };
+}
+
+const exists = (path: string) => access(path).then(
+  () => true,
+  () => false
+);
+const writable = (path: string) => access(path, constants.W_OK).then(
+  () => true,
+  () => false
+);
+
+export interface UpdateOptions {
+  to?: string;
+  sha256?: string;
+  from?: string;
+  wait: boolean;
+  json: boolean;
+}
+
+/** U1 to U7. U8 or U9 follows in the service, after its restart. */
+export async function update(io: Io, platform: Platform, options: UpdateOptions): Promise<number> {
+  const report = createReporter("update", io.out, options.json);
+  const root = programRootOf(platform, io);
+  const sleep = io.sleep ?? Bun.sleep;
+  /** The version being staged, once it is known to be one: the only name a staging directory is ever removed by. */
+  let staging: string | null = null;
+  try {
+    // U1: able.
+    const ability = await installReport(io, platform);
+    if (!ability.selfUpdate) {
+      report.refuse("able", ability.reason as ReasonCode, { path: root, owner: "another user" });
+      return report.exitCode();
+    }
+    const pending = await readUpdate(io.home);
+    if (pending?.state === "switched") {
+      report.refuse("able", "update_in_progress", { version: pending.to });
+      return report.exitCode();
+    }
+    const running = (await pointed(root, "current"))!;
+    let target = options.to;
+    let expected = options.sha256;
+    let asked = "";
+    if (target === undefined) {
+      // The server's version, and the checksum the server was built with for this machine's worker.
+      const credential = await loadCredential(io.home, io.runner);
+      if (!credential) throw new Error("This host is not paired, so there is no server to ask for its version. Give one with `--to <x.y.z>`.");
+      const ca = credential.caCertPath ? await readFile(credential.caCertPath, "utf8") : undefined;
+      const client = createWorkerClient({ url: credential.url, token: credential.token, ca, allowInsecureLoopback: isLoopbackUrl(credential.url), fetch: io.fetch });
+      const hello = await client.hello().catch((error) => {
+        throw new Error(error instanceof WorkerApiError && error.status === 404 ? "This server is older and cannot say its version. Give one with `--to <x.y.z>`." : `The server could not be asked for its version: ${message(error)}`);
+      });
+      target = hello.serverVersion;
+      if (ability.asset && isSha256(hello.checksums?.[ability.asset])) expected = hello.checksums![ability.asset];
+      asked = " (the server's version)";
+    }
+    if (!isReleaseVersion(target)) throw new Error("A version is MAJOR.MINOR.PATCH, such as 0.8.1.");
+    staging = target;
+    if (expected !== undefined && !isSha256(expected)) throw new Error("`--sha256` is the 64 hexadecimal digits of the worker's SHA-256.");
+    if (target === running) {
+      report.refuse("able", "already_current", { version: running });
+      return report.exitCode();
+    }
+    report.step("able", "done", `from ${running} to ${target}${asked}`);
+
+    // U2, U3: fetch and verify into the staging directory. Nothing that runs has changed.
+    const choice = assetFor(await measureMachine(io));
+    if ("refused" in choice) {
+      report.refuse("fetch", "cpu_too_old", { model: "this machine", flags: choice.lacks?.join(", ") });
+      return report.exitCode();
+    }
+    // Another base is only ever the choice of whoever types this command, in its own environment: it is not
+    // remembered by setup, not read from a file, and never named by the server. It is said before anything is fetched.
+    const base = io.env.RUNNING_MAN_RELEASE_BASE?.trim() || undefined;
+    if (base && !options.from) report.note(`Fetching from ${base}, as RUNNING_MAN_RELEASE_BASE says, not from the project's release.`);
+    const source = options.from ? directorySource(options.from, target) : httpSource(target, { base, fetch: io.fetch });
+    let fetched;
+    try {
+      fetched = await fetchVerified(source, choice.asset, target, { sha256: expected });
+    } catch (error) {
+      if (!(error instanceof ReleaseRefusal)) throw error;
+      // The contract reports a download and a checksum as two steps; which one refused says which.
+      const verifying = ["server_checksum_mismatch", "checksum_mismatch", "checksum_missing"].includes(error.code);
+      if (verifying) report.step("fetch", "done", `${choice.asset} and SHA256SUMS of v${target} from ${source.from}`);
+      report.refuse(verifying ? "verify" : "fetch", error.code, error.measured);
+      return report.exitCode();
+    }
+    const staged = await stage(root, target);
+    try {
+      await writeFile(join(staged, PROGRAM), fetched.bytes, { mode: 0o755 });
+      await chmod(join(staged, PROGRAM), 0o755);
+    } catch (error) {
+      await discardStaging(root);
+      if ((error as NodeJS.ErrnoException).code !== "ENOSPC") throw error;
+      report.refuse("fetch", "no_space", { path: root });
+      return report.exitCode();
+    }
+    report.step("fetch", "done", `${choice.asset} and SHA256SUMS of v${target} from ${source.from}`);
+    report.step(
+      "verify",
+      expected === undefined ? "warning" : "done",
+      expected === undefined
+        ? `${choice.asset} matches SHA256SUMS of v${target}. No expected checksum was given, so it was checked against the release only`
+        : `${choice.asset} matches SHA256SUMS of v${target} and the expected checksum`
+    );
+
+    // U4: the staged worker, run once by this one.
+    const tested = await io.runner.run([join(staged, PROGRAM), "update", "selftest", "--expect", target]);
+    if (tested.exitCode !== 0) {
+      const said = tested.stdout.trim().split("\n").at(-1) ?? "";
+      const code = (["wrong_version", "credential_unreadable", "refused_by_server", "server_unreachable"] as const).find((known) => said.startsWith(known));
+      await discardStaging(root);
+      report.refuse("selftest", code ?? "not_runnable", { message: (tested.stderr.trim() || said || `exit code ${tested.exitCode}`).split("\n").at(-1), actual: said.split(" ")[1], expected: target, url: "the server" });
+      return report.exitCode();
+    }
+    report.step("selftest", "done", `${target} runs here, reads the pairing and is accepted by the server`);
+
+    // U5: no runner held.
+    const docker = createDocker(io.runner);
+    for (;;) {
+      const listed = await docker.list();
+      const held = listed.exitCode === 0 ? parseContainerList(listed.stdout).length : 0;
+      if (held === 0) break;
+      if (!options.wait) {
+        await discardStaging(root);
+        report.refuse("quiesce", "busy", { job: `${held} runner container(s)` });
+        report.note("Drain the host in the dashboard first, or add `--wait`.");
+        return report.exitCode();
+      }
+      report.note(`Waiting: this host holds ${held} runner(s).`);
+      await sleep(5000);
+    }
+    report.step("quiesce", "done", "the host holds no runner");
+
+    // U6: the switch. From here it is undone, not cancelled.
+    await writeUpdate(io.home, { id: `local_${now(io).toString(36)}`, from: running, to: target, state: "switched", switchedAt: now(io), starts: 0 });
+    await promote(root, target);
+    await point(root, "current", target);
+    report.step("switch", "done", `current is ${target}; ${running} is kept as known-good`);
+
+    // U7: the service ends itself with an error at its next contact, and is started again on `current`.
+    await requestRestart(io.home, now(io));
+    report.step("restart", "done", "the service was asked to start again on the new version");
+    report.note("It starts again at its next contact with the server, and not while it holds a runner: no runner is ended for it.");
+    report.note("It is confirmed at its first accepted contact with the server, or put back. `running-man-worker update status` says which.");
+    return report.exitCode();
+  } catch (error) {
+    if (staging !== null) await rm(stagingDir(root, staging), { recursive: true, force: true }).catch(() => {});
+    io.err(message(error));
+    return 1;
+  }
+}
+
+/** U4, as the staged program: it runs, it is the version asked for, it reads the pairing, the server accepts it. */
+export async function selftest(io: Io, expect: string | undefined): Promise<number> {
+  if (expect !== VERSION) {
+    io.out(`wrong_version ${VERSION}`);
+    return 2;
+  }
+  let credential;
+  try {
+    credential = await loadCredential(io.home, io.runner);
+  } catch {
+    credential = null;
+  }
+  if (!credential) {
+    io.out("credential_unreadable");
+    return 2;
+  }
+  try {
+    const ca = credential.caCertPath ? await readFile(credential.caCertPath, "utf8") : undefined;
+    await createWorkerClient({ url: credential.url, token: credential.token, ca, allowInsecureLoopback: isLoopbackUrl(credential.url), fetch: io.fetch }).hello();
+  } catch (error) {
+    // A server older than this feature has no such route: that it answered is what could be learned.
+    if (error instanceof WorkerApiError && error.status === 404) {
+      io.out(VERSION);
+      return 0;
+    }
+    io.out(error instanceof WorkerApiError && (error.status === 401 || error.status === 403) ? "refused_by_server" : `server_unreachable ${message(error)}`);
+    return 2;
+  }
+  io.out(VERSION);
+  return 0;
+}
+
+/**
+ * Back to the known-good version (U9). Returns what it did, or null when there was nothing to go back to.
+ *
+ * An update is recorded as switched just before the links are touched, and as confirmed just after. Where the
+ * machine stopped between two of those writes, the record says "switched" while the links agree with each other.
+ * The links are what the service runs, so the record is settled from them: `current` is the target and
+ * known-good has followed it — it was confirmed; otherwise the switch never took place. Either way the record
+ * ends here, and does not hold every later update off as "in progress".
+ */
+export async function rollBack(io: Io, platform: Platform, cause: RollbackCause): Promise<UpdateRecord | null> {
+  const root = programRootOf(platform, io);
+  const record = await readUpdate(io.home);
+  const good = await pointed(root, "known-good");
+  const current = await pointed(root, "current");
+  if (good === null) return null;
+  if (good === current) {
+    if (record?.state !== "switched") return null;
+    if (current === record.to) {
+      await writeUpdate(io.home, { ...record, state: "confirmed", endedAt: now(io) });
+      return null;
+    }
+    const never: UpdateRecord = { ...record, state: "rolled_back", cause, endedAt: now(io) };
+    await writeUpdate(io.home, never);
+    return never;
+  }
+  await point(root, "current", good);
+  const ended: UpdateRecord = { ...(record ?? { id: `local_${now(io).toString(36)}`, from: good, to: current ?? "unknown", switchedAt: now(io), starts: 0 }), state: "rolled_back", cause, endedAt: now(io) };
+  await writeUpdate(io.home, ended);
+  return ended;
+}
+
+/**
+ * The guard (contract §3): run by the known-good program before every start of the service. An
+ * update that is switched and unconfirmed is counted; on the third start, or five minutes after
+ * the switch, `current` goes back. A record of a switch that the links do not show — the machine
+ * stopped between the record and the switch — is settled at once. It never fails the start.
+ */
+export async function guard(io: Io, platform: Platform): Promise<number> {
+  try {
+    await clearRestartRequest(io.home);
+    const record = await readUpdate(io.home);
+    if (record?.state !== "switched") return 0;
+    const starts = record.starts + 1;
+    const switchedIn = (await pointed(programRootOf(platform, io), "current")) === record.to;
+    if (!switchedIn || starts >= LIFECYCLE.guardMaxStarts || now(io) - record.switchedAt >= LIFECYCLE.guardRollbackAfterMs) {
+      const ended = await rollBack(io, platform, "did_not_start");
+      if (ended) io.out(switchedIn ? `The update to ${record.to} did not come up; ${ended.from} is put back.` : `The update to ${record.to} was cut short before the switch; ${ended.from} runs as before.`);
+    } else await writeUpdate(io.home, { ...record, starts });
+  } catch (error) {
+    io.err(`update guard: ${message(error)}`);
+  }
+  return 0;
+}
+
+/**
+ * The service is about to end so as to be started again (U7): the time an unconfirmed update is judged
+ * from is this moment, not the moment `update` was typed — the service may have waited for a runner to end.
+ */
+export async function markRestart(io: Io): Promise<void> {
+  const record = await readUpdate(io.home);
+  if (record?.state === "switched") await writeUpdate(io.home, { ...record, switchedAt: now(io) });
+}
+
+/** U8: the new worker's first accepted contact. The known-good link moves; all but two versions go. */
+export async function confirmUpdate(io: Io, platform: Platform): Promise<UpdateRecord | null> {
+  const record = await readUpdate(io.home);
+  if (record?.state !== "switched" || record.to !== VERSION) return null;
+  const root = programRootOf(platform, io);
+  await point(root, "known-good", VERSION);
+  await prune(root, [VERSION, record.from]);
+  const confirmed: UpdateRecord = { ...record, state: "confirmed", endedAt: now(io) };
+  await writeUpdate(io.home, confirmed);
+  return confirmed;
+}
+
+/** Whether a running new worker has gone too long without an accepted contact and must put the previous one back. */
+export async function overdue(io: Io): Promise<UpdateRecord | null> {
+  const record = await readUpdate(io.home);
+  return record?.state === "switched" && record.to === VERSION && now(io) - record.switchedAt >= LIFECYCLE.selfRollbackAfterMs ? record : null;
+}
+
+const CAUSES: Record<RollbackCause, string> = {
+  did_not_start: "the new worker did not start",
+  no_contact: "the new worker had no accepted contact with the server in time",
+  credential_unreadable: "the new worker could not read the pairing",
+  refused_by_server: "the server did not accept the new worker",
+  by_hand: "asked for on this machine",
+};
+
+/** What `status` and `update status` say about the install and the last update. */
+export async function updateLines(io: Io, platform: Platform): Promise<string[]> {
+  const root = programRootOf(platform, io);
+  const report = await installReport(io, platform);
+  const lines = [
+    report.layout === "managed" ? `Installed: managed, in ${root} (${(await installedVersions(root)).sort().join(", ") || "no version"})` : "Installed: by hand (not in the managed layout)",
+    `Runs: ${(await pointed(root, "current")) ?? VERSION} · known-good: ${(await pointed(root, "known-good")) ?? "none"}`,
+    report.selfUpdate ? "Can update itself: yes (`running-man-worker update`)" : `Can update itself: no — ${report.reason === "program_not_writable" ? "the worker cannot replace its own program" : "installed by hand; run the setup command once, it keeps the pairing"}`,
+  ];
+  const record = await readUpdate(io.home);
+  if (record) {
+    const when = new Date(record.endedAt ?? record.switchedAt).toISOString();
+    if (record.state === "switched") lines.push(`Update: switched to ${record.to} on ${when}, not yet confirmed (${record.starts} start(s) since)`);
+    else if (record.state === "confirmed") lines.push(`Update: ${record.from} → ${record.to}, confirmed on ${when}`);
+    else lines.push(`Update: to ${record.to} was rolled back to ${record.from} on ${when} — ${CAUSES[record.cause ?? "by_hand"]}`);
+  }
+  return lines;
+}

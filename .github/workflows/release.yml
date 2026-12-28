@@ -12,6 +12,8 @@ concurrency:
 jobs:
   test:
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
     uses: ./.github/workflows/test.yml
 
   release:
@@ -35,30 +37,59 @@ jobs:
           fi
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
+      # Published means a tag: that version is never built again. A draft without a tag is what a
+      # run that did not finish left behind; it is not public, and this run takes it over.
       - name: Refuse a version that is already released
+        id: existing
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
             echo "$TAG already exists. Raise the version in package.json first." >&2
             exit 1
           fi
+          if ! releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .draft"); then
+            echo "The releases of $GITHUB_REPOSITORY could not be listed, so it is not known whether $TAG exists." >&2
+            exit 1
+          fi
+          case "$releases" in
+            "") echo "draft=none" >> "$GITHUB_OUTPUT" ;;
+            true) echo "draft=left" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "$TAG is already published, or has more than one draft. Raise the version in package.json, or delete the extra drafts." >&2
+              exit 1
+              ;;
+          esac
 
       - name: Create the release
+        if: steps.existing.outputs.draft == 'none'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+          # A draft: nothing is published, and no tag exists, until every file is on it (publish.yml).
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft \
             --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+
+      - name: Take over the draft an unfinished run left
+        if: steps.existing.outputs.draft == 'left'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          # It may name an earlier commit: this run builds, and will tag, the commit it runs on.
+          echo "A draft of $TAG is there from a run that did not finish. It is used again, for $GITHUB_SHA."
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA"
 
   publish:
     needs: release
     permissions:
       contents: write
       packages: write
+      # For the build attestations of the workers and the setup script.
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/publish.yml
     with:
       tag: ${{ needs.release.outputs.tag }}

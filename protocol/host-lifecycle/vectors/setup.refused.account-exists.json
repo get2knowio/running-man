@@ -1,0 +1,64 @@
+{
+  "name": "setup.refused.account-exists",
+  "procedure": "setup",
+  "given": [
+    "linux",
+    "x64",
+    "systemd",
+    "engine",
+    "user:root",
+    "account-of-that-name"
+  ],
+  "command": [
+    "setup",
+    "--code-stdin"
+  ],
+  "token": true,
+  "exit": 2,
+  "steps": [
+    {
+      "id": "S1",
+      "step": "platform",
+      "result": "done"
+    },
+    {
+      "id": "S2",
+      "step": "engine",
+      "result": "done"
+    },
+    {
+      "id": "S3",
+      "step": "fetch",
+      "result": "not_applicable"
+    },
+    {
+      "id": "S4",
+      "step": "verify",
+      "result": "done"
+    },
+    {
+      "id": "S5",
+      "step": "runnable",
+      "result": "done"
+    },
+    {
+      "id": "S6",
+      "step": "existing",
+      "result": "done"
+    },
+    {
+      "id": "S7",
+      "step": "privileges",
+      "result": "already"
+    },
+    {
+      "id": "S8",
+      "step": "account",
+      "result": "refused",
+      "code": "account_exists"
+    }
+  ],
+  "after": [
+    "hosts:0"
+  ]
+}

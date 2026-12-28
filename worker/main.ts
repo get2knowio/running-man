@@ -4,7 +4,7 @@ import { resolve } from "path";
 import { parseArgs } from "util";
 import { homedir } from "os";
 import { DEFAULT_RUNNER_IMAGE, isValidImageRef } from "../shared/labels";
-import { decodePairingToken, isLoopbackUrl } from "../shared/protocol";
+import { decodePairingToken, isLoopbackUrl, PAIRING_TOKEN_PREFIX } from "../shared/protocol";
 import { VERSION } from "../shared/version";
 import { isolationNotMeasured, isolationNotice, isolationSentences, type Isolation, type MachineNoun } from "../shared/isolation";
 import {
@@ -62,6 +62,14 @@ import {
   useConfigHome,
 } from "./state";
 import type { WakeClocks } from "./wake";
+import { LIFECYCLE, sentence } from "../shared/lifecycle";
+import { isManagedProgram } from "./lifecycle/layout";
+import { pulledImagesPath, remove } from "./lifecycle/remove";
+import { programRootOf, setup } from "./lifecycle/setup";
+import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, selftest, update, updateLines } from "./lifecycle/update";
+import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf } from "./service-systemd";
+import { readInstall } from "./lifecycle/layout";
+import { readJson, writePrivate } from "./state";
 
 export interface Io {
   runner: CommandRunner;
@@ -85,12 +93,29 @@ export interface Io {
   program?: string;
   /** Asks the person at the Mac before something is removed. */
   confirm?: () => Promise<boolean>;
+  /** Where the machine's own directories begin: empty on a real machine; a test puts a machine under a directory of its own. */
+  root?: string;
+  /** Runs one command with the terminal, for the single `sudo` of setup and removal; what it exits with. */
+  escalate?: (argv: string[], stdin?: string) => Promise<number>;
+  /** The pairing token: from standard input, or typed at a prompt that does not echo. Never from an argument. */
+  readCode?: (from: "stdin" | "prompt") => Promise<string | null>;
+  /** A typed answer to a question that `--yes` does not answer. */
+  ask?: (question: string) => Promise<string>;
+  /** Waiting, in the lifecycle commands; a test does not wait. */
+  sleep?: (ms: number) => Promise<unknown>;
 }
 
 export const EXIT = { ok: 0, error: 1, refused: 2, checkFailed: 3 } as const;
 
+/** Commands that read or change the pairing: on a managed Linux host they are the service account's. */
+const AS_THE_ACCOUNT = new Set(["pair", "check", "run", "status", "unpair", "limit", "resources", "hardening", "cleanup", "update"]);
+
 const USAGE = `Usage:
-  running-man-worker pair '<token>' [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
+  running-man-worker setup [--account <name>] [--max <1-8>] [--cpus <n>] [--memory <size>] [--ca-cert <file>] [--json]
+  running-man-worker remove [--now] [--yes] [--keep-images] [--json]
+  running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--from <directory>] [--wait] [--json]
+  running-man-worker update status|rollback
+  running-man-worker pair [--code-stdin] [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
   running-man-worker check [--image <ref>] [--json]
   running-man-worker run
   running-man-worker status
@@ -125,11 +150,6 @@ async function pair(
   allowInsecureLoopback: boolean,
   asked: TokenStore | undefined
 ): Promise<number> {
-  if (await loadState(io.home)) {
-    io.err(`This ${(await measured()).noun} is already paired. Run \`running-man-worker unpair\` first.`);
-    return EXIT.refused;
-  }
-
   let client;
   let payload;
   const caCertPath = caCert ? resolve(caCert) : undefined;
@@ -292,8 +312,21 @@ async function check(io: Io, measured: Measured, imageRef: string, asJson: boole
 }
 
 async function run(io: Io, platform: Platform): Promise<number> {
-  const asService = io.env[SERVICE_ENV] === "1";
-  const sink = asService ? createLogSink(io.home) : null;
+  // Under launchd the worker keeps its own log file; under systemd its standard output is the journal.
+  const asService = io.env[SERVICE_ENV] === "1" || io.env[SERVICE_ENV] === SYSTEMD_SERVICE;
+  const sink = io.env[SERVICE_ENV] === "1" ? createLogSink(io.home) : null;
+  // An update that was switched in and is not yet confirmed (009): this run either confirms it or puts the previous version back.
+  const managed = isManagedProgram(programRootOf(platform, io), io.program ?? process.execPath);
+  const restart = new AbortController();
+  let restarting: string | null = null;
+  let waitingToRestart = false;
+  const putBack = async (cause: "no_contact" | "credential_unreadable" | "refused_by_server"): Promise<boolean> => {
+    if (!managed || (await readUpdate(io.home))?.state !== "switched") return false;
+    const ended = await rollBack(io, platform, cause).catch(() => null);
+    if (!ended) return false;
+    restarting = `The update to ${ended.to} is put back: ${ended.from} runs again (${cause.replaceAll("_", " ")}).`;
+    return true;
+  };
   const out = (line: string) => (sink ? sink.line(line) : io.out(line));
   const err = (line: string) => (sink ? sink.line(line) : io.err(line));
   /** Something starting again would not change. The service stays stopped, and says why. */
@@ -306,14 +339,35 @@ async function run(io: Io, platform: Platform): Promise<number> {
 
   let lock;
   try {
-    if (!(await loadState(io.home))) return await hopeless(`This ${platform.noun} is not paired. Start pairing in the dashboard.`, EXIT.refused);
+    // The pairing and its credential. A version just switched in that cannot read them — the file itself, or the
+    // credential it names — puts the previous one back at once rather than wait to be found not to start.
+    const unreadable = async (error: unknown) => {
+      if (!(await putBack("credential_unreadable"))) throw error;
+      err(restarting!);
+      return EXIT_RESTART;
+    };
+    let paired;
+    try {
+      paired = await loadState(io.home);
+    } catch (error) {
+      return await unreadable(error);
+    }
+    if (!paired) return await hopeless(`This ${platform.noun} is not paired. Start pairing in the dashboard.`, EXIT.refused);
     lock = await acquireRunLock(io.home);
     if (!lock) {
       err(`\`running-man-worker run\` is already running on this ${platform.noun}.`);
       return EXIT.refused;
     }
-    const state = (await loadCredential(io.home, io.runner))!;
+    let state;
+    try {
+      state = (await loadCredential(io.home, io.runner))!;
+    } catch (error) {
+      return await unreadable(error);
+    }
     await clearStopped(io.home);
+    if (managed) await clearRestartRequest(io.home);
+    const install = await installReport(io, platform).catch(() => undefined);
+    const images = new Set<string>((await readJson<{ images: string[] }>(pulledImagesPath(io.home)).catch(() => null))?.images ?? []);
     const ca = state.caCertPath ? await Bun.file(state.caCertPath).text() : undefined;
     // A loopback http:// URL can only have been stored with the pairing flag.
     const client = createWorkerClient({
@@ -333,20 +387,57 @@ async function run(io: Io, platform: Platform): Promise<number> {
       processArch: io.processArch,
       platform,
       log: out,
-      signal: io.signal,
+      signal: AbortSignal.any([io.signal, restart.signal]),
       delayMs: io.delayMs,
       clocks: io.clocks,
       wakeEveryMs: io.wakeEveryMs,
       limit: () => readLimit(io.home),
       resources: () => readResources(io.home),
+      install,
+      // For removal (009): the runner images this worker used, by id.
+      onImage: async (imageId) => {
+        if (images.has(imageId)) return;
+        images.add(imageId);
+        await writePrivate(io.home, pulledImagesPath(io.home), { images: [...images] }).catch(() => {});
+      },
       // Only `status` reads these; failing to write them must not end the run.
-      onContact: (ok, text) => saveLastContact(io.home, { at: Date.now(), ok, message: text }).catch(() => {}),
+      onContact: async (ok, text) => {
+        await saveLastContact(io.home, { at: Date.now(), ok, message: text }).catch(() => {});
+        if (!managed) return;
+        if (ok) {
+          const confirmed = await confirmUpdate(io, platform).catch(() => null);
+          if (confirmed) out(`Update confirmed: ${confirmed.from} → ${confirmed.to}.`);
+        } else if ((await overdue(io)) && (await putBack("no_contact"))) return restart.abort();
+        // `update` on this machine switched the program: end with an error, so that the service manager starts the new one.
+        // Ending removes the runners this worker holds, so it waits until it holds none: no runner is ended for an update (FR-049).
+        if (await restartRequested(io.home)) {
+          const listed = await createDocker(io.runner).list();
+          const held = listed.exitCode === 0 ? parseContainerList(listed.stdout).filter((container) => container.state === "running").length : 0;
+          if (held > 0) {
+            if (!waitingToRestart) out(`Asked to start again on another version. Waiting until this ${platform.noun} holds no runner (${held} now): none is ended for it.`);
+            waitingToRestart = true;
+            return;
+          }
+          await clearRestartRequest(io.home);
+          await markRestart(io).catch(() => {});
+          restarting = "Starting again on the version that was switched in.";
+          restart.abort();
+        }
+      },
       onReconciled: (cause) => saveLastReconciliation(io.home, { at: Date.now(), cause }).catch(() => {}),
       onIsolation: (isolation) => saveLastIsolation(io.home, { ...isolation, at: Date.now() }).catch(() => {}),
     });
+    if (restarting !== null) {
+      out(restarting);
+      return EXIT_RESTART;
+    }
     out("Stopped.");
     return EXIT.ok;
   } catch (error) {
+    if (error instanceof CredentialRefused && (await putBack("refused_by_server"))) {
+      err(restarting!);
+      return EXIT_RESTART;
+    }
     if (error instanceof CredentialRefused) return hopeless(error.message, EXIT.error);
     err(message(error));
     return EXIT.error;
@@ -371,7 +462,65 @@ async function cleanupCommand(io: Io, platform: Platform, yes: boolean): Promise
   }
 }
 
+/** `service …` on Linux: the systemd unit (009). `install` and `uninstall` are the administrator's; the rest say what `systemctl` says. */
+async function systemdService(io: Io, action: string | undefined, lines: number): Promise<number> {
+  const paths = systemPaths(io.root);
+  const unit = createSystemdService({ runner: io.runner, paths });
+  if (!unit.present()) {
+    io.err("No systemd was found here (/run/systemd/system), so there is no service to manage. docs/linux-worker.md has the way by hand.");
+    return EXIT.refused;
+  }
+  const root = (await io.runner.run(["id", "-u"])).stdout.trim() === "0";
+  const needsRoot = (what: string) => {
+    io.err(`\`service ${what}\` needs administrator rights. Run: sudo running-man-worker service ${what}`);
+    return EXIT.refused;
+  };
+  try {
+    switch (action) {
+      case "install": {
+        if (!root) return needsRoot("install");
+        const install = await readInstall(paths.programRoot);
+        // The record is the service account's to write; what goes from it into a unit that the administrator installs is a user name or nothing.
+        if (!install?.account || !isAccountName(install.account)) {
+          io.err("The worker is not in the managed layout, so there is nothing for the service to start. Run `running-man-worker setup`: it installs the service too.");
+          return EXIT.refused;
+        }
+        const changed = await unit.install({ account: install.account, home: accountHomeOf(install.account) });
+        io.out(changed.length ? "Installed: the worker starts now and at boot, as its own user." : "The service is installed, enabled and running.");
+        return EXIT.ok;
+      }
+      case "uninstall":
+        if (!root) return needsRoot("uninstall");
+        io.out((await unit.uninstall()) ? "Uninstalled: the unit is removed. The pairing is kept." : "The service is not installed.");
+        return EXIT.ok;
+      case "start":
+      case "stop":
+        if (!root) return needsRoot(action);
+        if (!unit.installed()) {
+          io.err("The service is not installed. Run `sudo running-man-worker service install`.");
+          return EXIT.refused;
+        }
+        if (action === "stop") io.out("Stopping. It removes its runners first.");
+        await unit[action]();
+        io.out(action === "start" ? "Started." : "Stopped.");
+        return EXIT.ok;
+      case "status":
+        io.out(`Service: ${(await unit.state()).replace("not installed", "not installed (`running-man-worker setup` installs it)")}${unit.installed() ? ((await unit.enabled()) ? ", starts at boot" : ", not enabled at boot") : ""}`);
+        return EXIT.ok;
+      case "logs":
+        for (const line of await unit.logs(lines)) io.out(line);
+        return EXIT.ok;
+    }
+  } catch (error) {
+    io.err(message(error));
+    return EXIT.error;
+  }
+  io.err(USAGE);
+  return EXIT.refused;
+}
+
 async function service(io: Io, platform: Platform, action: string | undefined, lines: number): Promise<number> {
+  if (platform.name === "linux") return systemdService(io, action, lines);
   if (!platform.service.managed) {
     for (const line of platform.service.instead) io.out(line);
     return EXIT.ok;
@@ -424,7 +573,15 @@ async function service(io: Io, platform: Platform, action: string | undefined, l
 }
 
 async function serviceStatus(io: Io, platform: Platform = PLATFORMS.darwin): Promise<void> {
-  if (!platform.service.managed) return io.out("Service: not managed by this worker on Linux (docs/linux-worker.md has a systemd unit)");
+  if (platform.name === "linux") {
+    const unit = createSystemdService({ runner: io.runner, paths: systemPaths(io.root) });
+    if (!unit.present()) return io.out("Service: no systemd here (docs/linux-worker.md has the way by hand)");
+    io.out(`Service: ${unit.installed() ? `installed, ${await unit.state()}` : "not installed (`running-man-worker setup` installs it)"}`);
+    const stopped = await loadStopped(io.home);
+    if (stopped) io.out(`Stopped on ${new Date(stopped.at).toISOString()}: ${stopped.stoppedBecause}`);
+    return;
+  }
+  if (!platform.service.managed) return io.out("Service: not managed by this worker here");
   const agent = createService({ runner: io.runner, home: io.home });
   if (!agent.installed()) return io.out("Service: not installed");
   io.out(`Service: installed, ${await agent.state().catch(() => "unknown")}`);
@@ -578,6 +735,7 @@ async function status(io: Io, platform: Platform): Promise<number> {
     await localState(io, platform.noun);
     await offeringsLine(io, platform);
     await serviceStatus(io, platform);
+    for (const line of await updateLines(io, platform)) io.out(line);
     return EXIT.ok;
   }
   // Reading it moves a token an earlier version left in the file.
@@ -603,6 +761,7 @@ async function status(io: Io, platform: Platform): Promise<number> {
   await localState(io, platform.noun);
   await offeringsLine(io, platform);
   await serviceStatus(io, platform);
+  for (const line of await updateLines(io, platform)) io.out(line);
   return EXIT.ok;
 }
 
@@ -617,7 +776,19 @@ async function unpair(io: Io, platform: Platform): Promise<number> {
   return EXIT.ok;
 }
 
+/**
+ * A pairing code is never an argument (009 FR-023, the owner's decision of 2026-12-27): an argument is in the
+ * process list for every local user, and in the shell's history. `pair` and `setup` take no word after their
+ * name, and no command takes a word that is a pairing code, wherever it stands. Nothing is read from it.
+ */
+const refuseCodeAsArgument = (io: Io): number => {
+  io.err(sentence("code_as_argument"));
+  return EXIT.refused;
+};
+
 export async function main(argv: string[], io: Io): Promise<number> {
+  // Before the arguments are parsed, so that no message about a malformed command line can repeat the code.
+  if (argv.some((word) => word.includes(PAIRING_TOKEN_PREFIX))) return refuseCodeAsArgument(io);
   let parsed;
   try {
     parsed = parseArgs({
@@ -637,6 +808,22 @@ export async function main(argv: string[], io: Io): Promise<number> {
         memory: { type: "string" },
         pids: { type: "string" },
         clear: { type: "boolean" },
+        // The host lifecycle (009).
+        account: { type: "string" },
+        max: { type: "string" },
+        system: { type: "boolean" },
+        "host-stage": { type: "string" },
+        "code-stdin": { type: "boolean" },
+        staged: { type: "string" },
+        adopt: { type: "string" },
+        marker: { type: "string" },
+        now: { type: "boolean" },
+        "keep-images": { type: "boolean" },
+        to: { type: "string" },
+        sha256: { type: "string" },
+        from: { type: "string" },
+        wait: { type: "boolean" },
+        expect: { type: "string" },
       },
     });
   } catch (error) {
@@ -653,15 +840,104 @@ export async function main(argv: string[], io: Io): Promise<number> {
     io.out(USAGE);
     return EXIT.ok;
   }
+  // Before anything is read, measured or sent: the refusal needs nothing, and the word is never used.
+  if ((command === "pair" || command === "setup") && positionals.length > 1) return refuseCodeAsArgument(io);
   // On Linux the state lives where the desktop specification says a user's configuration does.
   if (io.osPlatform === "linux") useConfigHome(io.home, io.env.XDG_CONFIG_HOME);
   const measured = platformOf(io);
   try {
+    // A managed Linux host keeps its pairing with the service account (009 FR-101). Someone else who asks is told
+    // whom to ask as, rather than "not paired" — or, worse, being paired a second time as the wrong user.
+    if (io.osPlatform === "linux" && command !== undefined && AS_THE_ACCOUNT.has(command) && !(command === "update" && argument !== undefined)) {
+      const install = await readInstall(systemPaths(io.root).programRoot);
+      // A pairing that is there and cannot be read is the command's own to report, not a reason to send its owner elsewhere.
+      if (install?.account && (await loadState(io.home).catch(() => "unreadable")) === null) {
+        const who = (await io.runner.run(["id", "-un"])).stdout.trim();
+        if (who !== install.account) {
+          io.err(`This host's worker runs as its own user, \`${install.account}\`, which holds the pairing. Run: sudo -u ${install.account} running-man-worker ${argv.join(" ")}`);
+          if (command === "pair") io.err("Or run `running-man-worker setup`, which pairs as that user by itself.");
+          return EXIT.refused;
+        }
+      }
+    }
     switch (command) {
       case "pair": {
         const store = values["token-store"];
-        if (!argument || (store !== undefined && store !== "keychain" && store !== "file")) break;
-        return await pair(io, measured, argument, values["ca-cert"], values["allow-insecure-loopback"] ?? false, store);
+        if (store !== undefined && store !== "keychain" && store !== "file") break;
+        // Said before a code is asked for: a machine that is paired has no use for one.
+        if (await loadState(io.home)) {
+          io.err(`This ${(await measured()).noun} is already paired. Run \`running-man-worker unpair\` first.`);
+          return EXIT.refused;
+        }
+        // The token on standard input, or typed at a prompt that does not echo. A word after `pair` was refused above.
+        const token = (await io.readCode?.(values["code-stdin"] ? "stdin" : "prompt"))?.trim() || undefined;
+        if (!token) {
+          if (values["code-stdin"]) {
+            io.err("No pairing code arrived on standard input. Ask for a command in the dashboard.");
+            return EXIT.refused;
+          }
+          break;
+        }
+        return await pair(io, measured, token, values["ca-cert"], values["allow-insecure-loopback"] ?? false, store);
+      }
+      case "setup": {
+        const store = values["token-store"];
+        if (store !== undefined && store !== "keychain" && store !== "file") break;
+        const account = values.account ?? LIFECYCLE.account;
+        if (!isAccountName(account)) {
+          io.err("`--account` is a user name: lower-case letters, digits, `-` and `_`.");
+          return EXIT.refused;
+        }
+        return await setup(io, await measured(), {
+          system: values.system ?? false,
+          hostStage: values["host-stage"] !== undefined,
+          account,
+          max: values.max,
+          cpus: values.cpus,
+          memory: values.memory,
+          caCert: values["ca-cert"],
+          allowInsecureLoopback: values["allow-insecure-loopback"] ?? false,
+          tokenStore: store,
+          json: values.json ?? false,
+          staged: values.staged,
+          codeStdin: values["code-stdin"] ?? false,
+          adopt: values.adopt,
+          marker: values.marker,
+        });
+      }
+      case "remove": {
+        const stage = values["host-stage"];
+        if (positionals.length > 1 || (stage !== undefined && stage !== "drain" && stage !== "unpair" && stage !== "unpair-force")) break;
+        return await remove(io, await measured(), {
+          now: values.now ?? false,
+          yes: values.yes ?? false,
+          keepImages: values["keep-images"] ?? false,
+          json: values.json ?? false,
+          system: values.system ?? false,
+          hostStage: stage,
+          marker: values.marker,
+        });
+      }
+      case "update": {
+        const platform = await measured();
+        if (argument === "guard") return await guard(io, platform);
+        if (argument === "selftest") return await selftest(io, values.expect);
+        if (argument === "status") {
+          for (const line of await updateLines(io, platform)) io.out(line);
+          return EXIT.ok;
+        }
+        if (argument === "rollback") {
+          const ended = await rollBack(io, platform, "by_hand");
+          if (!ended) {
+            io.err("There is no earlier version to go back to.");
+            return EXIT.refused;
+          }
+          await requestRestart(io.home, (io.clocks?.wall ?? Date.now)());
+          io.out(`Put back: ${ended.from} runs again once the service has started again, which it does when it holds no runner.`);
+          return EXIT.ok;
+        }
+        if (argument !== undefined) break;
+        return await update(io, platform, { to: values.to, sha256: values.sha256, from: values.from, wait: values.wait ?? false, json: values.json ?? false });
       }
       case "cleanup":
         return await cleanupCommand(io, await measured(), values.yes ?? false);
@@ -711,6 +987,34 @@ if (import.meta.main) {
     out: (line) => console.log(line),
     err: (line) => console.error(line),
     signal: stop.signal,
+    program: process.execPath,
+    // The one `sudo`: it asks for the password at the terminal, and the token, where there is one, goes to its standard input.
+    escalate: async (argv, stdin) => {
+      const child = Bun.spawn(argv, { stdin: stdin === undefined ? "inherit" : new TextEncoder().encode(stdin), stdout: "inherit", stderr: "inherit" });
+      return child.exited;
+    },
+    readCode: async (from) => {
+      if (from === "stdin" || !process.stdin.isTTY) {
+        if (process.stdin.isTTY) return null;
+        // At most 4 KiB: a token is a few hundred characters.
+        return (await new Response(Bun.stdin.stream()).text()).slice(0, 4096).trim() || null;
+      }
+      // Typed at the terminal, not echoed.
+      process.stderr.write("Pairing code (from the dashboard; it is not shown as you paste it): ");
+      Bun.spawnSync(["stty", "-echo"], { stdin: "inherit" });
+      try {
+        for await (const line of console) return line.trim() || null;
+      } finally {
+        Bun.spawnSync(["stty", "echo"], { stdin: "inherit" });
+        process.stderr.write("\n");
+      }
+      return null;
+    },
+    ask: async (question) => {
+      process.stdout.write(question);
+      for await (const line of console) return line;
+      return "";
+    },
     confirm: async () => {
       // Nothing has been removed yet, so Ctrl-C here simply leaves.
       stop.signal.addEventListener("abort", () => process.exit(EXIT.refused), { once: true });

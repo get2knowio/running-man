@@ -178,3 +178,22 @@ describe("an acceptance report cannot read accepted while a required check is pe
     for (const file of files) expect([file, existsSync(join(ROOT, file))]).toEqual([file, true]);
   });
 });
+
+describe("deferred work of the host lifecycle (009) is an issue, never a note in the code", () => {
+  test("no lifecycle source, script or contract file holds an inline deferral", () => {
+    const { readdirSync } = require("node:fs") as typeof import("node:fs");
+    const root = join(import.meta.dir, "..", "..");
+    const files = [
+      ...readdirSync(join(root, "worker/lifecycle")).map((name) => `worker/lifecycle/${name}`),
+      ...readdirSync(join(root, "scripts")).map((name) => `scripts/${name}`),
+      "shared/lifecycle.ts",
+      "shared/proposal.ts",
+      "shared/release.ts",
+      "worker/service-systemd.ts",
+      "src/core/setup-command.ts",
+      "src/core/leave.ts",
+    ];
+    const marks = new RegExp(`\\b(${["TO" + "DO", "FIX" + "ME", "X" + "XX", "HA" + "CK"].join("|")})\\b`);
+    expect(files.filter((file) => marks.test(readFileSync(join(root, file), "utf8")))).toEqual([]);
+  });
+});

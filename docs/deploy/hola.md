@@ -64,6 +64,11 @@ platform needs to reach it.
 Whether a paired machine trusts the host depends on how that Hola host's domain and TLS
 are set up. A certificate from a public CA needs nothing; for a self-signed one,
 pair with `--ca-cert` (see [standalone.md](./standalone.md#private-certificate-authority)).
+Pairing is the same as for any deployment: the one line of the dashboard, or
+`running-man-worker pair`, which asks for the code. From 0.8.0 the worker refuses a
+pairing code typed as an argument; if this deployment's server is older than 0.8.0 its
+dialog still shows that form, and with a 0.8.0 worker you run `running-man-worker pair`
+and paste only the code ([upgrade notes](../operator-guide.md#10-upgrade)).
 
 This recipe is the optional profile X of the
 [qualification](../qualification.md); it does not affect the result. Updating the

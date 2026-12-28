@@ -1,0 +1,145 @@
+[
+  {
+    "name": "Linux x86-64 with AVX2",
+    "measured": {
+      "os": "Linux",
+      "arch": "x86_64",
+      "cpuFlags": [
+        "sse4_2",
+        "popcnt",
+        "avx",
+        "avx2"
+      ]
+    },
+    "expect": {
+      "asset": "running-man-worker-linux-x64",
+      "why": "Linux on x64, the processor has AVX2"
+    }
+  },
+  {
+    "name": "Linux x86-64 without AVX2",
+    "measured": {
+      "os": "Linux",
+      "arch": "x86_64",
+      "cpuFlags": [
+        "sse4_2",
+        "popcnt"
+      ]
+    },
+    "expect": {
+      "asset": "running-man-worker-linux-x64-baseline",
+      "why": "Linux on x64, the processor has no AVX2"
+    }
+  },
+  {
+    "name": "Linux x86-64 below the baseline",
+    "measured": {
+      "os": "Linux",
+      "arch": "x86_64",
+      "cpuFlags": [
+        "sse2",
+        "popcnt"
+      ]
+    },
+    "expect": {
+      "refused": "cpu_too_old",
+      "lacks": [
+        "sse4_2"
+      ]
+    }
+  },
+  {
+    "name": "Linux x86-64, flags unreadable",
+    "measured": {
+      "os": "Linux",
+      "arch": "x86_64",
+      "cpuFlags": []
+    },
+    "expect": {
+      "refused": "cpu_too_old",
+      "lacks": [
+        "sse4_2",
+        "popcnt"
+      ]
+    }
+  },
+  {
+    "name": "Linux ARM64 (aarch64)",
+    "measured": {
+      "os": "Linux",
+      "arch": "aarch64"
+    },
+    "expect": {
+      "asset": "running-man-worker-linux-arm64",
+      "why": "Linux on ARM64"
+    }
+  },
+  {
+    "name": "Linux ARM64 (arm64)",
+    "measured": {
+      "os": "Linux",
+      "arch": "arm64"
+    },
+    "expect": {
+      "asset": "running-man-worker-linux-arm64",
+      "why": "Linux on ARM64"
+    }
+  },
+  {
+    "name": "Linux RISC-V",
+    "measured": {
+      "os": "Linux",
+      "arch": "riscv64"
+    },
+    "expect": {
+      "refused": "unsupported_arch"
+    }
+  },
+  {
+    "name": "macOS on Apple Silicon",
+    "measured": {
+      "os": "Darwin",
+      "arch": "arm64",
+      "appleSilicon": true,
+      "translated": false
+    },
+    "expect": {
+      "asset": "running-man-worker",
+      "why": "macOS on Apple Silicon"
+    }
+  },
+  {
+    "name": "macOS, a translated terminal",
+    "measured": {
+      "os": "Darwin",
+      "arch": "x86_64",
+      "appleSilicon": true,
+      "translated": true
+    },
+    "expect": {
+      "refused": "translated"
+    }
+  },
+  {
+    "name": "macOS on Intel",
+    "measured": {
+      "os": "Darwin",
+      "arch": "x86_64",
+      "appleSilicon": false,
+      "translated": false
+    },
+    "expect": {
+      "refused": "not_apple_silicon"
+    }
+  },
+  {
+    "name": "FreeBSD",
+    "measured": {
+      "os": "FreeBSD",
+      "arch": "amd64"
+    },
+    "expect": {
+      "refused": "unsupported_os"
+    }
+  }
+]

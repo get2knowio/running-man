@@ -1,0 +1,43 @@
+{
+  "name": "update.refused.checksum",
+  "procedure": "update",
+  "given": [
+    "linux",
+    "x64",
+    "managed-host",
+    "user:service",
+    "release:tampered"
+  ],
+  "command": [
+    "update",
+    "--to",
+    "<next>",
+    "--from",
+    "<release>"
+  ],
+  "token": false,
+  "exit": 2,
+  "steps": [
+    {
+      "id": "U1",
+      "step": "able",
+      "result": "done"
+    },
+    {
+      "id": "U2",
+      "step": "fetch",
+      "result": "done"
+    },
+    {
+      "id": "U3",
+      "step": "verify",
+      "result": "refused",
+      "code": "checksum_mismatch"
+    }
+  ],
+  "after": [
+    "current:this",
+    "known-good:this",
+    "nothing-staged"
+  ]
+}

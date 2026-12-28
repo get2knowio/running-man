@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { createHarness, selectRepo, type Harness, hostPath } from "../tests/support";
-import { cli, pairingToken } from "./harness";
+import { cli, pairingToken, withCode } from "./harness";
 import { journalPath } from "./journal";
 import { EXIT, main } from "./main";
 import { loadStopped, plistPath } from "./service";
@@ -14,7 +14,7 @@ async function paired(args: string[] = []) {
   const h: Harness = createHarness({ pollHoldMs: 30 });
   await selectRepo(h);
   const c = cli(h);
-  expect(await main(["pair", await pairingToken(h), ...args], c.io)).toBe(EXIT.ok);
+  expect(await main(["pair", ...args], withCode(c.io, await pairingToken(h)))).toBe(EXIT.ok);
   return { h, c, mac: c.mac };
 }
 
@@ -59,11 +59,11 @@ describe("where the credential is kept", () => {
     const c = cli(h);
     c.mac.keychainFailure = "User interaction is not allowed.";
     const token = await pairingToken(h);
-    expect(await main(["pair", token], c.io)).toBe(EXIT.refused);
+    expect(await main(["pair"], withCode(c.io, token))).toBe(EXIT.refused);
     expect(c.output()).toContain("--token-store file");
     expect(await loadState(c.io.home)).toBeNull();
     c.mac.keychainFailure = null;
-    expect(await main(["pair", token], c.io)).toBe(EXIT.ok);
+    expect(await main(["pair"], withCode(c.io, token))).toBe(EXIT.ok);
   });
 
   test("a token an earlier version left in the file is moved, and only once it is safely there", async () => {
@@ -88,7 +88,7 @@ describe("where the credential is kept", () => {
 
   test("rejects an unknown store", async () => {
     const c = cli(createHarness());
-    expect(await main(["pair", "x", "--token-store", "vault"], c.io)).toBe(EXIT.refused);
+    expect(await main(["pair", "--token-store", "vault"], withCode(c.io, "x"))).toBe(EXIT.refused);
   });
 });
 

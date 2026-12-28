@@ -1,0 +1,66 @@
+{
+  "name": "remove.again",
+  "procedure": "remove",
+  "given": [
+    "linux",
+    "x64",
+    "systemd",
+    "engine",
+    "user:root"
+  ],
+  "command": [
+    "remove"
+  ],
+  "token": false,
+  "exit": 0,
+  "steps": [
+    {
+      "id": "X1",
+      "step": "drain",
+      "result": "not_applicable"
+    },
+    {
+      "id": "X2",
+      "step": "unpair",
+      "result": "not_applicable"
+    },
+    {
+      "id": "X3",
+      "step": "stop",
+      "result": "already"
+    },
+    {
+      "id": "X4",
+      "step": "containers",
+      "result": "already"
+    },
+    {
+      "id": "X5",
+      "step": "service",
+      "result": "already"
+    },
+    {
+      "id": "X6",
+      "step": "credential",
+      "result": "already"
+    },
+    {
+      "id": "X7",
+      "step": "files",
+      "result": "already"
+    },
+    {
+      "id": "X8",
+      "step": "account",
+      "result": "already"
+    },
+    {
+      "id": "X9",
+      "step": "report",
+      "result": "done"
+    }
+  ],
+  "after": [
+    "nothing-installed"
+  ]
+}

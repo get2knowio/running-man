@@ -54,8 +54,9 @@ export async function deployment(options: { target?: number; lookAlikes?: boolea
 
   expect((await h.operator("PUT", "/api/github/repo", { repoId: 1 })).status).toBe(200);
   const offer = await h.json(h.operator("POST", "/api/pairing", {}));
-  const argv = offer.command.split(" ").slice(1).map((part: string) => part.replaceAll("'", ""));
-  expect(await main(argv, io(new AbortController().signal))).toBe(EXIT.ok);
+  // The dashboard's command holds no token (009): the worker reads it at its prompt, here from the offer.
+  const argv = offer.command.split(" ").slice(1);
+  expect(await main(argv, { ...io(new AbortController().signal), readCode: async () => offer.token })).toBe(EXIT.ok);
   expect(await main(["limit", String(target)], io(new AbortController().signal))).toBe(EXIT.ok);
 
   // What is not Running Man's, and has to be there, unharmed, at the end.

@@ -15,3 +15,18 @@ export function supportsReconcile(version: string | null | undefined): boolean {
   }
   return true;
 }
+
+/** The first worker that keeps itself in the managed layout and can replace itself (009 increment A). */
+export const MIN_SELF_UPDATING_WORKER = "0.8.0";
+
+const parts = (text: string): number[] | null => /^(\d+)\.(\d+)\.(\d+)$/.exec(text)?.slice(1).map(Number) ?? null;
+
+/** -1, 0 or 1 as `a` is before, the same as, or after `b`; null when either is not MAJOR.MINOR.PATCH. */
+export function compareVersions(a: string, b: string): -1 | 0 | 1 | null {
+  const [left, right] = [parts(a), parts(b)];
+  if (!left || !right) return null;
+  for (let i = 0; i < 3; i++) {
+    if (left[i] !== right[i]) return left[i]! < right[i]! ? -1 : 1;
+  }
+  return 0;
+}

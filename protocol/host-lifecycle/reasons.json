@@ -1,0 +1,295 @@
+{
+  "account_exists": {
+    "template": "An account named <name> exists and was not created by setup. Choose another with `--account <name>`.",
+    "placeholders": [
+      "name"
+    ]
+  },
+  "already_current": {
+    "template": "This host already runs <version>.",
+    "placeholders": [
+      "version"
+    ]
+  },
+  "asset_missing": {
+    "template": "Release v<version> has no worker for this machine (<asset>).",
+    "placeholders": [
+      "version",
+      "asset"
+    ]
+  },
+  "busy": {
+    "template": "A runner is busy on this host (<job>). Drain the host first, or wait.",
+    "placeholders": [
+      "job"
+    ]
+  },
+  "busy_declined": {
+    "template": "A job is running and removal was not confirmed. Nothing was changed.",
+    "placeholders": []
+  },
+  "cannot_sign": {
+    "template": "macOS will not run the worker and it could not be signed here: <message>.",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "checksum_mismatch": {
+    "template": "<asset> does not match SHA256SUMS of v<version>. Nothing was run. The download was deleted.",
+    "placeholders": [
+      "asset",
+      "version"
+    ]
+  },
+  "checksum_missing": {
+    "template": "SHA256SUMS of v<version> does not list <asset>.",
+    "placeholders": [
+      "version",
+      "asset"
+    ]
+  },
+  "code_as_argument": {
+    "template": "A pairing code is never accepted on a command line. Nothing was sent to the server and nothing was paired.\nAn argument can be read by other users of this machine while the command runs, and is kept in the shell's history. Treat the code as exposed: ask the dashboard for a new command, which makes the old code stop working.\nThen give the new code one of these ways:\n  running-man-worker pair               asks for the code and does not show it\n  running-man-worker pair --code-stdin  reads the code from standard input\n  running-man-worker setup              installs the worker as a service and pairs it; it takes the code the same two ways",
+    "placeholders": []
+  },
+  "code_missing": {
+    "template": "No pairing code was given. Ask for a command in the dashboard.",
+    "placeholders": []
+  },
+  "cpu_too_old": {
+    "template": "This processor (<model>) lacks <flags>. The worker needs them.",
+    "placeholders": [
+      "model",
+      "flags"
+    ]
+  },
+  "credential_refused": {
+    "template": "This machine is paired as <host>, and the server no longer accepts that pairing. Remove it first: `sudo running-man-worker remove`.",
+    "placeholders": [
+      "host"
+    ]
+  },
+  "credential_store_unusable": {
+    "template": "<message>",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "credential_unreadable": {
+    "template": "The new worker could not read the pairing.",
+    "placeholders": []
+  },
+  "download_failed": {
+    "template": "Could not download <asset>: <message>.",
+    "placeholders": [
+      "asset",
+      "message"
+    ]
+  },
+  "engine_denied": {
+    "template": "The account <name> cannot use the container engine: <message>.",
+    "placeholders": [
+      "name",
+      "message"
+    ]
+  },
+  "engine_group_missing": {
+    "template": "There is no `docker` group, or the engine's socket is not its (<measured>). Setup does not change the engine's configuration.",
+    "placeholders": [
+      "measured"
+    ]
+  },
+  "engine_missing": {
+    "template": "No container engine was found (`docker` is not on the PATH). Install Docker Engine first; Running Man does not install it.",
+    "placeholders": []
+  },
+  "engine_not_answering": {
+    "template": "`docker info` did not answer: <message>.",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "engine_not_native": {
+    "template": "The container engine does not run <arch> natively (<measured>). Runners are never emulated.",
+    "placeholders": [
+      "arch",
+      "measured"
+    ]
+  },
+  "engine_remote": {
+    "template": "The container engine is not on this machine (<measured>). A runner host uses a local engine.",
+    "placeholders": [
+      "measured"
+    ]
+  },
+  "host_ceiling": {
+    "template": "<message>",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "label_taken": {
+    "template": "<message>",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "layout_not_managed": {
+    "template": "This worker was installed by hand. Run the setup command once: it keeps the pairing.",
+    "placeholders": []
+  },
+  "limits_exceed_measurement": {
+    "template": "<message>",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "machine_already_paired": {
+    "template": "<message>",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "name_taken": {
+    "template": "<message>",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "no_route_to_release": {
+    "template": "This machine cannot reach GitHub's release downloads. docs/linux-worker.md has the way by hand.",
+    "placeholders": []
+  },
+  "no_service_manager": {
+    "template": "No systemd was found (/run/systemd/system). The worker can be run by hand: docs/linux-worker.md has the way by hand.",
+    "placeholders": []
+  },
+  "no_space": {
+    "template": "Not enough space in <path> for the new version.",
+    "placeholders": [
+      "path"
+    ]
+  },
+  "not_apple_silicon": {
+    "template": "This Mac is not Apple Silicon (<measured>). A Mac host needs it.",
+    "placeholders": [
+      "measured"
+    ]
+  },
+  "not_runnable": {
+    "template": "The verified worker does not run on this machine: <message>.",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "nothing_offered": {
+    "template": "This machine and its engine cannot run a runner natively, so there is nothing to offer.",
+    "placeholders": []
+  },
+  "other_worker_running": {
+    "template": "A worker that this command did not install is running here (<pid>). Stop it first.",
+    "placeholders": [
+      "pid"
+    ]
+  },
+  "pairing_expired": {
+    "template": "<message>",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "pairing_invalid": {
+    "template": "<message>",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "pairing_used": {
+    "template": "<message>",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "privileges_declined": {
+    "template": "Administrator rights were not given. Nothing was changed.",
+    "placeholders": []
+  },
+  "privileges_unavailable": {
+    "template": "This needs administrator rights and there is no `sudo`. As root, run: <command>",
+    "placeholders": [
+      "command"
+    ]
+  },
+  "program_not_writable": {
+    "template": "The worker cannot replace its own program (<path>, owned by <owner>).",
+    "placeholders": [
+      "path",
+      "owner"
+    ]
+  },
+  "refused_by_server": {
+    "template": "The server did not accept the new worker.",
+    "placeholders": []
+  },
+  "release_not_found": {
+    "template": "There is no release v<version> of Running Man. The one-line setup needs a published release.",
+    "placeholders": [
+      "version"
+    ]
+  },
+  "server_checksum_mismatch": {
+    "template": "<asset> of v<version> is not the one this server was built with. Nothing was run. The download was deleted.",
+    "placeholders": [
+      "asset",
+      "version"
+    ]
+  },
+  "server_unreachable": {
+    "template": "Could not reach <url>: <message>.",
+    "placeholders": [
+      "url",
+      "message"
+    ]
+  },
+  "service_install_failed": {
+    "template": "The service could not be installed: <message>.",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "service_not_managed": {
+    "template": "This worker was installed by hand. Run the setup command once: it keeps the pairing.",
+    "placeholders": []
+  },
+  "translated": {
+    "template": "This terminal runs under translation (<measured>). Open a native one.",
+    "placeholders": [
+      "measured"
+    ]
+  },
+  "unsupported_arch": {
+    "template": "This machine reports <arch>. A runner host is x64 or ARM64.",
+    "placeholders": [
+      "arch"
+    ]
+  },
+  "unsupported_os": {
+    "template": "This is <os>. A runner host is Linux or macOS.",
+    "placeholders": [
+      "os"
+    ]
+  },
+  "update_in_progress": {
+    "template": "An update to <version> is in progress on this host.",
+    "placeholders": [
+      "version"
+    ]
+  },
+  "wrong_version": {
+    "template": "The worker says it is <actual>, not <expected>.",
+    "placeholders": [
+      "actual",
+      "expected"
+    ]
+  }
+}

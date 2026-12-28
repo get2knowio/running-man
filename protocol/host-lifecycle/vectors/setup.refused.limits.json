@@ -1,0 +1,83 @@
+{
+  "name": "setup.refused.limits",
+  "procedure": "setup",
+  "given": [
+    "linux",
+    "x64",
+    "systemd",
+    "engine",
+    "user:root"
+  ],
+  "command": [
+    "setup",
+    "--code-stdin",
+    "--max",
+    "4",
+    "--cpus",
+    "64"
+  ],
+  "token": true,
+  "exit": 2,
+  "steps": [
+    {
+      "id": "S1",
+      "step": "platform",
+      "result": "done"
+    },
+    {
+      "id": "S2",
+      "step": "engine",
+      "result": "done"
+    },
+    {
+      "id": "S3",
+      "step": "fetch",
+      "result": "not_applicable"
+    },
+    {
+      "id": "S4",
+      "step": "verify",
+      "result": "done"
+    },
+    {
+      "id": "S5",
+      "step": "runnable",
+      "result": "done"
+    },
+    {
+      "id": "S6",
+      "step": "existing",
+      "result": "done"
+    },
+    {
+      "id": "S7",
+      "step": "privileges",
+      "result": "already"
+    },
+    {
+      "id": "S8",
+      "step": "account",
+      "result": "done"
+    },
+    {
+      "id": "S9",
+      "step": "program",
+      "result": "done"
+    },
+    {
+      "id": "S10",
+      "step": "offer",
+      "result": "done"
+    },
+    {
+      "id": "S12",
+      "step": "defaults",
+      "result": "refused",
+      "code": "limits_exceed_measurement"
+    }
+  ],
+  "after": [
+    "nothing-installed",
+    "hosts:0"
+  ]
+}

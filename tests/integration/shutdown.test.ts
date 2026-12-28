@@ -60,8 +60,9 @@ async function idleInHeldPoll() {
 
   expect((await harness.operator("PUT", "/api/github/repo", { repoId: 1 })).status).toBe(200);
   const offer = await harness.json(harness.operator("POST", "/api/pairing", {}));
-  const argv = offer.command.split(" ").slice(1).map((part: string) => part.replaceAll("'", ""));
-  expect(await main(argv, io)).toBe(EXIT.ok);
+  // The dashboard's command holds no token (009): the worker reads it at its prompt, here from the offer.
+  const argv = offer.command.split(" ").slice(1);
+  expect(await main(argv, { ...io, readCode: async () => offer.token })).toBe(EXIT.ok);
   const done = main(["run"], io);
 
   // Reconciled and checked: nothing is left for the server to say, so the next poll is held.

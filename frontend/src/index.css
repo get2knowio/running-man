@@ -156,6 +156,13 @@ h1.card-title { font-size: 15px; }
 .facts-mono dd, .command { font-family: var(--mono); }
 .facts-mono dd { font-size: 11.5px; }
 .command { margin: 0; padding: 8px 10px; color: #e8ecf2; background: #14181d; border-radius: var(--radius-sm); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; user-select: all; }
+/* Two or three choices of which one holds: Linux or macOS in the pairing dialog. */
+.segmented { display: flex; width: fit-content; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
+.segmented label { display: inline-flex; align-items: center; padding: 3px 10px; font-size: 12px; cursor: pointer; color: var(--muted); }
+.segmented label + label { border-left: 1px solid var(--line); }
+.segmented label.is-on { color: var(--ink, inherit); background: var(--line-2); font-weight: 600; }
+.segmented input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.segmented label:focus-within { outline: 2px solid var(--accent, #2f5bea); outline-offset: -2px; }
 .plain-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 .card-body > .plain-list, .form-section > .plain-list { padding: 0; list-style: none; }
 .plain-list > li { margin: 0; }

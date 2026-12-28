@@ -56,12 +56,28 @@ name, its label or an image's name.
    ([below](#extra-labels-several-hosts-under-one-label)): a host that should
    join others under a shared label then carries it from its first runner on,
    and need not be drained again to get it.
-2. Run the command it shows, once, on that machine. It expires after 10 minutes
-   and works one time. Asking for another command makes the previous one stop
-   working.
-3. Run `running-man-worker check`, then `running-man-worker run` (or install the
-   service: [Mac](./mac-worker.md#run-as-a-login-service),
-   [Linux](./linux-worker.md#run-it-under-systemd)).
+2. Paste the one line it shows into a terminal on that machine, **as yourself** (from 0.8.0).
+   It expires after 10 minutes and works one time; asking for another makes the previous one
+   stop working. The line fetches the setup script from this project's GitHub release, checks
+   it against the SHA-256 your server states, and runs it. The script picks and verifies the
+   worker for that machine, and the worker installs itself, pairs, sets limits from what the
+   machine has, and installs its service — on Linux after asking for your password once, on a
+   Mac without. What each part of the line does: [Linux](./linux-worker.md#the-short-way-one-command-from-080),
+   [Mac](./mac-worker.md#the-short-way-one-command-from-080).
+3. Nothing else: the host is running. Later, on the machine: `running-man-worker update` moves it
+   to your server's version, verified; `running-man-worker remove` takes it away again.
+
+On Linux the worker runs as a user of its own, `running-man`, in the `docker` group. **Anyone who
+can use Docker on a machine can take control of it**: use a runner host for runners only.
+
+By hand — a worker that is already on the machine, or a machine without `systemd` — the dialog
+shows `running-man-worker pair` and the code to paste when it asks
+([Mac](./mac-worker.md#3-pair), [Linux](./linux-worker.md#3-pair)). The code is never typed after
+the command: from 0.8.0 the worker refuses `running-man-worker pair '<code>'` without using the
+code, because an argument can be read by other users of the machine and stays in the shell's
+history. A server older than 0.8.0 still shows that line; with a 0.8.0 worker, run
+`running-man-worker pair` and paste only the code. Then then `check`, and `run` or the
+service ([Mac](./mac-worker.md#run-as-a-login-service), [Linux](./linux-worker.md#4-run-it-under-systemd)).
 
 The host appears on the dashboard with what it measured. Hosts that are already
 paired are not touched by this.

@@ -1,0 +1,32 @@
+{
+  "name": "remove.refused.runner-running-server-not-asked",
+  "procedure": "remove",
+  "given": [
+    "linux",
+    "x64",
+    "managed-host",
+    "user:root",
+    "revoked-at-server",
+    "runner-running"
+  ],
+  "command": [
+    "remove"
+  ],
+  "token": false,
+  "exit": 2,
+  "steps": [
+    {
+      "id": "X1",
+      "step": "drain",
+      "result": "refused",
+      "code": "busy_declined"
+    }
+  ],
+  "after": [
+    "program",
+    "paired-as-account",
+    "unit-enabled",
+    "unit-active",
+    "runner-kept"
+  ]
+}

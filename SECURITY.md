@@ -121,9 +121,55 @@ From 0.6.0, and only when an operator turns it on, Running Man dispatches one wo
 - **The heartbeat workflow runs on your runner like any job.** Give it `permissions: {}` and one `echo`. Anyone who can change that file on the ref changes what runs every interval; that is true of every workflow in a trusted repository.
 - Only a signed-in operator can change the setting, and each change is recorded with who made it.
 
+### Setting up, updating and removing a host (from 0.8.0)
+
+- **The server serves nothing that is run.** The setup command the dashboard shows fetches
+  `install.sh` from this project's GitHub release and checks its SHA-256 against the value the
+  server states, before running it. The server's image carries the release's `SHA256SUMS` and no
+  script or worker.
+- **The worker must match twice**: the release's `SHA256SUMS`, and the checksum of that file (at
+  setup) or of the worker itself (at update) that the server's image was built with. Someone who
+  can change the release alone, or the server's answers alone, cannot get a different worker run.
+  Someone who controls both the release and the image can. From 0.8.0 each published file also has
+  a build attestation (`gh attestation verify`), and releases are complete before they are
+  published so that the repository's releases can be made immutable.
+- **The server never tells a host where to download from.** `update` takes a version and a
+  checksum; the address is the project's release, fixed in the worker. A host's administrator can
+  point one command elsewhere (`RUNNING_MAN_RELEASE_BASE` in that command's own environment, HTTPS
+  only); the worker says so when it does, stores the address nowhere, and takes it from no file. The
+  server cannot.
+- **Downloading and verifying run without privileges.** Administrator rights are asked for once,
+  after the worker has said what for: the service user, the program directory, the service.
+- **The pairing code is never an argument of any program and is never printed**; it reaches the
+  worker on standard input, or is typed at a prompt that does not show it. **From 0.8.0 the
+  worker refuses a code given as an argument** (`running-man-worker pair '<code>'`, the form of
+  releases before 0.8.0, and any word after `pair` or `setup`): it exits with 2 before it reads, runs or sends
+  anything, does not repeat the argument, and says to treat the code as exposed and ask the
+  dashboard for a new command. An argument is in the process list, where every user of the
+  machine can read it while the command runs, and in the shell's history. In the pasted one line
+  the code is not an argument: it is in the environment of the script's own process, readable by
+  that user and by root while it runs. **That line, with the code in it, is still kept in the
+  history of the shell it was pasted into**, as any typed line is; by then the code has been used.
+  The dialog's "Without the code in the command" form, and `running-man-worker pair`, keep the
+  code out of the history as well. It works once and expires in ten minutes; asking for another
+  makes it stop working. The host credential is never printed, logged, or on a command line; on Linux it is a
+  file only the service user can read.
+- **On Linux the worker's user is in the `docker` group, and that group is root.** Anyone who can
+  use Docker on a machine can take control of the machine: start a container that mounts the
+  host's disk, for one. This is what running containers on a host means; it is not specific to
+  Running Man. A runner host should be used for runners only, and whoever can become the
+  `running-man` user should be someone you would give root. Setup does not add the person who
+  runs it to that group.
+- The service runs with `NoNewPrivileges`, a read-only system (`ProtectSystem=strict`), no access
+  to other users' homes, and a private `/tmp`. None of that confines what it can do through
+  Docker.
+- **None of this has been run on a real host under `systemd` or on a Mac yet** (acceptance report
+  A of `specs/009-host-setup`): in a sandbox the script, the compiled worker, `sudo`, `useradd`,
+  `runuser` and a real Docker engine were run end to end with a stand-in for `systemctl`.
+
 ### How to verify a release
 
-Releases publish a container image to `ghcr.io/get2knowio/running-man` and attach the worker binaries (macOS ARM64, Linux x64, Linux ARM64) to the GitHub release, with a `SHA256SUMS` file from 0.6.0. **Nothing is signed, and no build provenance is published yet.** The checksums are made by the same workflow that builds the binaries and are stored beside them: they detect a damaged download, not a compromised release. What you can do today:
+Releases publish a container image to `ghcr.io/get2knowio/running-man` and attach the worker binaries (macOS ARM64, Linux x64, Linux ARM64) to the GitHub release, with a `SHA256SUMS` file from 0.6.0. **Nothing is signed.** From 0.8.0 the workers and `install.sh` each have a build attestation (`gh attestation verify <file> --repo get2knowio/running-man`), which says which workflow run of this repository built the file; the workflow step has not been run on GitHub yet. The checksums are made by the same workflow that builds the binaries and are stored beside them: by themselves they detect a damaged download, not a compromised release. From 0.8.0 the server's image carries those checksums too, so a host set up or updated through the worker's own commands gets a worker only if the release and the image agree. What you can do today:
 
 - Pull the image by digest rather than by tag, and record the digest you deployed.
 - Build the worker from source at the release tag (`bun run build:worker`) instead of downloading it.

@@ -1,3 +1,4 @@
+import { VERSION } from "../../shared/version";
 import { describe, expect, test } from "bun:test";
 import { bringUp, createHarness, enable, hostDescription, launch, pairHost, ready, record, report, setCapacity, type Harness, hostPath } from "../../tests/support";
 import { decodePairingToken } from "../../shared/protocol";
@@ -25,7 +26,11 @@ describe("pairing", () => {
   test("issues a one-line command that expires in 10 minutes", async () => {
     const h = createHarness();
     const made = await offer(h);
-    expect(made.command).toBe(`running-man-worker pair '${made.token}'`);
+    // The token is no part of any command's arguments (009 FR-023): the worker asks for it.
+    expect(made.command).toBe("running-man-worker pair");
+    expect(made.command).not.toContain(made.token);
+    // This server was not built from a release: it states no checksum, so it offers no setup line.
+    expect(made.setup).toEqual({ available: false, unavailableReason: expect.stringContaining("not built from a release"), version: VERSION });
     expect(made.expiresAt).toBe(h.clock.now() + 10 * 60 * 1000);
     expect(decodePairingToken(made.token).url).toBe("https://rm.example.com");
   });

@@ -58,6 +58,16 @@ host** in the dashboard, where you may give the host a name and a label):
 [Mac worker](./mac-worker.md), steps 1 to 3. The server and each worker should
 be the same version; the dashboard shows both for every host.
 
+From 0.8.0 the dialog shows **one line to paste on the machine** that does all of
+it — fetches the setup script from this project's GitHub release, checks it against
+the SHA-256 your server states, installs and pairs the worker, and starts its
+service: [Mac](./mac-worker.md#the-short-way-one-command-from-080),
+[Linux](./linux-worker.md#the-short-way-one-command-from-080). On Linux it asks for
+your password once and gives the worker a user of its own in the `docker` group;
+anyone who can use Docker on a machine can take control of it, so use the machine
+for runners only. To move a host to your server's version later:
+`running-man-worker update` on that machine.
+
 Replacing a self-hosted runner you already have? Give the host the label your
 workflows already use — as its own label, or as an extra label that several
 hosts share — and they need no change:
@@ -162,6 +172,63 @@ is active and stop the worker with Ctrl-C. After step 3, click **Start**.
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
+
+Coming to 0.8.0 from 0.7.0: **there is no migration.** The database stays at
+migration 9, so no copy of `DATA_DIR` is needed for this upgrade, and going back
+to 0.7.0 is starting the 0.7.0 server on the same data. Upgrade the server; the
+workers can follow in any order, or stay. A worker older than 0.8.0 is served as
+before: 0.8.0 adds two requests to the worker interface and one optional part to
+a poll, and an older worker sends none of them. What to know:
+
+- **Hosts that are paired stay as they are.** They keep their pairing, their
+  labels and their capacity, they stay where the binary was put by hand, and
+  step 3 above is still how they are upgraded. Such a host cannot replace its
+  own program (`running-man-worker update` says so and changes nothing).
+- **Moving a Linux host to the managed install is optional and is one command**,
+  with no code: the worker of 0.8.0, `running-man-worker setup`, run on the host
+  **as the user the host was paired as** (the `User=` of the unit you wrote),
+  who must be able to use `sudo`. It keeps the pairing, moves it to the service
+  account, puts the program in `/opt/running-man`, and replaces the unit.
+  Drain the host first: setup refuses while a runner is running there, because
+  the worker is stopped for the move. Run as anyone else, setup finds the unit
+  and not the pairing, and refuses rather than pair the machine a second time;
+  it says the two ways on. If the earlier program is at
+  `/usr/local/bin/running-man-worker`, setup leaves it and says so; remove it
+  and run `setup` again, so that the name starts the managed program. A unit
+  you wrote under another name is yours to remove; setup does not look for
+  it. [Linux hosts](./linux-worker.md) has the whole procedure.
+- **New hosts** take the one line the pairing dialog shows. It needs a server
+  that was built by the release workflow (the published image is); a server
+  built from source shows the steps by hand instead and says why.
+- **A 0.8.0 worker with a 0.7.0 server** pairs and runs. `setup` and `remove`
+  ask the server two things 0.7.0 does not know; they say that the server is
+  older and go on with what the machine itself can tell.
+- The dashboard's pairing dialog changed; see the next paragraph if you pair
+  by hand or from a script.
+
+Coming to 0.8.0, pairing by hand: **the worker no longer takes the pairing code
+as an argument.** `running-man-worker pair '<code>'`, the line every release before
+0.8.0 showed, is refused by a 0.8.0 worker before anything is sent, with exit
+code 2: an argument can be read by other users of the machine while the command
+runs and stays in the shell's history, so the worker does not use the code, does
+not repeat it, and says to ask the dashboard for a new command. The accepted
+ways are `running-man-worker pair`, which asks for the code and does not show
+it, `running-man-worker pair --code-stdin`, which reads it from standard input,
+and `setup`, which takes it the same two ways. What this means between releases:
+
+- **A server older than 0.8.0 with a 0.8.0 worker:** the dialog still shows
+  `running-man-worker pair '<code>'`. Do not paste that line. Run
+  `running-man-worker pair` and paste only the code — the part between the
+  quotes, beginning `rmpair1.` — when it asks. (Add `--allow-insecure-loopback`
+  or `--ca-cert <file>` if the line had them.)
+- **A 0.8.0 server with an older worker:** the dialog shows
+  `running-man-worker pair` and the code apart. A worker before 0.8.0 has no
+  prompt and answers with its usage text; replace the worker first, or use the
+  one line the dialog shows, which fetches the 0.8.0 worker.
+- **A script that ran `pair '<code>'`** stops working with a 0.8.0 worker. Pipe
+  the code instead: `running-man-worker pair --code-stdin`.
+- Hosts that are already paired are not affected: nothing pairs again at an
+  upgrade.
 
 Coming to 0.7.0 from 0.6.x: upgrade the server; the workers can follow in any
 order, or stay, because the worker interface did not change. **The database is
@@ -272,6 +339,10 @@ card, and the dashboard's addresses for scripts changed
 ## 11. Remove everything
 
 In this order:
+
+A host set up with the one line (0.8.0): on the machine, `running-man-worker remove`
+(`sudo running-man-worker remove` on Linux). It drains, waits, unpairs and removes
+what setup made, and replaces steps 1 and 2 for that host.
 
 1. Dashboard: for every host, **Drain**, wait for **drained**, then **Unpair**.
 2. On each Mac (for a Linux host: [remove](./linux-worker.md#remove)):

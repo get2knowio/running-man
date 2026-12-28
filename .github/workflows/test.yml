@@ -9,6 +9,10 @@ on:
       - main
   workflow_call:
 
+# The checks read the repository and write nothing, whoever calls them.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -30,6 +34,9 @@ jobs:
 
       - name: Scan committed evidence for credentials
         run: bun scripts/scan-evidence.ts specs/*/evidence
+
+      - name: The host lifecycle contract's files are what its source says
+        run: bun scripts/lifecycle-vectors.ts --check
 
       - name: Build frontend
         run: cd frontend && bun run build

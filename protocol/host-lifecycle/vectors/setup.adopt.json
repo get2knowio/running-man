@@ -1,0 +1,98 @@
+{
+  "name": "setup.adopt",
+  "procedure": "setup",
+  "given": [
+    "linux",
+    "x64",
+    "systemd",
+    "engine",
+    "user:operator",
+    "sudo",
+    "paired-by-hand"
+  ],
+  "command": [
+    "setup"
+  ],
+  "token": false,
+  "exit": 0,
+  "steps": [
+    {
+      "id": "S1",
+      "step": "platform",
+      "result": "done"
+    },
+    {
+      "id": "S2",
+      "step": "engine",
+      "result": "done"
+    },
+    {
+      "id": "S3",
+      "step": "fetch",
+      "result": "not_applicable"
+    },
+    {
+      "id": "S4",
+      "step": "verify",
+      "result": "done"
+    },
+    {
+      "id": "S5",
+      "step": "runnable",
+      "result": "done"
+    },
+    {
+      "id": "S6",
+      "step": "existing",
+      "result": "done"
+    },
+    {
+      "id": "S7",
+      "step": "privileges",
+      "result": "done"
+    },
+    {
+      "id": "S8",
+      "step": "account",
+      "result": "done"
+    },
+    {
+      "id": "S9",
+      "step": "program",
+      "result": "done"
+    },
+    {
+      "id": "S10",
+      "step": "offer",
+      "result": "done"
+    },
+    {
+      "id": "S11",
+      "step": "pair",
+      "result": "already"
+    },
+    {
+      "id": "S12",
+      "step": "defaults",
+      "result": "done"
+    },
+    {
+      "id": "S13",
+      "step": "service",
+      "result": "done"
+    },
+    {
+      "id": "S14",
+      "step": "contact",
+      "result": "done"
+    }
+  ],
+  "after": [
+    "account",
+    "program",
+    "paired-as-account",
+    "unit-active",
+    "hosts:1",
+    "operator-home-untouched"
+  ]
+}

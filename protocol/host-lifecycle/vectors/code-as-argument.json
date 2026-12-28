@@ -1,0 +1,218 @@
+[
+  {
+    "name": "pair, the form of releases before 0.8.0",
+    "command": [
+      "pair",
+      "<pairing code>"
+    ],
+    "token": false,
+    "exit": 2,
+    "code": "code_as_argument",
+    "steps": [],
+    "after": [
+      "nothing-printed-but-the-sentence",
+      "argument-not-repeated",
+      "requests:0",
+      "commands-run:0",
+      "code-not-read",
+      "not-paired",
+      "hosts:0",
+      "code-still-accepted"
+    ]
+  },
+  {
+    "name": "pair, the code after an option",
+    "command": [
+      "pair",
+      "--token-store",
+      "file",
+      "<pairing code>"
+    ],
+    "token": false,
+    "exit": 2,
+    "code": "code_as_argument",
+    "steps": [],
+    "after": [
+      "nothing-printed-but-the-sentence",
+      "argument-not-repeated",
+      "requests:0",
+      "commands-run:0",
+      "code-not-read",
+      "not-paired",
+      "hosts:0",
+      "code-still-accepted"
+    ]
+  },
+  {
+    "name": "pair, with a code on standard input as well",
+    "command": [
+      "pair",
+      "--code-stdin",
+      "<pairing code>"
+    ],
+    "token": true,
+    "exit": 2,
+    "code": "code_as_argument",
+    "steps": [],
+    "after": [
+      "nothing-printed-but-the-sentence",
+      "argument-not-repeated",
+      "requests:0",
+      "commands-run:0",
+      "code-not-read",
+      "not-paired",
+      "hosts:0",
+      "code-still-accepted"
+    ]
+  },
+  {
+    "name": "pair, a word that is not a code",
+    "command": [
+      "pair",
+      "a-word"
+    ],
+    "token": false,
+    "exit": 2,
+    "code": "code_as_argument",
+    "steps": [],
+    "after": [
+      "nothing-printed-but-the-sentence",
+      "argument-not-repeated",
+      "requests:0",
+      "commands-run:0",
+      "code-not-read",
+      "not-paired",
+      "hosts:0",
+      "code-still-accepted"
+    ]
+  },
+  {
+    "name": "setup",
+    "command": [
+      "setup",
+      "<pairing code>"
+    ],
+    "token": false,
+    "exit": 2,
+    "code": "code_as_argument",
+    "steps": [],
+    "after": [
+      "nothing-printed-but-the-sentence",
+      "argument-not-repeated",
+      "requests:0",
+      "commands-run:0",
+      "code-not-read",
+      "not-paired",
+      "hosts:0",
+      "code-still-accepted"
+    ]
+  },
+  {
+    "name": "setup, with a code on standard input as well",
+    "command": [
+      "setup",
+      "--code-stdin",
+      "<pairing code>"
+    ],
+    "token": true,
+    "exit": 2,
+    "code": "code_as_argument",
+    "steps": [],
+    "after": [
+      "nothing-printed-but-the-sentence",
+      "argument-not-repeated",
+      "requests:0",
+      "commands-run:0",
+      "code-not-read",
+      "not-paired",
+      "hosts:0",
+      "code-still-accepted"
+    ]
+  },
+  {
+    "name": "setup, machine-readable",
+    "command": [
+      "setup",
+      "--json",
+      "<pairing code>"
+    ],
+    "token": false,
+    "exit": 2,
+    "code": "code_as_argument",
+    "steps": [],
+    "after": [
+      "nothing-printed-but-the-sentence",
+      "argument-not-repeated",
+      "requests:0",
+      "commands-run:0",
+      "code-not-read",
+      "not-paired",
+      "hosts:0",
+      "code-still-accepted"
+    ]
+  },
+  {
+    "name": "setup, a word that is not a code",
+    "command": [
+      "setup",
+      "a-word"
+    ],
+    "token": false,
+    "exit": 2,
+    "code": "code_as_argument",
+    "steps": [],
+    "after": [
+      "nothing-printed-but-the-sentence",
+      "argument-not-repeated",
+      "requests:0",
+      "commands-run:0",
+      "code-not-read",
+      "not-paired",
+      "hosts:0",
+      "code-still-accepted"
+    ]
+  },
+  {
+    "name": "a code as an option's value",
+    "command": [
+      "pair",
+      "--ca-cert",
+      "<pairing code>"
+    ],
+    "token": false,
+    "exit": 2,
+    "code": "code_as_argument",
+    "steps": [],
+    "after": [
+      "nothing-printed-but-the-sentence",
+      "argument-not-repeated",
+      "requests:0",
+      "commands-run:0",
+      "code-not-read",
+      "not-paired",
+      "hosts:0",
+      "code-still-accepted"
+    ]
+  },
+  {
+    "name": "a code after another command",
+    "command": [
+      "status",
+      "<pairing code>"
+    ],
+    "token": false,
+    "exit": 2,
+    "code": "code_as_argument",
+    "steps": [],
+    "after": [
+      "nothing-printed-but-the-sentence",
+      "argument-not-repeated",
+      "requests:0",
+      "commands-run:0",
+      "code-not-read",
+      "not-paired",
+      "hosts:0",
+      "code-still-accepted"
+    ]
+  }
+]
