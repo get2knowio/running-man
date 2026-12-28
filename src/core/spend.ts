@@ -19,8 +19,9 @@ import {
 import type { DestinationSpend, SpendSummary, SpendView } from "../../shared/cloud-view";
 import { appendCloudEvent } from "../db/cloud-events";
 import { getCloudSettings, getDestination, listDestinations, type Destination } from "../db/cloud";
-import { getAccepted } from "../db/installations";
+import { accountTypeOf, getAccepted } from "../db/installations";
 import { getHost, pairingOrder } from "../db/hosts";
+import { getSettings } from "../db/settings";
 import { lastObservedAt, minutesAskedFor, minutesByWorkflow, ownRunnerTotals, ownRunnerTotalsByHost } from "../db/jobs";
 import { goodReadings, insertFailure, insertReading, lastAttemptAt, latestFailure, listMarks, setMark } from "../db/usage";
 import type { Core } from "./context";
@@ -264,8 +265,13 @@ export function buildSpendView(core: Core, period = periodOf(core.clock.now())):
   };
 }
 
-/** The account kind of the installation in use, as GitHub reported it. */
+/**
+ * The kind of the account that owns the primary repository, as GitHub reported it for the installation in use.
+ * Null when that installation is on another account: its kind says nothing about the repository's owner.
+ */
 export function accountTypeInUse(core: Core): "User" | "Organization" | null {
   const id = core.credentials.installationId();
-  return id === null ? null : (getAccepted(core.db, id)?.accountType ?? null);
+  const repo = getSettings(core.db).repo;
+  if (id === null) return null;
+  return repo ? accountTypeOf(core.db, id, repo.fullName.split("/")[0]!) : (getAccepted(core.db, id)?.accountType ?? null);
 }

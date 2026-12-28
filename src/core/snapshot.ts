@@ -45,10 +45,10 @@ import type { AccessRefusal } from "./access";
 import { drainPlaces, engineVerdict, whereMaximumIsSet } from "./capacity";
 import { listingTrouble } from "./listing";
 import type { Core } from "./context";
-import { needsAttention, RESTORABLE, targetText } from "../../shared/targets";
+import { needsAttention, RESTORABLE, targetText, throughText } from "../../shared/targets";
 import type { NotServedView, TargetView } from "../../shared/snapshot";
 import { queuedJobs } from "../db/jobs";
-import { getTarget, listRepositories, listTargets } from "../db/targets";
+import { getTarget, listRepositories, listTargets, reachedThrough } from "../db/targets";
 import { listActiveRunners } from "../db/runners";
 import { isPrimaryTarget, targetStatus } from "./targets";
 import { placeOf, repoName } from "./lifecycle";
@@ -639,11 +639,13 @@ export function targetsView(core: Core): TargetView[] {
     const repositories = listRepositories(core.db, target.id);
     const mine = active.filter((runner) => runner.targetId === target.id && runner.retireRequestedAt === null);
     const rate = core.github.rateOf(isPrimaryTarget(core, target) ? undefined : target.installationId);
+    const through = reachedThrough(target);
     return {
       id: target.id,
       kind: target.kind,
       account: target.account,
       accountType: target.accountType,
+      through: through === null ? null : { account: through, line: throughText(through, status.state) },
       appRef: target.appRef,
       primary: repositories.some((repo) => repo.repoId === primaryId),
       repositories: repositories.map((repo) => ({ id: repo.repoId, fullName: repo.fullName, primary: repo.repoId === primaryId })),

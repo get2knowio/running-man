@@ -51,7 +51,7 @@ import { stateKey } from "../../shared/cloud";
 import { currentState, rederive } from "../core/cloud-switch";
 import { acceptInstallation, appsView, installationsView, refreshInstallations, usableInstallations } from "../core/installations";
 import { changeServed, restoreGroup, syncPrimaryTarget } from "../core/targets";
-import { appendTargetEvent, getTarget, listServed, SERVED_CEILING, targetOfRepo, updateTarget, type TargetPatch } from "../db/targets";
+import { appendTargetEvent, getTarget, listServed, ownerOf, SERVED_CEILING, targetOfRepo, updateTarget, type TargetPatch } from "../db/targets";
 import { isValidMax, isValidMin } from "../../shared/targets";
 import { appendCloudEvent } from "../db/cloud-events";
 import { clearReadings, getCloudSettings, listDestinations } from "../db/cloud";
@@ -174,23 +174,23 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     const listed = usableInstallations(core);
     // Until GitHub has listed the installations, the one in use is the only one known to be the operator's.
     const installations = listed.length ? listed.map((entry) => ({ id: entry.id, account: entry.account })) : [{ id: inUse!, account: core.credentials.status().owner ?? "" }];
-    const repos = [];
+    const primary = getSettings(core.db).repo?.id;
+    const repos: Array<Record<string, unknown>> = [];
     let failure: unknown = null;
     for (const installation of installations) {
       try {
         const found = await core.github.listPrivateRepos(installation.id === inUse ? undefined : installation.id);
-        repos.push(
-          ...found.map((repo) => {
-            // What is served already, and through which target (0.7.0). Public repositories are never listed: they are never served.
-            const target = targetOfRepo(core.db, repo.id);
-            return {
-              ...repo,
-              installationId: installation.id,
-              account: installation.account,
-              ...(target ? { served: true, targetId: target.id, primary: getSettings(core.db).repo?.id === repo.id } : {}),
-            };
-          })
-        );
+        for (const repo of found) {
+          // What is served already, and through which target (0.7.0). Public repositories are never listed: they are never served.
+          const target = targetOfRepo(core.db, repo.id);
+          repos.push({
+            ...repo,
+            installationId: installation.id,
+            // The account a repository is listed under is its owner's (0.8.1).
+            account: ownerOf(repo.fullName) || installation.account,
+            ...(target ? { served: true, targetId: target.id, primary: primary === repo.id } : {}),
+          });
+        }
       } catch (error) {
         // One account that does not answer does not hide the others, unless it is the one in use.
         if (installation.id === inUse) throw githubUnavailable(core, error);

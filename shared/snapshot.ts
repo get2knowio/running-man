@@ -405,8 +405,14 @@ export interface PairingOffer {
 export interface TargetView {
   id: string;
   kind: "organization" | "repository";
+  /** Whose it is: the organization, or the owner in the repository's full name. */
   account: string;
   accountType: "User" | "Organization" | null;
+  /**
+   * Set for a repository whose owner is not the account its App installation is on (0.8.1): that
+   * account, and one short line saying so. Null everywhere else.
+   */
+  through: { account: string; line: string } | null;
   appRef: string;
   /** It holds the primary repository: the one the cloud switch, the budgets and the heartbeat act on. */
   primary: boolean;

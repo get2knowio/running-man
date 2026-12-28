@@ -3,7 +3,7 @@
  * and nothing of a key in any answer, log line or stored text.
  */
 import { describe, expect, test } from "bun:test";
-import { addRepository, createTarget, listEverServed, listRepositories, listServed, listTargets, removeRepository, SERVED_CEILING, servesOthers, TARGET_CEILING, targetOfRepo, updateTarget } from "../../src/db/targets";
+import { addRepository, createOrganizationTarget, createRepositoryTarget, listEverServed, listRepositories, listServed, listTargets, removeRepository, SERVED_CEILING, servesOthers, TARGET_CEILING, targetOfRepo, updateTarget } from "../../src/db/targets";
 import { createHarness, selectRepo, TEST_PRIVATE_KEY } from "../support";
 import { ACME, ALICE, fleet, JOB_LABELS, serve, severalAccounts, state } from "../targets-support";
 
@@ -104,12 +104,12 @@ describe("what is stored about targets", () => {
     await selectRepo(h);
     return h;
   };
-  const organization = { kind: "organization" as const, appRef: "app_1", installationId: 20, account: "acme", accountType: "Organization" as const };
+  const organization = { appRef: "app_1", installationId: 20, account: "acme", accountType: "Organization" as const };
 
   test("the connected repository is the first target; further ones keep their order; a repository belongs to one target", async () => {
     const h = await fresh();
     expect(listTargets(h.db).map((target) => [target.kind, target.account, target.min, target.max, target.position])).toEqual([["repository", "octo", 1, null, 1]]);
-    const acme = createTarget(h.db, organization, "alice", 5);
+    const acme = createOrganizationTarget(h.db, organization, "alice", 5);
     addRepository(h.db, acme.id, { id: 21, fullName: "acme/api" }, "alice", 5);
     addRepository(h.db, acme.id, { id: 22, fullName: "acme/web" }, "alice", 6);
     expect(listTargets(h.db).map((target) => target.position)).toEqual([1, 2]);
@@ -117,13 +117,14 @@ describe("what is stored about targets", () => {
     expect(targetOfRepo(h.db, 22)?.id).toBe(acme.id);
     expect(servesOthers(h.db, 1)).toBe(true);
     // The same repository cannot be served twice.
-    const other = createTarget(h.db, { ...organization, kind: "repository" }, "alice", 7);
-    expect(() => addRepository(h.db, other.id, { id: 22, fullName: "acme/web" }, "alice", 7)).toThrow();
+    expect(() => createRepositoryTarget(h.db, organization, { id: 22, fullName: "acme/web" }, "alice", 7)).toThrow();
+    // And the target that would have held it is not left behind without a repository.
+    expect(listTargets(h.db)).toHaveLength(2);
   });
 
   test("a repository that is no longer served leaves the served list and stays among those ever served, for its past figures", async () => {
     const h = await fresh();
-    const acme = createTarget(h.db, organization, "alice", 5);
+    const acme = createOrganizationTarget(h.db, organization, "alice", 5);
     addRepository(h.db, acme.id, { id: 21, fullName: "acme/api" }, "alice", 5);
     removeRepository(h.db, 21, "alice", "operator", 9);
     expect(listServed(h.db).map((repo) => repo.fullName)).toEqual(["octo/private-repo"]);

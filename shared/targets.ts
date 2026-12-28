@@ -70,6 +70,13 @@ export function targetText(state: TargetState, kind: TargetKind): TargetText {
   }
 }
 
+/**
+ * One short line for a repository whose owner is not the account its App installation is on (0.8.1).
+ * Such an App cannot be given access to the repository: only an installation on the owner's account can reach it.
+ */
+export const throughText = (installedOn: string, state: TargetState): string =>
+  state === "repo_unavailable" ? `Reached through an App installed on ${installedOn}, which cannot see it.` : `Reached through an App installed on ${installedOn}.`;
+
 /** A runner group as GitHub describes it, as far as Running Man cares. */
 export interface GroupReading {
   visibility: string;

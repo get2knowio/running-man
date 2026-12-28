@@ -18,7 +18,8 @@ import { getSettings } from "../db/settings";
 import {
   addRepository,
   appendTargetEvent,
-  createTarget,
+  createOrganizationTarget,
+  createRepositoryTarget,
   getTarget,
   instanceId,
   listRepositories,
@@ -27,12 +28,13 @@ import {
   organizationTarget,
   removeRepository,
   renameServed,
+  sameAccount,
   SERVED_CEILING,
   TARGET_CEILING,
   targetOfRepo,
   updateTarget,
-  type NewTarget,
   type Target,
+  type Through,
 } from "../db/targets";
 import { ORG_RUNNERS_PERMISSION, type GitHubRefusal, type ListedRunner, type Place, type RepoInfo, type Where } from "../github/client";
 import { createAccessMonitor, type AccessMonitor } from "./access";
@@ -496,7 +498,7 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
 
   /** What is to be done for the repositories added through one installation. */
   interface Plan {
-    base: Pick<NewTarget, "appRef" | "installationId" | "account" | "accountType">;
+    base: Through;
     repos: RepoInfo[];
     /** `extend` an organization's group that exists; create a `group`; or one target for each of the `repositories`. */
     how: "extend" | "group" | "repositories";
@@ -523,7 +525,8 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
       continue;
     }
     // Repositories of this organization already served one by one stay as they are: one way per organization at a time.
-    const alreadyFallback = listTargets(core.db).find((target) => target.kind === "repository" && target.account === installation.account && target.fallbackReason !== null);
+    // Told by the repository's owner: a repository of another account that is reached through this installation is not one of them.
+    const alreadyFallback = listTargets(core.db).find((target) => target.kind === "repository" && sameAccount(target.account, installation.account) && target.fallbackReason !== null);
     plans.push({ base, repos, how: alreadyFallback ? "repositories" : "group", existing: null, fallback: alreadyFallback?.fallbackReason ?? null });
   }
   const targetsNeeded = () => plans.reduce((sum, plan) => sum + (plan.how === "extend" ? 0 : plan.how === "group" ? 1 : plan.repos.length), 0);
@@ -582,7 +585,7 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
       accepted.push([
         index,
         (now) => {
-          const target = createTarget(core.db, { ...plan.base, kind: "organization" }, by, now);
+          const target = createOrganizationTarget(core.db, plan.base, by, now);
           updateTarget(core.db, target.id, { runnerGroupId: group.id, runnerGroupName: group.name, groupWritten: plan.repos.map((repo) => repo.id) });
           for (const repo of plan.repos) add(getTarget(core.db, target.id)!, repo, now);
         },
@@ -630,7 +633,10 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
     local.push([
       index,
       (now) => {
-        for (const repo of plan.repos) add(createTarget(core.db, { ...plan.base, kind: "repository", ...(plan.fallback ? { fallbackReason: plan.fallback } : {}) }, by, now), repo, now);
+        for (const repo of plan.repos) {
+          const target = createRepositoryTarget(core.db, plan.base, { id: repo.id, fullName: repo.fullName }, by, now, plan.fallback);
+          result.added.push({ repoId: repo.id, fullName: repo.fullName, targetId: target.id, kind: target.kind, fallback: target.fallbackReason });
+        }
       },
     ]);
   }
@@ -714,13 +720,8 @@ export function syncPrimaryTarget(core: Pick<CoreDeps, "db" | "credentials" | "c
   const installation = getAccepted(core.db, installationId);
   const app = core.credentials.appOf(installationId);
   if (!app) return;
-  const target = createTarget(
-    core.db,
-    { kind: "repository", appRef: app.id, installationId, account: installation?.account || repo.fullName.split("/")[0]!, accountType: installation?.accountType ?? null },
-    by,
-    now
-  );
-  addRepository(core.db, target.id, repo, by, now);
+  // The target's account is the repository's owner. The installation's account is only how it is reached.
+  createRepositoryTarget(core.db, { appRef: app.id, installationId, account: installation?.account ?? "", accountType: installation?.accountType ?? null }, repo, by, now);
 }
 
 /** The place a runner was registered at, for every later question about it. */

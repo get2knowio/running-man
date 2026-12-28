@@ -9,7 +9,7 @@ import { createAccessMonitor, type AccessMonitor } from "./access";
 import { errorMessage, type Logger } from "./log";
 import { appendSecurityEvent, type SecurityEventKind } from "../db/events";
 import { getCloudSettings, githubTokenSealed, usageCredentialSealed } from "../db/cloud";
-import { getAccepted } from "../db/installations";
+import { accountTypeOf } from "../db/installations";
 import { getSettings } from "../db/settings";
 import type { AppInfo, InstallationInfo } from "../github/client";
 import { createGitHubBillingSource } from "../usage/github-billing";
@@ -135,7 +135,8 @@ export function createCore(deps: CoreDeps): Core {
         const repo = deps.credentials.status().installed ? getSettings(deps.db).repo : null;
         const installationId = deps.credentials.installationId();
         if (!repo || installationId === null) return null;
-        return { login: repo.fullName.split("/")[0]!, type: getAccepted(deps.db, installationId)?.accountType ?? null };
+        const login = repo.fullName.split("/")[0]!;
+        return { login, type: accountTypeOf(deps.db, installationId, login) };
       },
       settings() {
         const settings = getCloudSettings(deps.db);

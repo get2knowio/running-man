@@ -19,8 +19,15 @@ export interface Target {
   kind: TargetKind;
   appRef: string;
   installationId: number;
+  /**
+   * Whose it is. An organization target's is the organization; a repository target's is the owner in
+   * its repository's full name, read each time: never the account its installation happens to be on.
+   */
   account: string;
+  /** Not known (null) for a repository whose owner is not the account its installation is on. */
   accountType: AccountType | null;
+  /** The account the installation it is reached through is on. The same as `account`, unless the two came apart. */
+  installedOn: string;
   runnerGroupId: number | null;
   runnerGroupName: string | null;
   /** The repository ids last written as the group's members. */
@@ -61,13 +68,35 @@ export interface ServedRepository {
   observerSweptTo: number | null;
 }
 
-const toTarget = (row: any): Target => ({
+/** The owner in `owner/name`. */
+export const ownerOf = (fullName: string): string => fullName.slice(0, Math.max(fullName.indexOf("/"), 0));
+/** Account names are compared as GitHub compares them: without regard to case. */
+export const sameAccount = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * A target row with what is read beside it: the full name of the repository a repository target is
+ * (the one it serves; the last it served once it serves none) and the account of its installation.
+ */
+const TARGETS = `SELECT t.*,
+    (SELECT r.repo_full_name FROM target_repositories r WHERE r.target_id = t.id ORDER BY r.removed_at IS NOT NULL, r.added_at DESC LIMIT 1) AS repo_name,
+    (SELECT i.account_login FROM github_installations i WHERE i.id = t.installation_id) AS installed_on,
+    (SELECT i.account_type FROM github_installations i WHERE i.id = t.installation_id) AS installed_on_type
+  FROM targets t`;
+
+const toTarget = (row: any): Target => {
+  // The account written down is the installation's for a target made by migration 9 or by a release before 0.8.1.
+  const installedOn: string = row.installed_on || row.account_login;
+  const owner = row.kind === "repository" && row.repo_name ? ownerOf(row.repo_name) : "";
+  const account: string = owner || row.account_login;
+  return {
   id: row.id,
   kind: row.kind,
   appRef: row.app_ref,
   installationId: row.installation_id,
-  account: row.account_login,
-  accountType: row.account_type,
+  account,
+  // The kind is the installation's account's: it is the target's only while the two are the same account.
+  accountType: sameAccount(account, installedOn) ? (row.account_type ?? row.installed_on_type ?? null) : null,
+  installedOn,
   runnerGroupId: row.runner_group_id,
   runnerGroupName: row.runner_group_name,
   groupWritten: row.group_written ? JSON.parse(row.group_written) : null,
@@ -90,7 +119,12 @@ const toTarget = (row: any): Target => ({
   createdBy: row.created_by,
   removeRequestedAt: row.remove_requested_at,
   removedAt: row.removed_at,
-});
+  };
+};
+
+/** The account a repository target is reached through, when that is not the repository's owner; else null. */
+export const reachedThrough = (target: Pick<Target, "kind" | "account" | "installedOn">): string | null =>
+  target.kind === "repository" && target.installedOn !== "" && !sameAccount(target.account, target.installedOn) ? target.installedOn : null;
 
 const toRepo = (row: any): ServedRepository => ({
   targetId: row.target_id,
@@ -108,10 +142,10 @@ const toRepo = (row: any): ServedRepository => ({
 
 /** Targets not removed, in their stable order. */
 export const listTargets = (db: Database): Target[] =>
-  db.query<any, []>("SELECT * FROM targets WHERE removed_at IS NULL ORDER BY position, created_at, id").all().map(toTarget);
+  db.query<any, []>(`${TARGETS} WHERE t.removed_at IS NULL ORDER BY t.position, t.created_at, t.id`).all().map(toTarget);
 
 export function getTarget(db: Database, id: string): Target | null {
-  const row = db.query<any, [string]>("SELECT * FROM targets WHERE id = ?").get(id);
+  const row = db.query<any, [string]>(`${TARGETS} WHERE t.id = ?`).get(id);
   return row ? toTarget(row) : null;
 }
 
@@ -153,27 +187,59 @@ export function targetOfRepo(db: Database, repoId: number): Target | null {
 }
 
 export const organizationTarget = (db: Database, account: string): Target | null =>
-  listTargets(db).find((target) => target.kind === "organization" && target.account.toLowerCase() === account.toLowerCase()) ?? null;
+  listTargets(db).find((target) => target.kind === "organization" && sameAccount(target.account, account)) ?? null;
 
-export interface NewTarget {
-  kind: TargetKind;
+/** The installation a target is reached through, and the account that installation is on. */
+export interface Through {
   appRef: string;
   installationId: number;
   account: string;
   accountType: AccountType | null;
-  fallbackReason?: Target["fallbackReason"];
 }
 
-export function createTarget(db: Database, target: NewTarget, by: string, now: number): Target {
+function insertTarget(
+  db: Database,
+  row: { kind: TargetKind; through: Through; account: string; accountType: AccountType | null; fallbackReason: Target["fallbackReason"] },
+  by: string,
+  now: number
+): string {
   const id = randomId("tgt");
   const position = (db.query<{ top: number | null }, []>("SELECT MAX(position) AS top FROM targets").get()?.top ?? 0) + 1;
   db.run(
     `INSERT INTO targets (id, kind, app_ref, installation_id, account_login, account_type, min_idle, position, fallback_reason, created_at, created_by)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, target.kind, target.appRef, target.installationId, target.account, target.accountType, DEFAULT_MIN, position, target.fallbackReason ?? null, now, by]
+    [id, row.kind, row.through.appRef, row.through.installationId, row.account, row.accountType, DEFAULT_MIN, position, row.fallbackReason, now, by]
   );
-  appendTargetEvent(db, id, "created", now, by, { kind: target.kind });
-  return getTarget(db, id)!;
+  appendTargetEvent(db, id, "created", now, by, { kind: row.kind });
+  return id;
+}
+
+/** An organization's target: the organization is the account its installation is on, and nothing else can be given. */
+export function createOrganizationTarget(db: Database, through: Through, by: string, now: number): Target {
+  return getTarget(db, insertTarget(db, { kind: "organization", through, account: through.account, accountType: through.accountType, fallbackReason: null }, by, now))!;
+}
+
+/**
+ * One repository's own target, with the repository in it. Its account is the owner in the repository's
+ * full name, whatever account the installation is on; the kind of account is written down only when the
+ * two are the same account, since it is the installation's that is known.
+ */
+export function createRepositoryTarget(
+  db: Database,
+  through: Through,
+  repo: { id: number; fullName: string },
+  by: string,
+  now: number,
+  fallbackReason: Target["fallbackReason"] = null
+): Target {
+  const account = ownerOf(repo.fullName) || through.account;
+  const accountType = sameAccount(account, through.account) ? through.accountType : null;
+  // Both or neither: a repository target with no repository would have no owner to show.
+  return db.transaction(() => {
+    const id = insertTarget(db, { kind: "repository", through, account, accountType, fallbackReason }, by, now);
+    addRepository(db, id, repo, by, now);
+    return getTarget(db, id)!;
+  })();
 }
 
 export function addRepository(db: Database, targetId: string, repo: { id: number; fullName: string }, by: string, now: number): void {
@@ -214,8 +280,6 @@ const COLUMNS = {
   lastFailureCode: "last_failure_code",
   removeRequestedAt: "remove_requested_at",
   removedAt: "removed_at",
-  account: "account_login",
-  accountType: "account_type",
 } as const;
 
 export type TargetPatch = Partial<Pick<Target, keyof typeof COLUMNS>>;
