@@ -39,6 +39,8 @@ interface Scene {
   tools?: string[];
   release?: Record<string, string> | null;
   env?: Record<string, string>;
+  /** In place of `curl`: the body of a small program of that name. */
+  curl?: string;
 }
 
 const served: string[] = [];
@@ -67,11 +69,12 @@ async function run(shell: string[], scene: Scene = {}, script = SCRIPT, line?: s
   for (const dir of [bin, tmp, join(root, "proc")]) mkdirSync(dir, { recursive: true });
   if (scene.systemd !== false) mkdirSync(join(root, "run/systemd/system"), { recursive: true });
   writeFileSync(join(root, "proc/cpuinfo"), `model name\t: Test CPU @ 2.10GHz\nflags\t\t: ${scene.cpuFlags ?? "fpu sse sse2 sse4_2 popcnt avx avx2"}\n`);
-  for (const tool of scene.tools ?? TOOLS) symlinkSync(which(tool)!, join(bin, tool));
+  for (const tool of scene.tools ?? TOOLS) if (!(tool === "curl" && scene.curl !== undefined)) symlinkSync(which(tool)!, join(bin, tool));
   const program = (name: string, body: string) => (writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`), chmodSync(join(bin, name), 0o755));
   const [os, arch] = scene.uname ?? ["Linux", "x86_64"];
   program("uname", `if [ "$1" = "-s" ]; then echo ${os}; else echo ${arch}; fi`);
   program("sysctl", Object.entries(scene.sysctl ?? {}).map(([key, value]) => `if [ "$2" = "${key}" ]; then echo ${value}; exit 0; fi`).join("\n") + "\nexit 1");
+  if (scene.curl !== undefined) program("curl", scene.curl);
   const docker = scene.docker ?? "answers";
   if (docker === "answers") program("docker", "echo 29.1.0");
   if (docker === "denied") program("docker", 'echo "permission denied while trying to connect to the Docker daemon socket" >&2; exit 1');
@@ -236,6 +239,31 @@ describe.each(SHELLS)("install.sh under %s %s", (...given) => {
     expect(closed.exitCode).toBe(2);
     expect(closed.lines.at(-1)).toBe(refusal(3, "fetch", "no_route_to_release", {}));
     expect(closed.left).toEqual([]);
+  });
+
+  test("interrupted or ended while it downloads, it leaves no temporary directory behind", async () => {
+    for (const [signal, status] of [["INT", 130], ["TERM", 143], ["HUP", 129]] as const) {
+      // The download is what the shell waits for when the signal arrives: here the program that stands for it sends it.
+      // The shell that runs the script is the one this test started: the program's parent, or (where the shell forks to capture output) its parent's parent.
+      const sends = `p=$PPID; pp=$(${which("ps")} -o ppid= -p "$p" | ${which("tr")} -d ' '); if [ "$pp" = "${process.pid}" ]; then kill -${signal} "$p"; else kill -${signal} "$pp"; fi`;
+      const result = await run(shell, { curl: sends });
+      expect(result.exitCode).toBe(status);
+      expect(result.left).toEqual([]);
+      expect(result.record).toBeNull();
+    }
+  });
+
+  test("a release at an https address is fetched over https only, redirects included; the connection is given half a minute", async () => {
+    const said = 'printf "%s\\n" "$*" >> "$HOME/curl-said"; printf 000; exit 7';
+    const https = await run(shell, { curl: said, env: { RUNNING_MAN_RELEASE_BASE: "https://releases.example/download" } });
+    expect(https.lines.at(-1)).toBe(refusal(3, "fetch", "no_route_to_release", {}));
+    const asked = readFileSync(join(https.tmp, "../curl-said"), "utf8").trim().split("\n");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toStartWith("-sSL --proto =https --proto-redir =https --connect-timeout 30 -o ");
+    expect(asked[0]).toEndWith(` -w %{http_code} https://releases.example/download/v${VERSION}/SHA256SUMS`);
+    // On this machine itself, plain http is what a test serves.
+    const local = await run(shell, { curl: said });
+    expect(readFileSync(join(local.tmp, "../curl-said"), "utf8")).toStartWith("-sSL --proto =http,https --proto-redir =http,https --connect-timeout 30 -o ");
   });
 
   test("--json: each step is one record of the contract", async () => {

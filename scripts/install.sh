@@ -31,6 +31,10 @@ main() {
   case " $args " in *" --json "*) json=1 ;; esac
   d=""
   trap 'if [ -n "$d" ]; then rm -rf "$d"; fi' EXIT
+  # Not every shell runs the line above when a signal ends it: interrupted, the script ends itself, and so cleans up.
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 
   # S1: what this machine is, as its own programs say.
   os=$(uname -s)
@@ -129,7 +133,7 @@ main() {
   step 5 runnable "Runs here" done "it runs here and is $VERSION"
 
   # Hand over. The worker removes the temporary directory at its end. The token is its standard input, nothing else.
-  trap - EXIT
+  trap - EXIT HUP INT TERM
   if [ -n "${RUNNING_MAN_CA_CERT:-}" ]; then set -- --ca-cert "$RUNNING_MAN_CA_CERT"; else set --; fi
   if [ -n "$code" ]; then
     # shellcheck disable=SC2086 # the options are words, split on purpose
@@ -147,7 +151,9 @@ hash_of() { $sum "$1" | awk '{ print $1 }'; }
 fetch() {
   url="$base/v$VERSION/$1"
   if command -v curl >/dev/null 2>&1; then
-    status=$(curl -sSL --proto '=https,http' -o "$2" -w '%{http_code}' "$url" 2>"$d/error") && got=0 || got=$?
+    # A release at an https address is never fetched over anything else, wherever it redirects to.
+    case "$base" in https://*) proto="=https" ;; *) proto="=http,https" ;; esac
+    status=$(curl -sSL --proto "$proto" --proto-redir "$proto" --connect-timeout 30 -o "$2" -w '%{http_code}' "$url" 2>"$d/error") && got=0 || got=$?
     case "$got:$status" in
       0:200) return 0 ;;
       0:404) refuse 3 fetch Fetch "$3" "$4" ;;
