@@ -124,7 +124,9 @@ describe("a release is complete before it is published (009)", () => {
         .slice(1)
         .map((job) => [job.slice(0, job.indexOf(":")), [...(/\n    permissions:\n((?:      .+\n)+)/.exec(job)?.[1] ?? "").matchAll(/^\s+([a-z-]+): write$/gm)].map((match) => match[1])])
     );
-    expect(jobs).toEqual({ draft: ["contents"], test: [], worker: ["id-token", "attestations"], assets: ["contents"], image: ["packages"], release: ["contents"] });
+    // The image's job also signs and records the image's attestation (0.8.1); no other job gained anything.
+    expect(jobs).toEqual({ draft: ["contents"], test: [], worker: ["id-token", "attestations"], assets: ["contents"], image: ["packages", "id-token", "attestations"], release: ["contents"] });
+    expect(publish).toMatch(/\n  image:\n    needs: \[draft, worker, assets\]\n    runs-on: ubuntu-latest\n(?:    #.*\n)*    permissions:\n      contents: read\n      packages: write\n      id-token: write\n      attestations: write\n\n/);
     // Called from release.yml, the checks are given no more than reading either.
     expect(release).toMatch(/\n  test:\n    if: github\.ref == 'refs\/heads\/main'\n    permissions:\n      contents: read\n/);
   });
@@ -142,6 +144,34 @@ describe("a release is complete before it is published (009)", () => {
     expect(publish).toContain("attestations: write");
     expect(release).toContain("attestations: write");
     expect([...`${publish}${release}`.matchAll(/secrets\.(\w+)/g)].map((match) => match[1])).toEqual(["GITHUB_TOKEN"]);
+  });
+
+  test("the image has a build attestation at the digest that was pushed, kept in the registry, made after the push and before the release is published", () => {
+    const image = publish.slice(publish.indexOf("\n  image:"), publish.indexOf("\n  release:"));
+    // The digest is the build step's own output, not something looked up afterwards.
+    expect(image).toMatch(/- name: Build and push Docker image\n        id: push\n        uses: docker\/build-push-action@/);
+    const attest = image.slice(image.indexOf("- name: Attest where the image was built"));
+    expect(attest).toContain("uses: actions/attest-build-provenance@v2\n");
+    // The inputs of that major version, as its README names them: the image without a tag, the digest, and the registry.
+    expect(attest).toContain("subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}\n");
+    expect(attest).toContain("subject-digest: ${{ steps.push.outputs.digest }}\n");
+    expect(attest).toContain("push-to-registry: true\n");
+    expect(attest).not.toContain("subject-path");
+    expect(attest).not.toMatch(/subject-name: .*:(latest|\$\{\{ env\.TAG)/);
+    // The name is the one the image is pushed under.
+    expect(image).toContain("images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}\n");
+    expect(publish).toMatch(/\n  REGISTRY: ghcr\.io\n/);
+    expect(publish).toMatch(/\n  IMAGE_NAME: \$\{\{ github\.repository \}\}\n/);
+    // Upload, check, image, attestation of the image, publish: in that order, and the release waits for the whole job.
+    const order = ['gh release upload "$TAG"', "Check that the draft holds exactly those files", "Build and push Docker image", "Attest where the image was built", 'gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false'].map((step) => publish.indexOf(step));
+    expect(order.every((at) => at > -1)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(publish).toMatch(/\n  release:\n    needs: \[draft, assets, image\]/);
+    // Two attestation steps in all: the files', and the image's. Neither is skipped or allowed to fail.
+    expect(publish.match(/uses: actions\/attest-build-provenance@v2/g)).toHaveLength(2);
+    expect(image).not.toMatch(/continue-on-error|if: /);
+    // The workflow that calls this one grants what the step needs, and no more than before.
+    expect(release).toMatch(/packages: write\n(?:\s+#.*\n)*\s+id-token: write\n\s+attestations: write\n    uses: \.\/\.github\/workflows\/publish\.yml/);
   });
 
   test("the image carries the checksum file and nothing executable of the worker's", () => {

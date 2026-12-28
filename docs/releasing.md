@@ -21,6 +21,18 @@ macOS). From 0.8.0 each of the five files also has a build attestation:
 gh attestation verify running-man-worker-linux-x64 --repo get2knowio/running-man
 ```
 
+From 0.8.1 the image has one too, for the digest that was pushed, kept both in GitHub's log and
+in the registry beside the image:
+
+```sh
+gh attestation verify oci://ghcr.io/get2knowio/running-man:0.8.1 --repo get2knowio/running-man
+```
+
+`gh` reads the digest the tag names now and looks for an attestation of that digest; it says which
+workflow run of this repository built it. It needs `gh auth login` and, to read the image, a
+`docker login ghcr.io` if the package is not public. It is the image index — both platforms — that
+is attested, which is what a tag names; an image from 0.8.0 or earlier has none.
+
 The image carries `release/SHA256SUMS`, that same file: the server states from it, in the setup
 command the dashboard shows, the checksum of `install.sh` and of the checksum file, and tells a
 host which checksum its worker must have. The image carries no script and no worker, and the
@@ -40,7 +52,8 @@ The workflow, in this order (from 0.8.0):
 3. builds the four workers, adds `install.sh`, writes `SHA256SUMS`, attests the five files;
 4. uploads the six files to the draft, checks that the draft holds exactly those six, and reads
    them back: the draft's `SHA256SUMS` is the one that was built, and every file matches it;
-5. builds and pushes the image, with that `SHA256SUMS` in it;
+5. builds and pushes the image, with that `SHA256SUMS` in it, and (from 0.8.1) attests the image at
+   the digest that was pushed;
 6. **only then publishes** the release, which creates the tag.
 
 Nothing is ever uploaded to a release that is already published, and the image is not pushed
@@ -60,12 +73,17 @@ release to be made or changed by hand.
 | The tests, or reading the version | nothing | Fix, merge, **Run workflow** again |
 | After the draft was made: building, attesting, uploading, checking | a draft, without a tag, perhaps with some files | **Re-run failed jobs** if nothing in the repository has to change. If it has: fix, merge, **Run workflow** again — it finds the draft, **takes it over for the new commit**, and every file is uploaded again over the old one |
 | Pushing the image | a complete draft | the same |
+| Attesting the image (from 0.8.1) | a complete draft and the image, under the version's tags, without an attestation | **Re-run failed jobs**: the image is built again from the same commit and files, pushed, and attested |
 | Publishing | a complete draft and the image | **Re-run failed jobs**: it is the one request that was missing |
 
 What a second run does to the first one's leftovers: a draft is retargeted to the commit that is
 being built; an upload replaces the file of the same name; the image's tags move to the new build;
 attestations of the first attempt stay in GitHub's log and describe files that were never
-published. A whole second run builds the workers again, and their bytes are not guaranteed to be
+published. The same holds for the image: built again, it has **another digest**, which gets an
+attestation of its own. Attestations are only ever added — one that is there already makes nothing
+fail — so the earlier digest keeps its attestation, which stays true of it (that run did build it),
+while no tag names that digest any more; `gh attestation verify oci://…:<version>` follows the tag
+and so checks the build that was kept. A whole second run builds the workers again, and their bytes are not guaranteed to be
 the same as the first attempt's — which is why the files are read back from the draft and the
 image is pushed after them, from the same checksum file, in the same run.
 
@@ -89,7 +107,8 @@ order — published first, assets uploaded afterwards — would fail with the se
 Turn it on **before the second release**, once these have been looked at on 0.8.0: the release
 has exactly the six files; `sha256sum -c SHA256SUMS` passes on a download of them;
 `gh attestation verify` passes for one worker and for `install.sh`; the tag points at the released
-commit; and `docker run --rm ghcr.io/get2knowio/running-man:0.8.0 cat release/SHA256SUMS` prints
+commit; from 0.8.1, `gh attestation verify oci://ghcr.io/get2knowio/running-man:<version> --repo
+get2knowio/running-man` passes for the image; and `docker run --rm ghcr.io/get2knowio/running-man:0.8.0 cat release/SHA256SUMS` prints
 the release's file. With the setting on, a failed run is recovered exactly as above — a draft is
 not immutable — but a published release with a mistake in it can only be followed by a new
 version.
@@ -98,7 +117,9 @@ version.
 reading the files back from a draft, nor the attestation step has been run on GitHub yet: they
 were written from GitHub's documentation, their shell steps were run here against stand-ins for
 `gh` and `git`, and the files were checked with `actionlint`. The first release made this way is
-their first real run; watch it.
+their first real run; watch it. The same goes for the attestation of the image, added in 0.8.1:
+its inputs are those of the action's own documentation for the pinned major version, and its first
+real run is the release of 0.8.1.
 
 ## By hand
 

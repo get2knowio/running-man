@@ -87,7 +87,7 @@ jobs:
     permissions:
       contents: write
       packages: write
-      # For the build attestations of the workers and the setup script.
+      # For the build attestations of the workers, the setup script and the image.
       id-token: write
       attestations: write
     uses: ./.github/workflows/publish.yml
