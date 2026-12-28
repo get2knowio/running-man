@@ -173,6 +173,37 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.8.1 from 0.8.0: a patch, with **no migration** — the database stays
+at migration 9, no copy of `DATA_DIR` is needed, and going back is starting
+0.8.0 on the same data. Nothing on the worker interface changed: upgrade the
+server and the workers in either order, or leave the workers. What changes:
+
+- **A repository is listed under the account that owns it.** If your first
+  repository belongs to one account and your GitHub App is installed on
+  another (the App was replaced under 0.6.x while the repository stayed
+  connected), 0.7.0 and 0.8.0 listed it under the App's account. 0.8.1 lists
+  it under its owner, with one line: "Reached through an App installed on
+  <account>, which cannot see it." Nothing is rewritten in the database; the
+  owner is read from the repository's name. An App installed on one account
+  cannot be given a repository of another, so the way on is: **Choose
+  repositories** on the dashboard and tick the repositories the App does
+  reach (no drain needed); **Settings → Primary repository**, choose one of
+  them, and confirm leaving the switch variable of the old repository as it
+  is (it cannot be read there, so Running Man does not say what it holds);
+  then **Choose repositories** again and untick the old one, which is
+  listed there with the reason. Until then the cloud switch panel reads
+  "Not known: the repository can no longer be reached", and a host that is
+  held says the same three steps. The cloud switch, the budgets and reported
+  spend act on the new primary repository from that moment, the budgets
+  themselves unchanged; the heartbeat is set per repository and is off for
+  the new one until you turn it on; the switch variable in the old
+  repository is left as it is and no longer read. To keep the old
+  repository instead, install an App on its owner (**Settings → Another
+  GitHub App**), which is a separate matter from this upgrade.
+- **The image has a build attestation** (see [releasing.md](./releasing.md)).
+- On the dashboard, a host's slots are drawn as one meter, and a narrow
+  screen shows a host's kind, system and architecture in full.
+
 Coming to 0.8.0 from 0.7.0: **there is no migration.** The database stays at
 migration 9, so no copy of `DATA_DIR` is needed for this upgrade, and going back
 to 0.7.0 is starting the 0.7.0 server on the same data. Upgrade the server; the

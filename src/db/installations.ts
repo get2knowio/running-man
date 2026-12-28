@@ -30,6 +30,16 @@ export function getAccepted(db: Database, id: number): AcceptedInstallation | nu
   return row ? of(row) : null;
 }
 
+/**
+ * What kind of account `owner` is, as far as an installation says: its kind is known only for the
+ * account the installation is on. A repository's owner that is another account is of no known kind.
+ */
+export function accountTypeOf(db: Database, installationId: number, owner: string): AccountType | null {
+  const accepted = getAccepted(db, installationId);
+  if (!accepted) return null;
+  return accepted.account === "" || accepted.account.toLowerCase() === owner.toLowerCase() ? accepted.accountType : null;
+}
+
 /** True when it was not accepted before. */
 export function acceptInstallation(db: Database, installation: { id: number; account: string; accountType: AccountType | null }, by: string, now: number): boolean {
   const result = db.run(

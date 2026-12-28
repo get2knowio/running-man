@@ -49,6 +49,54 @@ describe('Settings', () => {
     for (const name of ['Use this repository', 'Save']) expect(screen.getByRole('button', { name })).toBeDisabled()
   })
 
+  // 0.8.1: the primary repository belongs to one account and its App is installed on another, which cannot see it.
+  describe('with a primary repository its App cannot see, owned by another account than the App is on', () => {
+    const stranded = {
+      id: 'tgt_1', kind: 'repository' as const, account: 'pat', accountType: null, through: { account: 'acme', line: 'Reached through an App installed on acme, which cannot see it.' },
+      appRef: 'app_1', primary: true, repositories: [{ id: 1, fullName: 'pat/tools', primary: true }], group: null, fallback: null, state: 'repo_unavailable' as const,
+      label: 'App cannot see it', line: null, detail: null, attention: true, restorable: false, paused: false, min: 1, max: null, runners: { idle: 0, busy: 0, starting: 0 }, waiting: 0, rate: null, delayedUntil: null,
+    }
+    const served = {
+      ...stranded, id: 'tgt_2', kind: 'organization' as const, account: 'acme', accountType: 'Organization' as const, through: null, primary: false,
+      repositories: [{ id: 21, fullName: 'acme/api', primary: false }], state: 'serving' as const, label: 'Serving', attention: false,
+    }
+    const repos = [
+      { id: 21, fullName: 'acme/api', installationId: 7, account: 'acme', served: true },
+      { id: 22, fullName: 'acme/web', installationId: 7, account: 'acme' },
+    ]
+
+    it('says whose it is and through which account it is reached, never offers it, and after the change says what follows and what is to be set again', async () => {
+      const before = snapshot({ repo: { id: 1, fullName: 'pat/tools' }, targets: [stranded, served] })
+      const after = snapshot({ repo: { id: 21, fullName: 'acme/api' }, targets: [{ ...stranded, primary: false, repositories: [{ id: 1, fullName: 'pat/tools', primary: false }] }, { ...served, primary: true }] })
+      vi.mocked(apiFetch).mockImplementation(async (path) => (path === '/api/github/repos' ? repos : after))
+      render(<WithState initial={before}><Settings /></WithState>)
+      await screen.findByRole('option', { name: 'acme/api' })
+      const picker = screen.getByRole('heading', { name: 'Primary repository' }).closest('form')!
+      expect(within(picker).getByRole('alert')).toHaveTextContent(
+        'The primary repository pat/tools belongs to pat and is reached through an App installed on acme, which cannot see it. Choose one of the repositories served below; then stop serving it on the dashboard.',
+      )
+      // Several are served: the choice is among those GitHub lists as served, so the one out of reach is not offered.
+      expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual(['acme/api'])
+      expect(within(picker).getByRole('button', { name: 'Use this repository' })).toBeEnabled()
+      save()
+      await saved(21)
+      expect(await within(picker).findByText(/^Saved\./)).toHaveTextContent(
+        'Saved. The cloud switch, the budgets and reported spend now act on acme/api; the budgets themselves are unchanged. The heartbeat is set for each repository: it is off for this one until you turn it on below. The switch variable in pat/tools is left as it is: Running Man no longer reads or changes it.',
+      )
+      // It is no longer the primary one: nothing more is said of it here.
+      expect(within(picker).queryByText(/belongs to pat/)).toBeNull()
+    })
+
+    it('with nothing else served, offers what the App can reach and says that adding on the dashboard needs no drain', async () => {
+      vi.mocked(apiFetch).mockImplementation(async (path) => (path === '/api/github/repos' ? repos.map(({ served: _served, ...repo }) => repo) : snapshot()))
+      render(<WithState initial={snapshot({ repo: { id: 1, fullName: 'pat/tools' }, targets: [stranded] })}><Settings /></WithState>)
+      await screen.findByRole('option', { name: 'acme/api' })
+      const picker = screen.getByRole('heading', { name: 'Primary repository' }).closest('form')!
+      expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual(['acme/api', 'acme/web'])
+      expect(within(picker).getByRole('alert')).toHaveTextContent('Choose a repository of acme below, or add its repositories on the dashboard first, which needs no drain.')
+    })
+  })
+
   it('sets the runner image only: a label belongs to a host and is set on its card', async () => {
     await show([{ id: 1, fullName: 'octo/private-repo' }])
     // The runner settings have no label field. The one field that names a label is the heartbeat's own, in its own form.

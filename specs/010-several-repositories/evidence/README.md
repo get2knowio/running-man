@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | Acceptance report, increment A — two Apps, an organization target, a personal-account target, two hosts | [acceptance-report-a.md](./acceptance-report-a.md) | Every row **LIVE VALIDATION PENDING** |
 | Acceptance reports, increments B and D | written when each is planned | not yet written |
+| A first target whose account is not its repository's owner (0.8.1): reported by an operator, not verified by us | [owner-mismatch-0.8.1.md](./owner-mismatch-0.8.1.md) | Reported; simulated fix; live re-check **LIVE VALIDATION PENDING** |
 | Procedure | [quickstart.md](../quickstart.md) section B | — |
 | Upgrade from 0.6.1; a 0.6.1 worker unchanged | A-01, A-02 | **LIVE VALIDATION PENDING** |
 | A second App beside the first | A-03 | **LIVE VALIDATION PENDING** |

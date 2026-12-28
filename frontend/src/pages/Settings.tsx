@@ -31,7 +31,7 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
   const [all, setRepos] = useState<Repo[] | null>(null)
   const [choice, setChoice] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
+  const [saved, setSaved] = useState<string | null>(null)
   const [leave, setLeave] = useState<string | null>(null)
 
   useEffect(() => {
@@ -45,6 +45,8 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
   const wanted = repos?.find((repo) => repo.id === (choice ?? snapshot.repo?.id))
   const selected = (wanted ?? repos?.[0])?.id ?? null
   const reason = several ? null : lockedReason(snapshot)
+  // The primary repository's owner is not the account its App is installed on, and that App cannot see it (0.8.1).
+  const stranded = (snapshot.targets ?? []).find((target) => target.primary && target.through && target.state === 'repo_unavailable') ?? null
   const locked = reason !== null
 
   // The installation the connected repository is reached through; sent only when the choice is on another one.
@@ -55,17 +57,24 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
   async function save(event: FormEvent | null, leaveVariable = false) {
     event?.preventDefault()
     setError(null)
-    setSaved(false)
+    setSaved(null)
+    const left = snapshot.repo
     const other = chosen?.installationId !== undefined && inUse !== undefined && chosen.installationId !== inUse
     try {
-      onSaved(
-        await apiFetch<Snapshot>('/api/github/repo', {
-          method: 'PUT',
-          body: JSON.stringify({ repoId: selected, ...(other ? { installationId: chosen!.installationId } : {}), ...(leaveVariable ? { leaveVariable: true } : {}) }),
-        })
-      )
+      const now = await apiFetch<Snapshot>('/api/github/repo', {
+        method: 'PUT',
+        body: JSON.stringify({ repoId: selected, ...(other ? { installationId: chosen!.installationId } : {}), ...(leaveVariable ? { leaveVariable: true } : {}) }),
+      })
+      onSaved(now)
       setLeave(null)
-      setSaved(true)
+      // What follows the primary repository by itself, and what is a setting of each repository and has to be made again.
+      setSaved(
+        left && now.repo && left.id !== now.repo.id
+          ? `Saved. The cloud switch, the budgets and reported spend now act on ${now.repo.fullName}; the budgets themselves are unchanged. ${
+              now.heartbeat?.setting ? 'The heartbeat is as it was last set for this repository.' : 'The heartbeat is set for each repository: it is off for this one until you turn it on below.'
+            } The switch variable in ${left.fullName} is left as it is: Running Man no longer reads or changes it.`
+          : 'Saved.'
+      )
     } catch (e) {
       // The switch of the repository being left is not on own runners: the operator decides whether to leave it so.
       if (e instanceof ApiError && (e.code === 'cloud_switch_on' || e.code === 'cloud_state_unknown')) setLeave(e.code)
@@ -81,7 +90,15 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
         {several ? 'It is chosen among the repositories served; runners are not interrupted.' : 'Further repositories are added on the dashboard.'}
       </p>
       {error && <p className="message message-error message-flush" role="alert">{error}</p>}
-      {saved && <p className="message message-info message-flush" role="alert">Saved.</p>}
+      {saved && <p className="message message-info message-flush" role="alert">{saved}</p>}
+      {stranded && snapshot.repo && (
+        <p className="message message-warning message-flush" role="alert">
+          The primary repository <span className="mono">{snapshot.repo.fullName}</span> belongs to {stranded.account} and is reached through an App installed on {stranded.through!.account}, which cannot see it.{' '}
+          {several
+            ? 'Choose one of the repositories served below; then stop serving it on the dashboard.'
+            : `Choose a repository of ${stranded.through!.account} below, or add its repositories on the dashboard first, which needs no drain.`}
+        </p>
+      )}
       {leave && (
         <div className="message message-warning message-flush" role="alert">
           {leave === 'cloud_switch_on'

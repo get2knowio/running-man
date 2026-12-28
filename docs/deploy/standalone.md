@@ -100,6 +100,17 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.8.1
+
+A patch: pull the new image and start it. There is no migration, so no copy of
+`DATA_DIR` is needed and going back to 0.8.0 is starting it again on the same
+data. Workers need not be updated, and may be before or after the server. If
+the dashboard now shows a repository with "Reached through an App installed on
+<account>, which cannot see it", see
+[the operator guide](../operator-guide.md#10-upgrade) for the three steps that
+move on to the repositories the App does reach. To check where the image was
+built: `gh attestation verify oci://ghcr.io/get2knowio/running-man:0.8.1 --repo get2knowio/running-man`.
+
 ### Upgrading to 0.8.0: pairing by hand
 
 From 0.8.0 the pairing dialog shows `running-man-worker pair` and the code apart,

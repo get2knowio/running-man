@@ -48,6 +48,9 @@ function TargetRow({ target, onChoose, request }: { target: TargetView; onChoose
   }
 
   const names = target.repositories.map((repository) => repository.fullName.split('/')[1])
+  // Its owner is not the account its App is installed on, and that App cannot see it: giving the App access is not possible.
+  const stranded = target.through !== null && target.through !== undefined && target.state === 'repo_unavailable'
+  const repository = target.repositories[0]?.fullName ?? 'it'
   return (
     <details className="host-card" open={target.attention || undefined}>
       <summary className="target-row" aria-label={`${target.account}, ${target.label}`}>
@@ -57,6 +60,7 @@ function TargetRow({ target, onChoose, request }: { target: TargetView; onChoose
         <span className="target-repos mono" title={names.join(', ')}>
           {names.join(', ')}
           {target.primary && <span className="tag">primary</span>}
+          {target.through && <span className="tag tag-plain target-through" title={target.through.line}>App on {target.through.account}</span>}
         </span>
         <span className="target-cell">
           {target.runners.idle} idle · {target.runners.busy} busy{target.runners.starting > 0 ? ` · ${target.runners.starting} starting` : ''}
@@ -69,7 +73,22 @@ function TargetRow({ target, onChoose, request }: { target: TargetView; onChoose
       </summary>
       <div className="host-body">
         {error && <p className="message message-error message-flush" role="alert">{error}</p>}
-        {target.line && <p className={target.attention ? 'message message-warning message-flush' : undefined} role={target.attention ? 'alert' : undefined}>{target.line}</p>}
+        {stranded ? (
+          <>
+            <p className="message message-warning message-flush" role="alert">{target.through!.line}</p>
+            <p>
+              An App installed on {target.through!.account} cannot be given access to a repository of {target.account}.{' '}
+              {target.primary
+                ? `To go on with ${target.through!.account}: add its repositories with Choose repositories, make one of them the primary repository in Settings, then untick ${repository} under Choose repositories.`
+                : `To stop serving it, untick ${repository} under Choose repositories.`}
+            </p>
+          </>
+        ) : (
+          <>
+            {target.through && <p>{target.through.line}</p>}
+            {target.line && <p className={target.attention ? 'message message-warning message-flush' : undefined} role={target.attention ? 'alert' : undefined}>{target.line}</p>}
+          </>
+        )}
         {target.detail && <p>{target.detail}</p>}
         {target.fallback && (
           <p>

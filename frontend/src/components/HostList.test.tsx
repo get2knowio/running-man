@@ -87,6 +87,31 @@ describe('a host as one row', () => {
     expect(text.queryByRole('button')).toBeNull()
   })
 
+  // 0.8.1: the meter of slots is one track of filled segments, and what it shows is in words beside it and on it.
+  it.each([1, 2, 4, 8])('a drained host of %i slots shows one meter of that many spare segments, none of them an outlined box, with the words beside it', (maximum) => {
+    show(snapshot({ hosts: [hostView({ maximum: { value: maximum, setOn: 'host', known: true }, capacity: capacityView({ enabled: false, status: 'stopped', actual: { starting: 0, idle: 0, busy: 0 } }) })] }))
+    const meter = row('Build Mac').querySelector('.slots')!
+    expect(meter.children).toHaveLength(maximum)
+    expect([...meter.children].every((slot) => slot.className.trim() === 'slot' && slot.textContent === '')).toBe(true)
+    expect(meter).toHaveAttribute('title', `0 busy, 0 idle of ${maximum}`)
+    expect(meter).toHaveAttribute('aria-hidden', 'true')
+    expect(within(row('Build Mac')).getByText(`0 busy, 0 idle of ${maximum}`)).toBeInTheDocument()
+  })
+
+  it('a host whose worker is too old to say what system it runs on has the short facts in its row, whole, and the explanation inside', () => {
+    show(snapshot({ hosts: [hostView({ os: null, worker: { version: '0.5.0', match: false, supported: true } }), linuxHost()] }))
+    expect(row('Build Mac').querySelector('.host-kind')!.textContent).toBe('Runner host · paired · macOS · arm64')
+    expect(row('Build Mac')).not.toHaveTextContent('too old to say')
+    expect(details('Build Mac').querySelector('.host-body')).toHaveTextContent('Shown as macOS (its worker is too old to say): a worker older than 0.6.0 ran only on macOS and does not report the system it runs on.')
+    expect(details('rack-01').querySelector('.host-body')).not.toHaveTextContent('too old to say')
+    // That the row wraps on a phone rather than cutting this off is the stylesheet's: tests/host-row.test.ts.
+  })
+
+  it('a host with no architecture on record says so in three words', () => {
+    show(snapshot({ hosts: [hostView({ os: null, architecture: { value: '', source: 'pairing', verifiedAt: 1 } })] }))
+    expect(row('Build Mac').querySelector('.host-kind')!.textContent).toBe('Runner host · paired · macOS · arch not reported')
+  })
+
   it('names in the row what needs a look, and keeps the warning itself inside', () => {
     show(snapshot({
       hosts: [
