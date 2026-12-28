@@ -40,6 +40,12 @@ The [operator guide](docs/operator-guide.md) goes from a clean machine to comple
 
 **Several hosts (0.6.0): not yet accepted — see the [acceptance report](specs/008-runner-host-pool/evidence/acceptance-report-a.md).** No live check has been carried out: two real hosts have not been paired at once, the Linux worker has not run on a real machine, and how GitHub chooses among hosts that share labels has not been observed.
 
+## Several repositories and accounts
+
+From 0.7.0 one Running Man serves several private repositories of several accounts from the same hosts: a GitHub App per account, an organization's repositories from one runner group restricted to them, a personal account's repository on its own, and capacity that goes where jobs are waiting. Public repositories are never served. See [several repositories](docs/several-repositories.md).
+
+**Status: not yet accepted — see the [acceptance report](specs/010-several-repositories/evidence/acceptance-report-a.md).** No live check has been carried out: runner groups, the organization permission and GitHub's behaviour with several Apps have not been observed.
+
 ## Cloud runners and spend
 
 From 0.5.0 the dashboard can send the new jobs of the connected repository to

@@ -42,6 +42,7 @@ import {
   endRunner,
   failUnlaunched,
   repoName,
+  placeOf,
   retireRegistration,
 } from "./lifecycle";
 import { errorMessage } from "./log";
@@ -57,6 +58,9 @@ export type GateReason =
 
 const ARCH_NAME: Record<OfferingArch, string> = { arm64: "ARM64", x64: "x64" };
 
+import { placeKey, type Where } from "../github/client";
+import { isSingle } from "./targets";
+import { listPlace } from "./listing";
 /** Why nothing is being started, in words. They name no kind of machine: any host may be meant (FR-033). */
 export const GATE_SENTENCES: Record<GateReason, string> = {
   worker_update_required: "The worker on this host must be updated before it can be given anything to start.",
@@ -161,13 +165,13 @@ function returnNoted(core: Core, host: Host): boolean {
   return last?.type === "contact_restored";
 }
 
-function recordView(core: Core, runner: Runner, listedRepoId: number | null): RunnerRecordView {
+function recordView(core: Core, runner: Runner, listedRepoId: number | null, listedTargets: ReadonlySet<string> = new Set()): RunnerRecordView {
   return {
     id: runner.id,
     name: runner.name,
     hostId: runner.hostId,
     githubRunnerId: runner.githubRunnerId,
-    inListedRepo: runner.repoId === listedRepoId,
+    inListedRepo: typeof placeOf(core, runner) === "string" ? runner.repoId === listedRepoId : runner.targetId !== null && listedTargets.has(runner.targetId),
     claimed: runner.launchClaimedAt !== null,
     state: runner.state,
     stopRequested: runner.stopRequestedAt !== null,
@@ -224,18 +228,17 @@ function inventoryReport(core: Core, host: Host, request: { inventoryOk: boolean
   }
 }
 
-async function listing(core: Core): Promise<ListedRunner[] | null> {
+/**
+ * The primary repository's runners as GitHub lists them. `null`: GitHub did not answer, and the host waits.
+ * `inaccessible`: GitHub says the App cannot see the repository; that is an answer, nothing of it is listed,
+ * and the host is not kept waiting for a GitHub that is in fact reachable.
+ */
+function listing(core: Core): Promise<{ runners: ListedRunner[] | null; inaccessible: boolean }> {
   const repo = getSettings(core.db).repo;
-  if (!repo) return [];
-  const at = core.clock.now();
-  try {
-    const runners = await core.github.listRunners(repo.fullName);
-    core.listing = { at, repoFullName: repo.fullName, runners };
-    return runners;
-  } catch (error) {
-    core.log.warn("runner_lookup_failed", { error: errorMessage(error) });
-    return null;
-  }
+  if (!repo) return Promise.resolve({ runners: [], inaccessible: false });
+  return listPlace(core, repo.fullName, (answer) =>
+    answer.ok ? { runners: answer.runners, inaccessible: false } : answer.failure === "inaccessible" ? { runners: [], inaccessible: true } : { runners: null, inaccessible: false }
+  );
 }
 
 export async function beginReconciliation(core: Core, host: Host, request: ReconcileRequest): Promise<ReconcileResponse> {
@@ -284,15 +287,42 @@ export async function beginReconciliation(core: Core, host: Host, request: Recon
     journalAccepted++;
   }
 
-  const listed = await listing(core);
+  const primary = await listing(core);
+  let listed = primary.runners;
   superseded();
   const runners = listAllRunners(core.db);
-  const listedRepoId = getSettings(core.db).repo?.id ?? null;
+  const single = isSingle(core);
+  // What the App cannot see is not listed: nothing is concluded about those registrations.
+  const listedRepoId = !primary.inaccessible && (single || listed !== null) ? (getSettings(core.db).repo?.id ?? null) : null;
+  // Runners of other targets (0.7.0) are listed where they are registered. A place that does not answer
+  // leaves its own runners unlisted, which permits nothing about them, and holds up no other place.
+  const listedTargets = new Set<string>();
+  if (!single) {
+    const places = new Map<string, { where: Where; targetId: string }>();
+    for (const runner of runners) {
+      if (runner.hostId !== host.id || runner.targetId === null || runner.registrationRetired === true) continue;
+      const where = placeOf(core, runner);
+      if (typeof where !== "string") places.set(placeKey(where), { where, targetId: runner.targetId });
+    }
+    const merged: ListedRunner[] = [...(listed ?? [])];
+    let answered = listed !== null;
+    for (const { where, targetId } of places.values()) {
+      const answer = await listPlace(core, where);
+      if (answer.ok) {
+        merged.push(...answer.runners);
+        listedTargets.add(targetId);
+      }
+      // A refusal is an answer about that place; only silence from every place keeps the host waiting.
+      if (answer.ok || answer.failure === "inaccessible") answered = true;
+    }
+    superseded();
+    if (answered) listed = merged;
+  }
   const earlierHostIds = findEarlierPairings(core.db, host.hardwareIdHash);
   const decisions = decide({
     hostId: host.id,
     earlierHostIds,
-    records: runners.map((runner) => recordView(core, runner, listedRepoId)),
+    records: runners.map((runner) => recordView(core, runner, listedRepoId, listedTargets)),
     inventory: { ok: request.inventoryOk, containers: request.containers, networks: request.networks },
     listing: listed,
     launching: request.launching,
@@ -355,7 +385,7 @@ async function withdrawEnded(core: Core, runnerId: string): Promise<boolean> {
   updateRunner(core.db, runnerId, { registrationRetired: false }, core.clock.now());
   if (runner.githubRunnerId === null) return retireRegistration(core, runnerId);
   try {
-    if ((await core.github.retireIdleRunner(repoName(core, runner), runner.githubRunnerId)) === "busy") return false;
+    if ((await core.github.retireIdleRunner(placeOf(core, runner), runner.githubRunnerId)) === "busy") return false;
   } catch (error) {
     core.log.warn("retirement", { runnerId, outcome: "unknown", error: errorMessage(error) });
     return false;

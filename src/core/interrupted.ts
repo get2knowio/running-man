@@ -3,7 +3,7 @@ import type { InterruptionCause } from "../../shared/snapshot";
 import { appendRunnerEvent } from "../db/events";
 import { getRunner, updateRunner } from "../db/runners";
 import type { Core } from "./context";
-import { recordJob, repoName } from "./lifecycle";
+import { findJob, recordJob } from "./lifecycle";
 import { errorMessage } from "./log";
 
 /**
@@ -18,8 +18,8 @@ export async function markInterrupted(core: Core, runnerId: string, cause: Inter
   let asked = true;
   if (runner.githubRunnerId !== null && (runner.jobId === null || runner.jobConclusion === null)) {
     try {
-      const job = await core.github.findJobForRunner(repoName(core, runner), runner.name, runner.jobRunId);
-      if (job) recordJob(core, runnerId, job);
+      const found = await findJob(core, runner);
+      if (found) recordJob(core, runnerId, found.job, found.where);
     } catch (error) {
       asked = false;
       core.log.warn("job_correlation_failed", { runnerId, error: errorMessage(error) });

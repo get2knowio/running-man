@@ -1,5 +1,11 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import { createHarness, pairHost } from "../tests/support";
+import { databasePath, openDatabase, SCHEMA_VERSION } from "./db/schema";
+import { start, StartRefused } from "./server";
 
 describe("app composition", () => {
   test("serves /health without authentication", async () => {
@@ -42,5 +48,39 @@ describe("app composition", () => {
     const h = createHarness();
     const res = await h.app.request("/api/pairing", { method: "POST", headers: { "Remote-User": "alice" } });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("starting on a database of a newer release", () => {
+  test("the server refuses to start, says so in one line naming both schema versions and what to do, and leaves the database as it was", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "rm-newer-"));
+    try {
+      const path = databasePath(dataDir);
+      openDatabase(path).close();
+      const newer = new Database(path);
+      newer.run(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
+      newer.close();
+      const before = readFileSync(path);
+
+      const lines: string[] = [];
+      let outcome: unknown = null;
+      try {
+        // Had it started, it is stopped again: nothing is left listening.
+        outcome = start({ APP_URL: "https://rm.example.com", APP_SECRET: "test-secret", DATA_DIR: dataDir, PORT: "39217" }, (line) => lines.push(line));
+        (outcome as { stop(force: boolean): void }).stop(true);
+      } catch (error) {
+        outcome = error;
+      }
+      expect(outcome).toBeInstanceOf(StartRefused);
+      expect(lines).toHaveLength(1);
+      const line = JSON.parse(lines[0]!);
+      expect(line).toMatchObject({ level: "error", message: "database_newer", databaseSchema: SCHEMA_VERSION + 1, serverSchema: SCHEMA_VERSION });
+      expect(line.reason).toContain(`schema version ${SCHEMA_VERSION + 1}`);
+      expect(line.reason).toContain(`knows schema version ${SCHEMA_VERSION}`);
+      expect(line.reason).toContain("Run the newer server, or restore the copy of DATA_DIR taken before the upgrade");
+      expect(readFileSync(path).equals(before)).toBe(true);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 });

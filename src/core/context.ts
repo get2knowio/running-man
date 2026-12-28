@@ -17,6 +17,7 @@ import { createHttpJsonSource } from "../usage/http-json";
 import type { UsageSources } from "../usage/port";
 import { createRequestBudget, type RequestBudget } from "./request-budget";
 
+import { createTargetsRuntime, type TargetsRuntime } from "./targets";
 export interface CoreDeps {
   config: Config;
   db: Database;
@@ -35,7 +36,7 @@ export interface CloudRuntime {
   /** Everything that reads and then writes the switch variable goes through here, one at a time. */
   queue: Promise<unknown>;
   /** The latest listing of the App's installations, as GitHub gave it. */
-  installations: { at: number; list: InstallationInfo[]; app: AppInfo | null } | null;
+  installations: { at: number; list: InstallationInfo[]; app: AppInfo | null; apps?: Record<string, AppInfo> } | null;
   /** When the job observer last ran, and last swept completed runs. */
   observedAt: number | null;
   sweptAt: number | null;
@@ -118,6 +119,8 @@ export interface Core extends CoreDeps {
   requests: RequestBudget;
   cloud: CloudRuntime;
   heartbeat: HeartbeatRuntime;
+  /** What is remembered about targets other than the primary repository's (0.7.0). */
+  targets: TargetsRuntime;
 }
 
 export function createCore(deps: CoreDeps): Core {
@@ -163,6 +166,7 @@ export function createCore(deps: CoreDeps): Core {
       maintainedAt: null,
     },
     heartbeat: freshHeartbeat(),
+    targets: createTargetsRuntime(),
   };
 }
 

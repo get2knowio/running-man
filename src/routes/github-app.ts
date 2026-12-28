@@ -7,8 +7,7 @@ import { githubUnavailable, type Core } from "../core/context";
 import { appendCloudEvent } from "../db/cloud-events";
 import { acceptInstallation } from "../db/installations";
 import { errorMessage } from "../core/log";
-import { assertNothingRunning } from "../db/settings";
-import { GITHUB_TIMEOUT_MS } from "../github/credentials";
+import { APP_CEILING, AppCeilingError, AppExistsError, GITHUB_TIMEOUT_MS } from "../github/credentials";
 import { constantTimeEqual } from "../secrets";
 import { errorHandler } from "./errors";
 
@@ -52,6 +51,12 @@ export function appName(baseUrl: string, owner = ""): string {
   return `Running Man (${qualifier})`;
 }
 
+/**
+ * What an App registered under an organization requests besides: registering runners at organization
+ * level, into the one runner group Running Man creates there (010). A person's account has no such thing.
+ */
+export const ORGANIZATION_APP_PERMISSIONS = { ...APP_PERMISSIONS, organization_self_hosted_runners: "write" } as const;
+
 export function appManifest(baseUrl: string, isPublic: boolean, owner = "") {
   return {
     name: appName(baseUrl, owner),
@@ -60,7 +65,7 @@ export function appManifest(baseUrl: string, isPublic: boolean, owner = "") {
     setup_url: `${baseUrl}/github-app/installed`,
     setup_on_update: true,
     public: isPublic,
-    default_permissions: APP_PERMISSIONS,
+    default_permissions: owner ? ORGANIZATION_APP_PERMISSIONS : APP_PERMISSIONS,
     default_events: [],
     // No hook_attributes: Running Man receives no webhooks, and GitHub rejects a
     // manifest whose webhook URL is a localhost address even when it is inactive.
@@ -118,21 +123,27 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
     return null;
   }
 
+  const operatorOf = (c: Context): string => (c as unknown as { get(key: "session"): { userId?: string } | undefined }).get("session")?.userId ?? "operator";
+
   const installUrl = (slug: string, state: string) =>
     `https://github.com/apps/${encodeURIComponent(slug)}/installations/new?state=${encodeURIComponent(state)}`;
 
-  // Starts the flow. `?recreate=1` replaces an App that lacks permissions.
+  // Starts the flow. `?add=1` registers a further App beside those there are; no App is ever replaced.
   router.get("/new", (c) => {
-    const recreate = c.req.query("recreate") === "1";
+    if (c.req.query("recreate") === "1") {
+      return c.json({ error: "gone", message: "A GitHub App is no longer replaced. Add a further App in Settings, and remove one that is not used." }, 410);
+    }
+    const add = c.req.query("add") === "1";
     const slug = credentials.slug();
-    if (slug && !recreate) {
+    if (slug && !add) {
       if (credentials.status().installed) {
         return c.json({ error: "already_configured", message: "A GitHub App is already installed." }, 409);
       }
       return c.redirect(installUrl(slug, setState(c)));
     }
-    // An unconfirmed container is no obstacle: a new App may be what it takes to remove its registration.
-    if (recreate) assertNothingRunning(core.db);
+    if (credentials.apps().length >= APP_CEILING) {
+      return c.json({ error: "too_many_apps", message: `This release keeps at most ${APP_CEILING} GitHub Apps. Remove one that is not used first.` }, 409);
+    }
     // Registered under an organization when one is named, else under the account of whoever is signed in to GitHub.
     const owner = c.req.query("owner") ?? "";
     if (owner !== "" && !ORGANIZATION.test(owner)) {
@@ -151,10 +162,11 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
     return c.html(manifestForm(`${base}?state=${encodeURIComponent(state)}`, appManifest(config.appUrl, config.githubAppPublic, owner)));
   });
 
-  // Installs the existing App on another account. The App itself is not touched.
+  // Installs an existing App on an account: the one named, else the primary repository's. The App itself is not touched.
   router.get("/install", (c) => {
-    const slug = credentials.slug();
-    if (!slug) return c.json({ error: "github_not_connected", message: "Create the GitHub App first." }, 409);
+    const ref = c.req.query("app");
+    const slug = ref === undefined ? credentials.slug() : (credentials.app(ref)?.slug ?? null);
+    if (!slug) return c.json({ error: "github_not_connected", message: "Create the GitHub App first." }, ref === undefined ? 409 : 404);
     return c.redirect(installUrl(slug, setState(c)));
   });
 
@@ -163,7 +175,6 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
     if (!validState(c)) return c.json({ error: "invalid_state", message: "GitHub App setup state did not match." }, 400);
     const code = c.req.query("code");
     if (!code) return c.json({ error: "missing_code", message: "GitHub did not return an App manifest code." }, 400);
-    assertNothingRunning(core.db);
 
     let response: Response;
     let app: { id?: number; slug?: string; pem?: string };
@@ -181,9 +192,14 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
       return c.json({ error: "github_unavailable", message: "GitHub App creation could not be completed." }, 502);
     }
 
-    // A runner may have started meanwhile; only the current App can retire it.
-    assertNothingRunning(core.db);
-    credentials.saveApp(String(app.id), app.slug, app.pem, createdAs(c));
+    // Added beside whatever is stored: no other App, installation or runner is touched.
+    try {
+      credentials.addApp(String(app.id), app.slug, app.pem, createdAs(c), operatorOf(c));
+    } catch (error) {
+      if (error instanceof AppCeilingError) return c.json({ error: "too_many_apps", message: error.message }, 409);
+      if (!(error instanceof AppExistsError)) throw error;
+      // The same callback twice: the App is stored already.
+    }
     deleteCookie(c, CREATED_COOKIE, { path: "/" });
     core.cloud.installations = null;
     core.access.invalidate();
@@ -204,14 +220,15 @@ export function createGitHubAppRouter(core: Core, fetchImpl: Fetch = fetch): Hon
     }
     const inUse = credentials.installationId();
     try {
-      // Asked with the App's own credentials: an installation of another App is not found.
-      const { owner, accountType } = await credentials.resolveInstallation(installationId);
+      // Asked with each stored App's own credentials: an installation of an App that is not stored here is not found.
+      const { owner, accountType, appRef } = await credentials.resolveInstallation(installationId);
       const now = core.clock.now();
       // Whoever is signed in here started the installation and is the one accepting it.
-      const by = (c as unknown as { get(key: "session"): { userId?: string } | undefined }).get("session")?.userId ?? "operator";
+      const by = operatorOf(c);
       if (inUse === null || inUse === installationId) {
-        credentials.saveInstallation(installationId, owner, accountType, by);
+        credentials.saveInstallation(installationId, owner, accountType, by, appRef);
       } else if (acceptInstallation(core.db, { id: installationId, account: owner ?? "", accountType }, by, now)) {
+        credentials.recordInstallation(installationId, owner, accountType, by, appRef);
         // A further account. The installation in use and the connected repository stay as they are.
         appendCloudEvent(core.db, { at: now, type: "installation_accepted", cause: "system", detail: { installationId, account: owner, accountType, via: "installed" } });
       }

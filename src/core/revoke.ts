@@ -5,7 +5,7 @@ import { appendHostEvent } from "../db/host-events";
 import { getActiveHost, listRevokedHosts, revokeHost as revokeCredential } from "../db/hosts";
 import { ACTIVE_STATES, getRunner, isTerminal, listHostRunners, transition, updateRunner } from "../db/runners";
 import { AppError, type Core } from "./context";
-import { correlateJob, logState, repoName } from "./lifecycle";
+import { correlateJob, logState, placeOf } from "./lifecycle";
 import { errorMessage } from "./log";
 
 /** How long between attempts at a registration GitHub will not yet let go. */
@@ -83,7 +83,7 @@ export async function retryRevocations(core: Core): Promise<void> {
       if (tried !== undefined && core.clock.now() - tried < REVOKE_RETRY_MS) continue;
       core.sent.set(key, core.clock.now());
       try {
-        const repo = repoName(core, runner);
+        const repo = placeOf(core, runner);
         const githubId = runner.githubRunnerId ?? (await core.github.findRunnerId(repo, runner.name));
         if (githubId !== null && (await core.github.retireIdleRunner(repo, githubId)) === "busy") continue;
       } catch (error) {

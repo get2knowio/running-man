@@ -77,6 +77,17 @@ workflow refuses a release that is already published.
 
 `latest` moves to every release whose tag has no pre-release suffix.
 
+## A release that migrates the database
+
+From 0.7.0 a server refuses to start on a database whose schema version is
+newer than the one it knows (`DatabaseNewerError` in `src/db/schema.ts`): it
+says so in one line and changes nothing. Releases before 0.7.0 have no such
+check, and what was promised for them stands (a 0.6.0 server opens a database
+that 0.6.1 migrated). For every release after 0.7.0 it means that a migration,
+however small, ends going back in place: the upgrade notes of such a release
+must tell the operator to copy `DATA_DIR` first, and must not promise that the
+previous release can still open the database.
+
 ## Moving to release-please later
 
 The layout is chosen so that release-please can take over step 1 and the tag

@@ -1,11 +1,11 @@
 import { isReservedLabel, LINUX_ARM64 } from "../../shared/offerings";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import { getCapacity } from "./capacity";
-import { migrate, openDatabase, SCHEMA_VERSION } from "./schema";
+import { DatabaseNewerError, migrate, openDatabase, SCHEMA_VERSION } from "./schema";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -24,9 +24,9 @@ const tables = (db: Database) =>
 const version = (db: Database) => db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
 
 const EXPECTED = [
-  "budget_marks", "capacity", "capacity_events", "cloud_destinations", "cloud_events", "cloud_settings", "github_app", "github_installations",
+  "budget_marks", "capacity", "capacity_events", "cloud_destinations", "cloud_events", "cloud_settings", "github_app", "github_apps", "github_installations",
   "host_events", "host_offerings", "hosts", "job_observations", "pairing_codes", "reconciliations", "runner_events", "runners", "security_events", "sessions",
-  "settings", "usage_readings",
+  "settings", "target_events", "target_repositories", "targets", "usage_readings",
 ];
 
 describe("migrations", () => {
@@ -55,7 +55,9 @@ describe("migrations", () => {
     const db = openDatabase(path);
     expect(tables(db)).not.toContain("pools");
     expect(tables(db)).toContain("runners");
-    expect(db.query("SELECT app_id FROM github_app").get()).toEqual({ app_id: "42" });
+    // Since migration 9 the App is one row of several, its sealed key as it was stored.
+    expect(db.query("SELECT app_id, private_key FROM github_apps").all()).toEqual([{ app_id: "42", private_key: "encrypted" }]);
+    expect(db.query("SELECT COUNT(*) AS n FROM github_app").get()).toEqual({ n: 0 });
     expect(version(db)).toBe(SCHEMA_VERSION);
     db.close();
 
@@ -463,20 +465,80 @@ describe("migration 8 (0.6.1: extra labels chosen with a pairing)", () => {
     const tables = () =>
       JSON.stringify(db.query("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name <> 'pairing_codes' ORDER BY name").all());
     const before = tables();
-    migrate(db);
-    expect(SCHEMA_VERSION).toBe(8);
+    migrate(db, 8);
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(8);
     expect(db.query("SELECT id, name, deployment_label, extra_labels FROM pairing_codes").all()).toEqual([{ id: "p", name: "studio", deployment_label: "studio-arm", extra_labels: "[]" }]);
     expect(tables()).toBe(before);
   });
 
   test("a 0.6.0 server opened on the migrated database still writes a pairing code: the column has a default", () => {
     const db = new Database(":memory:");
-    migrate(db);
+    migrate(db, 8);
     // The statement 0.6.0 runs, which does not name the new column.
     db.run("INSERT INTO pairing_codes (id, code_hash, created_at, created_by, expires_at, name, deployment_label) VALUES ('p', 'c', 9, 'op', 99, NULL, 'x')");
     expect(db.query("SELECT extra_labels FROM pairing_codes").get()).toEqual({ extra_labels: "[]" });
     // And its own migrations find nothing to do.
     migrate(db, 7);
     expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+  });
+});
+
+describe("a database of a newer release", () => {
+  /** A database as a later release would leave it: one migration further, with a table this release has never heard of. */
+  function newer(by = 1) {
+    const path = tempDb();
+    const db = openDatabase(path);
+    db.run("CREATE TABLE something_later (id INTEGER PRIMARY KEY, note TEXT)");
+    db.run("INSERT INTO something_later (note) VALUES ('kept')");
+    db.run(`PRAGMA user_version = ${SCHEMA_VERSION + by}`);
+    db.close();
+    return path;
+  }
+
+  test("is refused with one line naming both versions and what to do, and is left byte for byte as it was", () => {
+    const path = newer();
+    const before = readFileSync(path);
+    const files = readdirSync(dirname(path)).sort();
+    let refused: unknown;
+    try {
+      openDatabase(path);
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toBeInstanceOf(DatabaseNewerError);
+    const error = refused as DatabaseNewerError;
+    expect(error).toMatchObject({ databaseVersion: SCHEMA_VERSION + 1, serverVersion: SCHEMA_VERSION });
+    expect(error.message).not.toContain("\n");
+    expect(error.message).toContain(`schema version ${SCHEMA_VERSION + 1}`);
+    expect(error.message).toContain(`schema version ${SCHEMA_VERSION}`);
+    expect(error.message).toContain("Run the newer server, or restore the copy of DATA_DIR taken before the upgrade");
+    expect(readFileSync(path).equals(before)).toBe(true);
+    expect(readdirSync(dirname(path)).sort()).toEqual(files);
+    // The newer server finds everything as it left it.
+    const again = new Database(path);
+    expect(version(again)).toBe(SCHEMA_VERSION + 1);
+    expect(again.query("SELECT note FROM something_later").all()).toEqual([{ note: "kept" }]);
+    again.close();
+  });
+
+  test("is refused however much newer it is, and migrating it by hand is refused too", () => {
+    expect(() => openDatabase(newer(7))).toThrow(DatabaseNewerError);
+    const db = new Database(newer());
+    expect(() => migrate(db)).toThrow(DatabaseNewerError);
+    expect(version(db)).toBe(SCHEMA_VERSION + 1);
+    db.close();
+  });
+
+  test("a database of this release, and of every earlier one, is opened as before", () => {
+    const path = tempDb();
+    openDatabase(path).close();
+    expect(version(openDatabase(path))).toBe(SCHEMA_VERSION);
+    for (let from = 0; from < SCHEMA_VERSION; from++) {
+      const old = new Database(tempDb(), { create: true });
+      migrate(old, from);
+      migrate(old);
+      expect(version(old)).toBe(SCHEMA_VERSION);
+      old.close();
+    }
   });
 });

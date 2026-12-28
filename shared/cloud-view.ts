@@ -239,6 +239,25 @@ export interface OwnRunnerSpend {
   /** Since when jobs have not all been looked at; null while observation keeps up. Figures from observed jobs are incomplete meanwhile. */
   behindSince: number | null;
   observedAt: number | null;
+  /**
+   * Every repository served in the period (0.7.0): each repository, a subtotal per account, and the total.
+   * The figures above stay those of the primary repository. Absent while it is the only one.
+   */
+  all?: AllRepositoriesSpend;
+}
+
+export interface SpendLine {
+  jobs: number;
+  minutes: number;
+  savingMicros: number | null;
+}
+
+export interface AllRepositoriesSpend {
+  repositories: Array<SpendLine & { repoId: number; repository: string; account: string; primary: boolean; served: boolean; completeSince: number | null; behindSince: number | null }>;
+  accounts: Array<SpendLine & { account: string }>;
+  total: SpendLine;
+  /** Some repository's figures are not complete for the period: the total is a lower bound. */
+  incomplete: boolean;
 }
 
 export interface SpendView {

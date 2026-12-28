@@ -38,6 +38,12 @@ describe("versions", () => {
     expect(supportsReconcile("0.6.0")).toBe(true);
   });
 
+  test("0.7.0 asks nothing of the worker: which repository or organization a runner serves is the server's alone, and a 0.6.x worker is given runners as before", () => {
+    // Several repositories (010) change no message of the worker interface; the registration is still handed over once, on the claim.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(supportsReconcile("0.6.1")).toBe(true);
+  });
+
   test("0.6.2 changes how the web app looks and nothing else: nothing on the wire, no migration", () => {
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
     expect(supportsReconcile("0.6.1")).toBe(true);

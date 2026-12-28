@@ -142,6 +142,8 @@ export function assertUnpairable(db: Database, hostId: string, inContact: boolea
 /** The same repository under its new name; allowed whatever the pool is doing. */
 export function renameRepo(db: Database, repo: { id: number; fullName: string }): void {
   db.run("UPDATE settings SET repo_full_name = ? WHERE id = 1 AND repo_id = ?", [repo.fullName, repo.id]);
+  // The same repository as a served one (0.7.0).
+  db.run("UPDATE target_repositories SET repo_full_name = ? WHERE repo_id = ? AND removed_at IS NULL", [repo.fullName, repo.id]);
 }
 
 export function setRepo(db: Database, repo: { id: number; fullName: string }, operator: string, now: number): void {
@@ -157,6 +159,11 @@ export function setRepo(db: Database, repo: { id: number; fullName: string }, op
 }
 
 /** The runner image is the one setting of every host. A host's label is the host's own (`setDeploymentLabel`). */
+/** Which served repository the cloud switch, the budgets and the heartbeat act on (0.7.0). Nothing of any pool changes. */
+export function setPrimaryRepo(db: Database, repo: { id: number; fullName: string }, operator: string, now: number): void {
+  db.run("UPDATE settings SET repo_id = ?, repo_full_name = ?, repo_selected_at = ?, repo_selected_by = ? WHERE id = 1", [repo.id, repo.fullName, now, operator]);
+}
+
 export function updateRunnerSettings(db: Database, change: { runnerImage?: unknown }): void {
   const { runnerImage } = change;
   if (runnerImage !== undefined && !isValidImageRef(runnerImage)) {

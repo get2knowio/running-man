@@ -11,6 +11,9 @@ export interface InstallationView {
   suspended: boolean
   inUse: boolean
   accepted: boolean
+  serving?: boolean
+  /** The stored App it belongs to (0.7.0). */
+  appRef?: string | null
   permissions: PermissionComparison[]
   settingsUrl: string | null
 }
@@ -30,7 +33,20 @@ export interface InstallationsView {
     }
   }
   installations: InstallationView[]
+  /** Every App stored here (0.7.0). Never a key. */
+  apps?: AppView[]
   gone: Array<{ id: number; account: string }>
+}
+
+export interface AppView {
+  ref: string
+  slug: string
+  owner: string | null
+  ownerType: 'User' | 'Organization' | null
+  primary: boolean
+  targets: number
+  installations: number
+  links: { install: string; settings: { url: string; confirmed: false } | null; permissions: { url: string; confirmed: false } | null }
 }
 
 export interface RepoChoice {
@@ -68,6 +84,7 @@ export interface CloudApi {
   getSpend(period?: string): Promise<SpendView>
   getInstallations(): Promise<InstallationsView>
   acceptInstallation(id: number): Promise<InstallationsView>
+  removeApp(ref: string): Promise<unknown>
   getRepos(): Promise<RepoChoice[]>
   chooseRepo(body: { repoId: number; installationId?: number; leaveVariable?: boolean }): Promise<Snapshot>
 }
@@ -93,6 +110,7 @@ export const cloudApi: CloudApi = {
   getSpend: (period) => apiFetch(`/api/cloud/spend${period ? `?period=${encodeURIComponent(period)}` : ''}`),
   getInstallations: () => apiFetch('/api/github/installations'),
   acceptInstallation: (id) => send('POST', `/api/github/installations/${id}/accept`, {}),
+  removeApp: (ref) => apiFetch(`/api/github/apps/${encodeURIComponent(ref)}`, { method: 'DELETE' }),
   getRepos: () => apiFetch('/api/github/repos'),
   chooseRepo: (body) => send('PUT', '/api/github/repo', body),
 }

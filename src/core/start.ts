@@ -12,16 +12,20 @@ import { getSettings } from "../db/settings";
 import { randomId, randomSecret } from "../secrets";
 import { POOL } from "./backoff";
 import { AppError, type Core } from "./context";
-import { failUnlaunched, logState, repoName, requestCleanup, retireRegistration } from "./lifecycle";
+import { failUnlaunched, logState, placeOf, requestCleanup, retireRegistration } from "./lifecycle";
 import { errorMessage } from "./log";
 
+import { listRepositories, targetOfRepo, type Target } from "../db/targets";
 /**
  * Issues a 2-minute launch ticket for one offering of one host. Makes no GitHub call. Only the
  * control step calls this. The labels are the offering's three, as measured, the host's own,
  * and the host's extra labels as they stand now: a runner keeps the ones it was registered with.
  */
-export function launchRunner(core: Core, host: Host, offering: KnownOffering, cause: StartCause): Runner {
-  const { repo, runnerImage } = getSettings(core.db);
+export function launchRunner(core: Core, host: Host, offering: KnownOffering, cause: StartCause, target?: Target): Runner {
+  const { repo: primary, runnerImage } = getSettings(core.db);
+  // A runner of an organization's group belongs to no repository until it takes a job; one of a repository target, to that repository.
+  const served = target && target.kind === "repository" ? listRepositories(core.db, target.id)[0] : undefined;
+  const repo = !target ? primary : target.kind === "organization" ? { id: 0, fullName: "" } : served ? { id: served.repoId, fullName: served.fullName } : null;
   if (!repo) throw new Error("No repository is selected.");
   const runner = createRunner(
     core.db,
@@ -31,6 +35,7 @@ export function launchRunner(core: Core, host: Host, offering: KnownOffering, ca
       hostId: host.id,
       repoId: repo.id,
       repoFullName: repo.fullName,
+      targetId: target?.id ?? (primary ? (targetOfRepo(core.db, primary.id)?.id ?? null) : null),
       labels: labelsOf(offering.key, host.deploymentLabel, host.extraLabels),
       offering,
       imageRef: runnerImage,
@@ -40,7 +45,7 @@ export function launchRunner(core: Core, host: Host, offering: KnownOffering, ca
     },
     core.clock.now()
   );
-  core.log.info("runner_launch", { runnerId: runner.id, hostId: host.id, offering: offering.key, cause });
+  core.log.info("runner_launch", { runnerId: runner.id, hostId: host.id, offering: offering.key, cause, ...(target ? { targetId: target.id } : {}) });
   logState(core, runner.id);
   core.bus.publish();
   return runner;
@@ -53,7 +58,7 @@ export async function stopRunner(core: Core, runnerId: string, confirmBusy: bool
   // A job may have arrived since the last reconciler tick.
   if (!confirmBusy && (runner.state === "starting" || runner.state === "waiting") && runner.githubRunnerId !== null) {
     try {
-      const status = await core.github.getRunner(repoName(core, runner), runner.githubRunnerId);
+      const status = await core.github.getRunner(placeOf(core, runner), runner.githubRunnerId);
       if (status?.busy) {
         transition(core.db, runnerId, ["starting", "waiting"], "busy", core.clock.now(), { event: "busy" });
         core.bus.publish();

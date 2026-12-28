@@ -42,9 +42,17 @@ import {
 } from "../db/runners";
 import { getSettings } from "../db/settings";
 import type { AccessRefusal } from "./access";
-import { engineVerdict, whereMaximumIsSet } from "./capacity";
+import { drainPlaces, engineVerdict, whereMaximumIsSet } from "./capacity";
+import { listingTrouble } from "./listing";
 import type { Core } from "./context";
-import { repoName } from "./lifecycle";
+import { needsAttention, RESTORABLE, targetText } from "../../shared/targets";
+import type { NotServedView, TargetView } from "../../shared/snapshot";
+import { queuedJobs } from "../db/jobs";
+import { getTarget, listRepositories, listTargets } from "../db/targets";
+import { listActiveRunners } from "../db/runners";
+import { isPrimaryTarget, targetStatus } from "./targets";
+import { placeOf, repoName } from "./lifecycle";
+import { placeKey } from "../github/client";
 import { hostMaximum, isLaunchable, offeringStates, sharesOf, type OfferingState } from "./offerings";
 import { GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
 
@@ -98,6 +106,7 @@ export function runnerView(core: Core, runner: Runner): RunnerView {
     startCause: runner.startCause,
     retireRequestedAt: runner.retireRequestedAt,
     retireReason: runner.retireReason,
+    target: targetOfRunner(core, runner),
     processExitCode: runner.processExitCode,
     outcome: runnerOutcome(runner),
     whatToDo: cleanupLeft
@@ -248,6 +257,17 @@ function waitingFor(core: Core, host: Host, offering: string, slots: Runner[]): 
   }
   if (listHostRunners(core.db, host.id, offering).some((r) => isTerminal(r.state) && r.registrationRetired !== true)) {
     waiting.push("GitHub to remove a runner registration");
+  }
+  // Runners of other accounts are confirmed gone by their own account's listing: one that GitHub refuses or does not answer for holds the drain.
+  const requestedAt = getCapacity(core.db, host.id, offering).drainRequestedAt;
+  for (const place of requestedAt === null ? [] : drainPlaces(core, host.id, offering, requestedAt)) {
+    const trouble = listingTrouble(core, place.where);
+    if (!trouble) continue;
+    waiting.push(
+      trouble.failure === "inaccessible"
+        ? `GitHub to let the runners of ${place.account} be listed: its App cannot see them, so they are not confirmed gone`
+        : `GitHub to answer for ${place.account}: until it does, its runners are not confirmed gone`
+    );
   }
   if (host.maxRunners === null) waiting.push("this host's worker to be updated: it cannot confirm that nothing is left");
   else if (host.inventory?.ok === false) waiting.push("the host to be able to list its containers");
@@ -462,7 +482,23 @@ export function counts(core: Core, host: Host): CountsView {
   const runners = listHostRunners(core.db, host.id);
   const listing = core.listing;
   let github = null;
-  if (listing) {
+  // Several targets: GitHub's count is over every place this host's runners are registered in, and is not
+  // known until each of them has been listed.
+  const active = runners.filter((r) => !isTerminal(r.state));
+  const elsewhere = [...new Set(active.map((r) => placeOf(core, r)).filter((where) => typeof where !== "string").map(placeKey))];
+  if (elsewhere.length) {
+    const lists = elsewhere.map((key) => core.targets.listed.get(key));
+    const primary = active.some((r) => typeof placeOf(core, r) === "string") ? listing : { at: now, runners: [], repoFullName: "" };
+    if (primary && lists.every((list) => list !== undefined)) {
+      const mine = new Map(active.map((r) => [r.name, r]));
+      const entries = [...primary.runners, ...lists.flatMap((list) => list!.runners)];
+      github = {
+        owned: entries.filter((entry) => mine.get(entry.name)?.githubRunnerId === entry.id).length,
+        unrecognised: 0,
+        at: Math.min(primary.at, ...lists.map((list) => list!.at)),
+      };
+    }
+  } else if (listing) {
     const all = ownersIn(core, listing.repoFullName);
     const owned = listing.runners.map((entry) => ownsRegistration(entry, all));
     github = {
@@ -581,7 +617,71 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
     },
     runners: hosts.flatMap((host) => listSlotRunners(core.db, host.id).map((runner) => runnerView(core, runner))),
     recentRunners: listEndedRunners(core.db, RECENT_LIMIT).map((runner) => runnerView(core, runner)),
+    targets: targetsView(core),
+    notServed: notServedView(core),
   };
+}
+
+function targetOfRunner(core: Core, runner: Runner): RunnerView["target"] {
+  const target = runner.targetId === null ? null : getTarget(core.db, runner.targetId);
+  if (!target) return null;
+  const repository = target.kind === "organization" ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
+  return { id: target.id, account: target.account, kind: target.kind, repository: repository || null };
+}
+
+/** Every target, in its stable order: what the compact table shows. */
+export function targetsView(core: Core): TargetView[] {
+  const primaryId = getSettings(core.db).repo?.id ?? null;
+  const active = listActiveRunners(core.db);
+  return listTargets(core.db).map((target) => {
+    const status = targetStatus(core, target);
+    const text = targetText(status.state, target.kind);
+    const repositories = listRepositories(core.db, target.id);
+    const mine = active.filter((runner) => runner.targetId === target.id && runner.retireRequestedAt === null);
+    const rate = core.github.rateOf(isPrimaryTarget(core, target) ? undefined : target.installationId);
+    return {
+      id: target.id,
+      kind: target.kind,
+      account: target.account,
+      accountType: target.accountType,
+      appRef: target.appRef,
+      primary: repositories.some((repo) => repo.repoId === primaryId),
+      repositories: repositories.map((repo) => ({ id: repo.repoId, fullName: repo.fullName, primary: repo.repoId === primaryId })),
+      group: target.runnerGroupId !== null ? { id: target.runnerGroupId, name: target.runnerGroupName ?? "" } : null,
+      fallback: target.fallbackReason,
+      state: status.state,
+      label: text.label,
+      line: text.line,
+      detail: status.detail,
+      attention: needsAttention(status.state),
+      restorable: RESTORABLE.includes(status.state),
+      paused: target.pausedAt !== null,
+      min: target.min,
+      max: target.max,
+      runners: {
+        idle: mine.filter((runner) => runner.state === "waiting").length,
+        busy: mine.filter((runner) => runner.state === "busy").length,
+        starting: mine.filter((runner) => runner.state !== "waiting" && runner.state !== "busy").length,
+      },
+      waiting: repositories.reduce((sum, repo) => sum + queuedJobs(core.db, repo.repoId).filter((job) => job.labels.some((label) => label.toLowerCase() === "self-hosted")).length, 0),
+      rate: rate ? { remaining: rate.remaining, limit: rate.limit, resetAt: rate.resetAt } : null,
+      delayedUntil: target.nextLaunchAt !== null && target.nextLaunchAt > core.clock.now() ? target.nextLaunchAt : null,
+    };
+  });
+}
+
+const NOT_SERVED_FOR_MS = 7 * 24 * 60 * 60_000;
+
+function notServedView(core: Core): NotServedView[] {
+  return core.db
+    .query<{ repo_id: number; repo_full_name: string; removed_reason: "became_public" | "out_of_reach"; removed_at: number }, [number]>(
+      `SELECT repo_id, repo_full_name, removed_reason, removed_at FROM target_repositories r
+       WHERE removed_at > ? AND removed_reason IN ('became_public', 'out_of_reach')
+         AND NOT EXISTS (SELECT 1 FROM target_repositories live WHERE live.repo_id = r.repo_id AND live.removed_at IS NULL)
+       ORDER BY removed_at DESC`
+    )
+    .all(core.clock.now() - NOT_SERVED_FOR_MS)
+    .map((row) => ({ repoId: row.repo_id, fullName: row.repo_full_name, reason: row.removed_reason, at: row.removed_at }));
 }
 
 export function buildRunnerRecord(core: Core, id: string): RunnerRecord | null {
