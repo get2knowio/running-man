@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { VERSION } from "../../shared/version";
-import { createHarness } from "../../tests/support";
+import { createHarness, selectRepo, setCapacity, view } from "../../tests/support";
 import { pairingToken } from "../harness";
 import { EXIT } from "../main";
 import { directory } from "../state";
@@ -108,6 +108,48 @@ describe("update on a managed host", () => {
     expect(l.output()).toContain("[update_in_progress]");
   });
 
+  test("a target that is not a version is refused, and nothing outside the versions is touched for it", async () => {
+    const { l, root } = await installed();
+    // What `versions/<target>.staging` would be, were the words of `--to` taken as part of a path.
+    const outside = join(root, "..", "victim.staging");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "kept"), "kept\n");
+    expect(await l.run(["update", "--to", "../../victim"], { as: "service" })).toBe(EXIT.error);
+    expect(l.output()).toContain("A version is MAJOR.MINOR.PATCH");
+    expect(readFileSync(join(outside, "kept"), "utf8")).toBe("kept\n");
+    await unchanged(l, root);
+  });
+
+  test("another release base is only what the person who runs the command sets, and is said; nothing in the install record names one", async () => {
+    const { l, root } = await installed();
+    const asked: string[] = [];
+    const io = (env: Record<string, string>) => ({
+      ...l.io(l.installed()),
+      home: l.serviceHome,
+      env,
+      fetch: async (url: string | URL | Request) => {
+        asked.push(String(url));
+        return new Response("Not Found", { status: 404 });
+      },
+    });
+    const { main } = await import("../main");
+    Object.assign(l.machine, { uid: "999", asAccount: true });
+    // A record that names a base, as one written by something other than setup might: it is not read.
+    const record = join(root, "install.json");
+    writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")), releaseBase: "https://elsewhere.example/releases" }));
+    expect(await main(["update", "--to", NEXT], io({}))).toBe(EXIT.refused);
+    expect(asked).toEqual([`https://github.com/get2knowio/running-man/releases/download/v${NEXT}/SHA256SUMS`]);
+    asked.length = 0;
+    l.out.length = 0;
+    expect(await main(["update", "--to", NEXT], io({ RUNNING_MAN_RELEASE_BASE: "https://mirror.example/releases" }))).toBe(EXIT.refused);
+    expect(asked).toEqual([`https://mirror.example/releases/v${NEXT}/SHA256SUMS`]);
+    expect(l.out.join("\n")).toContain("Fetching from https://mirror.example/releases, as RUNNING_MAN_RELEASE_BASE says, not from the project's release.");
+    // Plain http anywhere but this machine is refused before anything is asked.
+    asked.length = 0;
+    expect(await main(["update", "--to", NEXT], io({ RUNNING_MAN_RELEASE_BASE: "http://mirror.example/releases" }))).toBe(EXIT.error);
+    expect(asked).toEqual([]);
+  });
+
   test("a worker placed by hand cannot update itself and says what to do", async () => {
     const h = createHarness();
     const l = lifecycle(h);
@@ -147,6 +189,32 @@ describe("after the switch", () => {
     expect(readlinkSync(join(root, "current"))).toBe(`versions/${VERSION}`);
     writeFileSync(join(directory(l.serviceHome), "update.json"), "{ not json");
     expect(await guard(io, PLATFORMS.linux)).toBe(0);
+  });
+
+  test("the machine stopped after the update was recorded and before the switch: the first start settles it, and the next update is not held off", async () => {
+    const { l, root } = await installed();
+    // What `update` writes just before it repoints `current`; the links were never touched.
+    writeRecord(l.serviceHome, switched(Date.now()));
+    expect(await l.run(["update", "guard"], { as: "service" })).toBe(EXIT.ok);
+    expect(l.out.join("\n")).toContain(`The update to ${NEXT} was cut short before the switch; ${VERSION} runs as before.`);
+    expect(await readUpdate(l.serviceHome)).toMatchObject({ state: "rolled_back", cause: "did_not_start", from: VERSION, to: NEXT });
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${VERSION}`);
+    expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT)], { as: "service" })).toBe(EXIT.ok);
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${NEXT}`);
+  });
+
+  test("the machine stopped after known-good moved and before the update was recorded as confirmed: it is confirmed, not put back", async () => {
+    const { l, root } = await installed();
+    const { place, point } = await import("./layout");
+    await place(root, NEXT, l.program);
+    await point(root, "current", NEXT);
+    await point(root, "known-good", NEXT);
+    // Long after the switch, and on a third start: neither puts back a version that had its accepted contact.
+    writeRecord(l.serviceHome, switched(Date.now() - 60 * 60_000, 2));
+    expect(await l.run(["update", "guard"], { as: "service" })).toBe(EXIT.ok);
+    expect(await readUpdate(l.serviceHome)).toMatchObject({ state: "confirmed", from: VERSION, to: NEXT });
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${NEXT}`);
+    expect(l.out.join("\n")).not.toContain("put back");
   });
 
   test("the new worker's first accepted contact confirms it: known-good moves, the older version goes", async () => {
@@ -233,6 +301,108 @@ describe("the service, after `update` switched the program", () => {
     l.stop.abort();
     expect(await run).toBe(EXIT.ok);
     expect(l.out.join("\n")).toContain(`Update confirmed: 0.7.9 → ${VERSION}.`);
+  });
+
+  /** The managed host with this program switched in from 0.7.9 and not yet confirmed, `ago` milliseconds after the switch. */
+  const switchedIn = async (ago = 0) => {
+    const { h, l, root } = await installed();
+    const { place, point } = await import("./layout");
+    await place(root, "0.7.9", l.program);
+    await point(root, "known-good", "0.7.9");
+    writeRecord(l.serviceHome, { id: "u1", from: "0.7.9", to: VERSION, state: "switched", switchedAt: (l.machine.clocks?.wall ?? Date.now)() - ago, starts: 1 });
+    return { h, l, root };
+  };
+  /** The service, started as its service manager starts it: the guard by the known-good program, then the current one. */
+  const start = async (l: Awaited<ReturnType<typeof installed>>["l"], io: Partial<import("../main").Io> = {}) => {
+    const { main } = await import("../main");
+    Object.assign(l.machine, { uid: "999", asAccount: true });
+    const as = { ...l.io(l.installed()), home: l.serviceHome, ...io };
+    expect(await main(["update", "guard"], as)).toBe(EXIT.ok);
+    return main(["run"], as);
+  };
+
+  test("a new worker that cannot reach the server for three minutes puts the previous version back; the next start runs it and stays", async () => {
+    const { l, root } = await switchedIn(3 * 60_000);
+    const asked: string[] = [];
+    const unreachable = async (url: string | URL | Request) => {
+      asked.push(new URL(String(url)).pathname);
+      throw new Error("connect ECONNREFUSED 203.0.113.1:443");
+    };
+    expect(await start(l, { fetch: unreachable })).toBe(EXIT_RESTART);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(readlinkSync(join(root, "current"))).toBe("versions/0.7.9");
+    expect(readlinkSync(join(root, "known-good"))).toBe("versions/0.7.9");
+    expect(await readUpdate(l.serviceHome)).toMatchObject({ state: "rolled_back", cause: "no_contact", from: "0.7.9", to: VERSION });
+    expect(l.out.join("\n")).toContain(`The update to ${VERSION} is put back: 0.7.9 runs again (no contact).`);
+    // What the service manager does next: the guard finds nothing to do, and nothing asks for a further start.
+    expect(await (await import("../main")).main(["update", "guard"], { ...l.io(l.installed()), home: l.serviceHome })).toBe(EXIT.ok);
+    expect(await readUpdate(l.serviceHome)).toMatchObject({ state: "rolled_back", cause: "no_contact" });
+    expect(await restartRequested(l.serviceHome)).toBe(false);
+    expect(await l.run(["update", "status"], { as: "service" })).toBe(EXIT.ok);
+    expect(l.out.join("\n")).toContain(`Update: to ${VERSION} was rolled back to 0.7.9`);
+    expect(l.out.join("\n")).toContain("the new worker had no accepted contact with the server in time");
+  });
+
+  test("a new worker that cannot reach the server is given its three minutes first: before them it goes on trying and nothing is put back", async () => {
+    const { l, root } = await switchedIn(60_000);
+    let asked = 0;
+    const run = start(l, {
+      fetch: async () => {
+        asked++;
+        throw new Error("connect ECONNREFUSED 203.0.113.1:443");
+      },
+    });
+    await until(() => asked >= 3);
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${VERSION}`);
+    expect(await readUpdate(l.serviceHome)).toMatchObject({ state: "switched" });
+    l.stop.abort();
+    expect(await run).toBe(EXIT.ok);
+  });
+
+  test("a new worker that cannot read its credential puts the previous version back at once, without asking the server anything", async () => {
+    const { l, root } = await switchedIn();
+    // The pairing is there and the credential it names is not: what a new version that reads it another way would find.
+    const file = join(directory(l.serviceHome), "worker.json");
+    const { token: _, ...state } = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify(state));
+    const asked: string[] = [];
+    expect(await start(l, { fetch: async (url) => (asked.push(String(url)), new Response("{}")) })).toBe(EXIT_RESTART);
+    expect(asked).toEqual([]);
+    expect(readlinkSync(join(root, "current"))).toBe("versions/0.7.9");
+    expect(await readUpdate(l.serviceHome)).toMatchObject({ state: "rolled_back", cause: "credential_unreadable", from: "0.7.9", to: VERSION });
+    expect(l.err.join("\n")).toContain(`The update to ${VERSION} is put back: 0.7.9 runs again (credential unreadable).`);
+    // Started again with the update settled, the same trouble is no longer a reason to start again: it ends as an error, once.
+    expect(await start(l)).toBe(EXIT.error);
+    expect(await restartRequested(l.serviceHome)).toBe(false);
+  });
+
+  test("asked to start again while it holds a runner, it waits: no runner is ended for an update, and the update's time runs from the restart", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const l = lifecycle(h);
+    expect(await l.run(["setup", "--code-stdin"], { code: await pairingToken(h) })).toBe(EXIT.ok);
+    const run = l.run(["run"], { as: "service" });
+    await until(async () => (await view(h)).hosts[0]?.offerings.length === 1);
+    expect((await setCapacity(h, { enabled: true })).status).toBe(200);
+    await until(async () => (await h.reconciler.tick(), l.machine.containers.size === 1));
+    // `update` switched to another version four minutes ago and asked for the restart; this worker is the earlier one.
+    const typed = (l.machine.clocks?.wall ?? Date.now)() - 4 * 60_000;
+    writeRecord(l.serviceHome, { id: "u1", from: VERSION, to: NEXT, state: "switched", switchedAt: typed, starts: 0 });
+    const { requestRestart } = await import("./update");
+    await requestRestart(l.serviceHome, typed);
+    await until(() => l.out.some((line) => line.includes("Waiting until this host holds no runner (1 now)")));
+    expect(l.machine.containers.size).toBe(1);
+    expect(await restartRequested(l.serviceHome)).toBe(true);
+    // The runner goes the ordinary way — here the operator disables the host — and only then does the worker end.
+    expect((await setCapacity(h, { enabled: false })).status).toBe(200);
+    await until(async () => (await h.reconciler.tick(), l.machine.containers.size === 0));
+    expect(await run).toBe(EXIT_RESTART);
+    // It ended only after the runner had gone its own way.
+    expect(l.out.findIndex((line) => line.endsWith("Cleanup complete."))).toBeGreaterThan(l.out.findIndex((line) => line.includes("Waiting until this host holds no runner")));
+    expect(l.out.at(-1)).toBe("Starting again on the version that was switched in.");
+    expect(await restartRequested(l.serviceHome)).toBe(false);
+    // Judged from the moment it restarts: the guard does not put the new version back for the time spent waiting.
+    expect((await readUpdate(l.serviceHome))!.switchedAt).toBeGreaterThan(typed + 3 * 60_000);
   });
 
   test("a new worker whose credential the server refuses puts the previous version back and asks for another start", async () => {

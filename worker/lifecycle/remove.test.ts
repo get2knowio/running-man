@@ -78,6 +78,140 @@ describe("remove on a Linux host", () => {
     expect(l.machine.accounts.size).toBe(0);
   });
 
+  const aRunner = (l: Awaited<ReturnType<typeof installed>>["l"]) =>
+    l.machine.containers.set("c1", { id: "c1", name: "rm-rack-01-abc123", runnerId: "rnr_abc123", hostId: "host_a", exit: () => {} });
+  const untouched = (l: Awaited<ReturnType<typeof installed>>["l"]) => {
+    expect(existsSync(join(l.root, "opt/running-man/install.json"))).toBe(true);
+    expect(existsSync(join(l.root, "etc/systemd/system/running-man-worker.service"))).toBe(true);
+    expect(existsSync(join(directory(l.serviceHome), "worker.json"))).toBe(true);
+    expect(l.machine.unit).toMatchObject({ active: true, enabled: true });
+    expect(l.machine.accounts.has("running-man")).toBe(true);
+    expect(l.machine.containers.size).toBe(1);
+    expect(l.machine.calls.some((call) => call.argv[0] === "systemctl" && ["stop", "disable"].includes(call.argv[1]!))).toBe(false);
+    expect(l.machine.calls.some((call) => call.argv[0] === "docker" && call.argv[1] === "rm")).toBe(false);
+  };
+
+  test("when the server cannot be asked and a runner is running on the machine, nothing is ended without `--now` and the typed confirmation", async () => {
+    const { h, l } = await installed();
+    const [host] = await hostsOf(h);
+    await h.operator("POST", `/api/hosts/${host!.id}/revoke`, { confirm: true });
+    aRunner(l);
+    l.machine.uid = "0";
+    l.machine.calls.length = 0;
+    // Without `--now`: named, refused, nothing changed.
+    expect(await l.run(["remove"], { program: l.installed() })).toBe(EXIT.refused);
+    expect(l.out.join("\n")).toContain("1 runner(s) are running on this machine and may be in the middle of a job: rnr_abc123");
+    expect(l.out.join("\n")).toContain("[1/9] Drain: refused [busy_declined]");
+    expect(steps(l.out)).toEqual(["[1/9] Drain: refused [busy_declined]"]);
+    untouched(l);
+    // With `--now` and anything but the phrase: the same.
+    for (const typed of ["", "yes", "END THESE JOBS"]) {
+      l.answers.push(typed);
+      expect(await l.run(["remove", "--now", "--yes"], { program: l.installed() })).toBe(EXIT.refused);
+      expect(steps(l.out)).toEqual(["[1/9] Drain: refused [busy_declined]"]);
+      untouched(l);
+    }
+    // With `--now` and the phrase: it goes on, and says what it did not wait for.
+    l.answers.push(REMOVE_NOW_PHRASE);
+    expect(await l.run(["remove", "--now"], { program: l.installed() })).toBe(EXIT.ok);
+    expect(l.out.join("\n")).toMatch(/\[1\/9\] Drain: warning — .*not waiting, as confirmed: rnr_abc123/);
+    expect(existsSync(join(l.root, "opt/running-man"))).toBe(false);
+    expect(l.machine.accounts.size).toBe(0);
+  });
+
+  test("`--now` with a job running, as the server says: the job is named, and only the typed phrase ends it", async () => {
+    const real = createHarness();
+    await selectRepo(real);
+    // The server as it is, except that it says of this host what it would say while a job runs on it.
+    const job = "https://github.com/octo/repo/actions/runs/7/job/9";
+    const asked: Array<Record<string, unknown>> = [];
+    const h = {
+      ...real,
+      app: {
+        request: async (path: string, init?: RequestInit) => {
+          if (path !== "/worker/v1/leave") return real.app.request(path, init);
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          asked.push(body);
+          if (body.action === "drain") return Response.json({ runners: 1, busy: [{ runnerName: "rm-rack-01-abc123", jobUrl: job }] });
+          return real.app.request(path, init);
+        },
+      },
+    } as typeof real;
+    const l = lifecycle(h);
+    expect(await l.run(["setup", "--code-stdin"], { code: await pairingToken(real) })).toBe(EXIT.ok);
+    l.machine.uid = "0";
+    l.machine.calls.length = 0;
+    // Declined: the server was asked to drain and nothing else; the host is still paired and the machine as it was.
+    l.answers.push("no");
+    expect(await l.run(["remove", "--now"], { program: l.installed() })).toBe(EXIT.refused);
+    expect(l.out.join("\n")).toContain(`Running now, and ended if you go on: ${job}`);
+    expect(steps(l.out)).toEqual(["[1/9] Drain: refused [busy_declined]"]);
+    expect(asked).toEqual([{ action: "drain" }]);
+    expect(await hostsOf(real)).toHaveLength(1);
+    expect(existsSync(join(l.root, "opt/running-man/install.json"))).toBe(true);
+    expect(l.machine.unit.active).toBe(true);
+    expect(l.machine.calls.some((call) => call.argv[0] === "systemctl" && call.argv[1] === "stop")).toBe(false);
+    // Confirmed: the server is told that the jobs may end, and only then.
+    asked.length = 0;
+    l.answers.push(REMOVE_NOW_PHRASE);
+    expect(await l.run(["remove", "--now"], { program: l.installed() })).toBe(EXIT.ok);
+    expect(asked).toEqual([{ action: "drain" }, { action: "unpair", force: true }]);
+    expect(l.out.join("\n")).toContain(`[1/9] Drain: warning — not waiting, as confirmed: ${job}`);
+    expect(await hostsOf(real)).toEqual([]);
+    expect(existsSync(join(l.root, "opt/running-man"))).toBe(false);
+  });
+
+  test("without `--now` it waits for the job the server names, and unpairs without the confirmation once the host is empty", async () => {
+    const real = createHarness();
+    await selectRepo(real);
+    const job = "https://github.com/octo/repo/actions/runs/7/job/9";
+    const asked: Array<Record<string, unknown>> = [];
+    let drains = 0;
+    const h = {
+      ...real,
+      app: {
+        request: async (path: string, init?: RequestInit) => {
+          if (path !== "/worker/v1/leave") return real.app.request(path, init);
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          asked.push(body);
+          // Busy for the first two questions, then finished.
+          if (body.action === "drain" && ++drains <= 2) return Response.json({ runners: 1, busy: [{ runnerName: "rm-rack-01-abc123", jobUrl: job }] });
+          return real.app.request(path, init);
+        },
+      },
+    } as typeof real;
+    const l = lifecycle(h);
+    expect(await l.run(["setup", "--code-stdin"], { code: await pairingToken(real) })).toBe(EXIT.ok);
+    l.machine.uid = "0";
+    expect(await l.run(["remove"], { program: l.installed() })).toBe(EXIT.ok);
+    expect(l.out.filter((line) => line === `Waiting for: ${job}`)).toHaveLength(1);
+    expect(asked).toEqual([{ action: "drain" }, { action: "drain" }, { action: "drain" }, { action: "unpair", force: false }]);
+    expect(l.out.join("\n")).toContain("[1/9] Drain: done");
+  });
+
+  test("the install record is the service account's to write: a name in it that is not a user name, or names someone's account, deletes nothing", async () => {
+    const { l } = await installed();
+    const record = join(l.root, "opt/running-man/install.json");
+    const original = JSON.parse(await Bun.file(record).text());
+    // A person's account, as the system knows it: a home of its own and a shell.
+    l.machine.accounts.set("alice", { groups: new Set(["alice", "sudo"]), home: "/home/alice" });
+    const getent = l.machine.run.bind(l.machine);
+    l.machine.run = async (argv, options) => (argv.join(" ") === "getent passwd alice" ? { exitCode: 0, stdout: "alice:x:1000:1000:Alice:/home/alice:/bin/bash\n", stderr: "" } : getent(argv, options));
+    mkdirSync(join(l.root, "home/alice/.config/running-man"), { recursive: true });
+    writeFileSync(join(l.root, "home/alice/.config/running-man/kept"), "kept\n");
+    l.machine.uid = "0";
+    for (const account of ["alice", "../../home/alice", "running-man\nExecStartPre=+/bin/sh"]) {
+      writeFileSync(record, JSON.stringify({ ...original, account, createdAccount: true }));
+      l.machine.calls.length = 0;
+      await l.run(["remove", "--keep-images"], { program: l.installed() });
+      expect(l.machine.calls.filter((call) => call.argv[0] === "userdel").map((call) => call.argv.at(-1))).not.toContain(account);
+      expect(l.machine.accounts.has("alice")).toBe(true);
+      expect(existsSync(join(l.root, "home/alice/.config/running-man/kept"))).toBe(true);
+      // Put back for the next name: the program root went with the removal.
+      mkdirSync(join(l.root, "opt/running-man"), { recursive: true });
+    }
+  });
+
   test("an account setup did not make is left", async () => {
     const { l } = await installed();
     const record = join(l.root, "opt/running-man/install.json");

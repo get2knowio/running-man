@@ -13,16 +13,16 @@ import { isLoopbackUrl, type LeaveDrainResponse } from "../../shared/protocol";
 import { cleanup } from "../cleanup";
 import { createWorkerClient, WorkerApiError } from "../client";
 import { loadCredential } from "../credential";
-import { createDocker } from "../docker";
+import { createDocker, parseContainerList } from "../docker";
 import { createKeychain } from "../keychain";
 import type { Io } from "../main";
 import type { Platform } from "../platform";
 import { createService, logDirectory, plistPath } from "../service";
-import { accountHomeOf, createSystemdService, systemPaths } from "../service-systemd";
+import { accountHomeOf, createSystemdService, isAccountName, systemPaths } from "../service-systemd";
 import { directory, loadState, readJson } from "../state";
 import { readInstall } from "./layout";
 import { createReporter } from "./report";
-import { asAccount, logical, programRootOf, uidOf } from "./setup";
+import { asAccount, leaveMarker, logical, programRootOf, uidOf } from "./setup";
 
 export interface RemoveOptions {
   /** Do not wait for running jobs: name them, ask, and only then end them. */
@@ -68,6 +68,16 @@ export async function leave(io: Io, action: "drain" | "unpair" | "unpair-force")
   }
 }
 
+/**
+ * Whether the system's own record of an account is what setup makes: its home where setup puts it, and no login.
+ * The install record alone never decides that an account is deleted — an account of a person is neither.
+ */
+async function isSetupsAccount(io: Io, account: string): Promise<boolean> {
+  const entry = await io.runner.run(["getent", "passwd", account]);
+  const fields = entry.stdout.trim().split("\n")[0]?.split(":") ?? [];
+  return entry.exitCode === 0 && fields[0] === account && fields[5] === accountHomeOf(account) && /\/(nologin|false)$/.test(fields[6] ?? "");
+}
+
 export async function remove(io: Io, platform: Platform, options: RemoveOptions): Promise<number> {
   if (options.hostStage) {
     io.out(JSON.stringify(await leave(io, options.hostStage)));
@@ -78,7 +88,11 @@ export async function remove(io: Io, platform: Platform, options: RemoveOptions)
   const paths = systemPaths(io.root);
   const programRoot = programRootOf(platform, io);
   const install = await readInstall(programRoot);
-  const account = install?.account ?? LIFECYCLE.account;
+  // `install.json` lies in a directory the service account owns, and this command runs with the administrator's
+  // rights: what it takes from the record is a user name or nothing — never part of a path, never a reason by
+  // itself to delete an account (X8 asks the system what that account is).
+  const recorded = install?.account ?? null;
+  const account = isAccountName(recorded) ? recorded : LIFECYCLE.account;
   const home = linux ? accountHomeOf(account, io.root) : io.home;
   const sleep = io.sleep ?? Bun.sleep;
   const program = io.program ?? process.execPath;
@@ -105,7 +119,7 @@ export async function remove(io: Io, platform: Platform, options: RemoveOptions)
     }
     return exit;
   }
-  if (options.marker) await Bun.write(options.marker, "").catch(() => {});
+  if (options.marker) await leaveMarker(options.marker);
 
   const systemd = createSystemdService({ runner: io.runner, paths });
   const agent = createService({ runner: io.runner, home: io.home });
@@ -130,11 +144,39 @@ export async function remove(io: Io, platform: Platform, options: RemoveOptions)
     }
   };
 
+  /**
+   * The server did not say that this host is empty, so the machine itself is looked at: a runner that is running
+   * here may be in the middle of a job, and stopping the service ends it. It is named, and ended only with
+   * `--now` and the typed confirmation (FR-053). False: refused, nothing was changed.
+   */
+  const unasked = async (why: string): Promise<boolean> => {
+    const listed = await createDocker(io.runner).list();
+    const here = listed.exitCode === 0 ? parseContainerList(listed.stdout).filter((container) => container.state === "running").map((container) => container.runnerId || container.containerId.slice(0, 12)) : [];
+    if (here.length === 0) {
+      report.step("drain", "not_applicable", why);
+      return true;
+    }
+    const names = here.join(", ");
+    report.note(`${here.length} runner(s) are running on this machine and may be in the middle of a job: ${names}`);
+    if (!options.now) {
+      report.refuse("drain", "busy_declined");
+      report.note(`The server was not asked (${why}), so it is not known whether their jobs have ended. Wait for them, or run \`remove --now\`, which asks before it ends them.`);
+      return false;
+    }
+    const typed = (await io.ask?.(`Type "${REMOVE_NOW_PHRASE}" to end them: `)) ?? "";
+    if (typed.trim() !== REMOVE_NOW_PHRASE) {
+      report.refuse("drain", "busy_declined");
+      return false;
+    }
+    report.step("drain", "warning", `${why}; not waiting, as confirmed: ${names}`);
+    return true;
+  };
+
   // X1: drain, and wait for what is running.
   let force = false;
   let serverGone: string | null = null;
   if (!paired) {
-    report.step("drain", "not_applicable", "this machine holds no pairing");
+    if (!(await unasked("this machine holds no pairing"))) return report.exitCode();
     serverGone = "";
   } else {
     let named = "";
@@ -142,7 +184,7 @@ export async function remove(io: Io, platform: Platform, options: RemoveOptions)
       const answer = await ask("drain");
       if (!answer.ok) {
         serverGone = answer.message;
-        report.step("drain", "not_applicable", `the server could not be asked: ${answer.message}`);
+        if (!(await unasked(`the server could not be asked: ${answer.message}`))) return report.exitCode();
         break;
       }
       const { runners, busy } = answer.drain!;
@@ -239,7 +281,7 @@ export async function remove(io: Io, platform: Platform, options: RemoveOptions)
 
   // X8: the account, only where setup made it.
   if (!linux) report.step("account", "not_applicable", "a Mac has no service account");
-  else if (install?.createdAccount) {
+  else if (install?.createdAccount && recorded === account && (await isSetupsAccount(io, account))) {
     const deleted = await io.runner.run(["userdel", "--remove", account]);
     if (deleted.exitCode === 0) report.step("account", "done", `${account} and its home are removed`, [`account:${account}`]);
     else report.step("account", "warning", `${account} could not be removed: ${(deleted.stderr.trim() || `exit code ${deleted.exitCode}`).split("\n").at(-1)}`);

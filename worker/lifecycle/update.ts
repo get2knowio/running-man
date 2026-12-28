@@ -92,6 +92,8 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
   const report = createReporter("update", io.out, options.json);
   const root = programRootOf(platform, io);
   const sleep = io.sleep ?? Bun.sleep;
+  /** The version being staged, once it is known to be one: the only name a staging directory is ever removed by. */
+  let staging: string | null = null;
   try {
     // U1: able.
     const ability = await installReport(io, platform);
@@ -122,6 +124,7 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
       asked = " (the server's version)";
     }
     if (!isReleaseVersion(target)) throw new Error("A version is MAJOR.MINOR.PATCH, such as 0.8.1.");
+    staging = target;
     if (expected !== undefined && !isSha256(expected)) throw new Error("`--sha256` is the 64 hexadecimal digits of the worker's SHA-256.");
     if (target === running) {
       report.refuse("able", "already_current", { version: running });
@@ -130,13 +133,15 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
     report.step("able", "done", `from ${running} to ${target}${asked}`);
 
     // U2, U3: fetch and verify into the staging directory. Nothing that runs has changed.
-    const install = (await readInstall(root))!;
     const choice = assetFor(await measureMachine(io));
     if ("refused" in choice) {
       report.refuse("fetch", "cpu_too_old", { model: "this machine", flags: choice.lacks?.join(", ") });
       return report.exitCode();
     }
-    const base = io.env.RUNNING_MAN_RELEASE_BASE ?? install.releaseBase;
+    // Another base is only ever the choice of whoever types this command, in its own environment: it is not
+    // remembered by setup, not read from a file, and never named by the server. It is said before anything is fetched.
+    const base = io.env.RUNNING_MAN_RELEASE_BASE?.trim() || undefined;
+    if (base && !options.from) report.note(`Fetching from ${base}, as RUNNING_MAN_RELEASE_BASE says, not from the project's release.`);
     const source = options.from ? directorySource(options.from, target) : httpSource(target, { base, fetch: io.fetch });
     let fetched;
     try {
@@ -205,10 +210,11 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
     // U7: the service ends itself with an error at its next contact, and is started again on `current`.
     await requestRestart(io.home, now(io));
     report.step("restart", "done", "the service was asked to start again on the new version");
+    report.note("It starts again at its next contact with the server, and not while it holds a runner: no runner is ended for it.");
     report.note("It is confirmed at its first accepted contact with the server, or put back. `running-man-worker update status` says which.");
     return report.exitCode();
   } catch (error) {
-    await rm(stagingDir(root, options.to ?? ""), { recursive: true, force: true }).catch(() => {});
+    if (staging !== null) await rm(stagingDir(root, staging), { recursive: true, force: true }).catch(() => {});
     io.err(message(error));
     return 1;
   }
@@ -246,13 +252,31 @@ export async function selftest(io: Io, expect: string | undefined): Promise<numb
   return 0;
 }
 
-/** Back to the known-good version (U9). Returns what it did, or null when there was nothing to go back to. */
+/**
+ * Back to the known-good version (U9). Returns what it did, or null when there was nothing to go back to.
+ *
+ * An update is recorded as switched just before the links are touched, and as confirmed just after. Where the
+ * machine stopped between two of those writes, the record says "switched" while the links agree with each other.
+ * The links are what the service runs, so the record is settled from them: `current` is the target and
+ * known-good has followed it — it was confirmed; otherwise the switch never took place. Either way the record
+ * ends here, and does not hold every later update off as "in progress".
+ */
 export async function rollBack(io: Io, platform: Platform, cause: RollbackCause): Promise<UpdateRecord | null> {
   const root = programRootOf(platform, io);
   const record = await readUpdate(io.home);
   const good = await pointed(root, "known-good");
   const current = await pointed(root, "current");
-  if (good === null || good === current) return null;
+  if (good === null) return null;
+  if (good === current) {
+    if (record?.state !== "switched") return null;
+    if (current === record.to) {
+      await writeUpdate(io.home, { ...record, state: "confirmed", endedAt: now(io) });
+      return null;
+    }
+    const never: UpdateRecord = { ...record, state: "rolled_back", cause, endedAt: now(io) };
+    await writeUpdate(io.home, never);
+    return never;
+  }
   await point(root, "current", good);
   const ended: UpdateRecord = { ...(record ?? { id: `local_${now(io).toString(36)}`, from: good, to: current ?? "unknown", switchedAt: now(io), starts: 0 }), state: "rolled_back", cause, endedAt: now(io) };
   await writeUpdate(io.home, ended);
@@ -262,7 +286,8 @@ export async function rollBack(io: Io, platform: Platform, cause: RollbackCause)
 /**
  * The guard (contract §3): run by the known-good program before every start of the service. An
  * update that is switched and unconfirmed is counted; on the third start, or five minutes after
- * the switch, `current` goes back. It never fails the start.
+ * the switch, `current` goes back. A record of a switch that the links do not show — the machine
+ * stopped between the record and the switch — is settled at once. It never fails the start.
  */
 export async function guard(io: Io, platform: Platform): Promise<number> {
   try {
@@ -270,14 +295,24 @@ export async function guard(io: Io, platform: Platform): Promise<number> {
     const record = await readUpdate(io.home);
     if (record?.state !== "switched") return 0;
     const starts = record.starts + 1;
-    if (starts >= LIFECYCLE.guardMaxStarts || now(io) - record.switchedAt >= LIFECYCLE.guardRollbackAfterMs) {
+    const switchedIn = (await pointed(programRootOf(platform, io), "current")) === record.to;
+    if (!switchedIn || starts >= LIFECYCLE.guardMaxStarts || now(io) - record.switchedAt >= LIFECYCLE.guardRollbackAfterMs) {
       const ended = await rollBack(io, platform, "did_not_start");
-      if (ended) io.out(`The update to ${record.to} did not come up; ${ended.from} is put back.`);
+      if (ended) io.out(switchedIn ? `The update to ${record.to} did not come up; ${ended.from} is put back.` : `The update to ${record.to} was cut short before the switch; ${ended.from} runs as before.`);
     } else await writeUpdate(io.home, { ...record, starts });
   } catch (error) {
     io.err(`update guard: ${message(error)}`);
   }
   return 0;
+}
+
+/**
+ * The service is about to end so as to be started again (U7): the time an unconfirmed update is judged
+ * from is this moment, not the moment `update` was typed — the service may have waited for a runner to end.
+ */
+export async function markRestart(io: Io): Promise<void> {
+  const record = await readUpdate(io.home);
+  if (record?.state === "switched") await writeUpdate(io.home, { ...record, switchedAt: now(io) });
 }
 
 /** U8: the new worker's first accepted contact. The known-good link moves; all but two versions go. */

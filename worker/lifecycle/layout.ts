@@ -24,8 +24,6 @@ export interface InstallRecord {
   createdAccount: boolean;
   /** The unit or the login item setup wrote. */
   service: string | null;
-  /** Set on the host by its administrator; never by the server. Absent: the project's release. */
-  releaseBase?: string;
   installedBy: string;
   installedAt: number;
 }

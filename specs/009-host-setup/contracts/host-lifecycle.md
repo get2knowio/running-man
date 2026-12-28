@@ -54,8 +54,8 @@ One procedure for a new machine, a machine that is already a host (repair), and 
 | S3 | `fetch` | Downloads the worker for the measured machine and `SHA256SUMS`, for this version, from the release | script | `release_not_found`, `asset_missing`, `download_failed`, `no_route_to_release` |
 | S4 | `verify` | Where the command stated the server's value: compares the SHA-256 of `SHA256SUMS` with it. Then compares the worker's SHA-256 with the line of `SHA256SUMS` that names it. On refusal deletes the downloads | script | `server_checksum_mismatch`, `checksum_mismatch`, `checksum_missing` |
 | S5 | `runnable` | Runs the verified worker once; it must answer with this version | script | `not_runnable`, `wrong_version` |
-| S6 | `existing` | Finds what is already here: nothing; a managed install (paired or not); a pairing made by hand. Reads `install.json`, which anyone may read; needs no rights | worker | `other_worker_running` |
-| S7 | `privileges` | Says what needs administrator rights and why, and that the service account controls the machine; then obtains them **once** (the worker starts itself again through `sudo`, the code still on standard input). Never as, or inside a shell of, the service account | worker | `privileges_unavailable`, `privileges_declined` |
+| S6 | `existing` | Finds what is already here: nothing; a managed install (paired or not); a pairing made by hand. Reads `install.json`, which anyone may read; needs no rights. Refuses where a worker it did not install would be replaced without its pairing being kept: one that holds its run lock with no service of the service's name, or (Linux) a unit of the service's name with no install record and no pairing in the typing user's home | worker | `other_worker_running` |
+| S7 | `privileges` | Says what needs administrator rights and why, and that the service account controls the machine; then obtains them **once** (the worker starts itself again through `sudo`, the code still on standard input). Never as, or inside a shell of, the service account. **One record**: `done` is reported by the part that was given the rights, `refused` by the part that asked; never both | worker | `privileges_unavailable`, `privileges_declined` |
 | S8 | `account` | Creates the service account; adds it to the engine's group | worker | `account_exists`, `engine_group_missing` |
 | S9 | `program` | Puts the worker into the managed layout: `versions/<v>/`, `current`, `known-good`, `install.json`; makes it runnable | worker | `busy`, `cannot_sign` |
 | S10 | `offer` | **As the account the service will run as**: the engine answers, is local, is native to the machine; at least one offering this release can run. Reports what is offered and the engine's CPUs and memory | worker | `engine_denied`, `engine_remote`, `engine_not_native`, `nothing_offered` |
@@ -109,24 +109,26 @@ Owner decision, 2026-12-27. An implementation's `setup` and `pair` take the pair
 - `U1`–`U4` change nothing that runs. A refusal there removes the staging directory and leaves the host serving on its version.
 - `U6` is the point of no return for cancelling, not for undoing.
 - `U8` and `U9` are carried out by a different process from `U1`–`U7` — the new worker, or the old one started again — and are reported by whichever is running.
-- The update never alters the pairing, the credential, the limits, the journal or the service's definition, and never ends a runner.
+- The update never alters the pairing, the credential, the limits, the journal or the service's definition, and never ends a runner. `U7` in particular: the running worker starts again only at a contact at which the machine holds no running runner container, and until then says that it waits; the time the guard and the new worker count from (below) begins at that restart, not at `U6`.
+- `--to` is a version (`MAJOR.MINOR.PATCH`) before it is any part of a path: anything else is refused and nothing on disk is looked at for it.
+- Another release base is only what the environment of the command says (`RUNNING_MAN_RELEASE_BASE`, HTTPS or loopback). It is said in the output, never stored, and never read from `install.json`.
 
 **Timing** (constants in `protocol/host-lifecycle/constants.json`): the guard rolls back on the **third** unconfirmed start or **5 minutes** after the switch; a running new worker rolls itself back after **3 minutes** without an accepted contact.
 
-**The guard.** Before every start of the service, the program `known-good` points at is run as `update guard`. It reads the update record; with none, or a confirmed one, it does nothing. It never fails the start.
+**The guard.** Before every start of the service, the program `known-good` points at is run as `update guard`. It reads the update record; with none, or a confirmed one, it does nothing. It never fails the start. A record that says `switched` while `current` does not point at its target — the machine stopped between recording and switching — is settled at once as `rolled_back` (`did_not_start`), and nothing is repointed; one whose target `known-good` already points at — the machine stopped between confirming and recording — is settled as `confirmed`.
 
 ## 4. Removal — `X1` to `X9`
 
 | # | Step | Does | Notes |
 | --- | --- | --- | --- |
-| X1 | `drain` | Asks the server to drain this host; waits until it holds no runner, naming the jobs it waits for | `not_applicable` when the server cannot be reached or refuses the credential. With `--now`: names the jobs, asks for a typed confirmation, does not wait. Refuses with `busy_declined` when the person says no |
+| X1 | `drain` | Asks the server to drain this host; waits until it holds no runner, naming the jobs it waits for | `not_applicable` when the server cannot be reached or refuses the credential **and no runner container is running on the machine**. Where the server cannot be asked and one is: refuses with `busy_declined`, naming them, unless `--now` was given and the confirmation typed. With `--now`: names the jobs, asks for a typed confirmation, does not wait. Refuses with `busy_declined` when the person says no |
 | X2 | `unpair` | Asks the server to unpair this host: registrations removed from GitHub, credential revoked, records kept | `not_applicable` as X1; the summary then says to revoke the host on the dashboard |
 | X3 | `stop` | Stops the service and waits until it has ended | `already` when it was not running |
 | X4 | `containers` | Removes every container and network marked as Running Man's, and the runner images the worker pulled where nothing else uses them | a `warning` names anything the engine would not remove |
 | X5 | `service` | Removes the unit or the login item, and the launcher | |
 | X6 | `credential` | Removes the Keychain item or the credential file | |
 | X7 | `files` | Removes state, journal, logs, the program root, the link in `/usr/local/bin` | |
-| X8 | `account` | Removes the service account and its home | `not_applicable` on a Mac; `already` when setup did not create the account, which is then left and named |
+| X8 | `account` | Removes the service account and its home. `install.json` is the service account's to write, so what it says is checked before the administrator acts on it: the name must be a user name, and the account must be one as setup makes them (its home under `/var/lib`, no login shell) | `not_applicable` on a Mac; `already` when setup did not create the account, or it is not such an account; it is then left and named |
 | X9 | `report` | What was removed; what was left on purpose: the engine, its group, other images, the records on the server | |
 
 Removal needs administrator rights where setup did, asked for the same way after `X2`. Run again, every step is `already`. Run on a machine that was never a host, it reports that there is nothing to remove and exits 0.
@@ -183,7 +185,7 @@ A reason not in this table may not be invented by an implementation; it is added
 ## 6. What a refusal leaves behind
 
 - A procedure keeps, in memory and in `install.json`, what **this run** created.
-- On `refused` or `failed` in **setup before `S11` has succeeded**: everything this run created is removed in reverse order — the program root, the account (if created), the downloads — and nothing that existed before the run is touched. The machine is as it was.
+- On `refused` or `failed` in **setup before `S11` has succeeded** (an unexpected error of a command included): everything this run created is removed in reverse order — the program root, the account (if created), the downloads — and nothing that existed before the run is touched. The machine is as it was.
 - On `refused` or `failed` in **setup after `S11` succeeded**: the pairing is kept, with the program and the account. The last line says that running the same command again completes the setup; no code is needed, since the machine is paired.
 - On a **repair**, nothing is ever removed: what was right stays, what the run fixed stays fixed.
 - On **update**: a refusal in `U1`–`U5` removes the staging directory only.
@@ -198,22 +200,24 @@ protocol/host-lifecycle/
 ├── steps.json        # procedures → ordered steps: id, title, who, the reasons it may refuse with
 ├── reasons.json      # code → sentence template and its placeholders
 ├── constants.json    # timings (guard starts, minutes), paths per platform, the proposal's figures
+├── glossary.json     # every word a scenario's `given`, `after` and `command` is written in, and what it means
 └── vectors/
-    ├── setup.fresh-linux-x64.json
-    ├── setup.fresh-macos-arm64.json
-    ├── setup.second-run.json
-    ├── setup.refused.<code>.json        # one per reason of §2
-    ├── setup.adopt-by-hand.json
+    ├── setup.<scenario>.json            # fresh (Linux, macOS), as root, second run, adoption
+    ├── setup.refused.<scenario>.json    # those of §2 that a stand-in machine can be put into
     ├── update.ok.json
-    ├── update.refused.<code>.json
-    ├── update.rollback.<cause>.json
-    ├── remove.ok.json
-    ├── remove.server-unreachable.json
+    ├── update.refused.<scenario>.json
+    ├── remove.<scenario>.json
+    ├── remove.refused.<scenario>.json
+    ├── assets.json                      # measured machine → the worker it takes, or the refusal (§9)
     ├── code-as-argument.json            # command lines refused before any step (§2.1), and what is true afterwards
     └── proposal.json                    # machine sizes → proposed maximum and limits
 ```
 
-A vector is: the machine as found (answers of the commands a platform layer would run, the files present, what the release and the server answer), the options given, and the expected list of step records (§1) with the expected state of the machine afterwards. No vector contains a real code or credential; placeholders are typed as in 007's fixtures (`<PAIRING_CODE>`, `<HOST_TOKEN>`).
+A scenario is: the machine as found and what is true of it afterwards, each as a list of words defined in `glossary.json`; the command line; whether a pairing token arrives on standard input; and the expected exit code and list of steps with their results and reason codes (§1). The words are deliberately not the answers of particular commands: how a harness brings a machine into the state a word names is the implementation's own.
+
+**What the vectors do not cover in this increment**, and the TypeScript tests alone hold: the refusals of the script's steps `S1`–`S5` (covered for the script in `scripts/install.test.ts`, and `assets.json` for the choice of worker); the pairing refusals of `S11`; `U8` and `U9` with each rollback cause; and the guard's two interrupted-update cases of §3. An implementation in another language must take those from this document until scenarios for them exist.
+
+No vector contains a real code or credential; placeholders are typed as in 007's fixtures (`<PAIRING_CODE>`, `<HOST_TOKEN>`).
 
 ## 8. What differs per platform and per carrier (bindings, not steps)
 

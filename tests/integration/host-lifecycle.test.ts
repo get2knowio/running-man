@@ -5,7 +5,7 @@
  * must be what the vector says. Another implementation is held to the same files.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, readlinkSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import { drift, DIRECTORY } from "../../scripts/lifecycle-vectors";
 import { exitCodeOf, REASONS, sentence, STEPS, type Procedure, type ReasonCode, type StepRecord } from "../../shared/lifecycle";
@@ -111,6 +111,26 @@ describe("protocol/host-lifecycle", () => {
   });
 });
 
+const UNIT = "etc/systemd/system/running-man-worker.service";
+const UNIT_BY_HAND = "[Service]\nUser=runningman\nExecStart=/usr/local/bin/running-man-worker run\nRestart=always\n";
+
+describe("the words the scenarios are written in", () => {
+  const glossary = read("glossary.json") as { given: Record<string, string>; after: Record<string, string>; command: Record<string, string> };
+  const counted = (word: string) => word.replace(/:\d+$/, ":<n>");
+
+  test("every word a scenario uses is defined in glossary.json, and every word defined there is used", () => {
+    const used = { given: new Set<string>(), after: new Set<string>(), command: new Set<string>() };
+    for (const vector of vectors) {
+      for (const word of vector.given) used.given.add(word);
+      for (const word of vector.after) used.after.add(counted(word));
+      for (const word of vector.command) for (const [placeholder] of word.matchAll(/<[^>]+>/g)) used.command.add(placeholder);
+    }
+    expect([...used.given].sort()).toEqual(Object.keys(glossary.given).sort());
+    expect([...used.after].sort()).toEqual(Object.keys(glossary.after).sort());
+    expect([...used.command].sort()).toEqual(Object.keys(glossary.command).sort());
+  });
+});
+
 describe.each(vectors.map((vector) => [vector.name, vector] as const))("%s", (_, vector) => {
   test("the worker reports the vector's steps and leaves the machine as it says", async () => {
     const given = new Set(vector.given);
@@ -131,8 +151,15 @@ describe.each(vectors.map((vector) => [vector.name, vector] as const))("%s", (_,
         linux.mayUseEngine = true;
         expect(await l.run(["pair", "--code-stdin"], { code: await pairingToken(h) })).toBe(0);
       }
+      if (given.has("unit-by-hand")) {
+        mkdirSync(join(l.root, "etc/systemd/system"), { recursive: true });
+        writeFileSync(join(l.root, UNIT), UNIT_BY_HAND);
+        linux.unit.active = true;
+      }
       linux.uid = given.has("user:root") ? "0" : "1000";
     }
+    if (given.has("runner-running")) machine.containers.set("c1", { id: "c1", name: "rm-rack-01-abc123", runnerId: "rnr_abc123", hostId: "host_a", exit: () => {} });
+    machine.calls.length = 0;
     if (given.has("revoked-at-server")) {
       const [host] = (await h.json(h.operator("GET", "/api/state"))).hosts;
       await h.operator("POST", `/api/hosts/${host.id}/revoke`, { confirm: true });
@@ -166,6 +193,9 @@ describe.each(vectors.map((vector) => [vector.name, vector] as const))("%s", (_,
       "nothing-installed": () => !existsSync(root) && !existsSync(join(l.root, "etc/systemd/system/running-man-worker.service")) && (linux?.accounts.size ?? 0) === 0,
       "nothing-staged": () => !existsSync(join(root, "staging")) && !existsSync(join(root, "versions", NEXT)),
       "engine-group-kept": () => linux!.groups.has("docker"),
+      "pairing-in-operator-home": () => existsSync(join(l.userHome, ".config/running-man/worker.json")),
+      "unit-by-hand-kept": () => readFileSync(join(l.root, UNIT), "utf8") === UNIT_BY_HAND && linux!.unit.active && !machine.calls.some((call) => call.argv[0] === "systemctl"),
+      "runner-kept": () => machine.containers.has("c1") && !machine.calls.some((call) => call.argv[0] === "docker" && ["rm", "stop", "kill"].includes(call.argv[1]!)),
       "restart-requested": () => restartRequested(l.serviceHome),
       "current:next": () => link("current") === "next",
       "current:this": () => link("current") === "this",

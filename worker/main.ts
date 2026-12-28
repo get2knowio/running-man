@@ -66,8 +66,8 @@ import { LIFECYCLE, sentence } from "../shared/lifecycle";
 import { isManagedProgram } from "./lifecycle/layout";
 import { pulledImagesPath, remove } from "./lifecycle/remove";
 import { programRootOf, setup } from "./lifecycle/setup";
-import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, overdue, readUpdate, requestRestart, restartRequested, rollBack, selftest, update, updateLines } from "./lifecycle/update";
-import { createSystemdService, SYSTEMD_SERVICE, systemPaths, accountHomeOf } from "./service-systemd";
+import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, selftest, update, updateLines } from "./lifecycle/update";
+import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf } from "./service-systemd";
 import { readInstall } from "./lifecycle/layout";
 import { readJson, writePrivate } from "./state";
 
@@ -319,6 +319,7 @@ async function run(io: Io, platform: Platform): Promise<number> {
   const managed = isManagedProgram(programRootOf(platform, io), io.program ?? process.execPath);
   const restart = new AbortController();
   let restarting: string | null = null;
+  let waitingToRestart = false;
   const putBack = async (cause: "no_contact" | "credential_unreadable" | "refused_by_server"): Promise<boolean> => {
     if (!managed || (await readUpdate(io.home))?.state !== "switched") return false;
     const ended = await rollBack(io, platform, cause).catch(() => null);
@@ -399,8 +400,17 @@ async function run(io: Io, platform: Platform): Promise<number> {
           if (confirmed) out(`Update confirmed: ${confirmed.from} → ${confirmed.to}.`);
         } else if ((await overdue(io)) && (await putBack("no_contact"))) return restart.abort();
         // `update` on this machine switched the program: end with an error, so that the service manager starts the new one.
+        // Ending removes the runners this worker holds, so it waits until it holds none: no runner is ended for an update (FR-049).
         if (await restartRequested(io.home)) {
+          const listed = await createDocker(io.runner).list();
+          const held = listed.exitCode === 0 ? parseContainerList(listed.stdout).filter((container) => container.state === "running").length : 0;
+          if (held > 0) {
+            if (!waitingToRestart) out(`Asked to start again on another version. Waiting until this ${platform.noun} holds no runner (${held} now): none is ended for it.`);
+            waitingToRestart = true;
+            return;
+          }
           await clearRestartRequest(io.home);
+          await markRestart(io).catch(() => {});
           restarting = "Starting again on the version that was switched in.";
           restart.abort();
         }
@@ -461,7 +471,8 @@ async function systemdService(io: Io, action: string | undefined, lines: number)
       case "install": {
         if (!root) return needsRoot("install");
         const install = await readInstall(paths.programRoot);
-        if (!install?.account) {
+        // The record is the service account's to write; what goes from it into a unit that the administrator installs is a user name or nothing.
+        if (!install?.account || !isAccountName(install.account)) {
           io.err("The worker is not in the managed layout, so there is nothing for the service to start. Run `running-man-worker setup`: it installs the service too.");
           return EXIT.refused;
         }
@@ -863,7 +874,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         const store = values["token-store"];
         if (store !== undefined && store !== "keychain" && store !== "file") break;
         const account = values.account ?? LIFECYCLE.account;
-        if (!/^[a-z_][a-z0-9_-]{0,30}$/.test(account)) {
+        if (!isAccountName(account)) {
           io.err("`--account` is a user name: lower-case letters, digits, `-` and `_`.");
           return EXIT.refused;
         }
@@ -912,7 +923,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
             return EXIT.refused;
           }
           await requestRestart(io.home, (io.clocks?.wall ?? Date.now)());
-          io.out(`Put back: ${ended.from} runs again once the service has started again.`);
+          io.out(`Put back: ${ended.from} runs again once the service has started again, which it does when it holds no runner.`);
           return EXIT.ok;
         }
         if (argument !== undefined) break;

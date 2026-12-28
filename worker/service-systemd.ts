@@ -33,6 +33,9 @@ export const systemPaths = (root = ""): SystemPaths => ({
   systemdMarker: join(root, "/run/systemd/system"),
 });
 
+/** What a service account's name may be: what `useradd` takes, and nothing that means anything in a path or in a unit. */
+export const isAccountName = (value: unknown): value is string => typeof value === "string" && /^[a-z_][a-z0-9_-]{0,30}$/.test(value);
+
 export const accountHomeOf = (account: string, root = ""): string => join(root, account === LIFECYCLE.account ? LIFECYCLE.linux.accountHome : `/var/lib/${account}`);
 
 /**

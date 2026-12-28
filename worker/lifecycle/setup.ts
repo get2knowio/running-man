@@ -12,7 +12,7 @@
  */
 import { randomBytes } from "crypto";
 import { existsSync } from "fs";
-import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { basename, dirname, join, resolve } from "path";
 import { LIFECYCLE, ROOT_EQUIVALENCE, STEPS, type ReasonCode, type StepRecord } from "../../shared/lifecycle";
@@ -167,11 +167,13 @@ async function run(io: Io, platform: Platform, options: SetupOptions, report: Re
 
   if (options.system) {
     // The first thing the administrator's part does: the part that asked for it reads this, not an exit code.
-    if (options.marker) await writeFile(options.marker, "", { mode: 0o644 }).catch(() => {});
+    if (options.marker) await leaveMarker(options.marker);
     if (uid !== 0) {
       report.refuse("privileges", "privileges_declined");
       return report.exitCode();
     }
+    // S7's one result, said by the part that has the rights: the part that asked reports only a refusal.
+    report.step("privileges", "done", "given, once (`sudo`)");
     return system(io, platform, options, report, options.codeStdin ? ((await io.readCode?.("stdin")) ?? null) : null);
   }
 
@@ -190,6 +192,15 @@ async function run(io: Io, platform: Platform, options: SetupOptions, report: Re
       return report.exitCode();
     }
     lock?.release();
+  }
+  // The by-hand unit of earlier releases, with its pairing in another account's home: going on would replace the unit,
+  // stop that worker and its runners, and pair this machine a second time beside a host that never comes back.
+  if (!install && !byHand && linux && (await handWrittenService(io, platform))) {
+    const unit = logical(io, systemPaths(io.root).unitPath);
+    report.refuse("existing", "other_worker_running", { pid: `the service ${unit}, whose pairing is not in this account's home` });
+    report.note(`To keep that pairing, run \`setup\` as the user that unit names (\`User=\`), with rights to use \`sudo\`.`);
+    report.note(`Or retire that host first: drain and unpair it in the dashboard, then \`sudo systemctl disable --now ${LIFECYCLE.program}\` and \`sudo rm ${unit}\`; then run this again with a new code.`);
+    return report.exitCode();
   }
   if (install) report.step("existing", "already", `a managed install is here (version ${current ?? "unknown"}${install.account ? `, account ${install.account}` : ""})`);
   else if (byHand) report.step("existing", "done", "found a pairing made by hand; it is kept and moved into the managed install");
@@ -212,7 +223,10 @@ async function run(io: Io, platform: Platform, options: SetupOptions, report: Re
   const command = [program, "setup", "--system", ...passedOn(options)];
   const sudo = await io.runner.run(["sudo", "-V"]);
   if (sudo.exitCode !== 0 || !io.escalate) {
-    report.refuse("privileges", "privileges_unavailable", { command: `\`${command.join(" ")}\`` });
+    // What the administrator runs is the whole procedure again, as root: it then asks for nothing. The script's
+    // download is deleted when this ends, so a program inside it is not something to name.
+    const asRoot = options.staged ? "the same line again, in a shell of the administrator's (`su -`)" : `\`${[program, "setup", ...passedOn(options)].join(" ")}\``;
+    report.refuse("privileges", "privileges_unavailable", { command: asRoot });
     return report.exitCode();
   }
   report.note("Administrator rights are needed once, for: the service account, the program directory, and the systemd service.");
@@ -221,7 +235,7 @@ async function run(io: Io, platform: Platform, options: SetupOptions, report: Re
   const scratch = options.staged ?? (await mkdtemp(join(tmpdir(), "running-man-setup-")));
   const marker = join(scratch, ".rights-given");
   await rm(marker, { force: true });
-  report.step("privileges", "done", "asking once (`sudo`)");
+  report.note("Asking for them now, once (`sudo`).");
   const exit = await io.escalate(
     ["sudo", "--", ...command, "--marker", marker, ...(adopt ? ["--adopt", adopt] : []), ...(code !== null ? ["--code-stdin"] : [])],
     code !== null ? `${code}\n` : undefined
@@ -234,6 +248,13 @@ async function run(io: Io, platform: Platform, options: SetupOptions, report: Re
   }
   return exit;
 }
+
+/**
+ * The administrator's part says that it ran by creating this file, which the part that asked for rights made a
+ * private directory for. Created and never opened for writing: where the name already exists — a file, or a link
+ * to one somewhere else — nothing is written, so a path given to a command run with rights cannot empty a file.
+ */
+export const leaveMarker = (path: string): Promise<void> => writeFile(path, "", { mode: 0o644, flag: "wx" }).catch(() => {});
 
 /** A unit of the service's name that setup did not write: the documented by-hand unit of 0.6.x. It is replaced, not refused. */
 async function handWrittenService(io: Io, platform: Platform): Promise<boolean> {
@@ -318,7 +339,6 @@ async function system(io: Io, platform: Platform, options: SetupOptions, report:
     account: linux ? account : null,
     createdAccount: before?.createdAccount ?? createdAccount,
     service: linux ? logical(io, paths.unitPath) : plistPath(io.home),
-    ...(io.env.RUNNING_MAN_RELEASE_BASE ? { releaseBase: io.env.RUNNING_MAN_RELEASE_BASE } : before?.releaseBase ? { releaseBase: before.releaseBase } : {}),
     installedBy: VERSION,
     installedAt: now(io),
   });
@@ -328,181 +348,205 @@ async function system(io: Io, platform: Platform, options: SetupOptions, report:
     if (undo.length > 0) report.note("Nothing was left installed: what this run created has been removed.");
   };
 
-  // S8: the service account.
-  if (!linux) report.step("account", "not_applicable", "the worker runs as this user on a Mac");
-  else {
-    const group = await run(["getent", "group", LIFECYCLE.engineGroup]);
-    if (group.exitCode !== 0) {
-      report.refuse("account", "engine_group_missing", { measured: "`getent group docker` found none" });
-      return report.exitCode();
-    }
-    const socket = await run(["stat", "-c", "%G", "/var/run/docker.sock"]);
-    if (socket.exitCode === 0 && socket.stdout.trim() !== LIFECYCLE.engineGroup) {
-      report.refuse("account", "engine_group_missing", { measured: `/var/run/docker.sock belongs to the group ${socket.stdout.trim().slice(0, 60)}` });
-      return report.exitCode();
-    }
-    const exists = (await run(["getent", "passwd", account])).exitCode === 0;
-    if (exists && before?.account !== account) {
-      report.refuse("account", "account_exists", { name: account });
-      return report.exitCode();
-    }
-    const changed: string[] = [];
-    if (!exists) {
-      await must(["useradd", "--system", "--user-group", "--home-dir", logical(io, home), "--create-home", "--shell", "/usr/sbin/nologin", account]);
-      createdAccount = true;
-      undo.push(() => run(["userdel", "--remove", account]));
-      changed.push(`account:${account}`);
-    }
-    await mkdir(home, { recursive: true });
-    await chmod(home, 0o700);
-    const groups = (await run(["id", "-nG", account])).stdout.trim().split(/\s+/);
-    if (!groups.includes(LIFECYCLE.engineGroup)) {
-      await must(["usermod", "-aG", LIFECYCLE.engineGroup, account]);
-      changed.push(`group:${LIFECYCLE.engineGroup}`);
-    }
-    // Written at once, so that a run cut short here is known to have made this account.
-    if (!before) {
-      await mkdir(programRoot, { recursive: true, mode: 0o755 });
-      undo.push(() => rm(programRoot, { recursive: true, force: true }));
-      await writeInstall(programRoot, record());
-    }
-    report.step("account", changed.length ? "done" : "already", changed.length ? `${account}, a member of the ${LIFECYCLE.engineGroup} group; it cannot log in` : `${account} exists and is in the ${LIFECYCLE.engineGroup} group`, changed);
-  }
-
-  // S9: the program, in the managed layout.
-  const have = await pointed(programRoot, "current");
-  if (have === VERSION && (await sameBytes(programIn(programRoot, VERSION), source)) && (await pointed(programRoot, "known-good")) !== null) {
-    report.step("program", "already", `${VERSION} is installed in ${logical(io, programRoot)}`);
-  } else {
-    if (have !== null && have !== VERSION) {
-      const listed = await createDocker(io.runner).list();
-      const held = listed.exitCode === 0 ? parseContainerList(listed.stdout).filter((container) => container.state === "running") : [];
-      if (held.length > 0) {
-        report.refuse("program", "busy", { job: `${held.length} runner container(s)` });
+  /** Until the machine is paired, anything unexpected undoes what this run created, as a refusal does (contract §6). */
+  let paired = false;
+  try {
+    // S8: the service account.
+    if (!linux) report.step("account", "not_applicable", "the worker runs as this user on a Mac");
+    else {
+      const group = await run(["getent", "group", LIFECYCLE.engineGroup]);
+      if (group.exitCode !== 0) {
+        report.refuse("account", "engine_group_missing", { measured: "`getent group docker` found none" });
         return report.exitCode();
       }
+      const socket = await run(["stat", "-c", "%G", "/var/run/docker.sock"]);
+      if (socket.exitCode === 0 && socket.stdout.trim() !== LIFECYCLE.engineGroup) {
+        report.refuse("account", "engine_group_missing", { measured: `/var/run/docker.sock belongs to the group ${socket.stdout.trim().slice(0, 60)}` });
+        return report.exitCode();
+      }
+      const exists = (await run(["getent", "passwd", account])).exitCode === 0;
+      if (exists && before?.account !== account) {
+        report.refuse("account", "account_exists", { name: account });
+        return report.exitCode();
+      }
+      const changed: string[] = [];
+      if (!exists) {
+        await must(["useradd", "--system", "--user-group", "--home-dir", logical(io, home), "--create-home", "--shell", "/usr/sbin/nologin", account]);
+        createdAccount = true;
+        undo.push(() => run(["userdel", "--remove", account]));
+        changed.push(`account:${account}`);
+      }
+      // Written at once, so that a run cut short here is known to have made this account.
+      if (!before) {
+        await mkdir(programRoot, { recursive: true, mode: 0o755 });
+        undo.push(() => rm(programRoot, { recursive: true, force: true }));
+        await writeInstall(programRoot, record());
+      }
+      await mkdir(home, { recursive: true });
+      await chmod(home, 0o700);
+      const groups = (await run(["id", "-nG", account])).stdout.trim().split(/\s+/);
+      if (!groups.includes(LIFECYCLE.engineGroup)) {
+        await must(["usermod", "-aG", LIFECYCLE.engineGroup, account]);
+        changed.push(`group:${LIFECYCLE.engineGroup}`);
+      }
+      report.step("account", changed.length ? "done" : "already", changed.length ? `${account}, a member of the ${LIFECYCLE.engineGroup} group; it cannot log in` : `${account} exists and is in the ${LIFECYCLE.engineGroup} group`, changed);
     }
-    if (!existsSync(programRoot)) {
-      await mkdir(programRoot, { recursive: true, mode: 0o755 });
-      undo.push(() => rm(programRoot, { recursive: true, force: true }));
-    }
-    const placed = await place(programRoot, VERSION, source);
-    if (!linux) {
-      // Apple Silicon runs only signed code; an ad-hoc signature made here, on a file already verified, is enough.
-      const signed = await run(["codesign", "--verify", placed]);
-      if (signed.exitCode !== 0) {
-        const signing = await run(["codesign", "--force", "--sign", "-", placed]);
-        if (signing.exitCode !== 0) {
-          report.refuse("program", "cannot_sign", { message: lastLine(signing.stderr || signing.stdout) });
+
+    // S9: the program, in the managed layout.
+    const have = await pointed(programRoot, "current");
+    const changed: string[] = [];
+    if (!(have === VERSION && (await sameBytes(programIn(programRoot, VERSION), source)) && (await pointed(programRoot, "known-good")) !== null)) {
+      // Another version's program, or a worker that ran by hand under a unit of its own: the service is started again
+      // on what is put here, and a worker that is stopped removes its runners. Not while one of them is running (FR-032).
+      if ((have !== null && have !== VERSION) || options.adopt) {
+        const listed = await createDocker(io.runner).list();
+        const held = listed.exitCode === 0 ? parseContainerList(listed.stdout).filter((container) => container.state === "running") : [];
+        if (held.length > 0) {
+          report.refuse("program", "busy", { job: `${held.length} runner container(s)` });
           await backOut();
           return report.exitCode();
         }
       }
+      if (!existsSync(programRoot)) {
+        await mkdir(programRoot, { recursive: true, mode: 0o755 });
+        undo.push(() => rm(programRoot, { recursive: true, force: true }));
+      }
+      const placed = await place(programRoot, VERSION, source);
+      if (!linux) {
+        // Apple Silicon runs only signed code; an ad-hoc signature made here, on a file already verified, is enough.
+        const signed = await run(["codesign", "--verify", placed]);
+        if (signed.exitCode !== 0) {
+          const signing = await run(["codesign", "--force", "--sign", "-", placed]);
+          if (signing.exitCode !== 0) {
+            report.refuse("program", "cannot_sign", { message: lastLine(signing.stderr || signing.stdout) });
+            await backOut();
+            return report.exitCode();
+          }
+        }
+      }
+      await point(programRoot, "current", VERSION);
+      await point(programRoot, "known-good", VERSION);
+      await prune(programRoot, [VERSION, ...(have ? [have] : [])]);
+      await writeInstall(programRoot, record());
+      changed.push(`file:${logical(io, placed)}`, `link:${logical(io, linkPath(programRoot, "current"))}`);
+      if (linux) await must(["chown", "-R", `${account}:${account}`, logical(io, programRoot)]);
     }
-    await point(programRoot, "current", VERSION);
-    await point(programRoot, "known-good", VERSION);
-    await prune(programRoot, [VERSION, ...(have ? [have] : [])]);
-    await writeInstall(programRoot, record());
-    const changed = [`file:${logical(io, placed)}`, `link:${logical(io, linkPath(programRoot, "current"))}`];
+    // The name people type: a link to the current program. Made where there is nothing; something else of that
+    // name — the program a by-hand install put there — is not setup's to delete, and is said, because it is what
+    // the name then starts.
+    let earlier = "";
     if (linux) {
-      await must(["chown", "-R", `${account}:${account}`, logical(io, programRoot)]);
-      if (!existsSync(paths.binLink)) {
+      const wanted = logical(io, programOf(programRoot, "current"));
+      const there = await lstat(paths.binLink).catch(() => null);
+      if (!there) {
         await mkdir(dirname(paths.binLink), { recursive: true });
-        await symlink(logical(io, programOf(programRoot, "current")), paths.binLink);
+        await symlink(wanted, paths.binLink);
         undo.push(() => rm(paths.binLink, { force: true }));
         changed.push(`link:${logical(io, paths.binLink)}`);
+      } else if (!there.isSymbolicLink() || (await readlink(paths.binLink)) !== wanted) {
+        earlier = `. ${logical(io, paths.binLink)} is an earlier program that setup did not put there, and it is what the name \`${LIFECYCLE.program}\` starts: remove it (\`sudo rm ${logical(io, paths.binLink)}\`) and run this again`;
       }
     }
-    report.step("program", "done", `${VERSION} in ${logical(io, programRoot)}${have && have !== VERSION ? ` (was ${have})` : ""}`, changed);
-  }
+    const placedNow = changed.some((entry) => entry.startsWith("file:"));
+    report.step(
+      "program",
+      earlier ? "warning" : changed.length ? "done" : "already",
+      `${VERSION} ${placedNow ? "in" : "is installed in"} ${logical(io, programRoot)}${placedNow && have && have !== VERSION ? ` (was ${have})` : ""}${earlier}`,
+      changed
+    );
 
-  // A pairing made by hand moves to the account the service runs as. On a Mac it is already where it belongs.
-  let adopted: string[] = [];
-  if (linux && options.adopt && resolve(options.adopt) !== resolve(directory(home))) adopted = await adoptPairing(io, options.adopt, home, account, must);
+    // A pairing made by hand moves to the account the service runs as. On a Mac it is already where it belongs.
+    let adopted: string[] = [];
+    if (linux && options.adopt && resolve(options.adopt) !== resolve(directory(home))) adopted = await adoptPairing(io, options.adopt, home, account, must);
 
-  // S10 to S12: as the account the service will run as.
-  let caCert = options.caCert;
-  if (linux && caCert) {
-    // The service account must be able to read it later, wherever it was.
-    await mkdir(directory(home), { recursive: true, mode: 0o700 });
-    await copyFile(caCert, join(directory(home), "ca.pem"));
-    await must(["chown", "-R", `${account}:${account}`, logical(io, home)]);
-    caCert = logical(io, join(directory(home), "ca.pem"));
-  }
-  if (linux) {
-    const argv = asAccount(account, logical(io, home), [
-      logical(io, programOf(programRoot, "current")),
-      "setup",
-      "--host-stage",
-      "host",
-      ...passedOn({ ...options, caCert, json: false }),
-      ...(code !== null ? ["--code-stdin"] : []),
-    ]);
-    const child = await io.runner.run(argv, code !== null ? { stdin: `${code}\n` } : {});
-    const { records, other } = parseRecords(child.stdout);
-    for (const entry of records) report.relay(entry);
-    if (!report.ended() && (child.exitCode !== 0 || !records.some((entry) => entry.step === "defaults"))) {
-      report.step("offer", "failed", `the part run as ${account} did not finish: ${lastLine(child.stderr) || lastLine(other.join("\n")) || `exit code ${child.exitCode}`}`);
+    // S10 to S12: as the account the service will run as.
+    let caCert = options.caCert;
+    if (linux && caCert) {
+      // The service account must be able to read it later, wherever it was.
+      await mkdir(directory(home), { recursive: true, mode: 0o700 });
+      await copyFile(caCert, join(directory(home), "ca.pem"));
+      await must(["chown", "-R", `${account}:${account}`, logical(io, home)]);
+      caCert = logical(io, join(directory(home), "ca.pem"));
     }
-  } else await hostStage(io, platform, options, report, code);
-
-  if (report.ended()) {
-    const paired = report.records.some((entry) => entry.step === "pair" && entry.result !== "refused" && entry.result !== "failed");
-    if (paired) report.note("The pairing is kept. Run the same command again to complete the setup; no code is needed.");
-    else await backOut();
-    return report.exitCode();
-  }
-  // From here the machine is paired: nothing is undone any more.
-  for (const path of adopted) await rm(path, { force: true });
-
-  // S13: the service.
-  try {
     if (linux) {
-      const changed = await createSystemdService({ runner: io.runner, paths }).install({ account, home: logical(io, home) });
-      report.step("service", changed.length ? "done" : "already", changed.length ? "a systemd service that starts at boot, as the service account" : "installed, enabled and running", changed.map((entry) => logical(io, entry)));
-    } else {
-      const agent = createService({ runner: io.runner, home: io.home });
-      const launcher = join(programRoot, "start");
-      const text = launcherText();
-      const wasThere = agent.installed() && (await readFile(launcher, "utf8").catch(() => null)) === text && (await agent.state()) === "running";
-      if (wasThere) report.step("service", "already", "installed and running; it starts when this user logs in");
-      else {
-        const dockerDirectory = findOnPath("docker", io.env.PATH);
-        if (!dockerDirectory) throw new Error("`docker` is not on this terminal's PATH, so the service could not find it either");
-        await writeFile(launcher, text, { mode: 0o755 });
-        await agent.install({ program: launcher, dockerDirectory, launcher: true });
-        report.step("service", "done", "a login service: it starts when this user logs in", [`file:${plistPath(io.home)}`, `file:${launcher}`]);
+      const argv = asAccount(account, logical(io, home), [
+        logical(io, programOf(programRoot, "current")),
+        "setup",
+        "--host-stage",
+        "host",
+        ...passedOn({ ...options, caCert, json: false }),
+        ...(code !== null ? ["--code-stdin"] : []),
+      ]);
+      const child = await io.runner.run(argv, code !== null ? { stdin: `${code}\n` } : {});
+      const { records, other } = parseRecords(child.stdout);
+      for (const entry of records) report.relay(entry);
+      if (!report.ended() && (child.exitCode !== 0 || !records.some((entry) => entry.step === "defaults"))) {
+        report.step("offer", "failed", `the part run as ${account} did not finish: ${lastLine(child.stderr) || lastLine(other.join("\n")) || `exit code ${child.exitCode}`}`);
       }
-    }
-  } catch (error) {
-    report.refuse("service", "service_install_failed", { message: message(error) });
-    report.note("The pairing is kept. Run the same command again to complete the setup; no code is needed.");
-    return report.exitCode();
-  }
+    } else await hostStage(io, platform, options, report, code);
 
-  // S14: the service's first accepted contact.
-  // The service stamps its contacts with the machine's clock, so this does too.
-  const since = Date.now();
-  const sleep = io.sleep ?? Bun.sleep;
-  let heard = false;
-  for (let waited = 0; waited <= LIFECYCLE.contactWaitMs; waited += 1000) {
-    const contact = await loadLastContact(home).catch(() => null);
-    if (contact?.ok && contact.at >= since - 1000) {
-      heard = true;
-      break;
+    if (report.ended()) {
+      paired = report.records.some((entry) => entry.step === "pair" && entry.result !== "refused" && entry.result !== "failed");
+      if (paired) report.note("The pairing is kept. Run the same command again to complete the setup; no code is needed.");
+      else await backOut();
+      return report.exitCode();
     }
-    await sleep(1000);
+    // From here the machine is paired: nothing is undone any more.
+    paired = true;
+    for (const path of adopted) await rm(path, { force: true });
+
+    // S13: the service.
+    try {
+      if (linux) {
+        const changed = await createSystemdService({ runner: io.runner, paths }).install({ account, home: logical(io, home) });
+        report.step("service", changed.length ? "done" : "already", changed.length ? "a systemd service that starts at boot, as the service account" : "installed, enabled and running", changed.map((entry) => logical(io, entry)));
+      } else {
+        const agent = createService({ runner: io.runner, home: io.home });
+        const launcher = join(programRoot, "start");
+        const text = launcherText();
+        const wasThere = agent.installed() && (await readFile(launcher, "utf8").catch(() => null)) === text && (await agent.state()) === "running";
+        if (wasThere) report.step("service", "already", "installed and running; it starts when this user logs in");
+        else {
+          const dockerDirectory = findOnPath("docker", io.env.PATH);
+          if (!dockerDirectory) throw new Error("`docker` is not on this terminal's PATH, so the service could not find it either");
+          await writeFile(launcher, text, { mode: 0o755 });
+          await agent.install({ program: launcher, dockerDirectory, launcher: true });
+          report.step("service", "done", "a login service: it starts when this user logs in", [`file:${plistPath(io.home)}`, `file:${launcher}`]);
+        }
+      }
+    } catch (error) {
+      report.refuse("service", "service_install_failed", { message: message(error) });
+      report.note("The pairing is kept. Run the same command again to complete the setup; no code is needed.");
+      return report.exitCode();
+    }
+
+    // S14: the service's first accepted contact.
+    // The service stamps its contacts with the machine's clock, so this does too.
+    const since = Date.now();
+    const sleep = io.sleep ?? Bun.sleep;
+    let heard = false;
+    for (let waited = 0; waited <= LIFECYCLE.contactWaitMs; waited += 1000) {
+      const contact = await loadLastContact(home).catch(() => null);
+      if (contact?.ok && contact.at >= since - 1000) {
+        heard = true;
+        break;
+      }
+      await sleep(1000);
+    }
+    const prefix = linux ? `sudo -u ${account} ` : "";
+    if (heard) report.step("contact", "done", "the server has heard from the service");
+    else report.step("contact", "warning", `the service has not reported within ${LIFECYCLE.contactWaitMs / 1000} s; look at \`${linux ? "sudo " : ""}running-man-worker service logs\``);
+    const said = (step: string) => report.records.find((entry: StepRecord) => entry.step === step)?.detail ?? "";
+    report.note("");
+    report.note(`This host: ${said("pair")}`);
+    report.note(`Offers: ${said("offer")}`);
+    report.note(`Limits: ${said("defaults")}`);
+    report.note(`State: \`${prefix}running-man-worker status\` · Logs: \`${linux ? "sudo " : ""}running-man-worker service logs\` · Remove: \`${linux ? "sudo " : ""}running-man-worker remove\``);
+    return report.exitCode();
+  } catch (error) {
+    if (!paired) await backOut();
+    throw error;
   }
-  const prefix = linux ? `sudo -u ${account} ` : "";
-  if (heard) report.step("contact", "done", "the server has heard from the service");
-  else report.step("contact", "warning", `the service has not reported within ${LIFECYCLE.contactWaitMs / 1000} s; look at \`${linux ? "sudo " : ""}running-man-worker service logs\``);
-  const said = (step: string) => report.records.find((entry: StepRecord) => entry.step === step)?.detail ?? "";
-  report.note("");
-  report.note(`This host: ${said("pair")}`);
-  report.note(`Offers: ${said("offer")}`);
-  report.note(`Limits: ${said("defaults")}`);
-  report.note(`State: \`${prefix}running-man-worker status\` · Logs: \`${linux ? "sudo " : ""}running-man-worker service logs\` · Remove: \`${linux ? "sudo " : ""}running-man-worker remove\``);
-  return report.exitCode();
 }
 
 /** What the Mac's login service starts (worker-cli "Files"): the guard by the known-good program, then the current worker. */

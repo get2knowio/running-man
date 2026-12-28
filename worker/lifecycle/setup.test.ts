@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, readFileSync, readlinkSync, statSync, writeFileSync } from "fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import { LIFECYCLE, ROOT_EQUIVALENCE, sentence } from "../../shared/lifecycle";
 import { VERSION } from "../../shared/version";
@@ -156,6 +157,26 @@ describe("setup on a Linux host, run from the operator's own login (FR-101)", ()
     expect(readFileSync(join(l.root, "etc/systemd/system/running-man-worker.service"), "utf8")).toBe(unitText({ account: "running-man", home: "/var/lib/running-man" }));
     expect(l.machine.unit).toMatchObject({ enabled: true, active: true });
     expect(await hostsOf(h)).toHaveLength(1);
+    // The name people type, when it has gone.
+    const name = join(l.root, "usr/local/bin/running-man-worker");
+    rmSync(name);
+    expect(await l.run(["setup"], { program: l.installed() })).toBe(EXIT.ok);
+    expect(l.out.join("\n")).toContain("[ 9/14] Program: done");
+    expect(readlinkSync(name)).toBe("/opt/running-man/current/running-man-worker");
+  });
+
+  test("an unexpected failure before the pairing undoes what the run made, so that the next run is not told the account is someone else's", async () => {
+    const h = createHarness();
+    const l = lifecycle(h);
+    const code = await pairingToken(h);
+    l.machine.failures.set("usermod", "usermod: cannot lock /etc/group; try again later.");
+    expect(await l.run(["setup", "--code-stdin"], { code })).toBe(EXIT.error);
+    expect(l.output()).toContain("usermod failed: usermod: cannot lock /etc/group; try again later.");
+    expect(l.machine.accounts.size).toBe(0);
+    expect(existsSync(join(l.root, "opt/running-man"))).toBe(false);
+    l.machine.failures.clear();
+    expect(await l.run(["setup", "--code-stdin"], { code })).toBe(EXIT.ok);
+    expect(await hostsOf(h)).toHaveLength(1);
   });
 
   test("limits are proposed from what the engine has and never exceed it", async () => {
@@ -241,9 +262,62 @@ describe("setup refuses, and leaves nothing half-installed", () => {
     const l = lifecycle(h);
     l.machine.sudo = "missing";
     expect(await l.run(["setup", "--code-stdin"], { code: await pairingToken(h) })).toBe(EXIT.refused);
-    expect(l.output()).toContain("setup --system");
+    // The whole procedure again, as root, which then asks for nothing: not a part of it, which would skip what comes before.
+    expect(l.output()).toContain(`As root, run: \`${l.program} setup\``);
+    expect(l.output()).not.toContain("--system");
     expect(l.escalations).toEqual([]);
     nothingLeft(l);
+  });
+
+  test("no sudo, started by the script: it does not name a program in the download, which is deleted when it ends", async () => {
+    const h = createHarness();
+    const l = lifecycle(h);
+    l.machine.sudo = "missing";
+    const staged = mkdtempSync(join(tmpdir(), "running-man."));
+    copyFileSync(l.program, join(staged, LIFECYCLE.program));
+    expect(await l.run(["setup", "--staged", staged, "--code-stdin"], { code: await pairingToken(h), program: join(staged, LIFECYCLE.program) })).toBe(EXIT.refused);
+    expect(l.output()).toContain("[privileges_unavailable]");
+    expect(existsSync(staged)).toBe(false);
+    expect(l.output()).not.toContain(staged);
+    expect(l.output()).toContain("the same line again");
+  });
+
+  test("rights are one step with one result: given, or refused — never both", async () => {
+    const h = createHarness();
+    const given = lifecycle(h);
+    expect(await given.run(["setup", "--code-stdin", "--json"], { code: await pairingToken(h) })).toBe(EXIT.ok);
+    expect(parseRecords(given.out.join("\n")).records.filter((record) => record.step === "privileges").map((record) => record.result)).toEqual(["done"]);
+    const declined = lifecycle(createHarness());
+    declined.machine.sudo = "declines";
+    expect(await declined.run(["setup", "--code-stdin", "--json"], { code: "x" })).toBe(EXIT.refused);
+    expect(parseRecords(declined.out.join("\n")).records.filter((record) => record.step === "privileges").map((record) => record.result)).toEqual(["refused"]);
+  });
+
+  test("the file that says rights were given is created, never written through: a path that exists, or a link, is left as it is", async () => {
+    const h = createHarness();
+    const l = lifecycle(h);
+    const kept = join(l.userHome, "kept.txt");
+    writeFileSync(kept, "not to be emptied\n");
+    const link = join(l.userHome, "link");
+    symlinkSync(kept, link);
+    l.machine.uid = "0";
+    for (const marker of [kept, link]) {
+      for (const command of ["setup", "remove"]) {
+        await l.run([command, "--system", "--marker", marker]);
+        expect(readFileSync(kept, "utf8")).toBe("not to be emptied\n");
+      }
+    }
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+  });
+
+  test("a release base in the environment is not written down by setup, as root or through sudo", async () => {
+    const h = createHarness();
+    const l = lifecycle(h);
+    l.machine.uid = "0";
+    const { main } = await import("../main");
+    expect(await main(["setup", "--code-stdin"], { ...l.io(l.program, await pairingToken(h)), env: { RUNNING_MAN_RELEASE_BASE: "https://mirror.example/releases" } })).toBe(EXIT.ok);
+    expect(readFileSync(join(l.root, "opt/running-man/install.json"), "utf8")).not.toContain("mirror.example");
+    expect(Object.keys((await readInstall(join(l.root, "opt/running-man")))!).sort()).toEqual(["account", "createdAccount", "installedAt", "installedBy", "layout", "service"]);
   });
 
   test("no engine group, an account of that name that setup did not make, no systemd, a CPU too old", async () => {
@@ -312,6 +386,72 @@ describe("setup on a machine paired by hand", () => {
     expect(existsSync(join(l.userHome, ".config/running-man/worker.json"))).toBe(false);
     expect(await hostsOf(h)).toHaveLength(1);
     expect(l.machine.unit.active).toBe(true);
+  });
+
+  test("the program a by-hand install left under the name people type is not deleted, and setup says that it is what the name starts", async () => {
+    const h = createHarness();
+    const l = lifecycle(h);
+    l.machine.mayUseEngine = true;
+    expect(await l.run(["pair", "--code-stdin"], { code: await pairingToken(h) })).toBe(EXIT.ok);
+    const name = join(l.root, "usr/local/bin/running-man-worker");
+    mkdirSync(join(l.root, "usr/local/bin"), { recursive: true });
+    writeFileSync(name, "running-man-worker 0.6.2\n", { mode: 0o755 });
+    expect(await l.run(["setup"])).toBe(EXIT.ok);
+    expect(l.out.join("\n")).toContain("[ 9/14] Program: warning");
+    expect(l.out.join("\n")).toContain("/usr/local/bin/running-man-worker is an earlier program that setup did not put there");
+    expect(readFileSync(name, "utf8")).toBe("running-man-worker 0.6.2\n");
+    // Removed by the operator, the next run puts the link there; removal of the host then takes only that link.
+    rmSync(name);
+    expect(await l.run(["setup"], { program: l.installed() })).toBe(EXIT.ok);
+    expect(lstatSync(name).isSymbolicLink()).toBe(true);
+  });
+
+  test("a unit written by hand whose pairing is another account's is not replaced: setup refuses before it asks for rights or uses the code", async () => {
+    const h = createHarness();
+    const l = lifecycle(h);
+    // As the steps by hand of earlier releases leave a host: a unit of the service's name, run as a user of its own.
+    const unit = join(l.root, "etc/systemd/system/running-man-worker.service");
+    mkdirSync(join(l.root, "etc/systemd/system"), { recursive: true });
+    const byHand = "[Service]\nUser=runningman\nExecStart=/usr/local/bin/running-man-worker run\nRestart=always\n";
+    writeFileSync(unit, byHand);
+    l.machine.unit.active = true;
+    const code = await pairingToken(h);
+    expect(await l.run(["setup", "--code-stdin"], { code })).toBe(EXIT.refused);
+    expect(l.output()).toContain("[ 6/14] Existing install: refused [other_worker_running]");
+    expect(l.output()).toContain("/etc/systemd/system/running-man-worker.service, whose pairing is not in this account's home");
+    expect(l.escalations).toEqual([]);
+    expect(readFileSync(unit, "utf8")).toBe(byHand);
+    expect(l.machine.unit.active).toBe(true);
+    expect(l.machine.calls.filter((call) => call.argv[0] === "systemctl")).toEqual([]);
+    expect(l.machine.accounts.size).toBe(0);
+    // The code was not used: no second host beside the one that unit runs.
+    expect(await hostsOf(h)).toEqual([]);
+    // As the administrator it is the same.
+    l.machine.uid = "0";
+    expect(await l.run(["setup", "--code-stdin"], { code })).toBe(EXIT.refused);
+    expect(readFileSync(unit, "utf8")).toBe(byHand);
+    expect(await hostsOf(h)).toEqual([]);
+  });
+
+  test("is refused while a runner is running there: the worker would be stopped, and its runner with it", async () => {
+    const h = createHarness();
+    const l = lifecycle(h);
+    l.machine.mayUseEngine = true;
+    expect(await l.run(["pair", "--code-stdin"], { code: await pairingToken(h) })).toBe(EXIT.ok);
+    const before = await loadState(l.userHome);
+    l.machine.containers.set("c1", { id: "c1", name: "rm-a-b", runnerId: "rnr_a", hostId: "host_a", exit: () => {} });
+    expect(await l.run(["setup"])).toBe(EXIT.refused);
+    expect(l.output()).toContain("[ 9/14] Program: refused [busy]");
+    // Nothing was moved or started, and the runner is still there.
+    expect(await loadState(l.userHome)).toEqual(before!);
+    expect(existsSync(join(l.root, "etc/systemd/system/running-man-worker.service"))).toBe(false);
+    expect(l.machine.unit.active).toBe(false);
+    expect(l.machine.containers.size).toBe(1);
+    expect(l.machine.accounts.size).toBe(0);
+    expect(existsSync(join(l.root, "opt/running-man"))).toBe(false);
+    // Once it has ended, the same command goes through.
+    l.machine.containers.clear();
+    expect(await l.run(["setup"])).toBe(EXIT.ok);
   });
 });
 

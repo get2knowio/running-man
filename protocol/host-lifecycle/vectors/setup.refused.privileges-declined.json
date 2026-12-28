@@ -49,11 +49,6 @@
     {
       "id": "S7",
       "step": "privileges",
-      "result": "done"
-    },
-    {
-      "id": "S7",
-      "step": "privileges",
       "result": "refused",
       "code": "privileges_declined"
     }

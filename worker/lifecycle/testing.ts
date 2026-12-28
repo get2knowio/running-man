@@ -146,7 +146,7 @@ export class FakeLinuxHost extends FakeLinux implements Machine {
         this.unit.starts++;
         void this.onStart?.();
       }
-      if (verb === "stop") this.unit.active = false;
+      if (verb === "stop" || (verb === "disable" && args.includes("--now"))) this.unit.active = false;
       return ok();
     }
     return super.system(path, args);
