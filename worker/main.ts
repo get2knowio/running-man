@@ -339,7 +339,20 @@ async function run(io: Io, platform: Platform): Promise<number> {
 
   let lock;
   try {
-    if (!(await loadState(io.home))) return await hopeless(`This ${platform.noun} is not paired. Start pairing in the dashboard.`, EXIT.refused);
+    // The pairing and its credential. A version just switched in that cannot read them — the file itself, or the
+    // credential it names — puts the previous one back at once rather than wait to be found not to start.
+    const unreadable = async (error: unknown) => {
+      if (!(await putBack("credential_unreadable"))) throw error;
+      err(restarting!);
+      return EXIT_RESTART;
+    };
+    let paired;
+    try {
+      paired = await loadState(io.home);
+    } catch (error) {
+      return await unreadable(error);
+    }
+    if (!paired) return await hopeless(`This ${platform.noun} is not paired. Start pairing in the dashboard.`, EXIT.refused);
     lock = await acquireRunLock(io.home);
     if (!lock) {
       err(`\`running-man-worker run\` is already running on this ${platform.noun}.`);
@@ -349,11 +362,7 @@ async function run(io: Io, platform: Platform): Promise<number> {
     try {
       state = (await loadCredential(io.home, io.runner))!;
     } catch (error) {
-      if (await putBack("credential_unreadable")) {
-        err(restarting!);
-        return EXIT_RESTART;
-      }
-      throw error;
+      return await unreadable(error);
     }
     await clearStopped(io.home);
     if (managed) await clearRestartRequest(io.home);
@@ -841,7 +850,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
     // whom to ask as, rather than "not paired" — or, worse, being paired a second time as the wrong user.
     if (io.osPlatform === "linux" && command !== undefined && AS_THE_ACCOUNT.has(command) && !(command === "update" && argument !== undefined)) {
       const install = await readInstall(systemPaths(io.root).programRoot);
-      if (install?.account && (await loadState(io.home)) === null) {
+      // A pairing that is there and cannot be read is the command's own to report, not a reason to send its owner elsewhere.
+      if (install?.account && (await loadState(io.home).catch(() => "unreadable")) === null) {
         const who = (await io.runner.run(["id", "-un"])).stdout.trim();
         if (who !== install.account) {
           io.err(`This host's worker runs as its own user, \`${install.account}\`, which holds the pairing. Run: sudo -u ${install.account} running-man-worker ${argv.join(" ")}`);

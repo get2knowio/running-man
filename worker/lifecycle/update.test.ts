@@ -376,6 +376,30 @@ describe("the service, after `update` switched the program", () => {
     expect(await restartRequested(l.serviceHome)).toBe(false);
   });
 
+  test("a new worker that cannot read the pairing file at all puts the previous version back the same way, and says why instead of ending with a trace", async () => {
+    const { l, root } = await switchedIn();
+    // Not the bytes of a pairing: what reading it would be to a version that keeps it another way, or with the file's rights lost.
+    const file = join(directory(l.serviceHome), "worker.json");
+    const pairing = readFileSync(file, "utf8");
+    rmSync(file);
+    mkdirSync(file);
+    const asked: string[] = [];
+    expect(await start(l, { fetch: async (url) => (asked.push(String(url)), new Response("{}")) })).toBe(EXIT_RESTART);
+    expect(asked).toEqual([]);
+    expect(readlinkSync(join(root, "current"))).toBe("versions/0.7.9");
+    expect(await readUpdate(l.serviceHome)).toMatchObject({ state: "rolled_back", cause: "credential_unreadable", from: "0.7.9", to: VERSION });
+    expect(l.err.join("\n")).toContain(`The update to ${VERSION} is put back: 0.7.9 runs again (credential unreadable).`);
+    // With no update to put back it is an error with its reason, once, and the next start with the file back runs.
+    expect(await start(l)).toBe(EXIT.error);
+    expect(l.err.join("\n")).toContain(`Could not read ${file}`);
+    rmSync(file, { recursive: true });
+    writeFileSync(file, pairing, { mode: 0o600 });
+    const run = start(l);
+    await until(() => l.out.some((line) => line.includes("Reconciled with the server.")));
+    l.stop.abort();
+    expect(await run).toBe(EXIT.ok);
+  });
+
   test("asked to start again while it holds a runner, it waits: no runner is ended for an update, and the update's time runs from the restart", async () => {
     const h = createHarness();
     await selectRepo(h);
