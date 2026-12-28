@@ -34,8 +34,10 @@ created under that organization instead of under your own account. A private
 App can be installed only on the account that owns it, so this is how the App
 stays private and can still be installed on the organization. You must be
 allowed to create Apps in the organization. Leave the field empty to create the
-App under your own account. The same field is next to **Re-create GitHub App**,
-which is refused, as before, while any runner is active.
+App under your own account. The same field is next to **Add another GitHub
+App** (from 0.7.0), which adds an App beside the one you have and can be used
+while runners run. An App is no longer re-created: see
+[several repositories](./several-repositories.md).
 
 GitHub should show exactly these repository permissions:
 
@@ -160,6 +162,46 @@ is active and stop the worker with Ctrl-C. After step 3, click **Start**.
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
+
+Coming to 0.7.0 from 0.6.x: upgrade the server; the workers can follow in any
+order, or stay, because the worker interface did not change. **The database is
+migrated on start (migration 9)**: the GitHub App moves, with its sealed key
+unchanged, into a table that can hold several; the connected repository becomes
+the first served repository and the **primary** one. Nothing is written to
+GitHub, no host is paired again, and runners that were running go on. **Keep a copy
+of `DATA_DIR` from before the upgrade if you may go back**: restoring that copy
+is the only way back to 0.6.x.
+
+What a 0.6.x server does if it is started on the migrated database, exactly:
+it does **not** refuse it, because no release before 0.7.0 looks at how new a
+database is. It finds no GitHub App (the App was moved to a table it does not
+read), so it registers nothing and **shows the first-run screen, offering to
+create a GitHub App**. **Do not create an App there.** Stop that server, then
+either put the copy of `DATA_DIR` from before the upgrade back and start 0.6.x
+on it, or start 0.7.0 again, which finds everything as it left it.
+
+From 0.7.0 on this cannot happen silently again: a server started on a database
+that a **newer** release has migrated **refuses to start**. It writes one line,
+`database_newer`, naming the database's schema version and the one it knows,
+and telling you to run the newer server or restore the copy of `DATA_DIR` taken
+before the upgrade; it exits with status 1 and changes nothing in the database.
+So from 0.7.0, going back across a release that migrates the database always
+means restoring the copy taken before that upgrade, even when the migration
+only adds something. What to know about 0.7.0 itself:
+
+- With only that one repository served, everything behaves as in 0.6.x.
+- **Re-create GitHub App is gone.** Add another App instead; the old address
+  answers that it is gone.
+- The repository you had stays registered at repository level, even when an
+  organization owns it. Further repositories of an organization are served from
+  a runner group, which needs one more permission on the App: see
+  [several repositories](./several-repositories.md).
+- If the App can no longer see the connected repository, the dashboard now says
+  **App cannot see it** on the repository's row, with **Choose repositories**,
+  instead of "waiting for GitHub to be reachable"; and it asks GitHub again at
+  a growing interval instead of every few seconds.
+- The cloud switch, budgets, reported spend and heartbeat keep acting on the
+  primary repository only.
 
 Coming to 0.6.2 from 0.6.1: only the web app's look changes (hosts as one
 table of rows that open, long explanations behind a disclosure). No migration;

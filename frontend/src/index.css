@@ -271,6 +271,7 @@ h3.section-title { font-size: 12.5px; }
 /* ── Dialogs ───────────────────────────────────────────────────────────────── */
 .modal-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 12px; background: rgba(20, 24, 29, .55); overflow-y: auto; }
 .modal { display: grid; gap: 8px; width: min(440px, 100%); padding: 14px 16px; color: var(--ink); background: var(--surface); border: 1px solid #b4bbc5; border-radius: 8px; box-shadow: 0 16px 48px rgba(20, 24, 29, .28); font-size: 12.5px; }
+.modal:focus { outline: none; }
 .modal-wide { width: min(600px, 100%); }
 .modal h3 { margin: 0; font-size: 14px; font-weight: 700; }
 .modal p { color: var(--ink-2); }
@@ -329,3 +330,40 @@ h3.section-title { font-size: 12.5px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .001ms !important; }
 }
+
+/* ── Targets: the accounts served, one row each ────────────────────────────── */
+.target-cols, .target-row { --cols: 12px minmax(90px, .8fr) 128px minmax(140px, 1.6fr) minmax(120px, .9fr) 76px 150px minmax(84px, .6fr); display: grid; grid-template-columns: var(--cols); column-gap: 12px; align-items: center; padding: 0 12px; }
+.target-cols { min-height: 26px; color: var(--muted); background: var(--surface-2); border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; font-size: 11.5px; font-weight: 550; }
+.target-row { min-height: 36px; cursor: pointer; list-style: none; font-size: 12.5px; }
+.target-row::-webkit-details-marker { display: none; }
+.target-row:hover { background: var(--surface-2); }
+.target-row:focus-visible { outline-offset: -2px; }
+.target-row > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.target-row > .host-caret { overflow: visible; }
+details[open] > .target-row .host-caret { transform: rotate(90deg); }
+details[open] > .target-row { background: var(--surface-2); border-bottom: 1px solid var(--line-2); }
+.target-repos { color: var(--muted); }
+.target-cell { color: var(--ink-2); }
+.tag { margin-left: 6px; padding: 0 5px; border-radius: 3px; color: var(--muted); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); font-size: 10.5px; font-weight: 500; line-height: 1.5; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.host-body form.target-limits { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.field.field-inline { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; }
+.input.input-number { width: 56px; }
+.serve-list { display: grid; gap: 8px; max-height: 50vh; overflow-y: auto; }
+.serve-account { display: grid; gap: 3px; margin: 0; padding: 6px 10px 8px; border: 1px solid var(--line); border-radius: var(--radius); }
+.serve-account legend { padding: 0 4px; font-size: 12px; font-weight: 650; }
+.runner-serves { color: var(--ink-2); white-space: nowrap; }
+@container hosts (max-width: 819px) {
+  .target-cols, .target-row { --cols: 12px minmax(80px, 1fr) minmax(100px, 1.4fr) minmax(110px, 1fr) 140px; }
+  .target-cols > :nth-child(3), .target-row > :nth-child(3), .target-cols > :nth-child(6), .target-row > :nth-child(6), .target-cols > :nth-child(8), .target-row > :nth-child(8) { display: none; }
+}
+@container hosts (max-width: 560px) {
+  /* An account is two lines, as a host is: its name and state, then what is served and what it holds. */
+  .target-cols { display: none; }
+  .target-row { grid-template-columns: 12px minmax(0, 1fr) auto; row-gap: 2px; padding: 6px 12px; }
+  .target-row > :nth-child(2) { grid-column: 2; grid-row: 1; }
+  .target-row > :nth-child(7) { grid-column: 3; grid-row: 1; justify-self: end; }
+  .target-row > :nth-child(4) { grid-column: 2; grid-row: 2; }
+  .target-row > :nth-child(5) { grid-column: 3; grid-row: 2; justify-self: end; }
+}
+.app-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }

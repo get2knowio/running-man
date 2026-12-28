@@ -1,5 +1,6 @@
 import type { OwnRunnerSpend } from '../../../shared/cloud-view'
 import { observationText } from './cloudText'
+import More from './More'
 import { formatMinutes, formatMoney, formatRate } from './money'
 
 /** What the own runners did this period, and what that would have cost elsewhere. Always an estimate. */
@@ -28,6 +29,33 @@ export default function SavingsCard({ own, repository }: { own: OwnRunnerSpend; 
               </li>
             ))}
           </ul>
+        )}
+        {own.all && (
+          <div aria-label="Every repository served">
+            <p>
+              Every repository served: <strong>{own.all.total.jobs} {own.all.total.jobs === 1 ? 'job' : 'jobs'}, {formatMinutes(own.all.total.minutes)}</strong>
+              {own.all.total.savingMicros !== null && ` · ${formatMoney(own.all.total.savingMicros)} at the declared rate`}
+              {own.all.incomplete && ' · not complete yet for every repository'}
+            </p>
+            <More label="By account and repository">
+              <ul>
+                {own.all.accounts.map((account) => (
+                  <li key={account.account}>
+                    {account.account}: {account.jobs} {account.jobs === 1 ? 'job' : 'jobs'}, {formatMinutes(account.minutes)}
+                    {account.savingMicros !== null && ` · ${formatMoney(account.savingMicros)}`}
+                    <ul>
+                      {own.all!.repositories.filter((line) => line.account === account.account).map((line) => (
+                        <li key={line.repoId}>
+                          <span className="mono">{line.repository}</span>{line.primary ? ' (primary)' : ''}{line.served ? '' : ' (no longer served)'}: {line.jobs} {line.jobs === 1 ? 'job' : 'jobs'}, {formatMinutes(line.minutes)}
+                          {line.savingMicros !== null && ` · ${formatMoney(line.savingMicros)}`}
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            </More>
+          </div>
         )}
         {own.byHost.length > 0 && <p>A job is counted for the host whose runner ran it, by that runner’s record and never by its labels.</p>}
         {own.savingMicros !== null && own.comparison ? (

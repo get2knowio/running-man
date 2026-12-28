@@ -17,6 +17,9 @@ import { errorMessage } from "./log";
  * How long after a clean exit GitHub may still be catching up: the job not yet
  * listed, the registration not yet removed. Until then the exit is not judged.
  */
+import { listRepositories } from "../db/targets";
+import { repositoryOf, type Where } from "../github/client";
+import { placeOfRunner } from "./targets";
 export const EXIT_SETTLE_MS = 30_000;
 
 /** Cleanup flags of a runner that never had a container or a registration. */
@@ -29,6 +32,33 @@ export const NEVER_LAUNCHED: RunnerPatch = { containerRemoved: true, registratio
 export function repoName(core: Core, runner: Pick<Runner, "repoId" | "repoFullName">): string {
   const { repo } = getSettings(core.db);
   return repo?.id === runner.repoId ? repo.fullName : runner.repoFullName;
+}
+
+/** Where the runner is registered: its repository, or its organization's runner group (0.7.0). */
+export function placeOf(core: Core, runner: Pick<Runner, "targetId" | "repoId" | "repoFullName">): Where {
+  return placeOfRunner(core, runner) ?? repoName(core, runner);
+}
+
+/**
+ * The repositories in which the runner's job is to be looked for. A runner of an organization's group
+ * has no repository of its own: its job is in one of those the group serves, and once found, in that one.
+ */
+export function jobPlaces(core: Core, runner: Pick<Runner, "targetId" | "repoId" | "repoFullName" | "jobRepoFullName">): Where[] {
+  const place = placeOf(core, runner);
+  if (typeof place === "string" || place.kind === "repository") return [place];
+  const names = runner.jobRepoFullName !== null ? [runner.jobRepoFullName] : listRepositories(core.db, runner.targetId!).map((repo) => repo.fullName);
+  return names.map((repoFullName) => ({ kind: "repository" as const, installationId: place.installationId, repoFullName }));
+}
+
+/**
+ * The first of the runner's repositories that knows a job of its. With one repository to ask, as always
+ * before 0.7.0, it is one request and nothing more.
+ */
+export function findJob(core: Core, runner: Runner): Promise<{ job: JobMatch; where: Where } | null> {
+  const places = jobPlaces(core, runner);
+  const ask = (where: Where) => core.github.findJobForRunner(where, runner.name, runner.jobRunId).then((job) => (job ? { job, where } : null));
+  if (places.length === 1) return ask(places[0]!);
+  return places.reduce<Promise<{ job: JobMatch; where: Where } | null>>((found, where) => found.then((earlier) => earlier ?? ask(where)), Promise.resolve(null));
 }
 
 export function logState(core: Core, runnerId: string): void {
@@ -103,9 +133,9 @@ export async function retireRegistration(core: Core, runnerId: string): Promise<
     let githubRunnerId = runner.githubRunnerId;
     // GitHub may have registered a claimed runner although its answer never arrived.
     if (githubRunnerId === null && runner.launchClaimedAt !== null) {
-      githubRunnerId = await core.github.findRunnerId(repoName(core, runner), runner.name);
+      githubRunnerId = await core.github.findRunnerId(placeOf(core, runner), runner.name);
     }
-    if (githubRunnerId !== null) await core.github.deleteRunner(repoName(core, runner), githubRunnerId);
+    if (githubRunnerId !== null) await core.github.deleteRunner(placeOf(core, runner), githubRunnerId);
   } catch (error) {
     retired = false;
     detail.error = errorMessage(error);
@@ -138,9 +168,15 @@ export async function endRunner(core: Core, runnerId: string, state: "finished" 
 }
 
 /** Saves what GitHub said about the job this runner took. */
-export function recordJob(core: Core, runnerId: string, job: JobMatch): void {
+export function recordJob(core: Core, runnerId: string, job: JobMatch, where?: Where): void {
   const runner = getRunner(core.db, runnerId)!;
   const now = core.clock.now();
+  // A runner of an organization learns its repository from its job.
+  const repoFullName = where === undefined ? null : repositoryOf(where);
+  if (runner.repoId === 0 && runner.jobRepoFullName === null && repoFullName !== null && runner.targetId !== null) {
+    const served = listRepositories(core.db, runner.targetId).find((repo) => repo.fullName === repoFullName);
+    updateRunner(core.db, runnerId, { jobRepoFullName: repoFullName, jobRepoId: served?.repoId ?? null }, now);
+  }
   // GitHub can say only later that a job believed lost had in fact finished.
   const finished: RunnerPatch =
     job.conclusion === "success" ? { jobInterruptedAt: null, interruptionCause: null, jobMayBeInterrupted: false } : {};
@@ -158,8 +194,8 @@ export function recordJob(core: Core, runnerId: string, job: JobMatch): void {
 export async function correlateJob(core: Core, runnerId: string): Promise<Runner> {
   const runner = getRunner(core.db, runnerId)!;
   try {
-    const job = await core.github.findJobForRunner(repoName(core, runner), runner.name, runner.jobRunId);
-    if (job) recordJob(core, runnerId, job);
+    const found = await findJob(core, runner);
+    if (found) recordJob(core, runnerId, found.job, found.where);
   } catch (error) {
     core.log.warn("job_correlation_failed", { runnerId, error: errorMessage(error) });
   }
@@ -189,7 +225,7 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
   let removedByGitHub = false;
   if (runner.githubRunnerId !== null && runner.registrationRetired !== true) {
     try {
-      removedByGitHub = (await core.github.getRunner(repoName(core, runner), runner.githubRunnerId)) === null;
+      removedByGitHub = (await core.github.getRunner(placeOf(core, runner), runner.githubRunnerId)) === null;
     } catch (error) {
       core.log.warn("runner_lookup_failed", { runnerId, error: errorMessage(error) });
     }

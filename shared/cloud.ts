@@ -254,7 +254,7 @@ export function confirmationsFor(context: ConfirmationContext): Confirmation[] {
 
 // ── Permissions ──────────────────────────────────────────────────────────────
 
-export type PermissionGroup = "runners" | "switch" | "heartbeat" | "spend";
+export type PermissionGroup = "runners" | "switch" | "heartbeat" | "spend" | "organization";
 export type PermissionStatus = "granted" | "approval_pending" | "not_requested" | "not_applicable";
 
 export interface PermissionNeed {
@@ -274,6 +274,14 @@ export const PERMISSIONS_NEEDED: readonly PermissionNeed[] = [
   { group: "switch", key: "actions_variables", level: "write", label: "Repository permissions → Variables: Read and write" },
   // Optional: only the availability heartbeat dispatches a workflow, and only when an operator turned it on.
   { group: "heartbeat", key: "actions", level: "write", label: "Repository permissions → Actions: Read and write" },
+  // Optional, organizations only (0.7.0): registering runners once for an organization, into the one runner group Running Man creates there.
+  {
+    group: "organization",
+    key: "organization_self_hosted_runners",
+    level: "write",
+    label: "Organization permissions → Self-hosted runners: Read and write",
+    organizationsOnly: true,
+  },
   {
     group: "spend",
     key: "organization_administration",

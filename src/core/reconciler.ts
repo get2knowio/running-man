@@ -27,6 +27,8 @@ import {
   logState,
   recordJob,
   repoName,
+  placeOf,
+  jobPlaces,
   requestCleanup,
   yieldToJob,
 } from "./lifecycle";
@@ -38,6 +40,10 @@ import { errorMessage } from "./log";
 export const TICK_MS = 5_000;
 export const CONTAINER_START_TIMEOUT_MS = 2 * 60 * 1000;
 export const OFFLINE_GRACE_MS = 2 * 60 * 1000;
+import { listTargets } from "../db/targets";
+import { placeKey, type Where } from "../github/client";
+import { isSingle, refreshTargets, settleTargets } from "./targets";
+import { listPlace } from "./listing";
 /** How long after a runner ends we still look for its job and the job's conclusion. */
 export const CONCLUSION_WINDOW_MS = 5 * 60 * 1000;
 /** The least time between two searches of a repository, however many runners are looked for. */
@@ -78,16 +84,9 @@ export function createReconciler(core: Core) {
   }
 
   /** One listing per repository (in practice one) answers for every runner. */
-  async function list(repoFullName: string): Promise<Listing> {
-    const at = core.clock.now();
-    try {
-      const runners = await core.github.listRunners(repoFullName);
-      core.listing = { at, repoFullName, runners };
-      return { at, runners };
-    } catch (error) {
-      core.log.warn("runner_lookup_failed", { error: errorMessage(error) });
-      return null;
-    }
+  function list(where: Where): Promise<Listing> {
+    // A place GitHub refuses or does not answer for is asked again with a growing delay, not every tick.
+    return listPlace(core, where, (answer) => (answer.ok ? { at: answer.at, runners: answer.runners } : null));
   }
 
   /** One scan for every runner whose job, or its conclusion, is still unknown. */
@@ -98,9 +97,18 @@ export function createReconciler(core: Core) {
     const due = (r: Runner) =>
       now - (correlatedAt.get(r.id) ?? -Infinity) >= Math.max(CORRELATE_EVERY_MS, r.endedAt === null ? 0 : (now - r.endedAt) / 2);
     for (const id of correlatedAt.keys()) if (!runners.some((r) => r.id === id)) correlatedAt.delete(id);
-    for (const [repo, group] of Map.groupBy(runners, (r) => repoName(core, r))) {
-      if (!group.some(due) || now - (searchedAt.get(repo) ?? -Infinity) < CORRELATE_EVERY_MS) continue;
-      searchedAt.set(repo, now);
+    // A runner of an organization's group is looked for in each repository the group serves.
+    const searches = new Map<string, { where: Where; group: Runner[] }>();
+    for (const runner of runners) {
+      for (const where of jobPlaces(core, runner)) {
+        const key = placeKey(where);
+        if (!searches.has(key)) searches.set(key, { where, group: [] });
+        searches.get(key)!.group.push(runner);
+      }
+    }
+    for (const [key, { where: repo, group }] of searches) {
+      if (!group.some(due) || now - (searchedAt.get(key) ?? -Infinity) < CORRELATE_EVERY_MS) continue;
+      searchedAt.set(key, now);
       for (const runner of group) correlatedAt.set(runner.id, now);
       try {
         const jobs = await core.github.findJobsForRunners(
@@ -110,7 +118,7 @@ export function createReconciler(core: Core) {
         );
         for (const runner of group) {
           const job = jobs.get(runner.name);
-          if (job) recordJob(core, runner.id, job);
+          if (job) recordJob(core, runner.id, job, repo);
         }
       } catch (error) {
         core.log.warn("job_correlation_failed", { error: errorMessage(error) });
@@ -286,7 +294,7 @@ export function createReconciler(core: Core) {
       let gone = false;
       if (runner.registrationRetired !== true) {
         try {
-          const repo = repoName(core, runner);
+          const repo = placeOf(core, runner);
           // The server may have stopped before GitHub's answer to the claim was saved.
           const githubRunnerId = runner.githubRunnerId ?? (await core.github.findRunnerId(repo, runner.name));
           gone = runner.githubRunnerId !== null && (await core.github.getRunner(repo, runner.githubRunnerId)) === null;
@@ -340,14 +348,16 @@ export function createReconciler(core: Core) {
     await retryRevocations(core);
     const active = listActiveRunners(core.db);
 
-    // One listing per repository answers for the runners of every host.
+    // One listing per place (a repository, or an organization's group) answers for the runners of every host.
+    // A place that does not answer says nothing of any other.
     const listings = new Map<string, Listing>();
     for (const runner of active) {
-      const repo = repoName(core, runner);
-      if (runner.githubRunnerId !== null && !listings.has(repo)) listings.set(repo, await list(repo));
+      const where = placeOf(core, runner);
+      const key = placeKey(where);
+      if (runner.githubRunnerId !== null && !listings.has(key)) listings.set(key, await list(where));
     }
     for (const runner of active) {
-      const listing = listings.get(repoName(core, runner));
+      const listing = listings.get(placeKey(placeOf(core, runner)));
       const status = listing ? (listing.runners.find((r) => r.id === runner.githubRunnerId) ?? null) : undefined;
       const current = getRunner(core.db, runner.id)!;
       // Registered after the listing was asked for: it says nothing about this one.
@@ -372,7 +382,8 @@ export function createReconciler(core: Core) {
     // A reconciliation that could not reach GitHub is begun again once it can.
     const selected = getSettings(core.db).repo?.fullName;
     const waiting = listActiveHosts(core.db).filter((host) => inContact.get(host.id) && host.reconcileState === "waiting_for_github");
-    if (waiting.length && selected && (await list(selected))) {
+    // "The App cannot see the repository" is an answer too: the host goes on, and is told so, rather than waiting for GitHub.
+    if (waiting.length && selected && (await listPlace(core, selected, (answer) => answer.ok || answer.failure === "inaccessible"))) {
       for (const host of waiting) setReconcileState(core.db, host.id, "required");
       core.bus.publish();
     }
@@ -380,7 +391,22 @@ export function createReconciler(core: Core) {
     const repo = drainPending(hosts);
     if (repo && !listings.has(repo)) listings.set(repo, await list(repo));
     const listing = repo ? (listings.get(repo) ?? null) : null;
-    for (const host of hosts) await fenced(host, "capacity", () => runCapacityStep(core, host.id, listing));
+    // Targets other than the primary repository: each asked about on its own, and none for another's sake.
+    if (!isSingle(core)) {
+      try {
+        await refreshTargets(core, listTargets(core.db));
+        await settleTargets(core);
+      } catch (error) {
+        core.log.error("targets_step_failed", { error: errorMessage(error) });
+      }
+    }
+    // A drain asks each place its runners were registered in; a place already listed in this pass is not asked twice.
+    const listingOf = async (where: Where): Promise<Listing> => {
+      const key = placeKey(where);
+      if (!listings.has(key)) listings.set(key, await list(where));
+      return listings.get(key) ?? null;
+    };
+    for (const host of hosts) await fenced(host, "capacity", () => runCapacityStep(core, host.id, listing, listingOf));
   }
 
   /** Never two passes at once; a call during a pass runs one more and waits for it. */

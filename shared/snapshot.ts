@@ -38,6 +38,8 @@ export interface RunnerView {
   startCause: StartCause;
   retireRequestedAt: number | null;
   retireReason: RetireReason | null;
+  /** Which target it was registered for (0.7.0); null for history from before. `repository` is null for an organization's runner until its job is known. */
+  target?: { id: string; account: string; kind: "organization" | "repository"; repository: string | null } | null;
   processExitCode: number | null;
   /** How the runner itself ended; null while it has not. Never the job's result. */
   outcome: RunnerOutcome | null;
@@ -72,6 +74,8 @@ export interface InterruptionView {
 
 export type RunnerDisplay = "starting" | "idle" | "busy" | "draining" | "offline" | "failed" | "finished";
 export type StartCause = "operator" | "fill" | "replacement";
+import type { TargetState } from "./targets";
+
 export type RetireReason =
   | "capacity_reduced"
   | "drain"
@@ -79,7 +83,12 @@ export type RetireReason =
   | "repository_untrusted"
   | "repository_renamed"
   /** Its host stopped reporting the offering it was started for. */
-  | "offering_withdrawn";
+  | "offering_withdrawn"
+  /** Its slot went to another target that has jobs waiting, or a standing minimum to hold (0.7.0). */
+  | "moved_to_another_target"
+  /** Its target is paused, held, being removed, or may not be served. */
+  | "target_not_serving"
+  | "target_maximum";
 export type RunnerOutcome = "finished_after_job" | "retired" | "stopped" | "failed";
 export type JobResult =
   | { known: false }
@@ -335,6 +344,10 @@ export interface Snapshot {
   /** Every runner occupying a slot, of every host. */
   runners: RunnerView[];
   recentRunners: RunnerView[];
+  /** What is served and where runners are registered for it (0.7.0). One entry while only the connected repository is served. */
+  targets: TargetView[];
+  /** Repositories that stopped being served by themselves in the last week. */
+  notServed: NotServedView[];
   versions: { server: string };
   lastRevocation: RevocationView | null;
 }
@@ -363,4 +376,50 @@ export interface PairingOffer {
   deploymentLabel: string;
   /** The extra labels its runners will carry from the first one on; none unless they were asked for. */
   extraLabels: string[];
+}
+
+
+// ── Several repositories (0.7.0) ────────────────────────────────────────────
+
+/** A target as the dashboard lists it: one compact row. */
+export interface TargetView {
+  id: string;
+  kind: "organization" | "repository";
+  account: string;
+  accountType: "User" | "Organization" | null;
+  appRef: string;
+  /** It holds the primary repository: the one the cloud switch, the budgets and the heartbeat act on. */
+  primary: boolean;
+  repositories: Array<{ id: number; fullName: string; primary: boolean }>;
+  /** The runner group Running Man created, for an organization. */
+  group: { id: number; name: string } | null;
+  /** Why an organization's repository is served on its own rather than from a group. */
+  fallback: "group_refused" | "permission_missing" | null;
+  state: TargetState;
+  label: string;
+  /** One short line when something needs saying; the rest is behind More. */
+  line: string | null;
+  detail: string | null;
+  attention: boolean;
+  /** The operator can put its runner group back. */
+  restorable: boolean;
+  paused: boolean;
+  /** Per host offering. */
+  min: number;
+  max: number | null;
+  runners: { idle: number; busy: number; starting: number };
+  /** Jobs of its repositories waiting for a self-hosted runner. */
+  waiting: number;
+  /** GitHub's last word on its installation's request allowance. */
+  rate: { remaining: number | null; limit: number | null; resetAt: number | null } | null;
+  /** Registrations for it are spaced out until then, after refusals. */
+  delayedUntil: number | null;
+}
+
+/** A repository Running Man stopped serving by itself, and why. */
+export interface NotServedView {
+  repoId: number;
+  fullName: string;
+  reason: "became_public" | "out_of_reach";
+  at: number;
 }

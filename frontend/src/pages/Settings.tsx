@@ -15,6 +15,8 @@ interface Repo {
   /** The installation that gives access to it, and the account that installation is on. */
   installationId?: number
   account?: string
+  /** Served already (0.7.0). */
+  served?: boolean
 }
 
 /** Why the repository and the image cannot change now, or null. They are one for every host, so every host must be drained. */
@@ -26,7 +28,7 @@ function lockedReason({ hosts, runners }: Snapshot): string | null {
 }
 
 function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: (snapshot: Snapshot) => void }) {
-  const [repos, setRepos] = useState<Repo[] | null>(null)
+  const [all, setRepos] = useState<Repo[] | null>(null)
   const [choice, setChoice] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
@@ -36,10 +38,13 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
     apiFetch<Repo[]>('/api/github/repos').then(setRepos).catch((e) => setError(errorText(e)))
   }, [])
 
+  // With several repositories served, the primary one is only a choice among them: nothing is drained for it.
+  const several = (snapshot.targets ?? []).reduce((sum, target) => sum + target.repositories.length, 0) > 1
+  const repos = all && several ? all.filter((repo) => repo.served) : all
   // The saved repository may have left the list; the select then shows the first one, so submit that.
   const wanted = repos?.find((repo) => repo.id === (choice ?? snapshot.repo?.id))
   const selected = (wanted ?? repos?.[0])?.id ?? null
-  const reason = lockedReason(snapshot)
+  const reason = several ? null : lockedReason(snapshot)
   const locked = reason !== null
 
   // The installation the connected repository is reached through; sent only when the choice is on another one.
@@ -70,7 +75,11 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
 
   return (
     <form className="form-section" onSubmit={save}>
-      <h2 className="section-title">Repository</h2>
+      <h2 className="section-title">Primary repository</h2>
+      <p className="note">
+        The cloud switch, the budgets, reported spend and the heartbeat act on this one repository.{' '}
+        {several ? 'It is chosen among the repositories served; runners are not interrupted.' : 'Further repositories are added on the dashboard.'}
+      </p>
       {error && <p className="message message-error message-flush" role="alert">{error}</p>}
       {saved && <p className="message message-info message-flush" role="alert">Saved.</p>}
       {leave && (

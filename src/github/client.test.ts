@@ -194,22 +194,130 @@ describe("Octokit GitHubPort", () => {
   });
 });
 
+describe("an organization's runners and its runner group (010)", () => {
+  /** Remembers which installation each token was asked for. */
+  function org(respond: (call: Call) => Response) {
+    const calls: Call[] = [];
+    const tokens: Array<number | undefined> = [];
+    const github = createOctokitGitHub(
+      {
+        installationToken: async (installationId?: number) => (tokens.push(installationId), { token: `t-${installationId}`, expiresAt: 0, permissions: {} }),
+        forgetToken: () => {},
+      },
+      {
+        fetch: (async (url: string, init: RequestInit) => {
+          const call = { method: init.method!, path: new URL(url).pathname, body: typeof init.body === "string" ? JSON.parse(init.body) : null };
+          calls.push(call);
+          return respond(call);
+        }) as typeof fetch,
+      }
+    );
+    return { github, calls, tokens };
+  }
+  const GROUP = { id: 5, name: "running-man-ab12cd34", visibility: "selected", allows_public_repositories: false, restricted_to_workflows: false, default: false, inherited: false };
+
+  test("a registration for an organization names the group of its place and no other, with that installation's token", async () => {
+    const { github, calls, tokens } = org(() => Response.json({ runner: { id: 9 }, encoded_jit_config: "abc" }, { status: 201 }));
+    const place = { kind: "organization" as const, installationId: 20, org: "acme", groupId: 5 };
+    expect(await github.generateJitConfig(place, { name: "rm-x", labels: ["self-hosted"] })).toEqual({ jitConfig: "abc", runnerId: 9 });
+    expect(calls).toEqual([{ method: "POST", path: "/orgs/acme/actions/runners/generate-jitconfig", body: { name: "rm-x", labels: ["self-hosted"], runner_group_id: 5, work_folder: "_work" } }]);
+    expect(tokens).toEqual([20]);
+  });
+
+  test("a repository of another installation is registered at repository level with that installation's token", async () => {
+    const { github, calls, tokens } = org(() => Response.json({ runner: { id: 9 }, encoded_jit_config: "abc" }, { status: 201 }));
+    await github.generateJitConfig({ kind: "repository", installationId: 30, repoFullName: "alice/dotfiles" }, { name: "rm-y", labels: ["self-hosted"] });
+    expect(calls[0]).toMatchObject({ path: "/repos/alice/dotfiles/actions/runners/generate-jitconfig", body: { runner_group_id: 1 } });
+    expect(tokens).toEqual([30]);
+  });
+
+  test("a group is created for selected repositories only, with public repositories not allowed", async () => {
+    const { github, calls, tokens } = org(() => Response.json(GROUP, { status: 201 }));
+    const created = await github.createRunnerGroup(20, "acme", { name: GROUP.name, repositoryIds: [21, 22] });
+    expect(created).toEqual({ ok: true, value: { id: 5, name: GROUP.name, visibility: "selected", allowsPublicRepositories: false, restrictedToWorkflows: false, isDefault: false, inherited: false } });
+    expect(calls).toEqual([
+      { method: "POST", path: "/orgs/acme/actions/runner-groups", body: { name: GROUP.name, visibility: "selected", selected_repository_ids: [21, 22], allows_public_repositories: false, restricted_to_workflows: false } },
+    ]);
+    expect(tokens).toEqual([20]);
+  });
+
+  test("a plan that refuses runner groups is an answer, not an outage", async () => {
+    for (const status of [422, 409, 403]) {
+      const { github } = org(() => Response.json({ message: "no" }, { status }));
+      expect(await github.createRunnerGroup(20, "acme", { name: "g", repositoryIds: [21] })).toMatchObject({ ok: false, failure: "not_permitted" });
+    }
+  });
+
+  test("a group is read as GitHub describes it; one that is gone is null; one whose description does not say whether public repositories are allowed is read as allowing them", async () => {
+    expect(await org(() => Response.json(GROUP)).github.getRunnerGroup(20, "acme", 5)).toMatchObject({ ok: true, value: { visibility: "selected", allowsPublicRepositories: false } });
+    expect(await org(() => Response.json({ ...GROUP, allows_public_repositories: true })).github.getRunnerGroup(20, "acme", 5)).toMatchObject({ value: { allowsPublicRepositories: true } });
+    expect(await org(notFound).github.getRunnerGroup(20, "acme", 5)).toEqual({ ok: true, value: null });
+    // Not knowing permits nothing: the comparison then finds a difference and the target is held.
+    const { allows_public_repositories: _unsaid, ...silent } = GROUP;
+    expect(await org(() => Response.json(silent)).github.getRunnerGroup(20, "acme", 5)).toMatchObject({ ok: true, value: { allowsPublicRepositories: true } });
+    expect(await org(() => Response.json({ ...GROUP, allows_public_repositories: null })).github.getRunnerGroup(20, "acme", 5)).toMatchObject({ value: { allowsPublicRepositories: true } });
+    expect(await org(() => Response.json({ ...silent, visibility: undefined })).github.getRunnerGroup(20, "acme", 5)).toMatchObject({ value: { visibility: "" } });
+    expect(await org(() => Response.json({ message: "boom" }, { status: 500 })).github.getRunnerGroup(20, "acme", 5)).toMatchObject({ ok: false, failure: "unreachable" });
+  });
+
+  test("the members are read with a mark when GitHub has more than the page holds, and written as one whole list", async () => {
+    const full = org(() => Response.json({ total_count: 2, repositories: [{ id: 21 }, { id: 22 }] }));
+    expect(await full.github.listRunnerGroupRepositories(20, "acme", 5)).toEqual({ ok: true, value: [21, 22] });
+    const partial = org(() => Response.json({ total_count: 150, repositories: [{ id: 21 }] }));
+    expect(await partial.github.listRunnerGroupRepositories(20, "acme", 5)).toEqual({ ok: true, value: [21], truncated: true });
+    const written = org(() => new Response(null, { status: 204 }));
+    expect(await written.github.setRunnerGroupRepositories(20, "acme", 5, [21])).toEqual({ ok: true, value: null });
+    expect(written.calls).toEqual([{ method: "PUT", path: "/orgs/acme/actions/runner-groups/5/repositories", body: { selected_repository_ids: [21] } }]);
+  });
+
+  test("putting a group back writes selected repositories only and no public ones; deleting one that is gone counts as done", async () => {
+    const back = org(() => Response.json(GROUP));
+    expect(await back.github.restoreRunnerGroup(20, "acme", 5)).toEqual({ ok: true, value: null });
+    expect(back.calls).toEqual([{ method: "PATCH", path: "/orgs/acme/actions/runner-groups/5", body: { visibility: "selected", allows_public_repositories: false, restricted_to_workflows: false } }]);
+    expect(await org(notFound).github.deleteRunnerGroup(20, "acme", 5)).toEqual({ ok: true, value: null });
+  });
+
+  test("the runners of a group are listed, withdrawn and asked about at the organization, and a busy one is not withdrawn", async () => {
+    const listed = org(() => Response.json({ total_count: 1, runners: [{ id: 3, name: "rm-x", status: "online", busy: false }] }));
+    const place = { kind: "organization" as const, installationId: 20, org: "acme", groupId: 5 };
+    expect(await listed.github.listRunners(place)).toEqual([{ id: 3, name: "rm-x", status: "online", busy: false }]);
+    expect(listed.calls[0]!.path).toBe("/orgs/acme/actions/runner-groups/5/runners");
+    const busy = org(() => Response.json({ message: "busy" }, { status: 422 }));
+    expect(await busy.github.retireIdleRunner(place, 3)).toBe("busy");
+    expect(busy.calls[0]).toMatchObject({ method: "DELETE", path: "/orgs/acme/actions/runners/3" });
+    expect(await org(notFound).github.getRunner(place, 3)).toBeNull();
+  });
+});
+
 describe("no rerun capability", () => {
-  test("the only requests that change anything are a registration and its removal, the one switch variable, and the dispatch of the heartbeat workflow", async () => {
+  test("the only requests that change anything are a registration and its removal (of a repository or of an organization's group), that one runner group, the one switch variable, and the dispatch of the heartbeat workflow", async () => {
     const source = await Bun.file(new URL("./client.ts", import.meta.url)).text();
     const routes = [...source.matchAll(/"(GET|POST|PUT|PATCH|DELETE) (\/[^"]*)"/g)].map(([, method, path]) => `${method} ${path}`);
     expect(routes.length).toBeGreaterThan(5);
     expect([...new Set(routes.filter((route) => !route.startsWith("GET ")))].sort()).toEqual([
+      // 0.7.0: the runner group Running Man created in an organization, its members, and the runners registered into it.
+      "DELETE /orgs/{org}/actions/runner-groups/{runner_group_id}",
+      "DELETE /orgs/{org}/actions/runners/{runner_id}",
       "DELETE /repos/{owner}/{repo}/actions/runners/{runner_id}",
       "DELETE /repos/{owner}/{repo}/actions/variables/{name}",
+      "PATCH /orgs/{org}/actions/runner-groups/{runner_group_id}",
       "PATCH /repos/{owner}/{repo}/actions/variables/{name}",
+      "POST /orgs/{org}/actions/runner-groups",
+      "POST /orgs/{org}/actions/runners/generate-jitconfig",
       "POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig",
       "POST /repos/{owner}/{repo}/actions/variables",
       // 0.6.0: one workflow file, named by the operator, is dispatched. Nothing else under /actions/workflows is written.
       "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches",
+      "PUT /orgs/{org}/actions/runner-groups/{runner_group_id}/repositories",
     ]);
-    // Nothing that cancels, re-runs or deletes a run or a job, and nothing on secrets, organization or environment variables.
-    expect(routes.filter((route) => /cancel|rerun|secrets|\/orgs\/|environments/.test(route))).toEqual([]);
+    // Nothing that cancels, re-runs or deletes a run or a job, and nothing on secrets or environment variables.
+    expect(routes.filter((route) => /cancel|rerun|secrets|environments/.test(route))).toEqual([]);
+    // Of an organization, only its self-hosted runners and runner groups: no members, no settings, no organization variables.
+    expect(routes.filter((route) => route.includes("/orgs/") && !/ \/orgs\/\{org\}\/actions\/(runners|runner-groups)(\/|$)/.test(route))).toEqual([]);
+    // A group is never opened: no request here can say "all repositories" or allow public ones.
+    expect(source).not.toMatch(/visibility:\s*"(all|private)"/);
+    expect(source).not.toMatch(/allows_public_repositories:\s*true/);
+    expect(source.match(/visibility:\s*"selected"/g)?.length).toBe(2);
     // "Actions: write" would also allow these. They are not here.
     expect(routes.filter((route) => /\/(enable|disable|approve|force-cancel|logs)\b/.test(route) || /^(DELETE|PUT|PATCH) .*\/actions\/(runs|workflows)/.test(route))).toEqual([]);
   });
@@ -596,5 +704,25 @@ describe("the availability heartbeat (0.6.0)", () => {
     const down = setupHeartbeat(() => refused(503));
     expect(await down.github.dispatchWorkflow("o/r", "runner-heartbeat.yml", "main")).toEqual({ ok: false, failure: "unreachable" });
     expect(await down.github.listWorkflowRuns("o/r", "runner-heartbeat.yml", { branch: "main" })).toEqual({ ok: false, failure: "unreachable" });
+  });
+});
+
+describe("the request allowance", () => {
+  test("is read from an answer's headers and timed by the clock the client was given, not the machine's", async () => {
+    let now = 1_000;
+    const github = createOctokitGitHub(
+      { installationToken: async () => ({ token: "t", expiresAt: 0, permissions: { administration: "write" } }), forgetToken: () => {}, installationId: () => 7 },
+      {
+        clock: { now: () => now },
+        fetch: (async () =>
+          Response.json({ total_count: 0, runners: [] }, { headers: { "x-ratelimit-limit": "5000", "x-ratelimit-remaining": "4990", "x-ratelimit-reset": "1700000000" } })) as unknown as typeof fetch,
+      }
+    );
+    expect(github.rateOf()).toBeNull();
+    await github.listRunners("o/r");
+    expect(github.rateOf()).toEqual({ limit: 5000, remaining: 4990, resetAt: 1_700_000_000_000, readAt: 1_000 });
+    now = 61_000;
+    await github.listRunners("o/r");
+    expect(github.rateOf()!.readAt).toBe(61_000);
   });
 });

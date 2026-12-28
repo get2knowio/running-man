@@ -11,7 +11,7 @@ import { loadConfig, type Env } from "./config";
 import { createCore, type CoreDeps } from "./core/context";
 import { createLogger } from "./core/log";
 import { createReconciler } from "./core/reconciler";
-import { databasePath, openDatabase } from "./db/schema";
+import { DatabaseNewerError, databasePath, openDatabase } from "./db/schema";
 import { createOctokitGitHub } from "./github/client";
 import { createCredentialStore } from "./github/credentials";
 import { createOperatorAuth } from "./middleware/auth";
@@ -62,17 +62,29 @@ export function createApp(deps: AppDeps) {
 /** Longer than a held long poll and the SSE ping interval. */
 const IDLE_TIMEOUT_SECONDS = 120;
 
-export function start(env: Env = process.env) {
+/** The server would not start, and has said why in one line. */
+export class StartRefused extends Error {}
+
+/** `write` receives the log lines; the console's by default. */
+export function start(env: Env = process.env, write?: (line: string) => void) {
   const config = loadConfig(env);
-  const log = createLogger(config.logLevel);
-  const db = openDatabase(databasePath(config.dataDir));
+  const log = createLogger(config.logLevel, write);
+  let db;
+  try {
+    db = openDatabase(databasePath(config.dataDir));
+  } catch (error) {
+    if (!(error instanceof DatabaseNewerError)) throw error;
+    // One line, naming both versions and what to do. The database was not touched.
+    log.error("database_newer", { reason: error.message, databaseSchema: error.databaseVersion, serverSchema: error.serverVersion, version: VERSION });
+    throw new StartRefused(error.message);
+  }
   const credentials = createCredentialStore({ db, appSecret: config.appSecret });
   const { app, auth, reconciler } = createApp({
     config,
     db,
     clock: systemClock,
     credentials,
-    github: createOctokitGitHub(credentials),
+    github: createOctokitGitHub(credentials, { clock: systemClock }),
     log,
   });
 
@@ -85,4 +97,11 @@ export function start(env: Env = process.env) {
   return server;
 }
 
-if (import.meta.main) start();
+if (import.meta.main) {
+  try {
+    start();
+  } catch (error) {
+    if (!(error instanceof StartRefused)) throw error;
+    process.exit(1);
+  }
+}

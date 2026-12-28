@@ -67,6 +67,11 @@ export interface Runner {
   adoptedAt: number | null;
   /** The latest inventory that listed its container. */
   lastConfirmedAt: number | null;
+  /** The target it was registered for; null only for history from before 0.7.0. */
+  targetId: string | null;
+  /** The repository of the job it ran, once known. For a runner of an organization this is the only repository it has. */
+  jobRepoId: number | null;
+  jobRepoFullName: string | null;
 }
 
 /** Property name -> column, for the fields that change after creation. */
@@ -98,6 +103,8 @@ const PATCHABLE = {
   jobMayBeInterrupted: "job_may_be_interrupted",
   adoptedAt: "adopted_at",
   lastConfirmedAt: "last_confirmed_at",
+  jobRepoId: "job_repo_id",
+  jobRepoFullName: "job_repo_full_name",
 } as const;
 
 export type RunnerPatch = Partial<Pick<Runner, keyof typeof PATCHABLE>>;
@@ -157,6 +164,9 @@ function toRunner(row: any): Runner {
     jobMayBeInterrupted: row.job_may_be_interrupted === 1,
     adoptedAt: row.adopted_at,
     lastConfirmedAt: row.last_confirmed_at,
+    targetId: row.target_id ?? null,
+    jobRepoId: row.job_repo_id ?? null,
+    jobRepoFullName: row.job_repo_full_name ?? null,
   };
 }
 
@@ -164,8 +174,10 @@ export interface NewRunner {
   id: string;
   name: string;
   hostId: string;
+  /** The repository it is registered for; `0` and `''` for a runner of an organization's group, which has none. */
   repoId: number;
   repoFullName: string;
+  targetId?: string | null;
   labels: string[];
   /** The offering it is started for; its three parts are stored with it, from the measurement and never as literals. */
   offering: Offering & { key: string };
@@ -181,8 +193,8 @@ export function createRunner(db: Database, runner: NewRunner, now: number): Runn
     db.run(
       `INSERT INTO runners (id, name, host_id, repo_id, repo_full_name, labels, runner_os, runner_arch, execution_method,
         image_ref, state, launch_id, launch_issued_at, launch_expires_at, created_at, created_by, updated_at,
-        start_cause, state_changed_at, offering)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        start_cause, state_changed_at, offering, target_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         runner.id,
         runner.name,
@@ -203,6 +215,7 @@ export function createRunner(db: Database, runner: NewRunner, now: number): Runn
         runner.startCause,
         now,
         runner.offering.key,
+        runner.targetId ?? null,
       ]
     );
     appendRunnerEvent(db, runner.id, "requested", now, { by: runner.createdBy });

@@ -54,4 +54,29 @@ describe('what the own runners did', () => {
     expect(screen.getByText(/Jobs of the connected repository that ran on runners this server started.*Not observed yet\./)).toBeInTheDocument()
     expect(NOW).toBeGreaterThan(0)
   })
+
+  it('adds every repository served: a total on one line, and each account and repository behind it', () => {
+    const line = (jobs: number, minutes: number) => ({ jobs, minutes, savingMicros: null })
+    const repo = (repoId: number, repository: string, primary: boolean, jobs: number, minutes: number, served = true) => ({ ...line(jobs, minutes), repoId, repository, account: repository.split('/')[0]!, primary, served, completeSince: NOW, behindSince: null })
+    const all = {
+      repositories: [repo(1, 'octo/private-repo', true, 40, 310), repo(21, 'acme/api', false, 5, 20), repo(22, 'acme/web', false, 1, 3, false)],
+      accounts: [{ account: 'octo', ...line(40, 310) }, { account: 'acme', ...line(6, 23) }],
+      total: line(46, 333),
+      incomplete: true,
+    }
+    render(<SavingsCard own={{ ...own, all }} repository="octo/private-repo" />)
+    const block = screen.getByLabelText('Every repository served')
+    expect(block.querySelector('p')).toHaveTextContent('Every repository served: 46 jobs, 333 minutes · not complete yet for every repository')
+    expect(within(block).getByText('By account and repository').closest('details')).not.toHaveAttribute('open')
+    expect(block).toHaveTextContent('acme: 6 jobs, 23 minutes')
+    expect(block).toHaveTextContent('acme/web (no longer served): 1 job, 3 minutes')
+    expect(block).toHaveTextContent('octo/private-repo (primary): 40 jobs, 310 minutes')
+    // The heading stays the primary repository's own figure.
+    expect(screen.getByRole('heading')).toHaveTextContent('40 jobs, 310 minutes')
+  })
+
+  it('says nothing of other repositories while there is only the one', () => {
+    render(<SavingsCard own={own} repository="octo/private-repo" />)
+    expect(screen.queryByLabelText('Every repository served')).toBeNull()
+  })
 })

@@ -361,8 +361,16 @@ describe("permissions granted against requested against needed", () => {
       ["runners", "metadata", "read"],
       ["switch", "actions_variables", "write"],
       ["heartbeat", "actions", "write"],
+      // 0.7.0, optional and for organizations only: registering runners once for the organization, into its one runner group.
+      ["organization", "organization_self_hosted_runners", "write"],
       ["spend", "organization_administration", "read"],
     ]);
+    // A person's account has no such permission to grant.
+    expect(comparePermissions(all, all, "User").find((entry) => entry.group === "organization")?.status).toBe("not_applicable");
+    // The same read-back as any added permission: requested by the App and not yet approved by the organization.
+    const { organization_self_hosted_runners: _dropped, ...withoutIt } = { ...all, organization_self_hosted_runners: "write" };
+    expect(comparePermissions(withoutIt, { ...all, organization_self_hosted_runners: "write" }, "Organization").find((entry) => entry.group === "organization")?.status).toBe("approval_pending");
+    expect(comparePermissions({ ...all, organization_self_hosted_runners: "write" }, all, "Organization").find((entry) => entry.group === "organization")?.status).toBe("granted");
   });
 
   test("the heartbeat needs Actions to be written; reading it, as every App may, is enough for runners only (0.6.0)", () => {
