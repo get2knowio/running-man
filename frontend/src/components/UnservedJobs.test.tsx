@@ -18,8 +18,8 @@ describe('the list of waiting jobs', () => {
         title="Jobs waiting more than two minutes"
         empty="None."
         jobs={[
-          { jobId: 1, labels: ['self-hosted', 'linux', 'ARM64', 'running-man-mac'], askedFor: 'own', askedForName: null, workflowName: 'ci', since: NOW - 7_500_000, waitedMs: 7_500_000, url: 'https://github.com/octo/private-repo/actions/runs/1/job/1', eligible: [], noHostOffers: false },
-          { jobId: 2, labels: ['gone'], askedFor: 'dst:dst_removed', askedForName: null, workflowName: 'old', since: NOW, waitedMs: 130_000, url: null, eligible: [], noHostOffers: false },
+          { repository: 'octo/private-repo', jobId: 1, labels: ['self-hosted', 'linux', 'ARM64', 'running-man-mac'], askedFor: 'own', askedForName: null, workflowName: 'ci', since: NOW - 7_500_000, waitedMs: 7_500_000, url: 'https://github.com/octo/private-repo/actions/runs/1/job/1', eligible: [], noHostOffers: false },
+          { repository: 'octo/private-repo', jobId: 2, labels: ['gone'], askedFor: 'dst:dst_removed', askedForName: null, workflowName: 'old', since: NOW, waitedMs: 130_000, url: null, eligible: [], noHostOffers: false },
         ]}
       />
     )
@@ -30,5 +30,15 @@ describe('the list of waiting jobs', () => {
     expect(link).toHaveAttribute('rel', 'noreferrer')
     expect(items[1]).toHaveTextContent('old · asked for labels nobody here serves (gone) · waiting 2 minutes')
     expect(within(items[1]!).queryByRole('link')).toBeNull()
+  })
+
+  it('names each job’s repository when several are served, and none when one is', () => {
+    const job = (jobId: number, repository: string) => ({ repository, jobId, labels: ['self-hosted', 'linux', 'X64'], askedFor: 'other', askedForName: null, workflowName: 'x64 tests', since: NOW - 300_000, waitedMs: 300_000, url: null, eligible: [], noHostOffers: true })
+    const { rerender } = render(<UnservedJobs title="Jobs waiting more than two minutes" empty="None." jobs={[job(1, 'octo/private-repo'), job(2, 'acme/api')]} showRepository />)
+    const lines = () => within(screen.getByRole('list', { name: 'Jobs waiting more than two minutes' })).getAllByRole('listitem').map((item) => item.textContent)
+    expect(lines()[0]).toMatch(/^octo\/private-repo · x64 tests · asked for something no host offers/)
+    expect(lines()[1]).toMatch(/^acme\/api · x64 tests · asked for something no host offers/)
+    rerender(<UnservedJobs title="Jobs waiting more than two minutes" empty="None." jobs={[job(1, 'octo/private-repo')]} />)
+    expect(lines()[0]).toMatch(/^x64 tests · asked for something no host offers/)
   })
 })

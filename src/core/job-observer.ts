@@ -1,11 +1,12 @@
 /**
- * Watches the jobs of the connected repository, within the request budget (research R4).
+ * Watches the jobs of every served repository, each within its installation's request budget (research R4).
  * It only looks: nothing here changes a job, a run, a runner or the switch.
  */
 import { classifyLabels, wasRouted } from "../../shared/cloud";
 import { heldChanges } from "../db/cloud-events";
 import { getCloudSettings, listDestinations, writeCloud } from "../db/cloud";
 import { forgetUnfinished, runIsComplete, setRouted, unfinishedRunIds, unroutedSince, upsertJob, type ListedJob } from "../db/jobs";
+import { getSettings } from "../db/settings";
 import { listServed, listTargets, servedRepository, servesOthers, writeObserver } from "../db/targets";
 import type { Core } from "./context";
 import { errorMessage } from "./log";
@@ -106,10 +107,12 @@ function settleRouting(core: Core, repoId: number, now: number): void {
   }
 }
 
-/** One look, at most once a minute. Makes no request when no repository is connected. */
+/** One look, at most once a minute. Makes no request when nothing is connected or served. */
 export function observeJobs(core: Core): Promise<void> {
   const repo = connectedRepo(core);
-  if (!repo) return Promise.resolve();
+  // No first repository (it is missing, or its App is not installed): whatever else is served is looked at all the same.
+  // The first one itself is looked at only while it is connected, with the cursors it has always had.
+  if (!repo) return observeServed(core, getSettings(core.db).repo?.id ?? null, false);
   const primary = observeSite(core, {
     repo,
     installationId: undefined,
@@ -136,13 +139,13 @@ export function observeJobs(core: Core): Promise<void> {
  * The other served repositories (0.7.0), each within the request budget of its own installation: the more
  * repositories an installation serves, the less often each is looked at. One that fails is logged and the next has its turn.
  */
-async function observeServed(core: Core, primaryRepoId: number): Promise<void> {
+async function observeServed(core: Core, primaryRepoId: number | null, primaryObserved = true): Promise<void> {
   const served = listServed(core.db).filter((entry) => entry.repoId !== primaryRepoId);
   if (!served.length) return;
   const targets = new Map(listTargets(core.db).map((target) => [target.id, target]));
   const perInstallation = new Map<number, number>();
   const primaryInstallation = core.credentials.installationId();
-  if (primaryInstallation !== null) perInstallation.set(primaryInstallation, 1);
+  if (primaryInstallation !== null && primaryObserved) perInstallation.set(primaryInstallation, 1);
   for (const entry of served) {
     const id = targets.get(entry.targetId)?.installationId;
     if (id !== undefined) perInstallation.set(id, (perInstallation.get(id) ?? 0) + 1);

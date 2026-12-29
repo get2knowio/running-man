@@ -168,3 +168,97 @@ describe('the spend page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The server did not answer.')
   })
 })
+
+describe('the spend page with several repositories served', () => {
+  const counted = [
+    { repository: 'octo/private-repo', account: 'octo', served: true, completeSince: NOW - 86_400_000, behindSince: null },
+    { repository: 'acme/api', account: 'acme', served: true, completeSince: NOW - 3_600_000, behindSince: null },
+    { repository: 'acme/web', account: 'acme', served: true, completeSince: NOW - 3_600_000, behindSince: null },
+  ]
+  const estimate = { jobs: 2, minutes: 15, rateMicrosPerMinute: 5_000, valueMicros: 75_000, observedAt: NOW }
+  const hosted = (overrides = {}) =>
+    destinationSpend({
+      figure: figure({ basis: 'estimate', minutes: 15, valueMicros: 75_000, source: 'observed', rateMicrosPerMinute: 5_000, billedMicros: null, coveredMicros: null }),
+      estimate,
+      account: null,
+      observedByRepository: [
+        { repository: 'octo/private-repo', account: 'octo', jobs: 1, minutes: 5, valueMicros: 25_000 },
+        { repository: 'acme/web', account: 'acme', jobs: 1, minutes: 10, valueMicros: 50_000 },
+      ],
+      ...overrides,
+    })
+  const total = { valueMicros: 75_000, billedMicros: null, minutes: 15, basis: 'estimate' as const, includesEstimate: true, incomplete: false, estimatedParts: ['dst_hosted'], unknownParts: [] }
+
+  it('says the estimate is of every repository served, and lists each repository’s part beneath it', async () => {
+    await show({ repository: null, counted, destinations: [hosted()], total })
+    const line = row('GitHub-hosted')
+    expect(line).toHaveTextContent('Estimate: 15 minutes observed in every repository served (3 counted), each job rounded up to a whole minute, times $0.005 a minute as you declared.')
+    expect(line).not.toHaveTextContent('only')
+    const parts = within(screen.getByRole('list', { name: 'GitHub-hosted observed by repository' })).getAllByRole('listitem').map((item) => item.textContent)
+    expect(parts).toEqual(['octo/private-repo: 1 job, 5 minutes, $0.03 (estimate) · observed here', 'acme/web: 1 job, 10 minutes, $0.05 (estimate) · observed here'])
+    // Complete: nothing is marked.
+    expect(screen.getByRole('heading', { name: /^November 2023:/ })).toHaveTextContent('November 2023: $0.08')
+    expect(screen.queryByRole('list', { name: 'Not in the total' })).toBeNull()
+    expect(document.body.textContent).not.toContain('incomplete: the real total')
+  })
+
+  it('says from when each repository is counted, and since when every repository has been', async () => {
+    await show({ repository: null, counted: [...counted, { repository: 'acme/old', account: 'acme', served: false, completeSince: NOW - 7_200_000, behindSince: null }], countingWidenedAt: NOW - 1_800_000, destinations: [hosted()], total })
+    const more = screen.getByText('What is counted: jobs of 4 repositories').closest('details')!
+    expect(more).not.toHaveAttribute('open')
+    expect(more).toHaveTextContent('count the jobs Running Man observed in every repository served, each from when it first looked at that repository and no earlier.')
+    expect(more).toHaveTextContent(/Every repository has been counted since .*: before that, the estimate and the thresholds recorded were of one repository, so the figure rose then without more being spent\./)
+    const lines = within(screen.getByRole('list', { name: 'Repositories counted' })).getAllByRole('listitem').map((item) => item.textContent)
+    expect(lines).toHaveLength(4)
+    expect(lines[0]).toMatch(/^octo\/private-repo: counted since /)
+    expect(lines[3]).toMatch(/^acme\/old \(no longer served\): counted since /)
+    expect(more).toHaveTextContent('GitHub’s own billing figures, where they are read, are still read for one account: the one that owns the first repository connected.')
+  })
+
+  it('marks the total incomplete and names each thing that is not in it: a repository behind, one not looked at yet', async () => {
+    await show({
+      repository: null,
+      counted,
+      destinations: [hosted()],
+      total: { ...total, incomplete: true },
+      missing: [
+        { kind: 'observation_behind', repository: 'acme/api', since: NOW - 600_000 },
+        { kind: 'not_observed_yet', repository: 'acme/web' },
+      ],
+    })
+    const heading = screen.getByRole('heading', { name: /^November 2023:/ })
+    expect(heading).toHaveTextContent('November 2023: at least $0.08 incomplete')
+    expect(within(heading).getByText('incomplete')).toHaveClass('status-warning')
+    expect(screen.getByText(/^Total across destinations/)).toHaveTextContent('Total across destinations: $0.08. Part of it is an estimate. It is incomplete: the real total is higher or cannot be told. What is not in it:')
+    const gaps = within(screen.getByRole('list', { name: 'Not in the total' })).getAllByRole('listitem').map((item) => item.textContent)
+    expect(gaps[0]).toMatch(/^Jobs of acme\/api have not all been looked at since .*: its part of an estimate may be short\.$/)
+    expect(gaps[1]).toBe('acme/web has not been looked at yet: none of its jobs is counted so far.')
+    // Not the sentence about an unknown destination: every destination here is known.
+    expect(document.body.textContent).not.toContain('a destination whose spend is unknown')
+  })
+
+  it('says of a figure GitHub reported for one account what was observed in another account and is not in it', async () => {
+    await show({
+      repository: null,
+      counted,
+      destinations: [hosted({ figure: figure({ minutes: 5, valueMicros: 25_000, billedMicros: null, coveredMicros: null }), account: 'octo' })],
+      total: { ...total, valueMicros: 25_000, minutes: 5, basis: 'reported', includesEstimate: false, incomplete: true, estimatedParts: [] },
+      missing: [{ kind: 'account_not_read', destinationId: 'dst_hosted', name: 'GitHub-hosted', readFor: 'octo', accounts: ['acme'], repositories: ['acme/web'], jobs: 1, minutes: 10, valueMicros: 50_000 }],
+    })
+    expect(screen.getByRole('heading', { name: /^November 2023:/ })).toHaveTextContent('at least $0.03')
+    expect(within(screen.getByRole('list', { name: 'Not in the total' })).getByRole('listitem')).toHaveTextContent('GitHub-hosted: GitHub’s figures are read for the account octo only. 10 minutes observed in acme/web are not in the figure (about $0.05 at the rate you declared).')
+    const line = row('GitHub-hosted')
+    expect(line).toHaveTextContent('$0.03 · reported')
+    expect(line).toHaveTextContent('Incomplete: GitHub’s figures are read for the account octo only. 10 minutes observed in acme/web (1 job) are not in this figure: about $0.05 at the rate you declared.')
+    expect(line).toHaveTextContent('Beside it, an estimate from the jobs observed in every repository served (3 counted): $0.08 for 15 minutes. Not added to the figure.')
+  })
+
+  it('with one repository says nothing of any of it: the page reads as it did', async () => {
+    await show({ destinations: [destinationSpend({ figure: figure({ basis: 'estimate', minutes: 96, valueMicros: 480_000, source: 'observed', rateMicrosPerMinute: 5_000 }) })] })
+    expect(row('GitHub-hosted')).toHaveTextContent('Estimate: 96 minutes observed in octo/private-repo only, each job rounded up to a whole minute')
+    expect(screen.queryByText(/What is counted/)).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Not in the total' })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'GitHub-hosted observed by repository' })).toBeNull()
+    expect(screen.getByRole('heading', { name: /^November 2023:/ })).toHaveTextContent('November 2023: $3.10')
+  })
+})
