@@ -4,7 +4,7 @@
  * pipe, and real signals. GitHub is a stand-in on 127.0.0.1 (011, T014).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "fs";
 import { join } from "path";
 import { holdsSecret } from "../../shared/scrub";
 import { scan } from "../../scripts/scan-evidence";
@@ -152,6 +152,27 @@ describe("the spike script as a process", () => {
     expect(await third.child.exited).toBe(0);
     expect(third.out()).toContain("there is nothing to remove");
     expect(world.fake.requests.length).toBe(asked);
+  });
+
+  test("killed outright and its record lost: --cleanup --org finds the throwaway names and removes what carries them, and nothing else", async () => {
+    world = standIn();
+    // A runner group of somebody else, with a name that only resembles one of the script's.
+    const other = await world.github.createRunnerGroup(7, ORG, { name: "rm-spike-notours", repositoryIds: [1] });
+    expect(other.ok).toBe(true);
+    const { child } = await world.run([...world.base, ...QUICK], (key, _detail, process) => {
+      if (key !== "cancel-outside-start-inside") return;
+      process.kill("SIGKILL");
+      return "stop";
+    });
+    await child.exited;
+    rmSync(world.privateDir, { recursive: true });
+    expect(world.remains()).toEqual({ scaleSets: 1, sessions: 1, runners: 0, groups: 2 });
+
+    const again = await world.run(["--cleanup", "--org", ORG, "--data-dir", world.dataDir, "--private-dir", world.privateDir]);
+    expect(await again.child.exited).toBe(0);
+    expect(again.out()).toContain("1 runner group(s) with a throwaway name of this script were found; nothing of them is left.");
+    expect(world.remains()).toEqual({ scaleSets: 0, sessions: 0, runners: 0, groups: 1 });
+    expect([...world.github.groups.values()].some((group) => group.name === "rm-spike-notours")).toBe(true);
   });
 
   test("what it needs and does not have is said plainly, and nothing is contacted", async () => {

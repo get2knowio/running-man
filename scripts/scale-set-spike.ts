@@ -84,7 +84,7 @@ export const DEFAULTS: SpikeOptions = {
 
 export const USAGE = `Usage:
   bun scripts/scale-set-spike.ts --org <organization> --repo <repository> --outside-repo <repository> [options]
-  bun scripts/scale-set-spike.ts --cleanup [--data-dir <dir>]
+  bun scripts/scale-set-spike.ts --cleanup [--org <organization>] [--data-dir <dir>]
 
 Needs in the environment, as the server has them: APP_SECRET, and DATA_DIR unless --data-dir is given.
 
@@ -106,7 +106,8 @@ Needs in the environment, as the server has them: APP_SECRET, and DATA_DIR unles
   --wait-deleted <min>     ${DEFAULTS.waitDeleted}
   --wait-dead-session <min> ${DEFAULTS.waitDeadSession}
   --wait-operator <min>    ${DEFAULTS.waitOperator}  how long to wait for something you start
-  --cleanup                remove what an earlier run recorded and did not remove, then stop
+  --cleanup                remove what an earlier run recorded and did not remove, then stop;
+                           with --org and no record, look for runner groups named rm-spike-<random> and remove them
 `;
 
 export class UsageError extends Error {}
@@ -1075,6 +1076,19 @@ export async function cleanup(created: Created, deps: Pick<SpikeDeps, "rest" | "
   return left;
 }
 
+/**
+ * For a run that was killed and whose record is lost: every runner group of the organization whose
+ * name is a throwaway name of this script, with the names that run would have used under it.
+ * Nothing else in the organization is looked at or touched.
+ */
+export async function recordsByName(rest: Pick<SpikeRest, "listRunnerGroups">, installationId: number, org: string): Promise<Created[]> {
+  const groups = await rest.listRunnerGroups(installationId, org);
+  if (!groups.ok) return [];
+  return groups.value
+    .filter((group) => /^rm-spike-[0-9a-f]{8}$/.test(group.name))
+    .map((group) => ({ installationId, names: [group.name, `${group.name}-p`, `${group.name}-l`, `${group.name}-1`, `${group.name}-2`], groupId: group.id, scaleSets: [], sessions: [], runners: [] }));
+}
+
 // ── The real surroundings: terminal, pipe, files, signals ─────────────────────
 
 function terminalOperator(input: NodeJS.ReadableStream, write: (text: string) => void): Operator & { close(): void } {
@@ -1147,6 +1161,9 @@ export function pipeDelivery(privateDir: string): Deliver {
         "",
         "    If Docker is on another machine, send the pipe's content over ssh's input instead of pasting anything:",
         `    cat ${pipe} | ssh <that machine> 'IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG; export ACTIONS_RUNNER_INPUT_JITCONFIG; docker run --rm -e ACTIONS_RUNNER_INPUT_JITCONFIG ${image} /home/runner/run.sh'`,
+        "",
+        "    If this script itself runs in a container (say it is named rm-spike), read the pipe there:",
+        `    docker exec -i rm-spike cat ${pipe} | { IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG; export ACTIONS_RUNNER_INPUT_JITCONFIG; docker run --rm -e ACTIONS_RUNNER_INPUT_JITCONFIG ${image} /home/runner/run.sh; }`,
         "",
         "    Waiting for the pipe to be read…",
       ].join("\n")
@@ -1258,8 +1275,21 @@ export async function main(argv: string[], env: Record<string, string | undefine
 
     const earlier = sideFile.read();
     if (options.cleanupOnly || earlier) {
+      if (!earlier && options.org) {
+        // The record is lost: look for the throwaway names themselves.
+        const installation = installationOf(db, options.org, "Organization");
+        if (installation === null) {
+          write(`This server's data knows no installation of its App on an organization named ${options.org}. Nothing was contacted.\n`);
+          return 2;
+        }
+        const records = await recordsByName(rest, installation, options.org);
+        const left: string[] = [];
+        for (const record of records) left.push(...(await cleanup(record, { port, rest, operator, org: options.org })));
+        write(left.length ? `Could not remove everything: ${left.join("; ")}.\n` : `${records.length} runner group(s) with a throwaway name of this script were found; nothing of them is left.\n`);
+        return left.length ? 4 : 0;
+      }
       if (!earlier) {
-        write("Nothing was recorded by an earlier run: there is nothing to remove.\n");
+        write("Nothing was recorded by an earlier run: there is nothing to remove. (If the record was lost: --cleanup --org <organization> looks for the throwaway names.)\n");
         return 0;
       }
       write("An earlier run recorded things it did not remove. Removing them first.\n");
