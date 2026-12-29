@@ -6,6 +6,7 @@
  * is then done for one host is fenced off, so that one host's failure never
  * stops another's step.
  */
+import { listCovers } from "../../shared/protocol";
 import { recordFleetState } from "./activity";
 import { cloudTick } from "./cloud-guards";
 import { listCapacities } from "../db/capacity";
@@ -187,9 +188,9 @@ export function createReconciler(core: Core) {
     const host = getActiveHost(core.db, runner.hostId);
     return (
       host !== null &&
-      host.inventory?.ok === true &&
+      listCovers(host.inventory, runner.executionMethod) &&
       (host.inventoryReportedAt ?? 0) > runner.stateChangedAt &&
-      !host.inventory.runners.some((entry) => entry.runnerId === runner.id)
+      !host.inventory!.runners.some((entry) => entry.runnerId === runner.id)
     );
   }
 

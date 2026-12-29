@@ -3,10 +3,10 @@
  * everything here is its I/O, and the gate that stays shut until it is done.
  */
 import { decide, type RunnerRecordView } from "../../shared/reconcile";
-import type { ContainerItem, ReconcileCause, ReconcileRequest, ReconcileResponse, ReconcileResult } from "../../shared/protocol";
+import { listCovers, listUsable, type ContainerItem, type ReconcileCause, type ReconcileRequest, type ReconcileResponse, type ReconcileResult } from "../../shared/protocol";
 import type { ContactEpisode, InterruptionCause } from "../../shared/snapshot";
 import { supportsReconcile } from "../../shared/version";
-import { LINUX_ARM64, usesEngine, type OfferingArch } from "../../shared/offerings";
+import { LINUX_ARM64, methodOf, usesEngine, type OfferingArch } from "../../shared/offerings";
 import { evaluateEngine, evaluateHost, type Verdict } from "../../shared/verification";
 import { appendRunnerEvent, listRunnerEvents } from "../db/events";
 import { appendHostEvent, listHostEvents } from "../db/host-events";
@@ -54,6 +54,8 @@ export type GateReason =
   | "waiting_for_github"
   | "waiting_for_engine"
   | "check_pending"
+  /** What runs this kind of runner on the host cannot answer now; the host's other kinds are not held by it. */
+  | "method_unable"
   /** The host no longer reports the offering, or this release cannot launch it. */
   | "offering_unavailable";
 
@@ -69,6 +71,8 @@ export const GATE_SENTENCES: Record<GateReason, string> = {
   waiting_for_github: "Reconciling: waiting for GitHub to be reachable. Nothing will start until then.",
   waiting_for_engine: "Reconciling: waiting for the host to be able to list its containers. Nothing will start until then.",
   check_pending: "Waiting for this host to pass the native check of the runner image.",
+  method_unable:
+    "The host cannot reach what runs this kind of runner now, so it cannot say what it has of it. Nothing will start for it until it can; its runners are kept as they were last known, and the host's other kinds go on.",
   offering_unavailable: "The host does not offer this now. Nothing will start for it.",
 };
 
@@ -165,9 +169,14 @@ export function launchGate(core: Core, host: Host, offering: string = primaryOff
   if (gate) return gate;
   const state = offeringState(core.db, host.id, offering);
   if (!state || state.known === null || state.reported.withdrawnAt !== null) return "offering_unavailable";
+  if (methodUnable(host, offering)) return "method_unable";
   const check = preflight(core, host, offering);
   return check?.current && check.verdict.pass ? null : "check_pending";
 }
+
+/** Whether the host said, with its latest list, that the launch method of this offering could not answer (issue #59). */
+export const methodUnable = (host: Pick<Host, "inventory">, offering: string): boolean =>
+  (host.inventory?.unable ?? []).includes(methodOf(offering));
 
 /** Whether what the host says now can be relied on: it has been reconciled with, or cannot be. */
 export const isSettled = (host: Host) => host.reconcileState === "complete" || !supportsReconcile(host.workerVersion);
@@ -217,8 +226,16 @@ function returnNoted(core: Core, host: Host): boolean {
   return last?.type === "contact_restored";
 }
 
-function recordView(core: Core, runner: Runner, listedRepoId: number | null, listedTargets: ReadonlySet<string> = new Set()): RunnerRecordView {
+function recordView(
+  core: Core,
+  runner: Runner,
+  listedRepoId: number | null,
+  listedTargets: ReadonlySet<string> = new Set(),
+  inventory?: { ok: boolean; unable?: string[] }
+): RunnerRecordView {
   return {
+    // Said only where a method could not be listed: everywhere else the list speaks for all or for none, as before.
+    ...(inventory?.unable?.length ? { listed: listCovers(inventory, runner.executionMethod) } : {}),
     id: runner.id,
     name: runner.name,
     hostId: runner.hostId,
@@ -261,7 +278,7 @@ async function endLost(core: Core, runnerId: string, exit: ContainerItem | undef
   );
 }
 
-function inventoryReport(core: Core, host: Host, request: { inventoryOk: boolean; containers: ContainerItem[] }) {
+function inventoryReport(core: Core, host: Host, request: { inventoryOk: boolean; unable?: string[]; containers: ContainerItem[] }) {
   const running = request.containers.filter((c) => c.state === "running").map((c) => c.runnerId);
   const current = getHost(core.db, host.id)!;
   recordHostReport(
@@ -269,7 +286,11 @@ function inventoryReport(core: Core, host: Host, request: { inventoryOk: boolean
     host.id,
     {
       maxRunners: current.maxRunners,
-      inventory: { ok: request.inventoryOk, runners: [...new Set(running)].map((runnerId) => ({ runnerId, container: "running" as const })) },
+      inventory: {
+        ok: request.inventoryOk,
+        runners: [...new Set(running)].map((runnerId) => ({ runnerId, container: "running" as const })),
+        ...(request.unable?.length ? { unable: request.unable } : {}),
+      },
       engine: null,
     },
     core.clock.now()
@@ -319,7 +340,7 @@ export async function beginReconciliation(core: Core, host: Host, request: Recon
   }
   const record = createReconciliation(
     core.db,
-    { hostId: host.id, sessionId: request.sessionId, cause: reportedCause, inventoryOk: request.inventoryOk },
+    { hostId: host.id, sessionId: request.sessionId, cause: reportedCause, inventoryOk: listUsable({ ok: request.inventoryOk, unable: request.unable }) },
     now
   );
   setReconcileState(core.db, host.id, "in_progress", request.sessionId);
@@ -374,7 +395,7 @@ export async function beginReconciliation(core: Core, host: Host, request: Recon
   const decisions = decide({
     hostId: host.id,
     earlierHostIds,
-    records: runners.map((runner) => recordView(core, runner, listedRepoId, listedTargets)),
+    records: runners.map((runner) => recordView(core, runner, listedRepoId, listedTargets, { ok: request.inventoryOk, unable: request.unable })),
     inventory: { ok: request.inventoryOk, containers: request.containers, networks: request.networks },
     listing: listed,
     launching: request.launching,
@@ -424,7 +445,7 @@ export async function beginReconciliation(core: Core, host: Host, request: Recon
   core.bus.publish();
   return {
     reconciliationId: record.id,
-    state: state === "in_progress" && !request.inventoryOk ? "waiting_for_engine" : state,
+    state: state === "in_progress" && !listUsable({ ok: request.inventoryOk, unable: request.unable }) ? "waiting_for_engine" : state,
     decisions: decisions.items,
     cancelled: decisions.cancel,
     journalAccepted,
@@ -466,15 +487,22 @@ export async function completeReconciliation(core: Core, host: Host, id: string,
   inventoryReport(core, host, result);
   const present = new Set([...result.containers].map((c) => c.runnerId));
   const cause = INTERRUPTION[record.cause as ReconcileCause];
+  // A list that is whole but for a method that could not answer concludes nothing about that method's runners:
+  // they are neither confirmed gone nor declared lost, and are settled when the method answers again.
+  const list = { ok: result.inventoryOk, unable: result.unable };
+  const covered = (runnerId: string) => {
+    const runner = getRunner(core.db, runnerId);
+    return runner ? listCovers(list, runner.executionMethod) : result.inventoryOk;
+  };
   const decisions = record.decisions.map((decision) =>
-    decision.action === "remove" ? { ...decision, done: result.inventoryOk && !present.has(decision.runnerId) } : decision
+    decision.action === "remove" ? { ...decision, done: covered(decision.runnerId) && !present.has(decision.runnerId) } : decision
   );
 
-  if (result.inventoryOk) {
+  if (listUsable(list)) {
     const now = core.clock.now();
     for (const decision of decisions) {
       const runner = getRunner(core.db, decision.runnerId);
-      if (!runner || decision.action !== "remove") continue;
+      if (!runner || decision.action !== "remove" || !covered(runner.id)) continue;
       if (!decision.done) updateRunner(core.db, runner.id, { containerRemoved: false }, now);
       // Removed because the operator stopped it: the runner ends now.
       else if (!isTerminal(runner.state) && runner.stopRequestedAt !== null) {
@@ -485,6 +513,7 @@ export async function completeReconciliation(core: Core, host: Host, id: string,
     const pairings = new Set([host.id, ...findEarlierPairings(core.db, host.hardwareIdHash)]);
     for (const runner of listAllRunners(core.db)) {
       if (!pairings.has(runner.hostId) || runner.containerRemoved === true || present.has(runner.id)) continue;
+      if (!listCovers(list, runner.executionMethod)) continue;
       if (!isTerminal(runner.state) && !hasExited(core, runner.id)) continue;
       updateRunner(core.db, runner.id, { containerRemoved: true, cleanupRequestedAt: null }, core.clock.now());
       appendRunnerEvent(core.db, runner.id, "cleanup_container", core.clock.now(), { removed: true });
@@ -492,7 +521,7 @@ export async function completeReconciliation(core: Core, host: Host, id: string,
     // A container said to be kept that is not there after all. A launch that so far
     // has only its network has lost nothing.
     for (const decision of decisions) {
-      if (decision.action !== "keep" || decision.item !== "container" || present.has(decision.runnerId)) continue;
+      if (decision.action !== "keep" || decision.item !== "container" || present.has(decision.runnerId) || !covered(decision.runnerId)) continue;
       await endLost(core, decision.runnerId, undefined, cause);
     }
   }
@@ -502,7 +531,7 @@ export async function completeReconciliation(core: Core, host: Host, id: string,
   }
   outdated();
   // Without a list to begin with, nothing was concluded from what is missing and nothing was adopted.
-  if (!record.inventoryOk || !result.inventoryOk) {
+  if (!record.inventoryOk || !listUsable(list)) {
     setReconcileState(core.db, host.id, "waiting_for_engine");
     core.bus.publish();
     return;

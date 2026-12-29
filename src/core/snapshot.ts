@@ -9,7 +9,8 @@ import { heartbeatView } from "./heartbeat";
 import { installationsSummary } from "./installations";
 import { holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
-import { isReservedLabel, labelsOf, usesEngine } from "../../shared/offerings";
+import { isReservedLabel, labelsOf, methodOf, usesEngine } from "../../shared/offerings";
+import { listCovers } from "../../shared/protocol";
 import { guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
 import { ownsRegistration, looksLikeOurs } from "../../shared/reconcile";
 import { OFFLINE_WITHDRAW_MS } from "../../shared/recovery";
@@ -272,7 +273,7 @@ function waitingFor(core: Core, host: Host, offering: string, slots: Runner[]): 
     );
   }
   if (host.maxRunners === null) waiting.push("this host's worker to be updated: it cannot confirm that nothing is left");
-  else if (host.inventory?.ok === false) waiting.push("the host to be able to list its containers");
+  else if (!listCovers(host.inventory, methodOf(offering)) && host.inventory !== null) waiting.push("the host to be able to list its containers");
   if (!waiting.length) waiting.push("GitHub and the host to confirm that nothing is left");
   return waiting;
 }
@@ -427,7 +428,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     withdrawal,
     now,
   });
-  const containers = host.inventory?.ok ? running(host).filter((entry) => isOfOffering(core, host, key, entry.runnerId)).length : null;
+  const containers = listCovers(host.inventory, methodOf(key)) ? running(host).filter((entry) => isOfOffering(core, host, key, entry.runnerId)).length : null;
   return {
     status,
     sentence,
@@ -455,7 +456,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     },
     agreement: agreement({
       inContact,
-      reconciled: gate === null || gate === "check_pending" || gate === "worker_update_required" || gate === "offering_unavailable",
+      reconciled: gate === null || gate === "check_pending" || gate === "method_unable" || gate === "worker_update_required" || gate === "offering_unavailable",
       desiredChangedAt: capacity.updatedAt,
       inventoryAt: host.inventoryReportedAt,
       containers,

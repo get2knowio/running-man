@@ -1,6 +1,6 @@
 /** The paired machines, each kept separate from what it runs (002 FR-033; 008: any number of them). */
 import type { Database } from "bun:sqlite";
-import type { EngineReport, HostDescription, InventoryEntry, ParsedPoll } from "../../shared/protocol";
+import type { EngineReport, HostDescription, Inventory, ParsedPoll } from "../../shared/protocol";
 import { HOST_TOKEN_PREFIX } from "../../shared/scrub";
 import type { Isolation } from "../../shared/isolation";
 import type { Facts } from "../../shared/verification";
@@ -89,7 +89,7 @@ export interface Host {
   /** Observations only; the server computes the verdict. */
   engine: Omit<EngineReport, "measuredAgoMs"> | null;
   engineReportedAt: number | null;
-  inventory: { ok: boolean; runners: InventoryEntry[] } | null;
+  inventory: Inventory | null;
   inventoryReportedAt: number | null;
   reconcileState: ReconcileState;
   /** The worker process the latest reconciliation was with. */

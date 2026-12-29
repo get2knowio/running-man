@@ -68,6 +68,9 @@ export const ENGINE_METHOD = "docker-container";
  * Whether runners of this offering need the host's container engine. Only those are held when the engine
  * is away or refused: an offering started another way (a virtual machine, say) goes on serving (issue #59).
  */
+/** The launch method of an offering key: its third part. Empty for what is not a key. */
+export const methodOf = (offering: string): string => parseOffering(offering.toLowerCase())?.method ?? "";
+
 export const usesEngine = (offering: string): boolean => parseOffering(offering.toLowerCase())?.method === ENGINE_METHOD;
 
 export const SELF_HOSTED = "self-hosted";

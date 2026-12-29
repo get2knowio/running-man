@@ -19,7 +19,7 @@ import { recordActivityReport } from "../core/activity";
 import { claimLaunch } from "../core/claim";
 import { leave } from "../core/leave";
 import { readManifest, workerChecksums } from "../core/setup-command";
-import { parseLeaveRequest, type HelloResponse } from "../../shared/protocol";
+import { listUsable, parseLeaveRequest, type HelloResponse } from "../../shared/protocol";
 import { VERSION } from "../../shared/version";
 import { AppError, securityEvent, type Core } from "../core/context";
 import { errorMessage } from "../core/log";
@@ -212,7 +212,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       return false;
     });
     const changes = core.db.transaction(() => {
-      const changed = replaceOfferings(core.db, host.id, native, now);
+      const changed = replaceOfferings(core.db, host.id, native, now, report.unable);
       markOfferingsReported(core.db, host.id, now);
       // A new offering wants nothing until the operator says so (FR-020).
       for (const offering of changed.added) ensureCapacityRow(core.db, host.id, offering, now);
@@ -300,7 +300,9 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
     const current = getHost(core.db, host.id)!;
     const resync = { command: "resync" } satisfies PollResponse;
     if (supportsReconcile(current.workerVersion)) {
-      const engineBack = current.reconcileState === "waiting_for_engine" && report.inventory.ok;
+      // The host can list again: wholly, or for every method but ones that cannot answer. (A method that returns
+      // later is reconciled with on the worker's own initiative, as an engine that returns always was.)
+      const engineBack = current.reconcileState === "waiting_for_engine" && listUsable(report.inventory);
       if (
         report.sessionId !== current.reconcileSession ||
         current.reconcileState === "required" ||

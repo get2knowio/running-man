@@ -9,7 +9,7 @@ import { confusable, hostOnlyLabels, LINUX_ARM64, registerOfferingForTest } from
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { getCapacity } from "../../src/db/capacity";
 import { getHost } from "../../src/db/hosts";
-import { listActiveRunners, listSlotRunners } from "../../src/db/runners";
+import { getRunner, listActiveRunners, listSlotRunners } from "../../src/db/runners";
 import type { HostView, Snapshot } from "../../shared/snapshot";
 import { ACME, ALICE, serve, severalAccounts } from "../targets-support";
 import { checkImage, claim, createHarness, hostPath, pairHost, pollMac, reconcileMac, report, selectRepo, setCapacity, standInOf, type Harness, type StandIn } from "../support";
@@ -381,6 +381,47 @@ describe("issue #59: a host launches runners for more than one offering at once"
     // Reported again: asked to be checked again before anything starts for it.
     const body = { workerVersion: "0.6.0", sessionId: standInOf("mac", 0).session, maxRunners: 2, inventoryOk: true, runners: w.up.map((runner) => ({ runnerId: runner.id, container: "running" })), offerings: both() };
     expect(await h.json(h.worker("/poll", body, w.token))).toMatchObject({ command: "check", offering: SECOND });
+  });
+
+  test("a host that cannot list one kind: that kind is held and its runner kept as last known; the other kind is drained and confirmed; a list that names nothing concludes nothing", async () => {
+    const w = await twoOfferings(2);
+    const { h, hostId } = w;
+    await start(h, hostId, LINUX_ARM64, 1);
+    await start(h, hostId, SECOND, 1);
+    await h.reconciler.tick();
+    await w.bringUp();
+    const container = w.of(LINUX_ARM64)[0]!;
+    const other = w.of(SECOND)[0]!;
+    // What runs the second kind cannot answer: the list is whole for the container method only.
+    const partial = { inventoryOk: false, unable: ["test-vm"], runners: [{ runnerId: container.id, container: "running" }] };
+    await w.pollOnce(partial);
+    await h.reconciler.tick();
+    const held = await w.host();
+    expect(held.offerings[1]!.capacity!.hold?.reason).toContain("cannot reach what runs this kind");
+    expect(held.offerings[0]!.capacity!.hold).toBeNull();
+    expect(getRunner(h.db, other.id)!.state).toBe("waiting");
+    // The kind that was listed is drained, and its emptiness is confirmed by that same partial list.
+    expect((await setCapacity(h, { enabled: false }, hostId, LINUX_ARM64)).status).toBe(200);
+    await h.reconciler.tick();
+    expect(await w.pollOnce(partial)).toMatchObject({ runnerId: container.id });
+    await w.end(container, 137);
+    await h.reconciler.tick();
+    h.clock.advance(1000);
+    await w.pollOnce({ inventoryOk: false, unable: ["test-vm"], runners: [] });
+    await h.reconciler.tick();
+    expect((await w.capacityOf(LINUX_ARM64)).status).toBe("drained");
+    // The silent kind's runner was in no list all this time, and is still what it was.
+    expect(getRunner(h.db, other.id)!.state).toBe("waiting");
+    expect(w.slots(SECOND)).toHaveLength(1);
+    // A list that is not whole and names nothing is what an older worker sends: nothing is concluded from it.
+    await w.pollOnce({ inventoryOk: false, runners: [] });
+    await h.reconciler.tick();
+    expect(getRunner(h.db, other.id)!.state).toBe("waiting");
+    // It answers again, with its runner: the hold ends and nothing was started twice.
+    await w.pollOnce();
+    await h.reconciler.tick();
+    expect((await w.host()).offerings[1]!.capacity!.hold).toBeNull();
+    expect(w.slots(SECOND).map((runner) => runner.id)).toEqual([other.id]);
   });
 
   test("after the host has been away, runners of both offerings are recognised and kept, and each offering is checked again before anything new starts for it", async () => {
