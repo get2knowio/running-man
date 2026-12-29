@@ -100,6 +100,12 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.8.3
+
+Pull the new image and start it. Only the web app changed (the wording of a
+host's row); there is no migration and going back to 0.8.2 is starting it again
+on the same data.
+
 ### Upgrading to 0.8.2
 
 A patch: pull the new image and start it. There is no migration, so no copy of
