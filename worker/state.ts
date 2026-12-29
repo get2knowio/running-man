@@ -30,6 +30,8 @@ export function useConfigHome(home: string, configHome: string | undefined): voi
 
 export const directory = (home: string) => join(configHomes.get(home) ?? join(home, ".config"), "running-man");
 export const statePath = (home: string) => join(directory(home), "worker.json");
+/** What each launch method was last seen to hold: runner ids by method name. No secret, nothing of a job. */
+export const heldPath = (home: string) => join(directory(home), "held.json");
 const contactPath = (home: string) => join(directory(home), "last-contact.json");
 
 export async function readJson<T>(path: string): Promise<T | null> {

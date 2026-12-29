@@ -72,7 +72,7 @@ import { programRootOf, setup } from "./lifecycle/setup";
 import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, selftest, update, updateLines } from "./lifecycle/update";
 import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf } from "./service-systemd";
 import { readInstall } from "./lifecycle/layout";
-import { readJson, writePrivate } from "./state";
+import { heldPath, readJson, writePrivate } from "./state";
 
 export interface Io {
   runner: CommandRunner;
@@ -372,7 +372,7 @@ async function run(io: Io, platform: Platform): Promise<number> {
   const managed = isManagedProgram(programRootOf(platform, io), io.program ?? process.execPath);
   const restart = new AbortController();
   let restarting: string | null = null;
-  let waitingToRestart = false;
+  let waitingToRestart: string | false = false;
   const putBack = async (cause: "no_contact" | "credential_unreadable" | "refused_by_server"): Promise<boolean> => {
     if (!managed || (await readUpdate(io.home))?.state !== "switched") return false;
     const ended = await rollBack(io, platform, cause).catch(() => null);
@@ -455,6 +455,10 @@ async function run(io: Io, platform: Platform): Promise<number> {
       resources: () => readResources(io.home),
       install,
       methods: io.methods,
+      held: {
+        read: async () => (await readJson<Record<string, string[]>>(heldPath(io.home))) ?? undefined,
+        write: (held) => writePrivate(io.home, heldPath(io.home), held),
+      },
       // For removal (009): the runner images this worker used, by id.
       onImage: async (imageId) => {
         if (images.has(imageId)) return;
@@ -473,10 +477,15 @@ async function run(io: Io, platform: Platform): Promise<number> {
         // Ending removes the runners this worker holds, so it waits until it holds none: no runner is ended for an update (FR-049).
         if (await restartRequested(io.home)) {
           // Of every launch method: a runner that is not a container is not ended for an update either.
-          const held = (await running()) ?? 0;
-          if (held > 0) {
-            if (!waitingToRestart) out(`Asked to start again on another version. Waiting until this ${platform.noun} holds no runner (${held} now): none is ended for it.`);
-            waitingToRestart = true;
+          // Null is "cannot tell", never "none": starting again ends every runner this worker holds.
+          const held = await running();
+          if (held === null || held > 0) {
+            const why =
+              held === null
+                ? `Waiting until it can be told whether this ${platform.noun} holds a runner: what runs one kind of runner cannot be listed now, and what it held was not kept. Nothing is ended on a guess. It starts again by itself once that answers; to start again now, ending whatever it holds, run \`running-man-worker service stop\` and then \`service start\`.`
+                : `Waiting until this ${platform.noun} holds no runner (${held} now): none is ended for it.`;
+            if (waitingToRestart !== why.slice(0, 40)) out(`Asked to start again on another version. ${why}`);
+            waitingToRestart = why.slice(0, 40);
             return;
           }
           await clearRestartRequest(io.home);

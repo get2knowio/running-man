@@ -32,6 +32,10 @@ export class FakeMethod {
   refusePlace: string | null = null;
   /** Set: what must exist before a start cannot be made. */
   failPrepare: string | null = null;
+  /** Set: `run` throws, with the launch secret in what it throws, as a careless method might. */
+  throwRun: string | null = null;
+  /** Set: `prepare` throws. */
+  throwPrepare: string | null = null;
   /** Runner ids in which a job is executing. */
   jobRunning = new Set<string>();
   /** What the image is, as this method measures it. */
@@ -112,10 +116,15 @@ export class FakeMethod {
             },
           }
         : {}),
-      prepare: async () => fake.failPrepare,
+      prepare: async () => {
+        if (fake.throwPrepare !== null) throw new Error(fake.throwPrepare);
+        return fake.failPrepare;
+      },
       run(input: RunInput): Promise<RunOutcome> {
         fake.order.push(`run:${input.runner.id}`);
         fake.starts.push({ runnerId: input.runner.id, name: input.runner.name, jitConfig: input.jitConfig, placement: input.placement, offering: input.measurement.offering });
+        // Whole, and a part of it: each as an error text might carry it.
+        if (fake.throwRun !== null) throw new Error(`${fake.throwRun}: ${input.jitConfig} | ${input.jitConfig.slice(2, 26)}`);
         if (fake.failToStart !== null) return Promise.resolve({ exitCode: 1, neverStarted: `${fake.failToStart} (${input.jitConfig})` });
         return new Promise<RunOutcome>((resolve) => {
           const made = fake.instances.get(input.runner.id);

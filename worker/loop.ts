@@ -44,6 +44,7 @@ import type { Instance, LaunchMethod, Measurement, MethodFactory, Offered, Place
 import { METHODS } from "./methods";
 import type { StoredResources } from "./resources";
 import { engineNote, type ActivitySampler } from "./activity";
+import { createSecrets } from "./secrets";
 import { createWakeDetector, systemClocks, type WakeClocks } from "./wake";
 
 export interface LoopDeps {
@@ -85,6 +86,12 @@ export interface LoopDeps {
    * says nothing; a test adds a stand-in of its own beside it.
    */
   methods?: readonly MethodFactory[];
+  /**
+   * What each launch method was last seen to hold, kept across a restart of this worker (runner ids by method
+   * name): a method that cannot be listed is counted as it last was, by a new process as well. `read` answers
+   * `undefined` where nothing was ever kept and `null` where what was kept cannot be read — then it is not known.
+   */
+  held?: { read: () => Promise<Record<string, string[]> | null | undefined>; write: (held: Record<string, string[]>) => Promise<void> };
   /** What the machine measured of itself (012): sent with every poll, and marked as taken when the server answers. */
   activity?: Pick<ActivitySampler, "report" | "accepted" | "noteEngine">;
 }
@@ -99,6 +106,8 @@ export const ENGINE_EVERY_MS = 30_000;
 export const IMAGE_EVERY_MS = 60_000;
 /** An outage this long is reconciled after, even if the server does not ask. */
 const OUTAGE_RECONCILE_MS = 60_000;
+/** A change in which launch methods can list what they have is reconciled once it has been seen this many looks running. */
+const UNABLE_SETTLE_LOOKS = 3;
 
 interface Launch {
   runnerId: string;
@@ -121,6 +130,8 @@ interface Launch {
   exitKept: Promise<void>;
   keptExit: () => void;
   done: Promise<void>;
+  /** Lets go of its launch secret, once nothing more of this launch will be said. */
+  forget?: () => void;
 }
 
 function newLaunch(runnerId: string, name: string, up: boolean, method: LaunchMethod): Launch {
@@ -141,7 +152,21 @@ function newLaunch(runnerId: string, name: string, up: boolean, method: LaunchMe
 }
 
 export async function runLoop(deps: LoopDeps): Promise<void> {
-  const { client, log, signal } = deps;
+  const { signal } = deps;
+  /**
+   * Every launch secret in hand. Nothing a method says, throws or returns reaches the log, the journal or the
+   * server except through here: the log and the client below are the only ways out, and both clear it.
+   */
+  const secrets = createSecrets();
+  const log = (line: string) => deps.log(secrets.scrub(line));
+  const client: typeof deps.client = {
+    ...deps.client,
+    poll: (request, abort) => deps.client.poll(secrets.scrubbed(request), abort),
+    report: (runnerId, event) => deps.client.report(runnerId, secrets.scrubbed(event)),
+    checks: (body) => deps.client.checks(secrets.scrubbed(body)),
+    reconcile: (...args) => deps.client.reconcile(...(secrets.scrubbed(args) as typeof args)),
+    reconcileResult: (id, body, until) => deps.client.reconcileResult(id, secrets.scrubbed(body), until),
+  };
   const docker = createDocker(deps.runner);
   const platform = deps.platform ?? PLATFORMS.darwin;
   /** "this Mac", "this host": what the machine is called in what is said on it. */
@@ -328,7 +353,8 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     // In hand from before it is kept: it is in the journal while it is still being written there.
     reporting.set(runnerId, (reporting.get(runnerId) ?? 0) + 1);
     try {
-      const entry = await deps.journal.append(runnerId, event, now());
+      // Kept without any launch secret: the journal is a file.
+      const entry = await deps.journal.append(runnerId, secrets.scrubbed(event), now());
       kept?.();
       for (let attempt = 1; attempt <= REPORT_ATTEMPTS; attempt++) {
         if (await deliverInOrder(entry)) return;
@@ -356,16 +382,30 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   }
 
   /**
-   * Removes everything of a runner, whichever method made it, and confirms nothing of it is left. Every
-   * method is asked: a record of which one started it would be a memory, and this is asked of what is there.
+   * Removes everything of a runner and confirms nothing of it is left. A runner this process started or adopted
+   * is its own method's, and only that method is asked: another kind that cannot answer now has nothing of it.
+   * For a runner nobody here knows, every method that can list what it has is asked — a record of which one
+   * started it would be a memory. A method that cannot list now is not asked and decides nothing against the
+   * others: where one of them had the runner and removed it, it is removed. Where none had it, the silent
+   * method may, and no removal is claimed that nobody made.
    */
-  async function removeContainers(runnerId: string): Promise<{ removed: boolean; detail?: string }> {
+  async function removeContainers(runnerId: string, own = launches.get(runnerId)?.method): Promise<{ removed: boolean; detail?: string }> {
+    if (own) return own.remove(runnerId);
+    if (methods.length === 1) return methods[0]!.remove(runnerId);
     let failed: { removed: false; detail?: string } | null = null;
+    let silent: { removed: false; detail?: string } | null = null;
+    let had = false;
     for (const method of methods) {
+      const listed = await method.list(runnerId);
+      if (listed === null) {
+        silent ??= { removed: false, detail: `${method.method} cannot be listed now, so it is not known whether it has this runner` };
+        continue;
+      }
       const result = await method.remove(runnerId);
       if (!result.removed) failed ??= { removed: false, detail: result.detail };
+      else if (listed.length > 0) had = true;
     }
-    return failed ?? { removed: true };
+    return failed ?? (silent && !had ? silent : { removed: true });
   }
 
   async function cleanUp(runnerId: string, name?: string, self?: Launch): Promise<void> {
@@ -444,6 +484,33 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       return;
     }
     const { jitConfig } = claimed;
+    // From here until this launch has said its last word, the value is cleared from everything that is said.
+    self.forget = secrets.hold(jitConfig, [start.name, start.id]);
+    try {
+      await launchClaimed(start, self, measurement, claimed, placed);
+    } catch (error) {
+      // A method that throws has still to be answered for: the server is told, and what it made is removed.
+      // The text is the method's own, and is cleared of the secret on its way out like any other.
+      const why = message(error);
+      say(`The runner could not be started or watched: ${why}`);
+      self.containerRunning = false;
+      await report(start.id, self.started ? { type: "container_exited", exitCode: null } : { type: "start_failed", reason: secrets.scrub(why).slice(-400) }, self.keptExit);
+      await cleanUp(start.id, start.name, self);
+    }
+  }
+
+  /** The rest of a launch, with the launch secret in hand. Anything thrown here is answered for by `launch`. */
+  async function launchClaimed(
+    start: StartRunner,
+    self: Launch,
+    measurement: Awaited<ReturnType<LaunchMethod["measure"]>>,
+    claimed: { jitConfig: string; imageId: string },
+    placed: { placement: Placement } | null
+  ): Promise<void> {
+    const say = (line: string) => log(`${start.name}: ${line}`);
+    const method = self.method;
+    const { facts, verdict } = measurement;
+    const { jitConfig } = claimed;
     const imageId = facts.image.id;
     if (!imageId || claimed.imageId !== imageId || !verdict.pass) {
       await report(start.id, { type: "start_failed", reason: `the claim did not match what this ${machine} verified` });
@@ -485,7 +552,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const finished = await running;
     self.containerRunning = false;
     if (!containerId && finished.neverStarted !== null && !self.stopRequested) {
-      const reason = finished.neverStarted.replaceAll(jitConfig, "[redacted]");
+      const reason = secrets.scrub(finished.neverStarted);
       say(`The container could not be started: ${reason}`);
       await report(start.id, { type: "start_failed", reason: reason.slice(-400) });
     } else {
@@ -519,7 +586,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const ids = new Set<string>();
     for (const method of methods) {
       const listed = await method.list();
-      if (listed !== null) lastListed.set(method, new Set(listed.map((instance) => instance.runnerId || instance.containerId)));
+      if (listed !== null) noteListed(method, listed);
       // A count the method being launched with did not give is not a count below the limit. Another method that
       // cannot answer now is counted as it last was: its runners are not forgotten, and it does not stop this one.
       else if (methods.length === 1 || method === launching || launching === undefined) return null;
@@ -529,8 +596,26 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return ids;
   }
 
-  /** What each method last listed, for counting it while it cannot answer. */
+  /** What each method last listed, for counting it while it cannot answer. Kept in a file, for the next process. */
   const lastListed = new Map<LaunchMethod, Set<string>>();
+  /** What was kept of it could not be read: what a silent method holds is then not known, which is not nothing. */
+  let heldUnknown = false;
+  async function recallHeld(): Promise<void> {
+    const kept = await deps.held?.read().catch(() => null);
+    heldUnknown = kept === null;
+    for (const method of methods) {
+      const ids = kept?.[method.method];
+      if (Array.isArray(ids)) lastListed.set(method, new Set(ids.filter((id) => typeof id === "string" && RUNNER_ID_PATTERN.test(id))));
+    }
+  }
+  function noteListed(method: LaunchMethod, listed: readonly Instance[]): void {
+    const ids = new Set(listed.map((instance) => instance.runnerId || instance.containerId));
+    const before = lastListed.get(method);
+    lastListed.set(method, ids);
+    if (before && before.size === ids.size && [...ids].every((id) => before.has(id))) return;
+    heldUnknown = false;
+    void deps.held?.write(Object.fromEntries([...lastListed].map(([m, set]) => [m.method, [...set].filter((id) => RUNNER_ID_PATTERN.test(id))]))).catch(() => {});
+  }
 
   /** Watches a container this process did not start, as it would one it had. */
   function adopt(container: ContainerItem, method: LaunchMethod): void {
@@ -575,7 +660,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   }
 
   /** Everything on this Mac that carries the mark, as the engine lists it now. */
-  async function measured(): Promise<{ inventoryOk: boolean; unable?: string[]; containers: ContainerItem[]; networks: NetworkItem[] }> {
+  async function measured(reconciling = false): Promise<{ inventoryOk: boolean; unable?: string[]; containers: ContainerItem[]; networks: NetworkItem[] }> {
     const unlisted: LaunchMethod[] = [];
     const containers: Instance[] = [];
     const nets: NetworkItem[] = [];
@@ -593,7 +678,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const whole = containers.length <= MAX_RECONCILE_ITEMS && nets.length <= MAX_RECONCILE_ITEMS;
     return {
       inventoryOk: unlisted.length === 0 && whole,
-      ...(whole ? unableOf(unlisted) : {}),
+      ...(whole ? unableOf(unlisted, reconciling) : (noteUnable(unlisted, reconciling), {})),
       containers: containers.slice(0, MAX_RECONCILE_ITEMS),
       networks: nets.slice(0, MAX_RECONCILE_ITEMS),
     };
@@ -603,29 +688,44 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
    * those that have never yet said what they offer. Said only when another method could answer — a worker whose
    * every method is silent says what it always said, that its list is not to be relied on.
    */
-  function unableOf(unlisted: readonly LaunchMethod[]): { unable?: string[] } {
+  function unableOf(unlisted: readonly LaunchMethod[], reconciling = false): { unable?: string[] } {
     const unable = methods.filter((method) => unlisted.includes(method) || (offered !== null && !offeredBy.has(method)));
-    noteUnable(unlisted);
+    noteUnable(unlisted, reconciling);
     return unable.length > 0 && unable.length < methods.length ? { unable: unable.map((method) => method.method) } : {};
   }
 
-  /** A method that stops or starts being listable changes what the server may conclude: it is reconciled with again. */
+  /**
+   * A method that stops or starts being listable changes what the server may conclude: it is reconciled with
+   * again — once the change has held. A method that comes and goes between looks is not chased: each look still
+   * says truthfully which methods are silent, but a reconciliation is owed only after the same new set has been
+   * seen at `UNABLE_SETTLE_LOOKS` looks running, or when a reconciliation made for another reason has told it.
+   */
   let unlistedSaid: string | null = null;
+  let unlistedSeen: { said: string; looks: number } | null = null;
   /** The methods that could not list, at the latest look. */
   let lastUnlisted: readonly LaunchMethod[] = [];
-  function noteUnable(unlisted: readonly LaunchMethod[]): void {
+  function noteUnable(unlisted: readonly LaunchMethod[], reconciling = false): void {
     lastUnlisted = unlisted;
     const said = unlisted.map((method) => method.method).join(",");
+    if (unlistedSaid === null || said === unlistedSaid) {
+      unlistedSaid = said;
+      unlistedSeen = null;
+      return;
+    }
+    unlistedSeen = unlistedSeen?.said === said ? { said, looks: unlistedSeen.looks + 1 } : { said, looks: 1 };
+    if (!reconciling && unlistedSeen.looks < UNABLE_SETTLE_LOOKS) return;
     // A worker with one method has the engine's own verdict for this, as it always had.
-    if (methods.length > 1 && unlistedSaid !== null && said !== unlistedSaid && unlisted.length < methods.length) {
-      const fewer = said.length < unlistedSaid.length;
+    if (methods.length > 1 && unlisted.length < methods.length) {
+      const before = unlistedSaid.split(",");
       for (const method of methods) {
-        const was = unlistedSaid.split(",").includes(method.method);
+        const was = before.includes(method.method);
         if (was !== unlisted.includes(method)) log(was ? `${method.method}: can be listed again.` : `${method.method}: cannot be listed now; its runners are left as they are, and nothing is started with it.`);
       }
-      owed ??= { cause: fewer ? "engine_restored" : "engine_stopped", gapMs: 0 };
+      // The reconciliation under way carries this list itself.
+      if (!reconciling) owed ??= { cause: unlisted.length < before.filter(Boolean).length ? "engine_restored" : "engine_stopped", gapMs: 0 };
     }
     unlistedSaid = said;
+    unlistedSeen = null;
   }
 
   /** Which method listed each instance at the last measurement: the one to wait with when it is adopted. */
@@ -635,8 +735,8 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
    * What is here, and the journal to match: a container that ended a moment ago is
    * unlisted before its launch has said so, and would read as one that was lost.
    */
-  async function measuredWithExits() {
-    const found = await measured();
+  async function measuredWithExits(reconciling = false) {
+    const found = await measured(reconciling);
     if (!found.inventoryOk && !found.unable) return found;
     const present = new Set(found.containers.map((c) => c.runnerId));
     const ending = [...launches.values()].filter((l) => l.started && !present.has(l.runnerId)).map((l) => l.exitKept);
@@ -678,7 +778,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     // Before the containers are listed: a launch whose container appears meanwhile is then in
     // both, never in neither, which would read as a launch that came to nothing.
     const launching = [...launches.values()].filter((l) => !l.started && !l.stopRequested).map((l) => l.runnerId);
-    const found = await measuredWithExits();
+    const found = await measuredWithExits(true);
     // Those being retried as well: without them a container that ended reads as one that was lost.
     const sent = await journalToTell();
     const answer = await client.reconcile(
@@ -811,8 +911,19 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const self = newLaunch(start.id, start.name, false, method);
     launches.set(start.id, self);
     self.done = launch(start, self)
+      .catch(async (error) => {
+        log(`${start.name}: Runner failed: ${message(error)}`);
+        // A method that threw before anything was claimed: nothing is registered, and the server is not left to
+        // wait out the launch for an answer. What the method may have made is removed first.
+        if (self.forget) return;
+        self.released = (await removeContainers(start.id, self.method)).removed;
+        await declineLimits(start, `this ${machine} could not prepare the runner: ${message(error)}`);
+      })
       .catch((error) => log(`${start.name}: Runner failed: ${message(error)}`))
-      .finally(() => launches.delete(start.id));
+      .finally(() => {
+        launches.delete(start.id);
+        self.forget?.();
+      });
   }
 
   async function stop(current: Launch): Promise<void> {
@@ -872,15 +983,26 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return { inventoryOk: unlisted.length === 0 && whole, ...(whole ? unableOf(unlisted) : {}), runners: runners.slice(0, MAX_INVENTORY) };
   }
 
-  /** How many runners are up here now, of every method; null when one of them cannot be listed. */
+  /**
+   * How many runners this machine holds now, of every method. A method that cannot be listed is counted as it
+   * was last seen, with whatever this process is still looking after of it: never as holding nothing. Null only
+   * when that is not known at all — and null is "cannot tell", which whoever asks must not read as none.
+   */
   async function runningNow(): Promise<number | null> {
-    let count = 0;
+    const ids = new Set<string>();
     for (const method of methods) {
       const listed = await method.list();
-      if (listed === null) return null;
-      count += listed.filter((instance) => instance.state === "running").length;
+      if (listed !== null) {
+        noteListed(method, listed);
+        for (const instance of listed) if (instance.state === "running") ids.add(instance.runnerId || instance.containerId);
+        continue;
+      }
+      const last = lastListed.get(method);
+      if (!last && heldUnknown) return null;
+      for (const id of last ?? []) ids.add(id);
+      for (const current of launches.values()) if (current.method === method && current.containerRunning) ids.add(current.runnerId);
     }
-    return count;
+    return ids.size;
   }
 
   /** At most every 30 seconds; observations only, the server decides. */
@@ -940,6 +1062,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   }
 
   try {
+    await recallHeld();
     log("Waiting for work. Press Ctrl-C to stop.");
     while (!signal.aborted) {
       if (interrupt.signal.aborted) interrupt = new AbortController();
