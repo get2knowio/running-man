@@ -2,13 +2,15 @@
 
 **Feature Branch**: `005-macos-jobs`
 **Created**: 2026-12-25 · **Revised**: 2026-12-29
-**Status**: Designed, not built. Nothing here has been run on a Mac. Issue #58.
+**Status**: Designed, not built. The evaluation on the owner's Mac was carried out on 2026-12-29 and is recorded as reported ([evidence/tart-evaluation.md](./evidence/tart-evaluation.md)); its decision (A-15) is the owner's and is open, and two further rows (A-16, A-17) are pending. Issue #58.
 
 > **Revised on 2026-12-29 onto hosts and offerings.** The first text (2026-12-25) was written when the product had one paired Mac with one pool: it re-keyed capacity by "target", added `hosts.macos_max` and `settings.macos_deployment_label`, and named a migration and a release. Since then 008 made capacity belong to an *offering of a host*, and issue #59 made a host launch more than one offering at once behind a launch-method interface in the worker. macOS jobs are now **one more offering — `macos/arm64/tart-vm` — of any Apple Silicon host**, and this text builds only what that offering itself needs. It names no migration and no release number: "the next free" of each, chosen when it is built. The three principles of the first text are kept unchanged, and so is its research wherever it still holds.
 
+> **Revised again on 2026-12-29 for what the evaluation reported**, and for two decisions of the owner that followed it: Xcode is out of scope, and a real job and a worker restart are to be tried before the launcher is built. What changed: the ceiling and its purposes (FR-008, FR-027), the image (FR-014), the network (FR-019, FR-028), the detached runner (FR-018, FR-029, FR-030), and the launch ticket (SC-003).
+
 ## Overview
 
-An operator whose workflows need macOS (an iOS or macOS build, a test that needs Xcode) today pays for GitHub-hosted macOS minutes, the most expensive kind. Their Apple Silicon Mac already lends Linux ARM64 runners. This feature lets the same Mac lend **macOS ARM64 runners, each in a virtual machine made for one job and destroyed after it**.
+An operator whose workflows need macOS (a build or a test that must run on macOS) today pays for GitHub-hosted macOS minutes, the most expensive kind. Their Apple Silicon Mac already lends Linux ARM64 runners. This feature lets the same Mac lend **macOS ARM64 runners, each in a virtual machine made for one job and destroyed after it**.
 
 Three principles decide everything else:
 
@@ -62,6 +64,8 @@ Every step of the acceptance procedure has saved, redacted evidence, or reads LI
 ### Edge Cases
 
 - The Mac already runs two macOS guests of the owner's own: the offering waits with "the Mac is running as many virtual machines as it can", backs off, and starts nothing else.
+- The isolating network tool is removed from the Mac, or an update leaves its block ineffective: the next check holds the offering; running guests finish.
+- The guest cannot resolve names (no DNS server set in the image): refused before any registration, with the fix named.
 - Nobody is logged in on the Mac, or the login keychain is locked: no guest can start; the offering is reported held with that reason.
 - The image is replaced while a guest made from the old one runs: the running job finishes; the next guest is made from the new image and is measured afresh.
 - The guest boots but its agent never answers: the attempt ends at the bound, the guest is removed, no registration was ever requested.
@@ -83,7 +87,7 @@ Every step of the acceptance procedure has saved, redacted evidence, or reads LI
 - **FR-005**: macOS jobs are the offering `macos/arm64/tart-vm`: operating system `macos`, architecture `arm64`, method `tart-vm`. It is reported by a host's worker **only from measurement on that host** (FR-015), never from the host's name, a label or an image's name.
 - **FR-006**: Capacity, Start, the number to keep ready, Drain, Resume, holds, back-off, allocation among repositories and accounts, the shared host maximum, recovery, the runner record, savings and the dashboard's presentation of an offering are those of 008 and issue #59. This feature MUST NOT add a second mechanism for any of them.
 - **FR-007**: The offering MUST start with nothing wanted (like any offering) and MUST be offered a number to keep ready of at most its own maximum, which the host reports: the smaller of what the Mac's owner allows on the Mac (1 until changed) and the hard ceiling of FR-008.
-- **FR-008**: The hard ceiling is the number of macOS guests Apple's licence permits to run at once on one Mac, and that the Mac's virtualisation actually allows. The value is established by the evaluation (item A-04) and is a constant of the method, not a setting.
+- **FR-008**: The hard ceiling is **two** macOS guests at once on one Mac: a constant of the method, not a setting. Reported by the evaluation (A-04): the licence shipped with the Mac reads "up to two (2) additional copies or instances", two guests ran, and the third was refused by the system.
 - **FR-009**: A guest MUST NOT be started when the Mac has not the memory to give it, as measured on the Mac at that moment ([research R6](./research.md)); the start is declined with the numbers, and nothing else is started in its place.
 
 ### Labels
@@ -95,12 +99,16 @@ Every step of the acceptance procedure has saved, redacted evidence, or reads LI
 ### One guest per job
 
 - **FR-013**: A macOS job runs only in a guest cloned for that one runner from the image the Mac's owner prepared, and removed when the runner ends for any reason. No workflow code runs in the owner's session, as a process on the Mac, or in anything that persists between jobs.
-- **FR-014**: The image is obtained, chosen and replaced by the Mac's owner, on the Mac. Running Man never installs the virtualisation tool, never downloads an image, never accepts a licence on anyone's behalf, and never deletes an image or a guest it did not make.
+- **FR-014**: The image is the public macOS base image, kept by the Mac's owner as a local image and pinned by digest; it carries no Xcode, which is out of scope. The image is obtained, chosen and replaced by the Mac's owner, on the Mac. Running Man never installs the virtualisation tool, never downloads an image, never accepts a licence on anyone's behalf, and never deletes an image or a guest it did not make.
 - **FR-015**: Before the offering is reported, the worker measures on the Mac: Apple Silicon and a natively running worker (as today); the tool present and of a supported version; the image present; a session in which a guest can start. Any of these missing: the offering is not reported as launchable, and `check` on the Mac says which.
 - **FR-016**: Before any registration is requested, the worker measures **inside the guest that will run the job** and the server re-evaluates: the system is macOS, the kernel Darwin, the machine `arm64`, the process not translated, the environment a virtual machine, its hardware identity different from the host's, no folder of the host mounted, and the runner program a thin ARM64 binary. A fact that is missing fails the check.
-- **FR-017**: The guest is made ready and measured **before** the one-job configuration is claimed. A guest that cannot be made ready within the bound causes no registration, is removed, and is reported with the reason.
-- **FR-018**: The one-job configuration reaches the runner in the guest as bytes on the standard input of one process, once. It is in no argument list, no environment of a process on the Mac, no file on the Mac or in the image, no shared folder and no log. It is delivered only to the guest that passed FR-016.
-- **FR-019**: A guest receives nothing else: not the pairing credential, the server's address, any GitHub credential, a folder, the clipboard, or a device of the Mac. A job cannot reach another job's guest or container. What a job can reach on the Mac's own network interfaces is established by the evaluation (A-12) and, if anything, stated plainly.
+- **FR-017**: The guest is made ready and measured **before** the one-job configuration is claimed. A guest that cannot be made ready within the bound (90 seconds, inside the ordinary two-minute launch ticket) causes no registration, is removed, and is reported with the reason.
+- **FR-018**: The one-job configuration reaches the runner in the guest as bytes on the standard input of one process, once. It is in no argument list, no environment of a process on the Mac, no file on the Mac, in the image or in the guest, no job definition, no shared folder and no log: in the guest it exists only in the environment of the runner's own processes. It is delivered only to the guest that passed FR-016.
+- **FR-019**: A guest receives nothing else: not the pairing credential, the server's address, any GitHub credential, a folder, the clipboard, or a device of the Mac. A job MUST NOT be able to reach the Mac by any of its addresses, a device on the Mac's network, or another job's guest or container.
+- **FR-028**: Every guest MUST be started on the isolating network with the host blocked (`--net-softnet --net-softnet-block=@host`), never on the default network. The worker MUST prove at each check, by data, that a guest cannot reach the Mac — a word sent from a probe guest to a listener of the worker's must not arrive — and that the guest can resolve and reach GitHub. Where the isolating network is absent, or the word arrives, the offering MUST be held with that reason and nothing started by this method. Running Man never installs the network tool and never uses elevated rights.
+- **FR-029**: The runner MUST be started **detached** inside the guest, so that it does not end with the command that started it or with the worker. The guest MUST end itself when its runner ends. *(How it is detached is provisional on A-16.)*
+- **FR-030**: A runner's outcome MUST NOT be taken from the exit status of any command on the Mac or of the guest: the method reports the exit as unknown, and what the job did is what GitHub says of it.
+- **FR-031**: A guest and the job in it SHOULD outlive a restart of the worker; the worker then finds the guest again by its name. *(How the guest is started so that it does is provisional on A-17; until that is shown, a restart of the worker may end its guests, and FR-023 is what protects a job.)*
 - **FR-020**: A guest is Running Man's own only if the worker recorded creating it for a runner **and** the server knows that runner ([contracts/ownership.md](./contracts/ownership.md)). Anything else on the Mac — the owner's guests, the image — is listed as "not made by this worker" and never changed.
 
 ### Recovery
@@ -108,6 +116,10 @@ Every step of the acceptance procedure has saved, redacted evidence, or reads LI
 - **FR-021**: A missing image holds the offering until the worker reports it present or the operator presses Retry; no attempt is repeated meanwhile.
 - **FR-022**: Reconciliation, loss of contact, sleep and wake, a restarted worker and an interrupted start behave as for any offering (004, 008): nothing is started before the host has said what is really there; a guest with a running job is kept; a guest whose runner is over is removed; an interrupted job is recorded as interrupted and never re-run.
 - **FR-023**: The worker's own update or restart waits while a job runs in a guest, as it does for a container.
+
+### What the offering is for
+
+- **FR-027**: This offering is for the Mac owner's **own development and testing**. The licence under which macOS guests run was reported by the owner as permitting development, testing during development, macOS Server, or personal non-commercial use, and as not permitting "service bureau, time-sharing" or similar. Serving other parties' jobs with it is outside this feature. This is the owner's reading and is not interpreted further; the documentation MUST state it where the offering is enabled.
 
 ### Proof
 
@@ -126,7 +138,7 @@ Every step of the acceptance procedure has saved, redacted evidence, or reads LI
 
 - **SC-001**: A dispatched macOS proof workflow completes on a runner of this offering; its output shows `macOS`, `ARM64`, `Darwin arm64` and a version; within one minute of its end no guest and no registration of that runner exists.
 - **SC-002**: The Linux proof workflow, unchanged, completes on the same Mac while the macOS offering is started.
-- **SC-003**: With the image present, a macOS runner is idle at GitHub within the time the evaluation measured plus one minute (provisional: 5 minutes).
+- **SC-003**: With the image present, a macOS runner is idle at GitHub within two minutes of the start being issued (reported: a guest's agent answers after 27 to 33 seconds).
 - **SC-004**: Draining macOS leaves the Linux capacity and its runners untouched, and the reverse.
 - **SC-005**: Across the whole procedure the runners of both kinds never exceed the Mac's maximum and the macOS guests never exceed the ceiling.
 - **SC-006**: Every refusal case of FR-016 produces a distinct sentence from which the operator can tell what to fix.
@@ -140,9 +152,12 @@ Every step of the acceptance procedure has saved, redacted evidence, or reads LI
 - The Mac's owner installs Tart and prepares the image; the documentation says how and what is accepted by doing so.
 - The repository whose jobs run is trusted (as for every offering today): a guest is isolation against accident and leftover state, not a boundary against a hostile job.
 - Somebody is logged in on the Mac while it lends macOS runners (the worker already runs in the owner's login session).
+- The Mac is kept awake by its owner while it lends macOS runners: what sleep does to a guest was not measured (A-11).
 
 ## Out of Scope
 
+- **Xcode**, by the owner's decision of 2026-12-29: the image is the base image. An operator who needs Xcode puts it into their own local image and accepts its licence themselves.
+- **Serving other parties' jobs** (FR-027).
 - **Code signing identities, provisioning profiles and any secret placed in a guest.** A job that signs must bring its identity as a workflow secret and import it into the guest's own keychain itself. How Running Man could ever supply secrets to a runner is issue #94's subject and is not answered here.
 - **Intel and universal guests**, and Rosetta as a way to serve an `X64` request: never substituted.
 - **GPU work beyond what a guest has by default.**

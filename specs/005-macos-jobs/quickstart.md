@@ -1,6 +1,6 @@
 # Validation Guide: macOS Jobs — One More Offering of a Host
 
-> **Revised on 2026-12-29 onto hosts and offerings.** Section A can be carried out **today**, on the owner's Mac, before any product code exists. Sections B and C need the feature built.
+> **Revised on 2026-12-29 onto hosts and offerings.** Section A was carried out on the owner's Mac on 2026-12-29 and is recorded as reported in [evidence/tart-evaluation.md](./evidence/tart-evaluation.md); the checklist is kept as it was run. A-16 and A-17 were added afterwards and are pending. Xcode has since been put out of scope: the image is `macos-tahoe-base`, and the steps that mention Xcode are not needed again. Sections B and C need the feature built.
 
 ## A. The evaluation on the Mac (about 2½ to 3½ hours, most of it one download)
 
@@ -30,6 +30,13 @@ Set once: `export IMG=ghcr.io/cirruslabs/macos-sequoia-xcode:latest; export BASE
 
 NO-GO when: A-03 is answered no; A-04 finds no permission or a ceiling of 0; A-06 shows a guest that is not native arm64 macOS or has no agent; A-10's hashes differ or any count is not 0 (then the fallback channel is evaluated before deciding); A-12 ends with the Mac's service reachable under every option (then the owner decides as [research R11](./research.md) says).
 
+### A-16 and A-17 — sent to the operator after the report, **pending**
+
+| # | Do | Record |
+| --- | --- | --- |
+| A-16 **blocking** | A real job with the runner **detached inside the guest**, the guest on `--net-softnet --net-softnet-block=@host` with a public DNS server set. A launcher run with `tart exec -i` reads one line (the one-job configuration) from standard input, starts the runner detached and returns. Try (a) `nohup` in its own session; (b) a per-user launchd job. Then end the `tart exec` client and dispatch a small workflow to the runner. Also: how the Mac learns the runner ended — (i) polling for `Runner.Listener` with `tart exec`; (ii) the guest shutting itself down when the runner exits | for (a) and (b): did the runner outlive the client, take the job, finish it; is the configuration in any file, job definition, argument list or log in the guest (must be none); for (i) and (ii): how soon after the job's end the Mac knew; what `tart list` showed |
+| A-17 **blocking** | A worker restart, with a throwaway launchd agent as the parent of `tart run` and a job running in the guest: (1) plain child, then `launchctl kickstart -k`; (2) the same with `AbandonProcessGroup`; (3) `tart run` in its own session and process group; (4) `bootout` then `bootstrap`; (5) `tart run` as its own transient launchd job | for each: did the guest survive, did the job finish, what was left registered with launchd |
+
 ## B. Automated (after the build)
 
 ```sh
@@ -45,7 +52,7 @@ cd frontend && bun run build && bun run lint && bun run test
 
 | # | Do | Expect |
 | --- | --- | --- |
-| C-01 | Update the worker; `running-man-worker check` | the macOS offering listed with the tool, the image, the session, the memory sum |
+| C-01 | Update the worker; `running-man-worker check --probe` | the macOS offering listed with the tool, Softnet, the image, the session, free disk, the memory sum; the probe: GitHub resolved and reached, the word did **not** arrive. Then once with a guest started by hand on the default network and the same probe script: the word **does** arrive (the probe can tell) |
 | C-02 | The host's card | a second kind, "macOS ARM64 in a virtual machine", not started; Linux as before |
 | C-03 | Start, 1 | an idle runner with the labels of FR-010 within SC-003's time; counts agree |
 | C-04 | Dispatch the macOS proof workflow | SC-001 |
@@ -59,4 +66,6 @@ cd frontend && bun run build && bun run lint && bun run test
 | C-12 | Stop the worker during a start | no guest left, no registration |
 | C-13 | Lower the Mac's maximum to 1 with both kinds started; raise it | issue #59's rule: the kind changed last gives way |
 | C-14 | Search logs, process lists sampled during a start, evidence | SC-008 |
+| C-16 | Restart the worker (`launchctl kickstart -k`) while a job runs in a guest | the guest and the job go on; the worker finds the guest again; the job's result at GitHub is its own |
+| C-17 | A job that fails, and a job that is cancelled | recorded as GitHub says; no outcome was taken from an exit status |
 | C-15 | A workflow that names only the host's label, with both kinds idle | it runs on either; the documentation's warning is accurate |

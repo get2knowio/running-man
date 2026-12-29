@@ -2,7 +2,9 @@
 
 > **Revised on 2026-12-29 onto hosts and offerings** (see [spec.md](./spec.md)). Kept from the first text: the reading of Tart, verification inside the guest, delivery by standard input, the isolation analysis and its open point, ownership. Dropped: everything that re-keyed capacity or added per-Mac settings on the server — 008 and issue #59 did that work in general.
 >
-> **Nothing here was executed.** No Mac was available. Every fact is marked **CONFIRMED** (read in a primary source on the date given, with where) or **UNVERIFIED** (with the check on the Mac that settles it). CONFIRMED means "the source says so", never "it was observed".
+> **Revised again on 2026-12-29 after the evaluation on the owner's Mac** ([evidence/tart-evaluation.md](./evidence/tart-evaluation.md)). What it reported is in R15, and R4, R5, R6, R8, R9, R11 and R13 are rewritten for it. Every such value is **REPORTED by the operator; not verified by us**. The decision A-15 is the owner's and is open. Two owner decisions followed the report and are applied: **Xcode is out of scope**, and two more rows (A-16 a real job, A-17 a worker restart) are pending.
+>
+> **Nothing here was executed by us.** No Mac was available to the design. Every fact is marked **CONFIRMED** (read in a primary source on the date given, with where) or **UNVERIFIED** (with the check on the Mac that settles it). CONFIRMED means "the source says so", never "it was observed".
 
 ## R0 — What this stands on
 
@@ -12,7 +14,8 @@
 | An offering's own maximum, reported by the host | `OfferingReport.max` (`shared/protocol.ts`) | the guest ceiling (R5) |
 | A check per offering; a hold of one offering only; the engine verdict only for container offerings | issue #59 | macOS is not held when Docker is down |
 | The launch-method interface | `worker/method.ts`, `worker/methods/index.ts` | the Tart launcher is one more entry (R3) |
-| Ready before claim; a longer launch ticket per offering | `LaunchMethod.ready`, `KnownOffering.launchTtlMs` | a guest that needs minutes (R9) |
+| Ready before claim | `LaunchMethod.ready` | a guest is booted and measured before anything is registered (R9); the ordinary two-minute ticket is enough, as reported |
+| A method that cannot answer holds only its own offerings; a machine with no container engine serves its other kind | `specs/008-runner-host-pool/contracts/several-offerings.md` §3a | macOS is served while Docker is stopped, and on a Mac without Docker |
 | A process given standard input from memory | `RunOptions.stdin` (`worker/exec.ts`) | delivery (R8) |
 
 What is **not** built and this feature adds: the offering's row, the Tart method, the judgement of guest facts on the server, the owner's commands, the documents and workflows. See [plan.md](./plan.md).
@@ -28,7 +31,7 @@ Read on **2026-12-29** from `raw.githubusercontent.com/cirruslabs/tart/main/…`
 | T-03 | The earlier licence's limits by number of CPU cores no longer appear in the licence file | CONFIRMED (by absence in the file read) | `LICENSE`. **Check A-02**: `tart --version`, and the licence text shipped with the installed version — an older installed version carries its own, older terms |
 | T-04 | Whether lending runners with Running Man is ever a "Competing Use" | **UNVERIFIED — a decision, not a measurement** | A-03: a named person records the answer. The reading here, not advice: Running Man does not ship, embed or redistribute Tart; the owner installs it and the worker invokes it for the owner's own jobs, which reads as internal use |
 | T-05 | Tart runs macOS and Linux guests on Apple Silicon with Apple's Virtualization framework; the host needs macOS 13.0 or later; installation is `brew install openai/tools/tart` | CONFIRMED | `README.md` |
-| T-06 | The current released version number | **UNVERIFIED** (the releases API was not reachable) | A-02: `tart --version`, `brew info openai/tools/tart` |
+| T-06 | The current released version number | **REPORTED 2026-12-29: 2.43.0** (the releases API was not reachable to us) | A-02 |
 | T-07 | Public macOS images: `ghcr.io/cirruslabs/macos-{tahoe,sequoia,sonoma,…}-{vanilla,base,xcode}:latest`, and `macos-runner:{…}` with several Xcode versions and `xcodes`; a first pull is "a 25 GB image" | CONFIRMED | `docs/quick-start.md:12-58`; templates `README.md:9-11` |
 | T-08 | The `-xcode:N` images are rebuilt by Cirrus Labs when an Xcode is released ("generally … the next weekend after a release"); some images are rebuilt monthly | CONFIRMED | templates `README.md`, "Release Cadence", "Update Cadence" |
 | T-09 | The templates are MIT-licensed ("Copyright (c) 2018 Cirrus Labs"). The licences of what an image *contains* — macOS, Xcode — are Apple's, and the owner's to accept | CONFIRMED for the templates; the rest **UNVERIFIED** | templates `LICENSE`. A-03 |
@@ -47,6 +50,8 @@ Read on **2026-12-29** from `raw.githubusercontent.com/cirruslabs/tart/main/…`
 | T-22 | The `base` images carry the Actions runner for `osx-arm64` in `~/actions-runner`, Rosetta, and the guest agent as a LaunchAgent | **UNVERIFIED on 2026-12-29** (read in the templates on 2026-12-25; not re-read) | A-06: list `~/actions-runner` in a guest; `file` on its listener; `pkgutil --pkg-info com.apple.pkg.RosettaUpdateAuto` |
 | T-23 | Time to clone, to boot, to an answering agent; disk per guest; memory actually resident; whether teardown leaves anything; what sleep does to a guest and its job; whether a guest and its runner survive a worker restart | **UNVERIFIED** | A-07 to A-11, A-13 |
 
+> Rows above still marked UNVERIFIED are as they stood before the evaluation; what the operator has since reported of T-06, T-16, T-18, T-22 and T-23 is in R15 and in the evidence record, as reported and not verified by us.
+
 ## R2 — Decisions for the owner to confirm
 
 Each is **decided by the design, for the owner to confirm**, ranked by how much rests on it.
@@ -55,11 +60,12 @@ Each is **decided by the design, for the owner to confirm**, ranked by how much 
 | --- | --- | --- |
 | D1 | Which worker | **The current TypeScript worker**, as one more launch method (R3) |
 | D2 | How the one-job configuration reaches the guest | **Standard input of `tart exec -i`** (R8) |
-| D3 | Which image, and who keeps it current | **The owner's local image, cloned from a public `-xcode` or `macos-runner` image pinned by digest; the worker never pulls** (R4) |
+| D3 | Which image, and who keeps it current | **The owner's local image, cloned from the public `macos-tahoe-base` image pinned by digest; no Xcode (owner's decision); the worker never pulls** (R4) |
 | D4 | How the Mac's maximum is shared with Linux runners | **One maximum in runners (issue #59), and a memory check by measurement before each guest** (R6) |
 | D5 | Default and ceiling | **Nothing wanted until Start; 1 guest until the owner allows 2; never more than the licence ceiling** (R5) |
 | D6 | Labels | **`self-hosted, macOS, ARM64, tart-vm`, the host's label; no `macos-latest`** (R7) |
-| D7 | Network isolation | **Softnet, if A-12 shows it keeps a job from the Mac's services; otherwise back to the owner with the facts** (R10) |
+| D7 | Network isolation | **Required: `--net-softnet --net-softnet-block=@host`, proved by data at every check; held without it** (R11) |
+| D9 | How the runner is started in the guest and how the guest is started on the Mac | **Detached in the guest by a fixed launcher; the guest ends itself when the runner ends; `tart run` in its own session — all provisional on A-16 and A-17** (R8, R9) |
 | D8 | What is left out | **Signing identities, Intel, GPU, caches** (R12) |
 
 ## R3 — D1: the current worker, behind the launch-method interface
@@ -81,48 +87,60 @@ Why not wait for the Rust worker (draft PR #43): the method is ~one file behind 
 
 ## R4 — D3: the image
 
-**Decided by the design, for the owner to confirm.**
+**Decided by the design, for the owner to confirm. Xcode is out of scope by the owner's decision of 2026-12-29** ("I don't need Xcode"); the public Xcode image was reported as 71 GB to pull with a 140 GB disk and is not used.
 
-| Option | For | Against |
-| --- | --- | --- |
-| **(a) The owner's local image, cloned from a public image that already has the runner, the agent and Xcode** | Nothing to build or host; Xcode is kept current by the publisher (T-08); the runner is in the image, so a start downloads nothing | The runner in the image ages (GitHub refuses runners that are too old); trust in a third party's image |
-| (b) A plain image; the runner is installed at each boot | Always the newest runner | Every start downloads ~200 MB and depends on a download succeeding before any measurement; slower; a failure mode per job |
-| (c) A golden image the owner builds with Packer | Full control | The owner maintains macOS, Xcode and the runner by hand — the maintenance this product exists to remove |
+**The image is the public base image, kept as the owner's local image**: `ghcr.io/cirruslabs/macos-tahoe-base`, pinned by digest. As reported (A-05, A-06): 27 GB to pull, about 33 GB on disk, 4 CPUs, 8 GB of memory, a 50 GB disk; macOS 26.6.2, native arm64; the Actions runner 2.338.2 (arm64 only, unregistered) and the guest agent are in it.
 
-**Chosen: (a).** The owner runs, once: `tart clone ghcr.io/cirruslabs/macos-<release>-xcode@sha256:<digest> running-man-macos`. The worker clones `running-man-macos` → `running-man-<runner id>` per job and **never pulls, pushes, or runs the image itself**.
+| | |
+| --- | --- |
+| Obtain, once | `tart pull --concurrency 16 ghcr.io/cirruslabs/macos-tahoe-base@sha256:<digest>` then `tart clone <the same reference> running-man-macos`. Reported: 1551 s at `--concurrency 16`, after about six minutes at the much slower default — the documentation names the flag |
+| Prepare, once | In `running-man-macos`: set the DNS servers the guest will use (R11) and nothing else. No launcher is installed (R8) |
+| Disk the Mac needs | The image, about 33 GB. Each guest is a copy-on-write clone (clone time 53–86 ms): a used guest was reported at roughly 1 GB, and can grow to the image's 50 GB disk at worst. Two guests: **about 35 GB in ordinary use, 133 GB in the worst case**. The pull needs the 27 GB download beside it once. The method's check holds the offering below **20 GB free per guest allowed** (provisional: twenty times the reported use, under half the worst case), measured with `df` |
+| Never | The worker pulls, pushes, runs or changes the image. `TART_NO_AUTO_PRUNE` is set on every call the worker makes (reported present in A-08) so that nothing of the owner's is pruned |
 
-- **Identity by measurement.** The worker reports what it reads of the image (`tart get running-man-macos --format json`: system, disk size, and the facts measured in the last guest made from it: macOS version and build, runner version). It never trusts the name.
-- **The update routine** (documented, and the only one): Drain the offering → `tart clone <new reference> running-man-macos-next` → `running-man-worker check --macos-image running-man-macos-next` (boots one probe guest, measures it, removes it) → `tart delete running-man-macos && tart clone running-man-macos-next running-man-macos` → Resume. A runner too old to register shows as a failed start with GitHub's message; the routine is the fix.
-- **Who maintains the image with Xcode**: the publisher of the public image (T-07, T-08), until the owner chooses (c). The licences inside it are the owner's to accept (T-09, A-03).
-- Tart's automatic pruning of its cache when cloning can remove pulled images the owner wanted kept. The worker sets `TART_NO_AUTO_PRUNE` for its own calls so that nothing of the owner's is deleted as a side effect (**UNVERIFIED** that the variable still exists: read on 2026-12-25 in `Clone.swift`; A-08).
+- **Identity by measurement.** The worker reports what `tart get running-man-macos --format json` says, and what was measured inside the last guest made from it (macOS version and build, runner version). The name is never read for meaning.
+- **The update routine**: Drain the offering → pull the new digest → `tart clone … running-man-macos-next` → set DNS in it → `running-man-worker check --macos-image running-man-macos-next` (one probe guest, measured, removed) → `tart delete running-man-macos && tart clone running-man-macos-next running-man-macos` → Resume. A runner too old to register shows as a failed start with GitHub's words; this routine is the fix. The base image is rebuilt by its publisher monthly (T-08).
+- **Licences of what the image contains** (macOS in the guest is covered by A-04; the rest is the base image's preinstalled software): **not yet answered — an open, blocking row for the owner** (A-03, second half).
+- An operator who later needs Xcode installs the one they need into their own local image and accepts its licence themselves; nothing in the product changes, and it is not part of this feature.
 
 ## R5 — D5: default and ceiling
 
 **Decided by the design, for the owner to confirm.**
 
 - Like every offering, nothing is wanted until the operator presses Start.
-- The offering's own maximum, which the host reports (`OfferingReport.max`), is `min(what the owner allows, CEILING)`. The owner's number is 1 until changed on the Mac with `running-man-worker limit --offering macos/arm64/tart-vm <n>` ([contracts/worker-cli.md](./contracts/worker-cli.md)).
-- `CEILING` is a constant of the method, **2 if A-04 confirms it** (T-16). It is not a setting: no flag, file or server value raises it.
-- The owner's own guests count. Before a start the method counts running guests of any owner (`tart list`); when the count has reached the ceiling it declines with "the Mac is running as many virtual machines as it can" — and T-15's error from `tart run` is mapped to the same reason, for the race.
+- **`CEILING = 2`, a constant of the method.** Reported (A-04): the licence shipped with the Mac reads "up to two (2) additional copies or instances"; two guests ran and the third failed with "The number of VMs exceeds the system limit". No flag, file or server value raises it.
+- **The permitted purposes, exactly as reported**: development, testing during development, macOS Server, or personal non-commercial use; not "service bureau, time-sharing" or similar. This is the owner's reading and is not interpreted further here. It is a standing constraint of the offering ([spec.md](./spec.md) FR-027): it is for the owner's own development and testing, and serving other parties' jobs is outside it.
+- The offering's own maximum, which the host reports (`OfferingReport.max`), is `min(what the owner allows, 2)`; the owner's number is 1 until changed on the Mac ([contracts/worker-cli.md](./contracts/worker-cli.md)).
+- The owner's own guests count. Before a start the method counts running guests of any owner (`tart list`); at the ceiling it declines with "the Mac is running as many virtual machines as it can", and the reported error from `tart run` is mapped to the same reason, for the race.
 
 ## R6 — D4: sharing the Mac with Linux runners — memory decides
 
-**Decided by the design, for the owner to confirm.** The host's maximum stays a number of runners of all kinds together (issue #59): the owner's one dial. But a macOS guest costs several gigabytes of memory that it holds for as long as it runs, whatever the job does, and Docker's own virtual machine holds a fixed amount too. A count alone would let a 16 GB Mac be asked for what it cannot give. So:
+**Decided by the design, for the owner to confirm.** The host's maximum stays a number of runners of all kinds together (issue #59). But a guest holds its memory for as long as it runs, whatever the job does, and the container engine's own machine may take up to its limit. A count alone asks a Mac for what it cannot give — which is what the evaluation showed.
 
-**Before each guest, the method measures and decides** (in `place`, which may refuse — the start is then declined `local_limit` with the numbers, before any claim, and the offering backs off like any other):
+**Before each guest, the method measures and decides** (in `place`, which may refuse: the start is declined `local_limit` with the numbers, before any claim, and the offering backs off like any other):
 
-| Measured on the Mac | With |
-| --- | --- |
-| Physical memory | `sysctl -n hw.memsize` |
-| What the container engine's own machine is given | the engine's reported total memory (already in the engine facts) — 0 when no engine runs |
-| What each running guest of any owner is given | `tart list` and `tart get <name> --format json` |
-| What the new guest would be given | `tart get <image>` (the image's setting; the worker changes no size) |
+| Term | Measured with | Note |
+| --- | --- | --- |
+| `physical` | `sysctl -n hw.memsize` | |
+| `engine` | the engine's reported total memory (its machine's limit), already in the engine facts; 0 when no engine answers. Where **every** Linux runner has a memory limit set on this host (`running-man-worker resources`), the smaller of that limit and (the limit per runner × the Linux runners this host is asked to keep, as the worker last started them) | so fewer Docker runners make room only when their memory is bounded |
+| `guests` | for each running guest of any owner: its **configured** memory, `tart get <name> --format json` | never the resident size of the virtualisation process: reported as unreliable (10.4 GB idle, 1.6 GB working, for a guest whose footprint was 8.2 GB) |
+| `this` | the image's configured memory | the worker changes no size |
+| `RESERVE` | 4 GB, a constant | for the owner's own session |
 
-Rule: `engine + running guests + this guest + RESERVE ≤ physical`, with `RESERVE` = 4 GB for the owner's own session (a constant; A-09 may correct it). No estimate, no label: only what the tools report at that moment.
+**Rule**: `engine + guests + this + RESERVE ≤ physical`.
 
-What this deliberately does not do: it does not shrink Docker's machine, resize a guest, or move memory between kinds. If the Mac cannot hold both, the operator sees why on the macOS card and chooses — lower one, or change a size on the Mac.
+**Worked example, with the reported numbers** (a 36 GB Mac; engine limit 23.6 GiB; a guest configured at 8 GB, footprint 8.2 GB):
 
-The host-load measurements that another change adds to the worker's poll are for showing load; this rule does not depend on them.
+| Asked | Sum | Allowed | What the evaluation saw without the rule |
+| --- | --- | --- | --- |
+| First guest beside the engine | 23.6 + 0 + 8 + 4 = 35.6 ≤ 36 | **yes** | free memory 68 % → 50 % under load |
+| Second guest beside the engine | 23.6 + 8 + 8 + 4 = 43.6 > 36 | **no**: declined, "the Mac has not the memory for another guest: 43.6 GB needed of 36" | 42 % free at pressure level 2 (warning); swap from almost 0 to 2.4 GB |
+| Second guest, engine limit lowered to 16 GiB | 16 + 8 + 8 + 4 = 36 ≤ 36 | **yes** | — |
+| Second guest, Linux runners limited to 4 GB each and two kept | min(23.6, 8) + 8 + 8 + 4 = 28 ≤ 36 | **yes** | — |
+
+So on this Mac the worker would have allowed **one guest beside the Docker runners**, and a second only with a lower engine limit or with fewer, memory-bounded Docker runners. The rule does not shrink the engine's machine, resize a guest, or move memory between kinds: when both do not fit, the macOS card says why and the operator chooses.
+
+The activity measurements the worker now sends (memory in use, 0.9.0) are for showing load; this rule does not use them, because what is in use now says nothing of what a guest will hold.
 
 ## R7 — D6: labels, and `macos-latest`
 
@@ -133,47 +151,65 @@ The host-load measurements that another change adds to the worker's poll are for
 - **On a Mac with both kinds**, `[self-hosted, <host label>]` alone can be given to either (issue #59). The card shows `[self-hosted, macOS, ARM64, tart-vm, <host label>]` for this kind. An operator who had one kind and written only the host's label must add `linux` or `macOS` when the second kind is started; the documentation and the release note say so in their first paragraph, because it is the one way this feature can change where an existing workflow runs.
 - **`macos-latest`** and every other GitHub-hosted label: such a job is GitHub's and never reaches a self-hosted runner. Running Man registers no runner under such a label (GitHub would not route to it, and it would misdescribe the runner). The workflow changes one line; where it must run in either place, it uses a variable for `runs-on` as the cloud switch already documents.
 
-## R8 — D2: delivering the one-job configuration
+## R8 — D2: delivering the one-job configuration, and starting the runner detached
 
-**Decided by the design, for the owner to confirm.**
+**Decided by the design, for the owner to confirm. The launcher and the way the runner is detached are PROVISIONAL on A-16**, which is pending.
 
-| Channel | Command line | File | Log | Needs | Verdict |
-| --- | --- | --- | --- | --- | --- |
-| **Standard input of `tart exec -i`** (the guest agent) | constants only | none | none known (A-10) | the agent in the image (T-12, T-22); host on macOS 14+ | **chosen** |
-| Standard input of `ssh` | constants only | none | none | a way to authenticate: the image's known password (then on a command line or in an askpass helper), or a key the worker would have to put into the guest first — a second secret and a second channel | fallback only |
-| A one-shot folder shared with `--dir` | constants only | **a file on the Mac**, for a moment | none | nothing in the guest | **rejected**: it is a file, it makes a host folder visible to the job's guest (breaking FR-016's "no folder of the host mounted" as a measurable rule), and a share cannot be withdrawn from a running guest |
-| An argument or environment variable of `tart run` / `tart exec` | **the secret** | — | — | — | **rejected** outright |
+**The channel is the standard input of `tart exec -i`.** Reported (A-10): a 4 kB line arrived with an equal hash, nothing of it was found in Tart's, the agent's or the system's logs, and a one-job runner started this way reached "Listening for Jobs". The alternatives stay rejected: `ssh` needs a second secret; a shared folder is a file on the Mac and a host folder in the guest; an argument or an environment variable of a `tart` call is the secret on a command line.
 
-How:
+**What A-13 changed.** A command started through `tart exec` dies with its client: the loop inside the guest stopped when the client did. A runner run as the child of `tart exec` would therefore die with the worker. So the runner is **detached inside the guest**, and `tart exec` returns as soon as it has started.
 
-```text
-worker ──spawn──▶ tart exec -i running-man-<runner id> /bin/bash -c '<fixed launcher>'    argv: constants and the guest's name
-worker ──stdin──▶ <one-job configuration>\n, then end of input
-guest:  the launcher reads one line into ACTIONS_RUNNER_INPUT_JITCONFIG, exports it,
-        changes to ~/actions-runner and exec's ./run.sh
-```
+**The launcher** is one fixed text, a compile-time constant of the worker, passed as the argument of `/bin/bash -c` — it holds no value from the server, so it may be on a command line. It is deliberately **not** installed in the image: nothing to prepare, nothing that can drift from the worker that relies on it, and the image stays the public one plus DNS. (If A-16 shows that only a launchd job survives, a job definition has to exist in the guest; it would then be written by the launcher at start, never containing the configuration.) What it does, in order:
 
-The launcher is a compile-time constant with no value from the server in it. The child's exit is the runner's exit. In the guest the value exists only in the environment of the runner's own process tree — where the container method puts it too — and on no disk; the guest is destroyed afterwards in any case. This is `LaunchMethod.run({ jitConfig })` with `RunOptions.stdin`; the loop never sees a place to put the value.
+1. Reads **one line** from standard input into a shell variable and exports it as `ACTIONS_RUNNER_INPUT_JITCONFIG`; reads nothing else.
+2. Changes to `~/actions-runner` and starts a small supervisor **in its own session, with no terminal and no open descriptor of the launcher's** (first choice: `nohup` and a new session; second, if A-16 needs it: a per-user launchd job). The supervisor runs `./run.sh` and, when it returns for any reason, shuts the guest down (`sudo -n shutdown -h now`; the image's user has that right).
+3. Unsets the variable in its own shell, waits until a `Runner.Listener` process exists (at most 20 s), prints one word — `started` or `failed` — and exits.
 
-**UNVERIFIED (A-10)**: that the line arrives intact, and that neither Tart, the agent nor the unified log records it. If A-10 fails, the fallback is `ssh` with a key made per guest — and the decision returns to the owner first.
+The configuration is then in the environment of the runner's own process tree and **nowhere else**: not in a file, not in an argument list in the guest or on the Mac, not in a launchd job definition, not in a log. It is delivered only to a guest that passed the measurement of R10. On the worker it is `LaunchMethod.run({ jitConfig })` with `RunOptions.stdin`.
 
-## R9 — Order of a start, and its bounds
+**How the worker learns that the runner ended** — two ways were compared:
+
+| | Polling the guest (`tart exec <vm> pgrep -x Runner.Listener`) | The guest shuts itself down when the runner exits |
+| --- | --- | --- |
+| Needs | the agent to answer for the whole job; a poll every few seconds | nothing in the guest but the supervisor; on the Mac, `tart list` (running or stopped) |
+| After a worker restart | works, if the agent still answers | works: the state is the guest's own |
+| A runner that crashes, a guest that hangs | a crash is seen; a hung agent reads as "unknown" for ever | a crash ends the guest; a hang is bounded by the job's own timeout at GitHub and by Drain or Stop |
+| Says a job is executing | yes (`Runner.Worker` exists) | no |
+
+**Chosen: both, each for what it is good at.** The **end** of a runner is the guest no longer running (`tart list`), which the method's `wait` and `list` report — one signal that also covers a crash and survives a worker restart. **Whether a job is executing**, which `retire` must know (`job()`: running, none, unknown), is asked of the guest with `tart exec`; no answer is `unknown`, and unknown declines the retire, as for a container.
+
+**The outcome is never read from an exit code.** `tart exec` returns the launcher's status, `tart run` returns Tart's, and a guest that shut down says only that it shut down. The method reports the runner's exit as **unknown** in every case; what the job did is GitHub's to say, as the server already records it (a runner whose job GitHub shows completed has finished; one that vanished with a job in progress is interrupted). A launcher that printed `failed`, or nothing, is a start that failed, with that word as the reason.
+
+## R9 — Order of a start, its bounds, and what outlives the worker
 
 ```text
 start (names macos/arm64/tart-vm)
- └ measure (host side: tool, image, session)           fails → declined, nothing made
- └ place   (ceiling R5, memory R6, the method's slots) fails → declined local_limit
- └ ready   clone → run (detached) → wait for the agent → measure INSIDE the guest
-           fails or exceeds the bound → guest removed, declined; nothing was claimed
+ └ measure (host side: tool, Softnet, image, session, disk)   fails → declined, nothing made
+ └ place   (ceiling R5, memory R6, the method's slots)        fails → declined local_limit
+ └ ready   clone → tart run (own session) → wait for the agent → measure INSIDE the guest
+           fails or exceeds its bound → guest removed, declined; nothing was claimed
  └ claim   the server re-evaluates the guest's facts; refusal → guest removed
- └ run     tart exec -i … with the configuration on standard input; lives as long as the job
- └ end     guest stopped and deleted; cleanup reported
+ └ run     tart exec -i … launcher; the configuration on standard input; returns when the runner is up
+ └ end     the guest stops itself; the worker deletes it; cleanup reported
 ```
 
-- **Nothing is registered at GitHub before the guest has proved what it is**, and no secret exists while anything boots (`LaunchMethod.ready`, issue #59).
-- The launch ticket for this offering is longer than two minutes (`KnownOffering.launchTtlMs`): provisionally **10 minutes**, replaced by "the measured time to an answering agent (A-07), doubled, at least 5 minutes". The bound inside `ready` is the ticket's deadline.
-- `ready` gives up at once when the worker is stopped or the Mac goes to sleep; `sweep` at the next reconciliation removes a guest that carries a runner id nobody claims.
-- `tart run` is started detached from the worker so that a guest outlives a worker restart (**UNVERIFIED**, A-13); the method finds it again by name.
+- **Nothing is registered at GitHub before the guest has proved what it is**, and no secret exists while anything boots (`LaunchMethod.ready`).
+- **The ordinary two-minute launch ticket is kept**: no `launchTtlMs` for this offering. Reported (A-07): a clone takes 53–86 ms and the agent answered after 26.9, 33.4 and 27.2 s. `ready` gives up after **90 s** — a little under three times the slowest reported start — which leaves 30 s of the ticket for the measurement and the claim. A Mac on which guests need longer shows a declined start with the time it took; the constant is then revisited with that measurement.
+- `ready` gives up at once when the worker is stopped; `sweep` at the next reconciliation removes a guest whose runner nobody claims.
+
+**What "survives a worker restart" means here — PROVISIONAL on A-17.** Exactly what was shown (A-13): a guest started with `nohup tart run … &` from a terminal went on running after the terminal was closed; the `tart exec` client did not, and what it had started inside the guest stopped with it. What was **not** shown: the worker is not a terminal. It runs as a per-user launchd agent, and launchd, when it stops or restarts a job, kills the processes the job left behind unless told otherwise. So a guest started as a plain child of the worker is **expected** to die with the worker's restart — expected, not measured. A-17 tries five ways with a throwaway agent as the parent of `tart run`:
+
+| Variant | Expected (not measured) |
+| --- | --- |
+| 1. plain child, then `launchctl kickstart -k` | the guest dies |
+| 2. the same with `AbandonProcessGroup` in the agent's definition | the guest survives |
+| 3. `tart run` in its own session and process group | likely survives a restart that kills by process group; not certain |
+| 4. `bootout` then `bootstrap` of the agent | harsher than a restart: unknown |
+| 5. `tart run` as its own transient launchd job | survives; one more thing registered with launchd, to be removed with the guest |
+
+The design's first choice is **3**, because it needs no change to the worker's own agent and registers nothing; then **2**; then **5**. Whichever A-17 shows to work is written into [contracts/worker-cli.md](./contracts/worker-cli.md) and proved again by C-16. Until then the method must be read as: *a worker restart may end the guests it started*, and the worker's own update waits for running guests as it does for containers (FR-023), so no job is lost to an update either way.
+
+With the runner detached (R8) and the guest outliving the worker, a restarted worker finds the guest by its name in `tart list`, adopts it, and waits for it to stop.
 
 ## R10 — Verification inside the guest
 
@@ -183,13 +219,36 @@ On the server this is the one place a method brings its own judgement: `judge(of
 
 What is not claimed: the facts come from programs in an image the owner chose; they show an honest image is what it says.
 
-## R11 — Isolation, and the open point
+## R11 — Isolation: the network is settled by the evaluation
 
-The guest is started with one fixed argument list — no `--dir`, no `--net-host`, no bridged network, no exposed port, no socket, no disk option — asserted by a test over the exact argument list and a deny-list. No folder, clipboard, credential or device of the Mac is given.
+The guest is started with one fixed argument list — no `--dir`, no `--net-host`, no bridged network, no exposed port, no socket, no disk option — asserted by a test over the exact list and a deny-list. No folder, clipboard, credential or device of the Mac is given.
 
-**The open point (D7), unchanged in substance.** T-18: with the default network a job can reach whatever the Mac binds on all interfaces. Tart's FAQ says Softnet prevents it; Softnet's own README, as read on 2026-12-25, permits the bridge's gateway. A-12 decides, with three outcomes: (1) not reachable with Softnet → Softnet is required, and its one-time privileged setup is documented with what it grants; (2) reachable but stopped by a block rule that leaves the guest's network working → the rule joins the fixed list; (3) reachable and not stoppable → **back to the owner** with the listeners found, to accept a stated residual exposure for a trusted repository or to stop. The worker never runs `sudo` and never decides this by itself.
+**Reported (A-12), from inside a guest:**
 
-The image's own defaults (T-11: a known password, SSH on) are reachable from the Mac itself and, per the above, perhaps from another guest; accepted only for a trusted repository, and stated in the documentation.
+| Destination | Default network | `--net-softnet` | `--net-softnet --net-softnet-block=@host` |
+| --- | --- | --- | --- |
+| The Mac, by the guest's gateway address | reached | **reached** | not reached |
+| The Mac, by its home-network address | reached | not reached | not reached |
+| A device on the home network (`<node>:8006`) | reached | not reached | not reached |
+| Another guest | not reached | not reached | not reached |
+| GitHub | yes | yes | **only with a public DNS server set in the guest** |
+
+So **the offering REQUIRES `--net-softnet --net-softnet-block=@host`**, both, always. The default network reaches the Mac and everything around it; Softnet alone still reaches the Mac by the gateway address (as its own README had said, against Tart's FAQ — T-18). Softnet takes a new subnet at each run, so the block names `@host` and never an address.
+
+**DNS.** With `@host` blocked the guest cannot use the Mac as its resolver. **The DNS servers are set in the image, by the operator, when it is prepared** (`networksetup -setdnsservers <service> <servers>` in `running-man-macos`): which servers is the operator's choice, it is set once, and nothing is passed at boot — a setting applied at boot would be one more command run in every guest, with a value that came from outside it. The check **measures** it: from inside the probe guest, `github.com` must resolve and `https://github.com` must answer. A guest that cannot resolve is refused `guest_dns_unavailable` with the fix named.
+
+**Held without it, by data and not by configuration.** At every check (never per launch) the method proves the block the way the engine-runners design proves its own: the worker opens a listener on an unused port of the Mac, on all its addresses, and tells the probe guest — as fixed-shape arguments, an address and a port — to send one random word to the guest's gateway address and to the Mac's home-network address. **The word must not arrive.** One listener serves both this probe and any other method's on the same host. Outcomes:
+
+| Measured | The offering |
+| --- | --- |
+| Softnet not installed, or not usable by this account | not launchable: `softnet_missing` — "Softnet is not installed, or cannot be used by this account" |
+| The word arrives | held: `host_reachable_from_guest` — the rule is broken on this Mac; nothing starts by this method |
+| The word does not arrive, GitHub answers | launchable |
+| The probe could not run | held: the check is incomplete |
+
+Softnet's own set-up is a security matter for the owner and is recorded in [plan.md](./plan.md): it made its binary root-owned and setuid, and running it set the DHCP lease time to 600 s. The worker never installs it and never uses `sudo`.
+
+The image's own defaults (T-11: a known password, SSH on) are reachable from the Mac itself; another guest was not reached in any mode. Accepted for a trusted repository, and stated in the documentation. No IPv6 neighbour answered in the evaluation; IPv6 is not otherwise examined.
 
 ## R12 — Not in scope, and what each would need
 
@@ -201,13 +260,28 @@ The image's own defaults (T-11: a known password, SSH on) are reachable from the
 
 ## R13 — Sleep
 
-A guest is a process of the Mac and stops running when the Mac sleeps. What the job, the runner's connection to GitHub and the guest's clock do across a sleep is **UNVERIFIED** (A-11). The design assumes the worst and already has the answer from 004: after a wake the worker reconciles before anything starts; a guest whose runner GitHub has dropped is removed and its job recorded as interrupted, never re-run. The documentation tells the owner what the evaluation found, and how to keep a Mac awake while it lends (`caffeinate`, or the power settings) if that is what they want — Running Man changes no power setting itself.
+**Could not be measured** (A-11): the owner does not want the Mac put to sleep. The design keeps its assumption of the worst and 004's answer to it: after a wake the worker reconciles before anything starts; a guest whose runner GitHub has dropped is removed and its job recorded as interrupted, never re-run. The documentation says plainly that sleep with a macOS guest is **unproven**, and that a Mac lending macOS runners should be kept awake by its owner's own power settings — Running Man changes none.
 
 ## R14 — Deferred, to be filed as issues
 
 - A cache between jobs (R12).
 - Per-offering "Last check" on the host card (already deferred by issue #59).
-- Reconciliation per method, so that a stopped container engine does not stop macOS starts on the same Mac (deferred by issue #59; it matters most here).
-- A Mac with no container engine at all offering macOS only (deferred by issue #59).
+- Xcode in the image as a documented path, for an operator who needs it (out of scope by the owner's decision).
+- What sleep does to a guest, measured (A-11 was not).
 - An image the owner builds (option (c)) as a documented path.
 - The Rust worker's port of the method (R3).
+
+## R15 — What the evaluation reported, and what stays unproven
+
+The record is [evidence/tart-evaluation.md](./evidence/tart-evaluation.md); every value is **REPORTED by the operator; not verified by us**. What it settled of R1: T-06 (Tart 2.43.0; its formula also installs Softnet 0.26.0), T-16 (two guests; the third refused), T-18 (see R11), T-22 (runner and agent present in the base image), most of T-23. What it changed in the design: the ceiling is a constant 2 with the licence's purposes as a standing constraint (R5); the image is the base image and Xcode is out (R4); the two-minute ticket stays (R9); the memory rule has a worked example and uses configured memory (R6); the network flags are required and proved by data (R11); the runner is detached in the guest and the outcome is never an exit code (R8).
+
+**Still unproven**, in the order it matters:
+
+1. A real job, end to end, with the runner detached in the guest — **A-16, pending**.
+2. A guest and its job across a worker restart — **A-17, pending**.
+3. The licences of what the base image contains — **open, the owner's to answer** (A-03, second half).
+4. The Softnet block proved by data (a word that must not arrive) rather than by a refused connection — designed (R11), first run at C-01.
+5. Sleep — **not measured** (A-11); see R13.
+6. A real job through the worker itself — the live acceptance, section C.
+
+Xcode is no longer on this list: it is out of scope.

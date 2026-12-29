@@ -8,7 +8,7 @@ In the poll's `offerings`, when — and only when — measurement on the host sa
 
 ```json
 { "os": "macos", "arch": "arm64", "method": "tart-vm", "max": 1, "measuredAgoMs": 0,
-  "evidence": { "tart": "<version>", "image": "running-man-macos", "imageOs": "darwin", "session": "ok", "guestsRunning": "0" } }
+  "evidence": { "tart": "<version>", "softnet": "<version>", "image": "running-man-macos", "imageOs": "darwin", "session": "ok", "guestsRunning": "0", "diskFreeGb": "<n>" } }
 ```
 
 - `max` is `min(the owner's number, the ceiling)` ([research R5](../research.md)).
@@ -31,11 +31,15 @@ In the poll's `offerings`, when — and only when — measurement on the host sa
 | `facts.macos.guest` | the measurements of [macos-verification.md](./macos-verification.md): `productName`, `productVersion`, `buildVersion`, `unameS`, `unameM`, `hwOptionalArm64`, `procTranslated`, `hvVmmPresent`, `hardwareIdHash`, `sharedMounts`, `runnerMagic`, `runnerVersion` |
 | `facts.macos.vm` | `{ name, running }` |
 
+Plus, at a check only, `facts.macos.network`: `{ softnet: version or null, hostWord: "arrived" | "not_arrived" | "not_measured", dns: "resolved" | "failed", github: "reached" | "not_reached" }`. `arrived` refuses with `host_reachable_from_guest`; a missing tool with `softnet_missing`; `failed` with `guest_dns_unavailable`; `not_measured` leaves the check incomplete.
+
+`container_exited` for this offering always carries an unknown exit code: the outcome is never an exit status ([research R8](../research.md)).
+
 The server judges them in `judge(offering, facts)`; a refusal answers the claim with `refused` and the codes, as for a container. The facts are kept with the runner's record.
 
 ## 4. Launch
 
-`start` as today, with `offering: "macos/arm64/tart-vm"` and a `launchExpiresAt` that reflects this offering's longer ticket ([research R9](../research.md)). The worker claims **after** the guest is ready and measured. Events are today's: `declined` (with `local_limit` for the ceiling and for memory), `start_failed`, `container_started` (the `containerId` is the guest's name — an opaque instance id), `container_exited`, `cleanup`.
+`start` as today, with `offering: "macos/arm64/tart-vm"` and the ordinary two-minute `launchExpiresAt` ([research R9](../research.md)). The worker claims **after** the guest is ready and measured. Events are today's: `declined` (with `local_limit` for the ceiling and for memory), `start_failed`, `container_started` (the `containerId` is the guest's name — an opaque instance id), `container_exited`, `cleanup`.
 
 ## 5. Inventory
 

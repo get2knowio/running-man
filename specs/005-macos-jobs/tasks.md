@@ -1,64 +1,75 @@
 # Tasks: macOS Jobs — One More Offering of a Host
 
-> **Revised on 2026-12-29 onto hosts and offerings.** Every box is unchecked: nothing of this feature is built, and nothing has been run on a Mac. The tasks of the first text that re-keyed capacity, added columns and settings, or changed the worker's loop are gone — 008 and issue #59 did that work.
+> **Revised on 2026-12-29 onto hosts and offerings, and again the same day for the evaluation's report.** Increment A's boxes are ticked where the operator **reported** the row as carried out (reported, not verified by us — [evidence/tart-evaluation.md](./evidence/tart-evaluation.md)). Nothing of the product is built. Xcode is out of scope.
 
-**Order**: A before everything. B and C after A reads GO, in parallel. Then D, then E.
+**Order**: A before everything. B's first tasks (T020, T021) wait on A-16 and A-17; nothing of B is merged before A-15 reads GO. Then C, then D.
 
 ## Increment A — The evaluation on the owner's Mac (no product code)
 
-Carried out from [quickstart.md](./quickstart.md) section A, recorded in [evidence/tart-evaluation.md](./evidence/tart-evaluation.md).
+- [x] T001 A-01 The Mac, and Tart installed — reported
+- [x] T002 A-02 The installed version and the licence shipped with it — reported
+- [ ] T003 A-03 The licence answers (**blocking**) — Tart's: reported fine. **Open: the licences of what the base image contains — the owner's**
+- [x] T004 A-04 Apple's sentence, and the measured number of guests — reported: two; the purposes as in FR-027
+- [x] T005 A-05 The image pulled: time, disk, its settings — reported, for `macos-tahoe-base`
+- [x] T006 A-06 A guest measured from inside — reported (Xcode not measured; out of scope)
+- [x] T007 A-07 Clone and start times, three times — reported
+- [x] T008 A-08 Disk per guest; clean teardown; nothing of the owner's pruned — reported
+- [x] T009 A-09 Memory of an idle and a working guest — reported
+- [x] T010 A-10 Delivery by standard input: intact, and in no log — reported
+- [ ] T011 A-11 Sleep — **not measured**: the owner does not want the Mac put to sleep. Stays unproven; the documentation says so
+- [x] T012 A-12 What a guest can reach, on each network option — reported
+- [x] T013 A-13 A guest across the end of the process that started it — reported
+- [x] T014 A-14 Clean up — reported
+- [ ] T015 A-15 GO or NO-GO (**blocking**) — **the owner's, open**
+- [x] T016 The design revised for what was reported ([research R15](./research.md))
+- [ ] T017 A-16 A real job with the runner detached inside the guest (**blocking**) — **pending**
+- [ ] T018 A-17 A guest and its job across a worker restart, five variants (**blocking**) — **pending**
 
-- [ ] T001 A-01 The Mac, and Tart installed
-- [ ] T002 A-02 The installed version and the licence shipped with it
-- [ ] T003 A-03 The licence answers, by a named person (**blocking**)
-- [ ] T004 A-04 Apple's sentence, and the measured number of guests (**blocking**)
-- [ ] T005 A-05 The image pulled: time, disk, its settings (**blocking**)
-- [ ] T006 A-06 A guest measured from inside: macOS, arm64, not translated, a virtual machine, not the Mac, no share, an ARM64 runner, the agent (**blocking**)
-- [ ] T007 A-07 Clone and start times, three times
-- [ ] T008 A-08 Disk per guest; clean teardown; nothing of the owner's pruned
-- [ ] T009 A-09 Memory of an idle and a working guest
-- [ ] T010 A-10 Delivery by standard input: intact, and in no log (**blocking**)
-- [ ] T011 A-11 Sleep
-- [ ] T012 A-12 What a guest can reach, on each network option (**blocking**)
-- [ ] T013 A-13 A guest across the end of the process that started it
-- [ ] T014 A-14 Clean up
-- [ ] T015 A-15 GO or NO-GO, with the constants it fixes (**blocking**)
-- [ ] T016 Replace every UNVERIFIED of [research.md](./research.md) R1 by what was measured; correct any decision the measurements contradict, and say so in the record's section 5
+**Checkpoint**: A-15 GO, A-16 and A-17 recorded, T003 answered. Otherwise stop.
 
-**Checkpoint**: GO recorded. Otherwise stop.
+## Increment B — The `tart-vm` method on the launch-method seam
 
-## Increment B — The offering on the server
+Files: `shared/offerings.ts`, `shared/macos.ts`, `src/core/offerings.ts`, `worker/methods/tart-vm.ts`, `worker/methods/tart-scripts.ts`, `worker/probe-listener.ts`, `worker/methods/index.ts`. Every test uses the recording command runner (`worker/testing.ts`) or the stand-in; no Mac is needed. The seam is `worker/method.ts`; nothing in `worker/loop.ts` or on the server is to learn the word "tart".
 
-- [ ] T020 Add the row `macos/arm64/tart-vm` to `shared/offerings.ts` with its labels and launch ticket; reserve `macOS` and `tart-vm`; tests: `confusable()` empty, the label table of FR-011 in both directions, a host label equal to a reserved one refused
-- [ ] T021 [P] `shared/macos.ts`: `MacosGuestFacts`, `evaluateMacos` (pure), one test row per refusal code of `contracts/macos-verification.md`, a missing fact fails
-- [ ] T022 `judge()` in `src/core/offerings.ts` uses it for this offering; claim and check tests with stand-in facts: refused before any registration; three equal refusals hold the offering only
-- [ ] T023 [P] Hold and refusal sentences for the new codes; snapshot test that each is distinct (SC-006)
-- [ ] T024 Integration, stand-in host reporting both kinds: Start each; the host's maximum across both; the offering's own maximum refused above the reported ceiling; Drain one; engine away holds Linux only; `macos-latest` never appears in any label set
-- [ ] T025 [P] Frontend: the offering's card with a measured macOS version and runner version; no new component
+**First, from the proof rows (these two tasks wait on A-16 and A-17):**
 
-## Increment C — The launch method in the worker
+- [ ] T020 From A-16: fix `LAUNCHER` in `worker/methods/tart-scripts.ts` as one constant text — read one line from standard input, export it for the runner only, start the supervisor detached by the way A-16 showed to work (expected: `nohup` in its own session), the supervisor running `./run.sh` and then shutting the guest down, print `started` or `failed`. Record in [research R8](./research.md) which way was shown and replace "provisional". Test: the text contains no interpolation; a snapshot test pins it
+- [ ] T021 From A-17: fix how `tart run` is started (`guestStart()` in `worker/methods/tart-vm.ts`; expected: its own session and process group, standard streams to a file under the worker's state directory that never holds a secret). Record in [research R9](./research.md) and `contracts/worker-cli.md`; if only `AbandonProcessGroup` works, the agent's definition in `worker/service.ts` changes and its test with it
 
-- [ ] T030 `worker/methods/tart-vm.ts` skeleton implementing `LaunchMethod`; registered in `worker/methods/index.ts`; reports the offering only from measurement (`tart --version`, `tart get <image>`, the session); tests with the recording command runner for: tool missing, image missing, image not macOS, session locked
-- [ ] T031 `place`: the ceiling counting every running guest of any owner, and the memory rule; table tests with measured numbers; declines with the numbers
-- [ ] T032 The guests' ledger: written before clone, removed after delete; ownership tests including a look-alike name
-- [ ] T033 `ready`: clone, run detached, wait for the agent within the deadline, measure inside; tests: never answers → removed, nothing claimed; stopped midway → removed; measurement refused → removed
-- [ ] T034 `run`: the fixed launcher with the configuration on standard input; the leak test — the value appears in exactly one place, the standard input of one call, and in no argument list, environment, log line, event, ledger or evidence
-- [ ] T035 The exact-argument-list test and the deny-list of `contracts/worker-cli.md` §2
-- [ ] T036 `list`, `remove`, `removeInstance`, `wait`, `job`, `sweep`; inventory with the owner's guests reported as unrecognised and untouched
-- [ ] T037 The real loop with this method and the container method together (as `worker/two-offerings.test.ts` does with the stand-in): both started, the machine's maximum across both, a restart adopts a running guest, a sleep reconciles
-- [ ] T038 [P] `protocol/host-lifecycle/` vectors for the offering's report and its declines
+**The offering on the server:**
 
-## Increment D — The owner's commands, documents, workflows
+- [ ] T022 Add the row `macos/arm64/tart-vm` to `shared/offerings.ts` (labels `macOS`, `ARM64`, `tart-vm`; no `launchTtlMs`); reserve `macOS` and `tart-vm`; tests: `confusable()` empty, the label table of FR-011 both ways, a host label equal to a reserved one refused, `macos-latest` in no label set
+- [ ] T023 [P] `shared/macos.ts`: `MacosGuestFacts`, `MacosNetworkFacts`, `evaluateMacos` (pure). One test row per refusal: not macOS, not arm64, translated, not a virtual machine, the Mac's own hardware identity, a share present, runner not ARM64, agent absent, `softnet_missing`, `host_reachable_from_guest`, `guest_dns_unavailable`; a missing fact fails; `hostWord: "not_measured"` leaves the check incomplete
+- [ ] T024 `judge()` in `src/core/offerings.ts` uses it; claim and check tests with stand-in facts: refused before any registration; three equal refusals hold this offering only; a `container_exited` with an unknown exit code is settled from GitHub's record, for a finished, a failed and a cancelled job (FR-030)
+- [ ] T025 [P] Hold and refusal sentences for the new codes; test that each is distinct (SC-006)
+
+**The method in the worker** (each task names the member of `LaunchMethod` it implements):
+
+- [ ] T026 `measure({ purpose: "poll" })` and `offerings()`: `tart --version`, `softnet` present, `tart get running-man-macos --format json`, the login session, `df` for free disk (20 GB per guest allowed, else `max` lowered and the reason said); the offering is reported only when all were measured; `max = min(the owner's number, 2)`. Tests: tool absent → no offering, no error; image absent → offered as not launchable with the reason; Softnet absent → `softnet_missing`
+- [ ] T027 `worker/probe-listener.ts`: listen on an unused port on all addresses, hand out one random word, say whether it arrived within a bound, close. Injected clock and socket factory; tests: arrives, does not arrive, port taken
+- [ ] T028 `measure({ purpose: "check" })`: a probe guest (clone, start, wait, the measurement script, the probe script sending the word to the gateway address and to each of the Mac's addresses, `github.com` resolved and reached), removed in every outcome. Tests over the recorded calls: the address and port are validated shapes and the only values on a command line; arrived → `host_reachable_from_guest`; not run → incomplete
+- [ ] T029 `place`: `CEILING = 2` counting every running guest of any owner; the memory rule of [research R6](./research.md) with **configured** sizes, never resident ones. Table test with the reported numbers: 36 GB, engine 23.6 GiB, 8 GB guests → first allowed, second declined with "43.6 GB needed of 36"; engine 16 GiB → second allowed; no engine → two allowed; Linux runners bounded at 4 GB × 2 → second allowed
+- [ ] T030 The guests' ledger (`running-man-<runner id>`): written before clone, removed after delete; ownership tests including a look-alike name and a guest of the owner's
+- [ ] T031 `ready`: clone (`TART_NO_AUTO_PRUNE=1`), `guestStart()` with exactly `--no-graphics --no-audio --no-clipboard --net-softnet --net-softnet-block=@host`, wait for the agent at most 90 s on the injected clock, measure inside. Tests: never answers → removed, nothing claimed, the time said; stopped midway → removed; refused → removed; "exceeds the system limit" mapped to the ceiling's reason
+- [ ] T032 `run({ jitConfig })`: `tart exec -i <vm> /bin/bash -c LAUNCHER` with the configuration on standard input; `started` → returns; `failed`, nothing, or a non-zero status → a failed start with that word. The leak test: the value appears in exactly one place — the standard input of one call — and in no argument list, environment, log line, event, ledger, file or evidence
+- [ ] T033 `wait` and `list`: a runner has ended when its guest is no longer running in `tart list`; the exit is reported as unknown, always. `job()`: `tart exec <vm> /usr/bin/pgrep -x Runner.Worker` → running / none; no answer → unknown, and unknown declines a retire. Tests for each, and that no code path reads an exit status as an outcome
+- [ ] T034 `remove`, `removeInstance`, `sweep`, `leftovers`: stop and delete; a guest with no claimed runner is removed at reconciliation; the owner's guests are reported as unrecognised and never touched
+- [ ] T035 The exact-argument-list test and the deny-list of `contracts/worker-cli.md` §2, over every call the method can make
+- [ ] T036 Register in `worker/methods/index.ts`. The real loop with this method (recorded commands) and the container method together, as `worker/two-offerings.test.ts` does with the stand-in: both started; the machine's maximum across both; the engine stopped → macOS goes on (`unable: ["docker-container"]`); `tart` failing → Linux goes on; a worker restart adopts a running guest by name and waits for it; no second registration
+- [ ] T037 [P] `protocol/host-lifecycle/` vectors for the offering's report, its facts and its declines
+- [ ] T038 [P] Frontend: the offering's card with the measured macOS and runner versions; no new component
+
+## Increment C — The owner's commands, documents, workflows
 
 - [ ] T040 `limit --offering <key>`, `macos image`, `check --probe`, `check --macos-image`; CLI tests
-- [ ] T041 [P] `docs/macos-jobs.md`: what the owner installs and accepts, the image and its update routine, labels and `macos-latest`, the warning for a Mac with both kinds, sleep, what is not covered (signing, caches)
-- [ ] T042 [P] `docs/proof-workflow/running-man-macos.yml` and `running-man-macos-isolation.yml`
+- [ ] T041 [P] `docs/macos-jobs.md`: what the offering is for (FR-027, in the owner's reported words); what the owner installs and accepts (Tart; Softnet's setuid program and the DHCP lease — [plan.md](./plan.md)); the image, `--concurrency`, DNS in the image, its update routine; disk and memory with the worked example; labels and `macos-latest`; a Mac with both kinds; sleep unproven; what is not covered (Xcode, signing, caches)
+- [ ] T042 [P] `docs/proof-workflow/running-man-macos.yml` and `running-man-macos-isolation.yml` (the second tries the Mac by gateway and by address, and a device on its network, and must fail to reach each)
 - [ ] T043 `docs/hosts.md`, `docs/mac-worker.md`, `docs/capacity.md` updated; docs test green
 - [ ] T044 File the issues of [research R14](./research.md)
 
-## Increment E — Live acceptance and polish
+## Increment D — Live acceptance and polish
 
-- [ ] T050 [quickstart.md](./quickstart.md) section C, C-01 to C-15, with redacted evidence saved and [evidence/README.md](./evidence/README.md) filled
-- [ ] T051 Replace the provisional constants (launch ticket, reserve) by the measured ones, with a test for each
+- [ ] T050 [quickstart.md](./quickstart.md) section C, C-01 to C-17, with redacted evidence saved and [evidence/README.md](./evidence/README.md) filled
+- [ ] T051 Revisit the constants against what the acceptance measured (90 s ready bound, 4 GB reserve, 20 GB disk per guest), with a test for each
 - [ ] T052 `bun scripts/scan-evidence.ts specs/*/evidence` clean
 - [ ] T053 Release note: first paragraph says what a Mac with both kinds changes for a workflow that names only the host's label

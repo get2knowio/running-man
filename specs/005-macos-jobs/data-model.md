@@ -21,7 +21,7 @@ If building finds the facts do not fit where a container's do, that is raised be
 ```ts
 // shared/offerings.ts — the one new row
 { key: "macos/arm64/tart-vm", os: "macos", arch: "arm64", method: "tart-vm",
-  labels: ["macOS", "ARM64", "tart-vm"], platform: "darwin/arm64", launchTtlMs: /* from A-07; provisional */ 10 * 60_000 }
+  labels: ["macOS", "ARM64", "tart-vm"], platform: "darwin/arm64" }   // the ordinary two-minute launch ticket: no launchTtlMs
 ```
 
 `RESERVED_LABELS` gains `macOS` and `tart-vm`.
@@ -46,4 +46,4 @@ Refusal codes: those of [contracts/macos-verification.md](./contracts/macos-veri
 
 ## 4. States
 
-A macOS runner has the states of every runner. The one difference is before `claimed`: the time between `requested` and the claim includes making the guest ready, which is why this offering's launch ticket is longer.
+A macOS runner has the states of every runner. The one difference is before `claimed`: the time between `requested` and the claim includes making the guest ready (reported: about half a minute), within the ordinary two-minute ticket. Its exit code is always recorded as unknown ([research R8](./research.md)).
