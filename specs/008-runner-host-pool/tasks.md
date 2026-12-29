@@ -419,3 +419,15 @@ Coverage after the fixes: 70 of 70 functional requirements and 23 of 23 success 
 
 Still open, and not resolvable by analysis: the owner's three decisions (spec, "Open decisions for the owner"). Increment B's first task stops without them.
 
+## Phase: Several offerings on one host (issue #59), as built
+
+Contract: [contracts/several-offerings.md](./contracts/several-offerings.md).
+
+- [x] T201 Per-offering checks in `hosts.last_check` (`also`), `launchGate`, `offeringToCheck`, `recordCheck` (`src/core/reconcile.ts`, `src/core/preflight.ts`, `src/core/dispatch.ts`); no migration
+- [x] T202 The engine verdict holds container offerings only (`usesEngine`; `src/core/capacity.ts`, `src/core/reconcile.ts`, `src/core/snapshot.ts`)
+- [x] T203 `confusable`, `hostOnlyLabels` and the refusal of a confusable offering (`shared/offerings.ts`)
+- [x] T204 The launch-method seam: `worker/method.ts`, `worker/methods/`, the loop made method-agnostic, `ready` before the claim, `sweep`, `KnownOffering.launchTtlMs`
+- [x] T205 Tests: `tests/integration/two-offerings.test.ts` (stand-in host, a registered test offering), `worker/two-offerings.test.ts` (the real loop with `FakeMethod`), `frontend/src/components/OfferingRow.test.tsx`
+- [x] T206 Dashboard: each kind's share and state in the host row; the shared maximum and the per-kind `runs-on` line in the card; nothing changed for a host with one kind
+- [x] T207 Docs: `docs/hosts.md` "A host with more than one kind of runner", `docs/capacity.md`
+

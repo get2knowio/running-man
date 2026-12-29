@@ -195,6 +195,51 @@ The dashboard lists it under jobs waiting, marked **No host offers this**.
 Running Man cannot serve it and cannot move it; change the workflow, or pair a
 host that offers it.
 
+## A host with more than one kind of runner
+
+A host may offer several kinds of runner at once. Each kind (an *offering*: the
+operating system the job sees, the architecture, and how the runner is run) is
+measured by the worker on the machine, and each has its own card inside the
+host's card: its own number to keep ready, Start, Drain and Resume, its own
+state and its own reason when it is held. This release starts one kind per
+machine; the rules below are what a release that adds a second kind relies on,
+and they are tested with a stand-in second kind.
+
+- **One maximum, shared.** The host's maximum (`running-man-worker limit <n>`)
+  bounds all its kinds together: the numbers you ask for may not add up to more.
+  Asking for more is refused, and the refusal says how many the other kinds
+  have. Nothing is divided in advance: a kind you have not started takes
+  nothing from the others.
+- **When the maximum is lowered** on the host, the kind whose number you
+  changed most recently gives way first, one at a time, and none is lowered
+  below one. If even one each is too many, the kinds are served in the order
+  you first set them and the rest wait, saying that the host "allows N in all,
+  and its other offerings have the rest". Raising the maximum raises nothing.
+- **A kind may have a maximum of its own**, reported by the host (a licence
+  limit on virtual machines, say). It caps that kind only.
+- **Drain and Resume on one kind** leave the others serving. **Drain this
+  host** drains them all; **Resume this host** resumes those you had started
+  and that can be started now.
+- **A hold is one kind's.** An image that fails its check, a start that is
+  backing off, a method that cannot place a runner: the other kinds go on. A
+  container engine that is down holds the kinds that are run in a container
+  and no other. Each kind is checked separately, one at a time, before its
+  first start and whenever the host is reconciled with.
+- **Labels.** Every runner of the host carries the host's label and extra
+  labels whatever it runs, so on such a host `[self-hosted, <host label>]`
+  alone can be given to any of its kinds. Name the kind as well:
+  `[self-hosted, <os>, <ARCH>, <method>, <host label>]`. The card shows the
+  line for each kind under "This host only". No two kinds can carry labels that
+  a job could not tell apart: the operating system, architecture and method
+  labels differ, and a release that would add a kind breaking that fails its
+  own tests.
+- **Recovery** asks the host what is really there once, for all its kinds;
+  until it has answered nothing is started for any of them. Counts, savings and
+  the runner list name the kind of every runner.
+
+A worker older than the kind it is asked for declines the start, without
+taking the launch ticket; nothing is started in another way instead.
+
 ## Each host on its own
 
 Every rule of [capacity](./capacity.md) and [recovery](./recovery.md) holds for
