@@ -385,7 +385,7 @@ const LostRects = ({ host, pattern }: { host: ActivityHostView; pattern: string 
 )
 const LostWords = ({ host, n }: { host: ActivityHostView; n: number }) => (
   <>{gaps(host.series.contact).filter(([from, to]) => (to - from) / n > 0.09).map(([from, to]) => (
-    <span key={from} className="act-gap-note" style={{ left: `${(from / n) * 100}%`, width: `${((to - from) / n) * 100}%` }}>out of contact</span>
+    <span key={from} className="act-gap-note" style={{ left: `${(from / n) * 100}%`, width: `${((to - from) / n) * 100}%` }}><span>out of contact</span></span>
   ))}</>
 )
 const EmptyNote = () => <span className="act-plot-note">No record yet for this window — the first points arrive within a minute of upgrading.</span>
@@ -518,15 +518,16 @@ function System({ name, view, pick, a, empty, guide, onKey }: ChartProps & { nam
             </g>
           ))}
         </Svg>
-        {ends.map((end) => <span key={end.host.id} className="act-end" style={{ top: `${end.y}%` }}><i style={{ background: colour(end.host) }} />{end.host.name}</span>)}
+        {ends.map((end) => <span key={end.host.id} className="act-end" style={{ top: `${end.y}%` }}><i style={{ background: colour(end.host) }} /><span title={end.host.name}>{end.host.name}</span></span>)}
       </Chart>
     )
   }
 
   const range = a[name]
-  const count = range.count[n - 1] ?? 0
-  const hot = last(range.hot.map((id, i) => (id === null ? null : i)))
-  const hottest = hot === null ? null : range.hot[hot]
+  // "Now" is the newest point any host has measurements in: the point that is still filling has none until the next poll.
+  const newest = last(range.count.map((count, i) => (count > 0 ? i : null)))
+  const count = newest === null ? 0 : range.count[newest]!
+  const hottest = newest === null ? null : range.hot[newest]
   return (
     <Chart {...shared} title={title}
       legend={<><Key sw="act-sw-line">mean{cpu ? ', by CPUs' : ', by GiB'}</Key><Key sw="act-sw-band">least to most loaded host{peaks ? ' (its peak)' : ''}</Key></>}

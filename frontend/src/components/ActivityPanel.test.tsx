@@ -121,6 +121,13 @@ describe('the activity panel, with every host shown', () => {
   })
 })
 
+describe('the newest point', () => {
+  it('is still filling: the hosts counted as reporting are those of the newest point that has measurements, not of an empty last one', async () => {
+    await show(activityView([{ id: 'a', cpu: (i) => (i === 239 ? null : 0.4), mem: (i) => (i === 239 ? null : 0.5) }, { id: 'b', cpu: (i) => (i === 239 ? null : 0.8), mem: (i) => (i === 239 ? null : 0.5) }]))
+    expect(cap(/^CPU across/)).toContain('mean 60% · highest 80% b · 2 of 2 hosts reporting')
+  })
+})
+
 describe('choosing hosts', () => {
   it('lists every host with what it is, and opens with the keyboard already in the list', async () => {
     await show(activityView(FIVE))
