@@ -73,7 +73,7 @@ describe('a host as one row', () => {
       })],
     }))
     const text = within(row('Build Mac'))
-    expect(row('Build Mac')).toHaveTextContent('paired · macOS · arm64')
+    expect(row('Build Mac')).toHaveTextContent('Runs Linux ARM64 Docker · on macOS · paired')
     expect(row('Build Mac')).toHaveTextContent('label running-man-mac · extra labels + team-ci')
     expect(text.getByText('1 starting, 1 busy, 1 idle of 4')).toBeInTheDocument()
     expect(text.getByText('busy')).toHaveClass('status-busy')
@@ -100,16 +100,28 @@ describe('a host as one row', () => {
 
   it('a host whose worker is too old to say what system it runs on has the short facts in its row, whole, and the explanation inside', () => {
     show(snapshot({ hosts: [hostView({ os: null, worker: { version: '0.5.0', match: false, supported: true } }), linuxHost()] }))
-    expect(row('Build Mac').querySelector('.host-kind')!.textContent).toBe('Runner host · paired · macOS · arm64')
+    expect(row('Build Mac').querySelector('.host-kind')!.textContent).toBe('Runs Linux ARM64 Docker · on macOS · paired')
     expect(row('Build Mac')).not.toHaveTextContent('too old to say')
     expect(details('Build Mac').querySelector('.host-body')).toHaveTextContent('Shown as macOS (its worker is too old to say): a worker older than 0.6.0 ran only on macOS and does not report the system it runs on.')
     expect(details('rack-01').querySelector('.host-body')).not.toHaveTextContent('too old to say')
     // That the row wraps on a phone rather than cutting this off is the stylesheet's: tests/host-row.test.ts.
   })
 
-  it('a host with no architecture on record says so in three words', () => {
-    show(snapshot({ hosts: [hostView({ os: null, architecture: { value: '', source: 'pairing', verifiedAt: 1 } })] }))
-    expect(row('Build Mac').querySelector('.host-kind')!.textContent).toBe('Runner host · paired · macOS · arch not reported')
+  // 0.8.3: the row says what the host's runners are before what the machine is. A Mac's runners are Linux containers.
+  it('a row names the runners a host offers, then the machine, so a Mac does not read as offering macOS runners', () => {
+    show(snapshot({ hosts: [hostView(), linuxHost()] }))
+    expect(row('Build Mac').querySelector('.host-kind')!.textContent).toBe('Runs Linux ARM64 Docker · on macOS · paired')
+    expect(row('Build Mac').querySelector('.host-kind')).toHaveAttribute('title', 'Linux ARM64 Docker · on macOS · paired')
+    expect(row('rack-01').querySelector('.host-kind')!.textContent).toBe('Runs Linux x64 Docker · on Linux · paired')
+  })
+
+  it('a host that offers nothing this release can start says so, and an offering it no longer reports is not counted', () => {
+    show(snapshot({ hosts: [hostView({ offerings: [] })] }))
+    expect(row('Build Mac').querySelector('.host-kind')!.textContent).toBe('Runs no runners offered · on macOS · paired')
+    cleanup()
+    const [offering] = hostView().offerings
+    show(snapshot({ hosts: [hostView({ offerings: [{ ...offering!, withdrawnAt: 5 }] })] }))
+    expect(row('Build Mac').querySelector('.host-kind')!.textContent).toBe('Runs no runners offered · on macOS · paired')
   })
 
   it('names in the row what needs a look, and keeps the warning itself inside', () => {

@@ -173,6 +173,11 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.8.3 from 0.8.2: only the web app changed. A host's row says what
+its runners are before what the machine is, so a Mac reads "Linux ARM64 Docker ·
+on macOS" and no longer as if it offered macOS runners. No migration, nothing
+on the worker interface, and going back is starting 0.8.2 again.
+
 Coming to 0.8.2 from 0.8.1: a patch, with **no migration** — the database stays
 at migration 9, no copy of `DATA_DIR` is needed, and going back is starting
 0.8.1 on the same data. Nothing on the worker interface changed: upgrade the
