@@ -43,7 +43,7 @@ export const OFFLINE_GRACE_MS = 2 * 60 * 1000;
 import { listTargets } from "../db/targets";
 import { placeKey, type Where } from "../github/client";
 import { isSingle, refreshTargets, settleTargets } from "./targets";
-import { listPlace } from "./listing";
+import { listingTrouble, listPlace, placeDeferred } from "./listing";
 /** How long after a runner ends we still look for its job and the job's conclusion. */
 export const CONCLUSION_WINDOW_MS = 5 * 60 * 1000;
 /** The least time between two searches of a repository, however many runners are looked for. */
@@ -288,13 +288,26 @@ export function createReconciler(core: Core) {
     const now = core.clock.now();
     if (host.lastSeenAt === null || now - host.lastSeenAt < OFFLINE_WITHDRAW_MS) return;
     const withdrawn: string[] = [];
+    // A place GitHub refuses or does not answer for is asked about once, by its listing and on the listing's clock,
+    // not once per runner and tick (0.8.2): what cannot be listed cannot be withdrawn either. `false`: not this pass.
+    const answering = new Map<string, boolean>();
+    const answers = async (place: Where): Promise<boolean> => {
+      const key = placeKey(place);
+      const known = answering.get(key);
+      if (known !== undefined) return known;
+      // In trouble and due again: the listing is what is asked, and it alone says the trouble is over.
+      const fine = !placeDeferred(core, place) && (listingTrouble(core, place) === null || (await listPlace(core, place, (answer) => answer.ok)));
+      answering.set(key, fine);
+      return fine;
+    };
     for (const runner of listActiveRunners(core.db, host.id)) {
       if ((runner.state !== "waiting" && runner.state !== "starting") || runner.launchClaimedAt === null) continue;
       if (runner.retireRequestedAt !== null) continue;
       let gone = false;
       if (runner.registrationRetired !== true) {
+        const repo = placeOf(core, runner);
+        if (!(await answers(repo))) continue;
         try {
-          const repo = placeOf(core, runner);
           // The server may have stopped before GitHub's answer to the claim was saved.
           const githubRunnerId = runner.githubRunnerId ?? (await core.github.findRunnerId(repo, runner.name));
           gone = runner.githubRunnerId !== null && (await core.github.getRunner(repo, runner.githubRunnerId)) === null;
@@ -309,6 +322,10 @@ export function createReconciler(core: Core) {
           }
         } catch (error) {
           core.log.warn("retirement", { runnerId: runner.id, outcome: "unknown", error: errorMessage(error) });
+          // The place's listing is asked once: if it fails too, the place is in trouble and waits for its clock.
+          // The other runners of the place are left for the next pass either way.
+          await listPlace(core, repo, (answer) => answer.ok);
+          answering.set(placeKey(repo), false);
           continue;
         }
       }

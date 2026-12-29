@@ -270,3 +270,79 @@ describe("how soon a returning GitHub is noticed", () => {
     expect(waited).toBeLessThanOrEqual(LIST_UNREACHABLE_MAX_MS + TICK_MS);
   });
 });
+
+// 0.8.2. A host out of contact for ten minutes has its idle registrations withdrawn. Before, that asked GitHub about
+// each runner at every tick for as long as GitHub refused or did not answer: 240 times an hour for each.
+describe("withdrawing the idle runners of a host that went away, at a place GitHub refuses or does not answer for", () => {
+  /** The host stops polling; only the server's own ticks pass. */
+  async function away(h: Harness, ms: number) {
+    for (let passed = 0; passed < ms; passed += TICK_MS) {
+      h.clock.advance(TICK_MS);
+      await h.reconciler.tick();
+    }
+  }
+  /** As `meter`, and the question about one runner counted too. */
+  function meterAll(h: Harness) {
+    const asked = meter(h);
+    const one = { get: 0, find: 0 };
+    let failing: (() => Error) | null = null;
+    const get = h.github.getRunner.bind(h.github);
+    const find = h.github.findRunnerId.bind(h.github);
+    h.github.getRunner = async (where, id) => {
+      one.get++;
+      if (failing) throw failing();
+      return get(where, id);
+    };
+    h.github.findRunnerId = async (where, name) => {
+      one.find++;
+      if (failing) throw failing();
+      return find(where, name);
+    };
+    return {
+      counts: asked.counts,
+      one,
+      begin: (error: () => Error) => (asked.begin(error), (failing = error)),
+      end: () => (asked.end(), (failing = null)),
+    };
+  }
+
+  for (const [name, error, every] of [
+    ["GitHub does not answer", noAnswer, LIST_UNREACHABLE_MAX_MS],
+    ["the App cannot see the repository", notFound, LIST_RETRY_MAX_MS],
+  ] as const) {
+    test(`${name}: over an hour the place is asked about on its listing's clock, and each runner a handful of times at most`, async () => {
+      const { h, ids } = await idlePair();
+      const asked = meterAll(h);
+      asked.begin(error);
+      const logged = h.logs.length;
+      await away(h, HOUR);
+
+      // Nothing could be withdrawn, and nothing was given up: the runners are still owed their withdrawal.
+      // Nothing could be withdrawn, and nothing was given up: the runners are still owed their withdrawal.
+      for (const id of ids) expect(getRunner(h.db, id)).toMatchObject({ endedAt: null, registrationRetired: null });
+      const perRunner = asked.one.get + asked.one.find + asked.counts.retire;
+      // One runner is asked about, the place's listing fails, and from then on only the listing is asked.
+      expect(perRunner).toBeLessThanOrEqual(2 * ids.length);
+      expect(asked.counts.list).toBeLessThanOrEqual(HOUR / every + 12);
+      const since = h.logs.slice(logged);
+      expect(since.filter((line) => line.includes("retirement") && line.includes("unknown")).length).toBeLessThanOrEqual(2 * ids.length);
+      expect(since.filter((line) => line.includes("runner_lookup_failed")).length).toBeLessThanOrEqual(HOUR / LIST_LOG_EVERY_MS + 2);
+
+      // GitHub answers again: the withdrawals go through with the next listing.
+      asked.end();
+      await away(h, every + 2 * TICK_MS);
+      for (const id of ids) expect(getRunner(h.db, id)!.registrationRetired).toBe(true);
+      expect(h.github.runners.size).toBe(0);
+    });
+  }
+
+  test("a GitHub that answers is asked exactly as before: each idle runner looked at and withdrawn once", async () => {
+    const { h, ids } = await idlePair();
+    const asked = meterAll(h);
+    await away(h, 11 * MIN);
+    for (const id of ids) expect(getRunner(h.db, id)).toMatchObject({ state: "failed", registrationRetired: true });
+    expect(asked.one.get).toBe(ids.length);
+    expect(asked.counts.retire).toBe(ids.length);
+    expect(h.github.runners.size).toBe(0);
+  });
+});
