@@ -115,7 +115,8 @@ describe("the run of the audit: two accounts, three repositories", () => {
     expect(JSON.stringify(written[0]!.detail)).not.toContain("acme");
     await hosts.pass(10 * MIN);
     expect(widenings(h)).toHaveLength(1);
-    expect((await spend(h)).countingWidenedAt).toBe(h.db.query<{ at: number }, []>("SELECT at FROM cloud_events WHERE type = 'counting_widened'").get()!.at);
+    // The page says a figure rose only where one did.
+    expect((await spend(h)).countingWidenedAt).toBeNull();
   });
 });
 
@@ -159,7 +160,7 @@ describe("the upgrade: a database in which only the first repository was counted
     expect(h.github.variable()).toBe(JSON.stringify(HOSTED.labels));
     const page = await spend(h);
     expect(page.total.valueMicros).toBe(75_000);
-    expect(page.countingWidenedAt).not.toBeNull();
+    expect(page.countingWidenedAt).toBe(h.db.query<{ at: number }, []>("SELECT at FROM cloud_events WHERE type = 'counting_widened'").get()!.at);
   });
 
   test("a budget that was not reached by the wider count still acts when spend reaches it afterwards", async () => {

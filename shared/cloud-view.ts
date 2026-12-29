@@ -337,10 +337,7 @@ export interface SpendView {
    * now, or served earlier with jobs in this period. Each from when Running Man first looked at it, and no earlier.
    */
   counted: Array<{ repository: string; account: string; served: boolean; completeSince: number | null; behindSince: number | null }>;
-  /**
-   * When this installation began to count every repository served: before it, the estimate and the thresholds
-   * recorded were of one repository. Null where one repository is all there ever was, and for a period after it.
-   */
+  /** When every repository began to be counted and the figure of this period rose by it (an upgrade); null where nothing rose. */
   countingWidenedAt: number | null;
   /** What belongs in the total and is not in it. Empty: nothing is known to be missing. */
   missing: SpendMissing[];

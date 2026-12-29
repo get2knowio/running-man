@@ -258,11 +258,17 @@ export function noteCountingWidened(core: Core): void {
 }
 
 /** When every repository began to be counted, and the budgets that this alone carried past their amount in that period. */
-export function countingWidened(core: Pick<Core, "db">): { at: number; period: string; heldBudgets: string[] } | null {
+export function countingWidened(core: Pick<Core, "db">): { at: number; period: string; heldBudgets: string[]; rose: boolean } | null {
   const event = firstCloudEvent(core.db, "counting_widened");
   if (!event) return null;
   const held = event.detail.heldBudgets;
-  return { at: event.at, period: typeof event.detail.period === "string" ? event.detail.period : periodOf(event.at), heldBudgets: Array.isArray(held) ? held.map(String) : [] };
+  return {
+    at: event.at,
+    period: typeof event.detail.period === "string" ? event.detail.period : periodOf(event.at),
+    heldBudgets: Array.isArray(held) ? held.map(String) : [],
+    // Only an upgrade finds minutes that were stored and not counted: adding a second repository raises nothing.
+    rose: typeof event.detail.afterMicros === "number" && event.detail.afterMicros !== event.detail.beforeMicros,
+  };
 }
 
 /** Whether the budget action is withheld for a budget this period because counting more is what reached it. */
@@ -383,7 +389,7 @@ export function buildSpendView(core: Core, period = periodOf(core.clock.now())):
       completeSince: entry.completeSince,
       behindSince: period === current ? entry.behindSince : null,
     })),
-    countingWidenedAt: widened && period <= widened.period ? widened.at : null,
+    countingWidenedAt: widened && widened.rose && period <= widened.period ? widened.at : null,
     missing,
     destinations,
     total: { ...evaluation.total, incomplete: evaluation.total.incomplete || missing.length > 0 },
