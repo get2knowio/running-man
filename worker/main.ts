@@ -36,6 +36,7 @@ import { archOf, collectFacts, measureEngine } from "./facts";
 import { measureIsolation } from "./isolation";
 import { limitPath, readLimit, writeLimit } from "./limits";
 import { CredentialRefused, runLoop } from "./loop";
+import type { MethodFactory } from "./method";
 import { measureCapacity, measureImageUser, readResources, resourcesPath, writeResources } from "./resources";
 import {
   clearStopped,
@@ -103,6 +104,8 @@ export interface Io {
   ask?: (question: string) => Promise<string>;
   /** Waiting, in the lifecycle commands; a test does not wait. */
   sleep?: (ms: number) => Promise<unknown>;
+  /** The launch methods `run` uses (worker/method.ts). The worker's own where nothing is said; a test adds a stand-in. */
+  methods?: readonly MethodFactory[];
 }
 
 export const EXIT = { ok: 0, error: 1, refused: 2, checkFailed: 3 } as const;
@@ -394,6 +397,7 @@ async function run(io: Io, platform: Platform): Promise<number> {
       limit: () => readLimit(io.home),
       resources: () => readResources(io.home),
       install,
+      methods: io.methods,
       // For removal (009): the runner images this worker used, by id.
       onImage: async (imageId) => {
         if (images.has(imageId)) return;
@@ -401,7 +405,7 @@ async function run(io: Io, platform: Platform): Promise<number> {
         await writePrivate(io.home, pulledImagesPath(io.home), { images: [...images] }).catch(() => {});
       },
       // Only `status` reads these; failing to write them must not end the run.
-      onContact: async (ok, text) => {
+      onContact: async (ok, text, running) => {
         await saveLastContact(io.home, { at: Date.now(), ok, message: text }).catch(() => {});
         if (!managed) return;
         if (ok) {
@@ -411,8 +415,8 @@ async function run(io: Io, platform: Platform): Promise<number> {
         // `update` on this machine switched the program: end with an error, so that the service manager starts the new one.
         // Ending removes the runners this worker holds, so it waits until it holds none: no runner is ended for an update (FR-049).
         if (await restartRequested(io.home)) {
-          const listed = await createDocker(io.runner).list();
-          const held = listed.exitCode === 0 ? parseContainerList(listed.stdout).filter((container) => container.state === "running").length : 0;
+          // Of every launch method: a runner that is not a container is not ended for an update either.
+          const held = (await running()) ?? 0;
           if (held > 0) {
             if (!waitingToRestart) out(`Asked to start again on another version. Waiting until this ${platform.noun} holds no runner (${held} now): none is ended for it.`);
             waitingToRestart = true;

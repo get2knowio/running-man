@@ -1,8 +1,12 @@
 /**
  * The `run` command: say what is on this machine and what it offers, then poll, verify, claim, run
- * containers up to this machine's limit, report, clean up. Polling continues while
- * runners are up so that stop and retire can arrive. Containers kept from an
+ * runners up to this machine's limit, report, clean up. Polling continues while
+ * runners are up so that stop and retire can arrive. Runners kept from an
  * earlier process are adopted, never swept away.
+ *
+ * How a runner is started, listed, waited for and removed is its launch method's business
+ * (worker/method.ts): the loop asks the method the offering names, and knows none itself (issue #59).
+ * The machine's one limit counts the runners of every method together.
  */
 import { DEFAULT_SLOTS } from "../shared/capacity";
 import { isValidImageRef, RUNNER_ID_PATTERN, RUNNER_NAME_PATTERN } from "../shared/labels";
@@ -24,20 +28,21 @@ import {
 } from "../shared/protocol";
 import { VERSION } from "../shared/version";
 import { WAKE_EVERY_MS } from "../shared/recovery";
-import { evaluateEngine, evaluateNative, type Facts } from "../shared/verification";
-import { normalizeArch, offeringKey, parseOffering, type OfferingArch } from "../shared/offerings";
+import { evaluateEngine, type Facts } from "../shared/verification";
+import { offeringKey, parseOffering, type OfferingArch } from "../shared/offerings";
 import { isolationSentences, type Isolation } from "../shared/isolation";
-import { capacityRefusal, cpusetFor, DEFAULT_RUNNER_LIMITS, isRootUser, parseCpuset, placeSlot, type RunnerLimits } from "../shared/resources";
+import { DEFAULT_RUNNER_LIMITS, type RunnerLimits } from "../shared/resources";
 import { createBackoff } from "./backoff";
 import { WorkerApiError, type WorkerClient } from "./client";
-import { cpusOf, createDocker, jobProcess, parseContainerList, parseCpusets, parseHeldSlots, parseNetworkList } from "./docker";
-import type { CommandResult, CommandRunner } from "./exec";
-import { collectFacts, measureEngine, measureImageId } from "./facts";
-import { enginePlatform, measureOfferings, PLATFORMS, type Platform } from "./platform";
-import { measureIsolation } from "./isolation";
+import { createDocker } from "./docker";
+import type { CommandRunner } from "./exec";
+import { measureEngine } from "./facts";
+import { PLATFORMS, type Platform } from "./platform";
 import type { Journal } from "./journal";
 import type { Limit } from "./limits";
-import { measureCapacity, measureImageUser, type StoredResources } from "./resources";
+import type { Instance, LaunchMethod, Measurement, MethodFactory, Offered, Placement, RunOutcome } from "./method";
+import { METHODS } from "./methods";
+import type { StoredResources } from "./resources";
 import { createWakeDetector, systemClocks, type WakeClocks } from "./wake";
 
 export interface LoopDeps {
@@ -56,7 +61,8 @@ export interface LoopDeps {
   signal: AbortSignal;
   /** Delay between retries and while waiting for the container to appear. */
   delayMs?: number;
-  onContact?: (ok: boolean, message: string) => void | Promise<void>;
+  /** `running` counts the runners that are up here now, of every method; null when one of them cannot be listed. */
+  onContact?: (ok: boolean, message: string, running: () => Promise<number | null>) => void | Promise<void>;
   onReconciled?: (cause: ReconcileCause) => void | Promise<void>;
   /** Whether runners here can reach each other, each time it has been measured. */
   onIsolation?: (isolation: Isolation) => void | Promise<void>;
@@ -73,10 +79,13 @@ export interface LoopDeps {
   /** How often to look for a sleep; tests make this short. */
   wakeEveryMs?: number;
   random?: () => number;
+  /**
+   * The launch methods of this worker, in the order what they offer is said. `METHODS` where a caller
+   * says nothing; a test adds a stand-in of its own beside it.
+   */
+  methods?: readonly MethodFactory[];
 }
 
-/** `docker run` itself failing, as opposed to the runner inside it. */
-const DOCKER_FAILURE_EXITS = new Set([125, 126, 127]);
 /** In units of `delayMs`: how long before asking again about a kept container that could not be waited for. */
 const REWAIT_UNITS = 5;
 /** In units of `delayMs`: how long the end of a container that is no longer listed may take to be known here. */
@@ -91,37 +100,37 @@ const OUTAGE_RECONCILE_MS = 60_000;
 interface Launch {
   runnerId: string;
   name: string;
+  /** The method that starts, or started, this runner. */
+  method: LaunchMethod;
   stopRequested: boolean;
-  /** `docker run` has been issued and has not returned. */
+  /** The runner has been started and has not ended. */
   containerRunning: boolean;
   /** Its container has been seen: no longer a launch in progress. */
   started: boolean;
   /** Its container is gone, or will never exist: it no longer counts towards the limit. */
   released: boolean;
   /**
-   * The slot chosen for a container that the engine may not list yet. Only that gap is
-   * covered from here; a container that exists says which slot it holds itself.
+   * The place its method chose for a runner that may not be listed yet. Only that gap is
+   * covered from here; a runner that exists says which place it holds itself. Null until one is chosen.
    */
-  slot: number | null;
-  /** The CPUs chosen with that slot: none when there is no CPU limit; null until a slot is chosen. */
-  cpus: number[] | null;
+  placement: Placement | null;
   /** Resolves once the end of its container is in the journal. */
   exitKept: Promise<void>;
   keptExit: () => void;
   done: Promise<void>;
 }
 
-function newLaunch(runnerId: string, name: string, up: boolean): Launch {
+function newLaunch(runnerId: string, name: string, up: boolean, method: LaunchMethod): Launch {
   const { promise, resolve } = Promise.withResolvers<void>();
   return {
     runnerId,
     name,
+    method,
     stopRequested: false,
     containerRunning: up,
     started: up,
     released: false,
-    slot: null,
-    cpus: null,
+    placement: null,
     exitKept: promise,
     keptExit: resolve,
     done: Promise.resolve(),
@@ -140,8 +149,29 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   const readLimit = deps.limit ?? (async (): Promise<Limit> => ({ maxRunners: DEFAULT_SLOTS }));
   const readResources = deps.resources ?? (async (): Promise<StoredResources> => ({ limits: DEFAULT_RUNNER_LIMITS }));
   const launches = new Map<string, Launch>();
-  let engineMeasuredAt: number | null = null;
+  const sleep = (ms: number, abort?: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      if (abort?.aborted) return resolve();
+      const done = () => {
+        clearTimeout(timer);
+        abort?.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      abort?.addEventListener("abort", done);
+    });
   let limitWarning: string | undefined;
+  async function maxRunners(): Promise<number> {
+    const current = await readLimit();
+    if (current.warning && current.warning !== limitWarning) log(`Warning: ${current.warning}`);
+    limitWarning = current.warning;
+    return current.maxRunners;
+  }
+  /** Every way this worker starts a runner. The loop below names none of them. */
+  const methods: LaunchMethod[] = (deps.methods ?? METHODS).map((create) =>
+    create({ runner: deps.runner, env: deps.env, processArch: deps.processArch, platform, now, log, delayMs, signal, maxRunners, resources: readResources, onImage: deps.onImage })
+  );
+  let engineMeasuredAt: number | null = null;
   /** A reconciliation that is owed, and why. */
   type Owed = { cause: ReconcileCause; gapMs: number };
   let owed = { cause: "start", gapMs: 0 } as Owed | null;
@@ -161,46 +191,55 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   /** Asked for after what is being sent was measured, so not answered by it. */
   let askedAgain: { imageRef: string; offering: string | undefined } | null = null;
   let measuring = false;
-  let lastImage: { ref: string; id: string | null; at: number; offering: string | undefined } | null = null;
+  /** The image each method last checked, by method: watched for another image behind the same name. */
+  const lastImages = new Map<LaunchMethod, { ref: string; id: string | null; at: number; offering: string | undefined }>();
   /** What this machine is, as last measured: at the first engine measurement, and at every reconciliation. */
   let hostFacts: Facts["host"] | null = null;
-  /** What this machine offers, and when that was measured. Null until an engine has answered: nothing is then said. */
-  let offered: { set: Array<Omit<OfferingReport, "measuredAgoMs">>; at: number } | null = null;
+  /** What this machine offers, and when that was measured. Null until every method has answered once: nothing is then said. */
+  let offered: { set: Offered[]; at: number } | null = null;
+  /** What each method last measured that it offers. A method that cannot measure now leaves its last answer standing. */
+  const offeredBy = new Map<LaunchMethod, Offered[]>();
   let offeredSaid: string | null = null;
 
   /** The architecture checks are made for where the server names none: the machine's own; ARM64 where it has neither, which that check then refuses. */
   const ownArch = (host: Facts["host"] | null): OfferingArch => (host ? platform.nativeArch(host) : null) ?? "arm64";
 
   /**
-   * The architecture of the offering a command names. Undefined when it names one this worker
-   * cannot run: nothing is then measured or started for it.
+   * The method that starts the offering a command names; the first where a server older than 0.6.0
+   * names none. Undefined when it names one this worker cannot run: nothing is then measured or started for it.
    */
-  function archFor(offering: string | undefined): OfferingArch | null | undefined {
-    if (offering === undefined) return null;
-    const parsed = parseOffering(offering);
-    const arch = parsed ? normalizeArch(parsed.arch) : null;
-    return parsed && parsed.os === "linux" && parsed.method === "docker-container" && arch ? arch : undefined;
+  function methodFor(offering: string | undefined): LaunchMethod | undefined {
+    if (offering === undefined) return methods[0];
+    const parsed = parseOffering(offering.toLowerCase());
+    return parsed ? methods.find((method) => method.method === parsed.method && method.runs(parsed)) : undefined;
   }
 
   /** The complete set, as every poll carries it: the server replaces what it had. Nothing until an engine has answered. */
   function offeringsNow(): { offerings?: OfferingReport[] } {
-    const measured = offered as { set: Array<Omit<OfferingReport, "measuredAgoMs">>; at: number } | null;
+    const measured = offered as { set: Offered[]; at: number } | null;
     if (!measured) return {};
     const measuredAgoMs = Math.max(0, now() - measured.at);
     return { offerings: measured.set.map((offering) => ({ ...offering, measuredAgoMs })) };
   }
 
-  /** What was just measured of the machine and its engine, as the set it offers. An engine that did not answer leaves the last set standing. */
-  function noteOfferings(host: Facts["host"], engine: Facts["engine"], at: number): void {
-    const set = measureOfferings(platform, host, engine);
-    if (set === null) return;
+  /**
+   * What was just measured of the machine and its engine, as the set it offers: what each method offers,
+   * in the methods' order. A method that could not measure (an engine that did not answer) leaves its last
+   * answer standing; until each has answered once nothing is said, because the server takes the set for
+   * complete and withdraws what is missing from it.
+   */
+  async function noteOfferings(host: Facts["host"], engine: Facts["engine"], at: number): Promise<void> {
+    for (const method of methods) {
+      const measured = await method.offerings({ host, engine });
+      if (measured !== null) offeredBy.set(method, measured);
+    }
+    if (methods.some((method) => !offeredBy.has(method))) return;
+    const set = methods.flatMap((method) => offeredBy.get(method)!);
     offered = { set, at };
     const said = set.map((offering) => offeringKey(offering)).join(", ") || "nothing";
     if (said !== offeredSaid) log(`This ${machine} offers: ${said}.`);
     offeredSaid = said;
   }
-  /** The image and its user that were last said in the log. */
-  let imageUserSaid: string | null = null;
   let resourcesProblem: string | undefined;
   /** The last isolation result that was said in the log. */
   let isolationSaid: Isolation["result"] | null = null;
@@ -217,26 +256,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   /** Runners to clean up once their launch has wound down. */
   const cleaning = new Set<string>();
 
-  const sleep = (ms: number, abort?: AbortSignal) =>
-    new Promise<void>((resolve) => {
-      if (abort?.aborted) return resolve();
-      const done = () => {
-        clearTimeout(timer);
-        abort?.removeEventListener("abort", done);
-        resolve();
-      };
-      const timer = setTimeout(done, ms);
-      abort?.addEventListener("abort", done);
-    });
-
   const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-  async function maxRunners(): Promise<number> {
-    const current = await readLimit();
-    if (current.warning && current.warning !== limitWarning) log(`Warning: ${current.warning}`);
-    limitWarning = current.warning;
-    return current.maxRunners;
-  }
 
   /** What each runner is given, for the server to show; nothing when the setting cannot be read. */
   async function perRunner(): Promise<{ perRunner?: RunnerLimits }> {
@@ -247,35 +267,14 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   }
 
   /**
-   * The slot and limits for one container, or why it must not be started. The slots in
-   * use are read from the containers the engine lists, so that a worker that has just
-   * started sees what an earlier one left running.
+   * Where one more runner of this launch's method goes, or why it must not be started. The places other
+   * launches of the same method hold are theirs until they end; the method reads the rest from what is there.
    */
-  async function place(self: Launch): Promise<{ slot: number; limits: RunnerLimits } | { refused: string }> {
-    const { limits, problem } = await readResources();
-    if (problem) return { refused: problem };
-    const limited = limits.cpus !== null || limits.memoryBytes !== null;
-    const capacity = limited ? await measureCapacity(docker) : null;
-    const refusal = capacity && capacityRefusal(limits, await maxRunners(), capacity);
-    if (refusal) return { refused: refusal };
-    const listed = await docker.list();
-    if (listed.exitCode !== 0) return { refused: "the containers already here cannot be listed, so no free slot can be chosen" };
-    const here = parseHeldSlots(listed.stdout);
-    // With a CPU limit, what each container here is really pinned to is asked of the engine: one started
-    // when `--cpus` had another value holds other CPUs than its slot would have now. One the engine does
-    // not answer for (it has just gone, or the engine is in trouble) is taken to hold its slot's CPUs.
-    const pinned = limits.cpus !== null && here.length > 0 ? parseCpusets((await docker.cpusets(here.map((c) => c.containerId))).stdout) : new Map<string, number[]>();
-    // Nothing is awaited between choosing and marking: two launches cannot choose the same.
-    const reserved = [...launches.values()].flatMap((l) => (l.slot !== null && !l.released ? [{ slot: l.slot, cpus: l.cpus }] : []));
-    const slot = placeSlot([...here.map((c) => ({ slot: c.slot, cpus: cpusOf(pinned, c.containerId) })), ...reserved], limits.cpus);
-    if (limits.cpus !== null && (slot + 1) * limits.cpus > capacity!.cpus!) {
-      return {
-        refused: `No CPUs are free for another runner: the next that nobody holds would be CPUs ${cpusetFor(slot, limits.cpus)}, and the container engine has ${capacity!.cpus}. Runner containers already here hold the others.`,
-      };
-    }
-    self.cpus = limits.cpus === null ? [] : parseCpuset(cpusetFor(slot, limits.cpus));
-    self.slot = slot;
-    return { slot, limits };
+  async function place(self: Launch): Promise<{ placement: Placement } | { refused: string }> {
+    return self.method.place({
+      held: () => [...launches.values()].flatMap((l) => (l.method === self.method && l.placement !== null && !l.released ? [l.placement] : [])),
+      hold: (placement) => void (self.placement = placement),
+    });
   }
 
   /** One request; false when it is worth another later. */
@@ -352,26 +351,16 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   }
 
   /**
-   * Removes a runner's containers and networks, found by the mark and removed by
-   * id, and confirms no container is left.
+   * Removes everything of a runner, whichever method made it, and confirms nothing of it is left. Every
+   * method is asked: a record of which one started it would be a memory, and this is asked of what is there.
    */
   async function removeContainers(runnerId: string): Promise<{ removed: boolean; detail?: string }> {
-    let listed = await docker.list(runnerId);
-    if (listed.exitCode !== 0) return { removed: false, detail: `docker ps failed: ${listed.stderr.trim().slice(0, 200)}` };
-    let left = parseContainerList(listed.stdout);
-    if (left.length > 0) {
-      for (const container of left) await docker.remove(container.containerId);
-      listed = await docker.list(runnerId);
-      if (listed.exitCode !== 0) return { removed: false, detail: `docker ps failed: ${listed.stderr.trim().slice(0, 200)}` };
-      left = parseContainerList(listed.stdout);
-      if (left.length > 0) return { removed: false, detail: `${left.length} container(s) still present` };
+    let failed: { removed: false; detail?: string } | null = null;
+    for (const method of methods) {
+      const result = await method.remove(runnerId);
+      if (!result.removed) failed ??= { removed: false, detail: result.detail };
     }
-    // Best effort: a network that stays behind is removed at the next reconciliation.
-    const networks = await docker.networks(runnerId);
-    if (networks.exitCode === 0) {
-      for (const network of parseNetworkList(networks.stdout)) await docker.networkRemove(network.networkId);
-    }
-    return { removed: true };
+    return failed ?? { removed: true };
   }
 
   async function cleanUp(runnerId: string, name?: string, self?: Launch): Promise<void> {
@@ -404,30 +393,41 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
   async function launch(start: StartRunner, self: Launch): Promise<void> {
     const say = (line: string) => log(`${start.name}: ${line}`);
+    const method = self.method;
     log(`Start requested: ${start.name}. Checking this ${machine}...`);
-    const asked = archFor(start.offering);
-    if (asked === undefined) {
-      // Never claimed: GitHub is not asked for a registration nothing here could use.
-      say(`Declined: this worker cannot run ${start.offering!.slice(0, 80)}.`);
-      await report(start.id, { type: "start_failed", reason: "this worker does not run that offering" });
-      return;
-    }
-    const facts = await collectFacts(deps.runner, { imageRef: start.imageRef, env: deps.env, processArch: deps.processArch, platform, arch: asked ?? undefined });
-    const arch = asked ?? ownArch(facts.host);
-    const evaluate = (measured: Facts) => evaluateNative(arch, measured);
-    for (const reason of evaluate(facts).reasons) say(`  refused (${reason.code}): ${reason.message}`);
+    const measurement = await method.measure({ offering: start.offering, imageRef: start.imageRef, purpose: "launch" });
+    const { facts, verdict } = measurement;
+    for (const reason of verdict.reasons) say(`  refused (${reason.code}): ${reason.message}`);
     if (self.stopRequested) return say("Stopped before launch.");
     // Looked at again: a first image pull takes minutes, in which the owner can lower
     // the limit, and a count the engine did not give is not a count below it.
-    let placed: { slot: number; limits: RunnerLimits } | null = null;
-    if (evaluate(facts).pass) {
+    let placed: { placement: Placement } | null = null;
+    if (verdict.pass) {
       const [limit, present] = [await maxRunners(), await occupying()];
       if (present === null || present.size > limit) return decline(start, limit, present === null);
       // Before the claim as well: this machine knows its own limits, and a claim costs a GitHub
-      // registration. The slot chosen here is held by this launch until it ends.
+      // registration. The place chosen here is held by this launch until it ends.
       const chosen = await place(self);
       if ("refused" in chosen) return declineLimits(start, chosen.refused);
       placed = chosen;
+      // A method that needs time to make its runner ready does so now: the launch secret is asked for only
+      // once there is something to hand it to, and GitHub is asked for nothing that never comes up.
+      if (method.ready) {
+        const stopped = new AbortController();
+        const watching = setInterval(() => (self.stopRequested || signal.aborted) && stopped.abort(), Math.min(delayMs, 250));
+        let unready: string | null;
+        try {
+          unready = await method.ready({ runner: { id: start.id, name: start.name }, hostId: deps.hostId, measurement, placement: chosen.placement, stopped: stopped.signal, deadline: start.launchExpiresAt });
+        } finally {
+          clearInterval(watching);
+        }
+        if (self.stopRequested) unready ??= "stopped before it was ready";
+        if (unready !== null) {
+          await removeContainers(start.id);
+          self.released = true;
+          return declineLimits(start, `could not be made ready: ${unready}`);
+        }
+      }
     }
 
     // Claim even after a local refusal: the server decides and records the reason.
@@ -440,16 +440,15 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
     const { jitConfig } = claimed;
     const imageId = facts.image.id;
-    if (!imageId || claimed.imageId !== imageId || !evaluate(facts).pass) {
+    if (!imageId || claimed.imageId !== imageId || !verdict.pass) {
       await report(start.id, { type: "start_failed", reason: `the claim did not match what this ${machine} verified` });
       return cleanUp(start.id, start.name, self);
     }
 
-    const network = self.stopRequested ? null : await docker.networkCreate(start.id);
-    if (network && network.exitCode !== 0) {
-      const reason = `docker network create: ${network.stderr.trim() || `exit code ${network.exitCode}`}`;
-      say(`The container could not be started: ${reason}`);
-      await report(start.id, { type: "start_failed", reason: reason.slice(-400) });
+    const unprepared = self.stopRequested ? null : await method.prepare(start.id);
+    if (unprepared !== null) {
+      say(`The container could not be started: ${unprepared}`);
+      await report(start.id, { type: "start_failed", reason: unprepared.slice(-400) });
       return cleanUp(start.id, start.name, self);
     }
     if (self.stopRequested || !placed) {
@@ -458,31 +457,30 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
 
     say("Verified. Starting the container.");
-    let result: CommandResult | null = null;
+    let result: RunOutcome | null = null;
     self.containerRunning = true;
-    const running = docker
-      // The platform is the one measured for this launch; the slot and limits are this host's own.
-      .runRunner({ name: start.name, runnerId: start.id, hostId: deps.hostId, imageId, jitConfig, platform: enginePlatform(arch), ...placed })
+    // The launch secret goes to the method as a value, and nowhere else from here.
+    const running = method
+      .run({ runner: { id: start.id, name: start.name }, hostId: deps.hostId, measurement, placement: placed.placement, jitConfig })
       .then((r) => (result = r));
 
-    // `docker run` stays attached, so look for the container to report it started.
+    // The method stays with its runner, so look for the runner to report it started.
     let containerId: string | null = null;
     while (!result && !containerId) {
-      const listed = await docker.list(start.id);
-      containerId = (listed.exitCode === 0 && parseContainerList(listed.stdout)[0]?.containerId) || null;
+      containerId = (await method.list(start.id))?.[0]?.containerId || null;
       if (!containerId && !result) await Promise.race([sleep(delayMs), running]);
     }
     if (containerId) {
       self.started = true;
       // A stop may have arrived before the container existed.
-      if (self.stopRequested) await docker.remove(containerId);
+      if (self.stopRequested) await method.removeInstance(containerId);
       await report(start.id, { type: "container_started", containerId });
     }
 
     const finished = await running;
     self.containerRunning = false;
-    if (!containerId && DOCKER_FAILURE_EXITS.has(finished.exitCode) && !self.stopRequested) {
-      const reason = (finished.stderr.trim() || `docker run exited ${finished.exitCode}`).replaceAll(jitConfig, "[redacted]");
+    if (!containerId && finished.neverStarted !== null && !self.stopRequested) {
+      const reason = finished.neverStarted.replaceAll(jitConfig, "[redacted]");
       say(`The container could not be started: ${reason}`);
       await report(start.id, { type: "start_failed", reason: reason.slice(-400) });
     } else {
@@ -509,39 +507,41 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   }
 
   /**
-   * Runner ids that count towards the limit: containers present, and launches that
-   * may still make one. Null when the engine cannot list its containers.
+   * Runner ids that count towards the limit, of every method together: runners present, and launches
+   * that may still make one. Null when a method cannot list what it has.
    */
   async function occupying(): Promise<Set<string> | null> {
-    const listed = await docker.list();
-    if (listed.exitCode !== 0) return null;
-    const ids = new Set(parseContainerList(listed.stdout).map((c) => c.runnerId || c.containerId));
+    const ids = new Set<string>();
+    for (const method of methods) {
+      const listed = await method.list();
+      if (listed === null) return null;
+      for (const instance of listed) ids.add(instance.runnerId || instance.containerId);
+    }
     for (const current of launches.values()) if (!current.released) ids.add(current.runnerId);
     return ids;
   }
 
   /** Watches a container this process did not start, as it would one it had. */
-  function adopt(container: ContainerItem): void {
+  function adopt(container: ContainerItem, method: LaunchMethod): void {
     const { runnerId, containerId } = container;
-    const self = newLaunch(runnerId, runnerId, true);
+    const self = newLaunch(runnerId, runnerId, true, method);
     launches.set(runnerId, self);
     log(`${runnerId}: Keeping the container that is already running.`);
     // Waited for from now on: once a container has been removed its exit code is lost.
-    let waiting = docker.wait(containerId);
+    let waiting = method.wait(containerId);
     self.done = (async () => {
       await report(runnerId, { type: "adopted", containerId });
       let exitCode: number | null = null;
       for (;;) {
-        const waited = await waiting;
-        const code = Number.parseInt(waited.stdout.trim(), 10);
-        if (waited.exitCode === 0 && Number.isSafeInteger(code)) {
+        const code = await waiting;
+        if (code !== null) {
           exitCode = code;
           break;
         }
         // Not being able to wait is not the same as the container having gone: an engine
         // that restarts ends every wait. Ask until it says which it is.
-        const listed = await docker.list(runnerId);
-        if (listed.exitCode === 0 && !parseContainerList(listed.stdout).some((c) => c.state === "running")) break;
+        const listed = await method.list(runnerId);
+        if (listed !== null && !listed.some((c) => c.state === "running")) break;
         if (self.stopRequested || signal.aborted) {
           // Ctrl-C in a terminal ends the wait too. The runner is still removed and reported first.
           if ((await removeContainers(runnerId)).removed) {
@@ -552,7 +552,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
           return;
         }
         await sleep(delayMs * REWAIT_UNITS, signal);
-        waiting = docker.wait(containerId);
+        waiting = method.wait(containerId);
       }
       self.containerRunning = false;
       log(`${runnerId}: Runner exited${exitCode === null ? "" : ` with code ${exitCode}`}.`);
@@ -565,16 +565,29 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
   /** Everything on this Mac that carries the mark, as the engine lists it now. */
   async function measured(): Promise<{ inventoryOk: boolean; containers: ContainerItem[]; networks: NetworkItem[] }> {
-    const [listed, networks] = [await docker.list(), await docker.networks()];
-    const containers = listed.exitCode === 0 ? parseContainerList(listed.stdout).filter((c) => RUNNER_ID_PATTERN.test(c.runnerId)) : [];
-    const nets = networks.exitCode === 0 ? parseNetworkList(networks.stdout).filter((n) => RUNNER_ID_PATTERN.test(n.runnerId)) : [];
+    let listedAll = true;
+    const containers: Instance[] = [];
+    const nets: NetworkItem[] = [];
+    owners.clear();
+    for (const method of methods) {
+      const [listed, networks] = [await method.list(), method.leftovers ? await method.leftovers() : []];
+      if (listed === null || networks === null) listedAll = false;
+      for (const instance of listed ?? []) {
+        if (!RUNNER_ID_PATTERN.test(instance.runnerId)) continue;
+        containers.push(instance);
+        owners.set(instance.containerId, method);
+      }
+      nets.push(...(networks ?? []).filter((n) => RUNNER_ID_PATTERN.test(n.runnerId)));
+    }
     const whole = containers.length <= MAX_RECONCILE_ITEMS && nets.length <= MAX_RECONCILE_ITEMS;
     return {
-      inventoryOk: listed.exitCode === 0 && networks.exitCode === 0 && whole,
+      inventoryOk: listedAll && whole,
       containers: containers.slice(0, MAX_RECONCILE_ITEMS),
       networks: nets.slice(0, MAX_RECONCILE_ITEMS),
     };
   }
+  /** Which method listed each instance at the last measurement: the one to wait with when it is adopted. */
+  const owners = new Map<string, LaunchMethod>();
 
   /**
    * What is here, and the journal to match: a container that ended a moment ago is
@@ -612,13 +625,14 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
     era++;
     const until = AbortSignal.any([signal, interrupt.signal]);
+    for (const method of methods) await method.sweep?.(cause);
     const errors: Facts["errors"] = [];
     const host = await platform.measureHost(deps.runner, deps.processArch, errors);
     hostFacts = host;
     const measuredAt = now();
     const engine = await measureEngine(docker, deps.env, errors);
     engineOk = engineVerdict(engine, errors.filter((e) => e.check.startsWith("engine")), ownArch(host));
-    noteOfferings(host, engine, measuredAt);
+    await noteOfferings(host, engine, measuredAt);
     // Before the containers are listed: a launch whose container appears meanwhile is then in
     // both, never in neither, which would read as a launch that came to nothing.
     const launching = [...launches.values()].filter((l) => !l.started && !l.stopRequested).map((l) => l.runnerId);
@@ -660,7 +674,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         log(`${decision.runnerId}: Left alone: the server has no record of it. See \`running-man-worker cleanup\`.`);
       } else if (!current) {
         const container = found.containers.find((c) => c.runnerId === decision.runnerId && c.state === "running");
-        if (container) adopt(container);
+        if (container) adopt(container, owners.get(container.containerId) ?? methods[0]!);
       }
     }
     const left = await measuredWithExits();
@@ -680,8 +694,8 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   /** The early check the server asks for. Runs beside the loop: a first pull takes minutes. */
   function check(imageRef: string, trigger: "requested" | "image_changed", offering?: string): void {
     if (!isValidImageRef(imageRef)) return;
-    const asked = archFor(offering);
-    if (asked === undefined) {
+    const method = methodFor(offering);
+    if (method === undefined) {
       log(`Ignoring a check for ${offering!.slice(0, 80)}, which this worker cannot run.`);
       return;
     }
@@ -691,35 +705,28 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
     checking = measuring = true;
     void (async () => {
-      let verification: Facts;
+      let measurement: Measurement;
       let isolation: Isolation | undefined;
       let begun: number;
-      let arch: OfferingArch;
       // Measured on both sides of a sleep or a reconciliation, it would pass for one made since.
       do {
         begun = era;
-        verification = await collectFacts(deps.runner, { imageRef, env: deps.env, processArch: deps.processArch, platform, arch: asked ?? undefined });
-        arch = asked ?? ownArch(verification.host);
+        measurement = await method.measure({ offering, imageRef, purpose: "check" });
         // With the checks and from the image they verified; never for each launch.
-        const imageId = verification.image.id;
-        isolation =
-          evaluateNative(arch, verification).pass && imageId && !signal.aborted
-            ? await measureIsolation(docker, { imageId, now, platform: enginePlatform(arch) })
-            : undefined;
+        isolation = measurement.verdict.pass && !signal.aborted ? await method.isolation?.(measurement) : undefined;
         noticeSleep();
       } while (begun !== era && !signal.aborted);
       measuring = false;
-      lastImage = { ref: imageRef, id: verification.image.id, at: now(), offering };
-      if (verification.image.id) await sayImageUser(imageRef, verification.image.id);
-      if (verification.image.id) await deps.onImage?.(verification.image.id);
+      const verification = measurement.facts;
+      lastImages.set(method, { ref: imageRef, id: verification.image.id, at: now(), offering });
+      await method.checked?.(imageRef, measurement);
       if (isolation) {
         if (isolation.result !== isolationSaid) log(`${isolationSentences(machine)[isolation.result]} (${isolation.observed})`);
         isolationSaid = isolation.result;
         await deps.onIsolation?.(isolation);
       }
       // Which offering was measured: the one asked for, else this machine's own.
-      const measured = offering ?? offeringKey({ os: "linux", arch, method: "docker-container" });
-      await client.checks({ imageRef, verification, trigger, offering: measured, ...(isolation ? { isolation } : {}) });
+      await client.checks({ imageRef, verification, trigger, offering: measurement.offering, ...(isolation ? { isolation } : {}) });
     })()
       .catch((error) => log(`Could not send the image check: ${message(error)}`))
       .finally(() => {
@@ -730,30 +737,14 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       });
   }
 
-  /** Read from the image, never from its name; said once for each image. */
-  async function sayImageUser(imageRef: string, imageId: string): Promise<void> {
-    const user = await measureImageUser(docker, imageId);
-    const said = `${imageId} ${user}`;
-    if (said === imageUserSaid) return;
-    imageUserSaid = said;
-    if (user === null) log(`Note: could not read which user ${imageRef} runs as.`);
-    else if (!isRootUser(user)) log(`${imageRef} runs as the user "${user}", not as root.`);
-    else {
-      const { limits } = await readResources();
-      log(
-        `Warning: ${imageRef} is configured to run as root. ` +
-          (limits.hardened ? "Hardening takes root's capabilities away in the container." : "Hardening is off, so it has root's usual capabilities in the container.") +
-          " An image with a non-root USER is safer."
-      );
-    }
-  }
-
   /** Another image behind the same name is looked at before anything is started from it. */
   async function watchImage(): Promise<void> {
-    if (!lastImage || checking || now() - lastImage.at < IMAGE_EVERY_MS) return;
-    lastImage.at = now();
-    const id = await measureImageId(docker, lastImage.ref);
-    if (id !== null && id !== lastImage.id) check(lastImage.ref, "image_changed", lastImage.offering);
+    for (const [method, lastImage] of lastImages) {
+      if (!method.imageId || checking || now() - lastImage.at < IMAGE_EVERY_MS) continue;
+      lastImage.at = now();
+      const id = await method.imageId(lastImage.ref);
+      if (id !== null && id !== lastImage.id) check(lastImage.ref, "image_changed", lastImage.offering);
+    }
   }
 
   async function begin(start: StartRunner): Promise<void> {
@@ -767,7 +758,15 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const present = await occupying();
     // An engine that is down is for the checks to report; they come before the second look.
     if (present && !present.has(start.id) && present.size >= limit) return decline(start, limit);
-    const self = newLaunch(start.id, start.name, false);
+    const method = methodFor(start.offering);
+    if (method === undefined) {
+      // Never claimed: GitHub is not asked for a registration nothing here could use.
+      log(`Start requested: ${start.name}. Checking this ${machine}...`);
+      log(`${start.name}: Declined: this worker cannot run ${start.offering!.slice(0, 80)}.`);
+      await report(start.id, { type: "start_failed", reason: "this worker does not run that offering" });
+      return;
+    }
+    const self = newLaunch(start.id, start.name, false, method);
     launches.set(start.id, self);
     self.done = launch(start, self)
       .catch((error) => log(`${start.name}: Runner failed: ${message(error)}`))
@@ -789,14 +788,22 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       current.stopRequested = true;
       return;
     }
-    const listed = await docker.list(runnerId);
-    const container = listed.exitCode === 0 ? parseContainerList(listed.stdout)[0] : undefined;
-    if (listed.exitCode === 0 && !container) {
+    // Asked of what is there: the method that lists it is the one that can say whether a job runs in it.
+    let container: Instance | undefined;
+    let owner: LaunchMethod | undefined;
+    let listedAll = true;
+    for (const method of current ? [current.method] : methods) {
+      const listed = await method.list(runnerId);
+      if (listed === null) listedAll = false;
+      else if (listed[0]) [container, owner] = [listed[0], method];
+      if (container) break;
+    }
+    if (listedAll && !container) {
       // Still being created: the server asks again.
       if (current) return;
       return removeAndReport(runnerId);
     }
-    const job = container ? jobProcess(await docker.top(container.containerId)) : "unknown";
+    const job = container ? await owner!.job(container.containerId) : "unknown";
     if (job !== "none") {
       log(`${current?.name ?? runnerId}: Not retiring: ${job === "running" ? "a job is running" : "cannot tell whether a job is running"}.`);
       await report(runnerId, { type: "retire_declined", reason: job === "running" ? "job_running" : "cannot_tell" });
@@ -809,13 +816,27 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
   /** What is really there, asked of the engine rather than remembered. */
   async function inventory(): Promise<{ inventoryOk: boolean; runners: InventoryEntry[] }> {
-    const listed = await docker.list();
-    const found = new Set(
-      listed.exitCode === 0 ? parseContainerList(listed.stdout).map((c) => c.runnerId).filter((id) => RUNNER_ID_PATTERN.test(id)) : []
-    );
+    let listedAll = true;
+    const found = new Set<string>();
+    for (const method of methods) {
+      const listed = await method.list();
+      if (listed === null) listedAll = false;
+      for (const instance of listed ?? []) if (RUNNER_ID_PATTERN.test(instance.runnerId)) found.add(instance.runnerId);
+    }
     const runners: InventoryEntry[] = [...found].map((runnerId) => ({ runnerId, container: "running" }));
     for (const runnerId of launches.keys()) if (!found.has(runnerId)) runners.push({ runnerId, container: "absent" });
-    return { inventoryOk: listed.exitCode === 0 && runners.length <= MAX_INVENTORY, runners: runners.slice(0, MAX_INVENTORY) };
+    return { inventoryOk: listedAll && runners.length <= MAX_INVENTORY, runners: runners.slice(0, MAX_INVENTORY) };
+  }
+
+  /** How many runners are up here now, of every method; null when one of them cannot be listed. */
+  async function runningNow(): Promise<number | null> {
+    let count = 0;
+    for (const method of methods) {
+      const listed = await method.list();
+      if (listed === null) return null;
+      count += listed.filter((instance) => instance.state === "running").length;
+    }
+    return count;
   }
 
   /** At most every 30 seconds; observations only, the server decides. */
@@ -828,7 +849,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     hostFacts ??= await platform.measureHost(deps.runner, deps.processArch, []);
     const facts = await measureEngine(docker, deps.env, errors);
     const ok = engineVerdict(facts, errors, ownArch(hostFacts));
-    noteOfferings(hostFacts, facts, at);
+    await noteOfferings(hostFacts, facts, at);
     if (engineOk !== null && ok !== engineOk) owed = { cause: ok ? "engine_restored" : "engine_stopped", gapMs: 0 };
     engineOk = ok;
     return { measuredAgoMs: Math.max(0, now() - at), facts, errors, ...(await perRunner()) };
@@ -863,7 +884,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
   /** Contact is gone, or the credential is: the only two ways a request here matters. */
   async function failed(error: unknown): Promise<void> {
-    await deps.onContact?.(false, message(error));
+    await deps.onContact?.(false, message(error), runningNow);
     if (error instanceof WorkerApiError && error.status === 401) {
       await stopAll();
       throw new CredentialRefused(machine);
@@ -924,7 +945,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         continue;
       }
       if (contact === false) log("Back in contact.");
-      await deps.onContact?.(true, "connected");
+      await deps.onContact?.(true, "connected", runningNow);
       contact = true;
       backoff.reset();
       const outage = lostAt === null ? 0 : now() - lostAt;
