@@ -18,6 +18,60 @@ const show = (value: Snapshot) => render(<WithState initial={value}><HostList />
 const card = (name: string) => screen.getByRole('heading', { name, level: 2 }).closest('section') as HTMLElement
 
 describe('offerings on a host', () => {
+  it('shows each kind of a host with two: its own capacity and state, its share of the one maximum, and the labels that name it there', () => {
+    const docker = offeringView({ labels: ['self-hosted', 'linux', 'ARM64', 'docker-container', 'rm-studio'], capacity: capacityView({ enabled: true, target: 2, localMax: 3, occupied: 2, status: 'idle', actual: { starting: 0, idle: 1, busy: 1 } }) })
+    const vm = offeringView({
+      offering: 'macos/arm64/tart-vm', os: 'macos', method: 'tart-vm', labels: ['self-hosted', 'macOS', 'ARM64', 'tart-vm', 'rm-studio'], offeringMax: 2,
+      capacity: capacityView({ enabled: false, everEnabled: true, target: 1, localMax: 2, occupied: 1, status: 'draining', actual: { starting: 0, idle: 0, busy: 1 } }),
+    })
+    show(snapshot({ hosts: [hostView({ name: 'studio', deploymentLabel: 'rm-studio', extraLabels: ['fleet'], maximum: { value: 3, setOn: 'host', known: true }, offerings: [docker, vm] })] }))
+    const row = card('studio').querySelector('summary') as HTMLElement
+    // The row: how many each kind holds, and each kind's own state beside its name.
+    expect(row).toHaveTextContent('Docker 2 · VM 1 of 3')
+    expect(row).toHaveTextContent('Docker: 1 busy, 1 idle; VM: 1 busy, 0 idle; of 3 in all')
+    expect(within(row).getByText('Docker').parentElement).toHaveTextContent('Docker idle')
+    expect(within(row).getByText('VM').parentElement).toHaveTextContent('VM draining')
+    // Once, above the kinds: what they share and what the host's own label no longer says.
+    const note = screen.getByRole('note', { name: 'Kinds of runner on studio' })
+    expect(note).toHaveTextContent('studio runs 2 kinds of runner, which share its maximum of 3.')
+    expect(note).toHaveTextContent('a job that names only [self-hosted, rm-studio] can be given to any kind')
+    // Each kind's capacity card, then its labels, in the order the host reported them.
+    const kinds = [...card('studio').querySelectorAll<HTMLElement>('.offering-row')].map((element) => within(element))
+    const of = (index: number) => ({
+      getByText: (text: string) => screen.getAllByText(text)[index]!,
+      getByRole: (role: string, options: { name: string }) => kinds[index]!.getByRole(role, options),
+    })
+    const linux = of(0)
+    expect(linux.getByText('This host only').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, linux, ARM64, docker-container, rm-studio]')
+    expect(linux.getByText('Any host with fleet').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, linux, ARM64, docker-container, fleet]')
+    expect(linux.getByText('This kind, any host').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, linux, ARM64]')
+    expect(linux.getByText('Slots occupied').nextElementSibling).toHaveTextContent('2 of 3 · 3 of 3 on studio in all')
+    expect(linux.getByText('Host maximum').nextElementSibling).toHaveTextContent('3, shared by every kind of runner on it.')
+    expect(linux.getByRole('button', { name: 'Drain' })).toBeEnabled()
+    const mac = of(1)
+    expect(mac.getByText('This host only').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, macOS, ARM64, tart-vm, rm-studio]')
+    expect(mac.getByText('Slots occupied').nextElementSibling).toHaveTextContent('1 of 2 · 3 of 3 on studio in all')
+    expect(screen.getByText('Of this kind').nextElementSibling).toHaveTextContent('at most 2')
+    expect(mac.getByRole('button', { name: 'Resume with 1' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Drain this host' })).toBeInTheDocument()
+  })
+
+  it('names the method too for a kind whose system and architecture another kind of the same host shares', () => {
+    const docker = offeringView()
+    const other = offeringView({ offering: 'linux/arm64/test-vm', method: 'test-vm', labels: ['self-hosted', 'linux', 'ARM64', 'test-vm', 'running-man-mac'] })
+    show(snapshot({ hosts: [hostView({ offerings: [docker, other] })] }))
+    const rows = screen.getAllByText('This kind, any host').map((term) => term.nextElementSibling!.textContent)
+    expect(rows).toEqual(['runs-on: [self-hosted, linux, ARM64, docker-container]', 'runs-on: [self-hosted, linux, ARM64, test-vm]'])
+  })
+
+  it('changes nothing for a host with one kind: no note, the short label line, the one sentence beside the meter', () => {
+    show(snapshot({ hosts: [hostView()] }))
+    expect(screen.queryByRole('note', { name: /Kinds of runner/ })).not.toBeInTheDocument()
+    expect(screen.getByText('This host only').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, running-man-mac]')
+    expect(screen.getByText('Slots occupied').nextElementSibling!.textContent).toBe('0 of 1')
+    expect(screen.getByText('Host maximum').nextElementSibling).toHaveTextContent(/^1\. Set on this host/)
+  })
+
   it('shows an offering this release does not know as not supported, with nothing to start', () => {
     const tart = offeringView({ offering: 'macos/arm64/tart-vm', os: 'macos', method: 'tart-vm', labels: [], known: false, capacity: null })
     show(snapshot({ hosts: [hostView({ offerings: [offeringView(), tart] })] }))
