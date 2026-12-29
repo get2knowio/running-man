@@ -16,59 +16,67 @@ What the simulated suite shows: that each request is built as [contracts/github-
 
 ## B. The live spike, increment A — **LIVE VALIDATION PENDING**
 
+**Built and proven against a stand-in; not yet run against GitHub.** The plain, step-by-step guide for the run is [evidence/spike-runbook.md](./evidence/spike-runbook.md); this part says what the script does and what each step settles.
+
 ### What you need
 
-- One organization of your own with Running Man's App installed and the organization permission "Self-hosted runners: Read and write" granted, and the runner group Running Man 0.7.0 or later created there.
-- Two private repositories in it: one **ticked** (in the group), one **not ticked**. Each needs a workflow you can start by hand (`workflow_dispatch`) with a single trivial job whose `runs-on` is an input, so that the scale set's name can be passed when you start it.
-- A machine with Docker whose architecture you know (the server's host will do), for the one job that is run.
+- One organization of your own with Running Man's App installed and the organization permission "Self-hosted runners: Read and write" granted to it.
+- Two private scratch repositories in it that the App's installation can see: one that the spike puts **in** a runner group of its own, one that stays **outside**. Each needs the hand-started workflow the script prints with `--dry-run` (one trivial job whose `runs-on` is an input).
+- A checkout of this repository with `bun`, on the machine that holds the server's data directory, with `APP_SECRET` in the environment as the server has it. The production image holds no `scripts/`, so the script is not run inside the server's container.
+- A machine with Docker for the one job that is run (the same machine will do).
 - About an hour. The script waits where a step needs you and says what to do.
 
-Optional, for L-11: a private repository of a personal account with that account's App.
+Optional, for L-11: a private repository of a personal account on which the App is installed too.
 
 ### How it is run
 
 ```bash
-bun scripts/scale-set-spike.ts --data-dir <DATA_DIR> --account <installation id> --report specs/011-scale-sets/evidence/spike-report.md
+bun scripts/scale-set-spike.ts --org <organization> --repo <repository in> --outside-repo <repository outside> --dry-run   # prints the plan; touches nothing
+bun scripts/scale-set-spike.ts --org <organization> --repo <repository in> --outside-repo <repository outside>
+bun scripts/scale-set-spike.ts --cleanup                                                                                  # only after a run that was killed outright
 ```
 
-- `--data-dir` lets the script use the App key exactly as the server holds it (sealed; the application secret is read from the environment as the server reads it). Nothing is written to that directory. The server may keep running: the spike uses a throwaway scale set name (`rm-spike-<random>`) that no workflow of yours names.
-- No token, key or one-job configuration is accepted as an argument or printed. Where a runner must be started, the script writes the configuration **once** to a named pipe in a private temporary directory and prints a command of this shape for you to run in a second terminal on the same machine:
+- The App's key is used exactly as the server holds it: sealed in the database of `--data-dir` (or `DATA_DIR`), opened **read-only**, unsealed with `APP_SECRET` from the environment. The installation is found by the organization's name among those the server has accepted. No key, token or one-job configuration is accepted as an argument or printed.
+- **The server may keep running.** The spike creates a runner group and a scale set of its own, both named `rm-spike-<random>`; it never reads, changes or registers anything in the runner group Running Man uses, and no workflow of yours names the throwaway name. It does spend from the same installation's REST allowance (a few dozen requests).
+- It asks for confirmation, naming the organization and what it will create, unless `--yes`.
+- Where a runner must be started, the script writes the configuration **once** into a named pipe in a private directory (`.scale-set-spike/`, mode 0700) and prints a command of this shape for a second terminal:
 
   ```bash
-  ACTIONS_RUNNER_INPUT_JITCONFIG="$(cat <pipe>)" docker run --rm -e ACTIONS_RUNNER_INPUT_JITCONFIG <the runner image Running Man uses> /home/runner/run.sh
+  ACTIONS_RUNNER_INPUT_JITCONFIG="$(cat <pipe>)" docker run --rm -e ACTIONS_RUNNER_INPUT_JITCONFIG ghcr.io/actions/actions-runner:latest /home/runner/run.sh
   ```
 
-  The value is passed by name into the container's environment and appears on no command line and in no file.
-- On any exit — finished, failed, Ctrl-C — the script closes its session, removes any runner it registered that is not running a job, and deletes its scale set. A second run begins by looking for leftovers of the first (by the recorded ids in the report's private side file, which holds ids only and is not committed).
+  The value is passed by name into the container's environment, as the worker passes it; it appears on no command line and in no file. A variant for Docker on another machine sends the pipe's content over `ssh`'s input.
+- On any exit — finished, failed, Ctrl-C, a termination signal, a lost terminal — the script closes its sessions, removes any runner registration that is not running a job, deletes its scale sets and its runner group, and writes the report. Before creating anything it records the throwaway names in `.scale-set-spike/created.json` (ids and those names only; never committed); a run that was killed outright is cleaned up by `--cleanup`, or by the next run before it starts.
+- Exit code: 0 GO · 1 NO-GO · 2 could not start · 3 not determined · 4 something could not be removed.
 
 ### The steps, in order
 
-The script performs them in this order and stops at the first that makes the rest meaningless. Each writes one section of the report: what was sent (method, path shape, header names), what came back (status, header names, the *shape* of the body — keys and value types, lengths of strings, magnitudes of numbers), and timing. The ids are those of [evidence/README.md](./evidence/README.md).
+The script stops at the first failure that makes the rest meaningless (L-01, L-05, L-13, L-18). The report's first line is the verdict; each check has a section with what was observed; a last part lists, per kind of call, the statuses, header names and the *shape* of each body (member names and value types, lengths of tokens, digit counts of numbers — never a value, and not even the length of a name or an address). The ids are those of [evidence/README.md](./evidence/README.md).
 
 | Step | Does | You do | Settles |
 | --- | --- | --- | --- |
-| 1 | The three-step credential exchange for the organization | — | L-01 (permissions), L-02 (admin token lifetime from `exp`), R-2 |
-| 2 | The same calls again with a plain `User-Agent` and without Go's zero `createdOn` | — | L-03 |
-| 3 | Reads the runner group by name through the Actions service; compares its id with the REST id on record | — | L-12 |
+| 1 | Reads what the installation may do; checks that both repositories are visible and private | — | L-01 (permissions). Stops before creating anything if the permission is missing or a repository is public. |
+| 2 | The three-step credential exchange, twice | — | L-01, L-02 (admin token lifetime from `exp`; repeatable) |
+| 3 | Creates its own runner group (selected repositories, public not allowed) holding the one repository; reads it by name through the Actions service | — | L-01 (the plan offers runner groups), L-12 |
 | 4 | Creates scale set `rm-spike-…` in that group, name as only label; reads it back by id and by name | — | L-01, the create body |
-| 5 | Opens a session; opens a second one on purpose | — | L-14 (what a second listener gets) |
-| 6 | Long-polls three times with nothing queued, capacity 1, over one reused connection, then over fresh ones | — | L-05 (the poll from Bun), the 50-second hold, L-15 (rate-limit headers, REST allowance before and after) |
-| 7 | Waits for a job | Start the workflow in the **not ticked** repository with the scale set's name; wait 3 minutes | **L-13 — the boundary.** Nothing must be announced. If a job is announced the script stops here and says so in the report's first line. |
-| 8 | Waits for a job | Cancel that run. Start the workflow in the **ticked** repository | The `JobAvailable` message and statistics (every field's shape), L-04 (id magnitudes), L-19 (`jobId` against the REST job id) |
-| 9 | Acknowledges the message **without acquiring**; polls with capacity 0 for 5 minutes, then capacity 1 for 5 minutes | Watch the run page: note what it says while waiting | L-06 (capacity 0), L-07 (is it announced again; totals meanwhile), L-16 in part |
-| 10 | Acquires the job (now at least 10 minutes old); records what comes back and the next messages | — | L-07 (late acquire), `JobAssigned` |
-| 11 | Does **nothing** for the time you choose (default 20 minutes; `--wait-assigned 90` for the full picture) | — | L-08 (when GitHub cancels the assignment and re-queues; how many times; what messages arrive) |
-| 12 | Obtains a one-job configuration; reads the runner back; lists the organization's runners through REST | Run the printed command in a second terminal | L-18 (the unchanged image starts and takes the job), L-20 |
-| 13 | Records `JobStarted` and `JobCompleted`; checks the runner is gone afterwards | Watch the job finish | Messages' shapes, times usable for minutes, L-18 |
-| 14 | Closes the session; starts the workflow's wait | Start the workflow in the ticked repository again; wait 3 minutes; note the run page | L-16 (scale set exists, nobody listening) |
-| 15 | Opens a new session; reads its first statistics and first message id | — | L-09 (ids across sessions), recovery reading |
-| 16 | Obtains a configuration but you do **not** start a runner; removes the runner registration; then cancels the run | Cancel the run when asked | Removing an idle registration; what a cancelled waiting job sends |
-| 17 | Kills its own session without closing it (simulated crash), waits 60 seconds, opens a new one without closing the old | — | L-14 (how long a dead session blocks), then closing the remembered one |
-| 18 | Deletes the scale set; starts the wait | Start the workflow naming the now-deleted name; note the run page after 3 minutes, then cancel it | L-17 |
-| 19 | Optional, with `--labels`: creates a second scale set with labels `[rm-spike-…, linux]` and waits | Start the workflow three times: name alone, `[self-hosted, name]`, `[name, linux]` | L-10 |
-| 20 | Optional, with `--personal <installation id> --repo <id>`: steps 1, 4, 5, 8, 12, 13 for a personal account's repository | As above | L-11 |
+| 5 | Exchange with a plain `User-Agent`; a second scale set without Go's zero `createdOn`; a session without the nil `sessionId`; removes both | — | L-03 |
+| 6 | Opens a session; opens a second one on purpose | — | L-14 (what a second listener gets), first totals |
+| 7 | Long-polls three times with nothing queued, capacity 1, then twice asking for a connection of its own | — | **L-05** (the poll from Bun), the hold, L-15 (rate-limit header names) |
+| 8 | Listens for 3 minutes | Start the workflow in the repository **outside** with the printed name | **L-13 — the boundary.** Nothing must be announced. If anything is, the script stops and the first line says so. |
+| 9 | Listens until a job is announced | Cancel that run; start the workflow in the repository **in** the group | The `available` message and totals, L-04 (id magnitudes), L-19 (`jobId` against REST) |
+| 10 | Acknowledges **without taking**; polls with capacity 0 for 5 minutes, then capacity 1 for 5 | Say what the run page shows (one letter) | L-06, L-07 (announced again?), L-16 in part |
+| 11 | Takes the job (now at least 10 minutes old) | — | L-07 (late take), `assigned` |
+| 12 | Gives it no runner for 20 minutes (`--wait-assigned 90` for the full picture) | — | L-08 |
+| 13 | Obtains a one-job configuration; reads the runner back; lists the group's runners through REST; hands the configuration over through the pipe | Run the printed command in a second terminal | L-18, L-20, L-15 |
+| 14 | Records `started` and `completed`; checks the runner is gone | Watch the job finish | **L-18**, times usable for minutes |
+| 15 | Closes the session and waits 3 minutes; opens a new session | Start the workflow again; say what the run page shows | L-16 (nobody listening), L-09 |
+| 16 | Obtains a second configuration nobody uses and removes that registration | Cancel the waiting run | Removing an idle registration; what a cancelled waiting job sends |
+| 17 | Forgets its session without closing it, waits 1 minute, opens a new one | — | L-14 (how long a dead session blocks; closing by the remembered id) |
+| 18 | Deletes the scale set and waits 3 minutes | Start the workflow naming the deleted name; say what the run page shows; cancel | L-17 |
+| + | Optional, `--labels`: a scale set with labels `[name, linux]` | Start the workflow three times: name alone, `["self-hosted", name]`, `[name, "linux"]` | L-10 |
+| + | Optional, `--personal-repo owner/name`: creates a scale set on that repository, opens and closes a session, deletes it. No job is run there. | — | L-11 (reduced: creation and a session) |
 
-Afterwards: `bun scripts/scan-evidence.ts specs/*/evidence`, read the report, and fill the rows of [evidence/README.md](./evidence/README.md). **Do not proceed to increment B until L-01, L-05, L-13 and L-18 are observed.**
+Afterwards: `bun scripts/scan-evidence.ts specs/011-scale-sets/evidence/spike-report.md`, read the report, and fill the rows of [evidence/README.md](./evidence/README.md). **Do not proceed to increment B until L-01, L-05, L-13 and L-18 are observed.**
 
 ## C. Live acceptance, increments B and C — **LIVE VALIDATION PENDING**
 

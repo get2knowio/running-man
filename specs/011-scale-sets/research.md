@@ -259,6 +259,29 @@ Per scale set: one open long poll (about 1.2 requests a minute when idle, on the
 | **C** | Moving an account between the two ways and back; mixed mode on one host; acceptance on two accounts | 0.9.x |
 | **D** | The cloud switch and budgets for scale-set accounts; what Routing 01 needs from this | with Routing 01 |
 
+## R20 — The source read again before building increment A (2026-12-29)
+
+The nine files of `actions/scaleset` this design cites were fetched again at commit `8acc0ced65508aed4ca45198d90dcb72ba010bd8` and at `main`. **`main` is still that commit; nothing moved (T002).** Every path, query parameter, header and body that `shared/scale-set-wire.ts` builds was checked against them; the line numbers R1 cites were spot-checked and hold. Where the summary above was incomplete or differs from the source, the source won and the contract was corrected:
+
+| # | The design said | The source says | What was done |
+| --- | --- | --- | --- |
+| 1 | A session is created with `{ "ownerName" }` | Go sends `{"sessionId":"00000000-0000-0000-0000-000000000000","ownerName":…}`: a UUID is an array, which `omitempty` never omits | Sent as Go sends it. Whether the service minds the plain form is L-03. |
+| 2 | The create body has name, group, labels, `RunnerSetting` | Go also sends `"createdOn":"0001-01-01T00:00:00Z"`; `disableUpdate` has `omitempty` (absent when false) | Sent as Go sends it; plain form tried by L-03. |
+| 3 | Acknowledge is `DELETE {queue path}/{id}` | The queue URL's own query is kept, and `Content-Type: application/json` is sent | Built so. |
+| 4 | `lastMessageId` is added when above 0 | Adding it re-encodes the whole query of the queue URL sorted by name (`url.Values.Encode`); queries of service URLs are sorted too | Built so: the bytes on the wire are Go's. |
+| 5 | The exchange body is the JSON object | It ends with a line feed (`Encoder.Encode`), and HTML escaping is off | Built so. |
+| 6 | A message carries statistics | `Statistics` is a pointer in the message and in the session: it may be `null` or absent | `statistics: … \| null` in the types; the session loop must keep the last totals it saw. |
+| 7 | The exchange is repeated "once on any `401`" | Go repeats it only when fewer than 60 seconds remain, never on a `401` | Kept as **our addition**, named as such in the contract. |
+| 8 | The poll's retry belongs to the session loop | Go retries the poll inside its client, like every call | Kept as **our choice** (the loop owns backoff and shutdown), named as such. |
+| 9 | `findRunnerGroupId` returns `null` for no match | Go treats a count of 0 as an error, and takes the one entry without comparing names | Ours returns `null` and requires the exact name. |
+| 10 | The registration token is asked for like any REST call | No `Accept` header; `Content-Type` is exactly `application/vnd.github.v3+json`; no body | Built so. |
+
+Additions to the contract that building needed: the failure `unexpected`; every call answers with a result and none throws; `connect`, `abandonSession`, `findScaleSetRunner`; optional further `labels` on create and `freshConnection` on a poll, both for the spike alone.
+
+**What the source does not settle stays a named risk, each with the check that captures it** (R9 unchanged): whether the service accepts the plain forms (L-03); whether Bun's `fetch` holds the poll (L-05); what a capacity of 0, an untaken job and an assigned job without a runner lead to (L-06 to L-08); message ids across sessions (L-09); label matching (L-10); personal accounts (L-11); the runner group id (L-12); **the boundary (L-13)**; a dead session (L-14); rate limits (L-15); what a workflow run shows (L-16, L-17); the stock image (L-18); job ids and the REST runner list (L-19, L-20).
+
+One thing found while building, about this repository and not GitHub: `shared/scrub.ts` masks a JSON Web Token only in part when it stands alone (its payload; the header and a short signature can remain), and does not know the `RemoteAuth` scheme. Increment A changes nothing a running installation does, so `scrub.ts` is as it was; the port never puts a token or a body into a log line, a refusal or an error (tested), and the spike's report is built from shapes only. Making the scrub know both is listed in R19.
+
 ## R19 — Deferred, to be filed as issues (never as inline markers)
 
 1. Public repositories through a scale set with a per-job check (issue #26 stands; add what R2 showed: messages do not say who triggered a run).
@@ -268,3 +291,5 @@ Per scale set: one open long poll (about 1.2 requests a minute when idle, on the
 5. Watching `actions/scaleset` for wire changes (a scheduled comparison of the pinned commit with `main`).
 6. Removing repository "Administration" from an organization App that uses scale sets only.
 7. Routing 01 re-scoped per R17.
+8. **Scrub: a bare JSON Web Token and the `RemoteAuth` scheme.** `shared/scrub.ts` should mask a three-part token whole and treat `RemoteAuth <token>` as it treats `Bearer <token>` (found in increment A, R20). Belongs to increment B, where the server first holds such tokens.
+9. **Run ids above 2^53 in `listRunJobs`.** The REST call takes a JavaScript number; if L-04 shows run ids that large, the comparison of L-19 and any later use needs a string form.
