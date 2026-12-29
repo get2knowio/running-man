@@ -4,7 +4,9 @@
 
 **Public repositories are never served** (owner: "decide later"; an override is deferred): the picker offers private repositories only; the group is created with public repositories not allowed; a repository target whose repository became public registers nothing more, has its idle runners withdrawn and says so.
 
-**When the plan refuses a runner group** (creation answered with a refusal) or the organization permission is not granted, the repository is served through a repository-level target with `fallback_reason` set, and the dashboard says that this organization is served repository by repository.
+**When the plan refuses a runner group** (creation answered with a refusal) or the organization permission is not granted, the repository is served through a repository-level target with `fallback_reason` set, and the dashboard says that this organization is served repository by repository. *From 0.8.2* that is a state an operator can leave: §6.
+
+**The primary repository** (0.8.2) is a `repository` target while it is the only repository served of its account, and from then on may be a member of its organization's `organization` target like any other repository. Being primary decides what the cloud switch, the budgets, reported spend and the heartbeat act on, and nothing about registration.
 
 ## 1. What a target is
 
@@ -88,7 +90,24 @@ Returning to `serving` gives it free slots first; an idle runner of another targ
 
 ## 6. Moving a repository between kinds (FR-024)
 
-*Not built in 0.7.0 as one action (deferred, research R12 item 14): the operator stops serving the repository and serves it again; the order below is what those two steps do.* Operator action with a confirmation that names the runners to be withdrawn. Order: stop registering for the old place → withdraw its idle runners → wait for busy ones or the operator's explicit "do not wait" → for *repository → organization*: add to the group (§2), then drop the repository target; for *organization → repository* (increment D): remove from the group, read back, then create the repository target. At no moment is the repository reachable through both.
+*Built in 0.8.2 for repository → organization; the other direction stays with increment D.*
+
+**When it is offered.** A `repository` target of an organization's installation, not paused and not being removed, where that organization has either an `organization` target already or at least two such repository targets. `GET /api/state` says so per row in `groupMove: { state, repositories, group }`: `ready`; `permission_missing` (the installation's listing, as GitHub last returned it, does not show Organization "Self-hosted runners: write"); `group_refused` (a creation was refused, and the permission is there). The listing is the one Settings shows, asked for again every ten minutes and whenever Settings is opened. Nothing is moved because it changed.
+
+**The action**: `POST /api/targets/:id/group/move`, an operator's request with a confirmation on the row. Decided whole before anything is written, as §2's request is:
+
+1. Members = every repository target of that organization's installation that is neither paused nor being removed. Each is checked against GitHub's listing: still private, still within the App's reach.
+2. No group yet: one is created as §2 says with exactly the members, and read back. A group exists: it is read, must be as expected (§2), and its member list is written with the members added, then read back.
+3. In one transaction: each member's row in `target_repositories` is closed (`removed_reason = "moved_to_group"`) and opened in the group with its observer cursors; the group's `group_written` is the new member list; each former target gets `remove_requested_at`. Events: `moved_to_group` on each former target, `repository_moved_in` on the group, and for a new group `limits_merged`.
+4. From then on nothing is registered for the former targets. Their idle runners are withdrawn (`target_not_serving`) and the allocation registers runners of the group; a busy runner finishes; a former target is removed when its last registration is withdrawn. At no moment can a runner take a job it could not take before: a repository-level runner reaches its repository only, a group runner the group's members only.
+
+**The new group's minimum and maximum**: the largest `min` of the members' targets; the smallest `max` any of them had set, `null` if none had; `min` lowered to `max` if larger. Its position in the list is the first member's. An existing group keeps its own.
+
+**Refusals**: `404 unknown_target`; `409 already_in_group`; `409 target_removing`; `409 target_paused`; `409 not_an_organization` (a personal account's repository); `409 nothing_to_move` (the only repository served of its organization: single mode is not a fallback); `409 permission_missing`; `409 group_refused` (asked now, refused again: the rows keep the reason); `409 target_held` (the existing group is not as expected: "Put the group back" first); `502 github_unavailable` (nothing was written here; if GitHub had created a group whose answer was lost, that is tasks.md item 21).
+
+**Also by `PUT /api/served-repositories`**: a request that creates or extends an organization's group takes that organization's repository targets (step 1's members) with it, by the same steps. If the group cannot be had, everything named is served at repository level as before, and `fallback` says why.
+
+**From two members back to one**: the group stays, with one member. **Replacing a primary repository that is alone in a group** (`PUT /api/github/repo` with one repository served, the pool drained) removes the group target; its group is deleted at GitHub when the target is removed.
 
 ## 7. What a workflow writes
 

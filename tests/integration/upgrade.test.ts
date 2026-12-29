@@ -6,7 +6,9 @@ import { hashSecret } from "../../src/secrets";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { parsePollRequest } from "../../shared/protocol";
 import type { Snapshot } from "../../shared/snapshot";
+import { add, move, OCTO, organization, primaryBesideGroup, registered, rowOf, rows, SECOND, shown as shownTargets, THIRD } from "../group-move-support";
 import { database061, mismatched, OLD_REPO, ORG } from "../mismatch-support";
+import { fleet } from "../targets-support";
 import { createHarness, LINUX_ARM64, pairHosts, pollMac, reconcileMac, record, report, setCapacity, standInOf, view } from "../support";
 
 const TOKEN = "token-issued-by-002";
@@ -227,7 +229,7 @@ describe("upgrading from 0.4.0 to the cloud switch (006)", () => {
     expect(Object.keys((await res.json()) as object)).toContain("command");
     expect((await reconcileMac(h, TOKEN, { running: [ID] })).decisions).toMatchObject([{ runnerId: ID, action: "keep" }]);
     const shown = await view(h);
-    expect(shown.versions).toEqual({ server: "0.8.1" });
+    expect(shown.versions).toEqual({ server: "0.8.2" });
     expect(shown.host!.worker).toMatchObject({ version: "0.4.0", supported: true });
   });
 });
@@ -567,12 +569,12 @@ describe("upgrading from 0.7.0 to one-command host setup (009, 0.8.0)", () => {
     const res = await h.worker("/poll", poll070, host!.token);
     expect(res.status).toBe(200);
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
-    expect(shown.versions).toEqual({ server: "0.8.1" });
+    expect(shown.versions).toEqual({ server: "0.8.2" });
     expect(shown.hosts[0]!.worker).toMatchObject({ version: "0.7.0", supported: true, match: false });
     // The two requests 0.8.0 adds take the credential that was issued before it.
     const hello = await ask(h, "GET", "/worker/v1/hello", host!.token);
     expect(hello.status).toBe(200);
-    expect(await hello.json()).toMatchObject({ serverVersion: "0.8.1", hostId: host!.hostId, name: "host-a" });
+    expect(await hello.json()).toMatchObject({ serverVersion: "0.8.2", hostId: host!.hostId, name: "host-a" });
     expect(await (await ask(h, "POST", "/worker/v1/leave", host!.token, { action: "drain" })).json()).toEqual({ runners: 0, busy: [] });
     // Draining for a removal is the drain the dashboard has: it is undone there, and the host is still paired.
     expect(((await h.json(h.operator("GET", "/api/state"))) as Snapshot).hosts).toHaveLength(1);
@@ -627,7 +629,7 @@ describe("upgrading from 0.8.0 to 0.8.1: a patch", () => {
     const rows = () => JSON.stringify([h.db.query("SELECT * FROM targets").all(), h.db.query("SELECT * FROM target_repositories").all()]);
     const before = rows();
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
-    expect(shown.versions).toEqual({ server: "0.8.1" });
+    expect(shown.versions).toEqual({ server: "0.8.2" });
     expect(shown.targets.map((target) => [target.account, target.through?.account])).toEqual([[OLD_REPO.fullName.split("/")[0]!, ORG]]);
     expect(rows()).toBe(before);
   });
@@ -640,5 +642,144 @@ describe("upgrading from 0.8.0 to 0.8.1: a patch", () => {
     expect(shown.hosts[0]!.worker).toMatchObject({ version: "0.8.0", supported: true, match: false });
     // Nothing on the wire changed: what a worker of this release sends is what a 0.8.0 worker sends.
     expect(parsePollRequest(poll080)).toEqual(parsePollRequest({ ...poll080, workerVersion: "0.8.1" }) && { ...parsePollRequest({ ...poll080, workerVersion: "0.8.1" })!, workerVersion: "0.8.0" });
+  });
+});
+
+// 0.8.2 lets the primary repository be a member of its organization's runner group, and moves an organization that is
+// served repository by repository into one. Each state 0.8.1 leaves is opened as it is. SIMULATED against the fake GitHub.
+describe("upgrading from 0.8.1 to 0.8.2: a patch", () => {
+  const MIN = 60_000;
+  const schema = (h: { db: Database }) => JSON.stringify([h.db.query("PRAGMA user_version").get(), h.db.query("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all()]);
+  /** What is served and how, as written down. Left out: when GitHub last answered and how far jobs were looked at, which move with every pass under 0.8.1 too. */
+  const stored = (h: { db: Database }) =>
+    JSON.stringify([
+      h.db.query("SELECT * FROM targets").all().map((row) => ({ ...(row as object), answered_at: null })),
+      h.db.query("SELECT target_id, repo_id, repo_full_name, added_at, added_by, removed_at, removed_by, removed_reason FROM target_repositories").all(),
+      h.db.query("SELECT * FROM target_events").all(),
+      h.db.query("SELECT * FROM settings").all(),
+    ]);
+
+  /** The four states an installation on one organization can be in under 0.8.1. */
+  const STATES = {
+    "the primary repository served alone": async () => organization(),
+    "a second repository beside it, each on its own because the permission was missing": async () => {
+      const h = await organization();
+      expect((await add(h, SECOND.id)).status).toBe(200);
+      return h;
+    },
+    "a second repository beside it, each on its own because the plan refused a group": async () => {
+      const h = await organization({ granted: true });
+      h.github.groupsRefused.add("octo");
+      expect((await add(h, SECOND.id)).status).toBe(200);
+      // 0.8.1 wrote the reason on the row it added, and none on the primary repository's.
+      h.db.run("UPDATE targets SET fallback_reason = NULL WHERE id = ?", [rowOf(h, 1)]);
+      h.github.groupsRefused.clear();
+      return h;
+    },
+    "the primary repository on its own beside the organization's group": async () => primaryBesideGroup(await organization({ granted: true })),
+  } as const;
+
+  test("there is no migration: the schema is the one 0.8.1 has, and nothing this release adds is a table, a column or an index", () => {
+    expect(SCHEMA_VERSION).toBe(9);
+    const db = database061();
+    migrate(db, 9);
+    const before = JSON.stringify([db.query("PRAGMA user_version").get(), db.query("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all()]);
+    migrate(db);
+    expect(JSON.stringify([db.query("PRAGMA user_version").get(), db.query("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all()])).toBe(before);
+  });
+
+  for (const [name, make] of Object.entries(STATES)) {
+    test(`${name}: opened and shown as it is, nothing rewritten, nothing asked of GitHub that writes, and every runner where it was`, async () => {
+      const h = await make();
+      const hosts = fleet(h, 2);
+      await hosts.pair(["linux-arm64"], 2);
+      await hosts.pass(2 * MIN);
+      const was = registered(h);
+      const layout = schema(h);
+      const writes = h.github.writes().length;
+      const before = stored(h);
+
+      // The server of this release starts on that database.
+      const next = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
+      expect(((await next.json(next.operator("GET", "/api/state"))) as Snapshot).versions).toEqual({ server: "0.8.2" });
+      for (let tick = 0; tick < 12; tick++) {
+        next.clock.advance(15_000);
+        await next.reconciler.tick();
+      }
+      expect(schema(next)).toBe(layout);
+      expect(stored(next)).toBe(before);
+      expect(next.github.writes().length).toBe(writes);
+      expect(registered(next)).toEqual(was);
+      // The primary repository is still the primary repository, wherever it is served.
+      expect((await shownTargets(next)).filter((target) => target.primary).map((target) => target.repositories.map((repo) => repo.id))).toEqual([[1]]);
+    });
+  }
+
+  test("the primary repository served alone is offered nothing new: single mode is what it was", async () => {
+    const h = await STATES["the primary repository served alone"]();
+    const [row] = await shownTargets(h);
+    expect(row).toMatchObject({ kind: "repository", primary: true });
+    expect(row!.groupMove ?? null).toBeNull();
+    expect((await move(h, row!.id)).status).toBe(409);
+    expect(h.github.writes()).toEqual([]);
+  });
+
+  test("each on its own because the permission was missing: the rows say so, and once it is granted one click makes one group of both", async () => {
+    const h = await STATES["a second repository beside it, each on its own because the permission was missing"]();
+    await h.reconciler.tick();
+    expect((await shownTargets(h)).map((target) => target.groupMove?.state)).toEqual(["permission_missing", "permission_missing"]);
+    expect((await move(h, rowOf(h, 1))).status).toBe(409);
+    h.github.grantOrgRunners(OCTO);
+    h.clock.advance(61_000);
+    await h.operator("GET", "/api/github/installations");
+    expect((await shownTargets(h)).map((target) => target.groupMove?.state)).toEqual(["ready", "ready"]);
+    expect((await move(h, rowOf(h, 1))).status).toBe(200);
+    expect(rows(h).filter((row) => !row.leaving)).toEqual([{ kind: "organization", repositories: [1, SECOND.id], fallback: null, leaving: false }]);
+    expect([...h.github.groups.values()].map((group) => [...group.repositoryIds].sort())).toEqual([[1, SECOND.id]]);
+  });
+
+  test("each on its own because the plan refused: trying again is offered at once, on both rows, though 0.8.1 wrote the reason on one", async () => {
+    const h = await STATES["a second repository beside it, each on its own because the plan refused a group"]();
+    await h.reconciler.tick();
+    expect((await shownTargets(h)).map((target) => target.groupMove?.state)).toEqual(["group_refused", "group_refused"]);
+    expect((await move(h, rowOf(h, SECOND.id))).status).toBe(200);
+    expect(rows(h).filter((row) => !row.leaving)).toEqual([{ kind: "organization", repositories: [1, SECOND.id], fallback: null, leaving: false }]);
+  });
+
+  test("on its own beside the organization's group: the primary repository's row offers joining it, and the group GitHub has gains exactly that repository", async () => {
+    const h = await STATES["the primary repository on its own beside the organization's group"]();
+    await h.reconciler.tick();
+    const primary = (await shownTargets(h)).find((target) => target.primary)!;
+    expect(primary).toMatchObject({ kind: "repository", groupMove: { state: "ready" } });
+    const [group] = [...h.github.groups.values()];
+    expect((await move(h, primary.id)).status).toBe(200);
+    expect(rows(h).filter((row) => !row.leaving)).toEqual([{ kind: "organization", repositories: [1, SECOND.id, THIRD.id], fallback: null, leaving: false }]);
+    expect([...h.github.groups.values()].map((entry) => [entry.id, [...entry.repositoryIds].sort()])).toEqual([[group!.id, [1, SECOND.id, THIRD.id]]]);
+  });
+
+  test("going back: what 0.8.2 writes uses only the columns and tables 0.8.1 has, and no value 0.8.1 gives a meaning it does not have here", async () => {
+    const h = await STATES["a second repository beside it, each on its own because the permission was missing"]();
+    const layout = schema(h);
+    h.github.grantOrgRunners(OCTO);
+    h.clock.advance(61_000);
+    await h.operator("GET", "/api/github/installations");
+    expect((await move(h, rowOf(h, 1))).status).toBe(200);
+    expect(schema(h)).toBe(layout);
+    // The group holding the primary repository is an organization target like any other: the kinds, states and reasons
+    // 0.8.1 reads by value are the ones it knows. The new words are free text it shows or ignores.
+    expect(h.db.query("SELECT DISTINCT kind FROM targets ORDER BY kind").all()).toEqual([{ kind: "organization" }, { kind: "repository" }]);
+    expect(h.db.query("SELECT DISTINCT fallback_reason AS reason FROM targets WHERE remove_requested_at IS NULL").all()).toEqual([{ reason: null }]);
+    expect(h.db.query("SELECT DISTINCT removed_reason AS reason FROM target_repositories WHERE removed_at IS NOT NULL").all()).toEqual([{ reason: "moved_to_group" }]);
+    expect(h.db.query("SELECT repo_id FROM settings").get()).toEqual({ repo_id: 1 });
+  });
+
+  test("server and workers go in either order: nothing on the wire changed", async () => {
+    const poll081 = { workerVersion: "0.8.1", sessionId: "session-of-the-0-8-1-worker", maxRunners: 1, inventoryOk: true, runners: [] };
+    const h = createHarness();
+    const [host] = await pairHosts(h, ["linux-x64"]);
+    expect((await h.worker("/poll", poll081, host!.token)).status).toBe(200);
+    const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
+    expect(shown.hosts[0]!.worker).toMatchObject({ version: "0.8.1", supported: true, match: false });
+    expect(parsePollRequest({ ...poll081, workerVersion: "0.8.2" })).toEqual({ ...parsePollRequest(poll081)!, workerVersion: "0.8.2" });
   });
 });

@@ -100,6 +100,18 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.8.2
+
+A patch: pull the new image and start it. There is no migration, so no copy of
+`DATA_DIR` is needed and going back to 0.8.1 is starting it again on the same
+data. Workers need not be updated, and may be before or after the server.
+Nothing is moved by the upgrade. If two repositories of one organization are
+each served on their own, their rows now say why and, once the organization
+permission "Self-hosted runners: Read and write" is granted, offer **Move to a
+runner group**; see [the operator guide](../operator-guide.md#10-upgrade).
+To check where the image was built:
+`gh attestation verify oci://ghcr.io/get2knowio/running-man:0.8.2 --repo get2knowio/running-man`.
+
 ### Upgrading to 0.8.1
 
 A patch: pull the new image and start it. There is no migration, so no copy of

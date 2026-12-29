@@ -173,6 +173,38 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.8.2 from 0.8.1: a patch, with **no migration** — the database stays
+at migration 9, no copy of `DATA_DIR` is needed, and going back is starting
+0.8.1 on the same data (it serves a runner group that holds the primary
+repository as it serves any group). Nothing on the worker interface changed:
+upgrade the server and the workers in either order, or leave the workers.
+Nothing is moved by the upgrade itself. What changes:
+
+- **An organization served repository by repository can be moved into one
+  runner group, the primary repository included.** If you added a second
+  repository of your organization before the App had the organization
+  permission "Self-hosted runners: Read and write", both are served on their
+  own, with two runners per host kept ready instead of one. Each row now says
+  so. Once an owner of the organization has granted the permission (Settings →
+  GitHub App installations shows it as granted; Running Man asks GitHub every
+  ten minutes and whenever Settings is opened), the rows offer **Move to a
+  runner group**: press it, then **Move now**. Idle runners are exchanged for
+  runners of the group; a running job finishes first. See
+  [several-repositories.md](several-repositories.md#moving-an-organization-into-its-runner-group-082).
+- **The primary repository can be in its organization's group.** "Primary"
+  says what the cloud switch, the budgets, reported spend and the heartbeat
+  act on. A repository served alone is served exactly as before. The primary
+  repository's row has a link to where it is changed; changing it moves no
+  runner.
+- **The cloud switch says "Not known" at once** when the primary repository
+  can no longer be reached, also right after a restart; what was read before
+  is shown as an earlier reading. 0.8.1 showed that reading as the state for
+  up to five minutes.
+- **A host that went away while GitHub refuses or does not answer** no longer
+  has each of its idle runners asked about every 15 seconds: the place is
+  asked about by its listing, at most every 30 seconds (no answer) or five
+  minutes (refused).
+
 Coming to 0.8.1 from 0.8.0: a patch, with **no migration** — the database stays
 at migration 9, no copy of `DATA_DIR` is needed, and going back is starting
 0.8.0 on the same data. Nothing on the worker interface changed: upgrade the
