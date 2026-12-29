@@ -11,7 +11,8 @@
  */
 import type { Database, Statement } from "bun:sqlite";
 import type { Move } from "../../shared/allocation";
-import { differenceText, groupDifferences, groupName, type TargetState } from "../../shared/targets";
+import { DEFAULT_MIN } from "../../shared/allocation";
+import { differenceText, groupDifferences, groupName, mergedLimits, type GroupMoveState, type TargetState } from "../../shared/targets";
 import { getAccepted, listAccepted } from "../db/installations";
 import { listActiveRunners, type Runner } from "../db/runners";
 import { getSettings } from "../db/settings";
@@ -28,11 +29,14 @@ import {
   organizationTarget,
   removeRepository,
   renameServed,
+  repositoryTargetsOf,
   sameAccount,
   SERVED_CEILING,
   TARGET_CEILING,
   targetOfRepo,
   updateTarget,
+  writeObserver,
+  type ServedRepository,
   type Target,
   type Through,
 } from "../db/targets";
@@ -69,6 +73,8 @@ export interface TargetsRuntime {
   listed: Map<string, { at: number; runners: ListedRunner[] }>;
   /** When a target's check was last logged as failed, and with what: said on change and then slowly, not every minute. */
   checkWarned: Map<string, { at: number; error: string }>;
+  /** Requests that change what is served, or a runner group, are applied one at a time. */
+  queue: Promise<unknown>;
 }
 
 export const createTargetsRuntime = (): TargetsRuntime => ({
@@ -81,7 +87,15 @@ export const createTargetsRuntime = (): TargetsRuntime => ({
   listings: new Map(),
   listed: new Map(),
   checkWarned: new Map(),
+  queue: Promise.resolve(),
 });
+
+/** One at a time: two requests never decide on the same targets, or create a runner group each for one organization. */
+export function serialTargets<T>(core: Core, run: () => Promise<T>): Promise<T> {
+  const next = core.targets.queue.then(run, run);
+  core.targets.queue = next.catch(() => {});
+  return next;
+}
 
 /** The request budget of an installation: the primary repository's is the one 0.6.x had. */
 export function budgetOf(core: Core, installationId: number): RequestBudget {
@@ -91,7 +105,13 @@ export function budgetOf(core: Core, installationId: number): RequestBudget {
   return budget;
 }
 
-/** Whether a target is the primary repository's: the one 0.6.x called "the connected repository". */
+/**
+ * Whether a target is the primary repository's own repository-level target: the one 0.6.x called "the
+ * connected repository", whose runners are asked about by the repository's name alone and whose access is
+ * `core.access`. A primary repository that is a member of its organization's runner group (0.8.2) has no
+ * such target: its runners are the group's, and "primary" is then only which repository the cloud switch,
+ * the budgets, reported spend, the heartbeat and the availability card act on (`settings.repo`).
+ */
 export function isPrimaryTarget(core: Pick<CoreDeps, "db" | "credentials">, target: Target): boolean {
   if (target.kind !== "repository") return false;
   const { repo } = getSettings(core.db);
@@ -355,6 +375,48 @@ export async function refreshTargets(core: Core, targets = listTargets(core.db))
   }
 }
 
+const holdsOrgRunners = (permissions: Record<string, string> | undefined): boolean =>
+  permissions?.[ORG_RUNNERS_PERMISSION] === "write" || permissions?.[ORG_RUNNERS_PERMISSION] === "admin";
+
+/**
+ * Whether an installation holds the permission a runner group needs, as GitHub last listed its installations:
+ * the listing Settings shows, asked for again every ten minutes (`cloudTick`) and whenever Settings is opened.
+ * So the row and Settings say the same. Null: not listed yet.
+ */
+export function orgRunnersGranted(core: Pick<Core, "cloud">, installationId: number): boolean | null {
+  const listed = core.cloud.installations?.list.find((installation) => installation.id === installationId);
+  return listed ? holdsOrgRunners(listed.permissions) : null;
+}
+
+/**
+ * What the row of a repository served on its own offers (0.8.2): moving it, with the organization's other such
+ * repositories, into the organization's runner group. Null where that does not apply: a personal account, a
+ * repository reached through another account's installation, a paused or leaving row, or an organization of
+ * which only this one repository is served (a lone repository stays as 0.6.x served it). Asks nothing.
+ */
+export function groupMoveOf(core: Pick<Core, "db" | "cloud">, target: Target): { state: GroupMoveState; repositories: string[]; group: string | null } | null {
+  if (target.kind !== "repository" || target.accountType !== "Organization") return null;
+  const installation = getAccepted(core.db, target.installationId);
+  if (!installation) return null;
+  const candidates = repositoryTargetsOf(core.db, installation);
+  if (!candidates.some((candidate) => candidate.id === target.id)) return null;
+  const existing = organizationTarget(core.db, installation.account);
+  const group = existing && existing.removeRequestedAt === null && existing.installationId === installation.id ? existing : null;
+  if (!group && candidates.length < 2) return null;
+  const repositories = candidates.flatMap((candidate) => listRepositories(core.db, candidate.id).map((repo) => repo.fullName));
+  const reasons = new Set(candidates.map((candidate) => candidate.fallbackReason));
+  const state: GroupMoveState = group
+    ? "ready"
+    : reasons.has("permission_missing")
+      ? orgRunnersGranted(core, installation.id) === true
+        ? "ready"
+        : "permission_missing"
+      : reasons.has("group_refused")
+        ? "group_refused"
+        : "ready";
+  return { state, repositories, group: group?.runnerGroupName ?? null };
+}
+
 /**
  * Asked for every registration: may a runner be registered for this target right now?
  * Returns why not, or null. Throws when GitHub cannot be asked.
@@ -395,6 +457,10 @@ export async function registrationRefusal(core: Core, target: Target, runner: Ru
 export interface ServeResult {
   added: Array<{ repoId: number; fullName: string; targetId: string; kind: Target["kind"]; fallback: Target["fallbackReason"] }>;
   removed: number[];
+  /** Repositories that were served on their own and are members of their organization's runner group now (0.8.2). */
+  moved: Array<{ repoId: number; fullName: string; targetId: string; from: string }>;
+  /** Organizations whose runner group could not be had: their repositories are served on their own, as before. */
+  refused: Array<{ account: string; reason: NonNullable<Target["fallbackReason"]> }>;
 }
 
 /** Every accepted installation that still has its App here. */
@@ -435,6 +501,8 @@ async function createGroup(core: Core, installationId: number, org: string, repo
 export interface ServedChange {
   add: Array<{ installationId: number; repoId: number }>;
   remove: number[];
+  /** Installations on organizations whose repositories served on their own are to join the organization's runner group (0.8.2). */
+  regroup?: number[];
 }
 
 type Step = (now: number) => void;
@@ -452,9 +520,16 @@ type Step = (now: number) => void;
  * Only private repositories of accepted installations are taken. Removing a repository withdraws its idle
  * runners and lets a job in progress finish; a repository's own target goes when its last runner has; an
  * organization's group loses the member now.
+ *
+ * One way per organization (0.8.2): whenever a request creates or extends an organization's runner group,
+ * the organization's repositories that are served on their own through the same installation join it, the
+ * primary repository like any other. Each such repository becomes a member in the same transaction that
+ * records the group; its own target is left with no repository and goes as a removed one does: its idle
+ * runners are withdrawn, a job in progress finishes on the runner that has it, and the pool registers the
+ * group's runners. When the group cannot be had, every repository stays as it was, with the reason.
  */
 export async function changeServed(core: Core, change: ServedChange, by: string): Promise<ServeResult> {
-  const result: ServeResult = { added: [], removed: [] };
+  const result: ServeResult = { added: [], removed: [], moved: [], refused: [] };
   const unavailable = () => new AppError(502, "github_unavailable", "GitHub could not be reached or rejected the request.");
 
   // ── What can refuse the request ────────────────────────────────────────────
@@ -496,6 +571,12 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
     chosen.push({ installationId: item.installationId, repo });
   }
 
+  /** A repository served on its own that is to become a member of its organization's group. */
+  interface Joining {
+    from: Target;
+    served: ServedRepository;
+    repo: RepoInfo;
+  }
   /** What is to be done for the repositories added through one installation. */
   interface Plan {
     base: Through;
@@ -504,16 +585,34 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
     how: "extend" | "group" | "repositories";
     existing: Target | null;
     fallback: Target["fallbackReason"];
+    /** The organization's repositories served on their own, which join the group this plan creates or extends. */
+    joining: Joining[];
   }
   const plans: Plan[] = [];
-  for (const [installationId, items] of Map.groupBy(chosen, (item) => item.installationId)) {
+  const through = Map.groupBy(chosen, (item) => item.installationId);
+  for (const installationId of new Set(change.regroup ?? [])) {
+    if (!usable.some((candidate) => candidate.id === installationId) || !core.credentials.appOf(installationId)) {
+      throw new AppError(404, "unknown_installation", "That installation is not one this server uses.");
+    }
+    if (!through.has(installationId)) through.set(installationId, []);
+  }
+  for (const [installationId, items] of through) {
     const installation = getAccepted(core.db, installationId)!;
     const base = { appRef: core.credentials.appOf(installationId)!.id, installationId, account: installation.account, accountType: installation.accountType };
     const repos = items.map((item) => item.repo);
     if (installation.accountType !== "Organization") {
-      plans.push({ base, repos, how: "repositories", existing: null, fallback: null });
+      if (repos.length) plans.push({ base, repos, how: "repositories", existing: null, fallback: null, joining: [] });
       continue;
     }
+    // Told by the repository's owner: a repository of another account that is reached through this installation is not one of them.
+    // Only what GitHub lists now as a private repository of this installation joins: anything else has its own trouble, and keeps its row.
+    const own = repositoryTargetsOf(core.db, installation);
+    if (own.length && !listings.has(installationId)) listings.set(installationId, await listOf(core, installationId));
+    const joining = own.flatMap((from): Joining[] => {
+      const served = listRepositories(core.db, from.id)[0];
+      const repo = served && listings.get(installationId)!.find((candidate) => candidate.id === served.repoId);
+      return served && repo?.private && !remove.includes(served.repoId) ? [{ from, served, repo }] : [];
+    });
     const existing = organizationTarget(core.db, installation.account);
     if (existing && existing.removeRequestedAt === null) {
       // The group is written with the token of the installation that created it, never with another App's.
@@ -521,13 +620,12 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
         throw new AppError(409, "already_served", `${installation.account} is already served through another GitHub App installation. Add its repositories through that one.`);
       }
       if (existing.holdCode !== null) throw new AppError(409, "target_held", "Put the organization's runner group back before adding a repository to it.");
-      plans.push({ base, repos, how: "extend", existing, fallback: null });
+      if (repos.length + joining.length) plans.push({ base, repos, how: "extend", existing, fallback: null, joining });
       continue;
     }
-    // Repositories of this organization already served one by one stay as they are: one way per organization at a time.
-    // Told by the repository's owner: a repository of another account that is reached through this installation is not one of them.
-    const alreadyFallback = listTargets(core.db).find((target) => target.kind === "repository" && sameAccount(target.account, installation.account) && target.fallbackReason !== null);
-    plans.push({ base, repos, how: alreadyFallback ? "repositories" : "group", existing: null, fallback: alreadyFallback?.fallbackReason ?? null });
+    // A group is for two repositories or more, or for a repository that is not served yet: one served alone stays as it is.
+    if (!repos.length && joining.length < 2) continue;
+    plans.push({ base, repos, how: "group", existing: null, fallback: null, joining });
   }
   const targetsNeeded = () => plans.reduce((sum, plan) => sum + (plan.how === "extend" ? 0 : plan.how === "group" ? 1 : plan.repos.length), 0);
   const overCeiling = () => listTargets(core.db).length + targetsNeeded() > TARGET_CEILING;
@@ -557,6 +655,20 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
     addRepository(core.db, target.id, { id: repo.id, fullName: repo.fullName }, by, now);
     result.added.push({ repoId: repo.id, fullName: repo.fullName, targetId: target.id, kind: target.kind, fallback: target.fallbackReason });
   };
+  /**
+   * A repository served on its own becomes a member of the group. What was observed of it goes with it; its own
+   * target keeps its events and its runners' records, serves nothing more, and is removed once its last runner has gone.
+   */
+  const join = (group: Target, { from, served, repo }: Joining, now: number) => {
+    removeRepository(core.db, served.repoId, by, "moved_to_group", now);
+    addRepository(core.db, group.id, { id: repo.id, fullName: repo.fullName }, by, now);
+    writeObserver(core.db, repo.id, { observerCompleteSince: served.observerCompleteSince, observerBehindSince: served.observerBehindSince, observerSweptTo: served.observerSweptTo });
+    updateTarget(core.db, from.id, { removeRequestedAt: now });
+    appendTargetEvent(core.db, from.id, "moved_to_group", now, by, { repoId: repo.id, to: group.id, min: from.min, max: from.max, fallback: from.fallbackReason });
+    appendTargetEvent(core.db, group.id, "repository_moved_in", now, by, { repoId: repo.id, from: from.id });
+    core.targets.monitors.delete(from.id);
+    result.moved.push({ repoId: repo.id, fullName: repo.fullName, targetId: group.id, from: from.id });
+  };
   const drop = (repoId: number, now: number) => {
     removeRepository(core.db, repoId, by, "operator", now);
     result.removed.push(repoId);
@@ -567,11 +679,13 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
     const created: Array<{ plan: Plan; groupId: number }> = [];
     for (const [index, plan] of plans.entries()) {
       if (plan.how !== "group") continue;
-      const group = await createGroup(core, plan.base.installationId, plan.base.account, plan.repos.map((repo) => repo.id));
+      const members = [...plan.joining.map((item) => item.repo.id), ...plan.repos.map((repo) => repo.id)];
+      const group = await createGroup(core, plan.base.installationId, plan.base.account, members);
       if (typeof group === "string") {
         // The plan does not offer runner groups, or the organization refuses: its repositories are served one by one instead.
         plan.how = "repositories";
         plan.fallback = group;
+        result.refused.push({ account: plan.base.account, reason: group });
         if (!overCeiling()) continue;
         // That needs more targets than there is room for. Nothing has been recorded: the groups just created are taken away again.
         for (const { plan: other, groupId } of created) {
@@ -586,7 +700,14 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
         index,
         (now) => {
           const target = createOrganizationTarget(core.db, plan.base, by, now);
-          updateTarget(core.db, target.id, { runnerGroupId: group.id, runnerGroupName: group.name, groupWritten: plan.repos.map((repo) => repo.id) });
+          updateTarget(core.db, target.id, { runnerGroupId: group.id, runnerGroupName: group.name, groupWritten: members });
+          if (plan.joining.length) {
+            // The stricter of what the rows it replaces were given, and their place in the order (shared/targets.ts).
+            const limits = mergedLimits([...plan.joining.map((item) => item.from), ...(plan.repos.length ? [{ min: DEFAULT_MIN, max: null }] : [])]);
+            updateTarget(core.db, target.id, { ...limits, position: Math.min(...plan.joining.map((item) => item.from.position)) });
+            appendTargetEvent(core.db, target.id, "limits_merged", now, by, { ...limits, from: plan.joining.map((item) => ({ target: item.from.id, min: item.from.min, max: item.from.max })) });
+          }
+          for (const item of plan.joining) join(getTarget(core.db, target.id)!, item, now);
           for (const repo of plan.repos) add(getTarget(core.db, target.id)!, repo, now);
         },
       ]);
@@ -599,22 +720,30 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
       const gone = leaving.get(targetId) ?? [];
       const index = plans.findIndex((plan) => plan.how === "extend" && plan.existing!.id === targetId);
       const added = index < 0 ? [] : plans[index]!.repos;
+      const joining = index < 0 ? [] : plans[index]!.joining;
       // Removals are recorded before additions, in the order they were asked for.
       const order = index < 0 ? -1 : index;
       if (target.kind !== "organization") {
         local.push([order, (now) => (gone.forEach((repoId) => drop(repoId, now)), updateTarget(core.db, target.id, { removeRequestedAt: now }))]);
         continue;
       }
-      const members = [...listRepositories(core.db, target.id).map((repo) => repo.repoId).filter((repoId) => !gone.includes(repoId)), ...added.map((repo) => repo.id)];
+      const members = [
+        ...listRepositories(core.db, target.id).map((repo) => repo.repoId).filter((repoId) => !gone.includes(repoId)),
+        ...joining.map((item) => item.repo.id),
+        ...added.map((repo) => repo.id),
+      ];
+      const grows = added.length + joining.length > 0;
       const step: Step = (now) => {
         for (const repoId of gone) drop(repoId, now);
+        // A group that exists keeps its own minimum and maximum: what the rows that join it had is in their events.
+        for (const item of joining) join(target, item, now);
         for (const repo of added) add(target, repo, now);
         // An organization whose last repository went is drained, and its group deleted with it.
         updateTarget(core.db, target.id, members.length ? { groupWritten: members } : { removeRequestedAt: now });
-        if (added.length) core.targets.groupReadAt.delete(target.id);
+        if (grows) core.targets.groupReadAt.delete(target.id);
       };
       // A held group is not written to: what it should hold is written down for when it is put back.
-      if (!members.length || (!added.length && (target.holdCode !== null || target.runnerGroupId === null))) {
+      if (!members.length || (!grows && (target.holdCode !== null || target.runnerGroupId === null))) {
         local.push([order, step]);
         continue;
       }
@@ -633,6 +762,12 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
     local.push([
       index,
       (now) => {
+        // Why the organization's repositories are served on their own is what GitHub said this time.
+        for (const { from } of plan.joining) {
+          if (from.fallbackReason === null || from.fallbackReason === plan.fallback || plan.fallback === null) continue;
+          updateTarget(core.db, from.id, { fallbackReason: plan.fallback });
+          appendTargetEvent(core.db, from.id, "group_not_possible", now, by, { reason: plan.fallback, was: from.fallbackReason });
+        }
         for (const repo of plan.repos) {
           const target = createRepositoryTarget(core.db, plan.base, { id: repo.id, fullName: repo.fullName }, by, now, plan.fallback);
           result.added.push({ repoId: repo.id, fullName: repo.fullName, targetId: target.id, kind: target.kind, fallback: target.fallbackReason });
@@ -701,6 +836,43 @@ export async function restoreGroup(core: Core, targetId: string, by: string): Pr
 }
 
 /**
+ * `POST /api/targets/:id/group/move` (0.8.2): the repository of this row, and with it every repository of the
+ * same organization that is served on its own, becomes a member of the organization's ONE runner group: the
+ * group that exists, or a new one, restricted to exactly those repositories and closed to public ones. Only
+ * ever on the operator's request. Safe to ask again: what has moved is not a row of its own any more, and
+ * what GitHub refused left everything as it was.
+ */
+export async function moveToGroup(core: Core, targetId: string, by: string): Promise<ServeResult> {
+  const target = getTarget(core.db, targetId);
+  if (!target || target.removedAt !== null) throw new AppError(404, "unknown_target", "No such target.");
+  if (target.kind !== "repository") throw new AppError(409, "already_in_group", "These repositories are served from the organization's runner group already.");
+  if (target.removeRequestedAt !== null) throw new AppError(409, "target_removing", "This row is on its way out: its repository is served elsewhere or no longer served.");
+  if (target.pausedAt !== null) throw new AppError(409, "target_paused", "This repository is paused. Resume it first: a member of a runner group is served with the group.");
+  const installation = getAccepted(core.db, target.installationId);
+  if (!installation || installation.accountType !== "Organization" || !sameAccount(installation.account, target.account)) {
+    throw new AppError(409, "not_an_organization", "Only a repository of an organization, reached through a GitHub App installed on that organization, can be served from a runner group.");
+  }
+  const existing = organizationTarget(core.db, installation.account);
+  if (!(existing && existing.removeRequestedAt === null) && repositoryTargetsOf(core.db, installation).length < 2) {
+    throw new AppError(409, "nothing_to_move", "Only this one repository of the organization is served, and one repository is served on its own. A runner group is used once a second one is served.");
+  }
+  const result = await changeServed(core, { add: [], remove: [], regroup: [installation.id] }, by);
+  const refused = result.refused[0];
+  if (refused) {
+    throw new AppError(
+      409,
+      refused.reason,
+      refused.reason === "permission_missing"
+        ? `${installation.account} has not granted the GitHub App the organization permission “Self-hosted runners: Read and write”, as GitHub says now. Nothing was changed.`
+        : `GitHub refused to create a runner group in ${installation.account}. Nothing was changed: its repositories are served on their own as before.`
+    );
+  }
+  if (!result.moved.length) throw new AppError(409, "nothing_to_move", "GitHub does not list these repositories as private repositories the App can reach, so nothing was moved.");
+  core.log.info("moved_to_group", { targetId: result.moved[0]!.targetId, repositories: result.moved.length });
+  return result;
+}
+
+/**
  * The primary repository's own target, kept in step with what `PUT /api/github/repo` chose while
  * nothing else is served: the repository 0.6.x connected is one served repository.
  */
@@ -712,8 +884,17 @@ export function syncPrimaryTarget(core: Pick<CoreDeps, "db" | "credentials" | "c
   const current = targetOfRepo(core.db, repo.id);
   if (current) return;
   // The pool was drained before another repository could be chosen: the earlier target has nothing left.
+  const alone = listServed(core.db).length <= 1;
   for (const target of listTargets(core.db)) {
-    if (target.kind !== "repository" || target.installationId !== installationId) continue;
+    if (target.kind === "organization") {
+      // The one repository that was served was the last member of its organization's group (0.8.2): the group goes
+      // as any emptied group does, deleted at GitHub once nothing of its runners is left.
+      if (!alone || target.removeRequestedAt !== null) continue;
+      for (const served of listRepositories(core.db, target.id)) removeRepository(core.db, served.repoId, by, "replaced", now);
+      updateTarget(core.db, target.id, { removeRequestedAt: now });
+      continue;
+    }
+    if (target.installationId !== installationId) continue;
     for (const served of listRepositories(core.db, target.id)) removeRepository(core.db, served.repoId, by, "replaced", now);
     updateTarget(core.db, target.id, { removeRequestedAt: now, removedAt: now });
   }

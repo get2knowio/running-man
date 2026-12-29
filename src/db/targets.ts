@@ -28,6 +28,8 @@ export interface Target {
   accountType: AccountType | null;
   /** The account the installation it is reached through is on. The same as `account`, unless the two came apart. */
   installedOn: string;
+  /** The repository a repository target serves, or served last: what a row that serves nothing any more was. */
+  lastRepository: string | null;
   runnerGroupId: number | null;
   runnerGroupName: string | null;
   /** The repository ids last written as the group's members. */
@@ -97,6 +99,7 @@ const toTarget = (row: any): Target => {
   // The kind is the installation's account's: it is the target's only while the two are the same account.
   accountType: sameAccount(account, installedOn) ? (row.account_type ?? row.installed_on_type ?? null) : null,
   installedOn,
+  lastRepository: row.kind === "repository" ? (row.repo_name ?? null) : null,
   runnerGroupId: row.runner_group_id,
   runnerGroupName: row.runner_group_name,
   groupWritten: row.group_written ? JSON.parse(row.group_written) : null,
@@ -140,9 +143,12 @@ const toRepo = (row: any): ServedRepository => ({
   observerSweptTo: row.observer_swept_to,
 });
 
-/** Targets not removed, in their stable order. */
+/**
+ * Targets not removed, in their stable order. A runner group made of rows that were served on their own takes
+ * the place of the first of them (0.8.2): while such a row is on its way out it shares that place, after the group.
+ */
 export const listTargets = (db: Database): Target[] =>
-  db.query<any, []>(`${TARGETS} WHERE t.removed_at IS NULL ORDER BY t.position, t.created_at, t.id`).all().map(toTarget);
+  db.query<any, []>(`${TARGETS} WHERE t.removed_at IS NULL ORDER BY t.position, t.kind = 'repository' AND t.remove_requested_at IS NOT NULL, t.created_at, t.id`).all().map(toTarget);
 
 export function getTarget(db: Database, id: string): Target | null {
   const row = db.query<any, [string]>(`${TARGETS} WHERE t.id = ?`).get(id);
@@ -188,6 +194,25 @@ export function targetOfRepo(db: Database, repoId: number): Target | null {
 
 export const organizationTarget = (db: Database, account: string): Target | null =>
   listTargets(db).find((target) => target.kind === "organization" && sameAccount(target.account, account)) ?? null;
+
+/**
+ * The repositories of an organization that are served on their own and may join its runner group (0.8.2):
+ * each a repository-level target reached through this installation, which is on that organization. The
+ * primary repository is one of them like any other. A paused one is left where it is, since joining a
+ * group that is serving would resume it; one on its way out has nothing left to move.
+ */
+export function repositoryTargetsOf(db: Database, installation: { id: number; account: string; accountType: AccountType | null }): Target[] {
+  if (installation.accountType !== "Organization") return [];
+  return listTargets(db).filter(
+    (target) =>
+      target.kind === "repository" &&
+      target.installationId === installation.id &&
+      target.removeRequestedAt === null &&
+      target.pausedAt === null &&
+      sameAccount(target.account, installation.account) &&
+      listRepositories(db, target.id).length === 1
+  );
+}
 
 /** The installation a target is reached through, and the account that installation is on. */
 export interface Through {
@@ -266,6 +291,7 @@ const COLUMNS = {
   groupWritten: "group_written",
   min: "min_idle",
   max: "max_runners",
+  position: "position",
   fallbackReason: "fallback_reason",
   pausedAt: "paused_at",
   pausedBy: "paused_by",

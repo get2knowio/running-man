@@ -50,7 +50,7 @@ import type { OperatorAuth, OperatorEnv } from "../middleware/auth";
 import { stateKey } from "../../shared/cloud";
 import { currentState, rederive } from "../core/cloud-switch";
 import { acceptInstallation, appsView, installationsView, refreshInstallations, usableInstallations } from "../core/installations";
-import { changeServed, restoreGroup, syncPrimaryTarget } from "../core/targets";
+import { changeServed, moveToGroup, restoreGroup, serialTargets, syncPrimaryTarget } from "../core/targets";
 import { appendTargetEvent, getTarget, listServed, ownerOf, SERVED_CEILING, targetOfRepo, updateTarget, type TargetPatch } from "../db/targets";
 import { isValidMax, isValidMin } from "../../shared/targets";
 import { appendCloudEvent } from "../db/cloud-events";
@@ -342,7 +342,7 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     }
     await refreshInstallations(core);
     // Removals and additions are decided together and recorded together: a refused request changes nothing.
-    const result = await changeServed(core, { add: add as Array<{ installationId: number; repoId: number }>, remove: remove as number[] }, operator);
+    const result = await serialTargets(core, () => changeServed(core, { add: add as Array<{ installationId: number; repoId: number }>, remove: remove as number[] }, operator));
     return c.json({ ...result, snapshot: snapshot(operator) });
   });
 
@@ -387,8 +387,17 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   // Puts an organization's runner group back as Running Man wrote it. Never done without being asked.
   api.post("/targets/:id/group/restore", async (c) => {
     const operator = c.get("session").userId;
-    await restoreGroup(core, c.req.param("id"), operator);
+    await serialTargets(core, () => restoreGroup(core, c.req.param("id"), operator));
     return c.json(snapshot(operator));
+  });
+
+  // Moves an organization's repositories that are served on their own into its one runner group (0.8.2). Never done without being asked.
+  api.post("/targets/:id/group/move", async (c) => {
+    const operator = c.get("session").userId;
+    requireConnection();
+    await refreshInstallations(core);
+    const result = await serialTargets(core, () => moveToGroup(core, c.req.param("id"), operator));
+    return c.json({ ...result, snapshot: snapshot(operator) });
   });
 
   // Every installation as GitHub lists it now.

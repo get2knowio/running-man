@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { differenceText, groupDifferences, groupName, isValidMax, isValidMin, needsAttention, RESTORABLE, targetText, type TargetState } from "./targets";
+import { differenceText, groupDifferences, groupName, isValidMax, isValidMin, mergedLimits, needsAttention, RESTORABLE, targetText, type TargetState } from "./targets";
 
 const STATES: TargetState[] = [
   "serving", "checking", "paused", "removing", "group_changed", "group_missing", "permission_missing", "suspended", "unreachable", "repo_not_private", "repo_unavailable", "runner_access_missing",
@@ -57,5 +57,22 @@ describe("names and bounds", () => {
   });
   test.each([[null, true], [1, true], [8, true], [0, false], [9, false], [2.5, false], ["2", false], [undefined, false]])("maximum %p: %p", (value, valid) => {
     expect(isValidMax(value)).toBe(valid);
+  });
+});
+
+describe("the minimum and maximum of a group made of repositories that were served on their own (0.8.2)", () => {
+  test.each([
+    // Nobody set anything: what one repository had.
+    [[{ min: 1, max: null }, { min: 1, max: null }], { min: 1, max: null }],
+    // The largest minimum: no repository gets fewer ready runners than it had asked for.
+    [[{ min: 0, max: null }, { min: 3, max: null }], { min: 3, max: null }],
+    // The smallest maximum anybody gave: no limit an operator set is exceeded.
+    [[{ min: 1, max: 4 }, { min: 1, max: 2 }, { min: 1, max: null }], { min: 1, max: 2 }],
+    // The minimum never exceeds the maximum.
+    [[{ min: 3, max: null }, { min: 0, max: 2 }], { min: 2, max: 2 }],
+    [[{ min: 0, max: 1 }, { min: 0, max: null }], { min: 0, max: 1 }],
+    [[{ min: 2, max: 5 }], { min: 2, max: 5 }],
+  ])("%j becomes %j", (rows, merged) => {
+    expect(mergedLimits(rows)).toEqual(merged);
   });
 });
