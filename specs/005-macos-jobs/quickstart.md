@@ -1,6 +1,6 @@
 # Validation Guide: macOS Jobs — One More Offering of a Host
 
-> **Revised on 2026-12-29 onto hosts and offerings.** Section A was carried out on the owner's Mac on 2026-12-29 and is recorded as reported in [evidence/tart-evaluation.md](./evidence/tart-evaluation.md); the checklist is kept as it was run. A-16 and A-17 were added afterwards and are pending. Xcode has since been put out of scope: the image is `macos-tahoe-base`, and the steps that mention Xcode are not needed again. Sections B and C need the feature built.
+> **Revised on 2026-12-29 onto hosts and offerings.** Section A was carried out on the owner's Mac on 2026-12-29 and is recorded as reported in [evidence/tart-evaluation.md](./evidence/tart-evaluation.md); the checklist is kept as it was run. A-16 and A-17 were added afterwards, run, and reported. Xcode has since been put out of scope: the image is `macos-tahoe-base`, and the steps that mention Xcode are not needed again. Sections B and C need the feature built.
 
 ## A. The evaluation on the Mac (about 2½ to 3½ hours, most of it one download)
 
@@ -30,7 +30,7 @@ Set once: `export IMG=ghcr.io/cirruslabs/macos-sequoia-xcode:latest; export BASE
 
 NO-GO when: A-03 is answered no; A-04 finds no permission or a ceiling of 0; A-06 shows a guest that is not native arm64 macOS or has no agent; A-10's hashes differ or any count is not 0 (then the fallback channel is evaluated before deciding); A-12 ends with the Mac's service reachable under every option (then the owner decides as [research R11](./research.md) says).
 
-### A-16 and A-17 — sent to the operator after the report, **pending**
+### A-16 and A-17 — sent to the operator after the report; **run and reported**
 
 | # | Do | Record |
 | --- | --- | --- |
@@ -66,6 +66,6 @@ cd frontend && bun run build && bun run lint && bun run test
 | C-12 | Stop the worker during a start | no guest left, no registration |
 | C-13 | Lower the Mac's maximum to 1 with both kinds started; raise it | issue #59's rule: the kind changed last gives way |
 | C-14 | Search logs, process lists sampled during a start, evidence | SC-008 |
-| C-16 | Restart the worker (`launchctl kickstart -k`) while a job runs in a guest | the guest and the job go on; the worker finds the guest again; the job's result at GitHub is its own |
+| C-16 | Restart the worker (`launchctl kickstart -k`) while a job runs in a guest **the worker itself started** | the same `tart run` process goes on (its parent is 1); the job finishes green; the worker finds the guest again by name, waits for it, deletes it. This proves the worker's own detached start, which A-17 showed only with the evaluation's means |
 | C-17 | A job that fails, and a job that is cancelled | recorded as GitHub says; no outcome was taken from an exit status |
 | C-15 | A workflow that names only the host's label, with both kinds idle | it runs on either; the documentation's warning is accurate |

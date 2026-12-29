@@ -4,7 +4,7 @@
 
 > **Revised on 2026-12-29 onto hosts and offerings.** The first plan changed the capacity model, the schema and the worker's loop. Those changes exist now (008, issue #59). What is left is small and is listed here. No migration and no release is numbered: each is "the next free" when this is built.
 
-> **Revised again on 2026-12-29 for the evaluation's report** ([evidence/tart-evaluation.md](./evidence/tart-evaluation.md), every value reported by the operator and not verified by us). A-15 is the owner's and open; A-16 (a real job, runner detached in the guest) and A-17 (a worker restart) are pending and the first tasks of the launcher wait on them.
+> **Revised again on 2026-12-29 for the evaluation's report** ([evidence/tart-evaluation.md](./evidence/tart-evaluation.md), every value reported by the operator and not verified by us). A-15 is the owner's and open. A-16 (a real job, runner detached in the guest) and A-17 (a worker restart) were run and reported; the launcher and the guest's start are definite for them ([research R8, R9](./research.md)).
 
 ## Summary
 
@@ -38,8 +38,8 @@ Add the offering `macos/arm64/tart-vm`: one row in the known offerings, one laun
 
 | | What | Gate |
 | --- | --- | --- |
-| **A** | The evaluation on the owner's Mac ([quickstart.md](./quickstart.md) section A) — carried out and reported; A-16, A-17 and the second half of A-03 open | recorded GO (A-15), by the owner |
-| **B** | The `tart-vm` method on the seam: first the launcher and the guest's start from A-16 and A-17, then the offering's row and judgement on the server, then the method against a recording command runner | A-16 and A-17 recorded; tests green; exact argument lists |
+| **A** | The evaluation on the owner's Mac ([quickstart.md](./quickstart.md) section A) — carried out and reported, A-16 and A-17 included; the second half of A-03 open | recorded GO (A-15), by the owner |
+| **B** | The `tart-vm` method on the seam: the launcher and the guest's start as A-16 and A-17 reported, then the offering's row and judgement on the server, then the method against a recording command runner | tests green; exact argument lists |
 | **C** | The owner's commands, documents, workflows | docs test green |
 | **D** | Live acceptance on the Mac ([quickstart.md](./quickstart.md) section C) | evidence saved |
 
@@ -82,14 +82,16 @@ Reported by the evaluation (A-02, A-12), and stated in the documentation before 
 - Softnet's set-up, run by the owner with their password, made its program **root-owned and setuid**: from then on any process of that account can run that one program with root's rights. That is what lets a guest's network be filtered without the worker ever having such rights, and it is also a standing privileged program on the Mac that the owner must keep updated.
 - Running it set the Mac's **DHCP lease time to 600 seconds** (from a day), a change to a system setting that outlives the guests.
 - **Running Man never installs Softnet, never runs its set-up and never uses `sudo`.** It measures whether Softnet is there and whether its block works; without it the offering is held with that reason. An owner who does not accept the above does not get macOS runners, and loses nothing else.
+- `/opt/homebrew/bin` (or wherever Softnet is) must be on the `PATH` of `tart run`: the worker records that directory when the owner enables the offering and searches for nothing at run time.
+- The guest's agent logs the text of every command run in the guest, and not standard input: the one-job configuration goes by standard input only.
 - Inside the guest the launcher's supervisor uses the image's own passwordless `sudo` to shut the guest down. That is a right of the guest's user inside a guest that is destroyed, not a right on the Mac.
 
 **Residual, stated**: a guest is not a boundary against a hostile job in a repository the owner does not trust; this feature is for trusted repositories, as every offering is today.
 
 ## Risks
 
-1. A-16: the runner cannot be detached cleanly in the guest, or does not reach GitHub with the host blocked. The launcher changes before it is built.
-2. A-17: no way of starting `tart run` survives a restart of the worker's own agent. Then a worker restart ends its guests, the update waits for them (FR-023), and a crash of the worker costs the jobs in its guests — stated in the documentation.
+1. The own-session start by the real worker's runtime does not hold under launchd (shown so far with the evaluation's own means). Fallbacks are named in [research R9](./research.md); C-16 decides.
+2. A worker that crashes loses nothing by itself, but a guest whose `tart run` dies takes its job with it: GitHub fails the job after about ten minutes. Stated in the documentation.
 3. Memory: on a 36 GB Mac with the engine's machine at 23.6 GiB only one guest fits beside it ([research R6](./research.md)). The second guest of the ceiling needs the owner to give something up.
 4. Sleep was not measured (A-11).
 4. The image's runner ages out between updates. Shown as a failed start with GitHub's words; the update routine is the fix.

@@ -2,7 +2,7 @@
 
 > **Revised on 2026-12-29 onto hosts and offerings** (see [spec.md](./spec.md)). Kept from the first text: the reading of Tart, verification inside the guest, delivery by standard input, the isolation analysis and its open point, ownership. Dropped: everything that re-keyed capacity or added per-Mac settings on the server — 008 and issue #59 did that work in general.
 >
-> **Revised again on 2026-12-29 after the evaluation on the owner's Mac** ([evidence/tart-evaluation.md](./evidence/tart-evaluation.md)). What it reported is in R15, and R4, R5, R6, R8, R9, R11 and R13 are rewritten for it. Every such value is **REPORTED by the operator; not verified by us**. The decision A-15 is the owner's and is open. Two owner decisions followed the report and are applied: **Xcode is out of scope**, and two more rows (A-16 a real job, A-17 a worker restart) are pending.
+> **Revised again on 2026-12-29 after the evaluation on the owner's Mac** ([evidence/tart-evaluation.md](./evidence/tart-evaluation.md)). What it reported is in R15, and R4, R5, R6, R8, R9, R11 and R13 are rewritten for it. Every such value is **REPORTED by the operator; not verified by us**. The decision A-15 is the owner's and is open. Two owner decisions followed the report and are applied: **Xcode is out of scope**, and two more rows were run — A-16, a real job, and A-17, a worker restart — whose report made R8 and R9 definite (reported the same day; not verified by us).
 >
 > **Nothing here was executed by us.** No Mac was available to the design. Every fact is marked **CONFIRMED** (read in a primary source on the date given, with where) or **UNVERIFIED** (with the check on the Mac that settles it). CONFIRMED means "the source says so", never "it was observed".
 
@@ -65,7 +65,7 @@ Each is **decided by the design, for the owner to confirm**, ranked by how much 
 | D5 | Default and ceiling | **Nothing wanted until Start; 1 guest until the owner allows 2; never more than the licence ceiling** (R5) |
 | D6 | Labels | **`self-hosted, macOS, ARM64, tart-vm`, the host's label; no `macos-latest`** (R7) |
 | D7 | Network isolation | **Required: `--net-softnet --net-softnet-block=@host`, proved by data at every check; held without it** (R11) |
-| D9 | How the runner is started in the guest and how the guest is started on the Mac | **Detached in the guest by a fixed launcher; the guest ends itself when the runner ends; `tart run` in its own session — all provisional on A-16 and A-17** (R8, R9) |
+| D9 | How the runner is started in the guest and how the guest is started on the Mac | **Detached in the guest by a fixed launcher (perl, fork and setsid); the guest ends itself when the runner ends; `tart run` in its own session — as A-16 and A-17 reported** (R8, R9) |
 | D8 | What is left out | **Signing identities, Intel, GPU, caches** (R12) |
 
 ## R3 — D1: the current worker, behind the launch-method interface
@@ -153,32 +153,34 @@ The activity measurements the worker now sends (memory in use, 0.9.0) are for sh
 
 ## R8 — D2: delivering the one-job configuration, and starting the runner detached
 
-**Decided by the design, for the owner to confirm. The launcher and the way the runner is detached are PROVISIONAL on A-16**, which is pending.
+**Decided by the design, for the owner to confirm. Definite since A-16** (reported; not verified by us).
 
-**The channel is the standard input of `tart exec -i`.** Reported (A-10): a 4 kB line arrived with an equal hash, nothing of it was found in Tart's, the agent's or the system's logs, and a one-job runner started this way reached "Listening for Jobs". The alternatives stay rejected: `ssh` needs a second secret; a shared folder is a file on the Mac and a host folder in the guest; an argument or an environment variable of a `tart` call is the secret on a command line.
+**The channel is the standard input of `tart exec -i`, and nothing else.** Reported (A-10, A-16): the value arrived intact; it was then present in the runner's environment, and in no argument list in the guest or on the Mac, none of the guest folders searched (home, temporary files, logs) and no test log. **The guest agent logs the text of every `tart exec` command** (`/private/tmp/tart-guest-agent.log` in the guest) **but not its standard input** — so the value is never put in a command, and the launcher's text carries nothing from the server. The alternatives stay rejected: `ssh` needs a second secret; a shared folder is a file on the Mac and a host folder in the guest; an argument or an environment variable of a `tart` call is the secret on a command line, and in that log.
 
-**What A-13 changed.** A command started through `tart exec` dies with its client: the loop inside the guest stopped when the client did. A runner run as the child of `tart exec` would therefore die with the worker. So the runner is **detached inside the guest**, and `tart exec` returns as soon as it has started.
+**Why detached** (A-13): a command started through `tart exec` dies with its client. So the runner is detached inside the guest and `tart exec` returns once it is up. Reported (A-16): `perl` with `fork` and `setsid` worked at the first try; the runner's shell then has parent 1 and its own process group, and `launchctl submit` was not needed. Two jobs ran green, every step, on two fresh guests; the launcher returned in 4.4 s and 1.0 s.
 
-**The launcher** is one fixed text, a compile-time constant of the worker, passed as the argument of `/bin/bash -c` — it holds no value from the server, so it may be on a command line. It is deliberately **not** installed in the image: nothing to prepare, nothing that can drift from the worker that relies on it, and the image stays the public one plus DNS. (If A-16 shows that only a launchd job survives, a job definition has to exist in the guest; it would then be written by the launcher at start, never containing the configuration.) What it does, in order:
+**The launcher** is one fixed text, a compile-time constant of the worker, passed as the argument of `/bin/bash -c`. It uses only what the base image ships (`bash`, `perl`, `pgrep`, `sudo`). It is not installed in the image: nothing to prepare, and nothing that can drift from the worker that relies on it. In order:
 
 1. Reads **one line** from standard input into a shell variable and exports it as `ACTIONS_RUNNER_INPUT_JITCONFIG`; reads nothing else.
-2. Changes to `~/actions-runner` and starts a small supervisor **in its own session, with no terminal and no open descriptor of the launcher's** (first choice: `nohup` and a new session; second, if A-16 needs it: a per-user launchd job). The supervisor runs `./run.sh` and, when it returns for any reason, shuts the guest down (`sudo -n shutdown -h now`; the image's user has that right).
-3. Unsets the variable in its own shell, waits until a `Runner.Listener` process exists (at most 20 s), prints one word — `started` or `failed` — and exits.
+2. Changes to `~/actions-runner` and runs `perl -e` with a fixed program that forks, calls `setsid` in the child, reopens the standard streams on `/dev/null` and a log file that never holds the value, and `exec`s the supervisor: `./run.sh`, and when it returns for any reason, `sudo -n /sbin/shutdown -h now`.
+3. Unsets the variable in its own shell, waits until `pgrep -f bin/Runner.Listener` finds the runner (at most 20 s), prints one word — `started` or `failed` — and exits.
 
-The configuration is then in the environment of the runner's own process tree and **nowhere else**: not in a file, not in an argument list in the guest or on the Mac, not in a launchd job definition, not in a log. It is delivered only to a guest that passed the measurement of R10. On the worker it is `LaunchMethod.run({ jitConfig })` with `RunOptions.stdin`.
+**What exists in the guest during the job, stated plainly.** The configuration itself is only in the environment of the runner's own processes. The runner, as every ephemeral runner does, writes its own `.runner`, `.credentials` and `.credentials_rsaparams` into its folder for the length of the job and removes them at the end (reported). They are on the guest's disk, readable by the job — as they are in a container. The guest serves **one job and is then destroyed**, and its disk with it. FR-018 is worded for this.
 
-**How the worker learns that the runner ended** — two ways were compared:
+**How the worker learns that the runner ended** — both ways were tried (A-16):
 
-| | Polling the guest (`tart exec <vm> pgrep -x Runner.Listener`) | The guest shuts itself down when the runner exits |
+| | Polling the guest: `tart exec <guest> pgrep -f bin/Runner.Listener` | The guest shuts itself down after `run.sh` |
 | --- | --- | --- |
-| Needs | the agent to answer for the whole job; a poll every few seconds | nothing in the guest but the supervisor; on the Mac, `tart list` (running or stopped) |
-| After a worker restart | works, if the agent still answers | works: the state is the guest's own |
-| A runner that crashes, a guest that hangs | a crash is seen; a hung agent reads as "unknown" for ever | a crash ends the guest; a hang is bounded by the job's own timeout at GitHub and by Drain or Stop |
-| Says a job is executing | yes (`Runner.Worker` exists) | no |
+| Reported | exit 0 while it runs, 1 once it has ended, 2 when the guest is stopped or deleted | no password asked; `tart run` exits by itself with status 0, and Softnet with it; the job was still reported green; afterwards no registration was left |
+| Needs | the agent to answer for the whole job | nothing but `tart list` on the Mac |
+| After a worker restart | works while the agent answers | works: the state is the guest's own |
+| A crash of the runner, a hung guest | a crash is seen; a silent agent is "unknown" | a crash ends the guest; a hang is bounded by the job's timeout at GitHub and by Drain or Stop |
 
-**Chosen: both, each for what it is good at.** The **end** of a runner is the guest no longer running (`tart list`), which the method's `wait` and `list` report — one signal that also covers a crash and survives a worker restart. **Whether a job is executing**, which `retire` must know (`job()`: running, none, unknown), is asked of the guest with `tart exec`; no answer is `unknown`, and unknown declines the retire, as for a container.
+**Chosen: the guest shuts itself down, and the end of a runner is its guest no longer running in `tart list`** — one signal, the guest's own, which covers a crash and needs nobody to have been watching. The poll is kept for the one thing it alone can say: **whether a job is executing** (`pgrep -f bin/Runner.Worker`; 0 running, 1 none, anything else unknown), which `retire` asks; unknown declines the retire, as for a container.
 
-**The outcome is never read from an exit code.** `tart exec` returns the launcher's status, `tart run` returns Tart's, and a guest that shut down says only that it shut down. The method reports the runner's exit as **unknown** in every case; what the job did is GitHub's to say, as the server already records it (a runner whose job GitHub shows completed has finished; one that vanished with a job in progress is interrupted). A launcher that printed `failed`, or nothing, is a start that failed, with that word as the reason.
+**The outcome is never read from an exit code.** `tart exec` returns the launcher's status, `tart run` returned 0 for a guest that shut down, and a guest that is gone says only that. The method reports the runner's exit as **unknown** in every case; what the job did is GitHub's to say.
+
+**A job lost with its guest** (reported, A-17 case 1): GitHub showed the job as running for about ten minutes, then failed it and removed the registration by itself. Meanwhile the worker has reported the guest gone and its cleanup, so the dashboard shows the runner as ended with its job's result not yet known, and the job's link; when GitHub concludes the job, it shows failed. Running Man neither re-runs the job nor removes that registration twice.
 
 ## R9 — Order of a start, its bounds, and what outlives the worker
 
@@ -186,30 +188,35 @@ The configuration is then in the environment of the runner's own process tree an
 start (names macos/arm64/tart-vm)
  └ measure (host side: tool, Softnet, image, session, disk)   fails → declined, nothing made
  └ place   (ceiling R5, memory R6, the method's slots)        fails → declined local_limit
- └ ready   clone → tart run (own session) → wait for the agent → measure INSIDE the guest
+ └ ready   clone → tart run (own session) → the guest ANSWERS → measure INSIDE the guest
            fails or exceeds its bound → guest removed, declined; nothing was claimed
  └ claim   the server re-evaluates the guest's facts; refusal → guest removed
  └ run     tart exec -i … launcher; the configuration on standard input; returns when the runner is up
  └ end     the guest stops itself; the worker deletes it; cleanup reported
 ```
 
-- **Nothing is registered at GitHub before the guest has proved what it is**, and no secret exists while anything boots (`LaunchMethod.ready`).
-- **The ordinary two-minute launch ticket is kept**: no `launchTtlMs` for this offering. Reported (A-07): a clone takes 53–86 ms and the agent answered after 26.9, 33.4 and 27.2 s. `ready` gives up after **90 s** — a little under three times the slowest reported start — which leaves 30 s of the ticket for the measurement and the claim. A Mac on which guests need longer shows a declined start with the time it took; the constant is then revisited with that measurement.
+- **Nothing is registered at GitHub before the guest has answered and proved what it is.** The evaluation met exactly this: at a first try the guest did not answer, a configuration had already been asked for, and an unused registration was left to be removed. `LaunchMethod.ready` is before the claim for that reason.
+- **The ordinary two-minute launch ticket is kept**: no `launchTtlMs`. Reported: the agent answers 27–33 s after the clone (A-07); from clone to "Listening for Jobs" took 41.1 s and 35.5 s, and to the job's start 42.5 s and 36.6 s (A-16). `ready` gives up after **90 s** — more than twice the slowest reported — which leaves 30 s of the ticket for the measurement and the claim; the launcher then needs seconds.
 - `ready` gives up at once when the worker is stopped; `sweep` at the next reconciliation removes a guest whose runner nobody claims.
 
-**What "survives a worker restart" means here — PROVISIONAL on A-17.** Exactly what was shown (A-13): a guest started with `nohup tart run … &` from a terminal went on running after the terminal was closed; the `tart exec` client did not, and what it had started inside the guest stopped with it. What was **not** shown: the worker is not a terminal. It runs as a per-user launchd agent, and launchd, when it stops or restarts a job, kills the processes the job left behind unless told otherwise. So a guest started as a plain child of the worker is **expected** to die with the worker's restart — expected, not measured. A-17 tries five ways with a throwaway agent as the parent of `tart run`:
+**Where `tart` and Softnet are found.** Reported (A-17): under launchd `tart run` failed with "softnet not found in PATH" until `/opt/homebrew/bin` was on the path. So neither is searched for at run time. When the owner enables the offering on the Mac (`running-man-worker macos enable`, in their own shell) the worker resolves the absolute path of `tart` and the directory that holds `softnet`, shows both, and records them in its settings; every later call uses that absolute path and a `PATH` of that directory followed by the system's. A recorded path that no longer answers makes the offering not launchable, with the command to run again.
 
-| Variant | Expected (not measured) |
+**The guest outlives the worker — definite since A-17** (reported; not verified by us), with a job sleeping 240 s in the guest and a throwaway launchd agent as the parent of `tart run`:
+
+| Case | Reported |
 | --- | --- |
-| 1. plain child, then `launchctl kickstart -k` | the guest dies |
-| 2. the same with `AbandonProcessGroup` in the agent's definition | the guest survives |
-| 3. `tart run` in its own session and process group | likely survives a restart that kills by process group; not certain |
-| 4. `bootout` then `bootstrap` of the agent | harsher than a restart: unknown |
-| 5. `tart run` as its own transient launchd job | survives; one more thing registered with launchd, to be removed with the guest |
+| 1. plain child, `launchctl kickstart -k` | the guest dead within 5 s, with `tart run` and Softnet; the job failed |
+| 2. `AbandonProcessGroup`, `kickstart -k` | survived, its parent became 1; job green |
+| 3. own session, `kickstart -k`, then `bootout` / `bootstrap` on the same guest | survived both, parent already 1; job green |
+| 4a. `AbandonProcessGroup`, `bootout` / `bootstrap` | survived; job green |
+| 4b. own session, `bootout` of the parent that started it | survived (no job in this check) |
+| 5. `launchctl submit` | not needed |
 
-The design's first choice is **3**, because it needs no change to the worker's own agent and registers nothing; then **2**; then **5**. Whichever A-17 shows to work is written into [contracts/worker-cli.md](./contracts/worker-cli.md) and proved again by C-16. Until then the method must be read as: *a worker restart may end the guests it started*, and the worker's own update waits for running guests as it does for containers (FR-023), so no job is lost to an update either way.
+For the survivors: the same `tart run` process throughout, `tart list` showed the guest running, and another process could stop and delete it. Softnet is a child of `tart run`, runs as the ordinary user, and was never left behind.
 
-With the runner detached (R8) and the guest outliving the worker, a restarted worker finds the guest by its name in `tart list`, adopts it, and waits for it to stop.
+**Chosen: `tart run` in its own session** — it does not depend on the worker's service definition, as `AbandonProcessGroup` would. **How the worker does that**: through the command runner it already has, with one new option, `detached`, which the real runner implements with the runtime's own process start in a new session (`spawn` with `detached: true`, standard streams to a log file under the worker's state directory, and not waited for). No helper program is shipped and no scripting runtime of the Mac is relied on. Two things remain to be shown for it, and are tasks: a unit test with the injected runner that the option and the exact argument list are passed; and **one live row (C-16) that the real worker's guest survives `kickstart -k`** — what A-17 showed was a session made by the test's own means, not by the worker's runtime. If that row fails, the fallback is the documented one: `/usr/bin/perl -MPOSIX -e 'setsid(); exec @ARGV'` in front of the same argument list, which is what the evaluation's own-session case amounts to; and after that `AbandonProcessGroup` in the worker's agent.
+
+**After a restart** the worker finds its guests by name: `running-man-<runner id>` in `tart list`. A running one is adopted and waited for; a stopped one is deleted and its end reported; one whose runner the server does not know is removed at reconciliation. The worker's own update still waits for running guests (FR-023).
 
 ## R10 — Verification inside the guest
 
@@ -275,13 +282,14 @@ The image's own defaults (T-11: a known password, SSH on) are reachable from the
 
 The record is [evidence/tart-evaluation.md](./evidence/tart-evaluation.md); every value is **REPORTED by the operator; not verified by us**. What it settled of R1: T-06 (Tart 2.43.0; its formula also installs Softnet 0.26.0), T-16 (two guests; the third refused), T-18 (see R11), T-22 (runner and agent present in the base image), most of T-23. What it changed in the design: the ceiling is a constant 2 with the licence's purposes as a standing constraint (R5); the image is the base image and Xcode is out (R4); the two-minute ticket stays (R9); the memory rule has a worked example and uses configured memory (R6); the network flags are required and proved by data (R11); the runner is detached in the guest and the outcome is never an exit code (R8).
 
+**Since then, A-16 and A-17** (reported the same day; not verified by us): a real job ran green twice with the runner detached in the guest, and a guest and its job survived a restart of the process that started it when `tart run` had its own session. R8 and R9 are definite for it. Two requirements came with it and are in the design: `tart run` in its own session, guests found again by name; and the directory holding Softnet on the `PATH`, with the guest answering before any configuration is asked for.
+
 **Still unproven**, in the order it matters:
 
-1. A real job, end to end, with the runner detached in the guest — **A-16, pending**.
-2. A guest and its job across a worker restart — **A-17, pending**.
-3. The licences of what the base image contains — **open, the owner's to answer** (A-03, second half).
-4. The Softnet block proved by data (a word that must not arrive) rather than by a refused connection — designed (R11), first run at C-01.
-5. Sleep — **not measured** (A-11); see R13.
-6. A real job through the worker itself — the live acceptance, section C.
+1. The licences of what the base image contains — **open, the owner's to answer** (A-03, second half).
+2. The own-session start made by the **real worker** (its runtime's detached start under launchd), as opposed to the evaluation's own means — C-16.
+3. The Softnet block proved by data through the worker's own probe (a word that must not arrive) — designed (R11), first run at C-01.
+4. Sleep — **not measured** (A-11); see R13.
+5. A real job through the worker itself, and everything else of section C.
 
 Xcode is no longer on this list: it is out of scope.
