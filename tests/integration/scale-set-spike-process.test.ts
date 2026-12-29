@@ -25,13 +25,17 @@ function expectNoSecret(text: string) {
 }
 
 describe("the spike script as a process", () => {
-  test("a whole run: GO, a report that passes the scan, nothing left, nothing secret printed", async () => {
+  test.each(["assigned-directly", "available-first"] as const)("a whole run, jobs %s: GO, a report that passes the scan, nothing left, nothing secret printed", async (flow) => {
     world = standIn();
+    world.fake.flow = flow;
     const acts: string[] = [];
     const { child, out } = await world.run([...world.base, ...QUICK], (key) => void (key === "step" || acts.push(key)));
     expect(await child.exited).toBe(0);
 
-    expect(acts).toEqual(["start-outside", "cancel-outside-start-inside", "untaken", "run-runner", "start-no-listener", "no-listener", "cancel-waiting", "start-deleted", "deleted", "cancel-deleted"]);
+    // The job and its runner first; what only tunes the next increment afterwards.
+    expect(acts).toEqual(["start-outside", "cancel-outside-start-inside", "run-runner", "start-second", "second", "cancel-second", "start-no-listener", "no-listener", "cancel-waiting", "start-deleted", "deleted", "cancel-deleted"]);
+    // An acquire call only where a job was announced: the first job at once, the second late.
+    expect(world.fake.requests.filter((request) => request.path.endsWith("/acquirejobs")).length).toBe(flow === "available-first" ? 2 : 0);
     expect(world.remains()).toEqual(NOTHING);
     expect(world.fake.violations).toEqual([]);
     expect(readdirSync(world.privateDir)).toEqual([]);
@@ -39,7 +43,12 @@ describe("the spike script as a process", () => {
     const report = readFileSync(world.reportPath, "utf8");
     const first = report.split("\n")[0]!;
     expect(first).toStartWith("VERDICT (AGAINST A LOCAL STAND-IN — NOT AN OBSERVATION OF GITHUB): GO — the four deciding checks passed (L-01, L-05, L-13, L-18).");
-    for (const check of CHECKS) expect(report).toMatch(new RegExp(`### ${check.id}${check.decides ? " \\*\\*\\[GO/NO-GO\\]\\*\\*" : ""} — (PASS|NOT DETERMINED|NOT RUN)`));
+    for (const check of CHECKS) expect(report).toMatch(new RegExp(`### ${check.id}${check.decides ? " \\*\\*\\[GO/NO-GO\\]\\*\\*" : ""} — (PASS|NOT DETERMINED|NOT APPLICABLE|NOT RUN)`));
+    expect(report).toContain(flow === "available-first" ? "### L-07 — PASS" : "### L-07 — NOT APPLICABLE");
+    expect(report).toContain(`- How the first job reached the scale set: it was ${flow === "available-first" ? "ANNOUNCED FIRST (JobAvailable, to be taken with an acquire call); it was taken at once with an acquire call" : "ASSIGNED DIRECTLY (JobAssigned with no JobAvailable before it); no acquire call was made for it"}.`);
+    const listed = report.slice(report.indexOf("## Messages"), report.indexOf("## Steps")).split("\n").filter((line) => line.startsWith("- +"));
+    expect(listed.filter((line) => !line.includes("acquire call")).length).toBe(world.fake.requests.filter((request) => request.method === "GET" && request.path.startsWith("/q/") && request.status === 200).length);
+    expect(listed[0]).toMatch(flow === "available-first" ? /step 9, capacity 1 reported \| message id of 1 digit\(s\) \| JobAvailable, job #1, request id of 16 digit\(s\), ABOVE 2\^53 \|/ : /step 9, capacity 1 reported \| message id of 1 digit\(s\) \| JobAssigned, job #1, request id of 1 digit\(s\), the value 0, below 2\^53 \|/);
     expect(scan([world.reportPath])).toEqual({ files: 1, findings: [] });
     expectNoSecret(report);
     for (const line of report.split("\n")) expect(holdsSecret(line)).toBe(false);
@@ -49,6 +58,11 @@ describe("the spike script as a process", () => {
     expect(out()).toContain(`Organization: ${ORG}`);
     expect(out()).toContain(first);
     expect(out()).toContain("Everything the run created was removed.");
+    // Each message is printed as it comes, and the run's last lines repeat how the jobs came and how many messages there were.
+    for (const line of listed) expect(out()).toContain(line.slice(2));
+    expect(out()).toContain("The deciding checks are settled: L-01 pass, L-05 pass, L-13 pass, L-18 pass. That is a GO so far.");
+    expect(out().slice(out().lastIndexOf(first))).toContain("- How the first job reached the scale set:");
+    expect(out().slice(out().lastIndexOf(first))).toContain("- Messages: ");
     expectNoSecret(out());
 
     // What reached the stand-in: the App's key signed a request for an installation token, the registration
@@ -58,6 +72,47 @@ describe("the spike script as a process", () => {
     expect(requests.find((request) => request.path === "/actions/runner-registration")).toMatchObject({ scheme: "RemoteAuth", status: 200 });
     expect(requests.filter((request) => request.host === "actions").every((request) => request.scheme === "Bearer")).toBe(true);
     expect(requests.filter((request) => request.method === "GET" && request.path.startsWith("/q/") && request.status === 202).length).toBeGreaterThanOrEqual(5);
+  });
+
+  test("--deciding-only: one job, one runner, GO, and the run is over; Enter comes through a pipe", async () => {
+    world = standIn();
+    const acts: string[] = [];
+    const { child, out } = await world.run([...world.base, ...QUICK, "--deciding-only"], (key) => void (key === "step" || acts.push(key)));
+    expect(await child.exited).toBe(0);
+    expect(acts).toEqual(["start-outside", "cancel-outside-start-inside", "run-runner"]);
+    expect(world.remains()).toEqual(NOTHING);
+    const report = readFileSync(world.reportPath, "utf8");
+    expect(report.split("\n")[0]).toContain("GO — the four deciding checks passed");
+    expect(report).toContain("Not made: the run was asked for the deciding checks only (--deciding-only).");
+    expect(report).not.toContain("Stopped early");
+    expect(scan([world.reportPath])).toEqual({ files: 1, findings: [] });
+    expectNoSecret(out());
+  });
+
+  test("a stop never hides what arrived: a job is assigned, nobody starts the runner, and the terminal and the report both list the message", async () => {
+    world = standIn();
+    // The pipe is never read: the wait for the runner runs out after a second.
+    const { child, out } = await world.run([...world.base, ...QUICK, "--wait-operator", "0.02"], (key) => (key === "run-runner" ? "stop" : undefined));
+    expect(await child.exited).toBe(3);
+    const report = readFileSync(world.reportPath, "utf8");
+    expect(report.split("\n")[0]).toContain("NOT DETERMINED — L-18 not determined");
+    expect(report).toContain("- **Stopped early:** No runner was started; the job was not run.");
+    expect(report).toContain("- Messages: 1 job message(s) delivered (JobAssigned × 1); 0 acquire call(s) made;");
+    expect(report).toMatch(/## Messages\n\n[^\n]+\n\n- \+\d+ s, step 9, capacity 1 reported \| message id of 1 digit\(s\) \| JobAssigned, job #1, request id of 1 digit\(s\), the value 0, below 2\^53 \| totals: available 0, acquired 0, assigned 1,/);
+    expect(world.remains()).toEqual(NOTHING);
+    expect(readdirSync(world.privateDir)).toEqual([]);
+    expect(scan([world.reportPath])).toEqual({ files: 1, findings: [] });
+    void out;
+  });
+
+  test("nothing reaches the scale set: the stop says that neither kind of message came, and what the totals were", async () => {
+    world = standIn();
+    const { child, out } = await world.run([...world.base, ...QUICK, "--wait-operator", "0.02"], () => {}, ["cancel-outside-start-inside"]);
+    expect(await child.exited).toBe(3);
+    expect(out()).toContain("STOPPING: No job reached the scale set within 0.02 minutes of asking: neither JobAvailable nor JobAssigned arrived, and the totals never showed an assigned job.");
+    expect(out()).toContain("Seen until now: 0 job message(s) delivered so far; 0 acquire call(s) made; latest totals: available 0, acquired 0, assigned 0,");
+    expect(out().slice(out().lastIndexOf("VERDICT"))).toContain("- **Stopped early:** No job reached the scale set");
+    expect(world.remains()).toEqual(NOTHING);
   });
 
   test("--dry-run: prints the plan and the workflow, opens nothing, contacts nobody", async () => {

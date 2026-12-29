@@ -6,12 +6,15 @@ import { describe, expect, test } from "bun:test";
 import { exceedsSafeInteger } from "../../shared/bigids";
 import { userAgent } from "../../shared/scale-set-wire";
 import { FakeGitHub } from "./fake";
-import type { ScaleSetPlace, ScaleSetRefusal, ScaleSetSession } from "./scale-sets";
+import type { FakeFlow } from "./fake-actions";
+import type { ScaleSetPlace, ScaleSetRefusal, ScaleSetSession, ScaleSetStatistics } from "./scale-sets";
 
-async function setup() {
+/** `flow`: how the stand-in lets a job reach a scale set. Its own default is the direct assignment. */
+async function setup(flow: FakeFlow = "assigned-directly") {
   let now = 1_800_000_000_000;
   const github = new FakeGitHub();
   github.now = () => now;
+  github.actions.flow = flow;
   github.grantOrgRunners();
   const group = await github.createRunnerGroup(7, "octo", { name: "Running Man", repositoryIds: [1] });
   if (!group.ok) throw new Error("no group");
@@ -28,7 +31,7 @@ async function open(s: Awaited<ReturnType<typeof setup>>, name = "arm"): Promise
 }
 const poll = (s: Awaited<ReturnType<typeof setup>>, session: ScaleSetSession, lastMessageId = 0, maxCapacity = 10) => s.github.nextMessage(session, { lastMessageId, maxCapacity });
 
-describe("the in-memory Actions service", () => {
+describe("the in-memory Actions service, jobs announced first (JobAvailable, then an acquire call)", () => {
   test("an empty poll is held for about 50 seconds of the stand-in's own time, and takes none of ours", async () => {
     const s = await setup();
     const { session } = await open(s);
@@ -39,7 +42,7 @@ describe("the in-memory Actions service", () => {
   });
 
   test("the boundary: a job of a repository the runner group does not let in is told to no scale set", async () => {
-    const s = await setup();
+    const s = await setup("available-first");
     const { session } = await open(s);
     s.github.repos.push({ id: 3, fullName: "octo/other-private", private: true });
     const outside = s.fake.queueJob("octo/other-private", "arm");
@@ -57,7 +60,7 @@ describe("the in-memory Actions service", () => {
   });
 
   test("a burst is announced at most 50 jobs to a message, every id above 2^53 and none lost", async () => {
-    const s = await setup();
+    const s = await setup("available-first");
     const { session } = await open(s);
     const jobs = s.fake.queueJobs("octo/private-repo", "arm", 120);
     const seen: string[] = [];
@@ -77,7 +80,7 @@ describe("the in-memory Actions service", () => {
   });
 
   test("the capacity last reported bounds what can be taken; taking twice is a no-op", async () => {
-    const s = await setup();
+    const s = await setup("available-first");
     const { session } = await open(s);
     const [a, b, c] = s.fake.queueJobs("octo/private-repo", "arm", 3).map((job) => job.requestId);
     value(await poll(s, session, 0, 0));
@@ -89,7 +92,7 @@ describe("the in-memory Actions service", () => {
   });
 
   test("a job taken and given no runner is taken back and announced again, three times at most", async () => {
-    const s = await setup();
+    const s = await setup("available-first");
     s.fake.unassignAfterMs = 10 * 60_000;
     const { session } = await open(s);
     const job = s.fake.queueJob("octo/private-repo", "arm");
@@ -114,7 +117,7 @@ describe("the in-memory Actions service", () => {
   });
 
   test("a runner that is online and idle takes the next job taken; a cancelled job is reported", async () => {
-    const s = await setup();
+    const s = await setup("available-first");
     const { id, session } = await open(s);
     const registration = value(await s.github.generateScaleSetJitConfig(s.place, id, { name: "rm-a" }));
     const runner = s.fake.runnerOnline(registration.jitConfig);
@@ -157,7 +160,7 @@ describe("the in-memory Actions service", () => {
   });
 
   test("deleting a scale set ends its session and gives its waiting jobs back", async () => {
-    const s = await setup();
+    const s = await setup("available-first");
     const { id, session } = await open(s);
     const job = s.fake.queueJob("octo/private-repo", "arm");
     value(await s.github.generateScaleSetJitConfig(s.place, id, { name: "rm-a" }));
@@ -184,6 +187,154 @@ describe("the in-memory Actions service", () => {
     s.github.unreachable = true;
     expect(await s.github.connect(s.place)).toMatchObject({ ok: false, failure: "unreachable", status: 0 });
     expect(s.fake.scaleSets.size).toBe(0);
+  });
+});
+
+/** Reads and acknowledges everything that waits, through the real port. */
+async function drain(s: Awaited<ReturnType<typeof setup>>, session: ScaleSetSession, from = 0, maxCapacity = 10) {
+  const entries: string[] = [];
+  const ids: string[] = [];
+  let statistics = null as ScaleSetStatistics | null;
+  let last = from;
+  for (let message = value(await poll(s, session, last, maxCapacity)); message; message = value(await poll(s, session, last, maxCapacity))) {
+    for (const job of message.jobs) {
+      entries.push(job.type === "completed" ? `completed:${job.result}:${job.runnerId}:${job.runnerName}` : job.type === "started" ? `started:${job.runnerName}` : job.type);
+      ids.push(job.requestId);
+    }
+    statistics = message.statistics;
+    last = message.messageId;
+    value(await s.github.acknowledge(session, last));
+  }
+  return { entries, ids, statistics, last };
+}
+
+describe("the in-memory Actions service, jobs assigned directly (JobAssigned first, nothing to take)", () => {
+  test("a job is assigned without being announced, as far as the reported capacity goes; with capacity 0 nothing of it is visible", async () => {
+    const s = await setup();
+    const { id, session } = await open(s);
+    // Before any poll no capacity is on offer.
+    const jobs = s.fake.queueJobs("octo/private-repo", "arm", 3);
+    expect(jobs.map((job) => job.state)).toEqual(["waiting", "waiting", "waiting"]);
+    expect(value(await poll(s, session, 0, 0))).toBeNull();
+    expect(s.fake.statistics(id)).toEqual({ totalAvailableJobs: 0, totalAcquiredJobs: 0, totalAssignedJobs: 0, totalRunningJobs: 0, totalRegisteredRunners: 0, totalBusyRunners: 0, totalIdleRunners: 0 });
+
+    const first = await drain(s, session, 0, 2);
+    expect(first.entries).toEqual(["assigned", "assigned"]);
+    // The request id of a directly assigned job names nothing.
+    expect(first.ids).toEqual(["0", "0"]);
+    expect(first.statistics).toMatchObject({ available: 0, acquired: 0, assigned: 2, running: 0 });
+    expect(jobs.map((job) => job.state)).toEqual(["assigned", "assigned", "waiting"]);
+    // No acquire call was part of it, and one that names 0 takes nothing and changes nothing.
+    expect(s.fake.requests.some((request) => request.path.endsWith("/acquirejobs"))).toBe(false);
+    expect(value(await s.github.acquireJobs(session, ["0"]))).toEqual([]);
+    expect(jobs.map((job) => job.state)).toEqual(["assigned", "assigned", "waiting"]);
+    // More capacity, and the third comes.
+    expect((await drain(s, session, first.last, 3)).entries).toEqual(["assigned"]);
+    expect(s.fake.violations).toEqual([]);
+  });
+
+  test("with the job's own request id in its messages, an acquire call for an assigned job is a no-op that returns the id", async () => {
+    const s = await setup();
+    s.fake.directRequestIds = "own";
+    const { session } = await open(s);
+    value(await poll(s, session, 0, 1));
+    const job = s.fake.queueJob("octo/private-repo", "arm");
+    expect(job.state).toBe("assigned");
+    const seen = await drain(s, session, 0, 1);
+    expect(seen.ids).toEqual([job.requestId]);
+    expect(exceedsSafeInteger(seen.ids[0]!)).toBe(true);
+    expect(value(await s.github.acquireJobs(session, [job.requestId]))).toEqual([job.requestId]);
+    expect(s.fake.statistics(session.scaleSetId)).toMatchObject({ totalAcquiredJobs: 0, totalAssignedJobs: 1 });
+  });
+
+  test("an assigned job that gets no runner is taken back with a canceled completion that names no runner, and assigned again, three times at most", async () => {
+    const s = await setup();
+    Object.assign(s.fake, { unassignAfterMs: 5 * 60_000, reassignDelayMs: 60_000 });
+    const { session } = await open(s);
+    value(await poll(s, session, 0, 1));
+    const job = s.fake.queueJob("octo/private-repo", "arm");
+    let seen = await drain(s, session, 0, 1);
+    expect(seen.entries).toEqual(["assigned"]);
+    for (let round = 1; round <= 3; round++) {
+      s.advance(5 * 60_000);
+      // Taken back at once; assigned again only after the delay, which grows with each round.
+      const back = value(await poll(s, session, seen.last, 1))!;
+      expect(back.jobs.map((entry) => (entry.type === "completed" ? [entry.result, entry.runnerId, entry.runnerName, entry.requestId] : entry.type))).toEqual([["canceled", 0, "", "0"]]);
+      expect(back.statistics).toMatchObject({ assigned: 0, available: 0 });
+      value(await s.github.acknowledge(session, back.messageId));
+      expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "waiting", requeues: round, notBefore: s.fake.now() + round * 60_000 });
+      s.advance(round * 60_000);
+      seen = await drain(s, session, back.messageId, 1);
+      expect(seen.entries).toEqual(["assigned"]);
+    }
+    s.advance(60 * 60_000);
+    expect((await drain(s, session, seen.last, 1)).entries).toEqual([]);
+    expect(s.fake.jobs.get(job.requestId)!.state).toBe("assigned");
+    expect(s.fake.requests.some((request) => request.path.endsWith("/acquirejobs"))).toBe(false);
+  });
+
+  test("a runner started from the scale set's configuration takes the assigned job, also one that was taken back before the runner was up", async () => {
+    const s = await setup();
+    Object.assign(s.fake, { unassignAfterMs: 3 * 60_000, reassignDelayMs: 2 * 60_000, jobRunsMs: 45_000 });
+    const { id, session } = await open(s);
+    value(await poll(s, session, 0, 1));
+    const job = s.fake.queueJob("octo/private-repo", "arm");
+    const registration = value(await s.github.generateScaleSetJitConfig(s.place, id, { name: "rm-a" }));
+    // The runner takes four minutes to come up: by then the assignment is gone.
+    s.advance(4 * 60_000);
+    const runner = s.fake.runnerOnline(registration.jitConfig);
+    expect(runner.job).toBeNull();
+    expect(s.fake.jobs.get(job.requestId)!.state).toBe("waiting");
+    // It idles until GitHub assigns the job again, two minutes on, and then takes it.
+    s.advance(2 * 60_000);
+    const seen = await drain(s, session, 0, 1);
+    expect(seen.entries).toEqual(["assigned", "completed:canceled:0:", "assigned", "started:rm-a", `completed:succeeded:${runner.id}:rm-a`]);
+    expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "completed", result: "succeeded", requeues: 1 });
+    expect(s.fake.runners.size).toBe(0);
+    expect(seen.statistics).toMatchObject({ assigned: 0, running: 0, registered: 0 });
+  });
+
+  test("nobody listens: nothing is assigned; a new session's first poll with capacity brings the job; a job cancelled before that ends in silence", async () => {
+    const s = await setup();
+    const { id, session } = await open(s);
+    value(await poll(s, session, 0, 1));
+    value(await s.github.closeSession(s.place, id, session.sessionId));
+    const waiting = s.fake.queueJob("octo/private-repo", "arm");
+    const cancelled = s.fake.queueJob("octo/private-repo", "arm");
+    s.advance(10 * 60_000);
+    expect([waiting.state, cancelled.state]).toEqual(["waiting", "waiting"]);
+    s.fake.cancelJob(cancelled.requestId);
+    const next = value(await s.github.openSession(s.place, id, "test"));
+    expect(next.statistics).toMatchObject({ assigned: 0, available: 0 });
+    expect((await drain(s, next, 0, 5)).entries).toEqual(["assigned"]);
+    // Deleting the scale set gives a job it had not started back.
+    value(await s.github.deleteScaleSet(s.place, id));
+    expect(s.fake.jobs.get(waiting.requestId)!.state).toBe("unrouted");
+  });
+
+  test("the boundary holds in this flow too: a job of a repository outside the group is assigned to no scale set", async () => {
+    const s = await setup();
+    const { session } = await open(s);
+    s.github.repos.push({ id: 3, fullName: "octo/other-private", private: true });
+    value(await poll(s, session, 0, 5));
+    expect(s.fake.queueJob("octo/other-private", "arm").state).toBe("unrouted");
+    expect((await drain(s, session, 0, 5)).entries).toEqual([]);
+    s.fake.boundaryLeaks = true;
+    expect(s.fake.queueJob("octo/other-private", "arm").state).toBe("assigned");
+  });
+
+  test("the flow is each job's own: one queued while jobs were announced stays to be taken after the switch", async () => {
+    const s = await setup("available-first");
+    const { session } = await open(s);
+    value(await poll(s, session, 0, 5));
+    const announced = s.fake.queueJob("octo/private-repo", "arm");
+    s.fake.flow = "assigned-directly";
+    const direct = s.fake.queueJob("octo/private-repo", "arm");
+    const seen = await drain(s, session, 0, 5);
+    expect(seen.entries).toEqual(["available", "assigned"]);
+    expect(seen.ids).toEqual([announced.requestId, "0"]);
+    expect(value(await s.github.acquireJobs(session, [announced.requestId]))).toEqual([announced.requestId]);
+    expect([announced.state, direct.state]).toEqual(["assigned", "assigned"]);
   });
 });
 

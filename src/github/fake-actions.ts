@@ -7,6 +7,11 @@
  * **It is written from the same reading of the source as the port.** Where the source does not say
  * what the service does, the behaviour here is an assumption, marked `ASSUMED`, with a switch where
  * the spike has to cope with either answer. It proves the logic, never GitHub.
+ *
+ * It plays both ways a job can reach a scale set (research.md R21): assigned directly, with no
+ * `JobAvailable` and nothing to take (`flow = "assigned-directly"`, the default: what the first live
+ * run was reported to show), and announced first, to be taken with an acquire call
+ * (`flow = "available-first"`: what the Go client's acquire code is for).
  */
 import { randomBytes, randomUUID } from "crypto";
 import { parseIdArray } from "../../shared/bigids";
@@ -51,7 +56,10 @@ export interface FakeSession {
   seenAt: number;
 }
 
-export type FakeJobState = "available" | "assigned" | "running" | "completed" | "unrouted";
+/** `waiting`: routed to a scale set that has not been told of it (the direct flow, before it is assigned). */
+export type FakeJobState = "waiting" | "available" | "assigned" | "running" | "completed" | "unrouted";
+
+export type FakeFlow = "assigned-directly" | "available-first";
 
 export interface FakeScaleSetJob {
   /** `runnerRequestId`, as digits. */
@@ -62,6 +70,10 @@ export interface FakeScaleSetJob {
   runId: string;
   labels: string[];
   state: FakeJobState;
+  /** Queued while the stand-in assigned directly: it is never announced as available, and there is nothing to take. */
+  direct: boolean;
+  /** The direct flow: not assigned again before this time (the delay after an assignment was taken back). */
+  notBefore: number;
   queuedAt: number;
   assignedAt: number | null;
   startedAt: number | null;
@@ -132,8 +144,28 @@ export class FakeActionsService {
   groupIdOffset = 0;
   /** ASSUMED: a session nobody polled for this long no longer blocks a new one (L-14). null: it blocks until closed. */
   sessionIdleMs: number | null = null;
-  /** ASSUMED: an assigned job that got no runner for this long is taken back and announced again, up to three times (`README.md:114-118`; L-08). null: never. */
+  /**
+   * How a job reaches a scale set, decided for each job as it is queued (research.md R21).
+   * `assigned-directly`: GitHub assigns it to the scale set by itself, as far as the capacity last
+   * reported allows; the first thing a listener hears is `JobAssigned`, and no acquire call is part
+   * of it. That is the flow GitHub's README describes (`README.md:15-21`) and the client was first
+   * released for (no acquire call before commit `22bae12`). `available-first`: the job is announced
+   * with `JobAvailable` and stays unassigned until it is taken (`listener/listener.go:111-112`).
+   * ASSUMED: which of the two the service uses when; no source says.
+   */
+  flow: FakeFlow = "assigned-directly";
+  /**
+   * ASSUMED: what `runnerRequestId` holds in the messages of a job that was assigned directly.
+   * `zero`: always 0 (the first live run was reported to show a single digit, and a third party
+   * reported 0); `own`: the job's id. Code that keys on the request id must survive `zero`.
+   */
+  directRequestIds: "zero" | "own" = "zero";
+  /** An assigned job that got no runner for this long is taken back: `JobCompleted` with `canceled`, then the job comes again, up to three times (`README.md:114-118`; L-08). The time is ASSUMED. null: never. */
   unassignAfterMs: number | null = null;
+  /** ASSUMED: the direct flow assigns a job again this long after its n-th assignment was taken back, times n (`README.md:116`: "incremental delays"). */
+  reassignDelayMs = 0;
+  /** A job that started ends by itself, succeeded, after this long. null: only when a test says so. */
+  jobRunsMs: number | null = null;
   /** ASSUMED: an available job nobody took is announced again after this long (L-07). null: never. */
   reannounceAfterMs: number | null = null;
   /** When true, a job is announced to a scale set whatever its runner group allows: the boundary failing (L-13). */
@@ -188,8 +220,9 @@ export class FakeActionsService {
   }
 
   /**
-   * A workflow job that names `runsOn` is queued in a repository. It is announced to the scale set of
-   * that name whose runner group lets the repository in, and to none otherwise.
+   * A workflow job that names `runsOn` is queued in a repository. It goes to the scale set of that
+   * name whose runner group lets the repository in, and to none otherwise: announced as available,
+   * or assigned directly as far as the reported capacity allows, as `flow` says.
    */
   queueJob(repoFullName: string, runsOn: string | string[]): FakeScaleSetJob {
     return this.queueJobs(repoFullName, runsOn, 1)[0]!;
@@ -199,6 +232,7 @@ export class FakeActionsService {
   queueJobs(repoFullName: string, runsOn: string | string[], count: number): FakeScaleSetJob[] {
     const labels = Array.isArray(runsOn) ? runsOn : [runsOn];
     const set = [...this.scaleSets.values()].find((candidate) => this.matches(candidate, labels) && (this.boundaryLeaks || this.reaches(candidate, repoFullName)));
+    const direct = this.flow === "assigned-directly";
     const jobs = Array.from({ length: count }, (): FakeScaleSetJob => ({
       requestId: String(this.nextRequestId++),
       scaleSetId: set?.id ?? null,
@@ -206,7 +240,9 @@ export class FakeActionsService {
       jobId: randomUUID(),
       runId: String(this.nextRunId++),
       labels,
-      state: set ? "available" : "unrouted",
+      state: set ? (direct ? "waiting" : "available") : "unrouted",
+      direct,
+      notBefore: 0,
       queuedAt: this.now(),
       assignedAt: null,
       startedAt: null,
@@ -216,8 +252,36 @@ export class FakeActionsService {
       result: null,
     }));
     for (const job of jobs) this.jobs.set(job.requestId, job);
-    if (set) this.emit(set, jobs.map((job) => this.message("JobAvailable", job)));
+    if (set && direct) {
+      this.assignDirectly(set);
+      // A poll that is being held looks again.
+      for (const wake of [...this.waiters]) wake();
+    } else if (set) this.emit(set, jobs.map((job) => this.message("JobAvailable", job)));
     return jobs;
+  }
+
+  /**
+   * The direct flow: waiting jobs are assigned, oldest first, while the scale set has a listener and
+   * the capacity it last reported is not used up. ASSUMED from the header's stated intent
+   * (`README.md:49`) and from third-party reports that a capacity of 0 shows nothing at all.
+   */
+  private assignDirectly(set: FakeScaleSet) {
+    if (![...this.sessions.values()].some((session) => session.scaleSetId === set.id)) return;
+    const now = this.now();
+    const mine = [...this.jobs.values()].filter((job) => job.scaleSetId === set.id);
+    let held = mine.filter((job) => job.state === "assigned" || job.state === "running").length;
+    const assigned: Array<Record<string, unknown>> = [];
+    for (const job of mine) {
+      if (held >= (set.capacity ?? 0)) break;
+      if (job.state !== "waiting" || now < job.notBefore) continue;
+      job.state = "assigned";
+      job.assignedAt = now;
+      held++;
+      assigned.push(this.message("JobAssigned", job));
+    }
+    if (!assigned.length) return;
+    this.emit(set, assigned);
+    this.assignWaiting(set.id);
   }
 
   /** ASSUMED matching: every label asked for is one the scale set carries (L-10 is what settles it). */
@@ -242,6 +306,9 @@ export class FakeActionsService {
   runnerOnline(jitConfig: string): FakeScaleSetRunner {
     const runner = [...this.runners.values()].find((candidate) => candidate.jitConfig === jitConfig);
     if (!runner) throw new Error("No runner was registered with that configuration.");
+    // What time did meanwhile comes first: an assignment may have been taken back before the runner was up.
+    const set = this.scaleSets.get(runner.scaleSetId);
+    if (set) this.tick(set);
     runner.online = true;
     this.assignWaiting(runner.scaleSetId);
     return runner;
@@ -274,11 +341,11 @@ export class FakeActionsService {
     if (job.runnerId !== null) this.runners.delete(job.runnerId);
   }
 
-  /** Somebody cancels the run. ASSUMED: a job a scale set knows of is reported completed with `canceled`. */
+  /** Somebody cancels the run. ASSUMED: a job a scale set was told of is reported completed with `canceled`; one it never heard of ends in silence. */
   cancelJob(requestId: string): void {
     const job = this.jobs.get(requestId);
     if (!job || job.state === "completed") return;
-    const set = job.scaleSetId === null ? undefined : this.scaleSets.get(job.scaleSetId);
+    const set = job.scaleSetId === null || job.state === "waiting" ? undefined : this.scaleSets.get(job.scaleSetId);
     const runner = job.runnerId === null ? undefined : this.runners.get(job.runnerId);
     job.state = "completed";
     job.finishedAt = this.now();
@@ -298,7 +365,8 @@ export class FakeActionsService {
     const of = (...states: FakeJobState[]) => jobs.filter((job) => states.includes(job.state)).length;
     return {
       totalAvailableJobs: of("available"),
-      totalAcquiredJobs: of("assigned"),
+      // ASSUMED: a job that was assigned directly was never "acquired".
+      totalAcquiredJobs: jobs.filter((job) => job.state === "assigned" && !job.direct).length,
       // `README.md:42-47`: waiting for a runner and running, both.
       totalAssignedJobs: of("assigned", "running"),
       totalRunningJobs: of("running"),
@@ -325,7 +393,7 @@ export class FakeActionsService {
       ...(type === "JobCompleted" ? { result: job.result ?? "" } : {}),
       ...(type === "JobStarted" || type === "JobCompleted" ? { runnerId: job.runnerId ?? 0, runnerName: runner?.name ?? "" } : {}),
       // Written into the text as a bare number by `text()` below: an id above 2^53 must not pass through a JavaScript number.
-      runnerRequestId: `#${job.requestId}#`,
+      runnerRequestId: `#${job.direct && this.directRequestIds === "zero" ? "0" : job.requestId}#`,
       repositoryName,
       ownerName,
       jobId: job.jobId,
@@ -352,23 +420,28 @@ export class FakeActionsService {
     const now = this.now();
     for (const job of this.jobs.values()) {
       if (job.scaleSetId !== set.id) continue;
-      if (job.state === "assigned" && this.unassignAfterMs !== null && job.requeues < 3 && now - (job.assignedAt ?? now) >= this.unassignAfterMs) {
+      if (job.state === "running" && this.jobRunsMs !== null && now - (job.startedAt ?? now) >= this.jobRunsMs) {
+        this.finishJob(job.requestId);
+      } else if (job.state === "assigned" && this.unassignAfterMs !== null && job.requeues < 3 && now - (job.assignedAt ?? now) >= this.unassignAfterMs) {
         // `README.md:114-118`: JobCompleted with `canceled`, and the job is queued again.
         job.requeues++;
         job.result = "canceled";
         job.finishedAt = now;
         const completed = this.message("JobCompleted", job);
-        job.state = "available";
+        job.state = job.direct ? "waiting" : "available";
         job.result = null;
         job.finishedAt = null;
         job.assignedAt = null;
         job.queuedAt = now;
-        this.emit(set, [completed, this.message("JobAvailable", job)]);
+        job.notBefore = now + this.reassignDelayMs * job.requeues;
+        // Announced again where jobs are announced; where they are assigned directly, assigned again below.
+        this.emit(set, job.direct ? [completed] : [completed, this.message("JobAvailable", job)]);
       } else if (job.state === "available" && this.reannounceAfterMs !== null && now - job.queuedAt >= this.reannounceAfterMs) {
         job.queuedAt = now;
         this.emit(set, [this.message("JobAvailable", job)]);
       }
     }
+    this.assignDirectly(set);
   }
 
   // ── The wire ────────────────────────────────────────────────────────────────
@@ -692,7 +765,7 @@ export class FakeActionsService {
       for (const session of [...this.sessions.values()]) if (session.scaleSetId === set.id) this.sessions.delete(session.id);
       for (const runner of [...this.runners.values()]) if (runner.scaleSetId === set.id && !runner.job) this.runners.delete(runner.id);
       // Jobs it had not started are GitHub's again, waiting for a runner that matches.
-      for (const job of this.jobs.values()) if (job.scaleSetId === set.id && (job.state === "available" || job.state === "assigned")) Object.assign(job, { state: "unrouted", scaleSetId: null });
+      for (const job of this.jobs.values()) if (job.scaleSetId === set.id && (job.state === "waiting" || job.state === "available" || job.state === "assigned")) Object.assign(job, { state: "unrouted", scaleSetId: null });
       return new Response(null, { status: 204 });
     }
 
@@ -730,6 +803,8 @@ export class FakeActionsService {
       }
       if (request.method === "DELETE") {
         this.sessions.delete(session.id);
+        // Nobody listens: no capacity is on offer until a poll reports one again.
+        set.capacity = null;
         return new Response(null, { status: 204 });
       }
     }
@@ -855,7 +930,9 @@ export class FakeActionsService {
     for (const id of ids!) {
       const job = this.jobs.get(id);
       if (!job || job.scaleSetId !== scaleSetId) continue;
-      // `examples/dockerscaleset/scaler.go:33-35`: taking a job twice is a no-op.
+      // `examples/dockerscaleset/scaler.go:33-35`: taking a job twice is a no-op. ASSUMED to hold as well
+      // for a job that was assigned directly and is named by its own id; no source says, and GitHub's
+      // own listeners never make that call.
       if (job.state === "assigned") taken.push(id);
       if (job.state !== "available") continue;
       // ASSUMED: the capacity last reported bounds what may be taken (`README.md:49` gives only the intent).

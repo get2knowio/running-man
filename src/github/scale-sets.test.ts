@@ -65,6 +65,8 @@ const poll = (s: Setup, session: ScaleSetSession, lastMessageId = 0, maxCapacity
 describe("a job from announcement to completion", () => {
   test("every call of the contract, in order, with nothing the Go client would not send", async () => {
     const s = await setup();
+    // The flow the acquire call exists for: the job is announced and stays unassigned until it is taken.
+    s.fake.flow = "available-first";
     expect(value(await s.port.connect(s.place)).expiresAt).toBe(s.clock.now() + 3_600_000);
     expect(value(await s.port.findRunnerGroupId(s.place, "Running Man"))).toBe(s.groupId);
     expect(value(await s.port.findRunnerGroupId(s.place, "No such group"))).toBeNull();
@@ -130,8 +132,67 @@ describe("a job from announcement to completion", () => {
     expect(s.count("POST", /runner-registration$/)).toBe(1);
   });
 
+  test("a job assigned directly, from assignment to completion: the same port, the totals say when a runner is wanted, and not one acquire call", async () => {
+    const s = await setup();
+    expect(s.fake.flow).toBe("assigned-directly");
+    const { id, session } = await withSession(s);
+    // The first poll tells GitHub there is room for one job; nothing waits yet.
+    expect(value(await poll(s, session))).toBeNull();
+
+    const job = s.fake.queueJob("octo/private-repo", "arm");
+    const assigned = value(await poll(s, session))!;
+    // No JobAvailable came first, and the request id names nothing: the job is known by its job id and run id.
+    expect(assigned.jobs).toHaveLength(1);
+    expect(assigned.jobs[0]).toMatchObject({ type: "assigned", requestId: "0", runId: job.runId, jobId: job.jobId, ownerName: "octo", repositoryName: "private-repo", requestLabels: ["arm"] });
+    expect(assigned.jobs[0]!.assignedAt).toBe(s.clock.now());
+    expect(assigned.statistics).toMatchObject({ available: 0, acquired: 0, assigned: 1, running: 0, registered: 0 });
+    value(await s.port.acknowledge(session, assigned.messageId));
+
+    // What GitHub's own listeners do next: one runner per assigned job that has none, from the scale set's configuration.
+    const registration = value(await s.port.generateScaleSetJitConfig(s.place, id, { name: "rm-direct-a" }));
+    s.fake.runnerOnline(registration.jitConfig);
+    const started = value(await poll(s, session, assigned.messageId))!;
+    expect(started.jobs[0]).toMatchObject({ type: "started", jobId: job.jobId, runnerId: registration.runnerId, runnerName: "rm-direct-a" });
+    expect(started.statistics).toMatchObject({ assigned: 1, running: 1, registered: 1, busy: 1, idle: 0 });
+    value(await s.port.acknowledge(session, started.messageId));
+
+    s.clock.advance(30_000);
+    s.fake.finishJob(job.requestId);
+    const completed = value(await poll(s, session, started.messageId))!;
+    expect(completed.jobs[0]).toMatchObject({ type: "completed", jobId: job.jobId, result: "succeeded", runnerId: registration.runnerId, runnerName: "rm-direct-a" });
+    expect(completed.statistics).toMatchObject({ assigned: 0, running: 0, registered: 0 });
+    value(await s.port.acknowledge(session, completed.messageId));
+
+    expect(s.count("POST", /acquirejobs$/)).toBe(0);
+    expect(s.fake.violations).toEqual([]);
+    expect(value(await s.port.getScaleSetRunner(s.place, registration.runnerId))).toBeNull();
+  });
+
+  test("a job assigned directly that gets no runner: the completion that takes it back is read, and the job comes again", async () => {
+    const s = await setup();
+    Object.assign(s.fake, { unassignAfterMs: 5 * 60_000, reassignDelayMs: 60_000 });
+    const { session } = await withSession(s);
+    expect(value(await poll(s, session))).toBeNull();
+    const job = s.fake.queueJob("octo/private-repo", "arm");
+    const assigned = value(await poll(s, session))!;
+    value(await s.port.acknowledge(session, assigned.messageId));
+    s.clock.advance(5 * 60_000);
+    const back = value(await poll(s, session, assigned.messageId))!;
+    expect(back.jobs).toHaveLength(1);
+    expect(back.jobs[0]).toMatchObject({ type: "completed", result: "canceled", runnerId: 0, runnerName: "", requestId: "0", jobId: job.jobId });
+    // In that moment the totals say nothing is assigned: a listener that scales to the totals wants no runner.
+    expect(back.statistics).toMatchObject({ assigned: 0, running: 0 });
+    value(await s.port.acknowledge(session, back.messageId));
+    s.clock.advance(60_000);
+    const again = value(await poll(s, session, back.messageId))!;
+    expect(again.jobs[0]).toMatchObject({ type: "assigned", jobId: job.jobId });
+    expect(again.statistics).toMatchObject({ assigned: 1 });
+    expect(s.count("POST", /acquirejobs$/)).toBe(0);
+  });
+
   test("a leading byte order mark on every answer changes nothing", async () => {
     const s = await setup();
+    s.fake.flow = "available-first";
     s.fake.byteOrderMark = true;
     const { session } = await withSession(s);
     const job = s.fake.queueJob("octo/private-repo", "arm");
@@ -336,6 +397,7 @@ describe("failures and what is tried again", () => {
 describe("the long poll", () => {
   test("the queue token ending in the middle: the session is refreshed once and the message is neither lost nor doubled", async () => {
     const s = await setup();
+    s.fake.flow = "available-first";
     const { session } = await withSession(s);
     const job = s.fake.queueJob("octo/private-repo", "arm");
     s.fake.expireQueueTokens();

@@ -58,9 +58,11 @@ export function standIn() {
     },
     /**
      * Runs the script and plays the operator. `at` is called when the script asks for an action,
-     * before the usual reaction; returning "stop" leaves the prompt unanswered.
+     * before the usual reaction; returning "stop" leaves the prompt unanswered. For an action named
+     * in `idle` the operator presses Enter without having done what was asked. Every answer reaches
+     * the script through a pipe, not a terminal.
      */
-    async run(args: string[], at: (key: ActionKey | "step", detail: string, child: Bun.Subprocess<"pipe", "pipe", "inherit">) => void | "stop" | Promise<void | "stop"> = () => {}) {
+    async run(args: string[], at: (key: ActionKey | "step", detail: string, child: Bun.Subprocess<"pipe", "pipe", "inherit">) => void | "stop" | Promise<void | "stop"> = () => {}, idle: ActionKey[] = []) {
       const child = Bun.spawn(["bun", join(ROOT, "tests/spike-against-stand-in.ts"), ...args], {
         cwd: dir,
         stdin: "pipe",
@@ -77,6 +79,8 @@ export function standIn() {
       const react: Partial<Record<ActionKey, () => void | Promise<void>>> = {
         "start-outside": () => queue(OUTSIDE, name),
         "cancel-outside-start-inside": () => (cancelLast(), queue(INSIDE, name)),
+        "start-second": () => queue(INSIDE, name),
+        "cancel-second": cancelLast,
         "start-no-listener": () => queue(INSIDE, name),
         "cancel-waiting": cancelLast,
         "start-deleted": () => queue(INSIDE, name),
@@ -114,7 +118,7 @@ export function standIn() {
           if ((await at(key, name, child)) === "stop") return { child, out: () => out };
           if (prompt![1] === "ANSWER") child.stdin.write("q\n");
           else {
-            await react[key]?.();
+            if (!idle.includes(key)) await react[key]?.();
             if (key !== "run-runner") child.stdin.write("\n");
           }
         }

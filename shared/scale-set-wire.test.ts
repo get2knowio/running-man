@@ -265,6 +265,21 @@ describe("answers", () => {
     expect(message.jobs[3]).toMatchObject({ type: "completed", result: "succeeded", runnerId: 55, finishedAt: Date.parse("2026-12-29T10:03:09.5Z") });
   });
 
+  test("a job assigned directly and taken back: a request id of 0 is kept as it is, and a completion that names no runner is read (README.md:114-118; research.md R21)", () => {
+    const message = decodeMessage(
+      envelope([
+        { messageType: "JobAssigned", ...JOB, runnerRequestId: 0, scaleSetAssignTime: "2026-12-29T10:00:05Z" },
+        { messageType: "JobCompleted", result: "canceled", runnerId: 0, runnerName: "", ...JOB, runnerRequestId: 0, finishTime: "2026-12-29T10:05:05Z" },
+        { messageType: "JobCompleted", result: "canceled", ...JOB, runnerRequestId: 0 },
+      ])
+    );
+    expect(message.skipped).toBe(0);
+    expect(message.jobs.map((job) => [job.type, job.requestId])).toEqual([["assigned", "0"], ["completed", "0"], ["completed", "0"]]);
+    expect(message.jobs[1]).toMatchObject({ type: "completed", result: "canceled", runnerId: 0, runnerName: "", finishedAt: Date.parse("2026-12-29T10:05:05Z") });
+    // A completion without the runner's members at all reads the same way.
+    expect(message.jobs[2]).toMatchObject({ type: "completed", result: "canceled", runnerId: 0, runnerName: "" });
+  });
+
   test("an entry of an unknown type is skipped and counted; an empty body and absent statistics are read", () => {
     const message = decodeMessage(envelope([{ messageType: "JobReassigned", ...JOB }, { messageType: "JobAvailable", ...JOB }, 5, null]));
     expect(message.jobs).toHaveLength(1);

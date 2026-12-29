@@ -27,7 +27,7 @@ import { holdsSecret, scrubText } from "../shared/scrub";
 import { systemClock, type Clock } from "../src/clock";
 import { createOctokitGitHub, ORG_RUNNERS_PERMISSION, type GitHubPort } from "../src/github/client";
 import { createCredentialStore } from "../src/github/credentials";
-import { createScaleSetPort, type JobMessage, type Observation, type ScaleSetPlace, type ScaleSetPort, type ScaleSetRefusal, type ScaleSetResult, type ScaleSetSession, type ScaleSetStatistics } from "../src/github/scale-sets";
+import { createScaleSetPort, type JobMessage, type Observation, type ScaleSetMessage, type ScaleSetPlace, type ScaleSetPort, type ScaleSetRefusal, type ScaleSetResult, type ScaleSetSession, type ScaleSetStatistics } from "../src/github/scale-sets";
 import { databasePath } from "../src/db/schema";
 
 // ── What is asked of the operator, and how long each wait is ──────────────────
@@ -45,6 +45,8 @@ export interface SpikeOptions {
   dryRun: boolean;
   yes: boolean;
   cleanupOnly: boolean;
+  /** End once the four deciding checks are settled: one job, one runner, about a quarter of an hour. */
+  decidingOnly: boolean;
   reportPath: string;
   dataDir: string;
   privateDir: string;
@@ -69,6 +71,7 @@ export const DEFAULTS: SpikeOptions = {
   dryRun: false,
   yes: false,
   cleanupOnly: false,
+  decidingOnly: false,
   reportPath: "specs/011-scale-sets/evidence/spike-report.md",
   dataDir: "",
   privateDir: ".scale-set-spike",
@@ -92,6 +95,7 @@ Needs in the environment, as the server has them: APP_SECRET, and DATA_DIR unles
   --repo <name>            a private scratch repository of it, which goes into the spike's own runner group
   --outside-repo <name>    a second private repository of it, which stays out: the boundary check (L-13)
   --dry-run                print what would be created and called; touch nothing, contact nobody
+  --deciding-only          end once the four deciding checks are settled (one job, one runner; the waits below are not made)
   --yes                    do not ask for confirmation
   --report <path>          where the redacted report goes (default ${DEFAULTS.reportPath})
   --data-dir <dir>         the server's data directory (default: DATA_DIR)
@@ -100,8 +104,8 @@ Needs in the environment, as the server has them: APP_SECRET, and DATA_DIR unles
   --labels                 optional check L-10: a second scale set with two labels
   --personal-repo <o/n>    optional check L-11: a private repository of a personal account
   --wait-boundary <min>    ${DEFAULTS.waitBoundary}   how long nothing must be announced for the repository outside
-  --wait-unclaimed <min>   ${DEFAULTS.waitUnclaimed}   how long a job is left untaken, twice (capacity 0, then 1)
-  --wait-assigned <min>    ${DEFAULTS.waitAssigned}  how long a taken job is left without a runner (90 for the full picture)
+  --wait-unclaimed <min>   ${DEFAULTS.waitUnclaimed}   how long the second job is left alone, twice (capacity 0, then 1)
+  --wait-assigned <min>    ${DEFAULTS.waitAssigned}  how long the second job is then left without a runner (90 for the full picture)
   --wait-no-listener <min> ${DEFAULTS.waitNoListener}
   --wait-deleted <min>     ${DEFAULTS.waitDeleted}
   --wait-dead-session <min> ${DEFAULTS.waitDeadSession}
@@ -114,7 +118,7 @@ export class UsageError extends Error {}
 
 export function parseArgs(argv: string[], env: Record<string, string | undefined> = {}): SpikeOptions {
   const options: SpikeOptions = { ...DEFAULTS, dataDir: env.DATA_DIR?.trim() ?? "" };
-  const flags: Record<string, keyof SpikeOptions> = { "--dry-run": "dryRun", "--yes": "yes", "--cleanup": "cleanupOnly", "--labels": "labels" };
+  const flags: Record<string, keyof SpikeOptions> = { "--dry-run": "dryRun", "--yes": "yes", "--cleanup": "cleanupOnly", "--labels": "labels", "--deciding-only": "decidingOnly" };
   const texts: Record<string, keyof SpikeOptions> = { "--org": "org", "--repo": "repo", "--outside-repo": "outsideRepo", "--personal-repo": "personalRepo", "--report": "reportPath", "--data-dir": "dataDir", "--private-dir": "privateDir", "--image": "image" };
   const minutes: Record<string, keyof SpikeOptions> = { "--wait-boundary": "waitBoundary", "--wait-unclaimed": "waitUnclaimed", "--wait-assigned": "waitAssigned", "--wait-no-listener": "waitNoListener", "--wait-deleted": "waitDeleted", "--wait-dead-session": "waitDeadSession", "--wait-operator": "waitOperator" };
   const set = (key: keyof SpikeOptions, value: unknown) => void ((options as unknown as Record<string, unknown>)[key] = value);
@@ -148,7 +152,8 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
 
 // ── The checks ────────────────────────────────────────────────────────────────
 
-export type CheckStatus = "pass" | "fail" | "not determined" | "not run";
+/** `not applicable`: the question cannot be put in the flow GitHub used. It is never a pass. */
+export type CheckStatus = "pass" | "fail" | "not determined" | "not applicable" | "not run";
 
 export const CHECKS: ReadonlyArray<{ id: string; decides: boolean; title: string }> = [
   { id: "L-01", decides: true, title: "Permissions and plan: this App obtains an admin connection and creates a scale set in a runner group of its own" },
@@ -157,8 +162,8 @@ export const CHECKS: ReadonlyArray<{ id: string; decides: boolean; title: string
   { id: "L-04", decides: false, title: "The magnitude of request ids and run ids" },
   { id: "L-05", decides: true, title: "The long poll from this stack: held, answered 202, over a reused connection and over fresh ones" },
   { id: "L-06", decides: false, title: "What a reported capacity of 0 does to a waiting job" },
-  { id: "L-07", decides: false, title: "A job announced and not taken: is it announced again, and can it be taken later" },
-  { id: "L-08", decides: false, title: "A job taken and given no runner: what GitHub does, and when" },
+  { id: "L-07", decides: false, title: "How a job reaches the scale set: announced to be taken, or assigned directly; and where it is announced, whether it is announced again and can be taken later" },
+  { id: "L-08", decides: false, title: "A job assigned to the scale set and given no runner: what GitHub does, and when" },
   { id: "L-09", decides: false, title: "Message ids across sessions, and a new session's first totals" },
   { id: "L-10", decides: false, title: "Several labels: which ways of naming a scale set match (optional)" },
   { id: "L-11", decides: false, title: "A personal account's private repository can have a scale set (optional)" },
@@ -181,6 +186,23 @@ interface CheckResult {
 /** Ends the run early: what follows would mean nothing. Cleanup still happens. */
 class SpikeStop extends Error {}
 
+/** Ends the run where it was asked to end (`--deciding-only`). Not a stop: nothing went wrong. */
+class SpikeEnd extends Error {}
+
+/** The two ways a job has been seen or read to reach a scale set (research.md R21). */
+export type Flow = "assigned-directly" | "available-first";
+const FLOW: Record<Flow, string> = {
+  "assigned-directly": "was ASSIGNED DIRECTLY (JobAssigned with no JobAvailable before it)",
+  "available-first": "was ANNOUNCED FIRST (JobAvailable, to be taken with an acquire call)",
+};
+/** The protocol's own names of the job messages (`types.go:14-19`): constants, safe to print. */
+const TYPE: Record<JobMessage["type"], string> = { available: "JobAvailable", assigned: "JobAssigned", started: "JobStarted", completed: "JobCompleted" };
+/** A job has reached the scale set when it is announced or assigned. */
+const arrives = (job: JobMessage): boolean => job.type === "available" || job.type === "assigned";
+/** A result as GitHub words it, if it is a plain word; never free text. */
+const word = (result: string): string => (/^[a-z_]{1,20}$/i.test(result) ? result.toLowerCase() : result === "" ? "(empty)" : "other");
+const label = (job: JobMessage): string => `${TYPE[job.type]}${job.type === "completed" ? `(${word(job.result)})` : ""}`;
+
 /** A failure this script words itself, from statuses and failure kinds alone. Only such a message may reach the report or the terminal. */
 class SpikeFailure extends Error {}
 
@@ -197,6 +219,8 @@ export type ActionKey =
   | "start-outside"
   | "cancel-outside-start-inside"
   | "run-runner"
+  | "start-second"
+  | "cancel-second"
   | "start-no-listener"
   | "cancel-waiting"
   | "start-deleted"
@@ -273,6 +297,10 @@ export interface SpikeOutcome {
   results: Record<string, CheckResult>;
   /** What cleanup could not remove. Empty when nothing is left. */
   left: string[];
+  /** How each job reached the scale set; null where no job did. */
+  flows: { first: Flow | null; second: Flow | null };
+  /** One redacted line for every message delivered and every acquire call made, in order. */
+  messages: string[];
 }
 
 // ── The plan, for --dry-run and for the confirmation ──────────────────────────
@@ -293,7 +321,8 @@ jobs:
 `;
 
 export function plan(options: SpikeOptions): string {
-  const minutes = options.waitBoundary + 2 * options.waitUnclaimed + options.waitAssigned + options.waitNoListener + options.waitDeleted + options.waitDeadSession;
+  const early = 5 + options.waitBoundary;
+  const later = 2 * options.waitUnclaimed + options.waitAssigned + options.waitNoListener + options.waitDeleted + options.waitDeadSession + 7;
   return [
     `Organization: ${options.org}`,
     `Repository in the spike's runner group: ${options.org}/${options.repo}`,
@@ -318,9 +347,12 @@ export function plan(options: SpikeOptions): string {
     "",
     "Calls, in order: installation token → registration token → admin connection (api.github.com);",
     "then on the Actions service: runner group by name, create/read/delete scale set, create/refresh/delete session,",
-    "long poll, acknowledge, take jobs, one-job configuration, read/remove runner.",
+    "long poll, acknowledge, one-job configuration, read/remove runner; an acquire call only for a job that is announced as available.",
     "",
-    `Waits built in: about ${Math.round(minutes)} minutes, plus the time you take to start a workflow five times and one job's run.`,
+    "Order: the deciding checks first. As soon as a job reaches the scale set, announced or assigned directly, one runner is started for it.",
+    `Waits built in: about ${Math.round(early)} minutes until the first job is asked for, then one job's run (the deciding checks are settled there);`,
+    options.decidingOnly ? "with --deciding-only the run ends there." : `then about ${Math.round(later)} minutes more for a second job that is left without a runner, a job with no listener, and a deleted scale set.`,
+    `You start the workflow ${options.decidingOnly ? (options.outsideRepo ? "twice" : "once") : options.outsideRepo ? "five times" : "four times"} and start one runner.`,
     `The report goes to ${options.reportPath}: shapes and timings only, no names, ids, addresses, tokens or configuration.`,
   ]
     .filter((line) => line !== null)
@@ -332,8 +364,9 @@ export function plan(options: SpikeOptions): string {
 const describeRefusal = (refusal: ScaleSetRefusal): string =>
   `${refusal.failure} (status ${refusal.status}${refusal.typeName ? `, type name of ${refusal.typeName.length} characters` : ""})`;
 
-/** Digits of an id, and whether a JavaScript number could hold it. Never the id. */
-const magnitude = (id: string): string => `${id.length} digits, ${exceedsSafeInteger(id) ? "ABOVE 2^53" : "below 2^53"}`;
+/** Digits of an id, whether it is 0, and whether a JavaScript number could hold it. Never the id itself (0 names nothing). */
+const magnitude = (id: string): string => `${id.length} digit(s)${id === "0" ? ", the value 0" : ""}, ${exceedsSafeInteger(id) ? "ABOVE 2^53" : "below 2^53"}`;
+const totalsOf = (now: ScaleSetStatistics): string => `available ${now.available}, acquired ${now.acquired}, assigned ${now.assigned}, running ${now.running}, registered ${now.registered}, busy ${now.busy}, idle ${now.idle}`;
 
 export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<SpikeOutcome> {
   const { port, plainPort, rest, operator, clock, signal } = deps;
@@ -353,6 +386,10 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
   };
   const stop = (reason: string): never => {
     stopped = reason;
+    // A stop never hides what did arrive.
+    operator.say(`
+STOPPING: ${reason}
+  Seen until now: ${seenSoFar()}.`);
     throw new SpikeStop(reason);
   };
   const unwrap = <T>(result: ScaleSetResult<T>, what: string): T => {
@@ -372,6 +409,62 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
   let lastMessageId = 0;
   let statistics: ScaleSetStatistics | null = null;
   const pollTimes: number[] = [];
+  let stepNumber = 0;
+  /** Every job message delivered, with the moment it was read. */
+  const timeline: Array<{ at: number; job: JobMessage }> = [];
+  /** One redacted line per message entry and per acquire call: what a stop or a report can always show. */
+  const messageLog: string[] = [];
+  const typeCounts = new Map<string, number>();
+  /** Job ids in the order they were first seen: a message is said to be about "job #2", never about a job by its id. */
+  const jobsSeen: string[] = [];
+  const ordinal = (jobId: string): string => {
+    if (!jobId) return "no job id";
+    if (!jobsSeen.includes(jobId)) jobsSeen.push(jobId);
+    return `job #${jobsSeen.indexOf(jobId) + 1}`;
+  };
+  const flows: SpikeOutcome["flows"] = { first: null, second: null };
+  /** Runner ids the spike itself registered: a message is said to name "the spike's runner" or "another", never a name. */
+  const ourRunners = new Set<number>();
+  /** While true, every job announced as available is taken at once, as GitHub's own listeners do (`scaler.go:33-44`). */
+  let takeAnnounced = false;
+  const takes: Array<{ all: boolean; text: string }> = [];
+  const offset = () => `+${Math.round((clock.now() - startedAt) / 1000)} s`;
+
+  /** An acquire call, made and written down. Never for the id 0, which names no job. */
+  async function take(ids: string[]): Promise<{ all: boolean; text: string }> {
+    if (!session) throw new SpikeFailure("No session is open.");
+    const taken = await port.acquireJobs(session, ids);
+    const all = taken.ok && ids.every((id) => taken.value.includes(id));
+    const text = taken.ok ? `${taken.value.length} id(s) returned, ${all ? "all of those asked for" : "NOT all of those asked for"}` : describeRefusal(taken);
+    const entry = { all, text };
+    takes.push(entry);
+    const line = `${offset()}, step ${stepNumber} | acquire call naming ${ids.length} request id(s) | ${text}`;
+    messageLog.push(line);
+    operator.say(`  ${line}`);
+    return entry;
+  }
+
+  /** Writes a delivered message down: types, magnitudes, totals and result words. No job, repository or runner is named. */
+  function logMessage(message: ScaleSetMessage, capacity: number): void {
+    const at = clock.now();
+    const head = `${offset()}, step ${stepNumber}, capacity ${capacity} reported | message id of ${String(message.messageId).length} digit(s)`;
+    const tail = `totals: ${message.statistics ? totalsOf(message.statistics) : "none in this message"}`;
+    const entries = message.jobs.map((job) => {
+      timeline.push({ at, job });
+      typeCounts.set(label(job), (typeCounts.get(label(job)) ?? 0) + 1);
+      const runner = job.type === "started" || job.type === "completed" ? `, runner: ${job.runnerId === 0 && job.runnerName === "" ? "none" : ourRunners.has(job.runnerId) ? "the spike's" : "another"}` : "";
+      return `${label(job)}, ${ordinal(job.jobId)}, request id of ${magnitude(job.requestId)}${runner}`;
+    });
+    if (message.skipped) entries.push(`${message.skipped} entr${message.skipped === 1 ? "y" : "ies"} of a type this release does not know`);
+    if (!entries.length) entries.push("no job entry");
+    for (const entry of entries) {
+      const line = `${head} | ${entry} | ${tail}`;
+      messageLog.push(line);
+      operator.say(`  message: ${line}`);
+    }
+  }
+  const seenSoFar = (): string =>
+    `${timeline.length} job message(s) delivered so far${typeCounts.size ? ` (${[...typeCounts].map(([type, n]) => `${type} × ${n}`).join(", ")})` : ""}; ${takes.length} acquire call(s) made; latest totals: ${statistics ? totalsOf(statistics) : "none"}`;
 
   async function openSession(scaleSetId: number): Promise<ScaleSetSession> {
     const opened = unwrap(await port.openSession(place, scaleSetId, name), "Opening a session");
@@ -401,12 +494,21 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
     const message = unwrap(result, "A poll");
     if (!message) return [];
     statistics = message.statistics ?? statistics;
+    logMessage(message, capacity);
+    if (takeAnnounced) {
+      const announced = message.jobs.filter((job) => job.type === "available" && job.requestId !== "0").map((job) => job.requestId);
+      // Before the message is acknowledged, as the reference does: a failure here leaves the message to come again.
+      if (announced.length) await take(announced);
+    }
     unwrap(await port.acknowledge(session, message.messageId), "Acknowledging a message");
     lastMessageId = message.messageId;
     return message.jobs;
   }
-  /** Polls until `until` says so or the time is up. Returns every job message seen, with when (seconds from the start of the wait). */
-  async function listen(durationMs: number, capacity: number, until?: (job: JobMessage) => boolean): Promise<Array<{ at: number; job: JobMessage }>> {
+  /**
+   * Polls until `until` says so of a job message, or `untilTotals` of the totals a message brought, or the
+   * time is up. Returns every job message seen, with when (seconds from the start of the wait).
+   */
+  async function listen(durationMs: number, capacity: number, until?: (job: JobMessage) => boolean, untilTotals?: (now: ScaleSetStatistics) => boolean): Promise<Array<{ at: number; job: JobMessage }>> {
     const begin = clock.now();
     const seen: Array<{ at: number; job: JobMessage }> = [];
     let failures = 0;
@@ -423,14 +525,13 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
       }
       for (const job of jobs) seen.push({ at: Math.round((clock.now() - begin) / 1000), job });
       if (until && jobs.some(until)) break;
+      if (untilTotals && statistics && untilTotals(statistics)) break;
     }
     return seen;
   }
-  const kinds = (seen: Array<{ at: number; job: JobMessage }>) =>
-    seen.length ? seen.map(({ at, job }) => `${job.type}${job.type === "completed" ? `(${/^[a-z_]{1,20}$/i.test(job.result) ? job.result : "other"})` : ""} at ${at} s`).join(", ") : "no message";
-  const totals = () => (statistics ? `available ${statistics.available}, acquired ${statistics.acquired}, assigned ${statistics.assigned}, running ${statistics.running}, registered ${statistics.registered}, busy ${statistics.busy}, idle ${statistics.idle}` : "no totals");
+  const kinds = (seen: Array<{ at: number; job: JobMessage }>) => (seen.length ? seen.map(({ at, job }) => `${label(job)} at ${at} s`).join(", ") : "no job message");
+  const totals = () => (statistics ? totalsOf(statistics) : "no totals");
 
-  let stepNumber = 0;
   async function step(title: string, run: () => Promise<void>): Promise<void> {
     stepNumber++;
     signal.throwIfAborted();
@@ -639,70 +740,50 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
       note("L-13", "No repository outside the group was named, so the boundary was not checked.");
     }
 
-    // ── A job, left alone ─────────────────────────────────────────────────────
-    let request: JobMessage | null = null;
-    await step("A job from the repository in the group is announced", async () => {
+    // ── A job, and a runner for it at once ────────────────────────────────────
+    // The deciding part first: whichever way the job comes, a runner is started for it without delay,
+    // as GitHub's own listeners do (they start runners from the totals, never from a message).
+    let firstJob: JobMessage | null = null;
+    let arrivedAt = 0;
+    await step("A job from the repository in the group reaches the scale set", async () => {
       await operator.act("cancel-outside-start-inside", `${options.outsideRepo ? "Cancel that run. Then start" : "Start"} the workflow "scale-set-spike" in ${options.org}/${options.repo} with runs_on = ${name}`, signal);
-      const seen = await listen(ms(options.waitOperator), 1, (job) => job.type === "available");
-      request = seen.find(({ job }) => job.type === "available")?.job ?? null;
-      if (!request) stop(`No job was announced within ${options.waitOperator} minutes of asking. The checks that need a job were not made.`);
-      const job = request!;
-      settle("L-04", "pass", `Request id: ${magnitude(job.requestId)}. Run id: ${magnitude(job.runId)}.`);
-      note("L-07", `Announced ${seen[0]!.at} s after asking, with ${job.requestLabels.length} label(s); queue time present: ${job.queuedAt !== null ? "yes" : "no"}; totals ${totals()}.`);
+      // From here until the job has run, every announced job is taken at once, as the reference does.
+      takeAnnounced = true;
+      const seen = await listen(ms(options.waitOperator), 1, arrives, (now) => now.assigned > 0);
+      const first = seen.find(({ job }) => arrives(job));
+      const byTotals = !first && statistics !== null && (statistics as ScaleSetStatistics).assigned > 0;
+      if (!first && !byTotals) {
+        stop(`No job reached the scale set within ${options.waitOperator} minutes of asking: neither JobAvailable nor JobAssigned arrived, and the totals never showed an assigned job. In that time: ${kinds(seen)}; totals ${totals()}. The checks that need a job were not made.`);
+      }
+      arrivedAt = clock.now();
+      firstJob = first?.job ?? null;
+      flows.first = first?.job.type === "available" ? "available-first" : "assigned-directly";
+      note("L-07", `The first job ${FLOW[flows.first]}${first ? `, ${first.at} s after asking` : " (seen in the totals only: no JobAssigned message was among those delivered)"}; totals ${totals()}.`);
+      if (flows.first === "available-first") {
+        const taken = takes.at(-1);
+        note("L-07", `It was taken at once with an acquire call: ${taken?.all ? "GitHub returned its id" : `NOT taken (${taken?.text ?? "no call was made"})`}.`);
+        if (!taken?.all) stop("The job was announced, but the acquire call did not take it. No runner was started; the checks that need a job were not made.");
+      } else note("L-07", "No acquire call was made for it: it was assigned without being announced.");
+      if (!first) {
+        settle("L-04", "not determined", "No job message was delivered, so no id was seen.");
+        return void settle("L-19", "not determined", "No job message was delivered, so there was no job id to compare.");
+      }
+      const job = first.job;
+      settle("L-04", "pass", `Request id: ${magnitude(job.requestId)}. Run id: ${magnitude(job.runId)}.${job.requestId === "0" ? " A request id of 0 names no job: nothing can be keyed on it, and an acquire call could not name this job." : ""}`);
+      note("L-07", `Its first message carried ${job.requestLabels.length} label(s); queue time present: ${job.queuedAt !== null ? "yes" : "no"}; scale set assign time present: ${job.assignedAt !== null ? "yes" : "no"}.`);
       const sameRepo = job.repositoryName.toLowerCase() === options.repo.toLowerCase() && job.ownerName.toLowerCase() === options.org.toLowerCase();
-      extras.push(`The announced job names its owner and repository: ${sameRepo ? "the ones asked for" : "NOT the ones asked for"}.`);
+      extras.push(`The first job's message names its owner and repository: ${sameRepo ? "the ones asked for" : "NOT the ones asked for"}.`);
+      if (job.runId === "0") return void settle("L-19", "not determined", "The message carries no run id, so REST could not be asked for the run's jobs.");
       if (exceedsSafeInteger(job.runId)) return void settle("L-19", "not determined", "The run id is above 2^53; the REST call this release has cannot ask for it.");
       const jobs = await rest.listRunJobs(`${options.org}/${options.repo}`, Number(job.runId), deps.installationId);
       if (!jobs.ok) return void settle("L-19", "not determined", `REST would not list the run's jobs (${jobs.failure}); the App may lack "Actions: Read".`);
       const equal = jobs.value.some((entry) => String(entry.id) === job.jobId);
       settle("L-19", "pass", `The message's job id is ${/^\d+$/.test(job.jobId) ? "a number" : "not a number"} (${job.jobId.length} characters); REST lists ${jobs.value.length} job(s) for the run; ${equal ? "one has the SAME id" : "NONE has that id"}.`);
     });
-    const requestId = (request as JobMessage | null)!.requestId;
-
-    await step(`Leave the job untaken: ${options.waitUnclaimed} minutes reporting capacity 0, then ${options.waitUnclaimed} reporting 1`, async () => {
-      const zero = await listen(ms(options.waitUnclaimed), 0);
-      const zeroTotals = totals();
-      const one = await listen(ms(options.waitUnclaimed), 1);
-      const assignedUnasked = [...zero, ...one].some(({ job }) => job.type === "assigned" || job.type === "started");
-      settle("L-06", "pass", `With capacity 0: ${kinds(zero)}; totals ${zeroTotals}. Then with capacity 1: ${kinds(one)}; totals ${totals()}. ${assignedUnasked ? "The job was assigned WITHOUT being taken." : "The job was never assigned by itself."}`);
-      const again = [...zero, ...one].filter(({ job }) => job.type === "available").length;
-      note("L-07", `Left untaken for ${2 * options.waitUnclaimed} minutes after its message was acknowledged: announced again ${again} time(s).`);
-      const page = await operator.runPage("untaken", "What does the run's page show for the job now?", signal);
-      note("L-16", `While announced and not taken, with a listener connected: ${RUN_PAGE[page]}.`);
-    });
-
-    let assignedAt = 0;
-    const acquire = async (): Promise<boolean> => {
-      const taken = await port.acquireJobs(session!, [requestId]);
-      return taken.ok && taken.value.includes(requestId);
-    };
-    await step("Take the job, late", async () => {
-      const taken = await port.acquireJobs(session!, [requestId]);
-      const mine = taken.ok && taken.value.includes(requestId);
-      const seen = mine ? await listen(ms(2), 1, (job) => job.type === "assigned") : [];
-      settle("L-07", mine ? "pass" : "fail", mine ? `Taken about ${2 * options.waitUnclaimed} minutes after it was announced: GitHub returned its id; then ${kinds(seen)}; totals ${totals()}.` : `A late take returned ${taken.ok ? `${taken.value.length} id(s), not this one` : describeRefusal(taken)}: jobs must be taken when announced.`);
-      if (!mine) stop("The job could not be taken; the checks that need a taken job were not made.");
-      assignedAt = clock.now();
-    });
-
-    await tolerant(`Give the taken job no runner for ${options.waitAssigned} minutes`, ["L-08"], async () => {
-      const seen = await listen(ms(options.waitAssigned), 1);
-      const cancels = seen.filter(({ job }) => job.type === "completed");
-      if (!seen.length) settle("L-08", "not determined", `Nothing arrived in ${options.waitAssigned} minutes; totals ${totals()}. Run again with a longer --wait-assigned for the full picture.`);
-      else settle("L-08", "pass", `In ${options.waitAssigned} minutes: ${kinds(seen)}; assignment taken back ${cancels.length} time(s); totals ${totals()}.`);
-      // If GitHub took the job back, take it again so that a runner has something to run.
-      const last = [...seen].reverse().find(({ job }) => job.type === "available" || job.type === "assigned")?.job.type;
-      if (last === "available") note("L-08", `Taken again afterwards: ${(await acquire()) ? "yes" : "NO"}.`);
-    });
 
     // ── A runner ──────────────────────────────────────────────────────────────
     let runnerId = 0;
-    await step("A one-job configuration, and a runner started from it on the stock image", async () => {
-      if (statistics && statistics.assigned === 0) {
-        // GitHub took the job back and has not announced it again yet: wait for it, and take it.
-        await listen(ms(options.waitOperator), 1, (job) => job.type === "available");
-        note("L-08", `Before the runner: the job was announced again and taken: ${(await acquire()) ? "yes" : "NO"}.`);
-      }
+    await step("A one-job configuration at once, and a runner started from it on the stock image", async () => {
       const restRateBefore = rest.rateOf(deps.installationId);
       const runnerName = `${name}-1`;
       created.names.push(runnerName);
@@ -714,9 +795,10 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
         return;
       }
       runnerId = registration.value.runnerId;
+      ourRunners.add(runnerId);
       created.runners.push({ id: runnerId, name: runnerName });
       record();
-      note("L-18", `One-job configuration received: ${registration.value.jitConfig.length} characters (not shown, not stored).`);
+      note("L-18", `One-job configuration received ${Math.round((clock.now() - arrivedAt) / 1000)} s after the job reached the scale set: ${registration.value.jitConfig.length} characters (not shown, not stored). It belongs to the scale set, not to a job: GitHub gives the runner whichever job of the set waits.`);
       const read = await port.getScaleSetRunner(place, runnerId);
       note("L-20", `Read back through the Actions service before it started: ${read.ok ? (read.value ? "there" : "not there") : describeRefusal(read)}.`);
       try {
@@ -738,19 +820,25 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
 
     await step("The job starts and ends on that runner; the runner is gone afterwards", async () => {
       const runnerName = `${name}-1`;
-      const started = await listen(ms(options.waitOperator), 1, (job) => job.type === "started");
-      const start = started.find(({ job }) => job.type === "started")?.job;
+      const before = timeline.length;
+      const waiting = await listen(ms(options.waitOperator), 1, (job) => job.type === "started");
+      const at = waiting.findIndex(({ job }) => job.type === "started");
+      const start = at >= 0 ? waiting[at]!.job : null;
+      // While the runner was on its way GitHub may have taken the assignment back; the runner then takes the job when it comes again.
+      const backs = waiting.slice(0, at >= 0 ? at : undefined).filter(({ job }) => job.type === "completed").length;
+      if (backs) note("L-08", `The first job, while its runner was being started: assignment taken back ${backs} time(s) before the runner took it (${kinds(waiting)}).`);
       if (!start || start.type !== "started") {
-        settle("L-18", "fail", `No job started within ${options.waitOperator} minutes of the configuration being read (${kinds(started)}; totals ${totals()}).`);
+        settle("L-18", "fail", `No job started within ${options.waitOperator} minutes of the configuration being read (${kinds(waiting)}; totals ${totals()}).`);
         stop("L-18 failed: the runner did not take the job.");
         return;
       }
-      const ended = await listen(ms(options.waitOperator), 1, (job) => job.type === "completed");
-      const end = ended.find(({ job }) => job.type === "completed")?.job;
+      const isEnd = (job: JobMessage) => job.type === "completed" && job.runnerId === start.runnerId;
+      const end = waiting.slice(at + 1).find(({ job }) => isEnd(job))?.job ?? (await listen(ms(options.waitOperator), 1, isEnd)).find(({ job }) => isEnd(job))?.job;
       const ours = start.runnerName === runnerName && start.runnerId === runnerId;
       const result = end?.type === "completed" ? end.result : "";
       const minutes = end && end.finishedAt !== null && end.runnerAssignedAt !== null ? `${Math.round((end.finishedAt - end.runnerAssignedAt) / 1000)} s from runner assignment to finish` : "times not usable for minutes";
-      note("L-18", `Started ${Math.round((clock.now() - assignedAt) / 1000)} s after the job was taken, on ${ours ? "the runner the configuration registered" : "ANOTHER runner"}; same request as announced: ${start.requestId === requestId ? "yes" : "no"}. Ended: ${end ? `result ${/^[a-z_]{1,20}$/i.test(result) ? result : "other"}, ${minutes}` : "no completion arrived"}. Totals ${totals()}.`);
+      const sameRequest = firstJob === null ? "unknown (no first message)" : start.requestId !== (firstJob as JobMessage).requestId ? "no" : start.requestId === "0" ? "both are 0, which says nothing" : "yes";
+      note("L-18", `Started ${Math.round((clock.now() - arrivedAt) / 1000)} s after the job reached the scale set, on ${ours ? "the runner the configuration registered" : "ANOTHER runner"}; request id equal to the first message's: ${sameRequest}; taken back before it started: ${backs} time(s). Ended: ${end ? `result ${word(result)}, ${minutes}` : "no completion arrived"}. Totals ${totals()}. Messages since the runner was asked for: ${timeline.length - before}.`);
       const gone = await port.getScaleSetRunner(place, runnerId);
       const isGone = gone.ok && gone.value === null;
       note("L-18", `After the job the runner's registration is ${isGone ? "gone" : gone.ok ? "STILL THERE" : `unknown (${describeRefusal(gone)})`}.`);
@@ -758,6 +846,80 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
       record();
       settle("L-18", ours && result.toLowerCase() === "succeeded" && isGone ? "pass" : "fail");
       if (results["L-18"]!.status === "fail") stop("L-18 failed: the job did not run to success on the stock image as one job on one runner that is then gone.");
+    });
+    takeAnnounced = false;
+
+    {
+      const deciding = CHECKS.filter((check) => check.decides);
+      const passed = deciding.every((check) => results[check.id]!.status === "pass");
+      operator.say(`\nThe deciding checks are settled: ${deciding.map((check) => `${check.id} ${results[check.id]!.status}`).join(", ")}.${passed ? " That is a GO so far." : ""} What follows tunes the next increment and decides nothing; Ctrl-C from here on still removes everything and writes the report.`);
+    }
+    if (options.decidingOnly) {
+      for (const check of CHECKS) if (results[check.id]!.status === "not determined" && !results[check.id]!.observed.length) settle(check.id, "not run", "Not made: the run was asked for the deciding checks only (--deciding-only).");
+      throw new SpikeEnd();
+    }
+
+    // ── A second job, left alone ──────────────────────────────────────────────
+    // What GitHub does with a job nobody serves. It is the same question in both flows; only the
+    // part about leaving a job untaken and taking it late needs a job that was announced.
+    let secondSince = 0;
+    await tolerant(`A second job, left alone: ${options.waitUnclaimed} minutes reporting capacity 0, then ${options.waitUnclaimed} reporting 1`, ["L-06", "L-07"], async () => {
+      // A capacity of 0 is reported before the job exists, so that GitHub cannot go by the 1 of the earlier polls.
+      await pollOnce(0);
+      secondSince = clock.now();
+      await operator.act("start-second", `Start the workflow in ${options.org}/${options.repo} again with runs_on = ${name}. This job gets NO runner on purpose and is cancelled later`, signal);
+      const zero = await listen(ms(options.waitUnclaimed), 0);
+      const zeroTotals = totals();
+      const one = await listen(ms(options.waitUnclaimed), 1);
+      const both = [...zero, ...one];
+      const arrival = both.find(({ job }) => arrives(job))?.job ?? null;
+      const underZero = zero.some(({ job }) => arrives(job));
+      settle(
+        "L-06",
+        arrival ? "pass" : "not determined",
+        `With capacity 0 for ${options.waitUnclaimed} minutes: ${kinds(zero)}; totals ${zeroTotals}. Then with capacity 1 for ${options.waitUnclaimed} minutes: ${kinds(one)}; totals ${totals()}. ${
+          !arrival
+            ? "The job reached the scale set in neither window, so nothing can be said."
+            : underZero
+              ? `The job reached the scale set WHILE capacity 0 was reported (${TYPE[zero.find(({ job }) => arrives(job))!.job.type]}).`
+              : `Nothing of the job was visible while capacity 0 was reported, in messages or totals; it came once capacity 1 was reported (${TYPE[arrival.type]}).`
+        }`
+      );
+      if (!arrival) settle("L-07", "not determined", "The second job never reached the scale set, so leaving it untaken and taking it late could not be tried.");
+      else if (arrival.type === "assigned") {
+        flows.second = "assigned-directly";
+        settle("L-07", "not applicable", "NOT APPLICABLE IN THIS FLOW: the second job was assigned directly. It was never announced, so there was nothing to leave untaken and nothing to take late.");
+        if (arrival.requestId === "0") note("L-07", "Its request id is 0: an acquire call would have nothing to name, and none was made.");
+        else note("L-07", `An acquire call naming the job that was already assigned answered: ${(await take([arrival.requestId])).text}.`);
+      } else {
+        flows.second = "available-first";
+        const again = both.filter(({ job }) => job.type === "available").length - 1;
+        note("L-07", `The second job ${FLOW["available-first"]} and was left untaken for about ${2 * options.waitUnclaimed} minutes after its message was acknowledged: announced again ${again} time(s); assigned by itself meanwhile: ${both.some(({ job }) => job.type === "assigned" || job.type === "started") ? "YES" : "no"}.`);
+        const taken = await take([arrival.requestId]);
+        const seen = taken.all ? await listen(ms(2), 1, (job) => job.type === "assigned") : [];
+        settle("L-07", taken.all ? "pass" : "fail", taken.all ? `Taken about ${2 * options.waitUnclaimed} minutes after it was announced: GitHub returned its id; then ${kinds(seen)}; totals ${totals()}.` : `A late take answered ${taken.text}: jobs must be taken when announced.`);
+      }
+      const page = await operator.runPage("second", "What does the run's page show for the job now?", signal);
+      note("L-16", `With a listener connected and no runner for the job: ${RUN_PAGE[page]}.`);
+    });
+
+    await tolerant(`The second job gets no runner for ${options.waitAssigned} more minutes`, ["L-08"], async () => {
+      await listen(ms(options.waitAssigned), 1);
+      const since = timeline.filter((entry) => entry.at >= secondSince);
+      const assigned = since.find(({ job }) => job.type === "assigned");
+      if (!assigned) return void settle("L-08", "not determined", `The second job was never assigned to the scale set (${since.length} message(s) in all; totals ${totals()}), so there was no assignment for GitHub to take back.`);
+      const after = since.filter((entry) => entry.at >= assigned.at);
+      const backs = after.filter(({ job }) => job.type === "completed").length;
+      const watched = Math.round((clock.now() - assigned.at) / 60_000);
+      const told = after.map(({ at, job }) => `${label(job)} at ${Math.round((at - assigned.at) / 1000)} s`).join(", ");
+      if (backs) settle("L-08", "pass", `Counted from its assignment and watched for ${watched} minutes with no runner: ${told}; assignment taken back ${backs} time(s); totals ${totals()}.`);
+      else settle("L-08", "not determined", `Assigned and watched for ${watched} minutes with no runner: ${told}; nothing was taken back; totals ${totals()}. Run again with a longer --wait-assigned for the full picture.`);
+    });
+
+    await tolerant("The second job is cancelled", [], async () => {
+      await operator.act("cancel-second", "Cancel the run that is waiting (the second job)", signal);
+      const seen = await listen(ms(2), 1, (job) => job.type === "completed");
+      extras.push(`Cancelling a job that reached the scale set and has no runner sends: ${kinds(seen)}; totals afterwards ${totals()}.`);
     });
 
     // ── No listener, new sessions ─────────────────────────────────────────────
@@ -770,8 +932,13 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
       settle("L-16", page === "q" ? "pass" : "fail", `With the scale set in place and no listener for ${options.waitNoListener} minutes: ${RUN_PAGE[page]}.${page === "q" ? "" : " A job does NOT simply wait while the server is away."}`);
       await openSession(scaleSetId);
       const first = totals();
-      const seen = await listen(ms(2), 1, (job) => job.type === "available");
-      settle("L-09", "pass", `Last message id of the earlier session: ${lastOfFirstSession}. First message id of the new session: ${lastMessageId || "none arrived"} — ids ${lastMessageId > lastOfFirstSession ? "CONTINUE" : lastMessageId ? "START AGAIN" : "unknown"} across sessions. The new session's first totals: ${first}. The job that waited meanwhile: ${kinds(seen)}.`);
+      const seen = await listen(ms(2), 1, arrives);
+      const digits = (id: number) => `${String(id).length} digit(s)`;
+      settle(
+        "L-09",
+        lastMessageId ? "pass" : "not determined",
+        `Last message id of the earlier session: ${digits(lastOfFirstSession)}. First message id of the new session: ${lastMessageId ? digits(lastMessageId) : "none arrived"} — ids ${lastMessageId > lastOfFirstSession ? "CONTINUE" : lastMessageId ? "START AGAIN" : "unknown"} across sessions. The new session's first totals: ${first}. The job that waited while nobody listened: ${seen.some(({ job }) => arrives(job)) ? `reached the new session within 2 minutes (${kinds(seen)})` : `did NOT reach the new session within 2 minutes (${kinds(seen)}); totals ${totals()}`}.`
+      );
     });
 
     await tolerant("A registration that is never used is removed; the waiting job is cancelled", [], async () => {
@@ -841,8 +1008,10 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
         ];
         for (const [key, value, what] of tries) {
           await operator.act(key, `Start the workflow in ${options.org}/${options.repo} with runs_on = ${value}`, signal);
-          const seen = await listen(ms(options.waitBoundary), 1, (job) => job.type === "available");
-          said.push(`${what}: ${seen.some(({ job }) => job.type === "available") ? "ANNOUNCED" : `not announced in ${options.waitBoundary} minutes`}`);
+          // A capacity above the number of tries: a job of an earlier try that sits assigned must not hide the next.
+          const seen = await listen(ms(options.waitBoundary), 10, arrives);
+          const reached = seen.find(({ job }) => arrives(job))?.job;
+          said.push(`${what}: ${reached ? `REACHED THE SCALE SET (${TYPE[reached.type]})` : `nothing reached it in ${options.waitBoundary} minutes`}`);
         }
         settle("L-10", "pass", `${said.join("; ")}.`);
         await operator.act("cancel-labels", "Cancel the runs you just started", signal);
@@ -883,7 +1052,7 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
     } else settle("L-15", "not determined", "The REST allowance could not be read before and after.");
   } catch (error) {
     if (signal.aborted) interrupted = true;
-    else if (!(error instanceof SpikeStop)) crashed = describeError(error);
+    else if (!(error instanceof SpikeStop) && !(error instanceof SpikeEnd)) crashed = describeError(error);
   } finally {
     left = await cleanup(created, { ...deps, operator, org: options.org });
     if (left.length === 0) deps.sideFile.clear();
@@ -904,7 +1073,7 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
         : `${open.join(", ")} not determined${interrupted ? "; the run was interrupted" : crashed ? "; the run ended on an error" : ""}`;
   const real = deps.target === "GitHub";
   const lines: string[] = [
-    `VERDICT${real ? "" : ` (AGAINST ${deps.target.toUpperCase()} — NOT AN OBSERVATION OF GITHUB)`}: ${verdict} — ${why}. ${count("pass")} of ${CHECKS.length} passed, ${count("fail")} failed, ${count("not determined")} not determined, ${count("not run")} not run.`,
+    `VERDICT${real ? "" : ` (AGAINST ${deps.target.toUpperCase()} — NOT AN OBSERVATION OF GITHUB)`}: ${verdict} — ${why}. ${count("pass")} of ${CHECKS.length} passed, ${count("fail")} failed, ${count("not determined")} not determined, ${count("not applicable")} not applicable in this flow, ${count("not run")} not run.`,
     "",
     `# Scale set spike report`,
     "",
@@ -913,12 +1082,15 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
     `- Started: ${new Date(startedAt).toISOString()}; lasted ${Math.round((clock.now() - startedAt) / 60_000)} minutes.`,
     "- What was tested: one organization (`<org>`), one private repository in the spike's own runner group (`<repo-in-group>`)" + (options.outsideRepo ? ", one private repository outside it (`<repo-outside>`)" : "") + ".",
     "- Client: `actions/scaleset` read at commit `8acc0ce`; requests built by `shared/scale-set-wire.ts`.",
+    `- How the first job reached the scale set: ${flows.first ? `it ${FLOW[flows.first]}; ${flows.first === "assigned-directly" ? "no acquire call was made for it" : "it was taken at once with an acquire call"}` : "no job reached it"}.`,
+    `- How the second job reached it: ${flows.second ? `it ${FLOW[flows.second]}` : "no second job reached it, or that part was not made"}.`,
+    `- Messages: ${seenSoFar().replace(" so far", "")}; ${jobsSeen.length} different job id(s) among them. Each is listed under "Messages" below.`,
     stopped ? `- **Stopped early:** ${stopped}` : null,
     interrupted ? "- **Interrupted** before the end; what follows is what had been observed." : null,
     crashed ? `- **Ended on an error:** ${crashed}` : null,
     `- Cleanup: ${left.length ? `**NOT COMPLETE** — ${left.join("; ")}. Run \`bun scripts/scale-set-spike.ts --cleanup\`.` : "everything the run created was removed."}`,
     "",
-    "This report holds shapes, counts and timings. It holds no account, repository, person or host name, no id that identifies them, no address, no token and no one-job configuration.",
+    "This report holds shapes, counts, timings, the protocol's own message type names and result words. It holds no account, repository, person or host name, no id that identifies them, no address, no token and no one-job configuration.",
     "",
     "## Checks",
     "",
@@ -933,6 +1105,14 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
     lines.push("");
   }
   if (extras.length) lines.push("## Also observed", "", ...extras.map((extra) => `- ${extra}`), "");
+  lines.push(
+    "## Messages",
+    "",
+    "Every message the scale set's queue delivered and every acquire call made, in order: seconds from the start of the run, the step, the capacity that poll reported, how many digits the message id has, the type, which job of this run it is about (numbered in the order their job ids were first seen: the same number means the same job id), how many digits the request id has (and whether it is 0), the result word, whether a runner is named, and the totals that came with it. Where one message held several entries, each has a line. No job, repository or runner is named.",
+    "",
+    ...(messageLog.length ? messageLog.map((line) => `- ${line}`) : ["- No message was delivered and no acquire call was made."]),
+    ""
+  );
   lines.push("## Steps", "", ...steps.map((entry) => `- ${entry}`), "");
   if (pollTimes.length) {
     const sorted = [...pollTimes].sort((a, b) => a - b);
@@ -949,7 +1129,7 @@ export async function runSpike(options: SpikeOptions, deps: SpikeDeps): Promise<
     [options.org, "<org>"],
     [name, "<throwaway-name>"],
   ];
-  return { report: redact(lines.join("\n"), names), verdict, results, left };
+  return { report: redact(lines.join("\n"), names), verdict, results, left, flows, messages: messageLog };
 }
 
 const NAMED = /"(name|ownerName|repositoryName|runnerName|runnerGroupName|jobWorkflowRef|jobDisplayName|url|messageQueueUrl|runnerJitConfigUrl|acquireJobUrl|message)":"string \(\d+\)"/g;
@@ -1351,7 +1531,9 @@ export async function main(argv: string[], env: Record<string, string | undefine
     });
     mkdirSync(resolve(options.reportPath, ".."), { recursive: true });
     writeFileSync(options.reportPath, `${outcome.report}\n`);
-    write(`\n${outcome.report.split("\n")[0]}\n\nThe report is in ${options.reportPath}. Check it with: bun scripts/scan-evidence.ts ${options.reportPath}\n`);
+    // The verdict, then the report's opening lines: how jobs came, how many messages, and why it stopped if it did.
+    const opening = outcome.report.split("\n").filter((line) => line.startsWith("- "));
+    write(`\n${outcome.report.split("\n")[0]}\n\n${opening.slice(0, opening.findIndex((line) => line.startsWith("- Cleanup:")) + 1).join("\n")}\n\nThe report is in ${options.reportPath}. Check it with: bun scripts/scan-evidence.ts ${options.reportPath}\n`);
     if (outcome.left.length) {
       write(`NOT everything was removed: ${outcome.left.join("; ")}.\nRun: bun scripts/scale-set-spike.ts --cleanup\n`);
       return 4;

@@ -98,6 +98,8 @@ export function world(): World {
     "start-outside": () => queue(OUTSIDE, NAME),
     "cancel-outside-start-inside": () => (queued.length && cancelLast(), queue(INSIDE, NAME)),
     "run-runner": () => {},
+    "start-second": () => queue(INSIDE, NAME),
+    "cancel-second": cancelLast,
     "start-no-listener": () => queue(INSIDE, NAME),
     "cancel-waiting": cancelLast,
     "start-deleted": () => queue(INSIDE, NAME),

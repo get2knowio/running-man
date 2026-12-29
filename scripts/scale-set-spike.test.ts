@@ -26,9 +26,46 @@ function expectRedacted(w: World, report: string) {
   expect(report).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/);
 }
 
+const ACTS: ActionKey[] = ["start-outside", "cancel-outside-start-inside", "start-second", "cancel-second", "start-no-listener", "cancel-waiting", "start-deleted", "cancel-deleted"];
+const acquireCalls = (w: World) => w.github.actions.requests.filter((request) => request.path.endsWith("/acquirejobs")).length;
+
+/** The ways a job may reach the scale set, each with what the run must then say. */
+const FLOWS = [
+  {
+    title: "assigned directly, request id 0 (what the first live run was reported to show)",
+    set: (w: World) => void Object.assign(w.github.actions, { flow: "assigned-directly", directRequestIds: "zero" }),
+    flow: "assigned-directly" as const,
+    l07: "not applicable" as const,
+    acquires: 0,
+    counts: "16 of 20 passed, 0 failed, 1 not determined, 1 not applicable in this flow, 2 not run.",
+    requestId: "1 digit(s), the value 0, below 2^53",
+  },
+  {
+    title: "assigned directly, the job's own request id",
+    set: (w: World) => void Object.assign(w.github.actions, { flow: "assigned-directly", directRequestIds: "own" }),
+    flow: "assigned-directly" as const,
+    l07: "not applicable" as const,
+    // One, on purpose and for the second job only: what an acquire call answers for a job that is already assigned.
+    acquires: 1,
+    counts: "16 of 20 passed, 0 failed, 1 not determined, 1 not applicable in this flow, 2 not run.",
+    requestId: "16 digit(s), ABOVE 2^53",
+  },
+  {
+    title: "announced first, then taken with an acquire call",
+    set: (w: World) => void (w.github.actions.flow = "available-first"),
+    flow: "available-first" as const,
+    l07: "pass" as const,
+    // The first job at once; the second late.
+    acquires: 2,
+    counts: "17 of 20 passed, 0 failed, 1 not determined, 0 not applicable in this flow, 2 not run.",
+    requestId: "16 digit(s), ABOVE 2^53",
+  },
+];
+
 describe("the whole run", () => {
-  test("twenty checks in order, a GO, a redacted report, and nothing left at GitHub", async () => {
+  test.each(FLOWS)("jobs $title: twenty checks in order, a GO, a redacted report, and nothing left at GitHub", async (flow) => {
     const w = world();
+    flow.set(w);
     const outcome = await w.run();
     expect(outcome.verdict).toBe("GO");
     expect(outcome.left).toEqual([]);
@@ -36,30 +73,54 @@ describe("the whole run", () => {
     expect(w.sideFile.value).toBeNull();
     expect(w.github.actions.violations).toEqual([]);
 
-    // What the operator was asked for, in order.
-    expect(w.acts).toEqual(["start-outside", "cancel-outside-start-inside", "start-no-listener", "cancel-waiting", "start-deleted", "cancel-deleted"]);
+    // What the operator was asked for, in order: the job and its runner first, everything that only tunes afterwards.
+    expect(w.acts).toEqual(ACTS);
     expect(w.delivered).toHaveLength(1);
+    expect(outcome.flows).toEqual({ first: flow.flow, second: flow.flow });
+    // An acquire call is made for a job that was announced, and for no other (but the one question, where it can be put).
+    expect(acquireCalls(w)).toBe(flow.acquires);
 
     // Every check has an outcome and says what was seen; the four that decide passed.
     expect(Object.keys(outcome.results)).toEqual(CHECKS.map((check) => check.id));
     expect(CHECKS.filter((check) => check.decides).map((check) => check.id)).toEqual(["L-01", "L-05", "L-13", "L-18"]);
     for (const check of CHECKS) expect(outcome.results[check.id]!.observed.length).toBeGreaterThan(0);
     expect(Object.fromEntries(CHECKS.map((check) => [check.id, status(outcome, check.id)]))).toEqual({
-      "L-01": "pass", "L-02": "pass", "L-03": "pass", "L-04": "pass", "L-05": "pass", "L-06": "pass", "L-07": "pass", "L-08": "not determined", "L-09": "pass", "L-10": "not run",
+      "L-01": "pass", "L-02": "pass", "L-03": "pass", "L-04": "pass", "L-05": "pass", "L-06": "pass", "L-07": flow.l07, "L-08": "not determined", "L-09": "pass", "L-10": "not run",
       "L-11": "not run", "L-12": "pass", "L-13": "pass", "L-14": "pass", "L-15": "pass", "L-16": "pass", "L-17": "pass", "L-18": "pass", "L-19": "pass", "L-20": "pass",
     });
     expect(observed(outcome, "L-02")).toContain("ends 60 minutes after");
-    expect(observed(outcome, "L-04")).toContain("ABOVE 2^53");
+    expect(observed(outcome, "L-04")).toContain(`Request id: ${flow.requestId}.`);
     expect(observed(outcome, "L-05")).toContain('3 polls answered "nothing" after 50, 50, 50 s');
     expect(observed(outcome, "L-12")).toContain("equal");
     expect(observed(outcome, "L-14")).toContain("conflict (status 409");
+    expect(observed(outcome, "L-18")).toContain("on the runner the configuration registered");
     expect(observed(outcome, "L-18")).toContain("result succeeded, 45 s from runner assignment to finish");
     expect(observed(outcome, "L-19")).toContain("NONE has that id");
     expect(observed(outcome, "L-20")).toContain("IN it");
+    // The second job, with no runner and no take-back in the stand-in's default: nothing more arrives.
+    expect(observed(outcome, "L-08")).toContain("nothing was taken back");
+
+    if (flow.flow === "assigned-directly") {
+      expect(observed(outcome, "L-07")).toContain("The first job was ASSIGNED DIRECTLY (JobAssigned with no JobAvailable before it)");
+      expect(observed(outcome, "L-07")).toContain("No acquire call was made for it");
+      expect(observed(outcome, "L-07")).toContain("NOT APPLICABLE IN THIS FLOW");
+      expect(observed(outcome, "L-07")).toContain(flow.acquires ? "An acquire call naming the job that was already assigned answered: 1 id(s) returned, all of those asked for." : "Its request id is 0: an acquire call would have nothing to name, and none was made.");
+      // With capacity 0 the job is not there at all; it comes when capacity is reported.
+      expect(observed(outcome, "L-06")).toContain("With capacity 0 for 5 minutes: no job message; totals available 0, acquired 0, assigned 0");
+      expect(observed(outcome, "L-06")).toContain("it came once capacity 1 was reported (JobAssigned)");
+      expect(outcome.report).toContain("- How the first job reached the scale set: it was ASSIGNED DIRECTLY (JobAssigned with no JobAvailable before it); no acquire call was made for it.");
+    } else {
+      expect(observed(outcome, "L-07")).toContain("The first job was ANNOUNCED FIRST (JobAvailable, to be taken with an acquire call)");
+      expect(observed(outcome, "L-07")).toContain("It was taken at once with an acquire call: GitHub returned its id.");
+      expect(observed(outcome, "L-07")).toContain("announced again 0 time(s); assigned by itself meanwhile: no");
+      expect(observed(outcome, "L-07")).toContain("Taken about 10 minutes after it was announced: GitHub returned its id; then JobAssigned at 0 s");
+      expect(observed(outcome, "L-06")).toContain("The job reached the scale set WHILE capacity 0 was reported (JobAvailable).");
+      expect(outcome.report).toContain("- How the first job reached the scale set: it was ANNOUNCED FIRST (JobAvailable, to be taken with an acquire call); it was taken at once with an acquire call.");
+    }
 
     // The report: the verdict first, the stand-in named on the same line, each deciding check marked.
     const lines = outcome.report.split("\n");
-    expect(lines[0]).toStartWith("VERDICT (AGAINST THE IN-MEMORY STAND-IN — NOT AN OBSERVATION OF GITHUB): GO — the four deciding checks passed (L-01, L-05, L-13, L-18). 17 of 20 passed, 0 failed, 1 not determined, 2 not run.");
+    expect(lines[0]).toBe(`VERDICT (AGAINST THE IN-MEMORY STAND-IN — NOT AN OBSERVATION OF GITHUB): GO — the four deciding checks passed (L-01, L-05, L-13, L-18). ${flow.counts}`);
     expect(outcome.report).toContain("It observes nothing about GitHub.");
     for (const check of CHECKS) expect(outcome.report).toContain(`### ${check.id}${check.decides ? " **[GO/NO-GO]**" : ""} — ${status(outcome, check.id).toUpperCase()}`);
     expect(outcome.report).toContain("everything the run created was removed");
@@ -68,6 +129,31 @@ describe("the whole run", () => {
     expect(outcome.report).toContain('"ownerName":"string","jobId":"string (36)"');
     expect(outcome.report).not.toMatch(/"(name|ownerName|repositoryName|runnerName|messageQueueUrl|url)":"string \(/);
     expectRedacted(w, outcome.report);
+
+    // Every message that was delivered has its line, in the report and on the terminal as it came.
+    const delivered = w.observations.filter((entry) => entry.call === "get-message" && entry.status === 200).length;
+    const messageLines = outcome.messages.filter((line) => !line.includes("acquire call"));
+    expect(messageLines).toHaveLength(delivered);
+    expect(outcome.messages.filter((line) => line.includes("acquire call"))).toHaveLength(flow.acquires);
+    for (const line of outcome.messages) {
+      expect(outcome.report).toContain(`- ${line}`);
+      expect(w.said.some((said) => said.includes(line))).toBe(true);
+    }
+    for (const line of messageLines) {
+      expect(line).toMatch(/^\+\d+ s, step \d+, capacity \d+ reported \| message id of \d+ digit\(s\) \| Job(Available|Assigned|Started|Completed)(\([a-z]+\))?, job #\d+, request id of \d+ digit\(s\)(, the value 0)?, (below|ABOVE) 2\^53(, runner: (none|the spike's|another))? \| totals: available \d+, acquired \d+, assigned \d+, running \d+, registered \d+, busy \d+, idle \d+$/);
+    }
+    const types = messageLines.map((line) => /\| (Job[A-Za-z]+(?:\([a-z]+\))?),/.exec(line)![1]);
+    expect(types).toEqual(
+      flow.flow === "assigned-directly"
+        ? ["JobAssigned", "JobStarted", "JobCompleted(succeeded)", "JobAssigned", "JobCompleted(canceled)", "JobAssigned", "JobCompleted(canceled)"]
+        : ["JobAvailable", "JobAssigned", "JobStarted", "JobCompleted(succeeded)", "JobAvailable", "JobAssigned", "JobCompleted(canceled)", "JobAvailable", "JobCompleted(canceled)"]
+    );
+    // Which job each line is about, by the order their job ids first appeared: the first, the second, the one nobody listened for.
+    expect(messageLines.map((line) => Number(/, job #(\d+),/.exec(line)![1]))).toEqual(flow.flow === "assigned-directly" ? [1, 1, 1, 2, 2, 3, 3] : [1, 1, 1, 1, 2, 2, 2, 3, 3]);
+    expect(outcome.report).toContain("; 3 different job id(s) among them.");
+    expect(messageLines.find((line) => line.includes("JobStarted"))).toContain("runner: the spike's");
+    expect(messageLines.find((line) => line.includes("JobCompleted(canceled)"))).toContain("runner: none");
+    expect(outcome.report).toContain(`- Messages: ${messageLines.length} job message(s) delivered (`);
 
     // The same judgement by the repository's own scan.
     const dir = mkdtempSync(join(tmpdir(), "spike-report-"));
@@ -89,7 +175,7 @@ describe("the whole run", () => {
     expect(outcome.verdict).toBe("GO");
     expect(status(outcome, "L-10")).toBe("pass");
     // What the stand-in assumes of matching; GitHub's answer is what the live run is for.
-    expect(observed(outcome, "L-10")).toContain("the name alone: ANNOUNCED; self-hosted and the name: not announced in 3 minutes; both labels: ANNOUNCED");
+    expect(observed(outcome, "L-10")).toContain("the name alone: REACHED THE SCALE SET (JobAssigned); self-hosted and the name: nothing reached it in 3 minutes; both labels: REACHED THE SCALE SET (JobAssigned)");
     expect(status(outcome, "L-11")).toBe("pass");
     expect(w.acts.slice(-4)).toEqual(["start-labels-name", "start-labels-self-hosted", "start-labels-both", "cancel-labels"]);
     expect(w.remains()).toEqual(NOTHING);
@@ -121,6 +207,10 @@ describe("what GitHub may answer otherwise", () => {
     expect(w.delivered).toEqual([]);
     expect(w.github.actions.requests.some((request) => /acquirejobs|generatejitconfig/.test(request.path))).toBe(false);
     expect(status(outcome, "L-18")).toBe("not determined");
+    // The stop says what did arrive: the message that broke the boundary is listed, by type and magnitude alone.
+    expect(outcome.messages).toHaveLength(1);
+    expect(outcome.messages[0]).toContain("step 8, capacity 1 reported | message id of 1 digit(s) | JobAssigned, job #1, request id of 1 digit(s), the value 0, below 2^53 |");
+    expect(w.said.join("\n")).toMatch(/STOPPING: L-13 FAILED[^\n]*\n  Seen until now: 1 job message\(s\) delivered so far \(JobAssigned × 1\); 0 acquire call\(s\) made; latest totals: available 0, acquired 0, assigned 1,/);
     expect(w.remains()).toEqual(NOTHING);
     expectRedacted(w, outcome.report);
   });
@@ -207,20 +297,126 @@ describe("what GitHub may answer otherwise", () => {
     expect(w.remains()).toEqual(NOTHING);
   });
 
-  test("GitHub takes a job back that got no runner: reported with its times, taken again, and still run", async () => {
+  test("WHAT THE FIRST LIVE RUN WAS REPORTED TO SHOW: assigned directly, request id 0, taken back while no runner is there — the runner is started at once and the job still runs", async () => {
     const w = world();
-    w.github.actions.unassignAfterMs = 8 * 60_000;
+    const fake = w.github.actions;
+    Object.assign(fake, { flow: "assigned-directly", directRequestIds: "zero", unassignAfterMs: 3 * 60_000, reassignDelayMs: 2 * 60_000, jobRunsMs: 45_000 });
+    // Whoever starts the runner needs four minutes (an image to pull): by then GitHub has taken the assignment back.
+    w.deps.deliver = async (jitConfig) => {
+      w.delivered.push(jitConfig);
+      fake.skew += 4 * 60_000;
+      expect(fake.runnerOnline(jitConfig).job).toBeNull();
+      return true;
+    };
+    const outcome = await w.run();
+    expect(outcome.verdict).toBe("GO");
+    expect(status(outcome, "L-18")).toBe("pass");
+    expect(observed(outcome, "L-18")).toContain("taken back before it started: 1 time(s)");
+    expect(observed(outcome, "L-18")).toContain("One-job configuration received 0 s after the job reached the scale set");
+    expect(observed(outcome, "L-08")).toContain("The first job, while its runner was being started: assignment taken back 1 time(s) before the runner took it (JobCompleted(canceled) at 0 s, JobAssigned at ");
+    // The second job gets no runner at all: taken back and assigned again, each time written down from its assignment.
+    expect(status(outcome, "L-08")).toBe("pass");
+    expect(observed(outcome, "L-08")).toMatch(/Counted from its assignment and watched for \d+ minutes with no runner: JobAssigned at 0 s, JobCompleted\(canceled\) at \d+ s, JobAssigned at \d+ s, JobCompleted\(canceled\) at \d+ s, JobAssigned at \d+ s, JobCompleted\(canceled\) at \d+ s/);
+    expect(observed(outcome, "L-08")).toContain("assignment taken back 3 time(s)");
+    expect(status(outcome, "L-07")).toBe("not applicable");
+    // Not one acquire call, start to end.
+    expect(acquireCalls(w)).toBe(0);
+    expect(outcome.messages.filter((line) => line.includes("JobCompleted(canceled)")).every((line) => line.includes("the value 0") && line.includes("runner: none"))).toBe(true);
+    // A job that is taken back and assigned again is the same job: its lines carry the same number.
+    expect(outcome.messages.filter((line) => line.includes("step 11")).every((line) => line.includes(", job #1,"))).toBe(true);
+    expect(outcome.messages.filter((line) => line.includes("step 13")).every((line) => line.includes(", job #2,"))).toBe(true);
+    expect(w.remains()).toEqual(NOTHING);
+    expectRedacted(w, outcome.report);
+  });
+
+  test("jobs announced first: one taken and given no runner is taken back and announced again; it is left alone, as asked", async () => {
+    const w = world();
+    Object.assign(w.github.actions, { flow: "available-first", unassignAfterMs: 8 * 60_000 });
     const outcome = await w.run();
     expect(status(outcome, "L-08")).toBe("pass");
-    expect(observed(outcome, "L-08")).toMatch(/completed\(canceled\) at \d+ s, available at \d+ s/);
+    expect(observed(outcome, "L-08")).toMatch(/JobAssigned at 0 s, JobCompleted\(canceled\) at \d+ s, JobAvailable at \d+ s/);
     expect(observed(outcome, "L-08")).toContain("assignment taken back 1 time(s)");
+    expect(status(outcome, "L-07")).toBe("pass");
     expect(status(outcome, "L-18")).toBe("pass");
+    // The first job at once, the second late; the one announced again after the take-back is not taken.
+    expect(acquireCalls(w)).toBe(2);
     expect(w.remains()).toEqual(NOTHING);
   });
 
-  test("an untaken job announced again; an abandoned session that stops blocking; a runner REST does not list; a job that fails with no listener", async () => {
+  test("jobs announced first: the first is taken back before its runner is up and announced again — it is taken again, and runs", async () => {
     const w = world();
-    Object.assign(w.github.actions, { reannounceAfterMs: 4 * 60_000, sessionIdleMs: 30_000, runnersInRestList: false });
+    const fake = w.github.actions;
+    Object.assign(fake, { flow: "available-first", unassignAfterMs: 3 * 60_000, jobRunsMs: 45_000 });
+    w.deps.deliver = async (jitConfig) => {
+      w.delivered.push(jitConfig);
+      fake.skew += 4 * 60_000;
+      expect(fake.runnerOnline(jitConfig).job).toBeNull();
+      return true;
+    };
+    const outcome = await w.run({ decidingOnly: true });
+    expect(outcome.verdict).toBe("GO");
+    expect(observed(outcome, "L-18")).toContain("taken back before it started: 1 time(s)");
+    expect(acquireCalls(w)).toBe(2);
+    expect(outcome.messages.filter((line) => line.includes("acquire call")).every((line) => line.includes("1 id(s) returned, all of those asked for"))).toBe(true);
+    expect(w.remains()).toEqual(NOTHING);
+  });
+
+  test("jobs announced first, and the acquire call is refused: no runner is started, the verdict stays open, the refusal is on record", async () => {
+    const w = world();
+    w.github.actions.flow = "available-first";
+    w.github.actions.inject.push({ when: (request, url) => request.method === "POST" && url.pathname.endsWith("/acquirejobs"), respond: () => new Response(JSON.stringify({ typeName: "X", message: "no" }), { status: 400, headers: { "Content-Type": "application/json" } }) });
+    const outcome = await w.run();
+    expect(outcome.verdict).toBe("NOT DETERMINED");
+    expect(outcome.report).toContain("**Stopped early:** The job was announced, but the acquire call did not take it.");
+    expect(observed(outcome, "L-07")).toContain("NOT taken (");
+    expect(outcome.messages.some((line) => /acquire call naming 1 request id\(s\) \| [a-z_ ]+ \(status 400/.test(line))).toBe(true);
+    expect(w.delivered).toEqual([]);
+    expect(w.github.actions.requests.some((request) => request.path.endsWith("/generatejitconfig"))).toBe(false);
+    expect(w.remains()).toEqual(NOTHING);
+    expectRedacted(w, outcome.report);
+  });
+
+  test("the totals show an assigned job though no job message was delivered: a runner is started all the same, as the reference does", async () => {
+    const w = world();
+    const totals = { totalAvailableJobs: 0, totalAcquiredJobs: 0, totalAssignedJobs: 1, totalRunningJobs: 0, totalRegisteredRunners: 0, totalBusyRunners: 0, totalIdleRunners: 0 };
+    w.before = (key) => {
+      // The next poll after the job is asked for answers with totals alone.
+      if (key === "cancel-outside-start-inside") {
+        w.github.actions.inject.push({ when: (request, url) => request.method === "GET" && url.pathname.startsWith("/q/"), respond: () => new Response(JSON.stringify({ messageId: 0, messageType: "RunnerScaleSetJobMessages", body: "", statistics: totals }), { status: 200 }) });
+      }
+    };
+    const outcome = await w.run({ decidingOnly: true });
+    expect(observed(outcome, "L-07")).toContain("seen in the totals only: no JobAssigned message was among those delivered");
+    expect(status(outcome, "L-04")).toBe("not determined");
+    expect(status(outcome, "L-19")).toBe("not determined");
+    expect(outcome.messages[0]).toContain("| no job entry | totals: available 0, acquired 0, assigned 1,");
+    expect(w.delivered).toHaveLength(1);
+    expect(status(outcome, "L-18")).toBe("pass");
+    expect(outcome.verdict).toBe("GO");
+    expect(w.remains()).toEqual(NOTHING);
+  });
+
+  test("--deciding-only: the run ends once the four are settled; the rest is said not to have been made", async () => {
+    const w = world();
+    const outcome = await w.run({ decidingOnly: true });
+    expect(outcome.verdict).toBe("GO");
+    expect(w.acts).toEqual(["start-outside", "cancel-outside-start-inside"]);
+    expect(outcome.report).not.toContain("Stopped early");
+    expect(outcome.report).not.toContain("Ended on an error");
+    for (const id of ["L-06", "L-08", "L-17"]) {
+      expect(status(outcome, id)).toBe("not run");
+      expect(observed(outcome, id)).toContain("--deciding-only");
+    }
+    // What had something observed keeps it, undetermined.
+    expect(status(outcome, "L-09")).toBe("not determined");
+    expect(outcome.flows).toEqual({ first: "assigned-directly", second: null });
+    expect(w.said.join("\n")).toContain("The deciding checks are settled: L-01 pass, L-05 pass, L-13 pass, L-18 pass. That is a GO so far.");
+    expect(w.remains()).toEqual(NOTHING);
+  });
+
+  test("jobs announced first: an untaken job announced again; an abandoned session that stops blocking; a runner REST does not list; a job that fails with no listener", async () => {
+    const w = world();
+    Object.assign(w.github.actions, { flow: "available-first", reannounceAfterMs: 4 * 60_000, sessionIdleMs: 30_000, runnersInRestList: false });
     w.pages["no-listener"] = "f";
     const outcome = await w.run();
     expect(observed(outcome, "L-07")).toMatch(/announced again [1-9]\d* time\(s\)/);
@@ -233,8 +429,9 @@ describe("what GitHub may answer otherwise", () => {
     expect(w.remains()).toEqual(NOTHING);
   });
 
-  test("no job is announced, or nobody starts the runner: the run ends undetermined and clean", async () => {
+  test.each(FLOWS)("jobs $title: nothing reaches the scale set, or nobody starts the runner — the run ends undetermined and clean, and says what it saw", async (flow) => {
     const quiet = world();
+    flow.set(quiet);
     quiet.before = (key) => {
       // The operator presses Enter without having started anything.
       if (key === "cancel-outside-start-inside") throw Object.assign(new Error("skip"), { skip: true });
@@ -243,20 +440,31 @@ describe("what GitHub may answer otherwise", () => {
     quiet.deps.operator.act = async (key, text, signal) => original(key, text, signal).catch((error) => (error.skip ? undefined : Promise.reject(error)));
     const none = await quiet.run();
     expect(none.verdict).toBe("NOT DETERMINED");
-    expect(none.report).toContain("No job was announced within 10 minutes of asking.");
+    expect(none.report).toContain("**Stopped early:** No job reached the scale set within 10 minutes of asking: neither JobAvailable nor JobAssigned arrived, and the totals never showed an assigned job. In that time: no job message; totals available 0,");
+    expect(none.report).toContain("- Messages: 0 job message(s) delivered; 0 acquire call(s) made;");
+    expect(none.report).toContain("- No message was delivered and no acquire call was made.");
+    expect(none.flows).toEqual({ first: null, second: null });
     expect(quiet.remains()).toEqual(NOTHING);
 
+    // A job did come and nobody started the runner: the stop cannot hide the messages that were delivered.
     const w = world();
+    flow.set(w);
     const outcome = await w.run({}, { deliver: async () => false });
     expect(outcome.verdict).toBe("NOT DETERMINED");
     expect(observed(outcome, "L-18")).toContain("Nobody read the one-job configuration in time");
+    expect(outcome.report).toContain("**Stopped early:** No runner was started; the job was not run.");
+    const first = flow.flow === "assigned-directly" ? "JobAssigned" : "JobAvailable";
+    expect(outcome.messages[0]).toContain(`| ${first}, job #1, request id of `);
+    expect(outcome.report).toContain(`- ${outcome.messages[0]}`);
+    expect(w.said.join("\n")).toMatch(new RegExp(`STOPPING: No runner was started[^\\n]*\\n  Seen until now: [12] job message\\(s\\) delivered so far \\(${first} × 1`));
+    expect(outcome.flows.first).toBe(flow.flow);
     // The registration nobody used is removed.
     expect(w.remains()).toEqual(NOTHING);
   });
 });
 
 describe("however it ends, nothing is left", () => {
-  const STEPS = 15;
+  const STEPS = 18;
 
   test("interrupted as each step begins", async () => {
     let reached = 0;
@@ -277,7 +485,7 @@ describe("however it ends, nothing is left", () => {
     expect(reached).toBe(STEPS);
   });
 
-  const MOMENTS: Array<ActionKey | "deliver"> = ["start-outside", "cancel-outside-start-inside", "deliver", "start-no-listener", "cancel-waiting", "start-deleted", "cancel-deleted"];
+  const MOMENTS: Array<ActionKey | "deliver"> = ["start-outside", "cancel-outside-start-inside", "deliver", "start-second", "cancel-second", "start-no-listener", "cancel-waiting", "start-deleted", "cancel-deleted"];
 
   test.each(MOMENTS)("interrupted while waiting for the operator at %s", async (moment) => {
     const w = world();
@@ -360,8 +568,9 @@ describe("however it ends, nothing is left", () => {
     const session = await port.openSession(place, set.value.id, NAME);
     const registration = await port.generateScaleSetJitConfig(place, set.value.id, { name: `${NAME}-1` });
     if (!session.ok || !registration.ok) throw new Error("setup");
+    // Assigned directly once a poll has reported capacity; the runner takes it as it comes online.
+    await port.nextMessage(session.value, { lastMessageId: 0, maxCapacity: 1 });
     const job = w.github.actions.queueJob(`${ORG}/${INSIDE}`, NAME);
-    await port.acquireJobs(session.value, [job.requestId]);
     w.github.actions.runnerOnline(registration.value.jitConfig);
     const recorded: Created = { installationId: 7, names: [NAME, `${NAME}-1`], groupId: group.value.id, scaleSets: [], sessions: [], runners: [] };
     const left = await cleanup(recorded, { ...w.deps, org: ORG });
@@ -388,6 +597,8 @@ describe("the arguments, the plan and the pieces around the run", () => {
     expect(parseArgs(["--org", "octo", "--repo", "octo/tools", "--outside-repo", "other"], { DATA_DIR: "/data" })).toMatchObject({ org: "octo", repo: "tools", outsideRepo: "other", dataDir: "/data", dryRun: false, yes: false, waitAssigned: 20 });
     expect(parseArgs(["--org", "octo", "--repo", "tools", "--dry-run", "--yes", "--labels", "--wait-assigned", "90", "--wait-boundary", "0.5", "--personal-repo", "mona/x", "--data-dir", "/d"])).toMatchObject({ dryRun: true, yes: true, labels: true, waitAssigned: 90, waitBoundary: 0.5, personalRepo: "mona/x", dataDir: "/d", outsideRepo: "" });
     expect(parseArgs(["--cleanup"])).toMatchObject({ cleanupOnly: true });
+    expect(parseArgs(["--org", "octo", "--repo", "tools", "--deciding-only"])).toMatchObject({ decidingOnly: true });
+    expect(DEFAULTS.decidingOnly).toBe(false);
     for (const bad of [[], ["--org", "octo"], ["--org", "octo", "--repo", "a", "--outside-repo", "a"], ["--org", "o", "--repo", "a b"], ["--org", "o", "--repo", "r", "--wait-assigned", "soon"], ["--org", "o", "--repo", "r", "--personal-repo", "x"], ["--org", "o", "--repo", "r", "--image", "x; rm -rf /"], ["--org"]]) {
       expect(() => parseArgs(bad)).toThrow(UsageError);
     }
@@ -404,7 +615,12 @@ describe("the arguments, the plan and the pieces around the run", () => {
     expect(text).toContain('Organization "Self-hosted runners: Read and write" — needed');
     expect(text).toContain("It would NOT touch: the runner group Running Man uses");
     expect(text).toContain("A running server can stay up");
-    expect(text).toContain("about 40 minutes");
+    expect(text).toContain("Order: the deciding checks first. As soon as a job reaches the scale set, announced or assigned directly, one runner is started for it.");
+    expect(text).toContain("about 8 minutes until the first job is asked for");
+    expect(text).toContain("then about 44 minutes more for a second job that is left without a runner");
+    expect(text).toContain("You start the workflow five times and start one runner.");
+    expect(text).toContain("an acquire call only for a job that is announced as available");
+    expect(plan({ ...OPTIONS, decidingOnly: true })).toContain("with --deciding-only the run ends there.\nYou start the workflow twice and start one runner.");
     expect(plan({ ...OPTIONS, outsideRepo: "" })).toContain("the verdict cannot be GO");
     expect(WORKFLOW).toContain("workflow_dispatch");
     expect(WORKFLOW).toContain("runs-on: ${{ startsWith(inputs.runs_on, '[') && fromJSON(inputs.runs_on) || inputs.runs_on }}");
