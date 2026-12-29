@@ -24,12 +24,14 @@ import {
   decodeRegistrationToken,
   decodeRunner,
   decodeRunnerGroups,
+  decodeRunnerList,
   decodeScaleSet,
   decodeScaleSetList,
   decodeSession,
   deleteScaleSetRequest,
   deleteSessionRequest,
   findRunnerGroupRequest,
+  findRunnerRequest,
   findScaleSetRequest,
   generateJitConfigRequest,
   getMessageRequest,
@@ -154,6 +156,8 @@ export interface ScaleSetPort {
   /** A runner of that name already registered is `conflict`. */
   generateScaleSetJitConfig(place: ScaleSetPlace, scaleSetId: number, runner: { name: string }): Promise<ScaleSetResult<JitRegistration>>;
   getScaleSetRunner(place: ScaleSetPlace, runnerId: number): Promise<ScaleSetResult<RunnerReference | null>>;
+  /** The runner registered under exactly this name, or null. */
+  findScaleSetRunner(place: ScaleSetPlace, name: string): Promise<ScaleSetResult<RunnerReference | null>>;
   /** `busy` when GitHub refuses because a job is running; gone counts as removed. */
   removeScaleSetRunner(place: ScaleSetPlace, runnerId: number): Promise<ScaleSetResult<"removed" | "busy">>;
 }
@@ -513,6 +517,13 @@ export function createScaleSetPort(deps: ScaleSetDeps): ScaleSetPort {
       if (answer.status === 404) return ok(null);
       const found = decoded(answer, 200, decodeRunner);
       return !found.ok && found.failure === "gone" ? ok(null) : found;
+    },
+
+    async findScaleSetRunner(place, name) {
+      const answer = await admin(place, (conn) => findRunnerRequest(conn, agent(), name));
+      if (isRefusal(answer)) return answer;
+      const found = decoded(answer, 200, decodeRunnerList);
+      return found.ok ? ok(found.value.find((runner) => runner.name === name) ?? null) : found;
     },
 
     async removeScaleSetRunner(place, runnerId) {

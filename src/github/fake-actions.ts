@@ -21,6 +21,10 @@ export interface ActionsHost {
   groups: Map<number, { id: number; name: string; org: string; repositoryIds: number[] }>;
   /** Installations: whose account, what they may do, whether GitHub still issues tokens for them. */
   installations: Array<{ id: number; account: string; permissions: Record<string, string>; suspended: boolean }>;
+  /** The REST calls the spike makes, answered by the REST fake; only a stand-in served over a socket needs them. */
+  listRepos?(installationId?: number): Promise<Array<{ id: number; fullName: string; private: boolean }>>;
+  createRunnerGroup?(installationId: number, org: string, group: { name: string; repositoryIds: number[] }): Promise<{ ok: true; value: { id: number; name: string } } | { ok: false; failure: string }>;
+  deleteRunnerGroup?(installationId: number, org: string, groupId: number): Promise<unknown>;
 }
 
 export interface FakeScaleSet {
@@ -461,7 +465,66 @@ export class FakeActionsService {
       return json(201, { token, expires_at: new Date(this.now() + 3_600_000).toISOString() });
     }
     if (path === "/actions/runner-registration" && request.method === "POST") return this.exchange(request);
-    return json(404, { message: "Not Found" });
+    return this.spikeRest(request, url);
+  }
+
+  /** ASSUMED: a scale set's runners are in the REST list of its runner group (L-20). */
+  runnersInRestList = true;
+  /** What REST lists for a runner group beyond registered runners: the runners of its scale sets, when the switch says so. */
+  restRunners(groupId: number): Array<{ id: number; name: string; status: "online" | "offline"; busy: boolean }> {
+    if (!this.runnersInRestList) return [];
+    return [...this.runners.values()]
+      .filter((runner) => this.scaleSets.get(runner.scaleSetId)?.runnerGroupId === groupId + this.groupIdOffset)
+      .map((runner) => ({ id: runner.id, name: runner.name, status: runner.online ? ("online" as const) : ("offline" as const), busy: runner.job !== null }));
+  }
+  /** What REST lists as the jobs of a run. ASSUMED: a job's REST id is a number of its own, not the id in a message (L-19). */
+  restJobs(runId: string): Array<{ id: number; runId: number }> {
+    return [...this.jobs.values()].filter((job) => job.runId === runId).map((job) => ({ id: Number(BigInt(job.requestId) % 1_000_000_000n) + 40_000_000_000, runId: Number(job.runId) }));
+  }
+
+  /** The handful of REST calls the spike makes besides the exchange, so that the whole script can run against a socket. */
+  private async spikeRest(request: Request, url: URL): Promise<Response> {
+    const path = url.pathname;
+    const rate = { "x-ratelimit-limit": "5000", "x-ratelimit-remaining": String(5000 - this.requests.filter((entry) => entry.host === "rest").length), "x-ratelimit-reset": String(Math.floor(this.now() / 1000) + 3600) };
+    const [scheme, token] = (request.headers.get("Authorization") ?? "").split(" ");
+    const installationId = /^(token|bearer)$/i.test(scheme ?? "") ? this.installationTokens.get(token ?? "") : undefined;
+    if (installationId === undefined) return json(401, { message: "Bad credentials" }, rate);
+    if (path === "/installation/repositories" && request.method === "GET" && this.host.listRepos) {
+      const repos = await this.host.listRepos(installationId);
+      return json(200, { total_count: repos.length, repositories: repos.map((repo) => ({ id: repo.id, full_name: repo.fullName, private: repo.private })) }, rate);
+    }
+    const groups = /^\/orgs\/([^/]+)\/actions\/runner-groups(?:\/(\d+)(\/runners)?)?$/.exec(path);
+    if (groups && !groups[2] && request.method === "POST" && this.host.createRunnerGroup) {
+      const body = (await request.json()) as { name: string; visibility: string; selected_repository_ids: number[]; allows_public_repositories: boolean };
+      if (body.visibility !== "selected" || body.allows_public_repositories !== false) return json(422, { message: "the spike never asks for an open group" }, rate);
+      const created = await this.host.createRunnerGroup(installationId, groups[1]!, { name: body.name, repositoryIds: body.selected_repository_ids });
+      if (!created.ok) return json(403, { message: "Resource not accessible by integration" }, rate);
+      return json(201, { id: created.value.id, name: created.value.name, visibility: "selected", allows_public_repositories: false, restricted_to_workflows: false, default: false, inherited: false }, rate);
+    }
+    if (groups && groups[2] && !groups[3] && request.method === "DELETE" && this.host.deleteRunnerGroup) {
+      if (!this.host.groups.has(Number(groups[2]))) return json(404, { message: "Not Found" }, rate);
+      await this.host.deleteRunnerGroup(installationId, groups[1]!, Number(groups[2]));
+      return new Response(null, { status: 204, headers: rate });
+    }
+    if (groups && groups[2] && !groups[3] && request.method === "GET") {
+      const group = this.host.groups.get(Number(groups[2]));
+      if (!group) return json(404, { message: "Not Found" }, rate);
+      return json(200, { id: group.id, name: group.name, visibility: "selected", allows_public_repositories: false, restricted_to_workflows: false, default: false, inherited: false }, rate);
+    }
+    if (groups && !groups[2] && request.method === "GET") {
+      const list = [...this.host.groups.values()].filter((group) => group.org === groups[1]);
+      return json(200, { total_count: list.length, runner_groups: list.map((group) => ({ id: group.id, name: group.name })) }, rate);
+    }
+    if (groups && groups[3] && request.method === "GET") {
+      const runners = this.restRunners(Number(groups[2]));
+      return json(200, { total_count: runners.length, runners }, rate);
+    }
+    const jobs = /^\/repos\/[^/]+\/[^/]+\/actions\/runs\/(\d+)\/jobs$/.exec(path);
+    if (jobs && request.method === "GET") {
+      const list = this.restJobs(jobs[1]!);
+      return json(200, { total_count: list.length, jobs: list.map((job) => ({ id: job.id, run_id: job.runId, run_attempt: 1, labels: [], status: "queued", conclusion: null, created_at: new Date(this.now()).toISOString() })) }, rate);
+    }
+    return json(404, { message: "Not Found" }, rate);
   }
 
   private async exchange(request: Request): Promise<Response> {
@@ -751,6 +814,11 @@ export class FakeActionsService {
     }
     if (!message) return new Response(null, { status: 202 });
     return this.text(200, { messageId: message.id, messageType: "RunnerScaleSetJobMessages", body: JSON.stringify(message.jobs), statistics: this.statistics(set.id) });
+  }
+
+  /** How many polls are being held open at this moment. */
+  polling(): number {
+    return this.waiters.size;
   }
 
   /** Waits for a message or for the hold to run out, whichever is first. */

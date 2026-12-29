@@ -859,5 +859,6 @@ export class FakeGitHub implements GitHubPort, ScaleSetPort {
   generateScaleSetJitConfig = async (place: ScaleSetPlace, scaleSetId: number, runner: { name: string }) =>
     this.scaleSetRefusal(place) ?? this.scaleSets().generateScaleSetJitConfig(place, scaleSetId, runner);
   getScaleSetRunner = async (place: ScaleSetPlace, runnerId: number) => this.scaleSetRefusal(place) ?? this.scaleSets().getScaleSetRunner(place, runnerId);
+  findScaleSetRunner = async (place: ScaleSetPlace, name: string) => this.scaleSetRefusal(place) ?? this.scaleSets().findScaleSetRunner(place, name);
   removeScaleSetRunner = async (place: ScaleSetPlace, runnerId: number) => this.scaleSetRefusal(place) ?? this.scaleSets().removeScaleSetRunner(place, runnerId);
 }
