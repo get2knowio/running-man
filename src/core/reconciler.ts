@@ -6,6 +6,7 @@
  * is then done for one host is fenced off, so that one host's failure never
  * stops another's step.
  */
+import { recordFleetState } from "./activity";
 import { cloudTick } from "./cloud-guards";
 import { listCapacities } from "../db/capacity";
 import { appendRunnerEvent, listRunnerEvents } from "../db/events";
@@ -13,6 +14,7 @@ import { getActiveHost, isInContact, listActiveHosts, setReconcileState, type Ho
 import { appendHostEvent } from "../db/host-events";
 import { OFFLINE_WITHDRAW_MS } from "../../shared/recovery";
 import { getRunner, isTerminal, listActiveRunners, listEndedSince, transition, updateRunner, type Runner } from "../db/runners";
+import { reposWithOpenJobs } from "../db/jobs";
 import { getSettings } from "../db/settings";
 import type { ListedRunner } from "../github/client";
 import { noteRunnerAvailable } from "./backoff";
@@ -40,8 +42,8 @@ import { errorMessage } from "./log";
 export const TICK_MS = 5_000;
 export const CONTAINER_START_TIMEOUT_MS = 2 * 60 * 1000;
 export const OFFLINE_GRACE_MS = 2 * 60 * 1000;
-import { listTargets } from "../db/targets";
-import { placeKey, type Where } from "../github/client";
+import { listRepositories, listTargets } from "../db/targets";
+import { placeKey, repositoryOf, type Where } from "../github/client";
 import { isSingle, refreshTargets, settleTargets } from "./targets";
 import { listingTrouble, listPlace, placeDeferred } from "./listing";
 /** How long after a runner ends we still look for its job and the job's conclusion. */
@@ -50,6 +52,10 @@ export const CONCLUSION_WINDOW_MS = 5 * 60 * 1000;
 const CORRELATE_EVERY_MS = 15_000;
 /** The host never reported a container, so there is no job to find: a pool that keeps failing must not keep searching GitHub. */
 const NEVER_STARTED = /^(start_failed|container_start_timeout):/;
+/** How it ended when the server withdrew it while it had no job: GitHub removes the registration of an idle runner only, so there is no job to look for. */
+const WITHDRAWN_IDLE = /^(retired|stopped)_before_(job|start):/;
+/** How many repositories of a group are searched in one pass for one runner whose job is not known. */
+export const GROUP_REPOSITORIES_PER_PASS = 3;
 const LOST_WITH_JOB = "container_lost: Contact with the host was lost and the job did not finish.";
 
 export function createReconciler(core: Core) {
@@ -63,6 +69,10 @@ export function createReconciler(core: Core) {
   const letGoSince = new Map<string, number>();
   const correlatedAt = new Map<string, number>();
   const searchedAt = new Map<string, number>();
+  /** For a group's runner whose job is not found: the repositories already searched for it in the current round. */
+  const triedPlaces = new Map<string, Set<string>>();
+  /** And how many such rounds have found nothing. */
+  const fruitlessRounds = new Map<string, number>();
 
   /** Notes for one host whether it is in contact. Says nothing of any other. */
   function trackContact(host: Host): boolean {
@@ -89,27 +99,71 @@ export function createReconciler(core: Core) {
     return listPlace(core, where, (answer) => (answer.ok ? { at: answer.at, runners: answer.runners } : null));
   }
 
-  /** One scan for every runner whose job, or its conclusion, is still unknown. */
+  /**
+   * Looks for the job of every runner whose job, or its conclusion, is still unknown: one search of a repository
+   * answers for all the runners looked for there.
+   *
+   * A repository's runner, or a group's runner whose job has been found, has one repository to search. A group's
+   * runner whose job is not known could have taken it in any repository of the group, and a fruitless search of one
+   * repository can cost dozens of requests. So, for such a runner: the repositories the job observer last saw a
+   * queued or running job in come first; at most `GROUP_REPOSITORIES_PER_PASS` are searched for it in one pass, a
+   * different lot each time until every one has had its turn; and it is looked for no further once a search has
+   * found its job.
+   */
   async function correlate(runners: Runner[]) {
     const now = core.clock.now();
     // The longer ago a runner ended, the less likely its job still turns up. One
     // search can cost dozens of calls, and a pool that keeps failing always has one.
+    // And each round through a group's repositories that found nothing makes the next less urgent: twice as long between
+    // passes, up to a minute. A job GitHub lists late is still found; a runner whose job is never listed stops costing.
     const due = (r: Runner) =>
-      now - (correlatedAt.get(r.id) ?? -Infinity) >= Math.max(CORRELATE_EVERY_MS, r.endedAt === null ? 0 : (now - r.endedAt) / 2);
-    for (const id of correlatedAt.keys()) if (!runners.some((r) => r.id === id)) correlatedAt.delete(id);
-    // A runner of an organization's group is looked for in each repository the group serves.
+      now - (correlatedAt.get(r.id) ?? -Infinity) >=
+      Math.max(CORRELATE_EVERY_MS * Math.min(4, 2 ** (fruitlessRounds.get(r.id) ?? 0)), r.endedAt === null ? 0 : (now - r.endedAt) / 2);
+    for (const kept of [correlatedAt, triedPlaces, fruitlessRounds]) {
+      for (const id of kept.keys()) if (!runners.some((r) => r.id === id)) kept.delete(id);
+    }
+    // Decided once, before any search: a search marks its runners as looked for, and a group's runner is looked for in
+    // several repositories in the same pass.
+    const dueNow = runners.filter(due);
+    if (dueNow.length === 0) return;
+
+    let open: Set<number> | null = null;
     const searches = new Map<string, { where: Where; group: Runner[] }>();
-    for (const runner of runners) {
-      for (const where of jobPlaces(core, runner)) {
+    for (const runner of dueNow) {
+      let places = jobPlaces(core, runner);
+      if (places.length > 1) {
+        const tried = triedPlaces.get(runner.id) ?? new Set<string>();
+        triedPlaces.set(runner.id, tried);
+        // Every repository has had its turn: a new round, for a job GitHub lists late.
+        if (places.every((place) => tried.has(placeKey(place)))) {
+          tried.clear();
+          fruitlessRounds.set(runner.id, (fruitlessRounds.get(runner.id) ?? 0) + 1);
+        }
+        open ??= reposWithOpenJobs(core.db);
+        const busy = new Set(listRepositories(core.db, runner.targetId!).filter((repo) => open!.has(repo.repoId)).map((repo) => repo.fullName));
+        const likely = (place: Where) => (busy.has(repositoryOf(place) ?? "") ? 0 : 1);
+        places = places
+          .filter((place) => !tried.has(placeKey(place)))
+          .sort((a, b) => likely(a) - likely(b))
+          .slice(0, GROUP_REPOSITORIES_PER_PASS);
+      }
+      for (const where of places) {
         const key = placeKey(where);
         if (!searches.has(key)) searches.set(key, { where, group: [] });
         searches.get(key)!.group.push(runner);
       }
     }
-    for (const [key, { where: repo, group }] of searches) {
-      if (!group.some(due) || now - (searchedAt.get(key) ?? -Infinity) < CORRELATE_EVERY_MS) continue;
+
+    const found = new Set<string>();
+    for (const [key, { where: repo, group: all }] of searches) {
+      // A runner whose job an earlier search of this pass found is not looked for again; with none left, nothing is asked.
+      const group = all.filter((runner) => !found.has(runner.id));
+      if (group.length === 0 || now - (searchedAt.get(key) ?? -Infinity) < CORRELATE_EVERY_MS) continue;
       searchedAt.set(key, now);
-      for (const runner of group) correlatedAt.set(runner.id, now);
+      for (const runner of group) {
+        correlatedAt.set(runner.id, now);
+        triedPlaces.get(runner.id)?.add(key);
+      }
       try {
         const jobs = await core.github.findJobsForRunners(
           repo,
@@ -118,7 +172,9 @@ export function createReconciler(core: Core) {
         );
         for (const runner of group) {
           const job = jobs.get(runner.name);
-          if (job) recordJob(core, runner.id, job, repo);
+          if (!job) continue;
+          recordJob(core, runner.id, job, repo);
+          found.add(runner.id);
         }
       } catch (error) {
         core.log.warn("job_correlation_failed", { error: errorMessage(error) });
@@ -396,7 +452,10 @@ export function createReconciler(core: Core) {
       ...listActiveRunners(core.db).filter((r) => r.state === "busy" && r.jobId === null),
       ...listEndedSince(core.db, core.clock.now() - CONCLUSION_WINDOW_MS).filter(
         (r) =>
-          r.githubRunnerId !== null && !NEVER_STARTED.test(r.stateReason ?? "") && (r.jobId === null || r.jobConclusion === null)
+          r.githubRunnerId !== null &&
+          !NEVER_STARTED.test(r.stateReason ?? "") &&
+          !(r.registrationRetired === true && r.jobId === null && WITHDRAWN_IDLE.test(r.stateReason ?? "")) &&
+          (r.jobId === null || r.jobConclusion === null)
       ),
     ]);
 
@@ -439,6 +498,12 @@ export function createReconciler(core: Core) {
     running = (async () => {
       do {
         again = false;
+        // The record of what the fleet is doing: the server's own knowledge, written before and whatever GitHub answers.
+        try {
+          recordFleetState(core);
+        } catch (error) {
+          core.log.error("activity_record_failed", { error: errorMessage(error) });
+        }
         try {
           await pass();
         } catch (error) {

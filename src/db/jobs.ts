@@ -182,6 +182,16 @@ export function queuedJobs(db: Database, repoId: number): JobObservation[] {
     .map(observationOf);
 }
 
+/** The repositories that have a job seen queued or running: where a runner that has just turned busy most likely took its job. */
+export function reposWithOpenJobs(db: Database): Set<number> {
+  return new Set(
+    db
+      .query<{ repo_id: number }, []>("SELECT DISTINCT repo_id FROM job_observations WHERE status IN ('queued', 'in_progress')")
+      .all()
+      .map((row) => row.repo_id)
+  );
+}
+
 /** Runs with a job that has not been seen completed: each needs looking at again. */
 export function unfinishedRunIds(db: Database, repoId: number): number[] {
   return db
@@ -295,4 +305,10 @@ export function unroutedSince(db: Database, repoId: number, firstSeenSince: numb
 /** Says once whether the switch routed a job. Never changes an answer already given. */
 export function setRouted(db: Database, jobId: number, routed: boolean): void {
   db.run("UPDATE job_observations SET routed = ? WHERE job_id = ? AND routed IS NULL", [routed ? 1 : 0, jobId]);
+}
+
+/** What the job observer has read of a job, by its id: the workflow it belongs to and its page. Null when no reading has shown it yet. */
+export function jobSeen(db: Database, jobId: number): Pick<JobObservation, "workflowName" | "htmlUrl"> | null {
+  const row = db.query<any, [number]>("SELECT workflow_name, html_url FROM job_observations WHERE job_id = ?").get(jobId);
+  return row ? { workflowName: row.workflow_name ?? null, htmlUrl: row.html_url ?? null } : null;
 }

@@ -61,6 +61,7 @@ export function runnerView(overrides: Partial<RunnerView> = {}): RunnerView {
     outcome: null,
     whatToDo: null,
     job: { known: false },
+    jobFrom: null,
     interruption: null,
     lastConfirmedAt: null,
     adopted: false,

@@ -23,3 +23,7 @@ export const OUTCOMES: Record<RunnerOutcome, string> = {
   stopped: 'stopped by operator',
   failed: 'failed',
 }
+
+/** What a runner is registered for: a repository, or an organization's runner group. */
+export const registeredFor = (runner: Pick<RunnerView, 'target' | 'repoFullName'>): string =>
+  runner.target ? (runner.target.kind === 'organization' ? `${runner.target.account} (group)` : (runner.target.repository ?? runner.target.account)) : runner.repoFullName || '—'

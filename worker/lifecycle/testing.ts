@@ -44,6 +44,12 @@ export class FakeLinuxHost extends FakeLinux implements Machine {
   unit = { enabled: false, active: false, reloads: 0, starts: 0 };
   /** What starting the service does on this machine: by default the worker reports to the server at once. */
   onStart?: () => void | Promise<void>;
+  /**
+   * What the last start set going. The command that starts the service answers only once this has settled: left to
+   * finish by itself, the service's first report was still being written when a later command (a removal) took its
+   * directory away, and the write failed in whichever test happened to be running then.
+   */
+  private started: Promise<void> = Promise.resolve();
   spawn?: Machine["spawn"];
 
   constructor(
@@ -94,7 +100,9 @@ export class FakeLinuxHost extends FakeLinux implements Machine {
       if (version !== VERSION && args[0] === "update" && args[1] === "selftest") return args[3] === version ? ok(`${version}\n`) : { exitCode: 2, stdout: `wrong_version ${version}\n`, stderr: "" };
       return this.spawn!([file, ...args], {});
     }
-    return super.run(argv, options);
+    const result = await super.run(argv, options);
+    await this.started;
+    return result;
   }
 
   /** The command runs as the service account, which is in the engine's group. */
@@ -144,7 +152,7 @@ export class FakeLinuxHost extends FakeLinux implements Machine {
       if (verb === "start" || verb === "restart") {
         this.unit.active = true;
         this.unit.starts++;
-        void this.onStart?.();
+        this.started = Promise.resolve(this.onStart?.());
       }
       if (verb === "stop" || (verb === "disable" && args.includes("--now"))) this.unit.active = false;
       return ok();
@@ -182,7 +190,8 @@ export class FakeMacHost extends FakeMac implements Machine {
       if (version !== VERSION && args[0] === "update" && args[1] === "selftest") return args[3] === version ? ok(`${version}\n`) : { exitCode: 2, stdout: `wrong_version ${version}\n`, stderr: "" };
       return this.spawn!(argv, {});
     }
-    if (path === "/bin/launchctl" && (args[0] === "bootstrap" || args[0] === "kickstart")) void this.onLoad?.();
+    // As on Linux: the command answers once the service's first report is written, not while it is being written.
+    if (path === "/bin/launchctl" && (args[0] === "bootstrap" || args[0] === "kickstart")) await this.onLoad?.();
     return super.run(argv, options);
   }
 }
