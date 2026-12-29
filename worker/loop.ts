@@ -43,6 +43,7 @@ import type { Limit } from "./limits";
 import type { Instance, LaunchMethod, Measurement, MethodFactory, Offered, Placement, RunOutcome } from "./method";
 import { METHODS } from "./methods";
 import type { StoredResources } from "./resources";
+import { engineNote, type ActivitySampler } from "./activity";
 import { createWakeDetector, systemClocks, type WakeClocks } from "./wake";
 
 export interface LoopDeps {
@@ -84,6 +85,8 @@ export interface LoopDeps {
    * says nothing; a test adds a stand-in of its own beside it.
    */
   methods?: readonly MethodFactory[];
+  /** What the machine measured of itself (012): sent with every poll, and marked as taken when the server answers. */
+  activity?: Pick<ActivitySampler, "report" | "accepted" | "noteEngine">;
 }
 
 /** In units of `delayMs`: how long before asking again about a kept container that could not be waited for. */
@@ -847,7 +850,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const errors: Facts["errors"] = [];
     // What the machine is does not change while this runs: measured once, and again at every reconciliation.
     hostFacts ??= await platform.measureHost(deps.runner, deps.processArch, []);
-    const facts = await measureEngine(docker, deps.env, errors);
+    const facts = await measureEngine(docker, deps.env, errors, (info, endpoint) => deps.activity?.noteEngine(engineNote(info, platform.name, endpoint)));
     const ok = engineVerdict(facts, errors, ownArch(hostFacts));
     await noteOfferings(hostFacts, facts, at);
     if (engineOk !== null && ok !== engineOk) owed = { cause: ok ? "engine_restored" : "engine_stopped", gapMs: 0 };
@@ -932,6 +935,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         ...offeringsNow(),
         ...(deps.install ? { install: deps.install } : {}),
       };
+      // Last, so that "how long ago" is said as the poll leaves.
+      const activity = deps.activity?.report();
+      if (activity) request.activity = activity;
       let command;
       try {
         command = await client.poll(request, AbortSignal.any([signal, interrupt.signal]));
@@ -944,6 +950,8 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         await failed(error);
         continue;
       }
+      // The server has them: they are not sent again.
+      if (activity) deps.activity?.accepted(activity);
       if (contact === false) log("Back in contact.");
       await deps.onContact?.(true, "connected", runningNow);
       contact = true;

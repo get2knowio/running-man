@@ -3,7 +3,7 @@
  * can launch (008 FR-012 to FR-026). Reads only; the control step and the snapshot share it.
  */
 import type { Database } from "bun:sqlite";
-import { allocate, DEFAULT_SLOTS, type OfferingDemand } from "../../shared/capacity";
+import { allocate, DEFAULT_SLOTS, effectiveCapacity, type OfferingDemand } from "../../shared/capacity";
 import { knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
 import { evaluateNative, type Facts, type Verdict } from "../../shared/verification";
 import { getCapacity, type Capacity } from "../db/capacity";
@@ -74,3 +74,16 @@ export const hostArch = (db: Database, host: Pick<Host, "id">): OfferingArch => 
  * is a container, judged native for the architecture that offering was measured to have.
  */
 export const judge = (offering: string, facts: Facts): Verdict => evaluateNative(archOfOffering(offering), facts);
+/** How many runners one offering is asked to keep, given its share of the host's maximum. */
+export const effectiveOf = (state: OfferingState, share: number): number =>
+  isLaunchable(state) ? effectiveCapacity(state.capacity.enabled, state.capacity.target, share) : 0;
+
+/**
+ * How many runners a host is asked to keep, over all its offerings: its slots. Not a count of the runners it has —
+ * a slot whose runner is being replaced is still a slot — and it falls when the host is drained or its targets lowered.
+ */
+export function hostWanted(db: Database, host: Host): number {
+  const states = offeringStates(db, host.id);
+  const shares = sharesOf(host, states);
+  return states.reduce((sum, state) => sum + effectiveOf(state, shares.get(state.key) ?? 0), 0);
+}

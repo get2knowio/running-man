@@ -26,6 +26,8 @@ const ADDED_OUTPUT = [
   /^out\| Can update itself: no — installed by hand; run the setup command once, it keeps the pairing$/,
   // 0.8.0 (009), the usage text: the three lifecycle commands.
   /^  running-man-worker (setup|remove|update) /,
+  // 0.9.0 (012), the usage text: the command that prints what the machine measures of itself.
+  /^  running-man-worker activity \[--json\]$/,
 ];
 /**
  * Lines 0.8.0 says differently on purpose (009 FR-023): the usage text no longer shows the pairing

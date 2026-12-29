@@ -65,9 +65,10 @@ describe('RunnerList', () => {
       }),
     ])
     const cells = within(rows()[0]!).getAllByRole('cell')
-    expect(cells[4]).toHaveTextContent('failed')
-    expect(cells[5]).toHaveTextContent('unknown')
-    expect(cells[6]).toHaveTextContent('image_not_arm64: nopeChoose another image.')
+    // One along since 0.9.0: the "For" column is always there.
+    expect(cells[5]).toHaveTextContent('failed')
+    expect(cells[6]).toHaveTextContent('unknown')
+    expect(cells[7]).toHaveTextContent('image_not_arm64: nopeChoose another image.')
     expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument()
   })
 
@@ -84,6 +85,8 @@ describe('RunnerList', () => {
     show([runnerView(), runnerView({ id: 'rnr_2', name: 'rm-rack-01-zzz999', hostId: 'host_2', hostName: 'rack-01', offering: 'linux/x64/docker-container' })])
     expect(screen.getByRole('columnheader', { name: 'Host' })).toBeInTheDocument()
     expect(rows().map((row) => within(row).getAllByRole('cell')[1]!.textContent)).toEqual(['Build Mac', 'rack-01'])
+    // The name is kept whole on one line by the style sheet; the title carries it where it is cut short.
+    expect(rows().map((row) => within(row).getAllByRole('cell')[1]!.querySelector('span')!.title)).toEqual(['Build Mac', 'rack-01'])
   })
 
   it('asks before abandoning a job', async () => {

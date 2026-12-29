@@ -22,7 +22,7 @@ import { loadState } from "../../worker/state";
 import { createHarness, selectRepo } from "../support";
 
 const read = (name: string) => JSON.parse(readFileSync(join(DIRECTORY, name), "utf8"));
-const NEXT = "0.9.0";
+const NEXT = "0.10.0";
 
 interface Vector {
   name: string;

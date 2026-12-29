@@ -4,6 +4,7 @@
  * specs/008-runner-host-pool/contracts/worker-api.md). Everything 008 adds is optional on the
  * wire, so a 0.5.0 worker keeps working against this server. No I/O.
  */
+import { parseActivity, type ActivityReport, type ParsedActivity } from "./activity";
 import { isSlotCount } from "./capacity";
 import type { Isolation } from "./isolation";
 import { parseRunnerLimits, type RunnerLimits } from "./resources";
@@ -196,6 +197,8 @@ export interface PollRequest {
   resources?: ResourceReport;
   /** How this worker is installed (009). Absent: a worker older than 0.8.0, which cannot replace itself. */
   install?: InstallReport;
+  /** What the machine measured of itself since the last poll the server took (012). Absent: a worker older than 0.9.0, shown as not reporting. */
+  activity?: ActivityReport;
 }
 
 /** What a worker says about how it is installed, at each contact (009 contracts/worker-api.md). Parsed and not used by this release. */
@@ -268,6 +271,8 @@ export interface ParsedPoll {
   resources: ResourceReport | null;
   /** null when the worker sent none, or something that is not a report. */
   install: InstallReport | null;
+  /** null when the worker sent none, or a block this server does not read. */
+  activity: ParsedActivity | null;
 }
 
 const ago = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 24 * 60 * 60 * 1000) : 0);
@@ -347,6 +352,7 @@ export function parsePollRequest(body: Record<string, unknown>): ParsedPoll {
     ...offeringsOf(body.offerings),
     resources: parseResources(body.resources),
     install: parseInstallReport(body.install),
+    activity: parseActivity(body.activity),
   };
 }
 

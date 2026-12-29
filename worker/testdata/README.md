@@ -38,3 +38,11 @@ What may differ, and nothing else:
 
 Do not regenerate either from a later release. When a release changes what a Mac's operator
 reads, record that release beside these and list what it changed in the test.
+
+## Activity (0.9.0)
+
+- `linux-proc-stat-1.txt`, `linux-proc-stat-2.txt`, `linux-meminfo.txt`: captured on a Linux x64
+  machine with 4 logical CPUs, the two `stat` files about a second apart. Real output.
+- `darwin-vm_stat.txt`: **not a capture.** It is in the format `vm_stat` documents, with invented
+  counts, because no Mac was at hand. Replace it with a real capture (and the expected figure in
+  `worker/activity.test.ts`) when one is made; until then the macOS memory arithmetic is unverified.

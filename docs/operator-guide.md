@@ -173,6 +173,26 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.9.0 from 0.8.x: a minor release **with a migration** (10). **Copy
+`DATA_DIR` before upgrading the server**: the migration only adds three tables
+and changes nothing that was there, but once it has run, 0.8.x refuses to open
+the database, so going back means putting that copy back. Then upgrade the
+server; the workers can follow in any order, or not at all. From 0.9.0 a worker
+measures its machine's CPU and memory every 15 seconds and sends them with its
+poll, and the server keeps an hour, a day and a week of that and of the
+runners' states ([what each number means](./activity.md)). **A worker older
+than 0.9.0 keeps working exactly as before** and its host reads "not reported"
+for CPU and memory; nothing needs re-pairing. A 0.9.0 worker against an older
+server is also fine: the server ignores what it does not know. The
+dashboard's **Activity** panel draws it for all hosts or the ones you choose,
+and `running-man-worker activity` shows a host's own measurements. The runners
+table's **For** column now says, for a busy runner, which repository its job
+comes from — with the workflow and a link once the server has seen them — and
+for an idle one what it is registered for. A group's busy runner reads "not
+known yet" for the few seconds until its job is found; that search now covers
+every repository of the group, where before only the first was searched
+promptly.
+
 Coming to 0.8.3 from 0.8.2: only the web app changed. A host's row says what
 its runners are before what the machine is, so a Mac reads "Linux ARM64 Docker ·
 on macOS" and no longer as if it offered macOS runners. No migration, nothing
