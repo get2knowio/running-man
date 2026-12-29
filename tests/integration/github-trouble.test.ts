@@ -336,6 +336,24 @@ describe("withdrawing the idle runners of a host that went away, at a place GitH
     });
   }
 
+  test("one runner GitHub will not answer for, at a place it does answer for, holds up no other runner of the place", async () => {
+    const { h, ids } = await idlePair();
+    const [first, second] = ids.map((id) => getRunner(h.db, id)!);
+    const asked = meterAll(h);
+    // Every question about the first runner fails, for as long as it is asked; the place's listing answers.
+    const get = h.github.getRunner;
+    h.github.getRunner = async (where, id) => {
+      if (id === first!.githubRunnerId) throw noAnswer();
+      return get(where, id);
+    };
+    await away(h, 12 * MIN);
+    expect(getRunner(h.db, second!.id)).toMatchObject({ state: "failed", registrationRetired: true });
+    expect(h.github.runners.has(second!.githubRunnerId!)).toBe(false);
+    // The first is still owed its withdrawal, and is asked about again; the listing is asked no more than once a pass for it.
+    expect(getRunner(h.db, first!.id)).toMatchObject({ endedAt: null });
+    expect(asked.counts.list).toBeLessThanOrEqual(2 * ((12 * MIN) / TICK_MS) + 4);
+  });
+
   test("a GitHub that answers is asked exactly as before: each idle runner looked at and withdrawn once", async () => {
     const { h, ids } = await idlePair();
     const asked = meterAll(h);

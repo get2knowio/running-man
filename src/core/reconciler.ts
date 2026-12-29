@@ -291,6 +291,7 @@ export function createReconciler(core: Core) {
     // A place GitHub refuses or does not answer for is asked about once, by its listing and on the listing's clock,
     // not once per runner and tick (0.8.2): what cannot be listed cannot be withdrawn either. `false`: not this pass.
     const answering = new Map<string, boolean>();
+    const relisted = new Set<string>();
     const answers = async (place: Where): Promise<boolean> => {
       const key = placeKey(place);
       const known = answering.get(key);
@@ -322,10 +323,13 @@ export function createReconciler(core: Core) {
           }
         } catch (error) {
           core.log.warn("retirement", { runnerId: runner.id, outcome: "unknown", error: errorMessage(error) });
-          // The place's listing is asked once: if it fails too, the place is in trouble and waits for its clock.
-          // The other runners of the place are left for the next pass either way.
-          await listPlace(core, repo, (answer) => answer.ok);
-          answering.set(placeKey(repo), false);
+          // The place's listing is asked, once in a pass: if it fails too, the place is in trouble and its other runners
+          // wait for its clock. If it answers, the trouble is this runner's own and holds up no other.
+          const key = placeKey(repo);
+          if (!relisted.has(key)) {
+            relisted.add(key);
+            answering.set(key, await listPlace(core, repo, (answer) => answer.ok));
+          }
           continue;
         }
       }
