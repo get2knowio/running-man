@@ -233,8 +233,15 @@ and they are tested with a stand-in second kind.
   a job could not tell apart: the operating system, architecture and method
   labels differ, and a release that would add a kind breaking that fails its
   own tests.
-- **Recovery** asks the host what is really there once, for all its kinds;
-  until it has answered nothing is started for any of them. Counts, savings and
+- **When what runs one kind cannot answer** (its container engine is stopped,
+  say), only that kind is held: it says that the host cannot reach what runs
+  it, nothing is started for it, and its runners are shown as they were last
+  known — neither forgotten nor declared gone — until it answers again and
+  they are settled. The host's other kinds go on starting, replacing and
+  draining. A machine that has no container engine at all still offers and
+  serves its other kind.
+- **Recovery** asks the host what is really there once, for all its kinds
+  that can answer; until it has answered nothing is started for any of them. Counts, savings and
   the runner list name the kind of every runner.
 
 A worker older than the kind it is asked for declines the start, without

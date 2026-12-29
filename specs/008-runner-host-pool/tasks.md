@@ -430,4 +430,5 @@ Contract: [contracts/several-offerings.md](./contracts/several-offerings.md).
 - [x] T205 Tests: `tests/integration/two-offerings.test.ts` (stand-in host, a registered test offering), `worker/two-offerings.test.ts` (the real loop with `FakeMethod`), `frontend/src/components/OfferingRow.test.tsx`
 - [x] T206 Dashboard: each kind's share and state in the host row; the shared maximum and the per-kind `runs-on` line in the card; nothing changed for a host with one kind
 - [x] T207 Docs: `docs/hosts.md` "A host with more than one kind of runner", `docs/capacity.md`
-
+- [x] T208 Listing, reconciliation and what a host offers settled per launch method: `unable` on the poll, the reconcile request and its result; `listCovers`; the `method_unable` hold; tests with the stand-in method for an engine stopped beside a busy and an idle runner of the other kind, its return, and a machine with no engine
+- [x] T209 Activity: a two-kind host's slots are the sum over its kinds within its maximum (`tests/integration/activity.test.ts`); the runner list names the kind where a host has several

@@ -24,7 +24,26 @@ Nothing is divided in advance and there is no weight per offering.
 
 ## 3. The engine
 
-The container engine's verdict holds the offerings whose method is `docker-container` (`shared/offerings.ts` `usesEngine`) and no other. Reconciliation is still per host: a host whose inventory cannot be listed starts nothing of any kind (deferred, see §7).
+The container engine's verdict holds the offerings whose method is `docker-container` (`shared/offerings.ts` `usesEngine`) and no other.
+
+## 3a. A launch method that cannot answer
+
+Listing, reconciliation and what a host offers are settled **per launch method**. One additive field carries it, on the poll, the reconcile request and the reconcile result:
+
+```json
+{ "inventoryOk": false, "unable": ["docker-container"], "runners": [ … the other methods' runners, whole … ] }
+```
+
+`unable` names the methods that could not list what they have, or have never yet said what they offer. The worker sends it only when another method **could** answer; a worker whose every method is silent — every worker with one method — sends what it always sent, and the host waits as it always did (`waiting_for_engine`). `inventoryOk` keeps its meaning (whole, for every method), so a server that does not know `unable` concludes nothing from such a list.
+
+| Case | What the server does | What is shown |
+| --- | --- | --- |
+| One method cannot list (an engine stopped) | The reconciliation **completes** for the methods that answered. Runners of the silent method are neither kept-and-confirmed nor ended: no `container_gone`, no cleanup confirmed, no drain confirmed for its offerings (`listCovers`) | Its offerings are held: "The host cannot reach what runs this kind of runner now …" (`method_unable`); container offerings also show the engine's own reason. Its runners stay in the state last known (idle, busy), and GitHub's view of them is still read. The host's other kinds start, replace and drain as usual |
+| The silent method answers again | The worker reconciles once more on its own initiative (cause `engine_restored`); what the method lists is matched to the records as at any reconciliation: kept, ended or removed | The hold ends; no runner is started twice and nothing is registered again for a runner that is still there |
+| A method has never answered since the worker started (a machine with no container engine) | Its stored offerings are left as they were — not withdrawn; the answering methods' offerings are recorded and served | A host that never had the engine shows only its other kind, and serves it |
+| Every method is silent | as before 0.9: nothing is concluded, nothing starts | "waiting for the host to be able to list its containers" |
+
+On the worker, the machine's maximum counts a silent method's runners as it last listed them (they are not forgotten), and a launch is declined only when the method it would use cannot list.
 
 ## 4. Labels
 
@@ -39,7 +58,7 @@ No label is added. Labels 2–4 (operating system, architecture, method) are mea
 | Member | Asked when | Rule |
 | --- | --- | --- |
 | `method`, `runs(offering)` | every `start`, `check` | the method is chosen by the offering named; an offering no method runs is declined (`start_failed`, "this worker does not run that offering") **before any claim**, never served by another |
-| `offerings()` | every engine measurement | measured; the worker reports nothing until every method has answered once, then the last answer of each |
+| `offerings()` | every engine measurement | measured; the worker reports the last answer of each method that has answered, and names the others in `unable` (§3a) |
 | `measure({ purpose })` | `check`; and before every launch | `check` may do slow things; `launch` is what the claim is judged by |
 | `sweep(cause)` | before anything is listed at each reconciliation | removes only what carries a runner id and is certainly over |
 | `place(reservations)` | before the claim | a slot, or a refusal — declined `local_limit` |
@@ -57,8 +76,8 @@ A 0.8.x worker reports one offering and is sent only that. Asked to check or sta
 
 ## 7. Deferred (GitHub issues)
 
-- Inventory and reconciliation are per host: a method that cannot list makes the whole inventory unreliable, and an engine that is stopped keeps a host `waiting_for_engine` for every kind.
-- A worker reports nothing until every method — the container engine included — has answered once; a machine with no container engine at all needs the container method to report its measured absence.
+- The host's counts panel compares whole lists only: while a method cannot answer it says the host's list is not whole, for the host, not per kind.
+- A runner of a method that cannot answer keeps its last state until GitHub or the method says otherwise; it has no mark of its own in the runner list beyond its offering's hold.
 - The server's judgement of a check (`src/core/offerings.ts` `judge`) and the facts of a check are container-shaped; a new method adds its own there.
 - The host card's "Last check" shows the latest check only, not one per offering.
 - An offering "present but held, with a reason" is not on the wire: a method that cannot launch now leaves the offering out, or reports it and fails its check.
