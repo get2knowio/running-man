@@ -30,7 +30,9 @@ Up to 0.8.1 a repository served at repository level kept that for good: a later 
 | A group that holds the primary repository and is changed in GitHub afterwards stops the organisation, the primary repository included | same | SIMULATED, passes |
 | A personal account, another organisation, a lone primary repository and a paused row are not touched | same | SIMULATED, passes |
 | Each state 0.8.1 leaves is opened with no migration and nothing rewritten; the move from each | `tests/integration/upgrade.test.ts` | SIMULATED, passes |
-| Databases written by the real 0.8.1 code opened by 0.8.2, and databases written by 0.8.2 (mid-move, primary in a group, primary alone in a group) opened and carried on by the real 0.8.1 code | a scratch run outside the suite, once, against the in-memory GitHub | SIMULATED, one-off, not repeated by the suite |
+| Databases written by the real 0.8.1 code opened by 0.8.2, and databases written by 0.8.2 (mid-move with a busy runner, primary in a group, primary alone in a group) run by the real 0.8.1 code with the same hosts: no second target for the primary repository, no repository-level runner beside the group, the rows of a move in progress settle, a repository is added to the group | scratch runs outside the suite (the builder's and the reviewer's), against the in-memory GitHub | SIMULATED, one-off, not repeated by the suite |
+| The same under 0.8.1 with the group changed in GitHub: registration stops, but the idle runners already in the group are **not** withdrawn while nothing else is served (0.8.2 withdraws them); and 0.8.1 replacing a lone primary repository leaves the earlier one served in the group | the reviewer's scratch run; said in `docs/operator-guide.md` under going back | SIMULATED, one-off; a limit of going back, not fixed |
+| A row that moved is not left "Removing" for good; a primary repository taken out of a group keeps a row; no second group while the earlier one is on its way out | `tests/integration/group-move-trouble.test.ts` | SIMULATED, passes |
 
 A simulated row shows that the logic does what the design says. It does not show what GitHub answers, and none stands in for a live one.
 

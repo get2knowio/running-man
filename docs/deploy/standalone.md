@@ -104,7 +104,9 @@ aid, not a security boundary.
 
 A patch: pull the new image and start it. There is no migration, so no copy of
 `DATA_DIR` is needed and going back to 0.8.1 is starting it again on the same
-data. Workers need not be updated, and may be before or after the server.
+data; if the primary repository has been moved into a runner group by then,
+read [what 0.8.1 does with that](../operator-guide.md#10-upgrade) first.
+Workers need not be updated, and may be before or after the server.
 Nothing is moved by the upgrade. If two repositories of one organization are
 each served on their own, their rows now say why and, once the organization
 permission "Self-hosted runners: Read and write" is granted, offer **Move to a

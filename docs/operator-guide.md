@@ -175,10 +175,25 @@ Keychain the first time the new worker runs.
 
 Coming to 0.8.2 from 0.8.1: a patch, with **no migration** — the database stays
 at migration 9, no copy of `DATA_DIR` is needed, and going back is starting
-0.8.1 on the same data (it serves a runner group that holds the primary
-repository as it serves any group). Nothing on the worker interface changed:
-upgrade the server and the workers in either order, or leave the workers.
-Nothing is moved by the upgrade itself. What changes:
+0.8.1 on the same data. Nothing on the worker interface changed: upgrade the
+server and the workers in either order, or leave the workers. Nothing is moved
+by the upgrade itself.
+
+**Before going back to 0.8.1 once the primary repository is in a runner
+group**, know what 0.8.1 does with that (tried with the 0.8.1 code against the
+in-memory GitHub, not on GitHub): it serves the group and registers into it as
+into any group, and it still registers nothing more when the group is changed
+in GitHub. But while that group is the only thing served, 0.8.1 does **not
+withdraw the idle runners already registered in a group that was changed**: a
+fault of 0.8.1 that the primary repository's own row used to hide, fixed in
+0.8.2. If you run 0.8.1 in that state and the group's row reads "changed",
+press **Put the group back** or drain the hosts at once. And replacing a lone
+primary repository in Settings under 0.8.1 leaves the earlier one served in
+its group: untick it under **Add repositories**. Nothing takes a repository
+out of a group and back to a row of its own; 0.8.1 has no need of that to
+serve it.
+
+What changes:
 
 - **An organization served repository by repository can be moved into one
   runner group, the primary repository included.** If you added a second

@@ -73,7 +73,8 @@ Press it, read what it will do, press **Move now**. Then:
 2. The repositories move into one **organization group** row. Their history
    stays: jobs, minutes and the estimated saving per repository, how far each
    was looked at, and the record of what happened to the rows they had.
-3. The rows they had read "Moved to the runner group": their **idle** runners
+3. The rows they had read "Removing", and say that their repository is served
+   from the group now: their **idle** runners
    are withdrawn and the pool registers runners of the group in their place, a
    few per step as for any change of slots. A **busy runner is not touched**:
    its job finishes, and its slot then goes to the group.
@@ -103,7 +104,19 @@ Replacing a lone primary repository in Settings (with the pool drained, as
 always) removes the group.
 
 **Public repositories are never served.** Only private ones can be ticked. A
-served repository that becomes public is stopped, with a notice.
+served repository that becomes public is stopped, with a notice. The
+**primary repository** is the one exception to "stopped": when it becomes
+public, or leaves the App's reach, while it is in a group, it is taken out of
+the group and gets a row of its own that says what is wrong. Nothing is
+registered for it while that lasts. Once it is private and within reach again
+it is served on its own, and its row offers **Move to a runner group**.
+
+**A row that reads "Removing" for a long time.** It goes when its last runner
+has ended and GitHub no longer lists a registration of it. Running Man asks
+GitHub about that once a minute; while GitHub refuses or does not answer for
+that repository, the row stays. While an organization's earlier *group* row is
+still "Removing", a new group for that organization is refused: try again when
+the row has gone.
 
 ## The permission an organization target needs
 
