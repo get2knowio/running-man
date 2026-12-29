@@ -228,16 +228,18 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   /**
    * What was just measured of the machine and its engine, as the set it offers: what each method offers,
    * in the methods' order. A method that could not measure (an engine that did not answer) leaves its last
-   * answer standing; until each has answered once nothing is said, because the server takes the set for
-   * complete and withdraws what is missing from it.
+   * answer standing. Until one has answered nothing is said; a method that has never answered is named to
+   * the server as unable, which then leaves what that method offered as it was instead of withdrawing it.
    */
   async function noteOfferings(host: Facts["host"], engine: Facts["engine"], at: number): Promise<void> {
     for (const method of methods) {
       const measured = await method.offerings({ host, engine });
       if (measured !== null) offeredBy.set(method, measured);
     }
-    if (methods.some((method) => !offeredBy.has(method))) return;
-    const set = methods.flatMap((method) => offeredBy.get(method)!);
+    // Nothing until a method has answered: the server takes the set for what the answering methods offer, and is
+    // told which methods have not answered yet (`unable`), whose offerings it then leaves as they were.
+    if (offeredBy.size === 0) return;
+    const set = methods.flatMap((method) => offeredBy.get(method) ?? []);
     offered = { set, at };
     const said = set.map((offering) => offeringKey(offering)).join(", ") || "nothing";
     if (said !== offeredSaid) log(`This ${machine} offers: ${said}.`);
@@ -406,7 +408,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     // the limit, and a count the engine did not give is not a count below it.
     let placed: { placement: Placement } | null = null;
     if (verdict.pass) {
-      const [limit, present] = [await maxRunners(), await occupying()];
+      const [limit, present] = [await maxRunners(), await occupying(method)];
       if (present === null || present.size > limit) return decline(start, limit, present === null);
       // Before the claim as well: this machine knows its own limits, and a claim costs a GitHub
       // registration. The place chosen here is held by this launch until it ends.
@@ -513,16 +515,22 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
    * Runner ids that count towards the limit, of every method together: runners present, and launches
    * that may still make one. Null when a method cannot list what it has.
    */
-  async function occupying(): Promise<Set<string> | null> {
+  async function occupying(launching?: LaunchMethod): Promise<Set<string> | null> {
     const ids = new Set<string>();
     for (const method of methods) {
       const listed = await method.list();
-      if (listed === null) return null;
-      for (const instance of listed) ids.add(instance.runnerId || instance.containerId);
+      if (listed !== null) lastListed.set(method, new Set(listed.map((instance) => instance.runnerId || instance.containerId)));
+      // A count the method being launched with did not give is not a count below the limit. Another method that
+      // cannot answer now is counted as it last was: its runners are not forgotten, and it does not stop this one.
+      else if (methods.length === 1 || method === launching || launching === undefined) return null;
+      for (const id of lastListed.get(method) ?? []) ids.add(id);
     }
     for (const current of launches.values()) if (!current.released) ids.add(current.runnerId);
     return ids;
   }
+
+  /** What each method last listed, for counting it while it cannot answer. */
+  const lastListed = new Map<LaunchMethod, Set<string>>();
 
   /** Watches a container this process did not start, as it would one it had. */
   function adopt(container: ContainerItem, method: LaunchMethod): void {
@@ -567,14 +575,14 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   }
 
   /** Everything on this Mac that carries the mark, as the engine lists it now. */
-  async function measured(): Promise<{ inventoryOk: boolean; containers: ContainerItem[]; networks: NetworkItem[] }> {
-    let listedAll = true;
+  async function measured(): Promise<{ inventoryOk: boolean; unable?: string[]; containers: ContainerItem[]; networks: NetworkItem[] }> {
+    const unlisted: LaunchMethod[] = [];
     const containers: Instance[] = [];
     const nets: NetworkItem[] = [];
     owners.clear();
     for (const method of methods) {
       const [listed, networks] = [await method.list(), method.leftovers ? await method.leftovers() : []];
-      if (listed === null || networks === null) listedAll = false;
+      if (listed === null || networks === null) unlisted.push(method);
       for (const instance of listed ?? []) {
         if (!RUNNER_ID_PATTERN.test(instance.runnerId)) continue;
         containers.push(instance);
@@ -584,11 +592,42 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
     const whole = containers.length <= MAX_RECONCILE_ITEMS && nets.length <= MAX_RECONCILE_ITEMS;
     return {
-      inventoryOk: listedAll && whole,
+      inventoryOk: unlisted.length === 0 && whole,
+      ...(whole ? unableOf(unlisted) : {}),
       containers: containers.slice(0, MAX_RECONCILE_ITEMS),
       networks: nets.slice(0, MAX_RECONCILE_ITEMS),
     };
   }
+  /**
+   * The methods that cannot answer now, as the server is told: those that could not list what they have, and
+   * those that have never yet said what they offer. Said only when another method could answer — a worker whose
+   * every method is silent says what it always said, that its list is not to be relied on.
+   */
+  function unableOf(unlisted: readonly LaunchMethod[]): { unable?: string[] } {
+    const unable = methods.filter((method) => unlisted.includes(method) || (offered !== null && !offeredBy.has(method)));
+    noteUnable(unlisted);
+    return unable.length > 0 && unable.length < methods.length ? { unable: unable.map((method) => method.method) } : {};
+  }
+
+  /** A method that stops or starts being listable changes what the server may conclude: it is reconciled with again. */
+  let unlistedSaid: string | null = null;
+  /** The methods that could not list, at the latest look. */
+  let lastUnlisted: readonly LaunchMethod[] = [];
+  function noteUnable(unlisted: readonly LaunchMethod[]): void {
+    lastUnlisted = unlisted;
+    const said = unlisted.map((method) => method.method).join(",");
+    // A worker with one method has the engine's own verdict for this, as it always had.
+    if (methods.length > 1 && unlistedSaid !== null && said !== unlistedSaid && unlisted.length < methods.length) {
+      const fewer = said.length < unlistedSaid.length;
+      for (const method of methods) {
+        const was = unlistedSaid.split(",").includes(method.method);
+        if (was !== unlisted.includes(method)) log(was ? `${method.method}: can be listed again.` : `${method.method}: cannot be listed now; its runners are left as they are, and nothing is started with it.`);
+      }
+      owed ??= { cause: fewer ? "engine_restored" : "engine_stopped", gapMs: 0 };
+    }
+    unlistedSaid = said;
+  }
+
   /** Which method listed each instance at the last measurement: the one to wait with when it is adopted. */
   const owners = new Map<string, LaunchMethod>();
 
@@ -598,7 +637,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
    */
   async function measuredWithExits() {
     const found = await measured();
-    if (!found.inventoryOk) return found;
+    if (!found.inventoryOk && !found.unable) return found;
     const present = new Set(found.containers.map((c) => c.runnerId));
     const ending = [...launches.values()].filter((l) => l.started && !present.has(l.runnerId)).map((l) => l.exitKept);
     if (ending.length) await Promise.race([Promise.all(ending), sleep(delayMs * EXIT_KNOWN_UNITS, AbortSignal.any([signal, interrupt.signal]))]);
@@ -758,10 +797,10 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
     if (launches.has(start.id)) return;
     const limit = await maxRunners();
-    const present = await occupying();
+    const method = methodFor(start.offering);
+    const present = await occupying(method);
     // An engine that is down is for the checks to report; they come before the second look.
     if (present && !present.has(start.id) && present.size >= limit) return decline(start, limit);
-    const method = methodFor(start.offering);
     if (method === undefined) {
       // Never claimed: GitHub is not asked for a registration nothing here could use.
       log(`Start requested: ${start.name}. Checking this ${machine}...`);
@@ -818,17 +857,19 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   }
 
   /** What is really there, asked of the engine rather than remembered. */
-  async function inventory(): Promise<{ inventoryOk: boolean; runners: InventoryEntry[] }> {
-    let listedAll = true;
+  async function inventory(): Promise<{ inventoryOk: boolean; unable?: string[]; runners: InventoryEntry[] }> {
+    const unlisted: LaunchMethod[] = [];
     const found = new Set<string>();
     for (const method of methods) {
       const listed = await method.list();
-      if (listed === null) listedAll = false;
+      if (listed === null) unlisted.push(method);
       for (const instance of listed ?? []) if (RUNNER_ID_PATTERN.test(instance.runnerId)) found.add(instance.runnerId);
     }
     const runners: InventoryEntry[] = [...found].map((runnerId) => ({ runnerId, container: "running" }));
-    for (const runnerId of launches.keys()) if (!found.has(runnerId)) runners.push({ runnerId, container: "absent" });
-    return { inventoryOk: listedAll && runners.length <= MAX_INVENTORY, runners: runners.slice(0, MAX_INVENTORY) };
+    // A launch whose method cannot be listed is not said to have nothing: it may well be running.
+    for (const [runnerId, launch] of launches) if (!found.has(runnerId) && !unlisted.includes(launch.method)) runners.push({ runnerId, container: "absent" });
+    const whole = runners.length <= MAX_INVENTORY;
+    return { inventoryOk: unlisted.length === 0 && whole, ...(whole ? unableOf(unlisted) : {}), runners: runners.slice(0, MAX_INVENTORY) };
   }
 
   /** How many runners are up here now, of every method; null when one of them cannot be listed. */
@@ -926,12 +967,19 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         }
       }
 
+      const limit = await maxRunners();
+      const listed = await inventory();
+      const measuredEngine = await engine();
       const request: PollRequest = {
         workerVersion: VERSION,
         sessionId: deps.sessionId,
-        maxRunners: await maxRunners(),
-        ...(await inventory()),
-        engine: await engine(),
+        maxRunners: limit,
+        inventoryOk: listed.inventoryOk,
+        runners: listed.runners,
+        // Said after the engine was measured, which is when a method first says what it offers: a method is not
+        // named as unable in the very poll that carries its first answer.
+        ...(listed.inventoryOk || listed.unable ? unableOf(lastUnlisted) : {}),
+        engine: measuredEngine,
         ...offeringsNow(),
         ...(deps.install ? { install: deps.install } : {}),
       };

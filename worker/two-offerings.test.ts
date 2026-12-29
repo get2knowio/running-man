@@ -192,15 +192,111 @@ describe("issue #59 on the worker: two launch methods in one run loop", () => {
     await never.finish();
   });
 
-  test("a method that cannot list what it has makes the whole inventory unconfirmed: nothing is said to be gone that was not looked for", async () => {
+  test("a method that cannot list what it has is named as unable: the list stays whole for the other method, and nothing of the silent one is said to be gone", async () => {
     const w = await running(2);
-    const { fake } = w;
+    const { h, fake } = w;
+    expect((await setCapacity(h, SECOND, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), fake.instances.size === 1));
+    w.online();
+    await w.tick();
+    const [runner] = listSlotRunners(h.db, w.hostId(), SECOND);
     await until(() => w.polls.at(-1)!.inventoryOk === true);
     fake.listable = false;
-    const seen = w.polls.length;
-    await until(() => w.polls.length > seen + 1);
-    expect(w.polls.at(-1)!.inventoryOk).toBe(false);
+    await until(() => w.polls.at(-1)!.inventoryOk === false);
+    // Not whole, and why: one method, by name. Its runner is not listed and not said to be absent.
+    expect(w.polls.at(-1)!.unable).toEqual([TEST_METHOD]);
+    expect(w.polls.at(-1)!.runners).toEqual([]);
+    await until(async () => (await w.tick(), (await w.view()).offerings[1]!.capacity!.hold?.reason?.includes("cannot reach what runs this kind") === true));
+    // The runner is kept as it was last known: not ended, not lost, and its registration is still GitHub's.
+    for (let round = 0; round < 3; round++) (h.clock.advance(1000), await w.tick());
+    expect(listSlotRunners(h.db, w.hostId(), SECOND).map((r) => [r.id, r.state])).toEqual([[runner!.id, "waiting"]]);
+    expect(soleHost(h.db)!.reconcileState).toBe("complete");
+    // The other kind is not held by it.
+    expect(launchGate(h.core, soleHost(h.db)!, LINUX_ARM64)).toBeNull();
+    expect(launchGate(h.core, soleHost(h.db)!, SECOND)).toBe("method_unable");
     fake.listable = true;
+    await until(async () => (await w.tick(), launchGate(h.core, soleHost(h.db)!, SECOND) === null));
+    expect(listSlotRunners(h.db, w.hostId(), SECOND).map((r) => [r.id, r.state])).toEqual([[runner!.id, "waiting"]]);
+    expect(h.github.jitCalls).toHaveLength(1);
+    await w.finish();
+  });
+
+  test("the container engine stops while the other kind has a busy runner and an idle one: both keep going, the idle one is replaced when it ends, and the engine's return is reconciled once with no runner started twice", async () => {
+    const w = await running(3);
+    const { h, mac, fake } = w;
+    expect((await setCapacity(h, LINUX_ARM64, { enabled: true, target: 1 })).status).toBe(200);
+    expect((await setCapacity(h, SECOND, { enabled: true, target: 2 })).status).toBe(200);
+    await until(async () => (await w.tick(), w.online(), mac.containers.size === 1 && fake.instances.size === 2));
+    await w.tick();
+    const [docker] = listSlotRunners(h.db, w.hostId(), LINUX_ARM64);
+    const [busy, idle] = listSlotRunners(h.db, w.hostId(), SECOND);
+    fake.jobRunning.add(busy!.id);
+    h.github.takeJob(busy!.name);
+    await until(async () => (await w.tick(), listSlotRunners(h.db, w.hostId(), SECOND).some((r) => r.state === "busy")));
+    const registered = h.github.jitCalls.length;
+    expect(registered).toBe(3);
+
+    // The engine stops answering: every docker command fails, as with the daemon down.
+    mac.failures.set("docker", "Cannot connect to the Docker daemon. Is the docker daemon running?");
+    mac.elapse(ENGINE_EVERY_MS + 1);
+    await until(() => w.polls.at(-1)!.unable?.includes("docker-container") === true);
+    expect(w.polls.at(-1)!.inventoryOk).toBe(false);
+    // The other kind's runners are still listed, whole.
+    expect(new Set(w.polls.at(-1)!.runners.map((entry: any) => entry.runnerId))).toEqual(new Set([busy!.id, idle!.id]));
+    await until(async () => (await w.tick(), soleHost(h.db)!.reconcileState === "complete" && soleHost(h.db)!.inventory?.unable?.[0] === "docker-container"));
+    for (let round = 0; round < 3; round++) (h.clock.advance(1000), await w.tick());
+    // Both go on. The container kind's runner is neither forgotten nor declared gone: it shows as it was last known.
+    const states = () => Object.fromEntries(listSlotRunners(h.db, w.hostId()).map((r) => [r.id, r.state]));
+    expect(states()).toEqual({ [docker!.id]: "waiting", [busy!.id]: "busy", [idle!.id]: "waiting" });
+    const view = await w.view();
+    expect(view.offerings[0]!.capacity!.hold?.reason).toBeTruthy();
+    expect(view.offerings[1]!.capacity!.hold).toBeNull();
+    expect(view.offerings[1]!.capacity!.actual).toMatchObject({ busy: 1, idle: 1 });
+
+    // The idle one takes a job and ends: its replacement is started by its own method, with the engine still down.
+    fake.jobRunning.add(idle!.id);
+    h.github.takeJob(idle!.name);
+    await w.tick();
+    h.github.completeJob(idle!.name);
+    fake.jobRunning.delete(idle!.id);
+    fake.exit(idle!.id, 0);
+    await until(async () => (h.clock.advance(1000), await w.tick(), w.online(), fake.starts.length === 3));
+    expect(h.github.jitCalls).toHaveLength(registered + 1);
+    expect(mac.containers.size).toBe(1);
+
+    // The engine returns: what it has is settled in one reconciliation. Its runner is the same one, still registered once.
+    const reconciled = () => w.c.output().split("Reconciled with the server.").length - 1;
+    const before = reconciled();
+    mac.failures.delete("docker");
+    mac.elapse(ENGINE_EVERY_MS + 1);
+    await until(async () => (await w.tick(), w.polls.at(-1)!.inventoryOk === true && soleHost(h.db)!.inventory?.ok === true && launchGate(h.core, soleHost(h.db)!, LINUX_ARM64) === null));
+    for (let round = 0; round < 3; round++) (h.clock.advance(1000), await w.tick());
+    expect(reconciled()).toBe(before + 1);
+    expect(w.polls.at(-1)!.unable).toBeUndefined();
+    expect(listSlotRunners(h.db, w.hostId(), LINUX_ARM64).map((r) => [r.id, r.state])).toEqual([[docker!.id, "waiting"]]);
+    expect(states()[busy!.id]).toBe("busy");
+    expect(h.github.jitCalls).toHaveLength(registered + 1);
+    expect(mac.containers.size).toBe(1);
+    expect(fake.instances.size).toBe(2);
+    const names = [...h.github.runners.values()].map((r: any) => r.name);
+    expect(new Set(names).size).toBe(names.length);
+    await w.finish();
+  });
+
+  test("a machine with no container engine at all still says and serves its other kind", async () => {
+    const w = await running(2, (_fake, mac) => mac.failures.set("docker", "docker: command not found"), { settle: false });
+    const { h, mac, fake } = w;
+    await until(async () => (await w.tick(), soleHost(h.db)!.offeringsReportedAt !== null && launchGate(h.core, soleHost(h.db)!, SECOND) === null));
+    // Only what was measured is said; the method that never answered is named, and nothing is invented for it.
+    expect(w.polls.at(-1)!.offerings.map((o: any) => o.method)).toEqual([TEST_METHOD]);
+    expect(w.polls.at(-1)!.unable).toEqual(["docker-container"]);
+    expect((await w.view()).offerings.map((o) => o.offering)).toEqual([SECOND]);
+    expect(soleHost(h.db)!.reconcileState).toBe("complete");
+    expect((await setCapacity(h, SECOND, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), w.online(), listSlotRunners(h.db, w.hostId(), SECOND).some((r) => r.state === "waiting")));
+    expect(fake.starts).toHaveLength(1);
+    expect(mac.containers.size).toBe(0);
+    expect((await w.view()).offerings[0]!.capacity).toMatchObject({ status: "idle", hold: null });
     await w.finish();
   });
 
@@ -272,7 +368,7 @@ describe("issue #59 on the worker: two launch methods in one run loop", () => {
     await done;
   });
 
-  test("nothing is said of what the machine offers until every method has measured once; a method that cannot measure now leaves its last answer standing", async () => {
+  test("a method that cannot measure now leaves its last answer standing; one that has never answered is named as unable, and the others are said", async () => {
     const w = await running(2);
     const { fake } = w;
     // It cannot be measured for a while: the set that was said stands, and nothing is withdrawn.
@@ -283,17 +379,19 @@ describe("issue #59 on the worker: two launch methods in one run loop", () => {
     expect((await w.view()).offerings.map((o) => o.withdrawnAt)).toEqual([null, null]);
     await w.finish();
 
-    // A worker whose second method has never answered says nothing at all, rather than a set without it...
+    // A worker whose second method has never answered says what the first offers, and names the second as
+    // unable: the server leaves whatever that one offered before as it was, and withdraws nothing.
     const silent = await running(2, (method) => (method.offered = null), { settle: false });
-    await until(() => silent.polls.length >= 3);
-    expect(silent.polls.every((poll) => poll.offerings === undefined)).toBe(true);
-    expect(soleHost(silent.h.db)!.offeringsReportedAt).toBeNull();
+    await until(() => silent.polls.at(-1)?.offerings !== undefined);
+    expect(silent.polls.at(-1)!.offerings.map((o: any) => o.method)).toEqual(["docker-container"]);
+    expect(silent.polls.at(-1)!.unable).toEqual([TEST_METHOD]);
     // ...and says the whole set once it has.
     silent.fake.offered = true;
     // What a machine offers is measured with its engine, every thirty seconds of the machine's own time.
     silent.mac.elapse(ENGINE_EVERY_MS + 1);
-    await until(() => silent.polls.at(-1)!.offerings !== undefined);
+    await until(() => silent.polls.at(-1)!.offerings.length === 2);
     expect(silent.polls.at(-1)!.offerings.map((o: any) => o.method)).toEqual(["docker-container", TEST_METHOD]);
+    expect(silent.polls.at(-1)!.unable).toBeUndefined();
     await silent.finish();
   });
 
