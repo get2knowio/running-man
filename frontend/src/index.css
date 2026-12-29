@@ -381,6 +381,7 @@ details[open] > .target-row { background: var(--surface-2); border-bottom: 1px s
 .serve-account legend { padding: 0 4px; font-size: 12px; font-weight: 650; }
 /* Where a runner's job comes from, or what it is registered for: one column, no wider than a repository's name needs. */
 /* A host's name is never broken inside: whole on one line, cut with an ellipsis (and a title) past 160 px. */
+.runner-host .runner-kind { color: var(--ink-2); font-size: 11.5px; }
 .runner-host span { display: block; max-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .runner-for { max-width: 220px; }
 .runner-for-line { display: block; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

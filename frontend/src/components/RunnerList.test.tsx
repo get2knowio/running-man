@@ -81,6 +81,20 @@ describe('RunnerList', () => {
     expect(screen.queryByText(/is replaced while/)).toBeNull()
   })
 
+  it('says which kind a runner is only where its host has several kinds', () => {
+    const vm = x64Offering({ offering: 'macos/arm64/tart-vm', os: 'macos', arch: 'arm64', method: 'tart-vm' })
+    const two = hostView({ id: 'host_2', name: 'studio', offerings: [hostView().offerings[0]!, vm] })
+    show(
+      [
+        runnerView({ id: 'a', name: 'rm-a', hostId: 'host_1', hostName: 'Build Mac' }),
+        runnerView({ id: 'b', name: 'rm-b', hostId: 'host_2', hostName: 'studio' }),
+        runnerView({ id: 'c', name: 'rm-c', hostId: 'host_2', hostName: 'studio', offering: 'macos/arm64/tart-vm' }),
+      ],
+      { hosts: [hostView(), two] },
+    )
+    expect(rows().map((row) => row.querySelector('.runner-host')!.textContent)).toEqual(['Build Mac', 'studioDocker', 'studioVM'])
+  })
+
   it('names the host of each runner', () => {
     show([runnerView(), runnerView({ id: 'rnr_2', name: 'rm-rack-01-zzz999', hostId: 'host_2', hostName: 'rack-01', offering: 'linux/x64/docker-container' })])
     expect(screen.getByRole('columnheader', { name: 'Host' })).toBeInTheDocument()
