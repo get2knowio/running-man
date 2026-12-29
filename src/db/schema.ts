@@ -612,6 +612,7 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
       ticks INTEGER NOT NULL DEFAULT 0,
       waiting_n INTEGER NOT NULL DEFAULT 0,
       waiting_sum INTEGER NOT NULL DEFAULT 0,
+      busy_max INTEGER NOT NULL DEFAULT 0,
       waiting_max INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (tier, at)
     ) WITHOUT ROWID`,

@@ -185,7 +185,11 @@ export interface ActivityView {
   points: number;
   generatedAt: number;
   minWorker: string;
-  /** Sums over the hosts, per point; `waiting` is jobs queued for self-hosted runners in the served repositories, null where the server did not know. */
-  fleet: Record<"slots" | "busy" | "idle" | "starting" | "waiting" | "waitingPeak", Series>;
+  /**
+   * Sums over the hosts, per point; `busyPeak` the most runners busy at once over all hosts (the sum of the hosts' own
+   * peaks would overstate it: they need not coincide). `waiting` is jobs queued for self-hosted runners in the served
+   * repositories, null where the server did not know.
+   */
+  fleet: Record<"slots" | "busy" | "busyPeak" | "idle" | "starting" | "waiting" | "waitingPeak", Series>;
   hosts: ActivityHostView[];
 }

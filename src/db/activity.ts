@@ -46,14 +46,14 @@ export function addHostSample(db: Database, hostId: string, sample: ParsedSample
   }
 }
 
-/** Jobs waiting at one tick; `null` when the server did not know. */
-export function addFleetState(db: Database, waiting: number | null, at: number): void {
+/** The fleet at one tick: runners busy at once over every host, and jobs waiting (`null` when the server did not know). */
+export function addFleetState(db: Database, waiting: number | null, busy: number, at: number): void {
   for (const tier of TIERS) {
     db.run(
-      `INSERT INTO activity_fleet (tier, at, ticks, waiting_n, waiting_sum, waiting_max) VALUES (?1, ?2, 1, ?3, ?4, ?4)
-       ON CONFLICT (tier, at) DO UPDATE SET ticks = ticks + 1, waiting_n = waiting_n + excluded.waiting_n,
+      `INSERT INTO activity_fleet (tier, at, ticks, busy_max, waiting_n, waiting_sum, waiting_max) VALUES (?1, ?2, 1, ?5, ?3, ?4, ?4)
+       ON CONFLICT (tier, at) DO UPDATE SET ticks = ticks + 1, busy_max = MAX(busy_max, excluded.busy_max), waiting_n = waiting_n + excluded.waiting_n,
          waiting_sum = waiting_sum + excluded.waiting_sum, waiting_max = MAX(waiting_max, excluded.waiting_max)`,
-      [tier.id, bucketOf(at, tier.bucketMs), waiting === null ? 0 : 1, waiting ?? 0]
+      [tier.id, bucketOf(at, tier.bucketMs), waiting === null ? 0 : 1, waiting ?? 0, busy]
     );
   }
 }
@@ -159,6 +159,7 @@ export function listPoints(db: Database, tier: Tier, from: number, to: number): 
 
 export interface FleetRow {
   at: number;
+  busyMax: number;
   waitingN: number;
   waitingSum: number;
   waitingMax: number;
@@ -168,7 +169,7 @@ export function listFleet(db: Database, tier: Tier, from: number, to: number): F
   return db
     .query<any, [number, number, number]>("SELECT * FROM activity_fleet WHERE tier = ? AND at >= ? AND at < ? ORDER BY at")
     .all(tier.id, from, to)
-    .map((row) => ({ at: row.at, waitingN: row.waiting_n, waitingSum: row.waiting_sum, waitingMax: row.waiting_max }));
+    .map((row) => ({ at: row.at, busyMax: row.busy_max, waitingN: row.waiting_n, waitingSum: row.waiting_sum, waitingMax: row.waiting_max }));
 }
 
 /** Deletes what each resolution no longer keeps, and what is known of hosts that are no longer paired. */

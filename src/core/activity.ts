@@ -87,7 +87,7 @@ export function recordFleetState(core: Core): void {
         now
       );
     }
-    addFleetState(core.db, waitingJobs(core), now);
+    addFleetState(core.db, waitingJobs(core), runners.filter((runner) => runner.state === "busy").length, now);
     if (core.activity.prunedAt === null || now - core.activity.prunedAt >= PRUNE_EVERY_MS) {
       core.activity.prunedAt = now;
       pruneActivity(core.db, now);
@@ -114,7 +114,7 @@ export function buildActivity(core: Core, window: ActivityWindow, after: number 
   const rows = new Map<string, PointRow[]>();
   for (const row of listPoints(core.db, tier, from, end)) rows.set(row.hostId, [...(rows.get(row.hostId) ?? []), row]);
 
-  const fleet: ActivityView["fleet"] = { slots: empty(), busy: empty(), idle: empty(), starting: empty(), waiting: empty(), waitingPeak: empty() };
+  const fleet: ActivityView["fleet"] = { slots: empty(), busy: empty(), idle: empty(), starting: empty(), busyPeak: empty(), waiting: empty(), waitingPeak: empty() };
   const add = (series: Series, i: number, value: number) => (series[i] = round((series[i] ?? 0) + value));
 
   const hosts: ActivityHostView[] = listActiveHosts(core.db).map((host) => {
@@ -166,6 +166,7 @@ export function buildActivity(core: Core, window: ActivityWindow, after: number 
     };
   });
   for (const row of listFleet(core.db, tier, from, end)) {
+    fleet.busyPeak[index(row.at)] = row.busyMax;
     if (row.waitingN === 0) continue;
     fleet.waiting[index(row.at)] = round(row.waitingSum / row.waitingN);
     fleet.waitingPeak[index(row.at)] = row.waitingMax;

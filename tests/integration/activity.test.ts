@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import type { ActivityView } from "../../shared/activity";
 import { parseActivity, TIERS } from "../../shared/activity";
 import { recordActivityReport, recordFleetState, waitingJobs } from "../../src/core/activity";
+import { addFleetState, addHostState } from "../../src/db/activity";
 import { upsertJob, type ListedJob } from "../../src/db/jobs";
 import { bringUp, createHarness, enable, pairHosts, pollMac, selectRepo, type Harness } from "../support";
 
@@ -124,6 +125,25 @@ describe("what a host measured of itself", () => {
 });
 
 describe("the server's own record", () => {
+  test("the most runners busy at once over the fleet is kept as such: two hosts busy one after the other is one at once, not the sum of their peaks", async () => {
+    const { h, hosts } = await fleet(["mac", "linux-x64"]);
+    const [a, b] = hosts as [(typeof hosts)[0], (typeof hosts)[0]];
+    const state = (hostId: string, busy: number) => ({ hostId, inContact: true, slots: 1, busy, idle: 1 - busy, starting: 0 });
+    const now = h.clock.now();
+    // Two ticks of one five-minute point: first one host busy, then the other.
+    for (const [at, first, second] of [[now, 1, 0], [now + STEP, 0, 1]] as const) {
+      addHostState(h.db, state(a.hostId, first), at);
+      addHostState(h.db, state(b.hostId, second), at);
+      addFleetState(h.db, null, first + second, at);
+    }
+    h.clock.advance(STEP);
+    const day = await activity(h, "window=24h");
+    expect([host(day, a.hostId).series.busyPeak.at(-1), host(day, b.hostId).series.busyPeak.at(-1)]).toEqual([1, 1]);
+    expect(day.fleet.busyPeak.at(-1)).toBe(1);
+    // In the hour's view each is its own point.
+    expect(recorded((await activity(h)).fleet.busyPeak)).toEqual([1, 1]);
+  });
+
   test("each point holds how many runners a host had busy, idle and starting, of how many slots, and whether it was in contact", async () => {
     const { h, hosts } = await fleet(["mac", "linux-x64"]);
     const [mac, linux] = hosts as [(typeof hosts)[0], (typeof hosts)[0]];
@@ -143,7 +163,7 @@ describe("the server's own record", () => {
     expect(at(host(view, mac.hostId).series.contact)).toBe(1);
     expect(at(host(view, linux.hostId).series.busy)).toBe(0);
     // The fleet is the sum of its hosts.
-    expect([at(view.fleet.slots), at(view.fleet.busy)]).toEqual([3, 1]);
+    expect([at(view.fleet.slots), at(view.fleet.busy), at(view.fleet.busyPeak)]).toEqual([3, 1, 1]);
     expect(at(view.fleet.idle)! + at(view.fleet.starting)!).toBe(at(host(view, mac.hostId).series.idle)! + at(host(view, mac.hostId).series.starting)!);
 
     // The Linux host goes quiet: it is out of contact, which is not the same as idle or as zero load.
