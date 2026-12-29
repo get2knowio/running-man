@@ -83,7 +83,10 @@ export function hostsReached(core: Pick<Core, "db">, labels: readonly string[]):
 export const connectedRepo = (core: Core) => (core.credentials.status().installed ? getSettings(core.db).repo : null);
 
 export function stateFrom(settings: CloudSettings, core: Core, now = core.clock.now()): DerivedState {
-  return deriveState({ ...settings, now }, ownSetsOf(core), listDestinations(core.db));
+  // What the access monitor already knows is not waited for: a repository its App cannot see has no reading that stands,
+  // whether or not the variable has been asked for since (after a restart it is the pool that asks about the repository first).
+  const gone = core.access.refusal() === "repo_unavailable";
+  return deriveState({ ...settings, ...(gone ? { readingOk: false, readingError: "repository_gone" } : {}), now }, ownSetsOf(core), listDestinations(core.db));
 }
 
 export const currentState = (core: Core): DerivedState => stateFrom(getCloudSettings(core.db), core);

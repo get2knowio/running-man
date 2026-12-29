@@ -17,6 +17,20 @@ const OS: Record<string, string> = { linux: 'Linux', macos: 'macOS', windows: 'W
 const ARCH: Record<string, string> = { arm64: 'ARM64', x64: 'x64' }
 const METHOD: Record<string, string> = { 'docker-container': 'in a container', 'tart-vm': 'in a virtual machine' }
 
+const MANY: Record<string, string> = { 'docker-container': 'Docker', 'tart-vm': 'VM' }
+
+/**
+ * What a host's runners are, for its row: "Linux ARM64 Docker", a Linux runner in a Docker container. The row used to give the machine's own system
+ * alone, so a Mac read as offering macOS runners when every runner on it is a Linux container (0.8.3). An offering
+ * this release cannot start, or one the host no longer reports, is not what it runs.
+ */
+export const hostRuns = (host: Pick<HostView, 'offerings'>): string => {
+  const kinds = host.offerings
+    .filter((offering) => offering.known && offering.withdrawnAt === null)
+    .map((offering) => `${OS[offering.os] ?? offering.os} ${ARCH[offering.arch] ?? offering.arch} ${MANY[offering.method] ?? offering.method}`)
+  return kinds.length > 0 ? [...new Set(kinds)].join(', ') : 'no runners offered'
+}
+
 /** "Linux ARM64 in a container", from what the host measured. */
 export const offeringTitle = (offering: Pick<OfferingView, 'os' | 'arch' | 'method'>): string =>
   `${OS[offering.os] ?? offering.os} ${ARCH[offering.arch] ?? offering.arch} ${METHOD[offering.method] ?? `by ${offering.method}`}`

@@ -74,7 +74,7 @@ export interface InterruptionView {
 
 export type RunnerDisplay = "starting" | "idle" | "busy" | "draining" | "offline" | "failed" | "finished";
 export type StartCause = "operator" | "fill" | "replacement";
-import type { TargetState } from "./targets";
+import type { GroupMoveState, TargetState } from "./targets";
 
 export type RetireReason =
   | "capacity_reduced"
@@ -421,6 +421,14 @@ export interface TargetView {
   group: { id: number; name: string } | null;
   /** Why an organization's repository is served on its own rather than from a group. */
   fallback: "group_refused" | "permission_missing" | null;
+  /**
+   * Set where this repository, with the organization's other repositories served on their own, can be moved
+   * into the organization's runner group (0.8.2): whether that can be asked for now, which repositories would
+   * move, and the group they would join when it exists already. Null where it does not apply.
+   */
+  groupMove?: { state: GroupMoveState; repositories: string[]; group: string | null } | null;
+  /** For a row that serves nothing any more: the repository it served, and whether that one is in the organization's group now. */
+  was?: { repository: string; movedToGroup: boolean } | null;
   state: TargetState;
   label: string;
   /** One short line when something needs saying; the rest is behind More. */

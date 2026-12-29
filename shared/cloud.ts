@@ -140,7 +140,11 @@ export function deriveState(
       ? null
       : stateOfValue(reading.goodPresent === true, reading.goodValue, reading.goodTruncated, ownSets, destinations);
   if (reading.readingAccess === "none") return { kind: "unknown", reason: "permission", lastKnown, stale: true };
-  if (reading.goodAt === null || lastKnown === null || reading.now - reading.goodAt > UNKNOWN_AFTER_MS) {
+  // GitHub said the repository itself is out of its App's reach (0.8.2): an earlier reading is then not a reading that
+  // merely grew old, which stands for five minutes while GitHub is asked again. It describes a repository that can no
+  // longer be read at all, so the state is not known at once, and the earlier reading is shown as the earlier one.
+  const gone = !reading.readingOk && reading.readingError === "repository_gone";
+  if (reading.goodAt === null || lastKnown === null || gone || reading.now - reading.goodAt > UNKNOWN_AFTER_MS) {
     const reason =
       !reading.readingOk && reading.readingError && UNKNOWN_REASONS.includes(reading.readingError)
         ? (reading.readingError as UnknownReason)

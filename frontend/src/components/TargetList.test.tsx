@@ -6,6 +6,7 @@ import type { apiFetch } from '../api/client'
 import { runnerView, snapshot } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import RunnerList from './RunnerList'
+import ServeDialog from './ServeDialog'
 import TargetList from './TargetList'
 
 afterEach(cleanup)
@@ -90,7 +91,7 @@ describe('the accounts served', () => {
     expect(row.querySelector('summary')).toHaveTextContent('App cannot see it')
     expect(within(row).getByRole('alert')).toHaveTextContent('Its GitHub App cannot see this repository. Give the App access to it, or choose repositories it can reach.')
     expect(within(row).queryByText(/unreachable|waiting for GitHub/i)).toBeNull()
-    expect(within(row).getByRole('link', { name: 'Change the primary repository' })).toHaveAttribute('href', '/settings')
+    expect(within(row).getByRole('link', { name: 'Change the primary repository' })).toHaveAttribute('href', '/settings#primary-repository')
     fireEvent.click(within(row).getByRole('button', { name: 'Choose repositories' }))
     expect(await screen.findByRole('dialog', { name: 'Repositories to serve' })).toBeInTheDocument()
   })
@@ -116,7 +117,7 @@ describe('the accounts served', () => {
       expect(row).toHaveTextContent('An App installed on acme cannot be given access to a repository of pat.')
       expect(row).toHaveTextContent('add its repositories with Choose repositories, make one of them the primary repository in Settings, then untick pat/tools under Choose repositories.')
       expect(within(row).getByRole('button', { name: 'Choose repositories' })).toBeInTheDocument()
-      expect(within(row).getByRole('link', { name: 'Change the primary repository' })).toHaveAttribute('href', '/settings')
+      expect(within(row).getByRole('link', { name: 'Change the primary repository' })).toHaveAttribute('href', '/settings#primary-repository')
     })
 
     it('once another repository is the primary one, the way out is to untick it: it is listed although its App cannot see it', async () => {
@@ -275,5 +276,149 @@ describe('which account a runner serves', () => {
   it('is left out while only the one repository is served, as before', () => {
     list([target()], [runnerView({ target: { id: 'tgt_1', account: 'octo', kind: 'repository', repository: 'octo/private-repo' } })])
     expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).not.toContain('Serves')
+  })
+})
+
+// 0.8.2: the primary repository's row always leads to where it is changed, and an organization's repositories
+// that are served on their own say why, what to do, and offer the move into one runner group.
+describe('the primary repository and the runner group of its organization', () => {
+  const octo = (overrides: Partial<TargetView> = {}) => target({ accountType: 'Organization', ...overrides })
+  const second = (overrides: Partial<TargetView> = {}) =>
+    target({ id: 'tgt_2', accountType: 'Organization', primary: false, repositories: [{ id: 3, fullName: 'octo/second', primary: false }], fallback: 'permission_missing', ...overrides })
+  const both = ['octo/private-repo', 'octo/second']
+
+  it('says on the primary repository\'s row, whatever its state, where the primary repository is changed; no other row does', () => {
+    show([target(), acme()])
+    const [primary, other] = rows()
+    expect(within(primary!).getByRole('link', { name: 'Change the primary repository' })).toHaveAttribute('href', '/settings#primary-repository')
+    expect(primary).toHaveTextContent('octo/private-repo is the primary repository: the cloud switch, the budgets, reported spend and the heartbeat act on it. Choosing another one moves no runner.')
+    expect(within(other!).queryByRole('link', { name: 'Change the primary repository' })).toBeNull()
+    expect(other).not.toHaveTextContent('is the primary repository')
+  })
+
+  it('a group that holds the primary repository names it, and says its runners are the group\'s', () => {
+    show([acme({ account: 'octo', primary: true, repositories: [{ id: 1, fullName: 'octo/private-repo', primary: true }, { id: 3, fullName: 'octo/second', primary: false }] })])
+    const row = rows()[0]!
+    expect(row.querySelector('summary')).toHaveTextContent('octoorganization groupprivate-repoprimary, second')
+    expect(within(row).getByRole('link', { name: 'Change the primary repository' })).toHaveAttribute('href', '/settings#primary-repository')
+    expect(row).toHaveTextContent('octo/private-repo is the primary repository')
+    expect(row).toHaveTextContent('Its runners are the group’s, like those of the other repositories here.')
+  })
+
+  it('choosing a further repository of the organization says, before saving, that the one served on its own joins the group with it', async () => {
+    const fake = server({
+      'GET /api/github/repos': [
+        { id: 1, fullName: 'octo/private-repo', installationId: 7, account: 'octo', served: true, primary: true },
+        { id: 3, fullName: 'octo/second', installationId: 7, account: 'octo' },
+        { id: 21, fullName: 'acme/api', installationId: 20, account: 'acme' },
+      ],
+    })
+    render(
+      <WithState initial={snapshot({ targets: [octo()] })}>
+        <ServeDialog onClose={() => {}} request={fake.request} />
+      </WithState>,
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Repositories to serve' })
+    // Nothing ticked yet, and a repository of another account says nothing about octo.
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: /acme\/api/ }))
+    expect(dialog).not.toHaveTextContent('runner group')
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /octo\/second/ }))
+    expect(dialog).toHaveTextContent('octo: octo/private-repo is served on its own now. If GitHub lets the App create a runner group there, it joins the organization’s runner group together with what you add, the primary repository like any other')
+    expect(dialog).toHaveTextContent('idle runners registered for that repository alone are exchanged for runners of the group, and a running job finishes first.')
+    expect(dialog).toHaveTextContent('If GitHub does not, each repository is served on its own and its row says why.')
+  })
+
+  it('while the permission is missing: says that it is served on its own, why, what to do and where, and offers nothing to press yet', () => {
+    const move = { state: 'permission_missing' as const, repositories: both, group: null }
+    show([octo({ groupMove: move }), second({ groupMove: move })])
+    for (const row of rows()) {
+      const said = within(row).getByRole('group', { name: 'Runner group for octo' })
+      expect(said).toHaveTextContent('Served on its own, not from a runner group.')
+      expect(said).toHaveTextContent('The GitHub App lacks the organization permission “Self-hosted runners: Read and write” on octo')
+      expect(said).toHaveTextContent('an owner of octo grants it in GitHub')
+      expect(within(said).getByRole('link', { name: 'Settings → GitHub App installations' })).toHaveAttribute('href', '/settings')
+      expect(said).toHaveTextContent('once the permission is there, this row offers “Move to a runner group”')
+      expect(within(row).queryByRole('button', { name: /runner group/ })).toBeNull()
+    }
+  })
+
+  it('once the permission is granted: the missing-permission notice is gone, and the move is offered with what it does, done only on a second press', async () => {
+    const move = { state: 'ready' as const, repositories: both, group: null }
+    const after = snapshot({ targets: [acme({ account: 'octo', primary: true })] })
+    const fake = server({ 'POST /api/targets/tgt_2/group/move': { moved: [], snapshot: after } })
+    show([octo({ groupMove: move }), second({ groupMove: move })], {}, fake.request)
+    // Two repositories of one organization are one account.
+    expect(screen.getByRole('heading', { name: 'Serving 2 repositories of 1 account' })).toBeInTheDocument()
+    // Both rows say it, the primary repository's too, though the reason was written on the other.
+    for (const each of rows()) {
+      expect(each).not.toHaveTextContent('lacks the organization permission')
+      expect(each).toHaveTextContent('octo has granted the permission “Self-hosted runners: Read and write”. octo/private-repo and octo/second can be served from one runner group of octo')
+    }
+    const row = rows()[1]!
+    fireEvent.click(within(row).getByRole('button', { name: 'Move to a runner group' }))
+    expect(fake.calls).toHaveLength(0)
+    const asked = within(row).getByRole('alertdialog', { name: 'Move to a runner group' })
+    expect(asked).toHaveTextContent('This creates one runner group in octo, restricted to exactly octo/private-repo and octo/second and closed to public repositories.')
+    expect(asked).toHaveTextContent('the idle runners of these repositories are withdrawn and runners of the group take their place')
+    expect(asked).toHaveTextContent('A job in progress is not touched: it finishes on the runner that has it.')
+    expect(asked).toHaveTextContent('The group takes the largest minimum and the smallest maximum these rows have.')
+    expect(asked).toHaveTextContent('If GitHub refuses, everything stays as it is.')
+    fireEvent.click(within(asked).getByRole('button', { name: 'Move now' }))
+    await waitFor(() => expect(fake.calls).toEqual([{ path: '/api/targets/tgt_2/group/move', method: 'POST', body: undefined }]))
+    // What the server answered is shown: one row, the group.
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    expect(rows()[0]!.querySelector('summary')).toHaveTextContent('organization group')
+  })
+
+  it('Cancel moves nothing', () => {
+    const move = { state: 'ready' as const, repositories: both, group: null }
+    const fake = server()
+    show([octo({ groupMove: move }), second({ groupMove: move })], {}, fake.request)
+    const row = rows()[0]!
+    fireEvent.click(within(row).getByRole('button', { name: 'Move to a runner group' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Cancel' }))
+    expect(within(row).queryByRole('alertdialog')).toBeNull()
+    expect(fake.calls).toHaveLength(0)
+  })
+
+  it('where GitHub refused a group: says so and offers to try again; a refusal is shown on the row', async () => {
+    const { ApiError } = await import('../api/client')
+    const move = { state: 'group_refused' as const, repositories: both, group: null }
+    const fake = server({ 'POST /api/targets/tgt_2/group/move': new ApiError(409, 'group_refused', 'GitHub refused to create a runner group in octo. Nothing was changed: its repositories are served on their own as before.') })
+    show([octo({ groupMove: move }), second({ fallback: 'group_refused', groupMove: move })], {}, fake.request)
+    const row = rows()[1]!
+    expect(row).toHaveTextContent('GitHub refused to create a runner group in octo when it was asked')
+    fireEvent.click(within(row).getByRole('button', { name: 'Try a runner group again' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Move now' }))
+    expect(await within(row).findByRole('alert')).toHaveTextContent('GitHub refused to create a runner group in octo. Nothing was changed')
+    expect(rows()).toHaveLength(2)
+  })
+
+  it('a primary repository beside its organization\'s group is offered the group that exists', () => {
+    show([octo({ groupMove: { state: 'ready', repositories: ['octo/private-repo'], group: 'running-man-ab12' } }), acme({ account: 'octo' })])
+    const row = rows()[0]!
+    expect(row).toHaveTextContent('Other repositories of octo are served from its runner group running-man-ab12. octo/private-repo can join it.')
+    fireEvent.click(within(row).getByRole('button', { name: 'Move to a runner group' }))
+    expect(within(row).getByRole('alertdialog')).toHaveTextContent('This adds octo/private-repo to the runner group running-man-ab12 of octo')
+    expect(within(row).getByRole('alertdialog')).toHaveTextContent('The group keeps its own minimum and maximum.')
+  })
+
+  it('a row whose repository moved into the group says so until it goes, and still names the repository', () => {
+    show([
+      octo({ state: 'removing', label: 'Removing', primary: false, repositories: [], was: { repository: 'octo/private-repo', movedToGroup: true }, line: 'Its repository is served from the organization\'s runner group now.' }),
+      acme({ account: 'octo' }),
+    ])
+    const row = rows()[0]!
+    expect(row.querySelector('summary')).toHaveTextContent('octorepositoryprivate-repo')
+    expect(row).toHaveTextContent('Its repository is served from the organization\'s runner group now.')
+    expect(within(row).queryByRole('link', { name: 'Change the primary repository' })).toBeNull()
+    // Nothing about a row on its way out can be changed, so nothing is offered on it.
+    expect(within(row).queryByRole('button', { name: /Pause|Resume|Save/ })).toBeNull()
+    expect(within(rows()[1]!).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
+  })
+
+  it('a personal account, and an organization of which one repository is served, are offered nothing', () => {
+    show([target(), octo({ id: 'tgt_9', groupMove: null })])
+    for (const row of rows()) expect(within(row).queryByRole('group', { name: /Runner group for/ })).toBeNull()
   })
 })

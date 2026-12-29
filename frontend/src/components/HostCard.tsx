@@ -6,7 +6,7 @@ import { useAppState } from '../context/appStateStore'
 import ConfirmDialog from './ConfirmDialog'
 import CountsPanel from './CountsPanel'
 import { formatTime } from './format'
-import { hostNoun, hostOs, hostOsNote } from './hostText'
+import { hostNoun, hostOs, hostOsNote, hostRuns } from './hostText'
 import More from './More'
 import OfferingRow from './OfferingRow'
 import RecoveryCard from './RecoveryCard'
@@ -121,7 +121,7 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
         <summary className="host-row">
           <span className="host-caret" aria-hidden="true" />
           <h2 id={titleId} className="host-name" title={host.name}>{host.name}</h2>
-          <span className="host-kind"><span className="sr-only">Runner host · </span>{KIND[host.kind]} · {hostOs(host)} · {host.architecture.value || 'arch not reported'}</span>
+          <span className="host-kind" title={`${hostRuns(host)} · on ${hostOs(host)} · ${KIND[host.kind]}`}><span className="sr-only">Runs </span>{hostRuns(host)} · on {hostOs(host)}{host.kind === 'built_in' ? ' · built in' : ''}<span className="sr-only"> · {KIND[host.kind]}</span></span>
           <span className="host-labels" title={[host.deploymentLabel, ...host.extraLabels].join(', ')}>
             <span className="sr-only">label </span><span className="mono">{host.deploymentLabel}</span>
             {host.extraLabels.length > 0 && <> <span className="sr-only">· extra labels </span>+ <span className="mono">{host.extraLabels.join(', ')}</span></>}

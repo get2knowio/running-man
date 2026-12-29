@@ -170,6 +170,14 @@ describe('Settings with the cloud sections', () => {
     expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(1)
   })
 
+  it('opened from the dashboard\'s "Change the primary repository": the control is the heading that takes the focus', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (path) => answers()(path as string))
+    render(<WithState initial={snapshot()} at="/settings#primary-repository"><Settings /></WithState>)
+    const heading = await screen.findByRole('heading', { name: 'Primary repository' })
+    expect(heading).toHaveAttribute('id', 'primary-repository')
+    await waitFor(() => expect(heading).toHaveFocus())
+  })
+
   it('shows each repository under its account, and names the installation only when the choice is on another one', async () => {
     await showAll()
     const picker = screen.getByRole('combobox', { name: /Private repository/ })

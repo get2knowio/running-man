@@ -7,6 +7,7 @@
 | Acceptance report, increment A — two Apps, an organization target, a personal-account target, two hosts | [acceptance-report-a.md](./acceptance-report-a.md) | Every row **LIVE VALIDATION PENDING** |
 | Acceptance reports, increments B and D | written when each is planned | not yet written |
 | A first target whose account is not its repository's owner (0.8.1): reported by an operator, not verified by us | [owner-mismatch-0.8.1.md](./owner-mismatch-0.8.1.md) | Reported; simulated fix; live re-check **LIVE VALIDATION PENDING** |
+| An organization left served repository by repository after its permission was granted (0.8.2): reported by the operator, not verified by us | [group-move-0.8.2.md](./group-move-0.8.2.md) | Reported; simulated; live re-check **LIVE VALIDATION PENDING** |
 | Procedure | [quickstart.md](../quickstart.md) section B | — |
 | Upgrade from 0.6.1; a 0.6.1 worker unchanged | A-01, A-02 | **LIVE VALIDATION PENDING** |
 | A second App beside the first | A-03 | **LIVE VALIDATION PENDING** |
@@ -39,6 +40,7 @@ Kept here so that nobody mistakes the design's confidence for knowledge. Sources
 - That a waiting job is listed soon enough, with its labels, for capacity to follow it within the stated delay. **A-27.**
 - That withdrawing an idle runner and registering another a few times a minute is not throttled or penalised. **A-28.**
 - That GitHub answers 401, 403 or 404 (and not a rate limit) when an App lists the runners of a repository or organization it cannot see: "App cannot see it" rests on it. Reported once by an operator as "Not Found"; not observed by us. If it is otherwise, such a target reads "No answer" instead, and is still asked about with a growing delay. **LIVE VALIDATION PENDING.**
+- That a permission granted to an installation after the fact shows in the list of the App's installations within minutes, under the key the design expects, without a new token being asked for: the offer of the move (0.8.2) rests on it. If it is otherwise the rows go on saying the permission is missing, and nothing is moved. **G-03** of [group-move-0.8.2.md](./group-move-0.8.2.md).
 - That an existing organization-owned App can gain the organization permission and that the grant reads back under the key the design expects. **A-04.**
 
 ## When a run is made

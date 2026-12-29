@@ -64,6 +64,12 @@ export default function ServeDialog({ onClose, request = apiFetch }: { onClose: 
   const add = (repos ?? []).filter((repo) => !repo.served && ticked.has(repo.id))
   const remove = (repos ?? []).filter((repo) => repo.served && !ticked.has(repo.id))
   const accounts = [...new Set((repos ?? []).map((repo) => repo.account))]
+  // An organization's repositories that are served on their own join the runner group a further repository gets (0.8.2).
+  const joining = (snapshot?.targets ?? []).filter(
+    (target) => target.kind === 'repository' && target.accountType === 'Organization' && !target.through && !target.paused && target.repositories.length > 0 &&
+      add.some((repo) => repo.account.toLowerCase() === target.account.toLowerCase()) && !remove.some((repo) => repo.id === target.repositories[0]!.id),
+  )
+  const hasGroup = joining.length > 0 && joining.every((target) => (snapshot?.targets ?? []).some((other) => other.kind === 'organization' && other.account.toLowerCase() === target.account.toLowerCase()))
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -123,6 +129,15 @@ export default function ServeDialog({ onClose, request = apiFetch }: { onClose: 
         {remove.length > 0 && (
           <p className="message message-warning message-flush">
             Stops serving {remove.map((repo) => repo.fullName).join(', ')}: idle runners are withdrawn, a running job finishes first.
+          </p>
+        )}
+        {joining.length > 0 && (
+          <p className="message message-info message-flush">
+            {[...new Set(joining.map((target) => target.account))].join(', ')}: {joining.map((target) => target.repositories[0]!.fullName).join(', ')}{' '}
+            {joining.length === 1 ? 'is' : 'are'} served on {joining.length === 1 ? 'its' : 'their'} own now. {hasGroup ? 'With what you add,' : 'If GitHub lets the App create a runner group there,'}{' '}
+            {joining.length === 1 ? 'it joins' : 'they join'} the organization’s runner group{hasGroup ? '' : ' together with what you add'}, the primary repository like any other: idle runners registered for{' '}
+            {joining.length === 1 ? 'that repository' : 'those repositories'} alone are exchanged for runners of the group, and a running job finishes first.
+            {!hasGroup && ' If GitHub does not, each repository is served on its own and its row says why.'}
           </p>
         )}
         <p className="note">

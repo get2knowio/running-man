@@ -121,3 +121,23 @@ export const MAX_BOUNDS = { least: 1, most: 8 } as const;
 export const isValidMin = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= MIN_BOUNDS.least && (value as number) <= MIN_BOUNDS.most;
 export const isValidMax = (value: unknown): value is number | null =>
   value === null || (Number.isInteger(value) && (value as number) >= MAX_BOUNDS.least && (value as number) <= MAX_BOUNDS.most);
+
+/**
+ * The minimum and maximum of a runner group made of repositories that were served on their own (0.8.2).
+ * The stricter of what was set: the smallest maximum anybody gave (none when nobody gave one), and the
+ * largest minimum, lowered to that maximum if need be. Several repositories that each kept one runner
+ * ready share one, since one runner of the group can take a job of any of them.
+ */
+export function mergedLimits(rows: ReadonlyArray<{ min: number; max: number | null }>): { min: number; max: number | null } {
+  const given = rows.flatMap((row) => (row.max === null ? [] : [row.max]));
+  const max = given.length ? Math.min(...given) : null;
+  const min = Math.max(0, ...rows.map((row) => row.min));
+  return { min: max === null ? min : Math.min(min, max), max };
+}
+
+/**
+ * Whether a repository of an organization that is served on its own can join the organization's runner group (0.8.2):
+ * `ready` — the group exists or can be asked for; `permission_missing` — the organization has not granted the
+ * permission as far as GitHub last said; `group_refused` — GitHub refused to create a group there, and may be asked again.
+ */
+export type GroupMoveState = "ready" | "permission_missing" | "group_refused";

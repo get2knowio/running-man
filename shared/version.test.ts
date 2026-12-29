@@ -3,7 +3,7 @@ import { MIN_RECONCILING_WORKER, MIN_SELF_UPDATING_WORKER, supportsReconcile, VE
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.8.1");
+    expect(VERSION).toBe("0.8.3");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -55,6 +55,20 @@ describe("versions", () => {
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
     expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
     expect(supportsReconcile("0.8.0")).toBe(true);
+  });
+
+  test("0.8.2 is a patch: no migration, nothing on the wire, the least worker served does not move, and server and workers go in either order", () => {
+    // Moving an organization's repositories into one runner group, the primary repository among them, is the server's business with GitHub alone.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(supportsReconcile("0.8.1")).toBe(true);
+  });
+
+  test("0.8.3 changes one line of the web app and nothing else: nothing on the wire, no migration", () => {
+    // The host row says what the host's runners are (Linux ARM64 Docker) before what the machine is (on macOS).
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(supportsReconcile("0.8.2")).toBe(true);
   });
 
   test("0.6.2 changes how the web app looks and nothing else: nothing on the wire, no migration", () => {
