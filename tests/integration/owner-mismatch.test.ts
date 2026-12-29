@@ -144,6 +144,33 @@ describe("the cloud switch while the primary repository is out of its App's reac
     expect((await cloud(h)).state).toMatchObject({ kind: "unknown", reason: "repository_gone", lastKnown: { kind: "own" } });
   });
 
+  // 0.8.2. Before it, that earlier reading stayed the main line ("New jobs: Own runners · last reading · the latest attempt failed")
+  // until it was five minutes old, as a reading does while GitHub merely fails to answer.
+  test("after a restart, a reading taken a moment before as \"not set\" is not shown as where new jobs go: not known at once, the earlier reading as the earlier one", async () => {
+    const h = mismatched();
+    h.db.run("UPDATE cloud_settings SET reading_access = 'write', reading_at = ?, reading_ok = 1, good_at = ?, good_present = 0, state_since = ?", [h.clock.now(), h.clock.now(), h.clock.now()]);
+    // Before anything was asked, the stored reading is all there is.
+    expect((await cloud(h)).state).toMatchObject({ kind: "own", stale: false });
+    // The first pass after the start: the variable is asked for, and the repository is found out of reach.
+    await h.reconciler.tick();
+    const shown = (await cloud(h)).state;
+    expect(shown).toMatchObject({ kind: "unknown", reason: "repository_gone", stale: true, lastKnown: { kind: "own" } });
+    expect(shown.readingAt).toBe(h.clock.now());
+    // No minute has passed: it did not take the reading growing old, nor the variable being asked for again.
+    expect(h.github.count("getVariable")).toBe(0);
+    expect(h.clock.now() - (h.db.query("SELECT good_at FROM cloud_settings").get() as { good_at: number }).good_at).toBe(0);
+  });
+
+  test("what the pool already found out about the repository is not waited for: not known before the variable is asked for again", async () => {
+    const h = mismatched();
+    h.db.run("UPDATE cloud_settings SET reading_access = 'write', reading_at = ?, reading_ok = 1, good_at = ?, good_present = 0", [h.clock.now(), h.clock.now()]);
+    const before = h.github.count("getVariable");
+    await h.core.access.askAgain();
+    expect(h.core.access.refusal()).toBe("repo_unavailable");
+    expect(h.github.count("getVariable")).toBe(before);
+    expect((await cloud(h)).state).toMatchObject({ kind: "unknown", reason: "repository_gone", lastKnown: { kind: "own" } });
+  });
+
   test("a repository the App does see, whose variable is not set, is read as before: own runners, the variable not set", async () => {
     const h = await cloudHarness();
     h.clock.advance(61_000);

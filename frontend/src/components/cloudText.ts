@@ -30,6 +30,11 @@ export function stateTitle(state: StateView): string {
 
 export function stateSentence(state: StateView, variableName: string): string {
   if (state.kind === 'unknown') {
+    // A repository that can no longer be read: what was read before is an earlier reading, and says nothing about now.
+    if (state.reason === 'repository_gone' && state.lastKnown) {
+      const when = state.readingAt === null ? '' : `, at ${formatTime(state.readingAt)},`
+      return `Where new jobs go is not known: ${unknownReason(state.reason)}. An earlier reading${when} showed ${valueText(state.lastKnown)}; it says nothing about now.`
+    }
     const last = state.lastKnown ? ` The last reading showed ${valueText(state.lastKnown)}.` : ''
     return `Where new jobs go is not known: ${unknownReason(state.reason)}.${last}`
   }

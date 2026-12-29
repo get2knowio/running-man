@@ -124,7 +124,7 @@ export default function CloudCard({ api = cloudApi }: { api?: CloudApi }) {
             <dd>
               {state.readingAt === null ? 'never' : formatTime(state.readingAt)}
               {state.stale && state.readingAt !== null && ' · the latest attempt failed'}
-              {state.kind === 'unknown' && state.lastKnown && ` · last known: ${valueText(state.lastKnown)}`}
+              {state.kind === 'unknown' && state.lastKnown && ` · ${state.reason === 'repository_gone' ? 'earlier reading' : 'last known'}: ${valueText(state.lastKnown)}`}
             </dd>
           </div>
           <div>

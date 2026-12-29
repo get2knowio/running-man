@@ -125,6 +125,14 @@ describe('the cloud card', () => {
     }
   })
 
+  it('a repository out of reach: the headline is "Not known" and what was read before is shown as an earlier reading, not as where new jobs go', async () => {
+    await show(cloudView({ destinations: [PROVIDER], state: stateView({ kind: 'unknown', current: undefined, reason: 'repository_gone', lastKnown: { kind: 'own', explicit: false, labels: null }, stale: true }) }))
+    expect(screen.getByRole('heading', { name: 'New jobs: Not known' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/is not known: the repository can no longer be reached\. An earlier reading, at .+, showed your own runners; it says nothing about now\./)
+    expect(screen.getByText(/earlier reading: your own runners/)).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/New jobs: Own runners|last reading/)
+  })
+
   it('explains the permission before sending anyone to GitHub, and offers no change without it', async () => {
     await show(cloudView({ access: 'none', permissions: permissions({ actions_variables: 'not_requested' }), destinations: [PROVIDER], state: stateView({ kind: 'unknown', current: undefined, reason: 'permission', lastKnown: null, stale: true }) }))
     const note = screen.getByRole('note', { name: 'Permission for the cloud switch' })
