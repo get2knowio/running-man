@@ -13,7 +13,7 @@ import { getRunner, isTerminal, listActiveRunners, listSlotRunners, transition, 
 import { getSettings } from "../db/settings";
 import type { Core } from "./context";
 import { logState } from "./lifecycle";
-import { offeringStates, sharesOf } from "./offerings";
+import { hostMaximum, offeringStates, sharesOf } from "./offerings";
 import { hasExited, launchGate, offeringToCheck } from "./reconcile";
 
 /** A host still polling this long after a command was sent did not get it. Repeating these is harmless. */
@@ -95,6 +95,8 @@ function startCommand(core: Core, host: Host, active: Runner[]): PollResponse | 
       if (capacity.holdKind !== null) continue;
       const allowed = effectiveCapacity(true, capacity.target, shares.get(runner.offering) ?? 0);
       if (listSlotRunners(core.db, host.id, runner.offering).length > allowed) continue;
+      // Nor while the host holds as many as it allows, of every kind together: a runner that is draining is still there.
+      if (states.length > 1 && states.reduce((sum, state) => sum + state.occupied, 0) > hostMaximum(host)) continue;
     }
     // The guarded transition is what makes `start` deliverable only once.
     if (!transition(core.db, runner.id, ["requested"], "verifying", core.clock.now())) continue;

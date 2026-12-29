@@ -5,7 +5,7 @@ import { appendRunnerEvent, type SecurityEventKind } from "../db/events";
 import { getActiveHost, getHost, type Host } from "../db/hosts";
 import { renameRepo } from "../db/settings";
 import { isHttpStatus, isRateLimited, MISSING_REPOSITORY } from "../github/client";
-import { claimLaunchTicket, getRunner, isTerminal, transition, updateRunner, type Runner } from "../db/runners";
+import { claimLaunchTicket, getRunner, isTerminal, ticketText, transition, updateRunner, type Runner } from "../db/runners";
 import { constantTimeEqual } from "../secrets";
 import { MUST_BE_PRIVATE } from "./access";
 import { AppError, githubUnavailable, securityEvent, type Core } from "./context";
@@ -67,7 +67,7 @@ export async function claimLaunch(
   }
   const now = core.clock.now();
   if (now >= runner.launchExpiresAt || isTerminal(runner.state) || !claimLaunchTicket(core.db, runnerId, runner.launchId, now)) {
-    failUnlaunched(core, runnerId, "launch_expired: The launch ticket was not claimed within 2 minutes.");
+    failUnlaunched(core, runnerId, `launch_expired: The launch ticket was not claimed within ${ticketText(runner)}.`);
     throw refuse(410, "launch_expired", "claim_expired", "This launch configuration has expired.");
   }
 

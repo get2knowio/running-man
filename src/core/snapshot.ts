@@ -7,7 +7,7 @@ import { githubPage } from "../../shared/github-url";
 import { cloudSummary, type PoolFacts } from "./cloud-view";
 import { heartbeatView } from "./heartbeat";
 import { installationsSummary } from "./installations";
-import { holdReason, type HoldCode } from "../../shared/capacity";
+import { heldBack, holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
 import { isReservedLabel, labelsOf, methodOf, usesEngine } from "../../shared/offerings";
 import { listCovers } from "../../shared/protocol";
@@ -55,7 +55,7 @@ import { listActiveRunners } from "../db/runners";
 import { groupMoveOf, isPrimaryTarget, targetStatus } from "./targets";
 import { placeOf, repoName } from "./lifecycle";
 import { placeKey } from "../github/client";
-import { hostMaximum, isLaunchable, offeringStates, sharesOf, type OfferingState } from "./offerings";
+import { hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
 
 const RECENT_LIMIT = 20;
@@ -336,6 +336,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
   const count = (...states: Runner["state"][]) => slots.filter((r) => states.includes(r.state)).length;
   const actual = { starting: count("requested", "verifying", "starting"), idle: count("waiting"), busy: count("busy") };
   const effective = launchable && capacity.enabled ? Math.min(capacity.target, share) : 0;
+  const waitingOnOthers = launchable && capacity.enabled ? heldBack(hostMaximum(host), offeringStates(core.db, host.id).map(toDemand), key) : null;
   // The most the operator may ask of this offering: its own maximum and the host's.
   const localMax = Math.min(hostMaximum(host), state.reported.offeringMax ?? hostMaximum(host));
 
@@ -386,6 +387,12 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
       hold = { reason: verdict ? `${HOLDS[code]} ${verdict.message}` : HOLDS[code] };
     } else if (gate) {
       hold = { reason: gateSentence(gate, key) };
+    } else if (waitingOnOthers) {
+      // Accepted, and said: runners of another kind that are finishing still hold slots of the one maximum.
+      const { runners, slots: heldSlots } = waitingOnOthers;
+      hold = {
+        reason: `${runners} of the ${capacity.target} asked for ${runners === 1 ? "starts" : "start"} as runners of ${host.name}'s other kinds finish: ${heldSlots === 1 ? "one that is no longer wanted still holds 1" : `those that are no longer wanted still hold ${heldSlots}`} of the ${hostMaximum(host)} it allows in all. Nothing is ended for it.`,
+      };
     } else if (share < capacity.target && share < hostMaximum(host)) {
       // The host's other offerings were given their slots first.
       hold = {
@@ -437,6 +444,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     target: capacity.target,
     effective,
     localMax,
+    ...(waitingOnOthers ? { heldBack: waitingOnOthers } : {}),
     occupied: slots.length,
     actual,
     waitingFor: waiting,

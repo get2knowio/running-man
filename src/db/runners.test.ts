@@ -12,6 +12,7 @@ import {
   listSlotRunners,
   getRunner,
   LAUNCH_TTL_MS,
+  ticketText,
   listEndedRunners,
   transition,
   updateRunner,
@@ -52,6 +53,9 @@ describe("runners", () => {
     );
     expect(slow.launchExpiresAt).toBe(100 + 10 * 60_000);
     expect(make("usual").launchExpiresAt).toBe(100 + LAUNCH_TTL_MS);
+    // What is said when a ticket runs out names the ticket the runner had, not two minutes for everyone.
+    expect(ticketText(slow)).toBe("10 minutes");
+    expect(ticketText(getRunner(db, "usual")!)).toBe("2 minutes");
   });
 
   test("are created requested with a 2-minute ticket and the fixed offering", () => {
