@@ -109,7 +109,9 @@ changes nothing else, but 0.8.2 will not open the database afterwards — going
 back is restoring the copy. Workers need not be updated and may be before or
 after the server; a host on a worker older than 0.9.0 keeps working and reads
 "not reported" for CPU and memory until its worker is updated. The record adds
-about 1.2 MB to the database for ten hosts and does not grow with time.
+about 1.2 MB to the database for ten hosts and does not grow with time. The
+dashboard gains the Activity panel, and the runners table says which
+repository a busy runner's job comes from.
 To check where the image was built:
 `gh attestation verify oci://ghcr.io/get2knowio/running-man:0.9.0 --repo get2knowio/running-man`.
 

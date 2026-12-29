@@ -42,15 +42,19 @@
 
 - [x] T023 One static, self-contained page with three layouts (A lanes, B stack + heat strips, C headlines), 1 h / 24 h / 7 d, hover/touch/keyboard readout, table view, "not reported", "out of contact", empty record; screenshots at 1440 px and 390 px. Delivered to the owner outside the repository.
 - [x] T024 The owner asked for full-width charts with a host selector and a pop-up with per-host numbers: layout D added to the mock-up as the default, A–C kept as earlier options; `fleet.busyPeak` added to the record for it
-- [ ] T024a **The owner confirms layout D and its details** (blocks phase 6)
+- [x] T024a The owner confirmed layout D: "I like the look of the mockups!" (2026-12-29)
 
-## Phase 6: The panel (US1, US2, US4) — not started, by the owner's instruction
+## Phase 6: The panel (US1, US2, US4)
 
-- [ ] T025 Component for layout D in `frontend/src/components/`, hand-written SVG: selector, four charts on one time axis, pop-up (FR-021 to FR-030)
-- [ ] T026 Fetch on open and on window change; tail every 15 s while visible; hold the drawing between answers
-- [ ] T027 "Not reported", "out of contact", empty record; the Mac caveat in words
-- [ ] T028 Hover, touch, keyboard; table twin; collapsed state remembered
-- [ ] T029 Browser checks at 390 px and 1440 px; bundle delta recorded against 401.83 kB / 117.99 kB gzip (JS) and 28.51 kB / 6.91 kB gzip (CSS)
+- [x] T025 Layout D in `frontend/src/components/ActivityPanel.tsx` with its arithmetic in `activityModel.ts`, hand-written SVG: selector, four charts on one time axis, pop-up (FR-021 to FR-030)
+- [x] T026 Fetch on open and on window change; the tail every 15 s while the page and the panel are visible; the drawing held between answers
+- [x] T027 "Not reported", "out of contact" (hatched), empty record; the Mac caveat in words
+- [x] T028 Hover, touch (pin, drag, second tap releases), keyboard; table twin; collapsed state, window and selection remembered; selection and window in the address
+- [x] T029 Browser checks at 390 px and 1440 px against the real server with stand-in hosts; bundle delta recorded in evidence/README.md
+- [x] T029a Jobs waiting counted across every served repository of every account: already so; a test added (`tests/integration/activity.test.ts`)
+- [x] T029b Runners table "For" column: `jobFrom` on the snapshot's runner (repository, workflow, address — only from what the server already holds); the runner's page, Recent runners, phone (`tests/integration/runner-job-from.test.ts`, `frontend/src/components/RunnerFor.test.tsx`)
+- [x] T029c Found while measuring how soon a group runner's job is known: only the first repository of a group was searched on the pass a runner turned busy; fixed in `src/core/reconciler.ts`, with a test that fails without it
+- [x] T029d The stand-in service of the worker's lifecycle tests answered before its first report was written, so a later removal could race it (`worker/lifecycle/remove.test.ts` failed now and then); it now finishes first, with a test
 
 ## Phase 7: Live validation — LIVE VALIDATION PENDING
 
@@ -61,21 +65,28 @@
 
 ## As built (0.9.0)
 
-- The panel is deliberately absent. Nothing in the product reads `/api/activity` yet; the dashboard's bundle is unchanged.
-- Disk and the engine's size are measured and kept but have no place in any layout yet: they are **speculative** fields, cheap to carry, there so that the choice of layout does not need another worker release.
-- The fleet's `waiting` reuses the job observer's list; it adds no request to GitHub.
+- The panel is layout D as mocked up. Differences from the mock-up are listed in evidence/README.md.
+- Disk and the engine's size are measured and kept; the engine's size and, on Linux, the engine disk are stated in the one-host facts line. Disk is not charted.
+- The fleet's `waiting` reuses the job observer's list over every served repository; it adds no request to GitHub. It moves in steps of the observer's pace (about a minute) and reads "not known" while any repository has not been looked at recently.
+- The runners table's "For" column reads the runner's own record and the job observer's; the job's *name* is not kept anywhere, so the cell shows the workflow, not the job.
+- How soon a busy runner's job is known: a repository's runner — the repository at once, the job's address within the reconciler pass that sees it busy (5 s, up to 20 s when that place was searched in the last 15 s), the workflow's name at the job observer's next look at that repository (about a minute, times the repositories of the installation). A group's runner — the repository and address by the same search, now over every repository of the group (5–20 s); before the fix of T029c, only the group's first repository was searched and the others waited for the observer.
 
 ## Deferred work (to be filed as GitHub issues, never as TODOs)
 
-1. **The home-page activity panel**, in the layout the owner chooses from the mock-up (phase 6).
-2. **Per-runner CPU and memory.** Read each runner container's cgroup (`cpu.stat`, `memory.current`) on Linux hosts with a local engine; decide what a Mac can honestly offer (the engine's API from inside the VM, or nothing). Needs a host with an engine to develop against. Additive: a `runners` array in the block, version stays 1 if optional.
-3. **Measure the cost of `docker stats`** on a small host before ever considering it as the Mac's source of per-runner figures.
-4. **The draft native worker must send the `activity` block**, or say in its own documents that its hosts read "not reported".
-5. **Live validation rows** of evidence/README.md (phase 7).
-6. **Disk in the panel**, once there is a layout: a "low space" mark per host is probably more use than a chart.
-7. **Renumber the migration** if the other feature that plans a migration 10 lands first.
+1. **Per-runner CPU and memory.** Read each runner container's cgroup (`cpu.stat`, `memory.current`) on Linux hosts with a local engine; decide what a Mac can honestly offer. Needs a host with an engine to test against.
+2. **Measure the cost of `docker stats`** on a small host before ever considering it as the Mac's source of per-runner figures.
+3. **The draft native worker must send the `activity` block**, or say in its own documents that its hosts read "not reported".
+4. **Live validation rows** of evidence/README.md (phase 7), including the panel on a real fleet.
+5. **Disk in the panel**: a "low space" mark per host is probably more use than a chart.
+6. **Renumber the migration** if the other feature that plans a migration 10 lands first.
+7. **Keep the job's name** (a column on the job observer's record; GitHub's job list already carries it) so the "For" cell can say workflow and job.
+8. **Jobs waiting reads "not known" while the job observer is behind** — during a burst, when it is most wanted — and moves in one-minute steps. Consider showing the last known count with its age.
+9. **The idle edge of the runners chart notches** for one point whenever a runner is replaced (busy + starting + idle dips below slots between the old runner ending and the new one being counted). True to the record; consider counting a slot being refilled as starting.
+10. **The panel's JavaScript is 10.5 kB gzip against a 10 kB target** (SC-008). Either accept it or load the panel apart from the rest.
+11. **The charts are `role="img"` elements that take arrow keys.** It works with the live region, but a more fitting role should be tried with a screen reader.
+12. **The runners table scrolls sideways on a phone**, as it did before this feature; the "For" column did not change that, but the table deserves a phone layout of its own.
 
 ## Notes
 
-- `frontend/` is untouched in 0.9.0.
+- The page header, the cloud runners card, availability, budgets and spend are untouched: a separate design is looking at the whole-landscape dashboard.
 - Names of real repositories, organisations, people and hosts appear nowhere in this directory, the tests or the mock-up.

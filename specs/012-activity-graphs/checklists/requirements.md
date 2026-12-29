@@ -31,5 +31,5 @@
 
 ## Notes
 
-- What is real and what is not: Linux measurement compared on one machine; macOS measurement from documentation only; record size and write cost measured through the real functions with simulated input; the panel is a mock-up with invented data.
-- The mock-up is not in the repository; it is a decision aid for the owner.
+- What is real and what is not: Linux measurement compared on one machine; macOS measurement from documentation only; record size and write cost measured through the real functions with simulated input; the panel is built and checked in a browser against the real server with stand-in hosts (simulated), not on a fleet.
+- The mock-up is not in the repository; it was the decision aid the owner approved ("I like the look of the mockups!").

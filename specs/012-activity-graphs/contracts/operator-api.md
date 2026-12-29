@@ -56,4 +56,17 @@ Anything else → `400 invalid_request`.
 - Hosts are those currently paired, in the snapshot's order.
 - The answer carries no token, no runner or job name, no repository and no path.
 
-Nothing else in the operator API changes. The snapshot (`/api/state`) and the event stream are unchanged: activity is neither in the one nor announced on the other.
+Activity is neither in the snapshot nor announced on the event stream.
+
+## The snapshot: `jobFrom` on a runner
+
+Each runner in the snapshot (current and recent) gains:
+
+```ts
+jobFrom: { repository: string | null; workflow: string | null; url: string | null } | null
+```
+
+- `null` unless the runner is busy or has had a job.
+- `repository` — `owner/name` of the repository the job comes from: the runner's own for a repository's runner; for a group's runner the repository the job was found in, `null` until it is found.
+- `workflow` — the workflow's name once the job observer has seen the job; `url` — the job's page on GitHub once known.
+- Filled only from what the server already holds; building the snapshot makes no request to GitHub.

@@ -20,7 +20,23 @@
 | Upgrade of a real 0.8.2 database | Migration 10 applied; nothing else changed | Simulated, passes; **LIVE VALIDATION PENDING** |
 | Record size after a week, real fleet | Rows and bytes | Simulated for 10 hosts: 9 380 rows, 1.16 MB; **LIVE VALIDATION PENDING** |
 | Lag of a host's newest point | Up to about 40 s, as stated | **LIVE VALIDATION PENDING** |
-| The panel at 390 px and 1440 px | — | Not built; mock-up only |
+| The panel at 390 px and 1440 px | The real server over a fake GitHub with five stand-in hosts (one on worker 0.8.2, one out of contact for the last 12 minutes), 26 simulated hours; Chromium at 1440 and 390 px. All hosts, one host, three lines, four (band), old worker, out of contact, 24 h, 7 d, table, hidden, empty record, pop-up by pointer, keyboard and touch | **SIMULATED**, passes: no sideways scrolling at either width; heights 385 / 402 / 381 px at 1440 and 445 / 483 px at 390; **LIVE VALIDATION PENDING** on a real fleet |
+| Touch, keyboard, reduced motion, phone sheet | Tap pins, drag moves the time, second tap or a tap elsewhere releases; ← → move a point and are announced; with reduced motion the pop-up does not glide; the phone sheet keeps focus inside and returns it on Escape | **SIMULATED**, passes |
+| What the page asks for | In 16.5 s with the panel open: one `GET /api/activity?window=1h&after=…`; nothing while hidden | **SIMULATED**, passes |
+| Bundle | JavaScript 402.19 → 436.35 kB (gzip 118.10 → 128.63) for the panel; CSS 28.51 → 38.69 kB (gzip 6.91 → 8.90). With the runners table's "For" column and later fixes: 437.43 kB (128.93) and 39.18 kB (9.02) | **Measured** — the panel is 10.5 kB gzip of JavaScript, 0.5 kB over SC-008's target |
+| Jobs waiting across every served repository | Four jobs over four repositories of three accounts read 4; one repository not looked at reads "not known" | Simulated, passes; **LIVE VALIDATION PENDING** |
+| How soon a busy runner's job is known | Repository's runner: repository at once, job address ≤ 5–20 s, workflow name at the observer's next look (~1 min). Group's runner: repository and address ≤ 20 s for any repository of the group (25 s and more before the fix) | Simulated with the suite's clock; **LIVE VALIDATION PENDING** |
+| The "For" column | Busy and idle rows for one repository, several repositories and a group (with "not known yet"), the runner's page and Recent runners, at 1440 and 390 px | **SIMULATED**, passes; the runners table scrolls sideways at 390 px as it did before |
+
+## Where the built panel differs from the mock-up
+
+- The idle edge of the runners chart shows a small notch wherever a runner was replaced; the mock-up's invented data was smooth.
+- Jobs waiting moves in steps of about a minute and can read "not known" for a stretch.
+- The 7-day axis reads −7 d, −5¼ d, −3½ d, −1¾ d, now: the mock-up's −5 d and −2 d were not where they were drawn.
+- The selector is 360 px wide (330), and describes each host as the hosts table does ("Linux ARM64 Docker · 3 slots").
+- The table has a memory-average column the mock-up lacked, and its first row reads "All hosts", not "Fleet".
+- On a phone the panel is about 20 px shorter; the words "out of contact" are left off a hatched stretch too narrow for them.
+- "update" leads to the hosts table; there is no "simulated data" note.
 
 ## What the design read but could not try
 

@@ -14,6 +14,8 @@ bun worker/main.ts activity --json
 
 With a server running and signed in: `GET /api/activity`, `GET /api/activity?window=24h`, `GET /api/activity?window=1h&after=<from + (points − 1) × stepMs>`.
 
+Open the dashboard: the Activity panel is at the top. Choose hosts in "Hosts:", point at a chart, change the window, open the table, hide it; reload and the choice is kept, and the address carries it.
+
 ## B. On real hosts — **LIVE VALIDATION PENDING**
 
 1. Copy the server's data directory. Upgrade the server to 0.9.0. Confirm hosts on older workers still take jobs, and that `/api/activity` lists each with `"reporting": "not_reported"` and filled runner series.
@@ -22,4 +24,5 @@ With a server running and signed in: `GET /api/activity`, `GET /api/activity?win
 4. Run a burst of jobs. Confirm busy runners, waiting jobs and each host's CPU rise together in the record; watch the Mac's memory after the burst.
 5. Put a host to sleep for a few minutes and wake it: the stretch reads as out of contact, with no CPU share spanning the sleep.
 6. After a day and after a week: `SELECT tier, COUNT(*) FROM activity_points GROUP BY tier` — no more than 301, 301 and 339 per host.
+8. On the dashboard during the burst: the panel's runners and each host's CPU rise together; a busy runner's row in the runners table names the repository within seconds, also for a group's runner, and the workflow within a minute or so. Note how long each took.
 7. Measure the worker's CPU time over an hour on the smallest host.

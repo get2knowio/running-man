@@ -5,14 +5,40 @@ sends the measurements with the poll it already makes. The server keeps a short
 history — an hour at 15 seconds, a day at 5 minutes, a week at 30 minutes — and
 serves it at `GET /api/activity`.
 
-**There is no panel on the dashboard yet.** 0.9.0 measures, keeps and serves;
-the graphs follow in a later release. Until then the record can be read from
-the API, and each host can show its own measurements with
-`running-man-worker activity`.
+The dashboard's **Activity** panel draws it; each host can also show its own
+measurements with `running-man-worker activity`.
 
 Nothing here has been observed on a Mac or on a real fleet: see the
 [validation evidence](../specs/012-activity-graphs/evidence/README.md). The
 Linux measurement was compared with `top` and `free` on one machine.
+
+## The panel
+
+At the top of the dashboard, four charts share one time axis: **runners**
+(busy, starting, and idle room up to the slots), **jobs waiting**, **CPU busy**
+and **memory in use**. It is about the whole pool: every host, and jobs waiting
+in every served repository of every account.
+
+- **Hosts:** starts at *All hosts*. Tick the hosts to look into, or *only* for
+  one. One host: its own numbers against its CPUs and memory, with a line of
+  facts about it. Two or three: a line each. More, or all: the range from the
+  least to the most loaded reporting host, with the mean weighted by size as a
+  line, and how many hosts are reporting.
+- **Jobs waiting** is always for all hosts — a job waits for any of them. It
+  follows the server's look at each repository, so it moves about once a
+  minute, and reads "not known" while a repository has not been looked at.
+- **Point at a chart** (or tap it, or focus it and use ← →, Shift for ten
+  points) for the time, the runners and the queue, and every chosen host's
+  CPU, memory and busy runners — the busiest first, eight at most. On a phone
+  the numbers stay under the charts until you tap again.
+- **1 h / 24 h / 7 d**, **Table** for the same as numbers, **Hide** to fold it
+  away. The choices are remembered in the browser; hosts and window are also
+  in the address, so a view can be linked.
+- A host on an older worker is drawn for its runners and reads "not reported"
+  for CPU and memory; a stretch out of contact is hatched. Neither is ever
+  drawn as zero.
+- It refreshes every 15 seconds while the page is in front, and asks only for
+  the points it does not have.
 
 ## The numbers
 

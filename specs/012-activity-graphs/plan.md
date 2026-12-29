@@ -48,14 +48,17 @@ src/db/activity.ts            upserts into three tiers, facts, listing, pruning
 src/core/activity.ts          record a report; record the server's own state; build the view
 src/core/reconciler.ts        record once per 15 s, fenced
 src/routes/worker.ts, api.ts  take the block on /poll; GET /api/activity
-docs/activity.md              what each number means
+frontend/src/components/      ActivityPanel.tsx (layout D), activityModel.ts (pure arithmetic and paths), RunnerFor.tsx
+frontend/src/api/activity.ts  the one request the panel makes
+shared/snapshot.ts            RunnerView.jobFrom; src/core/snapshot.ts fills it from what is already held
+docs/activity.md              what each number means, and how to read the panel
 ```
 
 ## Phases
 
 1. **Plumbing (0.9.0, built)** — everything above, with tests; upgrade notes; this directory.
 2. **Mock-up (delivered with 0.9.0, outside the repository)** — three layouts for the owner.
-3. **Panel (after the owner's choice)** — one component in `frontend/src/components/`, fetching `/api/activity`; FR-021 to FR-030; a browser test at 390 px and 1440 px.
+3. **Panel (built, layout D, after the owner approved the mock-up)** — one component in `frontend/src/components/`, fetching `/api/activity`; FR-021 to FR-030; a browser test at 390 px and 1440 px.
 4. **Live validation** — the rows of [evidence/README.md](./evidence/README.md).
 
 ## Complexity

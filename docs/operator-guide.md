@@ -183,9 +183,15 @@ poll, and the server keeps an hour, a day and a week of that and of the
 runners' states ([what each number means](./activity.md)). **A worker older
 than 0.9.0 keeps working exactly as before** and its host reads "not reported"
 for CPU and memory; nothing needs re-pairing. A 0.9.0 worker against an older
-server is also fine: the server ignores what it does not know. There is no
-panel for this on the dashboard yet; `GET /api/activity` serves the record and
-`running-man-worker activity` shows a host's own measurements.
+server is also fine: the server ignores what it does not know. The
+dashboard's **Activity** panel draws it for all hosts or the ones you choose,
+and `running-man-worker activity` shows a host's own measurements. The runners
+table's **For** column now says, for a busy runner, which repository its job
+comes from — with the workflow and a link once the server has seen them — and
+for an idle one what it is registered for. A group's busy runner reads "not
+known yet" for the few seconds until its job is found; that search now covers
+every repository of the group, where before only the first was searched
+promptly.
 
 Coming to 0.8.3 from 0.8.2: only the web app changed. A host's row says what
 its runners are before what the machine is, so a Mac reads "Linux ARM64 Docker ·
