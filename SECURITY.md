@@ -65,6 +65,15 @@ Most of this section was written when the one host was a Mac, and says "the Mac"
 
 None of this has been observed with two real hosts: see the [acceptance report](specs/008-runner-host-pool/evidence/acceptance-report-a.md).
 
+### Activity measurements (0.9.0)
+
+- **What a host reports about itself**: a CPU share, memory used and total, on Linux the free space of the engine's file system, CPU and memory counts. No process, path, name, address or job. See [docs/activity.md](docs/activity.md).
+- **The report is untrusted input.** It is bounded in size and count, every number is range-checked, samples are placed by the server's clock, and it is stored only against the host whose credential sent it. A report the server cannot read never fails the poll.
+- **A host can misreport itself.** The numbers are shown to operators and used for nothing else: no runner is placed and no decision taken by them.
+- **Who can read it**: signed-in operators, who already see every runner. It shows when a machine was busy, not what ran.
+
+None of this has been observed on a real fleet: see the [validation evidence](specs/012-activity-graphs/evidence/README.md).
+
 ### Several repositories and accounts (0.7.0)
 
 - **Each account's App is its own credential.** Every GitHub App has its own private key, sealed as the first one is. Adding an App touches no other; removing one erases its key here. A token is issued for one installation and used only for requests about that installation's repositories.
