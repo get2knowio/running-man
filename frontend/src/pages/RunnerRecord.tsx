@@ -6,6 +6,7 @@ import { apiFetch, errorText } from '../api/client'
 import { formatTime } from '../components/format'
 import Interruption from '../components/Interruption'
 import JobResult from '../components/JobResult'
+import RunnerFor from '../components/RunnerFor'
 import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed, OUTCOMES } from '../components/runnerState'
 import StatusBadge from '../components/StatusBadge'
 import Topbar from '../components/Topbar'
@@ -76,6 +77,7 @@ export default function RunnerRecord() {
                 {unconfirmed && <p className="message message-info message-flush">{CONTAINER_UNCONFIRMED}</p>}
                 <dl className="facts facts-mono">
                   <div><dt>Host</dt><dd>{runner.hostName}</dd></div>
+                  <div><dt>{runner.jobFrom ? 'Job from' : 'Registered for'}</dt><dd><RunnerFor runner={runner} /></dd></div>
                   <div><dt>Offering</dt><dd>{runner.offering}</dd></div>
                   <div><dt>Labels</dt><dd>{runner.labels.join(', ')}</dd></div>
                   <div><dt>Operating system</dt><dd>{runner.runnerOs}</dd></div>

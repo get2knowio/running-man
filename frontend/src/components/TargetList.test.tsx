@@ -267,15 +267,14 @@ describe('which account a runner serves', () => {
       </WithState>,
     )
 
-  it('is a column of the runners table once more than one is served', () => {
+  it('is a column of the runners table, with one repository served or several (0.9.0: it used to appear only with several)', () => {
     list([target(), acme()])
-    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toContain('Serves')
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toContain('For')
     expect(screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[2]!.textContent)).toEqual(['acme (group)', 'octo/private-repo'])
-  })
-
-  it('is left out while only the one repository is served, as before', () => {
+    cleanup()
     list([target()], [runnerView({ target: { id: 'tgt_1', account: 'octo', kind: 'repository', repository: 'octo/private-repo' } })])
-    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).not.toContain('Serves')
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toContain('For')
+    expect(within(screen.getAllByRole('row')[1]!).getAllByRole('cell')[2]).toHaveTextContent('octo/private-repo')
   })
 })
 

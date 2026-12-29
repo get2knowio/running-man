@@ -296,3 +296,9 @@ export function unroutedSince(db: Database, repoId: number, firstSeenSince: numb
 export function setRouted(db: Database, jobId: number, routed: boolean): void {
   db.run("UPDATE job_observations SET routed = ? WHERE job_id = ? AND routed IS NULL", [routed ? 1 : 0, jobId]);
 }
+
+/** What the job observer has read of a job, by its id: the workflow it belongs to and its page. Null when no reading has shown it yet. */
+export function jobSeen(db: Database, jobId: number): Pick<JobObservation, "workflowName" | "htmlUrl"> | null {
+  const row = db.query<any, [number]>("SELECT workflow_name, html_url FROM job_observations WHERE job_id = ?").get(jobId);
+  return row ? { workflowName: row.workflow_name ?? null, htmlUrl: row.html_url ?? null } : null;
+}

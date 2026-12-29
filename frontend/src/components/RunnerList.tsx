@@ -7,6 +7,7 @@ import ConfirmDialog from './ConfirmDialog'
 import { formatTime } from './format'
 import Interruption from './Interruption'
 import JobResult from './JobResult'
+import RunnerFor from './RunnerFor'
 import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed, OUTCOMES } from './runnerState'
 import StatusBadge from './StatusBadge'
 
@@ -43,8 +44,6 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
   const started = new Set(
     (snapshot?.hosts ?? []).filter((host) => host.offerings.some((offering) => offering.capacity?.enabled)).map((host) => host.id),
   )
-  // Which account or repository each runner serves is said once there is more than one.
-  const serves = (snapshot?.targets?.length ?? 0) > 1 || runners.some((runner) => runner.target && runner.target.kind === 'organization')
   const replaced = runners.some((runner) => runner.endedAt === null && started.has(runner.hostId))
 
   return (
@@ -57,7 +56,7 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
         <div className="runner-wrap">
           <table className="runner-table">
             <thead>
-              <tr><th>Name</th><th>Host</th>{serves && <th>Serves</th>}<th>State</th><th>Since</th><th>Runner outcome</th><th>Job result</th><th>Details</th><th>Actions</th></tr>
+              <tr><th>Name</th><th>Host</th><th>For</th><th>State</th><th>Since</th><th>Runner outcome</th><th>Job result</th><th>Details</th><th>Actions</th></tr>
             </thead>
             <tbody>
               {runners.map((runner) => {
@@ -67,7 +66,7 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
                   <tr key={runner.id}>
                     <td className="mono"><Link to={`/runners/${runner.id}`}>{runner.name}</Link></td>
                     <td>{runner.hostName}</td>
-                    {serves && <td className="runner-serves">{runner.target ? (runner.target.kind === 'organization' ? `${runner.target.account} (group)` : (runner.target.repository ?? runner.target.account)) : '—'}</td>}
+                    <td className="runner-for"><RunnerFor runner={runner} /></td>
                     <td><StatusBadge state={runner.display} /></td>
                     <td>{formatTime(runner.stateChangedAt)}</td>
                     <td>{runner.outcome ? OUTCOMES[runner.outcome] : '—'}</td>

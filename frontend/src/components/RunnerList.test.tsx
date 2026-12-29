@@ -65,9 +65,10 @@ describe('RunnerList', () => {
       }),
     ])
     const cells = within(rows()[0]!).getAllByRole('cell')
-    expect(cells[4]).toHaveTextContent('failed')
-    expect(cells[5]).toHaveTextContent('unknown')
-    expect(cells[6]).toHaveTextContent('image_not_arm64: nopeChoose another image.')
+    // One along since 0.9.0: the "For" column is always there.
+    expect(cells[5]).toHaveTextContent('failed')
+    expect(cells[6]).toHaveTextContent('unknown')
+    expect(cells[7]).toHaveTextContent('image_not_arm64: nopeChoose another image.')
     expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument()
   })
 

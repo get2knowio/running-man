@@ -107,8 +107,12 @@ export function createReconciler(core: Core) {
         searches.get(key)!.group.push(runner);
       }
     }
+    // Decided once, before any search: a search marks its runners as looked for, and a group's runner is looked for in
+    // several repositories in the same pass. Decided place by place, the first repository's search made the runner
+    // "not due" for every other, and a job in any repository but the group's first was never found here.
+    const dueNow = new Set(runners.filter(due).map((runner) => runner.id));
     for (const [key, { where: repo, group }] of searches) {
-      if (!group.some(due) || now - (searchedAt.get(key) ?? -Infinity) < CORRELATE_EVERY_MS) continue;
+      if (!group.some((runner) => dueNow.has(runner.id)) || now - (searchedAt.get(key) ?? -Infinity) < CORRELATE_EVERY_MS) continue;
       searchedAt.set(key, now);
       for (const runner of group) correlatedAt.set(runner.id, now);
       try {

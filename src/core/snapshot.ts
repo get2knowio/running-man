@@ -47,7 +47,7 @@ import { listingTrouble } from "./listing";
 import type { Core } from "./context";
 import { needsAttention, RESTORABLE, targetText, throughText } from "../../shared/targets";
 import type { NotServedView, TargetView } from "../../shared/snapshot";
-import { queuedJobs } from "../db/jobs";
+import { jobSeen, queuedJobs } from "../db/jobs";
 import { getTarget, listRepositories, listTargets, reachedThrough, targetOfRepo } from "../db/targets";
 import { listActiveRunners } from "../db/runners";
 import { groupMoveOf, isPrimaryTarget, targetStatus } from "./targets";
@@ -107,6 +107,7 @@ export function runnerView(core: Core, runner: Runner): RunnerView {
     retireRequestedAt: runner.retireRequestedAt,
     retireReason: runner.retireReason,
     target: targetOfRunner(core, runner),
+    jobFrom: jobFromOf(core, runner),
     processExitCode: runner.processExitCode,
     outcome: runnerOutcome(runner),
     whatToDo: cleanupLeft
@@ -643,6 +644,18 @@ function targetOfRunner(core: Core, runner: Runner): RunnerView["target"] {
   if (!target) return null;
   const repository = target.kind === "organization" ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
   return { id: target.id, account: target.account, kind: target.kind, repository: repository || null };
+}
+
+/**
+ * Where a runner's job comes from, from what is already held: the runner's own record, and what the job observer
+ * has read. No request is made for it. A repository's runner can only be running that repository's jobs; a group's
+ * runner says its repository once its job has been found, and null — "not known yet" — until then.
+ */
+function jobFromOf(core: Core, runner: Runner): RunnerView["jobFrom"] {
+  if (runner.state !== "busy" && runner.jobRunId === null) return null;
+  const seen = runner.jobId === null ? null : jobSeen(core.db, runner.jobId);
+  const repository = runner.repoId === 0 ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
+  return { repository: repository || null, workflow: seen?.workflowName ?? null, url: runner.jobUrl || seen?.htmlUrl || null };
 }
 
 const MOVED_LINE = "Its repository is served from the organization's runner group now. This row goes when the last runner registered for the repository alone has ended; a job in progress finishes first.";
