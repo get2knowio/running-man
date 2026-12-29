@@ -1,0 +1,481 @@
+/**
+ * The spike script against the in-memory GitHub with a scripted operator: the whole run, every way
+ * it can end, and that nothing is left behind however it ends. The real process, a real socket and
+ * real signals are in tests/integration/scale-set-spike-process.test.ts.
+ */
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { holdsSecret } from "../shared/scrub";
+import { INSIDE, NAME, OPTIONS, ORG, OUTSIDE, world, type World } from "../tests/spike-support";
+import { scan } from "./scan-evidence";
+import { CHECKS, cleanup, DEFAULTS, fileSideFile, parseArgs, pipeDelivery, plan, redact, UsageError, WORKFLOW, type ActionKey, type Created, type SpikeOutcome } from "./scale-set-spike";
+
+const NOTHING = { scaleSets: 0, sessions: 0, runners: 0, groups: 0 };
+const status = (outcome: SpikeOutcome, id: string) => outcome.results[id]!.status;
+const observed = (outcome: SpikeOutcome, id: string) => outcome.results[id]!.observed.join(" ");
+
+/** What a report must never hold, whatever happened. */
+function expectRedacted(w: World, report: string) {
+  for (const secret of w.github.actions.secrets) expect(report).not.toContain(secret);
+  for (const line of report.split("\n")) expect(holdsSecret(line)).toBe(false);
+  for (const name of [ORG, INSIDE, OUTSIDE, NAME, "actions.fake.test", "771234", "771235", "881234", "881235", "661234"]) expect(report).not.toMatch(new RegExp(`(?<![A-Za-z0-9])${name}(?![A-Za-z0-9])`));
+  for (const job of w.github.actions.jobs.values()) for (const id of [job.requestId, job.runId, job.jobId]) expect(report).not.toContain(id);
+  expect(report).not.toMatch(/https?:\/\//);
+  expect(report).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/);
+}
+
+describe("the whole run", () => {
+  test("twenty checks in order, a GO, a redacted report, and nothing left at GitHub", async () => {
+    const w = world();
+    const outcome = await w.run();
+    expect(outcome.verdict).toBe("GO");
+    expect(outcome.left).toEqual([]);
+    expect(w.remains()).toEqual(NOTHING);
+    expect(w.sideFile.value).toBeNull();
+    expect(w.github.actions.violations).toEqual([]);
+
+    // What the operator was asked for, in order.
+    expect(w.acts).toEqual(["start-outside", "cancel-outside-start-inside", "start-no-listener", "cancel-waiting", "start-deleted", "cancel-deleted"]);
+    expect(w.delivered).toHaveLength(1);
+
+    // Every check has an outcome and says what was seen; the four that decide passed.
+    expect(Object.keys(outcome.results)).toEqual(CHECKS.map((check) => check.id));
+    expect(CHECKS.filter((check) => check.decides).map((check) => check.id)).toEqual(["L-01", "L-05", "L-13", "L-18"]);
+    for (const check of CHECKS) expect(outcome.results[check.id]!.observed.length).toBeGreaterThan(0);
+    expect(Object.fromEntries(CHECKS.map((check) => [check.id, status(outcome, check.id)]))).toEqual({
+      "L-01": "pass", "L-02": "pass", "L-03": "pass", "L-04": "pass", "L-05": "pass", "L-06": "pass", "L-07": "pass", "L-08": "not determined", "L-09": "pass", "L-10": "not run",
+      "L-11": "not run", "L-12": "pass", "L-13": "pass", "L-14": "pass", "L-15": "pass", "L-16": "pass", "L-17": "pass", "L-18": "pass", "L-19": "pass", "L-20": "pass",
+    });
+    expect(observed(outcome, "L-02")).toContain("ends 60 minutes after");
+    expect(observed(outcome, "L-04")).toContain("ABOVE 2^53");
+    expect(observed(outcome, "L-05")).toContain('3 polls answered "nothing" after 50, 50, 50 s');
+    expect(observed(outcome, "L-12")).toContain("equal");
+    expect(observed(outcome, "L-14")).toContain("conflict (status 409");
+    expect(observed(outcome, "L-18")).toContain("result succeeded, 45 s from runner assignment to finish");
+    expect(observed(outcome, "L-19")).toContain("NONE has that id");
+    expect(observed(outcome, "L-20")).toContain("IN it");
+
+    // The report: the verdict first, the stand-in named on the same line, each deciding check marked.
+    const lines = outcome.report.split("\n");
+    expect(lines[0]).toStartWith("VERDICT (AGAINST THE IN-MEMORY STAND-IN — NOT AN OBSERVATION OF GITHUB): GO — the four deciding checks passed (L-01, L-05, L-13, L-18). 17 of 20 passed, 0 failed, 1 not determined, 2 not run.");
+    expect(outcome.report).toContain("It observes nothing about GitHub.");
+    for (const check of CHECKS) expect(outcome.report).toContain(`### ${check.id}${check.decides ? " **[GO/NO-GO]**" : ""} — ${status(outcome, check.id).toUpperCase()}`);
+    expect(outcome.report).toContain("everything the run created was removed");
+    expect(outcome.report).toContain("`POST _apis/runtime/runnerscalesets/{id}/generatejitconfig` on the Actions service");
+    expect(outcome.report).toContain('"encodedJITConfig":"string (320)"');
+    expect(outcome.report).toContain('"ownerName":"string","jobId":"string (36)"');
+    expect(outcome.report).not.toMatch(/"(name|ownerName|repositoryName|runnerName|messageQueueUrl|url)":"string \(/);
+    expectRedacted(w, outcome.report);
+
+    // The same judgement by the repository's own scan.
+    const dir = mkdtempSync(join(tmpdir(), "spike-report-"));
+    writeFileSync(join(dir, "report.md"), outcome.report);
+    expect(scan([dir])).toEqual({ files: 1, findings: [] });
+    rmSync(dir, { recursive: true });
+
+    // The one-job configuration went to the runner and nowhere else.
+    expect(w.said.join("\n")).not.toContain(w.delivered[0]!);
+    for (const secret of w.github.actions.secrets) expect(w.said.join("\n")).not.toContain(secret);
+    // The server's own group and registrations were never part of it: every group written was the spike's.
+    expect(w.github.writes().map((entry) => entry.method)).toEqual(["createRunnerGroup", "deleteRunnerGroup"]);
+  });
+
+  test("the optional checks: two labels, and a personal account's repository", async () => {
+    const w = world();
+    w.github.addInstallation({ id: 9, account: "mona", accountType: "User" }, [{ id: 40, fullName: "mona/tools", private: true }]);
+    const outcome = await w.run({ labels: true, personalRepo: "mona/tools" }, { personalInstallationId: 9 });
+    expect(outcome.verdict).toBe("GO");
+    expect(status(outcome, "L-10")).toBe("pass");
+    // What the stand-in assumes of matching; GitHub's answer is what the live run is for.
+    expect(observed(outcome, "L-10")).toContain("the name alone: ANNOUNCED; self-hosted and the name: not announced in 3 minutes; both labels: ANNOUNCED");
+    expect(status(outcome, "L-11")).toBe("pass");
+    expect(w.acts.slice(-4)).toEqual(["start-labels-name", "start-labels-self-hosted", "start-labels-both", "cancel-labels"]);
+    expect(w.remains()).toEqual(NOTHING);
+    expectRedacted(w, outcome.report);
+    expect(outcome.report).not.toContain("mona");
+  });
+
+  test("without a repository outside, the boundary is not checked and the verdict cannot be GO", async () => {
+    const w = world();
+    const outcome = await w.run({ outsideRepo: "" });
+    expect(outcome.verdict).toBe("NOT DETERMINED");
+    expect(outcome.report.split("\n")[0]).toContain("NOT DETERMINED — L-13 not determined");
+    expect(w.acts[0]).toBe("cancel-outside-start-inside");
+    expect(w.remains()).toEqual(NOTHING);
+  });
+});
+
+describe("what GitHub may answer otherwise", () => {
+  test("THE BOUNDARY FAILS: the run stops there, the first line says so, nothing is left", async () => {
+    const w = world();
+    w.github.actions.boundaryLeaks = true;
+    const outcome = await w.run();
+    expect(outcome.verdict).toBe("NO-GO");
+    expect(outcome.report.split("\n")[0]).toContain("NO-GO — L-13 failed");
+    expect(outcome.report).toContain("**Stopped early:** L-13 FAILED: a job from a repository outside the runner group reached the scale set.");
+    expect(observed(outcome, "L-13")).toContain("1 of them naming the repository outside the group");
+    // Nothing after the boundary was attempted: no job was taken, no runner registered.
+    expect(w.acts).toEqual(["start-outside"]);
+    expect(w.delivered).toEqual([]);
+    expect(w.github.actions.requests.some((request) => /acquirejobs|generatejitconfig/.test(request.path))).toBe(false);
+    expect(status(outcome, "L-18")).toBe("not determined");
+    expect(w.remains()).toEqual(NOTHING);
+    expectRedacted(w, outcome.report);
+  });
+
+  test("the organization did not grant the permission: NO-GO before anything is created", async () => {
+    const w = world();
+    w.github.grantOrgRunners(7, false);
+    const outcome = await w.run();
+    expect(outcome.verdict).toBe("NO-GO");
+    expect(outcome.report.split("\n")[0]).toContain("L-01 failed");
+    expect(observed(outcome, "L-01")).toContain('"Self-hosted runners": none');
+    expect(w.github.actions.requests).toEqual([]);
+    expect(w.github.writes()).toEqual([]);
+  });
+
+  test("the plan refuses runner groups: NO-GO, nothing created", async () => {
+    const w = world();
+    w.github.groupsRefused.add(ORG);
+    const outcome = await w.run();
+    expect(outcome.verdict).toBe("NO-GO");
+    expect(observed(outcome, "L-01")).toContain("refused to create a runner group");
+    expect(w.remains()).toEqual(NOTHING);
+    expect(w.sideFile.value).toBeNull();
+  });
+
+  test("a repository that is public, or that the installation cannot see: nothing is created", async () => {
+    for (const change of [(w: World) => void (w.github.repos.find((repo) => repo.id === 3)!.private = false), (w: World) => void w.github.repos.splice(0, 1)]) {
+      const w = world();
+      change(w);
+      const outcome = await w.run();
+      expect(outcome.verdict).toBe("NOT DETERMINED");
+      expect(outcome.report).toContain("Nothing was created.");
+      expect(w.github.writes()).toEqual([]);
+      expect(w.github.actions.requests).toEqual([]);
+    }
+  });
+
+  test("the long poll does not work either way: NO-GO, and the report says the owner's decision is to be revisited", async () => {
+    const w = world();
+    for (let i = 0; i < 12; i++) w.github.actions.inject.push({ when: (request, url) => request.method === "GET" && url.pathname.startsWith("/q/"), respond: () => new Response("", { status: 502 }) });
+    const outcome = await w.run();
+    expect(outcome.verdict).toBe("NO-GO");
+    expect(outcome.report.split("\n")[0]).toContain("L-05 failed");
+    expect(outcome.report).toContain("The owner's decision to make the calls from the server is to be revisited.");
+    expect(w.acts).toEqual([]);
+    expect(w.remains()).toEqual(NOTHING);
+  });
+
+  test("the long poll works only on a connection of its own: it passes, and says what the server must do", async () => {
+    const w = world();
+    for (let i = 0; i < 1; i++) w.github.actions.inject.push({ when: (request, url) => request.method === "GET" && url.pathname.startsWith("/q/"), respond: () => new Response("", { status: 502 }) });
+    const outcome = await w.run();
+    expect(status(outcome, "L-05")).toBe("pass");
+    expect(observed(outcome, "L-05")).toContain("Works on a connection per poll only");
+    expect(outcome.verdict).toBe("GO");
+  });
+
+  test("the service minds the plain forms: L-03 fails, the run goes on with the Go client's shapes", async () => {
+    const w = world();
+    w.github.actions.requireGoShapes = true;
+    const outcome = await w.run();
+    expect(status(outcome, "L-03")).toBe("fail");
+    expect(observed(outcome, "L-03")).toContain("keep sending the Go client's shapes");
+    expect(outcome.verdict).toBe("GO");
+    expect(w.remains()).toEqual(NOTHING);
+  });
+
+  test("an admin token that says it has already ended: L-02 fails", async () => {
+    const w = world();
+    w.github.actions.adminLifetimeMs = 60_000;
+    const outcome = await w.run();
+    expect(status(outcome, "L-02")).toBe("fail");
+    expect(observed(outcome, "L-02")).toContain("ends 1 minutes after it is issued: its stated end cannot be planned with");
+    expect(w.remains()).toEqual(NOTHING);
+  });
+
+  test("the group ids differ: L-12 fails, and the scale set is placed by the Actions service's id", async () => {
+    const w = world();
+    w.github.actions.groupIdOffset = 5000;
+    const outcome = await w.run();
+    expect(status(outcome, "L-12")).toBe("fail");
+    expect(observed(outcome, "L-12")).toContain("DIFFER");
+    expect(outcome.verdict).toBe("GO");
+    expect(w.remains()).toEqual(NOTHING);
+  });
+
+  test("GitHub takes a job back that got no runner: reported with its times, taken again, and still run", async () => {
+    const w = world();
+    w.github.actions.unassignAfterMs = 8 * 60_000;
+    const outcome = await w.run();
+    expect(status(outcome, "L-08")).toBe("pass");
+    expect(observed(outcome, "L-08")).toMatch(/completed\(canceled\) at \d+ s, available at \d+ s/);
+    expect(observed(outcome, "L-08")).toContain("assignment taken back 1 time(s)");
+    expect(status(outcome, "L-18")).toBe("pass");
+    expect(w.remains()).toEqual(NOTHING);
+  });
+
+  test("an untaken job announced again; an abandoned session that stops blocking; a runner REST does not list; a job that fails with no listener", async () => {
+    const w = world();
+    Object.assign(w.github.actions, { reannounceAfterMs: 4 * 60_000, sessionIdleMs: 30_000, runnersInRestList: false });
+    w.pages["no-listener"] = "f";
+    const outcome = await w.run();
+    expect(observed(outcome, "L-07")).toMatch(/announced again [1-9]\d* time\(s\)/);
+    expect(observed(outcome, "L-14")).toContain("a new one was accepted without closing the old");
+    expect(observed(outcome, "L-20")).toContain("NOT in it");
+    expect(status(outcome, "L-16")).toBe("fail");
+    expect(observed(outcome, "L-16")).toContain("does NOT simply wait");
+    // None of these decides: the four did pass.
+    expect(outcome.verdict).toBe("GO");
+    expect(w.remains()).toEqual(NOTHING);
+  });
+
+  test("no job is announced, or nobody starts the runner: the run ends undetermined and clean", async () => {
+    const quiet = world();
+    quiet.before = (key) => {
+      // The operator presses Enter without having started anything.
+      if (key === "cancel-outside-start-inside") throw Object.assign(new Error("skip"), { skip: true });
+    };
+    const original = quiet.deps.operator.act;
+    quiet.deps.operator.act = async (key, text, signal) => original(key, text, signal).catch((error) => (error.skip ? undefined : Promise.reject(error)));
+    const none = await quiet.run();
+    expect(none.verdict).toBe("NOT DETERMINED");
+    expect(none.report).toContain("No job was announced within 10 minutes of asking.");
+    expect(quiet.remains()).toEqual(NOTHING);
+
+    const w = world();
+    const outcome = await w.run({}, { deliver: async () => false });
+    expect(outcome.verdict).toBe("NOT DETERMINED");
+    expect(observed(outcome, "L-18")).toContain("Nobody read the one-job configuration in time");
+    // The registration nobody used is removed.
+    expect(w.remains()).toEqual(NOTHING);
+  });
+});
+
+describe("however it ends, nothing is left", () => {
+  const STEPS = 15;
+
+  test("interrupted as each step begins", async () => {
+    let reached = 0;
+    for (let at = 1; at <= STEPS; at++) {
+      const w = world();
+      const outcome = await w.run({}, { onStep: (step) => (reached = Math.max(reached, step), step === at ? w.abort.abort(new Error("interrupted")) : undefined) });
+      expect({ at, ...w.remains() }).toEqual({ at, ...NOTHING });
+      expect(outcome.left).toEqual([]);
+      expect(w.sideFile.value).toBeNull();
+      expect(outcome.report).toContain("**Interrupted** before the end");
+      expect(outcome.report).toContain("everything the run created was removed");
+      // The verdict is only ever GO when the four deciding checks had passed before the interruption.
+      if (outcome.verdict === "GO") expect(["L-01", "L-05", "L-13", "L-18"].every((id) => status(outcome, id) === "pass")).toBe(true);
+      else expect(outcome.report.split("\n")[0]).toContain("the run was interrupted");
+      expectRedacted(w, outcome.report);
+    }
+    // Every step there is was interrupted once.
+    expect(reached).toBe(STEPS);
+  });
+
+  const MOMENTS: Array<ActionKey | "deliver"> = ["start-outside", "cancel-outside-start-inside", "deliver", "start-no-listener", "cancel-waiting", "start-deleted", "cancel-deleted"];
+
+  test.each(MOMENTS)("interrupted while waiting for the operator at %s", async (moment) => {
+    const w = world();
+    w.before = (key) => (key === moment ? w.abort.abort(new Error("interrupted")) : undefined);
+    const outcome = await w.run();
+    expect(w.remains()).toEqual(NOTHING);
+    expect(w.sideFile.value).toBeNull();
+    expect(outcome.report).toContain("**Interrupted** before the end");
+  });
+
+  test.each(MOMENTS)("a crash at %s", async (moment) => {
+    const w = world();
+    w.before = (key) => {
+      if (key === moment) throw new Error(`boom with ${w.github.actions.secrets.at(-1)}`);
+    };
+    const outcome = await w.run();
+    expect(w.remains()).toEqual(NOTHING);
+    expect(outcome.left).toEqual([]);
+    // A step that may fail without ending the run notes it; any other ends the run on the error. Neither repeats a secret.
+    expect(outcome.report).toMatch(/Ended on an error|did not finish: an unexpected Error/);
+    expectRedacted(w, outcome.report);
+  });
+
+  test("GitHub stops answering in the middle: what cannot be removed is said, kept on record, and removed by a later cleanup", async () => {
+    const w = world();
+    w.before = (key) => {
+      if (key === "cancel-outside-start-inside") w.github.unreachable = true;
+    };
+    w.deps.port = { ...w.deps.port };
+    // Every scale set call from here on gets no answer.
+    const failing = w.github.actions.fetch;
+    w.github.actions.fetch = async (url, init) => {
+      if (w.github.unreachable) throw new TypeError("fetch failed");
+      return failing(url, init);
+    };
+    const outcome = await w.run();
+    expect(outcome.left.length).toBeGreaterThan(0);
+    expect(outcome.report).toContain("**NOT COMPLETE**");
+    expect(outcome.report).toContain("--cleanup");
+    expect(w.remains()).toMatchObject({ scaleSets: 1, groups: 1 });
+    // Ids and throwaway names only: no account, no repository.
+    const recorded = JSON.stringify(w.sideFile.value);
+    expect(Object.keys(w.sideFile.value!).sort()).toEqual(["groupId", "installationId", "names", "runners", "scaleSets", "sessions"]);
+    for (const name of [ORG, INSIDE, OUTSIDE]) expect(recorded).not.toContain(name);
+    for (const secret of w.github.actions.secrets) expect(recorded).not.toContain(secret);
+
+    w.github.unreachable = false;
+    const created = w.sideFile.read()!;
+    expect(await cleanup(created, { ...w.deps, org: ORG })).toEqual([]);
+    expect(w.remains()).toEqual(NOTHING);
+  });
+
+  test("killed between creating a thing and recording its id: the throwaway names are enough to find and remove it", async () => {
+    const w = world();
+    const { port, rest } = w.deps;
+    const group = await rest.createRunnerGroup(7, ORG, { name: NAME, repositoryIds: [1] });
+    if (!group.ok) throw new Error("no group");
+    const place = { kind: "organization", installationId: 7, org: ORG, groupId: group.value.id } as const;
+    const set = await port.createScaleSet(place, { name: NAME, runnerGroupId: group.value.id });
+    if (!set.ok) throw new Error("no scale set");
+    await port.openSession(place, set.value.id, NAME);
+    await port.generateScaleSetJitConfig(place, set.value.id, { name: `${NAME}-1` });
+    expect(w.remains()).toEqual({ scaleSets: 1, sessions: 1, runners: 1, groups: 1 });
+    // All that a run killed at that moment had written: the names it was about to use.
+    const recorded: Created = { installationId: 7, names: [NAME, `${NAME}-1`], groupId: null, scaleSets: [], sessions: [], runners: [] };
+    expect(await cleanup(recorded, { ...w.deps, org: ORG })).toEqual([]);
+    expect(w.remains()).toEqual(NOTHING);
+    // A second cleanup finds nothing and breaks nothing.
+    expect(await cleanup(recorded, { ...w.deps, org: ORG })).toEqual([]);
+  });
+
+  test("a runner that is running a job is left to finish, and said so", async () => {
+    const w = world();
+    const { port, rest } = w.deps;
+    const group = await rest.createRunnerGroup(7, ORG, { name: NAME, repositoryIds: [1] });
+    if (!group.ok) throw new Error("no group");
+    const place = { kind: "organization", installationId: 7, org: ORG, groupId: group.value.id } as const;
+    const set = await port.createScaleSet(place, { name: NAME, runnerGroupId: group.value.id });
+    if (!set.ok) throw new Error("no scale set");
+    const session = await port.openSession(place, set.value.id, NAME);
+    const registration = await port.generateScaleSetJitConfig(place, set.value.id, { name: `${NAME}-1` });
+    if (!session.ok || !registration.ok) throw new Error("setup");
+    const job = w.github.actions.queueJob(`${ORG}/${INSIDE}`, NAME);
+    await port.acquireJobs(session.value, [job.requestId]);
+    w.github.actions.runnerOnline(registration.value.jitConfig);
+    const recorded: Created = { installationId: 7, names: [NAME, `${NAME}-1`], groupId: group.value.id, scaleSets: [], sessions: [], runners: [] };
+    const left = await cleanup(recorded, { ...w.deps, org: ORG });
+    expect(left.join(" ")).toContain("a runner is running a job and was left to finish it");
+    // The job was not touched.
+    expect(w.github.actions.jobs.get(job.requestId)!.state).toBe("running");
+  });
+
+  test("a second run begins from what the first left on record", async () => {
+    const w = world();
+    w.github.unreachable = false;
+    // The first run was killed after creating its group and scale set.
+    const first = await w.run({}, { onStep: (step) => (step === 6 ? Promise.reject(Object.assign(new Error("killed"), {})) : undefined), sideFile: { ...w.sideFile, clear: () => {} } });
+    expect(first.report).toContain("Ended on an error");
+    // (Its own cleanup ran; the record was kept on purpose here, as a kill would leave it.)
+    expect(w.sideFile.value).not.toBeNull();
+    const second = await world().run();
+    expect(second.verdict).toBe("GO");
+  });
+});
+
+describe("the arguments, the plan and the pieces around the run", () => {
+  test("what is needed, what is optional, and that no secret can be passed", () => {
+    expect(parseArgs(["--org", "octo", "--repo", "octo/tools", "--outside-repo", "other"], { DATA_DIR: "/data" })).toMatchObject({ org: "octo", repo: "tools", outsideRepo: "other", dataDir: "/data", dryRun: false, yes: false, waitAssigned: 20 });
+    expect(parseArgs(["--org", "octo", "--repo", "tools", "--dry-run", "--yes", "--labels", "--wait-assigned", "90", "--wait-boundary", "0.5", "--personal-repo", "mona/x", "--data-dir", "/d"])).toMatchObject({ dryRun: true, yes: true, labels: true, waitAssigned: 90, waitBoundary: 0.5, personalRepo: "mona/x", dataDir: "/d", outsideRepo: "" });
+    expect(parseArgs(["--cleanup"])).toMatchObject({ cleanupOnly: true });
+    for (const bad of [[], ["--org", "octo"], ["--org", "octo", "--repo", "a", "--outside-repo", "a"], ["--org", "o", "--repo", "a b"], ["--org", "o", "--repo", "r", "--wait-assigned", "soon"], ["--org", "o", "--repo", "r", "--personal-repo", "x"], ["--org", "o", "--repo", "r", "--image", "x; rm -rf /"], ["--org"]]) {
+      expect(() => parseArgs(bad)).toThrow(UsageError);
+    }
+    // There is no way to hand it a key, a token or a configuration.
+    for (const flag of ["--token", "--key", "--app-secret", "--jit-config", "--private-key"]) expect(() => parseArgs(["--org", "o", "--repo", "r", flag, "x"])).toThrow(UsageError);
+    expect(() => parseArgs(["--help"])).toThrow(/APP_SECRET/);
+  });
+
+  test("the plan names the organization, what is created, the permissions used and what is not touched", () => {
+    const text = plan({ ...OPTIONS });
+    expect(text).toContain("Organization: octo");
+    expect(text).toContain("1 runner group in octo, for selected repositories only, public repositories not allowed, holding octo/private-repo alone");
+    expect(text).toContain("rm-spike-<random>");
+    expect(text).toContain('Organization "Self-hosted runners: Read and write" — needed');
+    expect(text).toContain("It would NOT touch: the runner group Running Man uses");
+    expect(text).toContain("A running server can stay up");
+    expect(text).toContain("about 40 minutes");
+    expect(plan({ ...OPTIONS, outsideRepo: "" })).toContain("the verdict cannot be GO");
+    expect(WORKFLOW).toContain("workflow_dispatch");
+    expect(WORKFLOW).toContain("runs-on: ${{ startsWith(inputs.runs_on, '[') && fromJSON(inputs.runs_on) || inputs.runs_on }}");
+  });
+
+  test("redaction: names become placeholders whole words only, credentials are masked, a line that still looks like one is withheld", () => {
+    const names: Array<[string, string]> = [["octo/tools", "<org>/<repo>"], ["tools", "<repo>"], ["octo", "<org>"]];
+    expect(redact("octo/tools and Octo and tools; octopus and toolshed stay", names)).toBe("<org>/<repo> and <org> and <repo>; octopus and toolshed stay");
+    expect(redact(`a Bearer ${"x".repeat(30)} b`, [])).toBe("a [redacted] b");
+    expect(redact(`fine\n${"A1b2".repeat(40)}\nfine`, [])).toBe("fine\n[redacted]\nfine");
+    expect(redact("x", [["", "<never>"], ["a", "<too-short>"]])).toBe("x");
+  });
+
+  test("the named pipe: the configuration is read once from a pipe only its owner can reach, and from nowhere else", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "spike-pipe-"));
+    const said: string[] = [];
+    const config = Buffer.from("c".repeat(600)).toString("base64");
+    const delivery = pipeDelivery(join(dir, "private"))(config, {
+      image: DEFAULTS.image,
+      operator: { say: (text: string) => void said.push(text) } as never,
+      signal: new AbortController().signal,
+      waitMs: 20_000,
+    });
+    // The operator's side: the command that was printed names the pipe; reading it gives the configuration.
+    const shown = await waitFor(() => said.join("\n"));
+    const pipe = /\$\(cat (\S+)\)/.exec(shown)![1]!;
+    expect(shown).toContain(`ACTIONS_RUNNER_INPUT_JITCONFIG="$(cat ${pipe})" docker run --rm -e ACTIONS_RUNNER_INPUT_JITCONFIG ghcr.io/actions/actions-runner:latest /home/runner/run.sh`);
+    expect(shown).not.toContain(config);
+    expect(statSync(pipe).isFIFO()).toBe(true);
+    expect(statSync(pipe).mode & 0o777).toBe(0o600);
+    expect(statSync(join(dir, "private")).mode & 0o777).toBe(0o700);
+    const read = Bun.spawnSync(["cat", pipe]);
+    expect(read.stdout.toString()).toBe(config);
+    expect(await delivery).toBe(true);
+    // Nothing of it stays on disk.
+    expect(readdirSync(join(dir, "private"))).toEqual([]);
+    rmSync(dir, { recursive: true });
+  });
+
+  test("the named pipe: nobody reads it — it is taken away when the wait ends or the run is interrupted", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "spike-pipe-"));
+    const abort = new AbortController();
+    const said: string[] = [];
+    const delivery = pipeDelivery(dir)("configuration", { image: DEFAULTS.image, operator: { say: (text: string) => void said.push(text) } as never, signal: abort.signal, waitMs: 60_000 });
+    await waitFor(() => said.join(""));
+    abort.abort();
+    expect(await delivery).toBe(false);
+    expect(readdirSync(dir)).toEqual([]);
+    rmSync(dir, { recursive: true });
+  });
+
+  test("the record of what was created: a file only its owner can read, ids and throwaway names", () => {
+    const dir = mkdtempSync(join(tmpdir(), "spike-side-"));
+    const file = fileSideFile(join(dir, "private"));
+    expect(file.read()).toBeNull();
+    const created: Created = { installationId: 7, names: [NAME], groupId: 4, scaleSets: [{ id: 5, runnerGroupId: 4 }], sessions: [], runners: [] };
+    file.write(created);
+    expect(file.read()).toEqual(created);
+    expect(statSync(join(dir, "private", "created.json")).mode & 0o777).toBe(0o600);
+    expect(statSync(join(dir, "private")).mode & 0o777).toBe(0o700);
+    file.clear();
+    expect(file.read()).toBeNull();
+    rmSync(dir, { recursive: true });
+  });
+});
+
+/** Until something was said. The pipe is made by a child process: this yields to it, without a clock. */
+async function waitFor(read: () => string): Promise<string> {
+  for (;;) {
+    const value = read();
+    if (value) return value;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
