@@ -8,6 +8,7 @@ import { parseActivity, TIERS } from "../../shared/activity";
 import { recordActivityReport, recordFleetState, waitingJobs } from "../../src/core/activity";
 import { addFleetState, addHostState } from "../../src/db/activity";
 import { upsertJob, type ListedJob } from "../../src/db/jobs";
+import { ACME, ALICE, JOB_LABELS, serve, severalAccounts } from "../targets-support";
 import { bringUp, createHarness, enable, pairHosts, pollMac, selectRepo, type Harness } from "../support";
 
 const GIB = 1024 ** 3;
@@ -125,6 +126,34 @@ describe("what a host measured of itself", () => {
 });
 
 describe("the server's own record", () => {
+  test("jobs waiting are those of every served repository of every account, not of the first one: the panel is about the whole pool", async () => {
+    const { h } = await severalAccounts();
+    expect((await serve(h, [{ installationId: ACME, repoId: 21 }, { installationId: ACME, repoId: 22 }, { installationId: ALICE, repoId: 31 }])).status).toBe(200);
+    await pairHosts(h, ["linux-arm64"]);
+    // A pass looks at each served repository's jobs.
+    await h.reconciler.tick();
+    h.clock.advance(STEP);
+    await h.reconciler.tick();
+    expect(waitingJobs(h.core)).toBe(0);
+    const job = (id: number): ListedJob => ({
+      id, runId: 900 + id, runAttempt: 1, workflowName: "ci", htmlUrl: null, labels: JOB_LABELS, status: "queued", conclusion: null,
+      createdAt: h.clock.time, startedAt: null, completedAt: null, runnerId: null, runnerName: null, runnerGroupName: null,
+    });
+    // One in the primary repository, two in the organization's, one in the person's.
+    for (const [repoId, id] of [[1, 1], [21, 2], [22, 3], [31, 4]] as const) upsertJob(h.db, repoId, job(id), h.clock.time, () => ({ askedFor: "own", routed: null }), null);
+    expect(waitingJobs(h.core)).toBe(4);
+    // The next point holds them (the one before was recorded with none waiting).
+    h.clock.advance(STEP);
+    recordFleetState(h.core);
+    const view = await activity(h);
+    expect(view.fleet.waiting.at(-1)).toBe(4);
+    // And the answer names no repository, the first included.
+    expect(/octo|acme|alice|private-repo|dotfiles/.test(JSON.stringify(view))).toBe(false);
+    // One repository not looked at lately makes the whole count unknown, rather than a count that leaves it out.
+    h.core.targets.observers.get(31)!.observedAt = h.clock.time - 11 * 60_000;
+    expect(waitingJobs(h.core)).toBeNull();
+  });
+
   test("the most runners busy at once over the fleet is kept as such: two hosts busy one after the other is one at once, not the sum of their peaks", async () => {
     const { h, hosts } = await fleet(["mac", "linux-x64"]);
     const [a, b] = hosts as [(typeof hosts)[0], (typeof hosts)[0]];
