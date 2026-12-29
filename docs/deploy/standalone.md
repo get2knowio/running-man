@@ -113,6 +113,12 @@ about 1.2 MB to the database for ten hosts and does not grow with time.
 To check where the image was built:
 `gh attestation verify oci://ghcr.io/get2knowio/running-man:0.9.0 --repo get2knowio/running-man`.
 
+### Upgrading to 0.8.3
+
+Pull the new image and start it. Only the web app changed (the wording of a
+host's row); there is no migration and going back to 0.8.2 is starting it again
+on the same data.
+
 ### Upgrading to 0.8.2
 
 A patch: pull the new image and start it. There is no migration, so no copy of

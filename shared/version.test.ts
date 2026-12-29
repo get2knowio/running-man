@@ -74,6 +74,13 @@ describe("versions", () => {
     expect(supportsReconcile("0.8.1")).toBe(true);
   });
 
+  test("0.8.3 changes one line of the web app and nothing else: nothing on the wire, no migration", () => {
+    // The host row says what the host's runners are (Linux ARM64 Docker) before what the machine is (on macOS).
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(supportsReconcile("0.8.2")).toBe(true);
+  });
+
   test("0.6.2 changes how the web app looks and nothing else: nothing on the wire, no migration", () => {
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
     expect(supportsReconcile("0.6.1")).toBe(true);

@@ -187,6 +187,11 @@ server is also fine: the server ignores what it does not know. There is no
 panel for this on the dashboard yet; `GET /api/activity` serves the record and
 `running-man-worker activity` shows a host's own measurements.
 
+Coming to 0.8.3 from 0.8.2: only the web app changed. A host's row says what
+its runners are before what the machine is, so a Mac reads "Linux ARM64 Docker ·
+on macOS" and no longer as if it offered macOS runners. No migration, nothing
+on the worker interface, and going back is starting 0.8.2 again.
+
 Coming to 0.8.2 from 0.8.1: a patch, with **no migration** — the database stays
 at migration 9, no copy of `DATA_DIR` is needed, and going back is starting
 0.8.1 on the same data. Nothing on the worker interface changed: upgrade the
