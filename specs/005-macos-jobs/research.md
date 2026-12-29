@@ -228,8 +228,8 @@ The guest is started with one fixed argument list — no `--dir`, no `--net-host
 | Destination | Default network | `--net-softnet` | `--net-softnet --net-softnet-block=@host` |
 | --- | --- | --- | --- |
 | The Mac, by the guest's gateway address | reached | **reached** | not reached |
-| The Mac, by its home-network address | reached | not reached | not reached |
-| A device on the home network (`<node>:8006`) | reached | not reached | not reached |
+| The Mac, by its address on the local network | reached | not reached | not reached |
+| A service on the local network | reached | not reached | not reached |
 | Another guest | not reached | not reached | not reached |
 | GitHub | yes | yes | **only with a public DNS server set in the guest** |
 
@@ -237,7 +237,7 @@ So **the offering REQUIRES `--net-softnet --net-softnet-block=@host`**, both, al
 
 **DNS.** With `@host` blocked the guest cannot use the Mac as its resolver. **The DNS servers are set in the image, by the operator, when it is prepared** (`networksetup -setdnsservers <service> <servers>` in `running-man-macos`): which servers is the operator's choice, it is set once, and nothing is passed at boot — a setting applied at boot would be one more command run in every guest, with a value that came from outside it. The check **measures** it: from inside the probe guest, `github.com` must resolve and `https://github.com` must answer. A guest that cannot resolve is refused `guest_dns_unavailable` with the fix named.
 
-**Held without it, by data and not by configuration.** At every check (never per launch) the method proves the block the way the engine-runners design proves its own: the worker opens a listener on an unused port of the Mac, on all its addresses, and tells the probe guest — as fixed-shape arguments, an address and a port — to send one random word to the guest's gateway address and to the Mac's home-network address. **The word must not arrive.** One listener serves both this probe and any other method's on the same host. Outcomes:
+**Held without it, by data and not by configuration.** At every check (never per launch) the method proves the block the way the engine-runners design proves its own: the worker opens a listener on an unused port of the Mac, on all its addresses, and tells the probe guest — as fixed-shape arguments, an address and a port — to send one random word to the guest's gateway address and to the Mac's address on the local network. **The word must not arrive.** One listener serves both this probe and any other method's on the same host. Outcomes:
 
 | Measured | The offering |
 | --- | --- |

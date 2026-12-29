@@ -52,6 +52,9 @@ capacity again.
 Where a host runs [more than one kind of runner](hosts.md#a-host-with-more-than-one-kind-of-runner),
 the maximum is the most of all kinds together: each kind's card shows its own
 share and the total, a capacity that would take the sum above it is refused,
+a kind you raise while another is still draining is accepted and its card says
+how many start as the draining runners finish (the host is never asked for
+more than its maximum, and no runner is ended to make room),
 and lowering the maximum lowers the kind you changed last first, never below
 one.
 

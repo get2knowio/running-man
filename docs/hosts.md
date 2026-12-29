@@ -240,6 +240,11 @@ and they are tested with a stand-in second kind.
   they are settled. The host's other kinds go on starting, replacing and
   draining. A machine that has no container engine at all still offers and
   serves its other kind.
+  A worker asked to start again for an update while one kind cannot be
+  listed counts that kind's runners as it last saw them and waits; it never
+  takes "cannot be listed" for "holds none". To start it again regardless,
+  ending what it holds, use `running-man-worker service stop` and then
+  `service start`.
 - **Recovery** asks the host what is really there once, for all its kinds
   that can answer; until it has answered nothing is started for any of them. Counts, savings and
   the runner list name the kind of every runner.

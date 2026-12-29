@@ -1,6 +1,6 @@
 # Contract: Several Offerings on One Host (issue #59), as built
 
-008 kept capacity per (host, offering) from the start, and the `start` and `check` commands have named the offering since 0.6.0. What stopped a host from running two kinds was narrower, and is what this contract records. **No migration and no change to the wire.**
+008 kept capacity per (host, offering) from the start, and the `start` and `check` commands have named the offering since 0.6.0. What stopped a host from running two kinds was narrower, and is what this contract records. **No migration. One additive field on the wire, `unable` (§3a); nothing else on it changed.**
 
 ## 1. The shared maximum
 
@@ -10,6 +10,7 @@
 | The host's maximum falls | the offering whose desired state changed **latest** is lowered first, one at a time, and none below 1 | `shared/capacity.ts` `loweredTargets` |
 | Even one each is too many | shares are given in the order the offerings were **first** set; the rest hold with "allows N in all, and its other offerings have the rest" | `shared/capacity.ts` `allocate` |
 | The maximum rises | nothing is raised | — |
+| One kind is raised while another is still draining | **accepted** where the wanted numbers fit, and nothing is ever asked of the host beyond its maximum: slots held by runners that are no longer wanted (a draining kind's, until each finishes) are given to nobody else. The raised kind's card says "N of the M asked for start as runners of the host's other kinds finish…"; it is not a failure and nothing is backed off. Not a 409: the setting is a valid desired state, refusing it would make the operator come back and try again, and nothing is ended to make room | `allocate` (`occupied`), `heldBack`; `startCommand` also declines while the host holds its maximum of every kind |
 | An offering not started | takes no share | `allocate` |
 
 Nothing is divided in advance and there is no weight per offering.
@@ -43,13 +44,20 @@ Listing, reconciliation and what a host offers are settled **per launch method**
 | A method has never answered since the worker started (a machine with no container engine) | Its stored offerings are left as they were — not withdrawn; the answering methods' offerings are recorded and served | A host that never had the engine shows only its other kind, and serves it |
 | Every method is silent | as before 0.9: nothing is concluded, nothing starts | "waiting for the host to be able to list its containers" |
 
-On the worker, the machine's maximum counts a silent method's runners as it last listed them (they are not forgotten), and a launch is declined only when the method it would use cannot list.
+On the worker:
+
+- The machine's maximum counts a silent method's runners as it last listed them, and a launch is declined only when the method it would use cannot list. What each method was last seen to hold is kept in `held.json` beside the journal (runner ids by method name, nothing else), so a worker that restarts while a method is silent still counts them.
+- A change in which methods can list is reconciled once it has been seen at three looks running, or with any reconciliation made meanwhile. A method that comes and goes between looks causes none; each poll still says truthfully which methods are silent.
+- Cleanup of a runner this process started or adopted asks its own method only. For a runner it does not know, the methods that can list are asked; a silent one neither fails another's removal nor lets a removal be claimed that nobody made (`removed: false`, to be asked again).
+- Asked to start again for an update, the worker counts a silent method's runners as last seen and waits while there are any; where that is not known at all it says so and waits — "cannot tell" is never "none". It ends by the method answering, or by the operator's `service stop` / `service start`, which ends the runners knowingly.
+- A check of a kind that is merely unable is recorded as one `check_failed` host event when it begins, not one per check.
+- Where the list answers for no method, the server withdraws no offering of a host that has several.
 
 ## 4. Labels
 
 No label is added. Labels 2–4 (operating system, architecture, method) are measured facts of the offering and differ between any two offerings: `confusable()` returns the pairs for which one's three labels would satisfy every request that names the other's, and `registerOfferingForTest` — and the table test over `KNOWN_OFFERINGS` — refuse such a pair.
 
-"This host only": `[self-hosted, <host label>]` where the host has one offering this release can start; `[self-hosted, <os>, <ARCH>, <method>, <host label>]` where it has several (`hostOnlyLabels`), because the host's label and extra labels are carried by every runner of the host. The dashboard shows the second form on each offering's card, and says once why.
+"This host only": `[self-hosted, <host label>]` where the host has one offering this release can start; `[self-hosted, <os>, <ARCH>, <method>, <host label>]` where it has several (`hostOnlyLabels`, whose rule `kindOnHostLabels` the dashboard uses too), because the host's label and extra labels are carried by every runner of the host. The dashboard shows the second form on each offering's card, and says once why.
 
 ## 5. The worker: launch methods
 
