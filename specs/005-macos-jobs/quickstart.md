@@ -1,75 +1,62 @@
-# Quickstart: Validating macOS Jobs on the Paired Mac
+# Validation Guide: macOS Jobs — One More Offering of a Host
 
-Runnable validation for this feature. Details live in [contracts/](./contracts/), [data-model.md](./data-model.md) and [research.md](./research.md). The operator-facing versions are `docs/macos-target.md` (prerequisites and the choice of execution method) and `docs/macos-acceptance.md` (section B).
+> **Revised on 2026-12-29 onto hosts and offerings.** Section A can be carried out **today**, on the owner's Mac, before any product code exists. Sections B and C need the feature built.
 
-Order matters: **G** (the evaluation gate) comes before the macOS launch path is built; **A** runs in CI once it is; **B** is the live acceptance.
+## A. The evaluation on the Mac (about 2½ to 3½ hours, most of it one download)
 
-## G. Evaluation gate — **LIVE VALIDATION PENDING**
+**Who**: the Mac's owner, at the Mac, logged in. **Needs**: an Apple Silicon Mac, about 80 GB of free disk, Homebrew, a network that can pull ~25 GB. **Changes on the Mac**: installs Tart (A-01) and, in A-12, Softnet; pulls one image; everything made here is removed in A-14. No Running Man code is involved and no runner is registered, except in A-10, which registers one throwaway runner in a repository of the owner's choice and removes it.
 
-Not yet performed. It needs the Apple Silicon Mac, about half a day and a private repository you administer; it needs **no Running Man code**. Record every value in [evidence/tart-evaluation.md](./evidence/tart-evaluation.md); the thresholds are in [research.md](./research.md) R3.
+**Record every answer** in [evidence/tart-evaluation.md](./evidence/tart-evaluation.md) under the same number: the command, its output with host names, user names, serial numbers and addresses replaced, and the date. A step that cannot be done is recorded as "could not be measured, because …". **Blocking** steps decide GO or NO-GO.
 
-1. Read, on the day, the licence of Tart, Softnet, the guest agent and the guest image at their sources, and Apple's licence terms for running macOS as a guest. Record where and when each was read and who judged the use permitted (G-03).
-2. Install Tart and Softnet as their own instructions say; record versions and the Softnet permission step (G-02, G-12).
-3. Choose a public macOS image that includes the guest agent and the Actions runner; `tart clone <image> running-man-macos-base`. Record size, time and the guest's macOS version (G-04).
-4. Five times: `tart clone running-man-macos-base rm-eval-<n>`; `tart run rm-eval-<n> --no-graphics --no-audio --no-clipboard --net-softnet &`; time until `tart exec rm-eval-<n> /usr/bin/true` succeeds; then `tart stop`, `tart delete`. Record times, disk before and after, memory (G-05 to G-08).
-5. In one guest, run the measurement commands of [contracts/macos-verification.md](./contracts/macos-verification.md) §2 through `tart exec` and record the raw output (G-15).
-6. Delivery: `printf 'known-test-string\n' | tart exec -i <vm> /bin/bash -c 'IFS= read -r X; export X; sleep 60'`; while it sleeps, search `ps` on the Mac and in the guest, Tart's logs and the guest's disk for the string (G-09).
-7. Register one runner by hand for the repository using a one-job configuration delivered that way; dispatch `docs/proof-workflow/running-man-macos.yml`; confirm it takes one job and exits (G-10).
-8. Isolation, from a job or a `tart exec` shell: `mount`; read the clipboard; connect to a listener you start on the Mac bound to `0.0.0.0` using the guest's default-route address; connect to another device on your network; connect to GitHub. If the Mac listener is reachable, repeat with `--net-softnet-block=<that address>/32` and record whether DNS and GitHub still work (G-11).
-9. Start a second and a third guest; record what happens (G-13). Start a guest detached, begin a long `tart exec` command, kill its parent shell; record what survives (G-14). Sleep the Mac for 1 and for 20 minutes with a guest idle and with a job running (G-16).
-10. Record **GO** or **NO-GO**, the reasons, the date and who decided. On NO-GO, stop: the macOS launch path is not built, and the next candidate named in research R3 is filed as an issue.
+Set once: `export IMG=ghcr.io/cirruslabs/macos-sequoia-xcode:latest; export BASE=rm-eval-base; export VM=rm-eval-1`. Choose the image for the macOS the Mac itself runs or older.
 
-## A. Automated (no GitHub, no Mac) — *simulated*
+| # | Do | Record | Time |
+| --- | --- | --- | --- |
+| A-01 **blocking** | `sw_vers; uname -m; sysctl -n hw.memsize hw.ncpu machdep.cpu.brand_string; df -h ~; brew install openai/tools/tart` | macOS version and build; `arm64`; memory; cores; chip; free disk | 5 min |
+| A-02 | `tart --version; brew info openai/tools/tart \| head -5; find "$(brew --prefix)"/Cellar/tart* -iname 'LICENSE*' -exec head -12 {} \;` | the version; the licence name and copyright line **as shipped with that version** | 2 min |
+| A-03 **blocking** | Read the whole licence found in A-02, and the licence shown by macOS in the guest at first use of Xcode if any. Answer in writing, with your name and the date: *Is lending runners to my own repositories with Running Man a permitted use of Tart for me? Do I accept the licences of what the image contains?* | the two answers, the name, the date | 15 min |
+| A-04 **blocking** | (a) Open `https://www.apple.com/legal/sla/`, the agreement for the Mac's macOS version; find the paragraph on virtualisation ("virtual operating system environments"); copy the sentence that gives the number of instances and the permitted purposes. (b) After A-05: `tart clone $BASE rm-eval-2; tart clone $BASE rm-eval-3`; run all three with `tart run --no-graphics <name> &`, one after another, ten seconds apart | the sentence, the document's title and date; how many guests ran; the exact error of the one that did not | 15 min |
+| A-05 **blocking** | `time tart clone $IMG $BASE; du -sh ~/.tart/vms/$BASE ~/.tart/cache; tart get $BASE --format json` | pull time; sizes on disk; the image's CPUs, memory, disk, system | 30–90 min |
+| A-06 **blocking** | `tart clone $BASE $VM; tart run --no-graphics --no-audio --no-clipboard $VM &` then, when it answers: `tart exec $VM sw_vers; tart exec $VM uname -sm; tart exec $VM sysctl -n hw.optional.arm64 sysctl.proc_translated kern.hv_vmm_present; tart exec $VM /bin/bash -c 'ls ~/actions-runner \| head; cat ~/actions-runner/.runner 2>/dev/null; file ~/actions-runner/bin/Runner.Listener; xcodebuild -version; mount \| grep -c virtiofs; pgrep -fl tart-guest-agent'`; and on the Mac `ioreg -rd1 -c IOPlatformExpertDevice \| grep -c IOPlatformUUID` and the same inside the guest, comparing the two UUIDs yourself (record only "same" or "different") | each output; whether the runner is there and its version; the `file` line (must say arm64 only); Xcode's version; `0` shares; the agent's process; "different" | 10 min |
+| A-07 | With the guest of A-06 deleted (`tart stop $VM; tart delete $VM`): `time tart clone $BASE $VM`, then `time (tart run --no-graphics $VM & until tart exec $VM true 2>/dev/null; do sleep 1; done)`. Three times. Then once with `tart clone --stacked` if the version has it | clone time ×3; time to an answering agent ×3; the same for a stacked clone | 15 min |
+| A-08 | Before and after one clone-run-delete cycle: `du -sh ~/.tart/vms ~/.tart/cache; tart list; ls ~/.tart/vms`. Then `env \| grep -i tart; tart clone --help \| grep -i prune` | disk used by one guest while it exists; that nothing is left after delete; that the pulled image is still listed; the pruning options that exist | 5 min |
+| A-09 | With one guest running idle, then running `xcodebuild -version` in a loop for a minute: Activity Monitor → Memory, or `ps -axo rss,comm \| grep -i virtualization \| sort -n \| tail -3; memory_pressure \| tail -3`. If Docker runs on this Mac: `docker info --format '{{.MemTotal}}'` | resident memory of an idle and of a working guest; the memory pressure line; Docker's total | 10 min |
+| A-10 **blocking** | Delivery. (a) `printf 'line-one-%s\n' "$(head -c 3000 /dev/urandom \| base64 \| tr -d '\n')" > /tmp/rm-eval-in; shasum -a 256 /tmp/rm-eval-in; tart exec -i $VM /bin/bash -c 'IFS= read -r x; printf "%s\n" "$x" \| shasum -a 256' < /tmp/rm-eval-in` (b) `log show --last 5m --predicate 'process CONTAINS "tart"' \| grep -c line-one; grep -rl line-one ~/.tart 2>/dev/null \| wc -l; tart exec $VM /bin/bash -c 'grep -rl line-one /var/log ~/Library/Logs 2>/dev/null \| wc -l'; rm /tmp/rm-eval-in` (c) Optional, with a repository of yours: get a one-job configuration with `gh api -X POST repos/<owner>/<repo>/actions/runners/generate-jitconfig -f name=rm-eval -F runner_group_id=1 -f 'labels[]=self-hosted' -f 'labels[]=rm-eval' --jq .encoded_jit_config \| tart exec -i $VM /bin/bash -c 'IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG; export ACTIONS_RUNNER_INPUT_JITCONFIG; cd ~/actions-runner && exec ./run.sh'` — it must say it is listening; stop it with Ctrl-C and confirm the runner is gone from the repository's settings | the two hashes (must be equal); the three counts (must be 0); for (c) the line that says it listens — **never the configuration itself** | 15 min |
+| A-11 | Sleep. With a guest running `tart exec $VM /bin/bash -c 'while true; do date; sleep 5; done' > /tmp/rm-eval-sleep.log &`: `pmset sleepnow`, wait three minutes, wake the Mac | whether the guest still runs; the gap in the dates; whether `tart exec` still answers; the guest's clock against the Mac's | 10 min |
+| A-12 **blocking** | Reach. On the Mac: `python3 -m http.server 8765 --bind 0.0.0.0 &`. In the guest (default network): `GW=$(netstat -nr \| awk '/default/{print $2; exit}'); curl -m 5 -s -o /dev/null -w '%{http_code}\n' http://$GW:8765/; curl -m 5 -sI https://github.com \| head -1`. Then install Softnet as Tart's documentation for your version says (it asks for your password once: record exactly what it asks to change), restart the guest with `--net-softnet`, and repeat both `curl`s; if the first still answers `200`, repeat with `--net-softnet-block=$GW/32` added. With two guests running: from one, `ping -c 2 <the other's tart ip>` and `nc -z -G 3 <it> 22`. Finally a device on your home network: `nc -z -G 3 <its address> <an open port>` | for each of the three networks: can the guest reach the Mac's service (must end as "no"), GitHub (must be "yes"), the other guest, the device; what Softnet's setup changed | 30 min |
+| A-13 | Survival. Start a guest with `nohup tart run --no-graphics $VM >/dev/null 2>&1 &` from a terminal, start the loop of A-11 inside with `tart exec`, close the terminal, open another | whether the guest and the loop survived the terminal; whether the `tart exec` child survived (it should not: record what the loop inside did) | 5 min |
+| A-14 | Clean up: `for v in rm-eval-1 rm-eval-2 rm-eval-3; do tart stop $v 2>/dev/null; tart delete $v 2>/dev/null; done; tart list; kill %1 2>/dev/null`. Keep `$BASE` if the decision is GO (rename later), else `tart delete $BASE` | `tart list` at the end | 2 min |
+| A-15 **blocking** | The decision | **GO** or **NO-GO**, your name, the date; for GO: the supported versions (macOS host, Tart, image), the ceiling from A-04, the launch ticket from A-07, the reserve from A-09, the network flags from A-12 | 5 min |
+
+NO-GO when: A-03 is answered no; A-04 finds no permission or a ceiling of 0; A-06 shows a guest that is not native arm64 macOS or has no agent; A-10's hashes differ or any count is not 0 (then the fallback channel is evaluated before deciding); A-12 ends with the Mac's service reachable under every option (then the owner decides as [research R11](./research.md) says).
+
+## B. Automated (after the build)
 
 ```sh
-bun install --frozen-lockfile
 bun tsc --noEmit
-bun test                       # server + worker + shared + integration
+bun test
+bun run build:worker
+bun scripts/lifecycle-vectors.ts --check
+bun scripts/scan-evidence.ts specs/*/evidence
 cd frontend && bun run build && bun run lint && bun run test
-bun run build:worker           # cross-compiles dist/running-man-worker (darwin-arm64)
-bun scripts/scan-evidence.ts specs/*/evidence     # 004: no credential in any saved evidence
 ```
 
-Expected: all green, including every suite of 002, 003 and 004 **without edits to their assertions** — that is the automated form of "Linux unchanged". Beyond those, this covers: the offering table (the Linux row equals today's literals); every refusal code of [contracts/macos-verification.md](./contracts/macos-verification.md) with a fixture and a distinct sentence; `planHost` (never over the local maximum or the macOS maximum, Linux first, no busy runner retired, nothing moved between offerings); allocation refusals and the limit-lowering order; per-offering drain confirmation with the other offering still filling; the ten launch steps and every abort point leaving no VM; the exact argv of every `tart` call and the deny-list; the one-job configuration appearing only in one child's standard input; the VM ledger and the ownership addendum (look-alike VM and base image untouched); adoption, the retire guard and interrupted jobs for guests; the missing-image hold and **Retry now**; migration 5 from a 004 database; the dashboard with two offerings.
+## C. Live acceptance on the Mac (after the build)
 
-Every one of these is **simulated** against `FakeGitHub` and the fake Mac with a scripted guest. None is a substitute for sections G and B.
-
-## B. Live acceptance — **LIVE VALIDATION PENDING**
-
-Not yet performed. Prerequisites: sections G recorded as **GO**; 004's qualification environment (single-machine profile S is enough); the base image prepared on the Mac; `running-man-worker macos check` all PASS; local maximum set to 2 (`running-man-worker limit 2`); macOS maximum left at 1. Record every result in [evidence/README.md](./evidence/README.md) and save the redacted exports named there.
-
-Conventions (as 004): **G** = runners of this installation listed under the repository's *Settings → Actions → Runners*; **V** = `tart list` entries named `running-man-rnr_…`; **D** = labelled runner containers (`docker ps -a --filter label=running-man.runner`); **R** = runners shown on the dashboard. Before M-08 create one look-alike: `tart clone running-man-macos-base running-man-lookalike`.
-
-| Id | Do | Expect |
+| # | Do | Expect |
 | --- | --- | --- |
-| M-01 | Open the dashboard after upgrading server and worker to the same 0.5.x release. | Two targets on the one Mac. Linux exactly as before the upgrade. macOS "not started", showing macOS · ARM64 · fresh virtual machine per job, readiness all PASS with times, image name and fingerprint. No new pairing, no new GitHub permission. |
-| M-02 | Add `docs/proof-workflow/running-man-macos.yml` and `running-man-macos-isolation.yml` to the repository beside the Linux proof. Start Linux at 1 (if not started). Click **Start** on macOS. | macOS: starting → idle within 5 minutes; GitHub lists a runner with labels `self-hosted, macOS, ARM64, running-man-macos`. Allocation shows 1 + 1 of 2. G = 2, V = 1, D = 1, R = 2. |
-| M-03 | **macOS proof.** Dispatch the macOS proof workflow. | Success. Log shows the dashboard's runner name, `macOS ARM64`, `Darwin arm64` and a macOS version. Runner record shows host, macOS, ARM64, virtual machine, image fingerprint, guest version and build, and the run link. Within 2 minutes of the job ending: that VM is gone, the registration is gone, a new idle macOS runner exists. Record the start-to-online time. |
-| M-04 | **Linux proof, unchanged.** Dispatch `running-man-arm64.yml` (`git diff` shows the file untouched since 002). | Success on a Linux runner: `Linux ARM64`, `aarch64`. |
-| M-05 | **Limit.** Try to raise Linux to 2; try to raise macOS to 2. | Both refused: the first names the limit of 2 and the 1 + 1 split; the second names the macOS maximum of 1 and that it is set on the Mac. Nothing changes. |
-| M-06 | **Drain only macOS.** Click **Drain** on macOS. During the drain dispatch the Linux proof; afterwards dispatch it again. | macOS idle runner gone from GitHub within 1 minute; macOS shows draining then drained only when V = 0. Linux never shows draining; its capacity stays 1; both Linux runs succeed. Allocation shows 1 unallocated. Then: raise Linux to 2 → accepted; **Resume** macOS → refused with the explanation; lower Linux to 1; **Resume** macOS → one macOS runner idle again. |
-| M-07 | **Isolation between jobs.** Dispatch the isolation workflow with `mode=write`, `token=<random>`; when it has finished, dispatch it with `mode=check` and the same token. | Check job passes: none of the four marker files exists. Its printed inspection shows no host volume or shared mount, no `~/.config/running-man`, only the guest's own keychain; the connection to the Mac's listener and to the LAN device fail; the connection to GitHub succeeds. |
-| M-08 | **Ownership.** With the look-alike VM present, **Drain** macOS, **Resume**, then run `running-man-worker cleanup` (answer no) and look at the dashboard. | `running-man-lookalike` and `running-man-macos-base` still exist and were never stopped. The dashboard lists the look-alike as unrecognised with the `tart delete` step. |
-| M-09 | **Missing image.** With macOS idle, drain it; `tart rename running-man-macos-base rm-base-away` on the Mac; **Resume** macOS; dispatch the macOS proof. Wait 10 minutes. Rename it back; click **Retry now**. | Needs action, naming the image and the step, with no launch attempt and no registration in GitHub. The macOS job is still queued after 10 minutes. No extra Linux runner was started (D stays 1). After **Retry now**: one macOS runner within 5 minutes; the queued job runs. |
-| M-10 | **Sleep, idle.** macOS and Linux idle. Sleep the Mac 3 minutes; wake. | As 004 Q-08 for both targets. Within 3 minutes of waking G, V + D and R agree; no duplicate; the macOS runner was either kept or replaced after its leftovers were removed. Record which. |
-| M-11 | **Sleep during a macOS job.** Dispatch the long workflow of 003 on the macOS labels (`seconds=600`); when busy, sleep the Mac 20 minutes; wake. | Either the job survived (record it), or it is shown as **job interrupted** with a link that opens the correct run, and GitHub shows no further attempt made by Running Man. V returns to the macOS capacity. |
-| M-12 | **Interrupted start.** Click **Drain** then **Resume** on macOS; while the runner is "starting — virtual machine booting", `kill -9` the worker (the service restarts it). | After reconciliation: the half-started VM is removed, no registration from it remains, the attempt is recorded with its reason, and a new macOS runner starts. V never exceeded 1. |
-| M-13 | **Owner's limit.** `running-man-worker limit 1` on the Mac. Then `running-man-worker limit 2`. | Linux keeps its runner; macOS shows "waiting for room on the Mac" (not drained, not failed); a busy job would have been allowed to finish. After raising the limit, macOS fills again without a click. |
-| M-14 | **Leak check.** During M-03's start, sample `ps -axww` on the Mac every second; afterwards search it, the worker log, the server log and the saved evidence for the launch configuration (`bun scripts/scan-evidence.ts`). In a `mode=check` job, the printed guest process list is inspected too. | No launch configuration and no other credential anywhere. |
-| M-15 | **Evidence.** Download `/api/capacity/macos/evidence?since=<start>` and the Linux counterpart; save with redacted run links. | For M-03 the saved record alone answers: which host, which guest OS and version, which architecture, which execution method, which image, which run. |
-
-If a step fails because Tart, the guest or GitHub behaves differently from what [research.md](./research.md) assumed, record what was observed and file an issue; do not mark the step passed.
-
-## C. Spot checks
-
-- `curl -X PUT https://<server>/api/capacity/macos -d '{"target":3}'` (signed in) → `422 invalid_target`.
-- `curl -X PUT https://<server>/api/settings -d '{"macosImage":"ghcr.io/cirruslabs/macos-sequoia-base:latest"}'` → `422 invalid_macos_image`.
-- `curl -X PUT https://<server>/api/settings -d '{"macosDeploymentLabel":"running-man-mac"}'` → `422 labels_must_differ`.
-- `curl -X PUT https://<server>/api/capacity -d '{"target":1}'` still works and changes Linux only.
-- `running-man-worker macos check` prints every check with its observed value; with Softnet's permission step undone it fails on network isolation and names the step.
-- `running-man-worker limit --macos 3` exits 2.
-- While a macOS runner is idle, `ps -axww | grep 'tart run'` shows exactly `--no-graphics --no-audio --no-clipboard --net-softnet` and no `--dir`.
-
-## Status
-
-Section A runs in CI once the feature is implemented. Sections G, B and C need the Mac; **none has been performed**. Until G is recorded, the macOS launch path is not built; until B is recorded, every row of [evidence/README.md](./evidence/README.md) reads **LIVE VALIDATION PENDING**. Features 002, 003 and 004 are themselves not validated live, and 003 and 004 are not yet implemented.
+| C-01 | Update the worker; `running-man-worker check` | the macOS offering listed with the tool, the image, the session, the memory sum |
+| C-02 | The host's card | a second kind, "macOS ARM64 in a virtual machine", not started; Linux as before |
+| C-03 | Start, 1 | an idle runner with the labels of FR-010 within SC-003's time; counts agree |
+| C-04 | Dispatch the macOS proof workflow | SC-001 |
+| C-05 | Dispatch the Linux proof workflow, unchanged | SC-002 |
+| C-06 | Ask for more than the ceiling; more than the host's maximum across both kinds | both refused with the numbers |
+| C-07 | Isolation workflow: write, then check | SC-007 |
+| C-08 | Make `running-man-lookalike` by hand; Drain; Resume; restart the worker | it and the image untouched (SC-010) |
+| C-09 | Rename the image away; dispatch a macOS job | SC-009; then restore and Retry |
+| C-10 | Drain macOS only; dispatch a Linux job. Then the reverse | SC-004 |
+| C-11 | Sleep with an idle runner; sleep during a job | counts agree within three minutes of waking; an interrupted job is recorded, never re-run |
+| C-12 | Stop the worker during a start | no guest left, no registration |
+| C-13 | Lower the Mac's maximum to 1 with both kinds started; raise it | issue #59's rule: the kind changed last gives way |
+| C-14 | Search logs, process lists sampled during a start, evidence | SC-008 |
+| C-15 | A workflow that names only the host's label, with both kinds idle | it runs on either; the documentation's warning is accurate |
