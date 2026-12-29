@@ -169,7 +169,7 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
           </span>
           <span className={`host-worker ${host.worker.match ? '' : 'host-worker-behind'}`} title={`worker ${host.worker.version} · server ${snapshot.versions.server}`}>
             <span className="sr-only">worker </span>{host.worker.version}
-            {chip && <> <span className={`chip chip-${chip.tone}`}>{chip.text}</span></>}
+            {chip && !underWay(update) && <> <span className={`chip chip-${chip.tone}`}>{chip.text}</span></>}
           </span>
           <span className={`host-attention ${attention[0] === 'held' || attention[0] === 'worker too old' || attention[0] === 'did not come back' || attention[0] === 'update failed' ? 'host-attention-danger' : underWay(update) && attention[0] === updateWord(update) ? 'host-attention-info' : ''}`} title={attention.join(', ')}>
             {attention.length > 0 && <>{attention[0]}{attention.length > 1 && ` +${attention.length - 1}`}</>}

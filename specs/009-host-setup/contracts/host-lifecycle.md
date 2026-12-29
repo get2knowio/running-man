@@ -96,7 +96,7 @@ Owner decision, 2026-12-27. An implementation's `setup` and `pair` take the pair
 
 | # | Step | Does | Refuses with |
 | --- | --- | --- | --- |
-| U1 | `able` | The install is the managed one; the service is the managed one; the program can be replaced by the worker; no other update is in progress; the target differs from what runs | `layout_not_managed`, `service_not_managed`, `program_not_writable`, `update_in_progress`, `already_current` |
+| U1 | `able` | The install is the managed one; the service is the managed one; the program can be replaced by the worker; no other update is in progress; the target differs from what runs; for an instruction from the server (increment B), the target is not older than what runs unless the instruction says an operator asked for that | `layout_not_managed`, `service_not_managed`, `program_not_writable`, `update_in_progress`, `already_current`, `downgrade_refused` |
 | U2 | `fetch` | As `S3`, the asset chosen by measuring again (§9), into `versions/<target>.staging/` | as `S3`, and `no_space` |
 | U3 | `verify` | As `S4`: the worker against `SHA256SUMS`, **and** against the expected checksum where one was given (by the server, or by hand) | as `S4` |
 | U4 | `selftest` | The running worker runs the staged one: it starts; it is the target version; it reads the pairing and the credential; the server accepts it (`GET /worker/v1/hello`) | `not_runnable`, `wrong_version`, `credential_unreadable`, `refused_by_server`, `server_unreachable` |
@@ -176,6 +176,7 @@ Identifiers are stable; sentences are the product's wording and live in `shared/
 | `program_not_writable` | "The worker cannot replace its own program (<path>, owned by <owner>)." |
 | `update_in_progress` | "An update to <version> is in progress on this host." |
 | `already_current` | "This host already runs <version>." |
+| `downgrade_refused` | "This host runs <running>, and <version> is older. An older version is installed only when it is asked for as one." |
 | `no_space` | "Not enough space in <path> for the new version." |
 | `credential_unreadable`, `refused_by_server` | "The new worker could not read the pairing." / "The server did not accept the new worker." |
 | `busy_declined` | "A job is running and removal was not confirmed. Nothing was changed." |

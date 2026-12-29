@@ -92,7 +92,7 @@ export default function WorkerUpdate({ host }: { host: HostView }) {
               ))}
             </ul>
           )}
-          {update.advice && <p className="update-advice">{update.advice}</p>}
+          {update.advice && <p className="update-advice">{update.advice.split('`').map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part))}</p>}
           <p className="update-who">
             {update.fromVersion} → {update.targetVersion} · asked by {update.requestedBy}, {formatTime(update.requestedAt)}
             {update.runId && ' · part of an update of all hosts'}

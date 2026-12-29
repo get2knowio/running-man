@@ -1,6 +1,6 @@
 # Acceptance Report B: Update from the Dashboard (increment B)
 
-> **Summary: NOT YET ACCEPTED.** Increment B is designed and not implemented. No acceptance run on real machines has been carried out: every live row below reads **LIVE VALIDATION PENDING**. No simulated row stands in for a live one.
+> **Summary: NOT YET ACCEPTED.** Increment B is built on a branch (stored-data change 11) and checked only against stand-in workers and stand-in machines in the test suites (`tests/integration/update.test.ts`, `worker/lifecycle/remote.test.ts`, `frontend/src/components/WorkerUpdate.test.tsx`); nothing of it has run on a real host. No acceptance run on real machines has been carried out: every live row below reads **LIVE VALIDATION PENDING**. No simulated row stands in for a live one.
 
 Status values: `PASSED` · `FAILED` · `BLOCKED` (could not be carried out — give the reason) · `PENDING` (not yet attempted). A row is **live** if it was observed on real machines against a published release and GitHub, and **simulated** if it comes from the automated suite running against stand-ins.
 

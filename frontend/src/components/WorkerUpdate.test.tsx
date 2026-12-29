@@ -63,7 +63,9 @@ describe('a host that is behind', () => {
     expect(asked).toEqual([{ method: 'POST', path: '/api/hosts/host_2/update', body: { confirm: true, hold: true } }])
     expect(within(worker('rack-01')).getByRole('status', { name: 'Update of rack-01' })).toHaveTextContent('Asked. The worker is told of it at its next contact.')
     expect(row('rack-01').querySelector('.host-attention')).toHaveTextContent('update asked')
-    expect(row('rack-01').querySelector('.chip')).toHaveTextContent('updating')
+    // In the row the attention column says it; opened, the chip beside the version does.
+    expect(row('rack-01').querySelector('.chip')).toBeNull()
+    expect(worker('rack-01').querySelector('.chip')).toHaveTextContent('updating')
   })
 
   it('with runners up, offers to wait for them or to drain first, and says no job is ended', async () => {
@@ -142,7 +144,7 @@ describe('an update under way', () => {
   it('waiting for runners: how many, which have a job, and the offer to drain first', async () => {
     answers['POST /api/hosts/host_2/update/hold'] = { body: snapshot({ hosts: [linuxHost({ worker: behind({ update: updateView({ state: 'waiting', runners: 2, hold: true, canHold: false }) }) })] }) }
     shown({ state: 'waiting', runners: 2, canHold: true, waitingFor: [{ runnerName: 'rm-7', jobUrl: 'https://github.com/o/r/actions/runs/1/job/2' }] })
-    expect(row('rack-01').querySelector('.host-attention')).toHaveTextContent('waiting for 2 runners')
+    expect(row('rack-01').querySelector('.host-attention')).toHaveTextContent('waits for 2 runners')
     expect(status()).toHaveTextContent('Waiting for 2 runners to finish. 0.6.0 is fetched and verified, and this host goes on serving until it has no runner.')
     expect(within(status()).getByRole('link', { name: 'open it on GitHub' })).toHaveAttribute('href', 'https://github.com/o/r/actions/runs/1/job/2')
     fireEvent.click(within(status()).getByRole('button', { name: 'Drain, then update' }))
@@ -153,7 +155,7 @@ describe('an update under way', () => {
 
   it('one runner is said in the singular', () => {
     shown({ state: 'waiting', runners: 1, hold: true })
-    expect(row('rack-01').querySelector('.host-attention')).toHaveTextContent('waiting for 1 runner')
+    expect(row('rack-01').querySelector('.host-attention')).toHaveTextContent('waits for 1 runner')
   })
 
   it('can be cancelled before it switches', async () => {
@@ -169,14 +171,15 @@ describe('an update under way', () => {
 describe('how an update ended', () => {
   it('a worker that did not come back: said in red, with what to look at, and a way to stop waiting', async () => {
     answers['POST /api/hosts/host_2/update/dismiss'] = { body: snapshot({ hosts: [linuxHost({ worker: behind() })] }) }
-    show(snapshot({ hosts: [linuxHost({ worker: behind({ update: updateView({ state: 'not_returned', canCancel: false, canDismiss: true, message: 'The host was told to switch to 0.6.0 and did not come back within 15 minutes.', advice: 'On the machine: sudo -u running-man running-man-worker update status' }) }) })] }))
+    show(snapshot({ hosts: [linuxHost({ worker: behind({ update: updateView({ state: 'not_returned', canCancel: false, canDismiss: true, message: 'The host was told to switch to 0.6.0 and did not come back within 15 minutes.', advice: 'On the machine: `sudo -u running-man running-man-worker update status` says which version runs.' }) }) })] }))
     const status = within(worker('rack-01')).getByRole('status')
     expect(status).toHaveClass('message-error')
     expect(status).toHaveTextContent('did not come back within 15 minutes')
-    expect(status).toHaveTextContent('On the machine: sudo -u running-man running-man-worker update status')
+    expect(status).toHaveTextContent('On the machine: sudo -u running-man running-man-worker update status says which version runs.')
+    expect(status.querySelector('code')).toHaveTextContent('sudo -u running-man running-man-worker update status')
     expect(row('rack-01').querySelector('.host-attention')).toHaveClass('host-attention-danger')
     expect(row('rack-01').querySelector('.host-attention')).toHaveTextContent('did not come back')
-    expect(row('rack-01').querySelector('.chip')).toHaveTextContent('no return')
+    expect(worker('rack-01').querySelector('.chip')).toHaveTextContent('no return')
     fireEvent.click(within(status).getByRole('button', { name: 'Stop waiting for it' }))
     await waitFor(() => expect(within(worker('rack-01')).queryByRole('status')).toBeNull())
   })

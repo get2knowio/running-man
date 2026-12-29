@@ -33,7 +33,10 @@ that must serve without anyone logged in is not supported yet; set the Mac to lo
 if you need that.
 
 `running-man-worker update`, `update status`, `update rollback` and `running-man-worker remove`
-work as on Linux ([Linux guide](./linux-worker.md#update)), without `sudo`.
+work as on Linux ([Linux guide](./linux-worker.md#update)), without `sudo`. From the release after
+0.9.0 the update can also be begun in the dashboard
+([Hosts](./hosts.md#update-a-hosts-worker-from-the-dashboard)); nothing about macOS's own
+protections is changed or needs changing for it.
 
 The numbered sections below are the same thing by hand.
 

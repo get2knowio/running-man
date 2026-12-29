@@ -66,7 +66,8 @@ service: [Mac](./mac-worker.md#the-short-way-one-command-from-080),
 your password once and gives the worker a user of its own in the `docker` group;
 anyone who can use Docker on a machine can take control of it, so use the machine
 for runners only. To move a host to your server's version later:
-`running-man-worker update` on that machine.
+**Update** on the host in the dashboard ([Hosts](./hosts.md#update-a-hosts-worker-from-the-dashboard);
+the release after 0.9.0), or `running-man-worker update` on that machine.
 
 Replacing a self-hosted runner you already have? Give the host the label your
 workflows already use — as its own label, or as an extra label that several

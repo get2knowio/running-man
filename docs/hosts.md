@@ -64,8 +64,10 @@ name, its label or an image's name.
    machine has, and installs its service — on Linux after asking for your password once, on a
    Mac without. What each part of the line does: [Linux](./linux-worker.md#the-short-way-one-command-from-080),
    [Mac](./mac-worker.md#the-short-way-one-command-from-080).
-3. Nothing else: the host is running. Later, on the machine: `running-man-worker update` moves it
-   to your server's version, verified; `running-man-worker remove` takes it away again.
+3. Nothing else: the host is running. Later: **Update** on the host in the dashboard
+   ([below](#update-a-hosts-worker-from-the-dashboard)), or `running-man-worker update` on the
+   machine, moves it to your server's version, verified; `running-man-worker remove` takes it away
+   again.
 
 On Linux the worker runs as a user of its own, `running-man`, in the `docker` group. **Anyone who
 can use Docker on a machine can take control of it**: use a runner host for runners only.
@@ -88,6 +90,61 @@ something to GitHub (`self-hosted`, `linux`, `macOS`, `windows`, `ARM64`, `ARM`,
 at any time on its card. Its label can be changed only while that host is
 drained, because runners that are registered keep the labels they were
 registered with. The same holds for its [extra labels](#extra-labels-several-hosts-under-one-label).
+
+## Update a host's worker from the dashboard
+
+*In the release after 0.9.0. Not yet run on a real host: see the acceptance report of
+`specs/009-host-setup`.*
+
+The Hosts list shows each worker's version, with **behind** beside it when it is older than your
+server. Open the host: under **Worker** there is **Update to <your server's version>**.
+
+**What happens when you press it.** Nothing happens unless someone presses it: a newer server
+updates no host by itself. Your server then tells that host's worker two things, the version and
+the checksum of its worker at that version, and nothing else. The worker fetches that version from
+this project's GitHub release itself, checks it against the release's published checksums *and*
+against the checksum your server stated, runs it once to see that it starts, and only then
+switches to it and restarts. Your server sends no program and no address, and cannot.
+
+**No job is ended by an update.** If the host has runners, the dialog asks which you want:
+
+- **Update when idle**: the host goes on serving and updates when it has no runner. The host shows
+  "Waiting for N runners to finish". With runners kept ready that may not come soon, so the same
+  line offers
+- **Drain, then update**: nothing new starts on the host, its idle runners are withdrawn, a job in
+  progress finishes. Then it updates, and serves again as you had set it: your capacity setting is
+  not changed.
+
+You can **Cancel the update** until the host has been told to switch. After that it either comes
+back on the new version (**done**) or puts the previous version back by itself and says why.
+
+**If it does not come back within 15 minutes** the host says so in red, with what to look at on
+the machine (`running-man-worker update status`, and the service's status). Nothing is started on
+it while it is waited for. The previous version is still on the machine, and the worker puts it
+back by itself when the new one does not start or does not reach your server. **Stop waiting for
+it** records the update as failed and serves the host again on whatever version it then reports.
+
+**Update all that are behind** (beside "Pair a runner host") first shows what it would do: the
+hosts in order, idle ones first, and the ones it leaves out with the reason. It then takes one
+host at a time, draining each, and begins the next only when the one before is back. If one fails
+the rest are left as they are.
+
+**A host that cannot be updated from here says why, with the one line to run on it:**
+
+| The host says | Run on the machine |
+| --- | --- |
+| "too old to be updated from here" (a worker before 0.8.0 has no update command) | the setup line shown; it keeps the pairing |
+| "does not take the instruction from the dashboard yet" (a 0.8.0 to 0.9.0 worker) | `sudo -u running-man running-man-worker update --to <version>` on Linux, without `sudo -u running-man` on a Mac; once, and after that it can be updated from here |
+| it was installed by hand, or its service is not the one setup installs | the setup line: it moves the host to the managed install and keeps the pairing |
+| the worker may not replace its own program | `sudo chown -R running-man: /opt/running-man`. The worker is given no administrator rights and asks for none |
+| this server has no checksums (it was not built from a release) | `running-man-worker update --to <version>` |
+
+A host that runs a **newer** version than your server is not touched by "update all"; its own
+button reads "Take back to", asks again, and only then tells the worker that an older version is
+meant. A worker refuses an older version otherwise.
+
+Who asked for which update, and how it ended, is kept with the host and is in its evidence export
+(the operator's name replaced, as everywhere in an export).
 
 ## Labels: how a workflow asks for a host
 

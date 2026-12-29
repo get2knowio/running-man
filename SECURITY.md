@@ -148,6 +148,18 @@ From 0.6.0, and only when an operator turns it on, Running Man dispatches one wo
   point one command elsewhere (`RUNNING_MAN_RELEASE_BASE` in that command's own environment, HTTPS
   only); the worker says so when it does, stores the address nowhere, and takes it from no file. The
   server cannot.
+- **An update begun in the dashboard (the release after 0.9.0) is the same update.** It exists only
+  because a signed-in operator asked for it and confirmed; the server creates none by itself. The
+  instruction to the host is an identifier, a version and a checksum. The worker reads no address,
+  file name or command from it, ignores `RUNNING_MAN_RELEASE_BASE` on this path, and fetches from
+  the project's release only. What it fetched must match the release's `SHA256SUMS` **and** the
+  checksum in the instruction. A server that is compromised or wrong can therefore ask a host for
+  a released version of this project (an older one only with the flag an operator's confirmation
+  sets) and can make an update fail; it cannot make a host run anything else. It never ends a job:
+  the worker itself refuses to switch while it holds a runner.
+- **The host does not verify the build attestation**, at setup or at update, by hand or from the
+  dashboard: it verifies checksums. Whoever can publish a release of this project can ship a
+  worker. `gh attestation verify` is for you to run.
 - **Downloading and verifying run without privileges.** Administrator rights are asked for once,
   after the worker has said what for: the service user, the program directory, the service.
 - **The pairing code is never an argument of any program and is never printed**; it reaches the

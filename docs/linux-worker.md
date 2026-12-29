@@ -102,6 +102,14 @@ kept: if the new worker does not start three times, or is not accepted by the se
 minutes of its start, the previous one is put back by itself. `--to <x.y.z> [--sha256 <hex>]` names
 a version by hand. The server never sends the worker or an address to fetch it from.
 
+**From the dashboard** (the release after 0.9.0): the same update, begun with the **Update** button
+on the host instead of on the machine: [Hosts](./hosts.md#update-a-hosts-worker-from-the-dashboard).
+The worker does the same steps as the same unprivileged user. It then fetches only from this
+project's GitHub release: an update the server asked for does not read `RUNNING_MAN_RELEASE_BASE`,
+and refuses a version older than the one running unless the dashboard said that an older one is
+meant. A worker of 0.8.0 to 0.9.0 does not take the button yet: run `update --to <version>` above
+once.
+
 A mirror of the release is named for one command, in that command's environment, and the worker
 says that it fetches from there; `sudo` does not pass your environment on, so write it after it:
 `sudo -u running-man env RUNNING_MAN_RELEASE_BASE=https://… running-man-worker update`. Nothing

@@ -48,6 +48,7 @@ Authenticated with the host credential. For removal (`X1`, `X2`).
   "service": "managed" | "manual" | "none",
   "asset": "running-man-worker-linux-x64-baseline",   // which release asset this machine takes, as measured
   "selfUpdate": true,                     // this worker can replace itself (`update`)
+  "remoteUpdate": 1,                      // as built, increment B: it takes the `update` answer below. Sent only with selfUpdate true on a managed install
   "reason": "layout_not_managed" | "service_not_managed" | "program_not_writable"   // present when selfUpdate is false
 }
 ```
@@ -56,25 +57,31 @@ A 0.8.0 server parses and ignores it (as `resources` has been since 0.6.0). A po
 
 ### `POST /worker/v1/poll` — the worker accepts `update` (**increment B**, moved there by the second round)
 
-A worker of increment A does not understand this answer and treats it as "nothing to do"; the server sends it only from increment B and only to a worker whose install report says it can.
+A worker that does not know this answer treats it as "nothing to do" (every worker's loop ignores a command it does not know; `worker/lifecycle/remote.test.ts` shows it for one placed by hand). **As built**, the server sends it only to a worker whose install report carries `selfUpdate: true` **and** `remoteUpdate: 1`: the workers released as 0.8.0 to 0.9.0 have the `update` command but not this handler, so a capability the worker states — not its version number — decides (`shared/update.ts`, `REMOTE_UPDATE`).
 
 ```jsonc
-{ "command": "update", "updateId": "upd_…", "version": "0.9.0", "sha256": "<of the asset this host's install report names>", "action": "prepare" | "apply" | "cancel" }
+{ "command": "update", "updateId": "upd_…", "action": "prepare" | "apply" | "cancel",
+  "version": "0.10.0", "sha256": "<of the asset this host's install report names>",
+  "downgrade": true }   // present only when an operator confirmed taking a host back to an older version
 ```
 
-- `version` must match `^\d+\.\d+\.\d+$` and `sha256` must be 64 hexadecimal digits; anything else is ignored and reported as `invalid_instruction`. The download must match `sha256` and the release's `SHA256SUMS`.
-- `prepare`: steps `U1`–`U4`, in the background; the worker goes on serving and polling.
-- `apply`: only for an update this worker has prepared. `U5` as a check — if it holds any runner it answers `busy` and changes nothing — then `U6`, `U7`.
+That is all of it. There is no address, no file name and no program in it, and the worker reads no other field.
+
+- `updateId` must match `^upd_[A-Za-z0-9_-]{6,40}$`, `version` `^\d+\.\d+\.\d+$`, and `sha256` 64 lowercase hexadecimal digits; anything else is reported as `invalid_instruction` and nothing is fetched (an unusable `updateId` is dropped in silence: there is nothing to report under).
+- `prepare`: steps `U1`–`U4`, in the background; the worker goes on serving and polling. `U1` refuses a version older than the one running (`downgrade_refused`) unless `downgrade` is true, and the version already running (`already_current`). `U2` fetches `SHA256SUMS` and this machine's own asset from `https://github.com/get2knowio/running-man/releases/download/v<version>/` — the address is built into the worker; **the remote path ignores `RUNNING_MAN_RELEASE_BASE` and has no `--from`**. `U3` is the verification of the local `update` unchanged (the asset's SHA-256 is the one the release's `SHA256SUMS` lists for it) **and** the asset's SHA-256 equals `sha256` (`server_checksum_mismatch` otherwise). Both must hold; neither replaces the other. `U4` runs the staged program's self-test.
+- `apply`: only for the update this worker has prepared (`apply_refused`/`not_prepared` otherwise, for instance after the worker was restarted). `U5` as a check — if it holds any runner, or has a launch it has not released, it answers `busy` with the count and changes nothing — then `U6`, `U7`.
 - `cancel`: removes what was staged. After `apply` has been acted on it is ignored.
+- A second `prepare` under another identifier while one is being prepared is refused: `update_in_progress`.
 
 ### `POST /worker/v1/updates/:updateId/events` — the worker reports
 
 The worker calls it from 0.8.0; the route exists from increment B. Repeated until answered `200`; the same event twice is accepted once.
 
 ```jsonc
+{ "type": "progress", "phase": "fetching" | "verifying" | "installing" | "restarting" }   // as built: what it is doing now; only the latest matters
 { "type": "prepared" }
 { "type": "prepare_failed", "code": "checksum_mismatch", "detail": "…" }        // any refusal of U1–U4
-{ "type": "apply_refused", "code": "busy" }
+{ "type": "apply_refused", "code": "busy" | "not_prepared", "runners": 2 }
 { "type": "cancelled" }
 { "type": "confirmed", "version": "0.9.0" }                                     // by the new worker, after its first accepted poll
 { "type": "rolled_back", "cause": "did_not_start" | "no_contact" | "credential_unreadable" | "refused_by_server" | "by_hand",
@@ -85,12 +92,27 @@ The worker calls it from 0.8.0; the route exists from increment B. Repeated unti
 
 ## Increment B (server 0.9.0)
 
-No further change on the wire: the server begins to **send** `update` and to **serve** the events route.
+**As built** (branch `claude/worker-update`; migration 11; the release number is the owner's to give — `package.json` was not changed). The server begins to **send** `update` and to **serve** the events route.
 
-- `update` is sent only to a host whose latest poll carried `install.selfUpdate: true`.
+- An update exists only because a signed-in operator asked for it with `confirm: true` ([operator-api.md](./operator-api.md)). Nothing in the server creates one otherwise: not a newer server, not a schedule, not a worker.
+- The target is always this server's own version. The checksum is the line for the host's asset in `release/SHA256SUMS`, which the server's image has carried since 0.8.0 (`core.config.releaseManifest`; it is what the setup command already shows). **No secret, and no network**: the server never reaches github.com for it. A server not built from a release has no such file and asks nothing: every host then shows `no_checksum` with the line to run on the machine.
+- `update` is sent only to a host whose latest poll carried `install.selfUpdate: true` and `install.remoteUpdate: 1`, whose asset the manifest lists.
 - `apply` is sent only when the poll being answered reports no runner at all (`runners` empty and `inventoryOk` true) and the server's records show none that has not ended.
-- While an update is `waiting`, `applying` or `not_returned`, the host is given no `start`, and its idle runners are withdrawn with the existing `retire`.
+- **Waiting does not hold by itself.** After `prepared` the host goes on serving ("update when idle") until the operator asks for "drain, then update" (`hold`), which an "update all" always does. While an update holds, or is `applying` or `not_returned`, the host is given no `start` (launch gate `updating`) and its idle runners are withdrawn with the existing `retire` (reason `host_updating`). A runner with a job is never told anything. The operator's capacity rows are not written: when the update ends, what was asked for resumes.
+- `prepare` and `cancel` are sent again every 30 seconds until the worker says something; a host that says nothing for 15 minutes after `prepare` fails with `prepare_timeout`, never having been held.
+- 15 minutes after `apply` with nothing heard: `not_returned`. The host stays held until its worker reports (a poll on the target version is `done`; `rolled_back` is `rolled_back`) or an operator stops waiting.
 - The restart is seen as any restart: a new `sessionId`, `resync`, reconciliation; nothing is started on the host before that is complete (unchanged).
+- An event under another host's update, or an unknown one, is `404 unknown_update`; a body that is not one of the events above is `400`.
+
+### Threat model (increment B)
+
+What is defended: a host must not be made to run code by anyone but the project's release process, including by a compromised or buggy Running Man server.
+
+1. **The only trigger is an operator's click.** The request needs a session and `confirm: true`; a host's own credential cannot make it; the server has no timer that creates an update (tested over a simulated week).
+2. **The server can name a version and nothing else.** No URL, path, file name or command is read from the instruction; the release address is a constant of the worker. A hostile server can therefore at most ask for *some released version of this project*, and an older one only with `downgrade` — which the dashboard sends only after an operator confirmed it. It cannot supply bytes.
+3. **Two checksums must agree.** What is fetched must be the asset the release's own `SHA256SUMS` lists, and must have the checksum the server stated. A server that lies about the checksum makes the update fail; it cannot make another file pass.
+4. **What is not defended, and was not before:** whoever can publish a release of this project (or break GitHub's TLS) can ship a worker. The host verifies checksums, not signatures: **increment A does not verify the build attestation on the host** (it is published, and an operator can check it with `gh attestation verify`; see tasks.md "Not built"), so this path does not either. Nothing here weakens that check, and nothing here adds it.
+5. **A new version that is bad is put back by the host**, not by the server: self-test before the switch, the guard and the three-minute no-contact rule after it (increment A, unchanged). The update runs as the worker's own unprivileged account; it asks for no administrator rights, and a host that lacks the right to replace its program says so with the one line an administrator can run.
 
 ## Increment C (server 0.10.0, worker 0.10.0)
 
@@ -130,5 +152,6 @@ Unchanged in shape. `imageRef` is the host's **effective** image — its own, or
 | --- | --- | --- |
 | ≤ 0.6.0 | 0.8.0 – 0.10.0 | as against 0.6.0; never sent `update` or `configure`; shown as unable to update itself, with the command to run once |
 | 0.8.0 | 0.6.0 | pairs and serves; `hello` and `leave` answer `404` and the worker says so (removal then cleans the machine and asks for a revoke on the dashboard) |
-| 0.8.0 | 0.9.0 | updatable from the dashboard |
+| 0.8.0 – 0.9.0 (no `remoteUpdate`) | with increment B | serves as before; never sent `update`; shown as "can update itself but does not take the instruction from the dashboard yet" with `running-man-worker update --to <version>` to run once |
+| with increment B, set up by the setup command | with increment B | updatable from the dashboard |
 | 0.8.0, 0.9.0 | 0.10.0 | serves; the card says this worker does not report its resources or take settings from the dashboard, and offers the update |

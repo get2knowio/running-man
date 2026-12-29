@@ -49,7 +49,7 @@ This feature makes three things one command each, and one view:
 **Three increments, each of which ships.**
 
 - **Increment A — one command to add, repair and remove a host** (release 0.8.0, no stored-data change). The release assets and the script; `setup`, `remove` and a local `update` in the worker; the managed service on Linux; the worker's managed layout with a way back; limits proposed from measurement and applied on the host; the dialog that shows the command; the server's image carrying the release's checksums; releases created as drafts and published when complete.
-- **Increment B — update from the dashboard** (release 0.9.0, stored-data change 10). Versions side by side; update one host or all, one at a time by default; waiting for running jobs; roll-back reported; hosts that cannot update say why and what to run.
+- **Increment B — update from the dashboard** (as built: the release after 0.9.0, stored-data change 11; 0.9.0 and change 10 went to feature 012). Versions side by side; update one host or all, one at a time by default; waiting for running jobs; roll-back reported; hosts that cannot update say why and what to run.
 - **Increment C — per-host defaults and the fleet view** (release 0.10.0, stored-data change 11). A runner image override per host; the maximum and the per-runner limits changeable from the dashboard within what the host measured; extra labels and image at pairing; the fleet table.
 
 Running Man remains a standalone Dockerized application. Nothing here depends on any hosting platform.

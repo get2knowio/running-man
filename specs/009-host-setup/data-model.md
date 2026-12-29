@@ -40,7 +40,9 @@ If `main` has gained a migration before an increment starts, that increment take
                    (none)           rolled_back ──reported──▶ (none)
 ```
 
-## Migration 10 (increment B) — `PRAGMA user_version` 7 → 8
+## Migration 11 (increment B, as built) — `PRAGMA user_version` 10 → 11
+
+*(Pencilled as 10; feature 012 took 10 with 0.9.0, so this is 11.)*
 
 1. `hosts`: add `install TEXT` (the last install report as JSON; null: none received), `install_at INTEGER`.
 2. Create `host_updates`.
@@ -52,7 +54,7 @@ Additive only. No row is changed; no host is held, started or stopped by the mig
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `install` | TEXT, null | `{"layout","service","selfUpdate","reason"}` as last reported. Null: the worker never sent one (older than 0.8.0) |
+| `install` | TEXT, null | `{"layout","service","asset","selfUpdate","remoteUpdate","reason"}` as last reported. Null: the worker never sent one (older than 0.8.0) |
 | `install_at` | INTEGER, null | when it was last reported |
 
 ### `host_updates` (new)
@@ -65,6 +67,13 @@ Additive only. No row is changed; no host is held, started or stopped by the mig
 | `position` | INTEGER, null | order within the run |
 | `from_version` | TEXT NOT NULL | the worker's version when requested |
 | `target_version` | TEXT NOT NULL | always the server's version at that moment |
+| `sha256` | TEXT NOT NULL | of `asset` at that version, from the server's own `release/SHA256SUMS` when it was asked |
+| `asset` | TEXT NOT NULL | the release asset the host's install report named |
+| `downgrade` | INTEGER NOT NULL DEFAULT 0 | an operator confirmed taking the host back to an older version |
+| `hold` | INTEGER NOT NULL DEFAULT 0 | "drain, then update": nothing new starts on the host while it waits |
+| `phase` | TEXT, null | what the worker last said it was doing: `fetching`, `verifying`, `installing`, `restarting` |
+| `sent_at` | INTEGER, null | when the instruction was last sent |
+| `cancel_requested_at` | INTEGER, null | |
 | `state` | TEXT NOT NULL | `queued`, `requested`, `preparing`, `waiting`, `applying`, `not_returned`, `done`, `failed`, `rolled_back`, `cancelled`, `skipped` |
 | `code` | TEXT, null | reason of a `failed`, `rolled_back`, `skipped` |
 | `detail` | TEXT, null | at most 300 characters, scrubbed |
@@ -81,7 +90,7 @@ Index: `(host_id, requested_at)`. A partial unique index on `host_id` where `sta
 | Column | Type | Notes |
 | --- | --- | --- |
 | `id` | TEXT PK | `run_…` |
-| `mode` | TEXT NOT NULL | `one_at_a_time`, `all_at_once` |
+| `mode` | TEXT NOT NULL | `one_at_a_time` (the only one built; `all_at_once` is not) |
 | `target_version` | TEXT NOT NULL | |
 | `state` | TEXT NOT NULL | `running`, `done`, `stopped`, `cancelled` |
 | `stopped_host_id` | TEXT, null | the host whose failure stopped it |

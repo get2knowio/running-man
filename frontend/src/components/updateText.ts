@@ -12,7 +12,7 @@ export function updateWord(update: HostUpdateView): string {
   switch (update.state) {
     case 'requested': return 'update asked'
     case 'preparing': return update.phase === 'verifying' ? 'verifying' : 'fetching'
-    case 'waiting': return update.runners > 0 ? `waiting for ${runnersText(update.runners)}` : 'ready to update'
+    case 'waiting': return update.runners > 0 ? `waits for ${runnersText(update.runners)}` : 'ready to update'
     case 'applying': return update.phase === 'installing' ? 'installing' : 'restarting'
     case 'not_returned': return 'did not come back'
     case 'done': return 'updated'
