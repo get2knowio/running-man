@@ -9,7 +9,7 @@ import { recordActivityReport, recordFleetState, waitingJobs } from "../../src/c
 import { addFleetState, addHostState } from "../../src/db/activity";
 import { upsertJob, type ListedJob } from "../../src/db/jobs";
 import { ACME, ALICE, JOB_LABELS, serve, severalAccounts } from "../targets-support";
-import { bringUp, createHarness, enable, pairHosts, pollMac, report, selectRepo, setCapacity, type Harness } from "../support";
+import { bringUp, createHarness, enable, pairHosts, pollMac, report, revokePath, selectRepo, setCapacity, type Harness } from "../support";
 
 const GIB = 1024 ** 3;
 const STEP = 15_000;
@@ -92,6 +92,48 @@ describe("what a host measured of itself", () => {
     h.clock.advance(13_000);
     await pollMac(h, token, 1, [], { activity: block([{ agoMs: 0, cpu: 0.1 }]) });
     expect(recorded(host(await activity(h), hostId).series.cpu)).toEqual([0.4, 0.8, 0.1]);
+  });
+
+  test("a record that cannot be written costs the samples, never the poll: the worker still gets its command, and the failure is logged without the report", async () => {
+    const { h, hosts } = await fleet(["linux-x64"]);
+    const { token, hostId } = hosts[0]!;
+    await enable(h, token, 1, 1, hostId);
+    h.db.run("DROP TABLE activity_points");
+    h.clock.advance(STEP);
+    const res = await h.worker("/poll", { workerVersion: "0.9.0", sessionId: "s-1", maxRunners: 1, inventoryOk: true, running: [], waitMs: 0, activity: block([{ agoMs: 1_000, cpu: 0.4321, ...mem(0.5) }]) }, token);
+    expect(res.status).toBe(200);
+    // And through the stand-in worker, which does what a worker does: the command the poll was made for arrives.
+    const command = await pollMac(h, token, 1, [], { activity: block([{ agoMs: 0, cpu: 0.4321, ...mem(0.5) }]) });
+    expect(command.command).toBe("start");
+    const failures = h.logs.filter((line) => line.includes("activity_record_failed"));
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures.some((line) => line.includes("0.4321") || line.includes("samples"))).toBe(false);
+  });
+
+  test("a newest sample placed by a clock that ran ahead is no bound once the clock is right again, and what was written ahead of now is not served when its time comes", async () => {
+    const { h, hosts } = await fleet(["linux-x64"]);
+    const { token, hostId } = hosts[0]!;
+    h.clock.advance(60_000);
+    const right = h.clock.time;
+    // The server's clock runs three days ahead for one poll and one pass, then is corrected.
+    h.clock.time = right + 3 * 24 * 60 * 60_000;
+    await pollMac(h, token, 1, [], { activity: block([{ agoMs: 0, cpu: 0.9, ...mem(0.9) }]) });
+    await h.reconciler.tick();
+    h.clock.time = right;
+    for (let i = 0; i < 3; i++) {
+      h.clock.advance(STEP);
+      await pollMac(h, token, 1, [], { activity: block([{ agoMs: 0, cpu: 0.2, ...mem(0.5) }]) });
+      await h.reconciler.tick();
+    }
+    expect(recorded(host(await activity(h), hostId).series.cpu)).toEqual([0.2, 0.2, 0.2]);
+    // Nothing is left ahead of now in any resolution, for the host or the pool.
+    for (const table of ["activity_points", "activity_fleet"]) {
+      expect(h.db.query<{ n: number }, [number]>(`SELECT COUNT(*) AS n FROM ${table} WHERE at > ?`).get(h.clock.time)!.n).toBe(0);
+    }
+    // Three days on, the week's view holds what happened, not the 90 % of a time that had not come.
+    h.clock.time = right + 3 * 24 * 60 * 60_000;
+    const week = host(await activity(h, "window=7d"), hostId);
+    expect(recorded(week.series.cpuPeak)).toEqual([0.2]);
   });
 
   test("garbage is refused quietly: the poll is answered, nothing is recorded, and nothing is said of another host", async () => {
@@ -253,6 +295,28 @@ describe("the server's own record", () => {
     expect((await setCapacity(h, { enabled: false }, mac.hostId)).status).toBe(200);
     await step([up[1]!.id], false);
     expect(seen.at(-1)!.slots).toBe(0);
+  });
+
+  test("unpairing a host does not rewrite what the pool was doing while it was there", async () => {
+    const { h, hosts } = await fleet(["mac", "linux-x64"]);
+    const [mac, linux] = hosts as [(typeof hosts)[0], (typeof hosts)[0]];
+    await enable(h, mac.token, 2, 2, mac.hostId);
+    const [first] = await bringUp(h, mac.token, 2);
+    h.github.takeJob(first!.name);
+    await h.reconciler.tick();
+    h.clock.advance(STEP);
+    await pollMac(h, mac.token, 2, [first!.id]);
+    await pollMac(h, linux.token, 1);
+    await h.reconciler.tick();
+    const sums = (view: ActivityView) => [view.fleet.slots, view.fleet.busy, view.fleet.idle, view.fleet.starting].map((series) => series.at(-3));
+    h.clock.advance(2 * STEP);
+    const before = sums(await activity(h));
+    expect(before[0]).toBe(2);
+    expect(before[1]).toBe(1);
+    expect((await h.operator("POST", revokePath(h, mac.hostId), { confirm: true, confirmBusy: true })).status).toBe(200);
+    const after = await activity(h);
+    expect(after.hosts.map((entry) => entry.id)).toEqual([linux.hostId]);
+    expect(sums(after)).toEqual(before);
   });
 
   test("is written once for each point however often the reconciler runs, and not at all for a point the server was not running in", async () => {

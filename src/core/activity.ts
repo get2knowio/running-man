@@ -40,6 +40,9 @@ export function recordActivityReport(core: Core, hostId: string, report: ParsedA
   const now = core.clock.now();
   core.db.transaction(() => {
     let last = getHostFacts(core.db, hostId)?.lastSampleAt ?? null;
+    // A newest sample later than now was placed by a clock that has since been set back. It is no bound on anything:
+    // believed, it would silently drop this host's measurements until real time passed it.
+    if (last !== null && last > now) last = null;
     for (const sample of report.samples) {
       const at = now - sample.agoMs;
       if (last !== null && at < last + SAMPLE_SPACING_MS) continue;
@@ -88,7 +91,8 @@ export function recordFleetState(core: Core): void {
       );
     }
     addFleetState(core.db, waitingJobs(core), runners.filter((runner) => runner.state === "busy").length, now);
-    if (core.activity.prunedAt === null || now - core.activity.prunedAt >= PRUNE_EVERY_MS) {
+    // Also at once when the clock has been set back: what was written ahead of now must not wait to be served.
+    if (core.activity.prunedAt === null || now < core.activity.prunedAt || now - core.activity.prunedAt >= PRUNE_EVERY_MS) {
       core.activity.prunedAt = now;
       pruneActivity(core.db, now);
     }
@@ -117,6 +121,19 @@ export function buildActivity(core: Core, window: ActivityWindow, after: number 
   const fleet: ActivityView["fleet"] = { slots: empty(), busy: empty(), idle: empty(), starting: empty(), busyPeak: empty(), waiting: empty(), waitingPeak: empty() };
   const add = (series: Series, i: number, value: number) => (series[i] = round((series[i] ?? 0) + value));
 
+  // The pool's sums are over every host that was recorded at the point, paired still or not: unpairing a host does not
+  // rewrite what the pool was doing while it was there. Its slots are those of the hosts in contact.
+  for (const of of rows.values()) {
+    for (const row of of) {
+      if (row.ticks === 0) continue;
+      const i = index(row.at);
+      add(fleet.busy, i, row.busySum / row.ticks);
+      add(fleet.idle, i, row.idleSum / row.ticks);
+      add(fleet.starting, i, row.startingSum / row.ticks);
+      add(fleet.slots, i, (row.slotsSum / row.ticks) * (row.contact / row.ticks));
+    }
+  }
+
   const hosts: ActivityHostView[] = listActiveHosts(core.db).map((host) => {
     const facts = getHostFacts(core.db, host.id);
     const series: ActivityHostView["series"] = {
@@ -141,9 +158,6 @@ export function buildActivity(core: Core, window: ActivityWindow, after: number 
         series.busyPeak[i] = row.busyMax;
         series.idle[i] = round(row.idleSum / row.ticks);
         series.starting[i] = round(row.startingSum / row.ticks);
-        for (const name of ["busy", "idle", "starting"] as const) add(fleet[name], i, series[name][i]!);
-        // The pool's slots are those of the hosts in contact: a host that has gone quiet keeps none of them filled.
-        add(fleet.slots, i, series.slots[i]! * series.contact[i]!);
       }
       if (row.cpuN > 0) [series.cpu[i], series.cpuPeak[i]] = [round(row.cpuSum / row.cpuN), round(row.cpuMax)];
       if (row.memN > 0) [series.mem[i], series.memPeak[i]] = [round(row.memSum / row.memN), round(row.memMax)];

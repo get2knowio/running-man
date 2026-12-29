@@ -1048,7 +1048,7 @@ if (import.meta.main) {
     err: (line) => console.error(line),
     signal: stop.signal,
     program: process.execPath,
-    activityReaders: (os) => systemReaders(os, (argv) => bunCommandRunner.run(argv)),
+    activityReaders: (os) => systemReaders(os, (argv, options) => bunCommandRunner.run(argv, options)),
     // The one `sudo`: it asks for the password at the terminal, and the token, where there is one, goes to its standard input.
     escalate: async (argv, stdin) => {
       const child = Bun.spawn(argv, { stdin: stdin === undefined ? "inherit" : new TextEncoder().encode(stdin), stdout: "inherit", stderr: "inherit" });

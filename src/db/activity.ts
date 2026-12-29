@@ -172,11 +172,15 @@ export function listFleet(db: Database, tier: Tier, from: number, to: number): F
     .map((row) => ({ at: row.at, busyMax: row.busy_max, waitingN: row.waiting_n, waitingSum: row.waiting_sum, waitingMax: row.waiting_max }));
 }
 
-/** Deletes what each resolution no longer keeps, and what is known of hosts that are no longer paired. */
+/**
+ * Deletes what each resolution no longer keeps, what is known of hosts that are no longer paired, and any point that
+ * starts later than now: such a point was written while the server's clock ran ahead, and would be served as the
+ * record of a time that has not come yet when it does.
+ */
 export function pruneActivity(db: Database, now: number): void {
   for (const tier of TIERS) {
-    db.run("DELETE FROM activity_points WHERE tier = ? AND at < ?", [tier.id, now - tier.keepMs]);
-    db.run("DELETE FROM activity_fleet WHERE tier = ? AND at < ?", [tier.id, now - tier.keepMs]);
+    db.run("DELETE FROM activity_points WHERE tier = ?1 AND (at < ?2 OR at > ?3)", [tier.id, now - tier.keepMs, now]);
+    db.run("DELETE FROM activity_fleet WHERE tier = ?1 AND (at < ?2 OR at > ?3)", [tier.id, now - tier.keepMs, now]);
   }
   db.run("DELETE FROM host_activity WHERE host_id IN (SELECT id FROM hosts WHERE revoked_at IS NOT NULL)");
 }

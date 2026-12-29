@@ -11,6 +11,7 @@ import {
   parseProcStat,
   parseVmStat,
   readMachine,
+  READ_LIMIT_MS,
   type ActivityReaders,
   type CpuTimes,
 } from "./activity";
@@ -194,6 +195,61 @@ describe("the sampler", () => {
     });
     // What the worker sends is what the server reads.
     expect(parseActivity(JSON.parse(JSON.stringify(report)))!.samples.map((sample) => sample.cpu)).toEqual([null, 0.2995]);
+  });
+
+  test("a read that never answers is given up after its limit: that part is not measured, its child is killed, and sampling goes on", async () => {
+    // A Mac whose `vm_stat` hangs, then a Linux host whose engine data is on a mount that has gone.
+    for (const os of ["darwin", "linux"] as const) {
+      const s = sampler(os);
+      s.state.times = [{ user: 100, nice: 0, sys: 50, idle: 850, irq: 0 }];
+      s.state.fs = { bsize: 4096, blocks: 1000, bavail: 250 };
+      if (os === "linux") s.sampler.noteEngine({ cpus: 4, memoryBytes: 8 * GIB, dataRoot: "/var/lib/docker" });
+      const timers: Array<{ ms: number; then: () => void; cancelled: boolean }> = [];
+      const signals: AbortSignal[] = [];
+      let hang = true;
+      let reached = () => {};
+      const never = <T>() => new Promise<T>(() => reached());
+      const readers: ActivityReaders = {
+        ...s.readers,
+        after: (ms, then) => {
+          const timer = { ms, then, cancelled: false };
+          timers.push(timer);
+          return () => void (timer.cancelled = true);
+        },
+        run: (argv, options) => {
+          if (options?.signal) signals.push(options.signal);
+          return hang ? never() : s.readers.run(argv);
+        },
+        statfs: (path) => (hang ? never() : s.readers.statfs(path)),
+      };
+      const made = createActivitySampler({ readers, now: () => s.clock.at });
+      made.noteEngine({ cpus: 4, memoryBytes: 8 * GIB, dataRoot: os === "linux" ? "/var/lib/docker" : null });
+      const asked = new Promise<void>((resolve) => (reached = resolve));
+      const first = made.sample();
+      await asked;
+      // A sample asked for meanwhile does not pile up behind the one that waits.
+      await made.sample();
+      const waiting = timers.filter((timer) => !timer.cancelled);
+      expect(waiting.map((timer) => timer.ms)).toEqual([READ_LIMIT_MS]);
+      waiting[0]!.then();
+      await first;
+      if (os === "darwin") expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+      // What could be read was: on Linux memory, on the Mac nothing yet (a CPU share needs two readings).
+      expect(made.report().samples.map((sample) => Object.keys(sample).sort())).toEqual(os === "linux" ? [["agoMs", "memTotalBytes", "memUsedBytes"]] : []);
+
+      // The next sample is taken on time, and measures everything once the read answers again.
+      hang = false;
+      s.state.vmStat = VM_STAT;
+      s.clock.at += 15_000;
+      s.state.times = [{ user: 200, nice: 0, sys: 100, idle: 1700, irq: 0 }];
+      s.state.files.set("/proc/stat", STAT_2);
+      await made.sample();
+      const last = made.report().samples.at(-1)!;
+      expect(typeof last.cpu).toBe("number");
+      expect(typeof last.memUsedBytes).toBe("number");
+      if (os === "linux") expect(last.diskFreeBytes).toBe(250 * 4096);
+      expect(timers.every((timer) => timer.cancelled || timer === waiting[0])).toBe(true);
+    }
   });
 
   test("samples are sent again until the server has taken them, and not after", async () => {

@@ -29,10 +29,20 @@ export interface ActivityReaders {
   cpuTimes(): CpuTimes[];
   /** Installed memory in bytes (`os.totalmem()`: `hw.memsize` on macOS). */
   totalMemory(): number;
-  run(argv: string[]): Promise<CommandResult>;
+  /** Runs a command; aborting the signal kills it. */
+  run(argv: string[], options?: { signal?: AbortSignal }): Promise<CommandResult>;
   /** The file system that holds a path; null when it cannot be asked. */
   statfs(path: string): Promise<{ bsize: number; blocks: number; bavail: number } | null>;
+  /** Calls `then` once after `ms` unless the returned function is called first. The system's timer when left out. */
+  after?(ms: number, then: () => void): () => void;
 }
+
+/**
+ * How long one read may take. A read that has not answered by then — `vm_stat` that hangs, a data root on a mount
+ * whose server is gone — is given up: that part is not measured in that sample, its child is killed, and the next
+ * sample is taken on time.
+ */
+export const READ_LIMIT_MS = 10_000;
 
 /** CPU time since boot, in whatever unit the source counts: only the ratio of two differences is used. */
 export interface CpuCounters {
@@ -149,11 +159,24 @@ export interface Reading {
 
 /** One look at the machine. Each part stands alone: one that fails leaves the others. */
 export async function readMachine(readers: ActivityReaders, dataRoot: string | null): Promise<Reading> {
-  const attempt = async <T>(read: () => Promise<T | null> | T | null): Promise<T | null> => {
+  const after = readers.after ?? ((ms: number, then: () => void) => {
+    const timer = setTimeout(then, ms);
+    return () => clearTimeout(timer);
+  });
+  const attempt = async <T>(read: (signal: AbortSignal) => Promise<T | null> | T | null): Promise<T | null> => {
+    const abort = new AbortController();
+    let cancel = () => {};
+    const late = new Promise<null>((resolve) => {
+      cancel = after(READ_LIMIT_MS, () => {
+        abort.abort();
+        resolve(null);
+      });
+    });
     try {
-      return await read();
-    } catch {
-      return null;
+      // What a read given up on answers later, or throws, is nobody's: it is not waited for.
+      return await Promise.race([Promise.resolve().then(() => read(abort.signal)).catch(() => null), late]);
+    } finally {
+      cancel();
     }
   };
   const cpu = await attempt(async () => {
@@ -163,12 +186,12 @@ export async function readMachine(readers: ActivityReaders, dataRoot: string | n
     }
     return countersOf(readers.cpuTimes());
   });
-  const memory = await attempt(async () => {
+  const memory = await attempt(async (signal) => {
     if (readers.os === "linux") {
       const text = await readers.readFile("/proc/meminfo");
       return text === null ? null : parseMeminfo(text);
     }
-    const result = await readers.run(["vm_stat"]);
+    const result = await readers.run(["vm_stat"], { signal });
     return result.exitCode === 0 ? parseVmStat(result.stdout, readers.totalMemory()) : null;
   });
   const disk = await attempt(async () => {
@@ -269,6 +292,7 @@ export function createActivitySampler(options: { readers: ActivityReaders; now: 
 
 /** The real machine. */
 export function systemReaders(os: "linux" | "darwin", run: ActivityReaders["run"]): ActivityReaders {
+  let asking = false;
   return {
     os,
     readFile: async (path) => {
@@ -282,11 +306,17 @@ export function systemReaders(os: "linux" | "darwin", run: ActivityReaders["run"
     totalMemory: () => totalmem(),
     run,
     statfs: async (path) => {
+      // A question to the file system cannot be taken back. While one is still unanswered no other is put, so a mount
+      // that never answers holds one of the runtime's threads, not one more every sample.
+      if (asking) return null;
+      asking = true;
       try {
         const fs = await statfs(path);
         return { bsize: fs.bsize, blocks: fs.blocks, bavail: fs.bavail };
       } catch {
         return null;
+      } finally {
+        asking = false;
       }
     },
   };
