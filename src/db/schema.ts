@@ -579,6 +579,57 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
     // The key exists once: the old row goes. The table stays, unused, for a server that is rolled back to find no App.
     `DELETE FROM github_app`,
   ],
+  // 10: what the hosts are doing over time (012). New tables only: nothing an earlier release reads is changed.
+  [
+    // One point of one host at one resolution. Runner counts come from the server's own records at each tick;
+    // CPU, memory and disk from the host's worker. A count of zero samples means "not measured", never zero.
+    `CREATE TABLE activity_points (
+      host_id TEXT NOT NULL,
+      tier INTEGER NOT NULL CHECK (tier IN (0, 1, 2)),
+      at INTEGER NOT NULL,
+      ticks INTEGER NOT NULL DEFAULT 0,
+      contact INTEGER NOT NULL DEFAULT 0,
+      slots_sum INTEGER NOT NULL DEFAULT 0,
+      busy_sum INTEGER NOT NULL DEFAULT 0,
+      busy_max INTEGER NOT NULL DEFAULT 0,
+      idle_sum INTEGER NOT NULL DEFAULT 0,
+      starting_sum INTEGER NOT NULL DEFAULT 0,
+      cpu_n INTEGER NOT NULL DEFAULT 0,
+      cpu_sum REAL NOT NULL DEFAULT 0,
+      cpu_max REAL NOT NULL DEFAULT 0,
+      mem_n INTEGER NOT NULL DEFAULT 0,
+      mem_sum REAL NOT NULL DEFAULT 0,
+      mem_max REAL NOT NULL DEFAULT 0,
+      disk_n INTEGER NOT NULL DEFAULT 0,
+      disk_sum REAL NOT NULL DEFAULT 0,
+      PRIMARY KEY (host_id, tier, at)
+    ) WITHOUT ROWID`,
+    `CREATE INDEX activity_points_by_age ON activity_points (tier, at)`,
+    // The fleet as a whole: jobs waiting for a runner of ours, where the server knew.
+    `CREATE TABLE activity_fleet (
+      tier INTEGER NOT NULL CHECK (tier IN (0, 1, 2)),
+      at INTEGER NOT NULL,
+      ticks INTEGER NOT NULL DEFAULT 0,
+      waiting_n INTEGER NOT NULL DEFAULT 0,
+      waiting_sum INTEGER NOT NULL DEFAULT 0,
+      waiting_max INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (tier, at)
+    ) WITHOUT ROWID`,
+    // What a host last said of the machine itself. No row: its worker has never reported.
+    `CREATE TABLE host_activity (
+      host_id TEXT PRIMARY KEY,
+      reported_at INTEGER NOT NULL,
+      last_sample_at INTEGER,
+      cores INTEGER,
+      mem_total_bytes INTEGER,
+      disk_total_bytes INTEGER,
+      engine_cpus INTEGER,
+      engine_memory_bytes INTEGER,
+      cpu_source TEXT,
+      memory_source TEXT,
+      disk_source TEXT
+    )`,
+  ],
 ];
 
 

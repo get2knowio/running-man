@@ -83,6 +83,15 @@ export const freshHeartbeat = (): HeartbeatRuntime => ({
   lastSuccessAt: null,
 });
 
+/** What is kept in memory only: losing it on a restart costs at most one point. */
+export interface ActivityRuntime {
+  /** The finest point the server's own record was last written for. */
+  tickBucket: number | null;
+  prunedAt: number | null;
+}
+
+export const freshActivity = (): ActivityRuntime => ({ tickBucket: null, prunedAt: null });
+
 export interface Bus {
   publish(): void;
   subscribe(listener: () => void): () => void;
@@ -121,6 +130,8 @@ export interface Core extends CoreDeps {
   heartbeat: HeartbeatRuntime;
   /** What is remembered about targets other than the primary repository's (0.7.0). */
   targets: TargetsRuntime;
+  /** Bookkeeping of the activity record (012). */
+  activity: ActivityRuntime;
 }
 
 export function createCore(deps: CoreDeps): Core {
@@ -168,6 +179,7 @@ export function createCore(deps: CoreDeps): Core {
     },
     heartbeat: freshHeartbeat(),
     targets: createTargetsRuntime(),
+    activity: freshActivity(),
   };
 }
 

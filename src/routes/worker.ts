@@ -15,6 +15,7 @@ import {
 import { isKnown, normalizeArch, offeringKey } from "../../shared/offerings";
 import { supportsReconcile } from "../../shared/version";
 import { applyLocalMaximum, engineVerdict } from "../core/capacity";
+import { recordActivityReport } from "../core/activity";
 import { claimLaunch } from "../core/claim";
 import { leave } from "../core/leave";
 import { readManifest, workerChecksums } from "../core/setup-command";
@@ -283,6 +284,8 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       touchHost(core.db, host.id, core.clock.now(), report.workerVersion);
     }
     storeReport(getHost(core.db, host.id)!, report);
+    // What the machine measured of itself: recorded, never decided on, and never a reason to wake anyone.
+    if (report.activity) recordActivityReport(core, host.id, report.activity);
     // Before anything else: has this worker process said what it has?
     const current = getHost(core.db, host.id)!;
     const resync = { command: "resync" } satisfies PollResponse;

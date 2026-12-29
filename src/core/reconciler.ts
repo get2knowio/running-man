@@ -6,6 +6,7 @@
  * is then done for one host is fenced off, so that one host's failure never
  * stops another's step.
  */
+import { recordFleetState } from "./activity";
 import { cloudTick } from "./cloud-guards";
 import { listCapacities } from "../db/capacity";
 import { appendRunnerEvent, listRunnerEvents } from "../db/events";
@@ -439,6 +440,12 @@ export function createReconciler(core: Core) {
     running = (async () => {
       do {
         again = false;
+        // The record of what the fleet is doing: the server's own knowledge, written before and whatever GitHub answers.
+        try {
+          recordFleetState(core);
+        } catch (error) {
+          core.log.error("activity_record_failed", { error: errorMessage(error) });
+        }
         try {
           await pass();
         } catch (error) {
