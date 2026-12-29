@@ -26,13 +26,19 @@ const TO_KNOW: Record<string, string> = {
   choose_how_github_figures_are_read: "To know it: choose how GitHub's figures are read, in Settings → Usage sources.",
 }
 
-function Figure({ entry, repository, observed }: { entry: DestinationSpend; repository: string | null; observed: string }) {
+/** Where the observed jobs come from: the one repository counted, or every one served. */
+const observedIn = (view: SpendView) =>
+  view.counted && view.counted.length > 1
+    ? `every repository served (${view.counted.length} counted)`
+    : `${view.repository ?? 'the connected repository'} only`
+
+function Figure({ entry, where, observed }: { entry: DestinationSpend; where: string; observed: string }) {
   const { figure } = entry
   if (figure.basis === 'unknown') {
     return (
       <>
         <strong>unknown</strong>
-        {entry.estimate.jobs > 0 && ` · ${formatMinutes(entry.estimate.minutes)} observed in ${repository ?? 'the connected repository'}, no rate declared`}
+        {entry.estimate.jobs > 0 && ` · ${formatMinutes(entry.estimate.minutes)} observed in ${where.replace(/ only$/, '')}, no rate declared`}
         {entry.toKnow && <div>{TO_KNOW[entry.toKnow]}</div>}
       </>
     )
@@ -43,7 +49,7 @@ function Figure({ entry, repository, observed }: { entry: DestinationSpend; repo
       {figure.minutes !== null && ` · ${formatMinutes(figure.minutes)}`}
       {figure.basis === 'estimate' ? (
         <div>
-          Estimate: {formatMinutes(figure.minutes ?? 0)} observed in {repository ?? 'the connected repository'} only, each job rounded up to a whole minute, times {formatRate(figure.rateMicrosPerMinute ?? 0)} as you declared. {observed}
+          Estimate: {formatMinutes(figure.minutes ?? 0)} observed in {where}, each job rounded up to a whole minute, times {formatRate(figure.rateMicrosPerMinute ?? 0)} as you declared. {observed}
         </div>
       ) : (
         <div>
@@ -76,7 +82,13 @@ export default function SpendTable({ view }: { view: SpendView }) {
             <tr key={entry.id}>
               <th scope="row">{entry.name}{entry.removed ? ' (removed)' : ''}</th>
               <td>
-                <Figure entry={entry} repository={view.repository} observed={observationText(view.ownRunners.completeSince, view.ownRunners.behindSince)} />
+                <Figure entry={entry} where={observedIn(view)} observed={observationText(view.ownRunners.completeSince, view.ownRunners.behindSince)} />
+                {(view.missing ?? []).filter((gap) => gap.kind === 'account_not_read' && gap.destinationId === entry.id).map((gap) => gap.kind === 'account_not_read' && (
+                  <p key={gap.destinationId} className="message message-warning message-flush">
+                    Incomplete: GitHub’s figures are read for the account {gap.readFor} only. {formatMinutes(gap.minutes)} observed in {gap.repositories.join(', ')} ({gap.jobs} {gap.jobs === 1 ? 'job' : 'jobs'}) {gap.minutes === 1 ? 'is' : 'are'} not in this figure
+                    {gap.valueMicros !== null && `: about ${formatMoney(gap.valueMicros)} at the rate you declared`}.
+                  </p>
+                ))}
                 {entry.failure && (
                   <p className="message message-warning message-flush">
                     The latest reading failed at {formatTime(entry.failure.at)}: {FAILURE[entry.failure.failure]}. {entry.figure.basis === 'reported' ? 'The figure above is the last good one.' : 'A failed reading is never shown as zero.'}
@@ -100,7 +112,7 @@ export default function SpendTable({ view }: { view: SpendView }) {
               <td>
                 {entry.figure.basis !== 'estimate' && entry.figure.basis !== 'unknown' && entry.estimate.valueMicros !== null && (
                   <div>
-                    Beside it, an estimate from the jobs observed in {view.repository ?? 'the connected repository'} only: {formatMoney(entry.estimate.valueMicros)} for {formatMinutes(entry.estimate.minutes)}. Not added to the figure. {observationText(view.ownRunners.completeSince, view.ownRunners.behindSince)}
+                    Beside it, an estimate from the jobs observed in {observedIn(view)}: {formatMoney(entry.estimate.valueMicros)} for {formatMinutes(entry.estimate.minutes)}. Not added to the figure. {observationText(view.ownRunners.completeSince, view.ownRunners.behindSince)}
                   </div>
                 )}
                 {entry.byCategory && entry.byCategory.length > 0 && (
@@ -121,6 +133,16 @@ export default function SpendTable({ view }: { view: SpendView }) {
                   </ul>
                 ) : (
                   entry.figure.basis === 'reported' && <div>Per workflow: not reported by this source.</div>
+                )}
+                {entry.observedByRepository && entry.observedByRepository.length > 0 && (
+                  <ul aria-label={`${entry.name} observed by repository`}>
+                    {entry.observedByRepository.map((line) => (
+                      <li key={line.repository}>
+                        <span className="mono">{line.repository}</span>: {line.jobs} {line.jobs === 1 ? 'job' : 'jobs'}, {formatMinutes(line.minutes)}
+                        {line.valueMicros !== null && `, ${formatMoney(line.valueMicros)} (estimate)`} · observed here
+                      </li>
+                    ))}
+                  </ul>
                 )}
                 {entry.observedByWorkflow.length > 0 && (
                   <ul aria-label={`${entry.name} observed by workflow`}>

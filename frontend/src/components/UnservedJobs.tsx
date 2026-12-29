@@ -5,6 +5,8 @@ interface Props {
   jobs: JobView[]
   title: string
   empty: string
+  /** Several repositories are served: each job says which it belongs to. */
+  showRepository?: boolean
 }
 
 const WHY: Record<OwnReason, string> = {
@@ -21,8 +23,8 @@ const WHY: Record<OwnReason, string> = {
 const askedFor = (job: JobView) =>
   job.askedFor === 'own' ? 'your own runners' : job.askedForName ?? (job.noHostOffers ? 'something no host offers' : 'labels nobody here serves')
 
-/** Jobs of the connected repository, with what each asked for and which hosts could take it. Links go to GitHub. */
-export default function UnservedJobs({ jobs, title, empty }: Props) {
+/** Jobs of the repositories served, with what each asked for and which hosts could take it. Links go to GitHub. */
+export default function UnservedJobs({ jobs, title, empty, showRepository = false }: Props) {
   return (
     <>
       <p>
@@ -33,6 +35,7 @@ export default function UnservedJobs({ jobs, title, empty }: Props) {
         <ul aria-label={title} className="plain-list">
           {jobs.map((job) => (
             <li key={job.jobId}>
+              {showRepository && job.repository && <><span className="mono">{job.repository}</span> · </>}
               {job.workflowName ?? 'A job'} · asked for {askedFor(job)} (<span className="mono">{job.labels.join(', ')}</span>) · waiting {formatDuration(job.waitedMs)}
               {job.url && <> · <a href={job.url} target="_blank" rel="noreferrer">open in GitHub</a></>}
               {job.noHostOffers && (
