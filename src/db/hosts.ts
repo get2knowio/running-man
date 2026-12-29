@@ -1,6 +1,6 @@
 /** The paired machines, each kept separate from what it runs (002 FR-033; 008: any number of them). */
 import type { Database } from "bun:sqlite";
-import type { EngineReport, HostDescription, InventoryEntry, ParsedPoll } from "../../shared/protocol";
+import type { EngineReport, HostDescription, Inventory, ParsedPoll } from "../../shared/protocol";
 import { HOST_TOKEN_PREFIX } from "../../shared/scrub";
 import type { Isolation } from "../../shared/isolation";
 import type { Facts } from "../../shared/verification";
@@ -37,13 +37,24 @@ export const CONTACT_WINDOW_MS = 60 * 1000;
 
 export type ReconcileState = "required" | "in_progress" | "waiting_for_github" | "waiting_for_engine" | "complete";
 
-/** The latest preflight: observations only; the verdict is computed on read. */
-export interface LastCheck {
+/** One preflight as it is kept: observations only; the verdict is computed on read. */
+export interface StoredCheck {
   imageRef: string;
   facts: Facts;
   trigger: "requested" | "image_changed";
+}
+
+/**
+ * The latest preflight, and beside it the latest of each other offering of the host (issue #59): a host
+ * that offers two things is checked for each, and one check must not stand in for the other. `also` is
+ * left out while the host has been checked for one offering only, so that what is stored for such a host
+ * is what every release since 0.6.0 stored. A release that does not know `also` reads the rest unchanged.
+ */
+export interface LastCheck extends StoredCheck {
   /** The offering that was measured. Absent on a check stored before 0.6.0, or sent by an older worker: Linux ARM64 in a container. */
   offering?: string;
+  /** By offering key: the latest check of every offering other than the one above, and when it was stored. */
+  also?: Record<string, StoredCheck & { at: number }>;
 }
 
 export interface Host {
@@ -78,7 +89,7 @@ export interface Host {
   /** Observations only; the server computes the verdict. */
   engine: Omit<EngineReport, "measuredAgoMs"> | null;
   engineReportedAt: number | null;
-  inventory: { ok: boolean; runners: InventoryEntry[] } | null;
+  inventory: Inventory | null;
   inventoryReportedAt: number | null;
   reconcileState: ReconcileState;
   /** The worker process the latest reconciliation was with. */

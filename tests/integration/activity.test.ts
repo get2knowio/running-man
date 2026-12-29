@@ -9,7 +9,8 @@ import { recordActivityReport, recordFleetState, waitingJobs } from "../../src/c
 import { addFleetState, addHostState } from "../../src/db/activity";
 import { upsertJob, type ListedJob } from "../../src/db/jobs";
 import { ACME, ALICE, JOB_LABELS, serve, severalAccounts } from "../targets-support";
-import { bringUp, createHarness, enable, pairHosts, pollMac, report, revokePath, selectRepo, setCapacity, type Harness } from "../support";
+import { bringUp, capacityPath, claim, createHarness, enable, pairHost, pairHosts, pollMac, report, revokePath, selectRepo, setCapacity, standInOf, type Harness } from "../support";
+import { LINUX_ARM64, registerOfferingForTest } from "../../shared/offerings";
 
 const GIB = 1024 ** 3;
 const STEP = 15_000;
@@ -295,6 +296,75 @@ describe("the server's own record", () => {
     expect((await setCapacity(h, { enabled: false }, mac.hostId)).status).toBe(200);
     await step([up[1]!.id], false);
     expect(seen.at(-1)!.slots).toBe(0);
+  });
+
+  test("a host with two kinds of runner has the slots of both: the sum of what is wanted for each, never more than the host's one maximum", async () => {
+    const SECOND = "linux/arm64/test-vm";
+    const unregister = registerOfferingForTest({ key: SECOND, os: "linux", arch: "arm64", method: "test-vm", labels: ["linux", "ARM64", "test-vm"], platform: "linux/arm64" });
+    try {
+      const h = createHarness();
+      h.clock.time = Math.ceil(h.clock.time / (30 * 60_000)) * 30 * 60_000;
+      await selectRepo(h);
+      const offerings = [
+        { os: "linux", arch: "arm64", method: "docker-container", measuredAgoMs: 0, evidence: {} },
+        { os: "linux", arch: "arm64", method: "test-vm", measuredAgoMs: 0, evidence: {} },
+      ];
+      const { hostId, token } = await pairHost(h, { standIn: { ...standInOf("mac", 0), offerings }, name: "two", deploymentLabel: "rm-two" });
+      const up: Array<{ id: string; name: string; offering?: string }> = [];
+      let maximum = 3;
+      /** Does what the server asks, starts included, until it asks nothing more; then one point of the record. */
+      const step = async () => {
+        h.clock.advance(STEP);
+        for (let round = 0; round < 20; round++) {
+          const command = await pollMac(h, token, maximum, up.map((runner) => runner.id));
+          if (command.command === "start") {
+            if ((await claim(h, token, command.runner)).status !== 200) continue;
+            await report(h, token, command.runner.id, { type: "container_started", containerId: `c-${command.runner.id}` });
+            h.github.goOnline(command.runner.name);
+            up.push(command.runner);
+          } else if (command.command === "retire" || command.command === "stop" || command.command === "cleanup") {
+            const index = up.findIndex((runner) => runner.id === command.runnerId);
+            if (index >= 0) up.splice(index, 1);
+            await report(h, token, command.runnerId, { type: "container_exited", exitCode: 0 });
+            await report(h, token, command.runnerId, { type: "cleanup", containerRemoved: true });
+          } else break;
+          await h.reconciler.tick();
+        }
+        await h.reconciler.tick();
+        const view = await activity(h);
+        const last = (series: Array<number | null>) => series.at(-1)!;
+        const mine = host(view, hostId).series;
+        return { slots: last(mine.slots), fleet: last(view.fleet.slots), runners: last(mine.busy) + last(mine.idle) + last(mine.starting), kinds: up.map((runner) => runner.offering).sort() };
+      };
+      const want = (offering: string, body: object) => h.operator("PUT", capacityPath(h, hostId, offering), body);
+      await step();
+      // Nothing is wanted yet: no slot, though the host could hold three.
+      expect(await step()).toMatchObject({ slots: 0, fleet: 0, runners: 0 });
+      expect((await want(LINUX_ARM64, { enabled: true, target: 2 })).status).toBe(200);
+      await step();
+      expect(await step()).toMatchObject({ slots: 2, fleet: 2, runners: 2 });
+      // The second kind: its one is added to the first kind's two. One number for the host, as the panel and its pop-up show it.
+      expect((await want(SECOND, { enabled: true, target: 1 })).status).toBe(200);
+      await step();
+      expect(await step()).toEqual({ slots: 3, fleet: 3, runners: 3, kinds: [LINUX_ARM64, LINUX_ARM64, SECOND] });
+      // More than the host's maximum over both is refused, and the slots stay what they were.
+      expect((await want(SECOND, { target: 2 })).status).toBe(409);
+      expect(await step()).toMatchObject({ slots: 3, fleet: 3 });
+      // One kind drained: only its slot goes.
+      expect((await want(SECOND, { enabled: false })).status).toBe(200);
+      await step();
+      expect(await step()).toMatchObject({ slots: 2, fleet: 2, runners: 2, kinds: [LINUX_ARM64, LINUX_ARM64] });
+      expect((await want(SECOND, { enabled: true })).status).toBe(200);
+      await step();
+      expect(await step()).toMatchObject({ slots: 3, runners: 3 });
+      // The owner lowers the host's maximum to two: the slots follow it, and are never more than it.
+      maximum = 2;
+      await step();
+      await step();
+      expect(await step()).toMatchObject({ slots: 2, fleet: 2, runners: 2 });
+    } finally {
+      unregister();
+    }
   });
 
   test("unpairing a host does not rewrite what the pool was doing while it was there", async () => {

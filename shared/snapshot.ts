@@ -191,6 +191,11 @@ export interface CapacityView {
   target: number;
   effective: number;
   localMax: number;
+  /**
+   * Wanted runners that are not started for now because runners of the host's other kinds, which are finishing,
+   * still hold slots of its one maximum: how many runners wait, and how many slots are so held. Absent when none.
+   */
+  heldBack?: { runners: number; slots: number };
   occupied: number;
   actual: { starting: number; idle: number; busy: number };
   /** What a drain has not yet had confirmed. */

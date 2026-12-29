@@ -23,6 +23,11 @@ export interface RunnerRecordView {
   hadJob: boolean;
   /** Its registration was withdrawn on purpose, so its absence says nothing. */
   withdrawn: boolean;
+  /**
+   * Whether the list says anything about this runner: false when its launch method could not be listed, and its
+   * absence is then not an absence. Left out: the list speaks for every runner or for none (`inventory.ok`).
+   */
+  listed?: boolean;
   /** Its container is confirmed gone. */
   containerRemoved: boolean | null;
 }
@@ -110,7 +115,7 @@ export function decide(input: DecideInput): Decisions {
     if (record.hostId !== hostId || ended(record) || launching.has(record.id)) continue;
     if (record.state === "requested" || record.state === "verifying") cancel.push(record.id);
     // Without a measurement, an absence is not an absence.
-    else if (inventory.ok && !running.has(record.id)) {
+    else if ((record.listed ?? inventory.ok) && !running.has(record.id)) {
       // Ending or cancelling a claimed launch concerns GitHub, so it waits for GitHub.
       if (listing === null) continue;
       if (record.containerStarted) end.push({ runnerId: record.id, why: "container_gone" });

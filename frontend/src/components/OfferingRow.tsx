@@ -1,7 +1,7 @@
 import type { HostView, OfferingView } from '../../../shared/snapshot'
 import CapacityCard from './CapacityCard'
 import { formatTime } from './format'
-import { kindLabels, offeringTitle, runsOn } from './hostText'
+import { kindLabels, kindOnHost, offeringTitle, runsOn, siblings } from './hostText'
 
 /**
  * One thing a host reports it can run: what it is, the labels its runners carry, how a workflow
@@ -9,6 +9,8 @@ import { kindLabels, offeringTitle, runsOn } from './hostText'
  */
 export default function OfferingRow({ host, offering }: { host: HostView; offering: OfferingView }) {
   const title = offeringTitle(offering)
+  const others = siblings(host, offering)
+  const here = kindOnHost(offering, others)
   if (!offering.known) {
     return (
       <section className="offering offering-unknown" aria-label={`${title} on ${host.name}`}>
@@ -35,10 +37,10 @@ export default function OfferingRow({ host, offering }: { host: HostView; offeri
       <div className="card-body">
         <dl className="facts facts-mono" aria-label={`How a workflow reaches ${title} on ${host.name}`}>
           <div><dt>Runner labels</dt><dd>{offering.labels.join(', ')}</dd></div>
-          <div><dt>This host only</dt><dd>{runsOn(['self-hosted', host.deploymentLabel])}</dd></div>
-          <div><dt>This kind, any host</dt><dd>{runsOn(kindLabels(offering))}</dd></div>
+          <div><dt>This host only</dt><dd>{runsOn(['self-hosted', ...here, host.deploymentLabel])}</dd></div>
+          <div><dt>This kind, any host</dt><dd>{runsOn(kindLabels(offering, others))}</dd></div>
           {host.extraLabels.map((label) => (
-            <div key={label}><dt>Any host with {label}</dt><dd>{runsOn(['self-hosted', label])}</dd></div>
+            <div key={label}><dt>Any host with {label}</dt><dd>{runsOn(['self-hosted', ...here, label])}</dd></div>
           ))}
           {offering.source === 'implied' && (
             <div><dt>Reported</dt><dd>not by the worker: it is older than 0.6.0, and such a worker runs only this</dd></div>

@@ -12,6 +12,12 @@ export const isTerminal = (state: RunnerState) => state === "finished" || state 
 
 export const LAUNCH_TTL_MS = 2 * 60 * 1000;
 
+/** How long a runner's launch ticket was good for, in words: two minutes, or its offering's own. */
+export function ticketText(runner: Pick<Runner, "launchExpiresAt" | "createdAt">): string {
+  const minutes = Math.max(1, Math.round((runner.launchExpiresAt - runner.createdAt) / 60_000));
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+}
+
 export interface Verification {
   facts: Facts;
   verdict: Verdict;
@@ -180,7 +186,7 @@ export interface NewRunner {
   targetId?: string | null;
   labels: string[];
   /** The offering it is started for; its three parts are stored with it, from the measurement and never as literals. */
-  offering: Offering & { key: string };
+  offering: Offering & { key: string; launchTtlMs?: number };
   imageRef: string;
   launchId: string;
   createdBy: string;
@@ -208,7 +214,7 @@ export function createRunner(db: Database, runner: NewRunner, now: number): Runn
         runner.imageRef,
         runner.launchId,
         now,
-        now + LAUNCH_TTL_MS,
+        now + (runner.offering.launchTtlMs ?? LAUNCH_TTL_MS),
         now,
         runner.createdBy,
         now,
@@ -251,6 +257,17 @@ export function listSlotRunners(db: Database, hostId: string, offering?: string)
     )
     .all(hostId, offering ?? null)
     .map(toRunner);
+}
+
+/** How many slots each offering of a host holds: the count of `listSlotRunners`, by offering. */
+export function countSlotRunners(db: Database, hostId: string): Map<string, number> {
+  const rows = db
+    .query(
+      `SELECT offering, COUNT(*) AS n FROM runners WHERE host_id = ?1
+         AND (state NOT IN ('finished','failed') OR container_removed IS NOT 1) GROUP BY offering`
+    )
+    .all(hostId) as Array<{ offering: string; n: number }>;
+  return new Map(rows.map((row) => [row.offering, row.n]));
 }
 
 export function listHostRunners(db: Database, hostId: string, offering?: string): Runner[] {

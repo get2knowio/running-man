@@ -15,6 +15,22 @@ import {
 } from "./offerings";
 
 describe("offerings", () => {
+  test("no two offerings of this release carry labels a job could not tell apart, and only a container offering waits on the engine", () => {
+    expect(offerings.confusable([...KNOWN_OFFERINGS.keys()])).toEqual([]);
+    expect(offerings.usesEngine(LINUX_ARM64)).toBe(true);
+    expect(offerings.usesEngine("macos/arm64/tart-vm")).toBe(false);
+    expect(offerings.usesEngine("not an offering")).toBe(false);
+    // Every offering of this release has the two-minute launch ticket it always had.
+    expect([...KNOWN_OFFERINGS.values()].map((offering) => offering.launchTtlMs)).toEqual([undefined, undefined]);
+  });
+
+  test("on a host with one kind its label alone names it; with several, the kind is named too", () => {
+    expect(offerings.hostOnlyLabels(LINUX_ARM64, "rm-a", [LINUX_ARM64])).toEqual(["self-hosted", "rm-a"]);
+    // An offering this release does not know is not a kind it starts: it changes nothing.
+    expect(offerings.hostOnlyLabels(LINUX_ARM64, "rm-a", [LINUX_ARM64, "macos/arm64/tart-vm"])).toEqual(["self-hosted", "rm-a"]);
+    expect(offerings.hostOnlyLabels(LINUX_ARM64, "rm-a", [LINUX_ARM64, LINUX_X64])).toEqual(["self-hosted", "linux", "ARM64", "docker-container", "rm-a"]);
+  });
+
   test("a key is the three measured parts, lower case", () => {
     expect(offeringKey({ os: "Linux", arch: "ARM64", method: "docker-container" })).toBe(LINUX_ARM64);
     expect(parseOffering("macos/arm64/tart-vm")).toEqual({ os: "macos", arch: "arm64", method: "tart-vm" });

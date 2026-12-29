@@ -15,6 +15,7 @@ import { isLaunchable, offeringState, offeringStates } from "../core/offerings";
 import { buildEvidence, buildPoolEvidence, buildQualificationEvidence } from "../core/evidence";
 import { retryHeartbeat, setHeartbeat } from "../core/heartbeat";
 import { releaseHold } from "../core/hold";
+import { wantCheckOf } from "../core/reconcile";
 import { revokeHost as revoke } from "../core/revoke";
 import { appendHostEvent } from "../db/host-events";
 import {
@@ -598,6 +599,7 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     const host = hostOf(c.req.param("hostId"));
     const state = offeringOf(host, `${c.req.param("os")}/${c.req.param("arch")}/${c.req.param("method")}`);
     if (releaseHold(core, host.id, state.key, "operator", operator)) {
+      wantCheckOf(core, host.id, state.key);
       requestCheck(core.db, host.id, core.clock.now());
       core.sent.delete(`check:${host.id}`);
     } else if (core.access.refusal()) {
