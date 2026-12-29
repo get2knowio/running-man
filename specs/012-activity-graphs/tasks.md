@@ -41,11 +41,12 @@
 ## Phase 5: Mock-up (US7)
 
 - [x] T023 One static, self-contained page with three layouts (A lanes, B stack + heat strips, C headlines), 1 h / 24 h / 7 d, hover/touch/keyboard readout, table view, "not reported", "out of contact", empty record; screenshots at 1440 px and 390 px. Delivered to the owner outside the repository.
-- [ ] T024 **The owner chooses a layout** (blocks phase 6)
+- [x] T024 The owner asked for full-width charts with a host selector and a pop-up with per-host numbers: layout D added to the mock-up as the default, A–C kept as earlier options; `fleet.busyPeak` added to the record for it
+- [ ] T024a **The owner confirms layout D and its details** (blocks phase 6)
 
 ## Phase 6: The panel (US1, US2, US4) — not started, by the owner's instruction
 
-- [ ] T025 Component for the chosen layout in `frontend/src/components/`, hand-written SVG
+- [ ] T025 Component for layout D in `frontend/src/components/`, hand-written SVG: selector, four charts on one time axis, pop-up (FR-021 to FR-030)
 - [ ] T026 Fetch on open and on window change; tail every 15 s while visible; hold the drawing between answers
 - [ ] T027 "Not reported", "out of contact", empty record; the Mac caveat in words
 - [ ] T028 Hover, touch, keyboard; table twin; collapsed state remembered

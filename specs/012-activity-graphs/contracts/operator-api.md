@@ -22,6 +22,7 @@ Anything else → `400 invalid_request`.
   "fleet": {
     "slots":   [/* sum of the hosts' slots, averaged over the point */],
     "busy":    [/* … */], "idle": [/* … */], "starting": [/* … */],
+    "busyPeak": [/* most runners busy at once over all hosts; not the sum of the hosts' own peaks */],
     "waiting": [/* jobs waiting for a self-hosted runner; null where not known */],
     "waitingPeak": [/* … */]
   },

@@ -31,6 +31,13 @@ The first two entries are **the owner's words**. Every other entry was **decided
 
 - Q: What is wanted? → A: "Let's add some graphs to the top of the dashboard/homepage -- like a real-time graph showing system load (either CPU or Mem or both?) for our hosts, and runner active counts, etc. (research the most appropriate options). The goal is to understand at a glance our activity but also its impact on the underlying systems. If we need to update our workers to send more advanced "heartbeat" info that's fine too." (**owner**, 2026-12-29)
 - Q: In what order? → A: "Let's mock-up this new homepage with graphs before we implement it. (But if we need the workers to report more on-going info, we can start actually building that now)" (**owner**, 2026-12-29). So: the panel is mocked up as a static page with three layouts and is not built into the product until the owner chooses; what the workers report, and what the server keeps and serves, is built now.
+- Q: Which layout, having seen the mock-up? → A: "I like the full width graph, but can we default it to "all hosts" with a dropdown list of checkboxes to select which host(s) we want to drill into and then have the graph(s) change to reflect that selection of host(s)?" (**owner**, 2026-12-29). Mocked up as layout **D**; still no panel in the product.
+- Q: And reading one host's numbers from the fleet view? → A: "Also maybe a way to mouse over the graph and have a pop-up follow the mouse that shows per host numbers." (**owner**, 2026-12-29). Part of layout D.
+- Q: What do the charts show for each selection? → A: All hosts: the fleet's runners, and CPU and memory each as the range from the least to the most loaded reporting host with the size-weighted mean as a line. One host: its own runners, CPU against its CPUs, memory in GiB. Two or three hosts: one line per host. Four or more selected: the range again, of the selection (*decided by the design, for the owner to confirm*).
+- Q: Why not four lines? → A: No four colours pass the palette validator for lines that cross, with or without the runner-state colours; three do (*decided by the design, for the owner to confirm*).
+- Q: Jobs waiting when hosts are selected? → A: Kept as it is and labelled "all hosts": a job waits for any host, and it explains why the selected host was busy (*decided by the design, for the owner to confirm*).
+- Q: Is the selection in the address? → A: Yes, with the window, so a view can be linked; it is also remembered in the browser, and the address wins. "All hosts" is the absence of a selection, so a host paired later is included (*decided by the design, for the owner to confirm*).
+- Q: The pop-up on a large fleet? → A: Eight rows, the most loaded first, then "+ n more" pointing to the table view (*decided by the design, for the owner to confirm*).
 - Q: CPU, memory, or both? → A: Both, as shares of each machine on one 0–100 % scale, so machines of different sizes can be compared (*decided by the design, for the owner to confirm*).
 - Q: Load average? → A: No. It does not mean the same thing on macOS and Linux and is not a share (*decided by the design, for the owner to confirm*).
 - Q: What does "memory in use" mean? → A: What could not be given to a new program without swapping: on Linux total minus available, on macOS what Activity Monitor calls Memory Used. Not "free", which on a healthy Mac is always near zero (*decided by the design, for the owner to confirm*).
@@ -42,7 +49,7 @@ The first two entries are **the owner's words**. Every other entry was **decided
 - Q: A host out of contact? → A: The stretch is marked as out of contact; nothing is drawn through it (*decided by the design, for the owner to confirm*).
 - Q: Per-runner (per-job) CPU and memory? → A: Not in this release: neither way of getting it could be verified without an engine to test against. Deferred to an issue; the report format leaves room (*decided by the design, for the owner to confirm*).
 - Q: A chart library? → A: None; hand-written SVG. The runner-up, uPlot, would add 53 kB (23 kB gzip) (*decided by the design, for the owner to confirm*).
-- Q: Which layout? → A: **Open — the owner chooses from the mock-up.** The design recommends option A (lanes on one time axis).
+- Q: Which layout? → A: First mock-up: three options, A (lanes on one time axis) recommended by the design. The owner then asked for full-width charts with a host selector and a pop-up (the two entries above): layout **D**, mocked up, **awaiting the owner's confirmation**.
 - Q: A dark theme? → A: The app has none; none is designed here.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -171,6 +178,10 @@ The owner opens one static page showing the home page with three different layou
 
 **The panel** *(not built; requirements stand for the layout the owner chooses)*
 
+- **FR-028** *(layout D)*: A host selector MUST default to all hosts and offer one checkbox per host, including hosts that do not report or are out of contact, marked as such; with "all hosts" and "only this one"; operable by keyboard (a disclosure with a group of checkboxes; Escape closes and returns focus) and by touch (a sheet on a phone). The selection MUST survive a change of window, be remembered, and be in the address.
+- **FR-029** *(layout D)*: The charts MUST follow the selection as the Clarifications say; hosts that do not report MUST be left out of the range and mean, and the number reporting MUST be stated.
+- **FR-030** *(layout D)*: Pointing at any chart MUST show one guide across all of them and a pop-up with the time, the runners and the queue, and one row per host in the selection — in words where a host did not report or was out of contact. It MUST NOT cover the moment it describes, take the pointer, or leave the panel; it MUST say when a point is an average with a peak. The same MUST be reachable with the arrow keys and, by touch, pinned and shown under the charts. A screen reader MUST be told one line once the guide rests.
+
 - **FR-021**: The panel MUST sit at the top of the home page, above the hosts table, and MUST be collapsible, remembered per browser.
 - **FR-022**: It MUST show runners by state against slots, waiting jobs, and per-host CPU, memory, runners and contact, for 1 h, 24 h or 7 d.
 - **FR-023**: "Not reported" and "out of contact" MUST each be shown as such, in words, and never as a zero value.
@@ -197,6 +208,7 @@ The owner opens one static page showing the home page with three different layou
 - **SC-004**: The record for 10 hosts stays under 2 MB and 10 000 rows for any length of time. *(Measured: 9 380 rows, 1.16 MB after eight simulated days.)*
 - **SC-005**: Recording one 15-second point for 10 hosts takes under 5 ms. *(Measured: 1.66 ms average.)*
 - **SC-006**: A 0.8.2 worker against a 0.9.0 server, and a 0.9.0 worker against a 0.8.2 server, both run jobs as before. *(First: simulated, passes. Second: reasoned from 0.8.2's parser, which reads the names it knows; LIVE VALIDATION PENDING.)*
+- **SC-009**: With layout D the panel is no taller than 400 px at 1440 px wide and 510 px at 390 px wide, so the hosts table stays on a laptop screen. *(Mock-up: 385 px for all hosts, 402 px for one host; 465 px and 503 px at 390 px.)*
 - **SC-007**: The owner can tell from the mock-up, at phone width, which host took a burst of jobs and what it did to that host's CPU and memory, in under ten seconds. *(For the owner to judge.)*
 - **SC-008**: The chosen panel adds less than 10 kB gzip to the dashboard's JavaScript. *(Estimate from the mock-up: at most 7.7 kB.)*
 
@@ -204,7 +216,7 @@ The owner opens one static page showing the home page with three different layou
 
 All **decided by the design, for the owner to confirm**; ranked by how much they shape the result.
 
-1. **Layout** — open; A recommended.
+1. **Layout** — D (full width, host selector, pop-up), from the owner's two requests; its details below are the design's and await confirmation.
 2. **The Mac's numbers are the whole Mac's**, with the caveat in words, rather than trying to see inside the engine's VM.
 3. **Samples ride the poll** (up to ~40 s behind) rather than a faster separate request.
 4. **15 s / 5 min / 30 min for 1 h / 24 h / 7 d**, kept in SQLite; a migration.

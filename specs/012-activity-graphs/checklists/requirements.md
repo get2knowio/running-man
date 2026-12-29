@@ -15,7 +15,7 @@
 
 - [x] No [NEEDS CLARIFICATION] markers remain; the one open question (the layout) is stated as open and has a recommendation
 - [x] Requirements are testable; FR-001 to FR-020 each have a test in 0.9.0
-- [x] FR-021 to FR-027 (the panel) are testable and deliberately unbuilt
+- [x] FR-021 to FR-030 (the panel) are testable and deliberately unbuilt
 - [x] Success criteria are measurable, and each says whether it was measured, simulated or is pending
 - [x] Edge cases: wrong clocks, sleep, lost polls, restarts, revoked hosts, unreadable sources, nothing served
 - [x] Scope bounded; out-of-scope items listed

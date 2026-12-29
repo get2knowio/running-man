@@ -55,7 +55,7 @@ docs/activity.md              what each number means
 
 1. **Plumbing (0.9.0, built)** — everything above, with tests; upgrade notes; this directory.
 2. **Mock-up (delivered with 0.9.0, outside the repository)** — three layouts for the owner.
-3. **Panel (after the owner's choice)** — one component in `frontend/src/components/`, fetching `/api/activity`; FR-021 to FR-027; a browser test at 390 px and 1440 px.
+3. **Panel (after the owner's choice)** — one component in `frontend/src/components/`, fetching `/api/activity`; FR-021 to FR-030; a browser test at 390 px and 1440 px.
 4. **Live validation** — the rows of [evidence/README.md](./evidence/README.md).
 
 ## Complexity

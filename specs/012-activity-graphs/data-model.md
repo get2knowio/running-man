@@ -41,6 +41,7 @@ Runner states map as: busy = `busy`; idle = `waiting`; starting = `requested`, `
 | Column | Meaning |
 | --- | --- |
 | `ticks` | Times recorded |
+| `busy_max` | Most runners busy at once over all hosts at one tick |
 | `waiting_n` | In how many of those the number of waiting jobs was known |
 | `waiting_sum`, `waiting_max` | Sum and highest of the known counts |
 
