@@ -99,6 +99,24 @@ describe("the state of the switch, row by row (contracts/switch-variable.md)", (
     expect(derive({ ...old, goodAt: NOW - UNKNOWN_AFTER_MS })).toMatchObject({ kind: "destination", stale: true });
   });
 
+  test("a repository GitHub says its App cannot see is not known at once: the earlier reading is the earlier one, however fresh (0.8.2)", () => {
+    // Read a second ago as "own runners"; the latest attempt was told the repository is out of reach.
+    const gone = reading({ goodAt: NOW - 1_000, readingOk: false, readingError: "repository_gone" });
+    expect(derive(gone)).toEqual({ kind: "unknown", reason: "repository_gone", lastKnown: { kind: "own", explicit: false }, stale: true });
+    expect(derive(holding('["fast-4cpu","linux"]', { readingOk: false, readingError: "repository_gone" }))).toEqual({
+      kind: "unknown",
+      reason: "repository_gone",
+      lastKnown: { kind: "destination", destinationId: "dst_provider" },
+      stale: true,
+    });
+    // Any other failure leaves a reading that is not yet five minutes old standing, marked as the last reading: GitHub is asked again.
+    for (const readingError of ["github_unreachable", "rate_limited", "installation_gone"]) {
+      expect(derive(reading({ readingOk: false, readingError }))).toEqual({ kind: "own", explicit: false, stale: true });
+    }
+    // And an error left over from an attempt that a good reading followed says nothing.
+    expect(derive(reading({ readingOk: true, readingError: "repository_gone" }))).toEqual({ kind: "own", explicit: false, stale: false });
+  });
+
   test("3: the variable absent is own runners", () => {
     expect(derive(reading())).toEqual({ kind: "own", explicit: false, stale: false });
   });

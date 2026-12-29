@@ -553,7 +553,10 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
       const changed =
         now.capacity.enabled !== capacity.enabled || now.capacity.target !== capacity.target || isLaunchable(now) !== launchable;
       // What the operator asks for does not make an untrusted repository one to serve.
-      if (untrusted ? core.access.refusal() === null : changed) break;
+      // With several targets, or a primary repository inside its organization's group (0.8.2), "untrusted" is that no
+      // target may be served, which `core.access` does not tell: it answers for the primary repository alone.
+      const stillUntrusted = single ? core.access.refusal() !== null : !listTargets(core.db).some((target) => ((status) => status.serving || status.unknown)(targetStatus(core, target)));
+      if (untrusted ? !stillUntrusted : changed) break;
       await retire(core, id, reasonFor(getRunner(core.db, id)!));
     }
 

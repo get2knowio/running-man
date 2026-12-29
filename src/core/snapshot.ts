@@ -50,7 +50,7 @@ import type { NotServedView, TargetView } from "../../shared/snapshot";
 import { queuedJobs } from "../db/jobs";
 import { getTarget, listRepositories, listTargets, reachedThrough, targetOfRepo } from "../db/targets";
 import { listActiveRunners } from "../db/runners";
-import { isPrimaryTarget, targetStatus } from "./targets";
+import { groupMoveOf, isPrimaryTarget, targetStatus } from "./targets";
 import { placeOf, repoName } from "./lifecycle";
 import { placeKey } from "../github/client";
 import { hostMaximum, isLaunchable, offeringStates, sharesOf, type OfferingState } from "./offerings";
@@ -645,6 +645,12 @@ function targetOfRunner(core: Core, runner: Runner): RunnerView["target"] {
   return { id: target.id, account: target.account, kind: target.kind, repository: repository || null };
 }
 
+const MOVED_LINE = "Its repository is served from the organization's runner group now. This row goes when the last runner registered for the repository alone has ended; a job in progress finishes first.";
+
+/** Whether the last repository a target served left it for its organization's runner group. */
+const movedToGroup = (core: Core, targetId: string): boolean =>
+  core.db.query<{ reason: string | null }, [string]>("SELECT removed_reason AS reason FROM target_repositories WHERE target_id = ? ORDER BY removed_at IS NULL, removed_at DESC LIMIT 1").get(targetId)?.reason === "moved_to_group";
+
 /** Every target, in its stable order: what the compact table shows. */
 export function targetsView(core: Core): TargetView[] {
   const primaryId = getSettings(core.db).repo?.id ?? null;
@@ -667,9 +673,11 @@ export function targetsView(core: Core): TargetView[] {
       repositories: repositories.map((repo) => ({ id: repo.repoId, fullName: repo.fullName, primary: repo.repoId === primaryId })),
       group: target.runnerGroupId !== null ? { id: target.runnerGroupId, name: target.runnerGroupName ?? "" } : null,
       fallback: target.fallbackReason,
+      groupMove: groupMoveOf(core, target),
+      was: repositories.length || target.lastRepository === null ? null : { repository: target.lastRepository, movedToGroup: movedToGroup(core, target.id) },
       state: status.state,
       label: text.label,
-      line: text.line,
+      line: status.state === "removing" && !repositories.length && movedToGroup(core, target.id) ? MOVED_LINE : text.line,
       detail: status.detail,
       attention: needsAttention(status.state),
       restorable: RESTORABLE.includes(status.state),

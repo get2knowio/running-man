@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useLocation } from 'react-router-dom'
 import type { Snapshot } from '../../../shared/snapshot'
 import { ApiError, apiFetch, errorText } from '../api/client'
 import CloudSettings from '../components/CloudSettings'
@@ -37,6 +38,15 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
   useEffect(() => {
     apiFetch<Repo[]>('/api/github/repos').then(setRepos).catch((e) => setError(errorText(e)))
   }, [])
+
+  // The dashboard's "Change the primary repository" leads here: the section is brought into view and takes the focus.
+  const heading = useRef<HTMLHeadingElement>(null)
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash !== '#primary-repository') return
+    heading.current?.scrollIntoView?.({ block: 'start' })
+    heading.current?.focus({ preventScroll: true })
+  }, [hash])
 
   // With several repositories served, the primary one is only a choice among them: nothing is drained for it.
   const several = (snapshot.targets ?? []).reduce((sum, target) => sum + target.repositories.length, 0) > 1
@@ -84,7 +94,7 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
 
   return (
     <form className="form-section" onSubmit={save}>
-      <h2 className="section-title">Primary repository</h2>
+      <h2 className="section-title" id="primary-repository" tabIndex={-1} ref={heading}>Primary repository</h2>
       <p className="note">
         The cloud switch, the budgets, reported spend and the heartbeat act on this one repository.{' '}
         {several ? 'It is chosen among the repositories served; runners are not interrupted.' : 'Further repositories are added on the dashboard.'}

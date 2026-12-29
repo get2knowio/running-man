@@ -28,6 +28,10 @@ async function read(core: Core): Promise<void> {
   const now = core.clock.now();
   const settings = getCloudSettings(core.db);
   const runtime = core.cloud;
+  // After a start nothing is known of the repository, and a reading stored by the process before would be shown as where
+  // new jobs go until the variable is next asked for (0.8.2). The repository is asked about first, at most once a minute
+  // until it answers: a pool that is started asks the same in its own step, and keeps the answer current from then on.
+  if (settings.goodAt !== null && core.access.current().accessOk === null) await core.access.watch();
   // A token says what was granted when it was issued: while writing is not allowed, ask for a new one each minute.
   const askAfresh = settings.readingAccess !== "write" || settings.readingError === "permission";
   if (settings.readingAccess === "none" || settings.readingAccess === "unknown") {
