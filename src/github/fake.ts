@@ -27,6 +27,8 @@ import {
   type VariableValue,
   type WorkflowRun,
 } from "./client";
+import { FakeActionsService } from "./fake-actions";
+import { createScaleSetPort, type PollOptions, type ScaleSetPlace, type ScaleSetPort, type ScaleSetRefusal, type ScaleSetSession } from "./scale-sets";
 
 /** The installation the test support connects. */
 export const FAKE_INSTALLATION = 7;
@@ -93,7 +95,7 @@ export interface FakeGroup extends RunnerGroupInfo {
 }
 
 
-export class FakeGitHub implements GitHubPort {
+export class FakeGitHub implements GitHubPort, ScaleSetPort {
   repos: RepoInfo[] = [
     { id: 1, fullName: "octo/private-repo", private: true },
     { id: 2, fullName: "octo/public-repo", private: false },
@@ -806,4 +808,56 @@ export class FakeGitHub implements GitHubPort {
     if (job) this.jobs.set(name, { ...job, conclusion });
     this.runners.delete(this.named(name).id);
   }
+
+  // ── 011: runner scale sets ──────────────────────────────────────────────────
+  /**
+   * GitHub's Actions service, as far as scale sets go. It speaks the wire, and the calls below go
+   * to it through the real port, so what a test exercises is what the server would send.
+   */
+  actions = new FakeActionsService(this);
+  private scaleSetPort: ScaleSetPort | null = null;
+  private scaleSets(): ScaleSetPort {
+    return (this.scaleSetPort ??= createScaleSetPort({
+      version: "0.0.0-test",
+      clock: { now: () => this.actions.now() },
+      // Waiting between attempts takes no time here.
+      sleep: async () => {},
+      random: () => 0,
+      fetch: async (url, init) => {
+        if (this.unreachable) throw new TypeError("fetch failed");
+        return this.actions.fetch(url, init);
+      },
+      credentials: {
+        installationToken: async (installationId) => {
+          const id = installationId ?? this.inUse();
+          const installation = this.installation(id);
+          if (!installation || installation.suspended) throw Object.assign(new Error("Bad credentials"), { status: 401 });
+          return { token: this.actions.issueInstallationToken(id), expiresAt: this.now() + 3_600_000, permissions: installation.permissions };
+        },
+      },
+    }));
+  }
+  /** The answer for a place GitHub cannot be reached for or is limiting, or null to go on. */
+  private scaleSetRefusal(place: ScaleSetPlace): ScaleSetRefusal | null {
+    if (this.unreachable || this.unreachableFor.has(place.installationId)) return { ok: false, failure: "unreachable", status: 0 };
+    if (this.rateLimitedFor.has(place.installationId)) return { ok: false, failure: "rate_limited", status: 403, retryAfterMs: 60_000 };
+    return null;
+  }
+
+  connect = async (place: ScaleSetPlace, options?: { fresh?: boolean }) => this.scaleSetRefusal(place) ?? this.scaleSets().connect(place, options);
+  findRunnerGroupId = async (place: ScaleSetPlace, groupName: string) => this.scaleSetRefusal(place) ?? this.scaleSets().findRunnerGroupId(place, groupName);
+  findScaleSet = async (place: ScaleSetPlace, runnerGroupId: number, name: string) => this.scaleSetRefusal(place) ?? this.scaleSets().findScaleSet(place, runnerGroupId, name);
+  getScaleSet = async (place: ScaleSetPlace, id: number) => this.scaleSetRefusal(place) ?? this.scaleSets().getScaleSet(place, id);
+  createScaleSet = async (place: ScaleSetPlace, set: { name: string; runnerGroupId: number; labels?: string[] }) => this.scaleSetRefusal(place) ?? this.scaleSets().createScaleSet(place, set);
+  deleteScaleSet = async (place: ScaleSetPlace, id: number) => this.scaleSetRefusal(place) ?? this.scaleSets().deleteScaleSet(place, id);
+  openSession = async (place: ScaleSetPlace, scaleSetId: number, owner: string) => this.scaleSetRefusal(place) ?? this.scaleSets().openSession(place, scaleSetId, owner);
+  closeSession = async (place: ScaleSetPlace, scaleSetId: number, sessionId: string) => this.scaleSetRefusal(place) ?? this.scaleSets().closeSession(place, scaleSetId, sessionId);
+  abandonSession = (session: ScaleSetSession) => this.scaleSets().abandonSession(session);
+  nextMessage = async (session: ScaleSetSession, options: PollOptions) => this.scaleSets().nextMessage(session, options);
+  acknowledge = async (session: ScaleSetSession, messageId: number) => this.scaleSets().acknowledge(session, messageId);
+  acquireJobs = async (session: ScaleSetSession, requestIds: string[]) => this.scaleSets().acquireJobs(session, requestIds);
+  generateScaleSetJitConfig = async (place: ScaleSetPlace, scaleSetId: number, runner: { name: string }) =>
+    this.scaleSetRefusal(place) ?? this.scaleSets().generateScaleSetJitConfig(place, scaleSetId, runner);
+  getScaleSetRunner = async (place: ScaleSetPlace, runnerId: number) => this.scaleSetRefusal(place) ?? this.scaleSets().getScaleSetRunner(place, runnerId);
+  removeScaleSetRunner = async (place: ScaleSetPlace, runnerId: number) => this.scaleSetRefusal(place) ?? this.scaleSets().removeScaleSetRunner(place, runnerId);
 }

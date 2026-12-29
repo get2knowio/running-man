@@ -1,0 +1,805 @@
+/**
+ * A stand-in for GitHub's Actions service as the scale set calls see it (011), for tests and for
+ * trying the spike. It speaks the wire: requests come in as HTTP requests and are checked against
+ * what GitHub's Go client sends, so the real port (`scale-sets.ts`) is what talks to it, in memory
+ * through `fetch` below or over a socket through `Bun.serve({ fetch: fake.handle })`.
+ *
+ * **It is written from the same reading of the source as the port.** Where the source does not say
+ * what the service does, the behaviour here is an assumption, marked `ASSUMED`, with a switch where
+ * the spike has to cope with either answer. It proves the logic, never GitHub.
+ */
+import { randomBytes, randomUUID } from "crypto";
+import { parseIdArray } from "../../shared/bigids";
+import { API_VERSION, HEADER_MAX_CAPACITY, NIL_UUID } from "../../shared/scale-set-wire";
+
+/** What the stand-in needs of the REST fake it sits beside. */
+export interface ActionsHost {
+  now: () => number;
+  /** Repositories with their ids, to resolve a runner group's members. */
+  allRepos(): Array<{ id: number; fullName: string; private: boolean }>;
+  /** Runner groups of organizations, by REST id. */
+  groups: Map<number, { id: number; name: string; org: string; repositoryIds: number[] }>;
+  /** Installations: whose account, what they may do, whether GitHub still issues tokens for them. */
+  installations: Array<{ id: number; account: string; permissions: Record<string, string>; suspended: boolean }>;
+}
+
+export interface FakeScaleSet {
+  id: number;
+  tenant: string;
+  name: string;
+  runnerGroupId: number;
+  labels: string[];
+  disableUpdate: boolean;
+  createdOn: string;
+  /** The capacity last reported by a poll; null before any. */
+  capacity: number | null;
+  nextMessageId: number;
+  /** Messages not yet acknowledged, oldest first. */
+  queue: Array<{ id: number; jobs: Array<Record<string, unknown>> }>;
+}
+
+export interface FakeSession {
+  id: string;
+  scaleSetId: number;
+  owner: string;
+  queueToken: string;
+  /** When a poll or refresh last used it. */
+  seenAt: number;
+}
+
+export type FakeJobState = "available" | "assigned" | "running" | "completed" | "unrouted";
+
+export interface FakeScaleSetJob {
+  /** `runnerRequestId`, as digits. */
+  requestId: string;
+  scaleSetId: number | null;
+  repoFullName: string;
+  jobId: string;
+  runId: string;
+  labels: string[];
+  state: FakeJobState;
+  queuedAt: number;
+  assignedAt: number | null;
+  startedAt: number | null;
+  finishedAt: number | null;
+  runnerId: number | null;
+  /** How often GitHub took the assignment back for want of a runner. */
+  requeues: number;
+  result: string | null;
+}
+
+export interface FakeScaleSetRunner {
+  id: number;
+  name: string;
+  scaleSetId: number;
+  online: boolean;
+  /** The request id of the job it runs. */
+  job: string | null;
+  jitConfig: string;
+}
+
+export interface FakeWireRequest {
+  method: string;
+  /** The path as sent, ids and all: the stand-in is the only one that sees it. */
+  path: string;
+  host: "rest" | "actions";
+  /** `Bearer`, `RemoteAuth` or none. */
+  scheme: string;
+  status: number;
+}
+
+interface Tenant {
+  id: string;
+  /** `org:<name>` or `repo:<owner>/<name>`. */
+  place: string;
+  installationId: number;
+}
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
+
+/** 2^53 + 1000: every request id the stand-in gives is one a JavaScript number cannot hold. */
+const FIRST_REQUEST_ID = 9007199254741992n;
+
+export class FakeActionsService {
+  constructor(private host: ActionsHost) {}
+
+  // ── Switches ────────────────────────────────────────────────────────────────
+  /** Where the stand-in says the Actions service is. A test serving it over a socket sets its own. */
+  origin = "https://actions.fake.test";
+  /** How long an admin token lasts. */
+  adminLifetimeMs = 60 * 60_000;
+  /** How long an empty poll is held (`README.md:93-97`: about 50 seconds). */
+  holdMs = 50_000;
+  /**
+   * How a poll waits: by default it moves this stand-in's own time forward and answers at once, so
+   * a test never sleeps. Served over a socket it is replaced by a real timer.
+   */
+  wait: (ms: number, signal: AbortSignal | null) => Promise<void> = async (ms) => {
+    this.skew += ms;
+  };
+  /** Time the stand-in has let pass by itself, on top of the host's clock. */
+  skew = 0;
+  /** Every JSON answer begins with a byte order mark (`client.go:1128-1130`). */
+  byteOrderMark = false;
+  /** The first uses of a new registration token are refused, as the source says can happen (`client.go:1075-1078`). */
+  registrationDelay: { uses: number; status: 401 | 403 } = { uses: 0, status: 401 };
+  /** ASSUMED offset between the group id the Actions service gives and the REST id (L-12). 0: they agree. */
+  groupIdOffset = 0;
+  /** ASSUMED: a session nobody polled for this long no longer blocks a new one (L-14). null: it blocks until closed. */
+  sessionIdleMs: number | null = null;
+  /** ASSUMED: an assigned job that got no runner for this long is taken back and announced again, up to three times (`README.md:114-118`; L-08). null: never. */
+  unassignAfterMs: number | null = null;
+  /** ASSUMED: an available job nobody took is announced again after this long (L-07). null: never. */
+  reannounceAfterMs: number | null = null;
+  /** When true, a job is announced to a scale set whatever its runner group allows: the boundary failing (L-13). */
+  boundaryLeaks = false;
+  /** When true, a User-Agent that is not the JSON object of the Go client is refused (L-03). */
+  requireGoShapes = false;
+  /** Headers added to every Actions service answer. */
+  serviceHeaders: Record<string, string> = { ActivityId: "fake-activity", "X-GitHub-Request-Id": "FAKE:REQ" };
+  /** Answers given instead of the real one, first match first, each used once. `hang`: never answer. */
+  inject: Array<{ when: (request: Request, url: URL) => boolean; respond: Response | "hang" | (() => Response) }> = [];
+
+  // ── State ───────────────────────────────────────────────────────────────────
+  scaleSets = new Map<number, FakeScaleSet>();
+  sessions = new Map<string, FakeSession>();
+  jobs = new Map<string, FakeScaleSetJob>();
+  runners = new Map<number, FakeScaleSetRunner>();
+  /** Every request, in order. */
+  requests: FakeWireRequest[] = [];
+  /** Requests that were not what GitHub's client sends. A test expects none. */
+  violations: string[] = [];
+  /** Every one-job configuration and token ever given out, for "appears nowhere" checks. */
+  secrets: string[] = [];
+  private tenants = new Map<string, Tenant>();
+  private installationTokens = new Map<string, number>();
+  private registrationTokens = new Map<string, { place: string; installationId: number; uses: number }>();
+  private adminTokens = new Map<string, { tenant: string; exp: number }>();
+  private waiters = new Set<() => void>();
+  private nextScaleSetId = 500;
+  private nextRunnerId = 9000;
+  private nextRequestId = FIRST_REQUEST_ID;
+  private nextRunId = 21_000_000_000n;
+
+  now = (): number => this.host.now() + this.skew;
+
+  // ── For tests: what GitHub and its users do ─────────────────────────────────
+
+  /** An installation token the stand-in will accept, as `POST /app/installations/{id}/access_tokens` gives it. */
+  issueInstallationToken(installationId: number): string {
+    const token = `fake-installation-${randomBytes(9).toString("hex")}`;
+    this.installationTokens.set(token, installationId);
+    return token;
+  }
+
+  /** Ends every admin token now, as when one ends before its stated time. */
+  expireAdminTokens(): void {
+    this.adminTokens.clear();
+  }
+
+  /** Ends every queue token now. The sessions stay. */
+  expireQueueTokens(): void {
+    for (const session of this.sessions.values()) session.queueToken = "";
+  }
+
+  /**
+   * A workflow job that names `runsOn` is queued in a repository. It is announced to the scale set of
+   * that name whose runner group lets the repository in, and to none otherwise.
+   */
+  queueJob(repoFullName: string, runsOn: string | string[]): FakeScaleSetJob {
+    return this.queueJobs(repoFullName, runsOn, 1)[0]!;
+  }
+
+  /** Several such jobs at once, as a matrix queues them: announced together. */
+  queueJobs(repoFullName: string, runsOn: string | string[], count: number): FakeScaleSetJob[] {
+    const labels = Array.isArray(runsOn) ? runsOn : [runsOn];
+    const set = [...this.scaleSets.values()].find((candidate) => this.matches(candidate, labels) && (this.boundaryLeaks || this.reaches(candidate, repoFullName)));
+    const jobs = Array.from({ length: count }, (): FakeScaleSetJob => ({
+      requestId: String(this.nextRequestId++),
+      scaleSetId: set?.id ?? null,
+      repoFullName,
+      jobId: randomUUID(),
+      runId: String(this.nextRunId++),
+      labels,
+      state: set ? "available" : "unrouted",
+      queuedAt: this.now(),
+      assignedAt: null,
+      startedAt: null,
+      finishedAt: null,
+      runnerId: null,
+      requeues: 0,
+      result: null,
+    }));
+    for (const job of jobs) this.jobs.set(job.requestId, job);
+    if (set) this.emit(set, jobs.map((job) => this.message("JobAvailable", job)));
+    return jobs;
+  }
+
+  /** ASSUMED matching: every label asked for is one the scale set carries (L-10 is what settles it). */
+  private matches(set: FakeScaleSet, labels: string[]): boolean {
+    return labels.length > 0 && labels.every((label) => set.labels.includes(label));
+  }
+
+  /** Whether a scale set's runner group lets a repository's jobs in. */
+  reaches(set: FakeScaleSet, repoFullName: string): boolean {
+    const tenant = this.tenants.get(set.tenant);
+    if (!tenant) return false;
+    if (tenant.place.startsWith("repo:")) return tenant.place === `repo:${repoFullName}`;
+    if (!repoFullName.startsWith(`${tenant.place.slice(4)}/`)) return false;
+    const group = this.host.groups.get(set.runnerGroupId - this.groupIdOffset);
+    // The default group of an organization lets every repository in.
+    if (!group) return set.runnerGroupId === 1;
+    const repo = this.host.allRepos().find((candidate) => candidate.fullName === repoFullName);
+    return repo !== undefined && group.repositoryIds.includes(repo.id);
+  }
+
+  /** A runner started with a one-job configuration comes online, and takes a job assigned to its scale set if one waits. */
+  runnerOnline(jitConfig: string): FakeScaleSetRunner {
+    const runner = [...this.runners.values()].find((candidate) => candidate.jitConfig === jitConfig);
+    if (!runner) throw new Error("No runner was registered with that configuration.");
+    runner.online = true;
+    this.assignWaiting(runner.scaleSetId);
+    return runner;
+  }
+
+  private assignWaiting(scaleSetId: number) {
+    const set = this.scaleSets.get(scaleSetId);
+    if (!set) return;
+    for (const runner of this.runners.values()) {
+      if (runner.scaleSetId !== scaleSetId || !runner.online || runner.job) continue;
+      const job = [...this.jobs.values()].find((candidate) => candidate.scaleSetId === scaleSetId && candidate.state === "assigned");
+      if (!job) return;
+      job.state = "running";
+      job.startedAt = this.now();
+      job.runnerId = runner.id;
+      runner.job = job.requestId;
+      this.emit(set, [this.message("JobStarted", job)]);
+    }
+  }
+
+  /** A running job ends. Its runner was for one job and is gone with it. */
+  finishJob(requestId: string, result = "succeeded"): void {
+    const job = this.jobs.get(requestId);
+    if (!job || job.state !== "running") throw new Error("That job is not running.");
+    job.state = "completed";
+    job.finishedAt = this.now();
+    job.result = result;
+    const set = this.scaleSets.get(job.scaleSetId!);
+    if (set) this.emit(set, [this.message("JobCompleted", job)]);
+    if (job.runnerId !== null) this.runners.delete(job.runnerId);
+  }
+
+  /** Somebody cancels the run. ASSUMED: a job a scale set knows of is reported completed with `canceled`. */
+  cancelJob(requestId: string): void {
+    const job = this.jobs.get(requestId);
+    if (!job || job.state === "completed") return;
+    const set = job.scaleSetId === null ? undefined : this.scaleSets.get(job.scaleSetId);
+    const runner = job.runnerId === null ? undefined : this.runners.get(job.runnerId);
+    job.state = "completed";
+    job.finishedAt = this.now();
+    job.result = "canceled";
+    if (set) this.emit(set, [this.message("JobCompleted", job)]);
+    if (runner) this.runners.delete(runner.id);
+  }
+
+  /** Jobs GitHub holds that no scale set was told of. */
+  unrouted(): FakeScaleSetJob[] {
+    return [...this.jobs.values()].filter((job) => job.state === "unrouted");
+  }
+
+  statistics(scaleSetId: number) {
+    const jobs = [...this.jobs.values()].filter((job) => job.scaleSetId === scaleSetId);
+    const runners = [...this.runners.values()].filter((runner) => runner.scaleSetId === scaleSetId);
+    const of = (...states: FakeJobState[]) => jobs.filter((job) => states.includes(job.state)).length;
+    return {
+      totalAvailableJobs: of("available"),
+      totalAcquiredJobs: of("assigned"),
+      // `README.md:42-47`: waiting for a runner and running, both.
+      totalAssignedJobs: of("assigned", "running"),
+      totalRunningJobs: of("running"),
+      totalRegisteredRunners: runners.length,
+      totalBusyRunners: runners.filter((runner) => runner.job).length,
+      totalIdleRunners: runners.filter((runner) => runner.online && !runner.job).length,
+    };
+  }
+
+  /** What the spike must leave behind: nothing. */
+  leftovers(): { scaleSets: number; sessions: number; runners: number } {
+    return { scaleSets: this.scaleSets.size, sessions: this.sessions.size, runners: this.runners.size };
+  }
+
+  // ── Messages ────────────────────────────────────────────────────────────────
+
+  private message(type: "JobAvailable" | "JobAssigned" | "JobStarted" | "JobCompleted", job: FakeScaleSetJob): Record<string, unknown> {
+    const time = (at: number | null) => (at === null ? "0001-01-01T00:00:00Z" : new Date(at).toISOString());
+    const [ownerName, repositoryName] = job.repoFullName.split("/");
+    const runner = job.runnerId === null ? undefined : this.runners.get(job.runnerId);
+    return {
+      messageType: type,
+      ...(type === "JobAvailable" ? { acquireJobUrl: `${this.origin}/acquire` } : {}),
+      ...(type === "JobCompleted" ? { result: job.result ?? "" } : {}),
+      ...(type === "JobStarted" || type === "JobCompleted" ? { runnerId: job.runnerId ?? 0, runnerName: runner?.name ?? "" } : {}),
+      // Written into the text as a bare number by `text()` below: an id above 2^53 must not pass through a JavaScript number.
+      runnerRequestId: `#${job.requestId}#`,
+      repositoryName,
+      ownerName,
+      jobId: job.jobId,
+      jobWorkflowRef: `${job.repoFullName}/.github/workflows/spike.yml@refs/heads/main`,
+      jobDisplayName: "spike",
+      workflowRunId: `#${job.runId}#`,
+      eventName: "workflow_dispatch",
+      requestLabels: job.labels,
+      queueTime: time(job.queuedAt),
+      scaleSetAssignTime: time(job.assignedAt),
+      runnerAssignTime: time(job.startedAt),
+      finishTime: time(job.finishedAt),
+    };
+  }
+
+  /** At most 50 job messages in one message (`README.md:42-47`). */
+  private emit(set: FakeScaleSet, jobs: Array<Record<string, unknown>>) {
+    for (let i = 0; i < jobs.length; i += 50) set.queue.push({ id: set.nextMessageId++, jobs: jobs.slice(i, i + 50) });
+    for (const wake of [...this.waiters]) wake();
+  }
+
+  /** What time alone does to waiting jobs. Looked at whenever a scale set is polled. */
+  private tick(set: FakeScaleSet) {
+    const now = this.now();
+    for (const job of this.jobs.values()) {
+      if (job.scaleSetId !== set.id) continue;
+      if (job.state === "assigned" && this.unassignAfterMs !== null && job.requeues < 3 && now - (job.assignedAt ?? now) >= this.unassignAfterMs) {
+        // `README.md:114-118`: JobCompleted with `canceled`, and the job is queued again.
+        job.requeues++;
+        job.result = "canceled";
+        job.finishedAt = now;
+        const completed = this.message("JobCompleted", job);
+        job.state = "available";
+        job.result = null;
+        job.finishedAt = null;
+        job.assignedAt = null;
+        job.queuedAt = now;
+        this.emit(set, [completed, this.message("JobAvailable", job)]);
+      } else if (job.state === "available" && this.reannounceAfterMs !== null && now - job.queuedAt >= this.reannounceAfterMs) {
+        job.queuedAt = now;
+        this.emit(set, [this.message("JobAvailable", job)]);
+      }
+    }
+  }
+
+  // ── The wire ────────────────────────────────────────────────────────────────
+
+  /**
+   * Serves the stand-in on a local socket, so that a real `fetch` and a poll really held open can
+   * be tried against it. Holds then take real time: set `holdMs` to something short.
+   */
+  listen(): { origin: string; stop: () => Promise<void> } {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: this.handle });
+    this.origin = `http://127.0.0.1:${server.port}`;
+    this.wait = (ms, signal) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        signal?.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
+      });
+    return { origin: this.origin, stop: async () => void (await server.stop(true)) };
+  }
+
+  /** As `fetch`: for the port in memory. */
+  fetch = (url: string, init?: RequestInit): Promise<Response> => this.handle(new Request(url, init));
+
+  /** As a server's handler: for `Bun.serve`. */
+  handle = async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    const actions = url.pathname.startsWith("/t/") || url.pathname.startsWith("/q/");
+    const response = await this.answer(request, url, actions);
+    const scheme = (request.headers.get("Authorization") ?? "").split(" ")[0] ?? "";
+    this.requests.push({ method: request.method, path: url.pathname, host: actions ? "actions" : "rest", scheme, status: response.status });
+    return response;
+  };
+
+  private async answer(request: Request, url: URL, actions: boolean): Promise<Response> {
+    const injected = this.inject.findIndex((entry) => entry.when(request, url));
+    if (injected >= 0) {
+      const { respond } = this.inject.splice(injected, 1)[0]!;
+      if (respond === "hang") return new Promise<Response>((_, reject) => request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true }));
+      return typeof respond === "function" ? respond() : respond;
+    }
+    let response: Response;
+    try {
+      response = actions ? await this.service(request, url) : await this.rest(request, url);
+    } catch (error) {
+      // A refusal is thrown from wherever it is found.
+      if (!(error instanceof Response)) throw error;
+      response = error;
+    }
+    if (actions) for (const [name, value] of Object.entries(this.serviceHeaders)) response.headers.set(name, value);
+    return response;
+  }
+
+  /** A JSON answer as the service writes it: 64-bit ids as bare numbers, and a byte order mark when switched on. */
+  private text(status: number, body: unknown): Response {
+    const written = JSON.stringify(body).replace(/\\?"#(\d+)#\\?"/g, "$1");
+    return new Response(`${this.byteOrderMark ? "\uFEFF" : ""}${written}`, { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
+  }
+  private refuse(status: number, typeName: string, message: string): Response {
+    return this.text(status, { typeName, message });
+  }
+  private violation(what: string): never {
+    this.violations.push(what);
+    throw this.refuse(400, "BadRequest", what);
+  }
+
+  private bearer(request: Request, scheme = "Bearer"): string {
+    const [given, token] = (request.headers.get("Authorization") ?? "").split(" ");
+    if (given !== scheme || !token) this.violation(`Authorization must be "${scheme} <token>"`);
+    return token!;
+  }
+
+  private rest(request: Request, url: URL): Response | Promise<Response> {
+    const path = url.pathname;
+    const access = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path);
+    if (access && request.method === "POST") {
+      // The App's own JWT is not checked: the stand-in holds no App.
+      const installation = this.host.installations.find((entry) => entry.id === Number(access[1]));
+      if (!installation || installation.suspended) return json(404, { message: "Not Found" });
+      return json(201, { token: this.issueInstallationToken(installation.id), expires_at: new Date(this.now() + 3_600_000).toISOString(), permissions: installation.permissions });
+    }
+    const registration = /^\/(?:orgs\/([^/]+)|repos\/([^/]+\/[^/]+))\/actions\/runners\/registration-token$/.exec(path);
+    if (registration && request.method === "POST") {
+      if (request.headers.get("Content-Type") !== "application/vnd.github.v3+json") this.violation("the registration token is asked for with Content-Type application/vnd.github.v3+json");
+      const installationId = this.installationTokens.get(this.bearer(request));
+      const installation = this.host.installations.find((entry) => entry.id === installationId);
+      if (!installation || installation.suspended) return json(401, { message: "Bad credentials" });
+      const organization = registration[1] !== undefined;
+      const account = organization ? registration[1]! : registration[2]!.split("/")[0]!;
+      const allowed = organization ? installation.permissions.organization_self_hosted_runners === "write" : installation.permissions.administration === "write";
+      if (installation.account !== account) return json(404, { message: "Not Found" });
+      if (!allowed) return json(403, { message: "Resource not accessible by integration" });
+      const token = `fake-registration-${randomBytes(9).toString("hex")}`;
+      this.registrationTokens.set(token, { place: organization ? `org:${account}` : `repo:${registration[2]}`, installationId: installation.id, uses: 0 });
+      this.secrets.push(token);
+      return json(201, { token, expires_at: new Date(this.now() + 3_600_000).toISOString() });
+    }
+    if (path === "/actions/runner-registration" && request.method === "POST") return this.exchange(request);
+    return json(404, { message: "Not Found" });
+  }
+
+  private async exchange(request: Request): Promise<Response> {
+    if (request.headers.get("Content-Type") !== "application/json") this.violation("the exchange is sent with Content-Type application/json");
+    const held = this.registrationTokens.get(this.bearer(request, "RemoteAuth"));
+    if (!held) return json(401, { message: "Bad credentials" });
+    if (held.uses++ < this.registrationDelay.uses) return json(this.registrationDelay.status, { message: "Bad credentials" });
+    let body: { url?: unknown; runner_event?: unknown };
+    try {
+      body = JSON.parse(await request.text());
+    } catch {
+      this.violation("the exchange's body is not JSON");
+    }
+    const expected = held.place.startsWith("org:") ? `https://github.com/${held.place.slice(4)}` : `https://github.com/${held.place.slice(5)}`;
+    if (body!.url !== expected || body!.runner_event !== "register") this.violation('the exchange names the place by its github.com URL and the event "register"');
+    let tenant = [...this.tenants.values()].find((entry) => entry.place === held.place);
+    if (!tenant) {
+      tenant = { id: randomBytes(6).toString("hex"), place: held.place, installationId: held.installationId };
+      this.tenants.set(tenant.id, tenant);
+    }
+    const exp = Math.floor((this.now() + this.adminLifetimeMs) / 1000);
+    const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const token = `${part({ alg: "none", typ: "JWT" })}.${part({ exp, jti: randomUUID(), tenant: tenant.id })}.${randomBytes(48).toString("base64url")}`;
+    this.adminTokens.set(token, { tenant: tenant.id, exp });
+    this.secrets.push(token);
+    return json(200, { url: `${this.origin}/t/${tenant.id}/`, token });
+  }
+
+  private agent(request: Request) {
+    const agent = request.headers.get("User-Agent") ?? "";
+    if (!agent) this.violation("every request names its User-Agent");
+    if (!this.requireGoShapes) return;
+    try {
+      if ((JSON.parse(agent) as { kind?: unknown }).kind === "scaleset") return;
+    } catch {
+      // Not JSON: refused below.
+    }
+    throw this.refuse(400, "BadRequest", "unknown client");
+  }
+
+  /** Requests that carry the admin token: checked as `client.go:349-404` builds them. */
+  private admin(request: Request, url: URL, tenantId: string): Tenant {
+    this.agent(request);
+    if (url.searchParams.get("api-version") !== API_VERSION) this.violation(`every Actions service request carries api-version=${API_VERSION}`);
+    if (request.headers.get("Content-Type") !== "application/json") this.violation("every Actions service request carries Content-Type application/json");
+    const token = this.bearer(request);
+    const held = this.adminTokens.get(token);
+    const tenant = this.tenants.get(tenantId);
+    if (!tenant) throw this.refuse(404, "NotFound", "no such tenant");
+    if (!held || held.tenant !== tenantId || held.exp * 1000 <= this.now()) throw this.refuse(401, "Unauthorized", "the token is not valid");
+    return tenant;
+  }
+
+  private setBody(set: FakeScaleSet) {
+    return {
+      id: set.id,
+      name: set.name,
+      runnerGroupId: set.runnerGroupId,
+      runnerGroupName: this.groupsOf(this.tenants.get(set.tenant)!).find((group) => group.id === set.runnerGroupId)?.name ?? "",
+      labels: set.labels.map((name) => ({ type: "System", name })),
+      RunnerSetting: { disableUpdate: set.disableUpdate },
+      createdOn: set.createdOn,
+      runnerJitConfigUrl: `${this.origin}/t/${set.tenant}/_apis/runtime/runnerscalesets/${set.id}/generatejitconfig`,
+      statistics: this.statistics(set.id),
+    };
+  }
+
+  private groupsOf(tenant: Tenant): Array<{ id: number; name: string; size: number; isDefaultGroup: boolean }> {
+    const groups = [{ id: 1, name: "Default", size: 0, isDefaultGroup: true }];
+    if (!tenant.place.startsWith("org:")) return groups;
+    for (const group of this.host.groups.values()) {
+      if (group.org === tenant.place.slice(4)) groups.push({ id: group.id + this.groupIdOffset, name: group.name, size: 0, isDefaultGroup: false });
+    }
+    return groups;
+  }
+
+  private sessionBody(session: FakeSession, set: FakeScaleSet) {
+    return {
+      sessionId: session.id,
+      ownerName: session.owner,
+      runnerScaleSet: this.setBody(set),
+      messageQueueUrl: `${this.origin}/q/${session.id}?scope=${set.tenant}`,
+      messageQueueAccessToken: session.queueToken,
+      statistics: this.statistics(set.id),
+    };
+  }
+
+  private newQueueToken(): string {
+    const token = `fake-queue-${randomBytes(24).toString("base64url")}`;
+    this.secrets.push(token);
+    return token;
+  }
+
+  private async service(request: Request, url: URL): Promise<Response> {
+    const path = url.pathname;
+    const queue = /^\/q\/([^/]+)(?:\/(\d+))?$/.exec(path);
+    if (queue) return this.queue(request, url, queue[1]!, queue[2]);
+
+    const [, tenantId = "", rest = ""] = /^\/t\/([^/]+)\/(.*)$/.exec(path) ?? [];
+    const acquire = /^_apis\/runtime\/runnerscalesets\/(\d+)\/acquirejobs$/.exec(rest);
+    if (acquire && request.method === "POST") return this.acquire(request, url, tenantId, Number(acquire[1]));
+
+    const tenant = this.admin(request, url, tenantId);
+    const mine = (id: number): FakeScaleSet => {
+      const set = this.scaleSets.get(id);
+      if (!set || set.tenant !== tenant.id) throw this.refuse(404, "RunnerScaleSetNotFoundException", "no such runner scale set");
+      return set;
+    };
+
+    if (rest === "_apis/runtime/runnergroups/" && request.method === "GET") {
+      const name = url.searchParams.get("groupName");
+      const groups = this.groupsOf(tenant).filter((group) => name === null || group.name === name);
+      return this.text(200, { count: groups.length, value: groups });
+    }
+
+    if (rest === "_apis/runtime/runnerscalesets" && request.method === "GET") {
+      const group = Number(url.searchParams.get("runnerGroupId"));
+      const name = url.searchParams.get("name");
+      const sets = [...this.scaleSets.values()].filter((set) => set.tenant === tenant.id && set.runnerGroupId === group && (name === null || set.name === name));
+      return this.text(200, { count: sets.length, value: sets.map((set) => this.setBody(set)) });
+    }
+
+    if (rest === "_apis/runtime/runnerscalesets" && request.method === "POST") {
+      let body: Record<string, any>;
+      try {
+        body = JSON.parse(await request.text());
+      } catch {
+        this.violation("the scale set is sent as JSON");
+      }
+      const labels: unknown[] = Array.isArray(body!.labels) ? body!.labels : [];
+      if (typeof body!.name !== "string" || !Number.isInteger(body!.runnerGroupId)) this.violation("a scale set is created with a name and a runner group id");
+      if (!labels.length || !labels.every((label: any) => label?.type === "System" && typeof label?.name === "string")) this.violation('a scale set is created with labels of type "System"');
+      if (typeof body!.RunnerSetting !== "object" || body!.RunnerSetting === null) this.violation('a scale set is created with "RunnerSetting"');
+      if (this.requireGoShapes && body!.createdOn !== "0001-01-01T00:00:00Z") throw this.refuse(400, "BadRequest", "createdOn is required");
+      if (!this.groupsOf(tenant).some((group) => group.id === body!.runnerGroupId)) throw this.refuse(404, "RunnerGroupNotFoundException", "no such runner group");
+      // ASSUMED status and type name for a name that is taken in its group; the source only says names are unique there (`client.go:613`).
+      if ([...this.scaleSets.values()].some((set) => set.tenant === tenant.id && set.runnerGroupId === body!.runnerGroupId && set.name === body!.name)) {
+        throw this.refuse(409, "RunnerScaleSetExistsException", "a runner scale set of that name exists in the group");
+      }
+      const set: FakeScaleSet = {
+        id: this.nextScaleSetId++,
+        tenant: tenant.id,
+        name: body!.name,
+        runnerGroupId: body!.runnerGroupId,
+        labels: labels.map((label: any) => label.name as string),
+        disableUpdate: body!.RunnerSetting.disableUpdate === true,
+        createdOn: new Date(this.now()).toISOString(),
+        capacity: null,
+        nextMessageId: 1,
+        queue: [],
+      };
+      this.scaleSets.set(set.id, set);
+      return this.text(200, this.setBody(set));
+    }
+
+    const one = /^_apis\/runtime\/runnerscalesets\/(\d+)$/.exec(rest);
+    if (one && request.method === "GET") {
+      const set = this.scaleSets.get(Number(one[1]));
+      // `client.go:519-523`: no such scale set is JSON null.
+      return this.text(200, set && set.tenant === tenant.id ? this.setBody(set) : null);
+    }
+    if (one && request.method === "DELETE") {
+      const set = mine(Number(one[1]));
+      this.scaleSets.delete(set.id);
+      for (const session of [...this.sessions.values()]) if (session.scaleSetId === set.id) this.sessions.delete(session.id);
+      for (const runner of [...this.runners.values()]) if (runner.scaleSetId === set.id && !runner.job) this.runners.delete(runner.id);
+      // Jobs it had not started are GitHub's again, waiting for a runner that matches.
+      for (const job of this.jobs.values()) if (job.scaleSetId === set.id && (job.state === "available" || job.state === "assigned")) Object.assign(job, { state: "unrouted", scaleSetId: null });
+      return new Response(null, { status: 204 });
+    }
+
+    const sessions = /^_apis\/runtime\/runnerscalesets\/(\d+)\/sessions(?:\/([^/]+))?$/.exec(rest);
+    if (sessions) {
+      const set = mine(Number(sessions[1]));
+      const id = sessions[2];
+      if (!id && request.method === "POST") {
+        let body: { ownerName?: unknown; sessionId?: unknown };
+        try {
+          body = JSON.parse(await request.text());
+        } catch {
+          this.violation("a session is asked for with JSON");
+        }
+        if (typeof body!.ownerName !== "string" || !body!.ownerName) this.violation("a session is asked for with an owner's name");
+        if (this.requireGoShapes && body!.sessionId !== NIL_UUID) throw this.refuse(400, "BadRequest", "sessionId is required");
+        const existing = [...this.sessions.values()].find((session) => session.scaleSetId === set.id);
+        if (existing) {
+          const idle = this.sessionIdleMs !== null && this.now() - existing.seenAt >= this.sessionIdleMs;
+          // `409` is what Actions Runner Controller 0.9.3 expects here; the type name is ASSUMED.
+          if (!idle) throw this.refuse(409, "TaskAgentSessionConflictException", "the runner scale set already has an active session");
+          this.sessions.delete(existing.id);
+        }
+        const session: FakeSession = { id: randomUUID(), scaleSetId: set.id, owner: body!.ownerName as string, queueToken: this.newQueueToken(), seenAt: this.now() };
+        this.sessions.set(session.id, session);
+        return this.text(200, this.sessionBody(session, set));
+      }
+      const session = id ? this.sessions.get(id) : undefined;
+      if (!session || session.scaleSetId !== set.id) throw this.refuse(404, "TaskAgentSessionExpiredException", "no such session");
+      if (request.method === "PATCH") {
+        if ((await request.text()) !== "") this.violation("a session is refreshed without a body");
+        session.queueToken = this.newQueueToken();
+        session.seenAt = this.now();
+        return this.text(200, this.sessionBody(session, set));
+      }
+      if (request.method === "DELETE") {
+        this.sessions.delete(session.id);
+        return new Response(null, { status: 204 });
+      }
+    }
+
+    const jit = /^_apis\/runtime\/runnerscalesets\/(\d+)\/generatejitconfig$/.exec(rest);
+    if (jit && request.method === "POST") {
+      const set = mine(Number(jit[1]));
+      let body: { name?: unknown; workFolder?: unknown };
+      try {
+        body = JSON.parse(await request.text());
+      } catch {
+        this.violation("a configuration is asked for with JSON");
+      }
+      if (typeof body!.name !== "string" || !body!.name || typeof body!.workFolder !== "string") this.violation("a configuration is asked for with a name and a work folder");
+      if ([...this.runners.values()].some((runner) => runner.name === body!.name)) throw this.refuse(409, "GitHub.DistributedTask.WebApi.AgentExistsException", "a runner of that name exists");
+      const runner: FakeScaleSetRunner = { id: this.nextRunnerId++, name: body!.name as string, scaleSetId: set.id, online: false, job: null, jitConfig: randomBytes(240).toString("base64") };
+      this.runners.set(runner.id, runner);
+      this.secrets.push(runner.jitConfig);
+      return this.text(200, { runner: { id: runner.id, name: runner.name, runnerScaleSetId: set.id }, encodedJITConfig: runner.jitConfig });
+    }
+
+    if (rest === "_apis/distributedtask/pools/0/agents" && request.method === "GET") {
+      const name = url.searchParams.get("agentName");
+      const found = [...this.runners.values()].filter((runner) => this.scaleSets.get(runner.scaleSetId)?.tenant === tenant.id && (name === null || runner.name === name));
+      return this.text(200, { count: found.length, value: found.map((runner) => ({ id: runner.id, name: runner.name, runnerScaleSetId: runner.scaleSetId })) });
+    }
+    const agent = /^_apis\/distributedtask\/pools\/0\/agents\/(\d+)$/.exec(rest);
+    if (agent) {
+      const runner = this.runners.get(Number(agent[1]));
+      // ASSUMED: a runner that does not exist is 404 with this type name; the source also allows 200 with JSON null.
+      if (!runner || this.scaleSets.get(runner.scaleSetId)?.tenant !== tenant.id) throw this.refuse(404, "GitHub.DistributedTask.WebApi.AgentNotFoundException", "no such runner");
+      if (request.method === "GET") return this.text(200, { id: runner.id, name: runner.name, runnerScaleSetId: runner.scaleSetId });
+      if (request.method === "DELETE") {
+        // The type name is the source's (`errors.go:309`); the status is ASSUMED.
+        if (runner.job) throw this.refuse(400, "GitHub.DistributedTask.WebApi.JobStillRunningException", "the runner is running a job");
+        this.runners.delete(runner.id);
+        return new Response(null, { status: 204 });
+      }
+    }
+    return this.refuse(404, "NotFound", "no such resource");
+  }
+
+  private queueSession(request: Request, sessionId: string): { session: FakeSession; set: FakeScaleSet } {
+    this.agent(request);
+    const token = this.bearer(request);
+    const session = this.sessions.get(sessionId);
+    const set = session ? this.scaleSets.get(session.scaleSetId) : undefined;
+    if (!session || !set) throw this.refuse(404, "TaskAgentSessionExpiredException", "no such session");
+    if (!session.queueToken || token !== session.queueToken) throw this.refuse(401, "Unauthorized", "the queue token is not valid");
+    session.seenAt = this.now();
+    return { session, set };
+  }
+
+  /** The long poll and the acknowledgement (`session_client.go:147-251`). */
+  private async queue(request: Request, url: URL, sessionId: string, messageId: string | undefined): Promise<Response> {
+    const { session, set } = this.queueSession(request, sessionId);
+    if (url.searchParams.get("scope") !== set.tenant) this.violation("the queue address is used with the query it was given with");
+    if (messageId !== undefined) {
+      if (request.method !== "DELETE") this.violation("a message is acknowledged with DELETE");
+      if (request.headers.get("Content-Type") !== "application/json") this.violation("an acknowledgement carries Content-Type application/json");
+      set.queue = set.queue.filter((message) => message.id !== Number(messageId));
+      return new Response(null, { status: 204 });
+    }
+    if (request.method !== "GET") this.violation("a message is asked for with GET");
+    if (request.headers.get("Accept") !== `application/json; api-version=${API_VERSION}`) this.violation("a poll names the version in Accept");
+    const capacity = request.headers.get(HEADER_MAX_CAPACITY);
+    if (capacity === null || !/^\d+$/.test(capacity)) this.violation(`a poll carries ${HEADER_MAX_CAPACITY}`);
+    const last = url.searchParams.get("lastMessageId");
+    if (last !== null && !/^[1-9]\d*$/.test(last)) this.violation("lastMessageId is sent only above 0");
+    set.capacity = Number(capacity);
+
+    const next = () => {
+      this.tick(set);
+      // `README.md:105-112`: without a last id the first message not yet acknowledged; with one, the first after it.
+      return set.queue.find((message) => last === null || message.id > Number(last));
+    };
+    let message = next();
+    if (!message) {
+      await this.hold(request.signal);
+      session.seenAt = this.now();
+      message = next();
+    }
+    if (!message) return new Response(null, { status: 202 });
+    return this.text(200, { messageId: message.id, messageType: "RunnerScaleSetJobMessages", body: JSON.stringify(message.jobs), statistics: this.statistics(set.id) });
+  }
+
+  /** Waits for a message or for the hold to run out, whichever is first. */
+  private hold(signal: AbortSignal | null): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const done = () => {
+        this.waiters.delete(done);
+        resolve();
+      };
+      this.waiters.add(done);
+      signal?.addEventListener("abort", () => (this.waiters.delete(done), reject(signal.reason)), { once: true });
+      this.wait(this.holdMs, signal).then(done, done);
+    });
+  }
+
+  /** Taking jobs: the queue token in the admin token's place (`session_client.go:282-317`). */
+  private async acquire(request: Request, url: URL, tenantId: string, scaleSetId: number): Promise<Response> {
+    this.agent(request);
+    if (url.searchParams.get("api-version") !== API_VERSION) this.violation(`every Actions service request carries api-version=${API_VERSION}`);
+    const token = this.bearer(request);
+    const set = this.scaleSets.get(scaleSetId);
+    if (!set || set.tenant !== tenantId) throw this.refuse(404, "RunnerScaleSetNotFoundException", "no such runner scale set");
+    const session = [...this.sessions.values()].find((candidate) => candidate.scaleSetId === scaleSetId);
+    if (this.adminTokens.has(token)) this.violation("jobs are taken with the queue token, not the admin token");
+    if (!session || !session.queueToken || session.queueToken !== token) throw this.refuse(401, "Unauthorized", "the queue token is not valid");
+    let ids: string[];
+    try {
+      ids = parseIdArray(await request.text());
+    } catch {
+      this.violation("jobs are taken with a JSON array of request ids");
+    }
+    const taken: string[] = [];
+    const assigned: Array<Record<string, unknown>> = [];
+    for (const id of ids!) {
+      const job = this.jobs.get(id);
+      if (!job || job.scaleSetId !== scaleSetId) continue;
+      // `examples/dockerscaleset/scaler.go:33-35`: taking a job twice is a no-op.
+      if (job.state === "assigned") taken.push(id);
+      if (job.state !== "available") continue;
+      // ASSUMED: the capacity last reported bounds what may be taken (`README.md:49` gives only the intent).
+      const held = [...this.jobs.values()].filter((other) => other.scaleSetId === scaleSetId && (other.state === "assigned" || other.state === "running")).length;
+      if (set.capacity !== null && held >= set.capacity) continue;
+      job.state = "assigned";
+      job.assignedAt = this.now();
+      taken.push(id);
+      assigned.push(this.message("JobAssigned", job));
+    }
+    if (assigned.length) this.emit(set, assigned);
+    this.assignWaiting(scaleSetId);
+    return this.text(200, { count: taken.length, value: taken.map((id) => `#${id}#`) });
+  }
+}

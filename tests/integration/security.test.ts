@@ -7,6 +7,10 @@ import { listSecurityEvents } from "../../src/db/events";
 import { githubTokenSealed, usageCredentialSealed } from "../../src/db/cloud";
 import { buildSnapshot } from "../../src/core/snapshot";
 import { addDestination, choose, cloudHarness, HOSTED, PROVIDER, refresh, run, spend } from "../cloud-support";
+import { FakeGitHub } from "../../src/github/fake";
+import { createScaleSetPort, type ScaleSetPlace } from "../../src/github/scale-sets";
+import { createLogger } from "../../src/core/log";
+import { holdsSecret } from "../../shared/scrub";
 
 const kinds = (h: Harness) => listSecurityEvents(h.db, -1).map((e) => e.kind);
 const WORKER_PATHS = [
@@ -368,5 +372,70 @@ describe("setting up and removing a host (009)", () => {
     const stored = JSON.stringify(h.db.query("SELECT * FROM pairing_codes").all());
     expect(stored).not.toContain(offer.token);
     expect(offer.command).not.toContain(offer.token);
+  });
+});
+
+describe("scale set credentials (011, FR-053)", () => {
+  test("no admin, registration or queue token and no one-job configuration reaches a log line, a refusal or a thrown error", async () => {
+    const github = new FakeGitHub();
+    github.grantOrgRunners();
+    const group = await github.createRunnerGroup(7, "octo", { name: "Running Man", repositoryIds: [1] });
+    if (!group.ok) throw new Error("no group");
+    const fake = github.actions;
+    const lines: string[] = [];
+    const logger = createLogger("debug", (line) => lines.push(line));
+    const thrown: string[] = [];
+    const port = createScaleSetPort({
+      version: "0.0.0-test",
+      clock: { now: fake.now },
+      sleep: async () => {},
+      fetch: fake.fetch,
+      credentials: { installationToken: async (id) => ({ token: fake.issueInstallationToken(id!), expiresAt: fake.now() + 3_600_000, permissions: {} }) },
+      log: (entry) => logger.debug("github_scale_set_request", { ...entry }),
+    });
+    const place: ScaleSetPlace = { kind: "organization", installationId: 7, org: "octo", groupId: group.value.id };
+    const results: unknown[] = [];
+    const call = async <T>(run: () => Promise<T>): Promise<T | undefined> => {
+      try {
+        const result = await run();
+        results.push(result);
+        return result;
+      } catch (error) {
+        thrown.push(String((error as Error).stack ?? error));
+        return undefined;
+      }
+    };
+    const set = await call(() => port.createScaleSet(place, { name: "arm", runnerGroupId: group.value.id }));
+    if (!set?.ok) throw new Error("no scale set");
+    const session = await call(() => port.openSession(place, set.value.id, "test"));
+    if (!session?.ok) throw new Error("no session");
+    const job = fake.queueJob("octo/private-repo", "arm");
+    await call(() => port.nextMessage(session.value, { lastMessageId: 0, maxCapacity: 1 }));
+    await call(() => port.acquireJobs(session.value, [job.requestId]));
+    const registration = await call(() => port.generateScaleSetJitConfig(place, set.value.id, { name: "rm-a" }));
+    if (!registration?.ok) throw new Error("no configuration");
+    // Refusals of every kind, and answers that cannot be read while they hold a credential.
+    await call(() => port.openSession(place, set.value.id, "second"));
+    await call(() => port.generateScaleSetJitConfig(place, set.value.id, { name: "rm-a" }));
+    fake.expireQueueTokens();
+    fake.expireAdminTokens();
+    await call(() => port.nextMessage(session.value, { lastMessageId: 0, maxCapacity: 1 }));
+    fake.inject.push({ when: (_, url) => url.pathname.endsWith("/generatejitconfig"), respond: () => new Response(`{"runner":{},"encodedJITConfig":"${registration.value.jitConfig}"}`) });
+    await call(() => port.generateScaleSetJitConfig(place, set.value.id, { name: "rm-b" }));
+    fake.inject.push({ when: (_, url) => url.pathname.endsWith("/sessions"), respond: () => new Response(`{"messageQueueAccessToken":"${fake.secrets.at(-1)}"`) });
+    await call(() => port.openSession(place, set.value.id, "third"));
+    fake.registrationDelay = { uses: 99, status: 403 };
+    await call(() => port.connect(place, { fresh: true }));
+    await call(() => port.acquireJobs(session.value, ["not-a-number"]));
+
+    // The configuration goes to the caller and nowhere else.
+    const refusals = results.filter((result) => (result as { ok: boolean }).ok === false).map((result) => JSON.stringify(result));
+    expect(refusals.length).toBeGreaterThanOrEqual(5);
+    expect(lines.length).toBeGreaterThan(10);
+    expect(fake.secrets).toContain(registration.value.jitConfig);
+    for (const text of [...lines, ...refusals, ...thrown]) {
+      for (const secret of fake.secrets) expect(text).not.toContain(secret);
+      expect(holdsSecret(text)).toBe(false);
+    }
   });
 });

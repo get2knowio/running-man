@@ -29,3 +29,45 @@ describe("scrubText", () => {
     }
   );
 });
+
+/**
+ * The credentials of the scale set calls (011). The port never puts one in a log line, an error or
+ * a report in the first place; this is the second line of defence, and it says what that line
+ * cannot see.
+ */
+describe("scale set credentials", () => {
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  /** As GitHub's admin and queue tokens are: a signed token of three parts, with a long payload. */
+  const jwt = `${part({ alg: "RS256", typ: "JWT" })}.${part({ exp: 1_800_000_000, scp: "Actions.Runner Actions.GenericRead", orch: "a".repeat(40), aud: "b".repeat(40) })}.${"c".repeat(86)}`;
+  /** As a one-job configuration is: base64 of a few hundred bytes. */
+  const jitConfig = Buffer.from("x".repeat(600)).toString("base64");
+
+  test.each([
+    ["an admin token on its own", jwt],
+    ["a queue token in an Authorization header", `Authorization: Bearer ${jwt}`],
+    ["a one-job configuration", jitConfig],
+    ["a one-job configuration in an environment assignment", `ACTIONS_RUNNER_INPUT_JITCONFIG=${jitConfig}`],
+    ["an answer that holds one", JSON.stringify({ runner: { id: 5 }, encodedJITConfig: jitConfig })],
+  ])("masks %s", (_, text) => {
+    expect(holdsSecret(text)).toBe(true);
+    const masked = scrubText(text);
+    expect(masked).not.toContain(jitConfig.slice(0, 40));
+    // The part of a token that says what it is for and until when.
+    expect(masked).not.toContain(jwt.split(".")[1]!);
+    expect(masked).not.toContain(jwt);
+  });
+
+  test("of a token that stands alone, the payload is masked; its header and a short signature are not, and neither is a credential", () => {
+    expect(scrubText(jwt)).toBe(`${jwt.split(".")[0]}.[redacted].${jwt.split(".")[2]}`);
+    // After "Bearer" all of it goes.
+    expect(scrubText(`Bearer ${jwt}`)).toBe("[redacted]");
+  });
+
+  test("a registration token cannot be told from other text by its shape, so it is kept out by construction, not by masking", () => {
+    // 29 letters and digits, as GitHub issues them: too short and too plain to recognise.
+    const registrationToken = "AQBCDEFGHIJKLMNOPQRSTUVWXYZ23";
+    expect(holdsSecret(registrationToken)).toBe(false);
+    // In the one place it travels, the RemoteAuth header, nothing here would mask it either.
+    expect(holdsSecret(`Authorization: RemoteAuth ${registrationToken}`)).toBe(false);
+  });
+});
