@@ -476,7 +476,11 @@ What to keep in mind:
 - **Spend figures lag**, and the budget action is **not a cap**.
 - A destination's architecture is **declared by you, not measured**.
 - Never create an organization variable with the switch variable's name.
-- This release covers one connected repository and the account that owns it.
+- The switch acts on one repository, the first one connected. Waiting jobs,
+  the spend estimate and the own-runner figures count **every repository
+  served**, each from when it was first looked at; a total that cannot be
+  complete is marked **incomplete** and names what is missing.
+  [What is counted](./cloud-runners.md#what-is-counted).
 
 **Status: not yet accepted** — see the
 [acceptance report](../specs/006-cloud-runners/evidence/acceptance-report.md).

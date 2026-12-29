@@ -55,16 +55,21 @@
 
 # Increment B — count everything (no migration)
 
-- [ ] T030 Owner confirms decision 5 (the figure may rise on upgrade)
-- [ ] T031 `src/core/cloud-view.ts`: waiting, unserved and unrouted jobs and their warnings over every served repository; each job names its repository; tests
-- [ ] T032 `src/core/spend.ts`: the estimate over every served repository, per repository beneath; own-runner headline and by host over every repository; incomplete when any is behind; tests
-- [ ] T033 `counting_widened` written once; no switch-back by the upgrade; test with a threshold crossed by the wider figure (B-4)
-- [ ] T034 [P] Observation and request counts per repository and installation in `GET /api/cloud`
-- [ ] T035 [P] Unrecognised registrations, and the status of a revoked host's registrations, from every place (`snapshot.ts`, `listing.ts`); tests
-- [ ] T036 [P] `evidence.ts`: a run's link from the repository its job was found in
-- [ ] T037 Frontend: `AvailabilityCard`, `UnservedJobs`, `SpendTable`, `SavingsCard`; texts "of every repository served"
-- [ ] T038 The run of research.md R1 as an integration test (B-1 to B-3)
+- [ ] T030 Owner confirms decision 5 (the figure may rise on upgrade) — not asked in this build; the rise is recorded and switches nothing (T033)
+- [x] T031 `src/core/cloud-view.ts`: waiting, unserved and unrouted jobs and their warnings over every served repository; each job names its repository; tests
+  - Built: `waitingByRepository` uses the same rule as the accounts table (`waitingSelfHosted` in `demand.ts`). "Jobs the switch did not route" and the `cloud_would_help` hint stay with the switch's repository: `routed` is told for its jobs only, until increment C.
+- [x] T032 `src/core/spend.ts`: the estimate over every served repository, per repository beneath; own-runner headline and by host over every repository; incomplete when any is behind; tests
+  - Built: `SpendView.missing` names what is not in a total (`observation_behind`, `not_observed_yet`, `account_not_read`); the total is `incomplete` while it lists anything. Which account GitHub's figures are read for is unchanged (increment D), and an estimate is still never added to a reported figure.
+- [x] T033 `counting_widened` written once; no switch-back by the upgrade; test with a threshold crossed by the wider figure (B-4)
+- [x] T034 [P] Observation and request counts per repository and installation in `GET /api/cloud`
+- [x] T035 [P] Unrecognised registrations, and the status of a revoked host's registrations, from every place (`snapshot.ts`); tests
+- [x] T036 [P] `evidence.ts`: a run's link from the repository its job was found in
+- [x] T037 Frontend: `AvailabilityCard`, `UnservedJobs`, `SpendTable`, `SavingsCard`, `Spend`; texts "of every repository served"
+- [x] T038 The run of research.md R1 as an integration test (B-1 to B-3): `tests/integration/whole-landscape.test.ts`, `tests/landscape-support.ts`
 - [ ] T039 Guides (`docs/cloud-runners.md` spend chapter), release notes saying the figure can rise; acceptance B-1 to B-6; review; release
+  - Done: the guides (`docs/cloud-runners.md` "What is counted", `docs/several-repositories.md`, `docs/operator-guide.md`); B-1 to B-6 as stand-in tests and one run of the real server against the in-memory GitHub at 1440 and 390, with a one-repository differential against 0.8.3.
+  - Open: release notes and the version (another change holds the next release), independent review, the release itself.
+  - The cloud tick also runs with no first repository connected while others are served (research E1): it observes and counts, and reads or writes nothing of the switch.
 
 ---
 
@@ -137,6 +142,11 @@
 9. "Served today" over a chosen range, and a per-repository sparkline, from the Activity panel's store.
 10. Remove the unused columns of `settings` and the reading columns of `cloud_settings` once no supported release reads them.
 11. Enterprise-level variables.
+12. (from increment B) A place where no runner of ours is registered is not listed, so a look-alike registration there is not seen; and when a place's listing fails, its look-alikes drop out of the count without the count saying it is partial.
+13. (from increment B) With one repository served, a "behind" observation still does not mark the spend total incomplete (it is said beside the estimate, as in 0.8.3). Decide whether one repository should follow the rule of several.
+14. (from increment B) The Availability card repeats the same "no host offers this" explanation under each waiting job; with many repositories, group the jobs by what they asked for.
+15. (from increment B) The Spend page's budget line does not say that the budget action is held after counting widened; the dashboard's warning and the change record do.
+16. (from increment B) At 390 wide the Spend table's Detail column runs off the card (so it did in 0.8.3); the per-repository list makes it longer.
 
 ## Notes
 
