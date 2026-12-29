@@ -33,7 +33,7 @@ The earlier registration stays, per account. The worker protocol does not change
 | Long-lived GitHub credentials stay on the server | App keys stay sealed where they are. The three derived tokens (registration, admin, queue) live in the server's memory only. The worker receives what it receives today and nothing else. |
 | The JIT runner config is never stored, logged or put on a command line | Minted at claim, returned once in the existing field, passed by the worker in the environment only (unchanged). The port never logs a body; errors carry no body. The spike never prints the configuration: it writes it once to a named pipe, and prints a command that reads the pipe into the environment of the runner's container ([quickstart.md](./quickstart.md)). The redaction guard and the evidence scan cover the new tables and the spike's report. |
 | Architecture is established by measurement, never from labels or names | A scale set's kind is an offering key hosts measured. A scale set's name is a queue's name and decides nothing about architecture. A job's repository comes from GitHub's message and the place, never from a label. |
-| Deferred work becomes GitHub issues, never inline TODOs | [research.md](./research.md) R19 lists seven; tasks.md ends with filing them and a grep. (This design session files none: it may not write to GitHub.) |
+| Deferred work becomes GitHub issues, never inline TODOs | [research.md](./research.md) R19 lists twelve; tasks.md ends with filing them and a grep. (This design session files none: it may not write to GitHub.) |
 | `specs/001-runner-management-ui/` is historical | Not used. |
 
 ## Project Structure
@@ -93,7 +93,8 @@ docs/scale-sets.md, docs/operator-guide.md, README.md
 - **Why the split into `scale-set-wire.ts` (pure) and `scale-sets.ts` (I/O).** The wire is the risk. Kept pure, each request and response is a table-driven test against bodies taken from the Go client's types, and the spike can print exactly what it is about to send.
 - **A session loop per scale set, not one scheduler.** Each loop is a small state machine with its own backoff; one that fails touches nothing else (FR-040). Grants are computed across the sets of one kind, from the database, by a pure function, whenever a message arrives, a slot frees or a host changes.
 - **The database is the truth about who gets a runner; GitHub's totals are the check.** A runner row is bound to a job request under a unique index. The count check at claim uses GitHub's last totals. Either alone would allow a surplus; together they do not.
-- **Acquire on grant** keeps "taken by us" and "has a slot" the same thing. It rests on one unverified reading (L-07) and has a one-constant fallback to GitHub's own controller's behaviour.
+- **Acquire on grant** keeps "taken by us" and "has a slot" the same thing. It rests on one unverified reading (L-07) and has a one-constant fallback to GitHub's own controller's behaviour. **Revised 2026-12-29 (research.md R21): this note holds only where GitHub announces jobs. By the first live run as reported, and by GitHub's own client, a job can be assigned to the scale set with nothing to take. Then the reported capacity is the only gate, runners are started up to GitHub's count of assigned jobs, and a runner is not bound to a request. `src/core/grant.ts` and `shared/grants.ts` are re-planned in T017; `src/github/scale-sets.ts` and the wire need no change, they carry both ways already.**
+- **The database is not the truth about which job a runner is for** (revises the note above, R21): GitHub gives a free runner of the scale set a job. The database records which scale set a runner was started for and, from `JobStarted`, which job it got.
 - **Claim is where registration happens, as today.** `claimLaunch` gains one branch: a runner with a `scale_set_id` runs the guards, the count check, then `generateScaleSetJitConfig`. Everything around it (measurement, expiry, cancellation, revocation) is unchanged.
 
 ## What this changes in earlier features
@@ -136,6 +137,10 @@ docs/scale-sets.md, docs/operator-guide.md, README.md
 | R-3 | The long poll misbehaves from Bun's `fetch`. | L-05 with two fallbacks; if both fail the spike reports "not doable from this stack" in its first line and the owner's decision is revisited — it is not designed around. |
 | R-4 | The runner group does not bound a scale set. | L-13 first; a constant disables organization scale sets. |
 | R-5 | A late acquire is not possible. | L-07; one constant; both paths tested. |
+| R-10 | **Jobs are assigned directly, not announced** (R21; reported for the first live run). Taking a job late is then not a lever at all. | The spike handles both ways and names which one occurred (L-07). Increment B's grant is re-planned around the reported capacity (T017). |
+| R-11 | A reported capacity of 0 does not hold a job back. | L-06. If it does not, nothing holds a job back where jobs are assigned directly; report and stop before B. |
+| R-12 | An assigned job is taken back before a host has its runner up. | L-08 measures the time. The path from "assigned" to "claim" has no slow step; a runner that comes up after a take-back still serves the re-assigned job (shown in the spike against the stand-in; to be seen live). |
+| R-13 | After a gap without a session, waiting jobs are not assigned when a session opens (a third-party report, R21). | Not settled by the spike. A live check is owed before B is accepted (research.md R19, item 11). |
 | R-6 | A personal account cannot have a scale set. | L-11; such accounts stay on registration, which is kept anyway. |
 | R-7 | 64-bit ids. | Lossless handling built and tested regardless. |
 | R-8 | A job waits unseen while the server is down. | It waits at GitHub (expected; L-16); on start it is announced or shows in the totals. Routing 01 addresses the availability side. |
@@ -148,11 +153,11 @@ Ranked. Each is taken by the design in the recommended way and can be reversed.
 
 | # | Decision | Recommendation | The alternative costs |
 | --- | --- | --- | --- |
-| 1 | Run the live spike (increment A) on one organization before building B | **Yes.** About an hour with one test repository. | Building B on readings; any wrong one is found late. |
+| 1 | Run the live spike (increment A) on one organization before building B | **Yes.** About an hour with one test repository; a quarter of an hour for the verdict alone. Run once on 2026-12-29, stopped before the verdict; **to be run again** with the script as it now is. | Building B on readings; any wrong one is found late. |
 | 2 | Scale sets beside registration, per account; registration the default until acceptance | **Yes** | Replacing registration outright removes the way back from a preview interface. |
 | 3 | One scale set per account and kind (per repository for a personal account) | **Yes** | Per label set: host labels return to `runs-on`; more sessions. |
 | 4 | Name as the only label; `runs-on: <name>` | **Yes** until L-10 | Keeping today's label lists working needs unverified matching rules. |
-| 5 | Take a job only when a slot is free (fallback: take all) | **Yes** | Take-all leans on GitHub's re-queue timing, which is not documented. |
+| 5 | ~~Take a job only when a slot is free (fallback: take all)~~ **Replaced 2026-12-29 (R21):** how one free slot is offered to several accounts — to all at once, or in turns | **None yet**; after the rerun's L-06 and L-08 | All at once: a job may be assigned with no slot and wait against GitHub's take-back clock. In turns: a slot can idle while another account's job waits unseen. |
 | 6 | No warm runners | **Yes** | A warm runner is an idle registration tied to one account. |
 | 7 | Routing 01 after increment C, re-scoped; no heartbeat for scale-set accounts | **Yes** | Building Routing 01 first builds its signal twice. |
 | 8 | Account maximum 1–64, none by default | **Yes** | — |

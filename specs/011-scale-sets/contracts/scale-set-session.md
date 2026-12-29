@@ -61,6 +61,8 @@ Checked when the loop starts, every 60 seconds, and **again at claim, immediatel
 
 ## 4. Capacity and grants
 
+> **Revised 2026-12-29 (research.md R21).** This section and §5, §6 were written for a job that is *announced* and then taken. A job can also be **assigned directly**: its first message is `assigned`, there is nothing to acquire, and its request id may be 0. Then `reportedCapacity` is the only gate, the "acquire on grant" row below does not apply, `record` cannot be keyed on the request id, and recovery has nothing to acquire again. What stays as written: `reportedCapacity`, the count check at claim, everything about sessions and guards. The rest is restated in T017 after the spike's rerun.
+
 `reportedCapacity(set)` = 0 unless `listening`; otherwise `live(set) + free slots of its kind on hosts that can take a job now`, never above the account's maximum less the account's other live runners.
 
 `grant()` calls the pure `planGrants` ([data-model.md](../data-model.md)) for the set's kind over **all** scale sets of that kind and applies its result in order:

@@ -1,8 +1,8 @@
 # Runbook: the scale set spike
 
-One run, by the owner, on one organization. It answers whether runner scale sets work for your accounts **from Running Man's own stack**, before anything in the product is changed. Plan for **under an hour**: about 35 minutes of built-in waiting, five times starting a workflow by hand, one job that runs.
+One run, by the owner, on one organization. It answers whether runner scale sets work for your accounts **from Running Man's own stack**, before anything in the product is changed. **The verdict comes after about a quarter of an hour**: the four deciding checks are settled by step 11, and `--deciding-only` ends the run there. The whole run, with the checks that only tune the next increment, takes **about an hour**: about 52 minutes of built-in waiting, five times starting a workflow by hand, one runner started by hand.
 
-Nothing here has been run against GitHub yet. The script was run end to end as a process against a stand-in on a local socket ([spike-sample.md](./spike-sample.md) is that run's report); the Docker commands around it in step 2 were written from the repository's `compose.yaml` and were not tried against a real deployment.
+**One run was made against GitHub, on 2026-12-29, and stopped at step 9** with the verdict not determined; what the operator reported is in [spike-run-2026-12-29.md](./spike-run-2026-12-29.md). The script of that day waited for a job to be *announced* and GitHub, by that report, *assigned* it without announcing it. The script now takes a job either way and starts the runner at once; "What a rerun should show" below says what to expect. This version was run end to end as a process against a stand-in on a local socket, in both ways a job can arrive ([spike-sample.md](./spike-sample.md) is such a run's report); the Docker commands around it in step 2 were written from the repository's `compose.yaml` and were not tried against a real installation by whoever wrote this.
 
 ## What it does to your organization
 
@@ -55,7 +55,7 @@ If the organization permission is missing the script says so at step 1 and creat
    - the server's **data directory** (it reads the App's key from the database in it, sealed, exactly as the server does; it opens the database read-only and changes no row);
    - **`APP_SECRET`** in the environment, the server's own (it unseals the key; it is never an argument);
    - `bun`. The production image holds no `scripts/`, so the script does not run inside the server's container.
-4. **Docker** on some machine, for the one job (step 13). The server's machine will do.
+4. **Docker** on some machine, for the one job (step 10). The server's machine will do. Pull the image beforehand (`docker pull ghcr.io/actions/actions-runner:latest`), so that the runner starts within seconds when it is asked for.
 5. Two terminals.
 
 ## The run
@@ -93,23 +93,38 @@ DATA_DIR=<the data directory> bun scripts/scale-set-spike.ts --org <organization
 
 It prints the plan again and asks you to type `yes`. Then steps 1–7 run by themselves (about five minutes: five long polls of about 50 seconds each).
 
+To stop once the verdict is known, add `--deciding-only`: the run ends after step 11, removes what it made, and the checks of steps 12 to 18 are written as "not run".
+
 ### 3. Do what it asks, when it asks
 
 Each request starts with `>>> DO NOW` and waits for Enter; each question starts with `>>> ANSWER` and takes one letter (what the run's page shows: `q` queued or waiting, `f` failed, `c` cancelled, `o` anything else).
 
 | Step | It says | You |
 | --- | --- | --- |
-| 8 | start the workflow in the repository OUTSIDE | Start it in *outside* with the printed name. Press Enter. Wait 3 minutes. **Nothing may be announced.** |
-| 9 | cancel that run, start in the repository in the group | Cancel it. Start the workflow in *in* with the same name. Press Enter. |
-| 10 | (10 minutes of waiting) then a question | Look at the run's page; answer with a letter. |
-| 11–12 | (20 minutes of waiting) | Nothing. For the full picture of what GitHub does with a job that gets no runner, run again later with `--wait-assigned 90`. |
-| 13 | start one runner | Second terminal: paste the one command that fits (below). |
-| 14 | — | Watch the job run and end. |
+| 8 | start the workflow in the repository OUTSIDE | Start it in *outside* with the printed name. Press Enter. Wait 3 minutes. **Nothing may reach the scale set.** |
+| 9 | cancel that run, start in the repository in the group | Cancel it. Start the workflow in *in* with the same name. Press Enter. Within about a minute the script says how the job came: `JobAssigned` (assigned directly) or `JobAvailable` (announced; it takes it at once). **Have the second terminal ready before you press Enter.** |
+| 10 | start one runner | Second terminal, **at once**: paste the one command that fits (below). A job that is assigned and gets no runner is taken back by GitHub after a time nobody has measured yet. |
+| 11 | — | Watch the job run and end. The script then prints `The deciding checks are settled: …`. With `--deciding-only` the run ends here. |
+| 12 | start the workflow again; a question after 10 minutes | Start it in *in*; press Enter; **start no runner**; answer with a letter what the run's page shows. |
+| 13 | (20 minutes of waiting) | Nothing. For the full picture of what GitHub does with a job that gets no runner, run again later with `--wait-assigned 90`. |
+| 14 | cancel that run | Cancel it. Press Enter. |
 | 15 | start the workflow again; a question after 3 minutes | Start it in *in*; press Enter; answer with a letter. |
 | 16 | cancel the run that is waiting | Cancel it. Press Enter. |
 | 18 | start once more (the scale set no longer exists); a question; cancel | Start, Enter, answer after 3 minutes, cancel, Enter. |
 
-**Step 13, the runner.** The one-job configuration is the only secret that leaves the script, and it leaves once, through a named pipe in `.scale-set-spike/` (a directory only its owner can enter). It is on no command line, in no file and never on the screen. The script prints the command with the pipe's real path; use the one that fits:
+**Every job message is printed as it arrives**, one line each, and the same lines are in the report under "Messages":
+
+```text
++412 s, step 9, capacity 1 reported | message id of 9 digit(s) | JobAssigned, job #1, request id of 1 digit(s), the value 0, below 2^53 | totals: available 0, acquired 0, assigned 1, running 0, registered 0, busy 0, idle 0
+```
+
+Seconds since the session opened; the step; the capacity the script had reported; how many digits the message id has; the message type by its name, with the result word for a completion; which job of this run it is about (numbered in the order they were first seen — never its id); how many digits the request id has and whether it is 0; for a start or a completion, whether it names no runner, the spike's runner or another; GitHub's totals. An acquire call has a line too. No job, repository, runner or account is named, and no id is shown.
+
+**If the script stops**, it prints `STOPPING: <why>. Seen until now: <how many messages of which type, how many acquire calls, the latest totals>` and the report lists every message that arrived. A stop never again says only that nothing came.
+
+**The answers may come through a pipe.** The script reads lines from its input and does not need a terminal: Enter, the letters and the `yes` of the confirmation can be written to it by another program, which is how the automated suite drives it. `APP_SECRET` may be handed over by any means that puts it in the script's environment without typing it. The data directory may be mounted read-only: the script opens the database read-only and writes only the report and `.scale-set-spike/`, both in the checkout unless `--report` and `--private-dir` say otherwise. All three were done in the run of 2026-12-29, as reported.
+
+**Step 10, the runner.** The one-job configuration is the only secret that leaves the script, and it leaves once, through a named pipe in `.scale-set-spike/` (a directory only its owner can enter). It is on no command line, in no file and never on the screen. The script prints the command with the pipe's real path; use the one that fits:
 
 - the script runs in the container of step 2, Docker is on this machine:
 
@@ -137,6 +152,24 @@ bun scripts/scan-evidence.ts specs/011-scale-sets/evidence/spike-report.md
 
 The report names no account, repository, person or host and holds no id, address, token or configuration — only statuses, header names, shapes and timings. Read it once yourself before committing it; then fill rows L-01 to L-20 of [README.md](./README.md).
 
+## What a rerun should show
+
+Expectations from the operator's report of 2026-12-29 and from GitHub's sources (research.md R21). **They are expectations; the run is what counts.** If it differs, the report says how.
+
+| When | Expect |
+| --- | --- |
+| Steps 1–7, about 5 minutes | As on 2026-12-29: L-01, L-02, L-03, L-05, L-12 pass. Nothing is asked of you. |
+| Step 8, 3 minutes | You start the workflow *outside*. No message line. L-13 passes. |
+| Step 9, within about a minute of starting the workflow *in* | One message line naming **`JobAssigned`**, with `assigned 1` in the totals, and a sentence that the job `was ASSIGNED DIRECTLY`. No acquire call. The request id is expected to have 1 digit and may be the value 0. (If the line names `JobAvailable` instead, the script takes the job at once and says so; everything after is the same.) |
+| Step 10, at once | The command for the runner. Start it within a minute or two. |
+| Step 11, 1 to 3 minutes | `JobStarted` naming the spike's runner, then `JobCompleted(succeeded)`. L-18 passes. `The deciding checks are settled: L-01 pass, L-05 pass, L-13 pass, L-18 pass. That is a GO so far.` **About 12 to 15 minutes after the start.** |
+| If the runner is slow | `JobCompleted(canceled)` naming no runner, then `JobAssigned` again for the same job number: GitHub took the assignment back and gave it again. The script waits through it; the runner you started still takes the job. Each such pair is recorded for L-08. |
+| Steps 12–14, about 31 minutes | The second job: at capacity 0, probably **no line at all** (L-06 then says the capacity held it back); at capacity 1, `JobAssigned`. L-07 ends as "not applicable in this flow". With no runner: `JobCompleted(canceled)` and `JobAssigned` in turns, with their times — that is L-08. |
+| Steps 15–18, about 10 minutes | A job with no listener stays queued (L-16); the new session's first totals and message ids (L-09); a session that was not closed (L-14); a deleted scale set (L-17). |
+| End | `VERDICT: GO`, then roughly `17 of 20 passed … 1 not applicable in this flow, 2 not run` (the two optional checks), `0 acquire call(s) made`, and everything removed. |
+
+What would be a surprise, and is then the finding: no line at step 9 although the run is queued (the stop now says what the totals were); `JobStarted` naming a runner that is not the spike's; a failed L-18 with the runner online.
+
 ## What each outcome means
 
 The first line of the report is one of:
@@ -148,9 +181,11 @@ The first line of the report is one of:
 | `VERDICT: NO-GO — L-05 failed` | The long poll could not be made from Bun, neither as it comes nor on a connection of its own. | The decision to make the calls from the server is to be revisited. Nothing was built on it yet. |
 | `VERDICT: NO-GO — L-13 failed` | **A job from a repository outside the runner group reached the scale set.** | Organization scale sets must not be used. This is the finding the spike exists for. |
 | `VERDICT: NO-GO — L-18 failed` | The configuration did not start a runner on the stock image, or the job did not run to success on it, or the registration stayed. | The worker could not be left unchanged; the design's "no worker change" is to be revisited. |
-| `VERDICT: NOT DETERMINED — …` | A deciding check was not reached: interrupted, nobody started the workflow or the runner in time, or no `--outside-repo` was given. | Run again. Nothing is decided. |
+| `VERDICT: NOT DETERMINED — …` | A deciding check was not reached: interrupted, nobody started the workflow or the runner in time, no job reached the scale set, or no `--outside-repo` was given. | Read "Stopped early" and "Messages" in the report, then run again. Nothing is decided. |
 
-The other checks do not decide; each tunes increment B (for example L-07: take a job at once or when a slot is free; L-08: how long a taken job may wait for a host; L-12: whether the group must be looked up by name; L-14: how a crashed server gets its session back).
+The count after the verdict reads `N of 20 passed, N failed, N not determined, N not applicable in this flow, N not run`. **"Not applicable in this flow" is not a pass**: it marks a question that does not arise in the way GitHub delivered the job — L-07's "is an untaken job announced again, can it be taken later" where the job was assigned without being announced.
+
+The other checks do not decide; each tunes increment B (for example L-07: whether jobs are announced to be taken or assigned directly, which decides what holds a job back — the acquire call or the reported capacity; L-06: whether a capacity of 0 holds it; L-08: how long an assigned job may wait for a host; L-12: whether the group must be looked up by name; L-14: how a crashed server gets its session back).
 
 Exit code: 0 GO · 1 NO-GO · 2 could not start (nothing was created) · 3 not determined · 4 something could not be removed.
 

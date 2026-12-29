@@ -42,8 +42,9 @@
 - [x] T013 Cleanup in `scripts/scale-set-spike.ts`: on exit, error and signals close the session, remove an idle runner it registered, delete its scale set; a private side file of ids only, never committed (`.gitignore`), lets a second run, or `--cleanup`, remove leftovers of the first; `--cleanup --org` finds them by their throwaway names when the file is lost
 - [x] T014 `scripts/scale-set-spike.test.ts`: the whole script against `FakeGitHub` with a scripted operator; the report passes `scripts/scan-evidence.ts`; interrupting at every step leaves nothing behind in the fake; the boundary failing stops the run with its first line saying so; `tests/integration/scale-set-spike-process.test.ts`: the script as a process against a socket — real `fetch`, a held poll, a real pipe, SIGINT, SIGTERM, SIGKILL then `--cleanup`; `specs/011-scale-sets/evidence/spike-sample.md` from `bun tests/spike-sample.ts`
 - [x] T015 Confirm nothing else changed: `git diff --stat main -- shared/protocol.ts worker/ src/db/schema.ts src/routes/` is empty; `bun tsc --noEmit && bun test` green (FR-005)
-- [ ] T016 **LIVE (owner)** — prepared, not run: [evidence/spike-runbook.md](./evidence/spike-runbook.md) says how. Run `scripts/scale-set-spike.ts` on one organization per `quickstart.md` part B; commit the scanned report to `specs/011-scale-sets/evidence/spike-report.md`; fill rows L-01 to L-20 of `evidence/README.md` with what was observed (SC-014)
-- [ ] T017 Correct `research.md` (each UNVERIFIED item becomes OBSERVED or stays, with the date), `contracts/github-port.md` and `contracts/scale-set-session.md` wherever the report differs; set the acquire policy constant per L-07; decide organization and personal scale sets per L-13 and L-11; re-plan increment B's tasks below
+- [x] T016a After the first live run (reported 2026-12-29, stopped at step 9: the job was assigned without being announced, and the script waited for an announcement): the script takes a job either way and starts the runner at once; deciding checks first (steps 1–11), `--deciding-only`; L-07 "not applicable in this flow" where nothing is announced; a redacted line per message and per acquire call; a stop prints what was seen; the stand-in plays both ways with take-back and re-assignment; port, script and process tested in both; the run recorded as REPORTED in `evidence/spike-run-2026-12-29.md`; research.md R21
+- [ ] T016 **LIVE (owner)** — run once, stopped before the verdict; **to be run again**: [evidence/spike-runbook.md](./evidence/spike-runbook.md) says how. Run `scripts/scale-set-spike.ts` on one organization per `quickstart.md` part B; commit the scanned report to `specs/011-scale-sets/evidence/spike-report.md`; fill rows L-01 to L-20 of `evidence/README.md` with what was observed (SC-014)
+- [ ] T017 Correct `research.md` (each UNVERIFIED item becomes OBSERVED or stays, with the date), `contracts/github-port.md` and `contracts/scale-set-session.md` wherever the report differs; ~~set the acquire policy constant per L-07~~ (R21: replaced by) restate the grant for the way jobs arrived — what `planGrants` takes in and gives out, how a free slot is offered to several accounts (the owner's decision, with L-06 and L-08), the job record keyed by job id; decide organization and personal scale sets per L-13 and L-11; re-plan increment B's tasks below, starting from "Revision after the first live run" at the end of this file
 
 **Checkpoint A**: the owner knows whether scale sets work for their accounts from this stack. Nothing in a running installation changed. Stop here if L-01, L-05, L-13 or L-18 failed, and report.
 
@@ -124,7 +125,28 @@
 
 # Deferred — file as issues (FR-060)
 
-- [ ] T053 File the seven issues of `research.md` R19; link each from the release notes; grep that no inline marker stands in for one
+- [ ] T053 File the twelve issues of `research.md` R19; link each from the release notes; grep that no inline marker stands in for one
+
+# Revision after the first live run (2026-12-29, research.md R21)
+
+Increment B's tasks above are **the plan as the readings stood before the run** and are not rewritten here: T017 re-plans them when the rerun's report is in. These are the tasks R21 already changes, so that nobody builds them as written:
+
+| Task | As written | What changes |
+| --- | --- | --- |
+| T012, T014 | "steps 1–20 … in order"; the whole script against the stand-in | Done again as T016a: 18 steps in a new order, both ways a job can arrive. |
+| T009, T010 | The stand-in's queue announces a job, then assigns it when taken | The stand-in also assigns directly, takes back and assigns again; assigning directly is its default, because that is what the live run reported. |
+| T019 | `planGrants`: waiting jobs in, (scale set, request id, host) out; "at most one grant per request" | Inputs and outputs restated: waiting jobs may not be seen, a request id may be 0. Properties to keep: never more than the free slots, never above a maximum, no account passed over, deterministic. "At most one grant per request" becomes "never more runners for a scale set than its assigned jobs". |
+| T020, T021 | Migration 10 with `runners.request_id` and "the unique binding of a runner to a request"; job states `available → granting → acquired` | No unique index on a request id. Job rows keyed by job id; the states gain "assigned without having been announced" and lose `granting` where nothing is taken. |
+| T026 | `record(message)` idempotent by request id; the repository guard refuses to take | Idempotent by job id and message type. The guard cannot refuse an assigned job: no runner, capacity 0, the set held. |
+| T027 | Apply `planGrants` "with both acquire policies" | One policy for an announced job (take it, up to the reported capacity); none for an assigned one. Runner rows per scale set, not per request. |
+| T028 | The count check at claim | Unchanged; it is now the rule that prevents a surplus. |
+| T029, T033 | Integration tests from "grant" to cleanup | Each run in both ways, with the stand-in's `flow`. |
+| T034 | Recovery: "`granting` rows re-acquired, acquired jobs without a runner granted again" | For assigned jobs: runners started up to GitHub's count; nothing re-acquired. |
+| T035 | Killed "between every pair of steps from announcement to runner start" | From **arrival** to runner start, in both ways; plus an assignment taken back at each point. |
+| T036 | A job that waits with no host | Add the take-back count and what L-08 measured. |
+| T042 | Rows B-01 to B-20 | Add a row for a restart after a gap without a session (R19, item 11). |
+
+Unchanged by R21: T018, T022 to T025, T030 to T032, T037 to T041, T043 to T052.
 
 ## Dependencies
 
@@ -135,4 +157,4 @@
 
 ## Counts
 
-Increment A: 17 tasks (T001–T017), two of them the owner's live run and its write-back. Increment B: 26. Increment C: 6. Increment D: 3. Deferred: 1.
+Increment A: 18 tasks (T001–T017 and T016a), two of them the owner's live run and its write-back. Increment B: 26. Increment C: 6. Increment D: 3. Deferred: 1.

@@ -53,6 +53,8 @@ Unique: `(target_id, offering)` and `(target_id, name)` where `removed_at IS NUL
 
 One row per job request GitHub announced.
 
+> **Revised 2026-12-29 (research.md R21).** A job may reach a scale set already assigned, without having been announced, and may then carry the request id 0. The key of this table, the `granting` state, the unique `runners.request_id` and `planGrants`' `waiting` input are restated in T017 after the spike's rerun; they are not to be built as written here.
+
 | Column | Type | Meaning |
 | --- | --- | --- |
 | `scale_set_id` | `TEXT NOT NULL` | |

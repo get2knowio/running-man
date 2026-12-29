@@ -16,7 +16,7 @@ What the simulated suite shows: that each request is built as [contracts/github-
 
 ## B. The live spike, increment A — **LIVE VALIDATION PENDING**
 
-**Built and proven against a stand-in; not yet run against GitHub.** The plain, step-by-step guide for the run is [evidence/spike-runbook.md](./evidence/spike-runbook.md); this part says what the script does and what each step settles.
+**Built and proven against a stand-in. Run once against GitHub on 2026-12-29, as the operator reported: stopped at step 9, verdict not determined ([evidence/spike-run-2026-12-29.md](./evidence/spike-run-2026-12-29.md)); the steps below are the order made after that run (research.md R21).** The plain, step-by-step guide for the run is [evidence/spike-runbook.md](./evidence/spike-runbook.md); this part says what the script does and what each step settles.
 
 ### What you need
 
@@ -24,7 +24,7 @@ What the simulated suite shows: that each request is built as [contracts/github-
 - Two private scratch repositories in it that the App's installation can see: one that the spike puts **in** a runner group of its own, one that stays **outside**. Each needs the hand-started workflow the script prints with `--dry-run` (one trivial job whose `runs-on` is an input).
 - A checkout of this repository with `bun`, on the machine that holds the server's data directory, with `APP_SECRET` in the environment as the server has it. The production image holds no `scripts/`, so the script is not run inside the server's container.
 - A machine with Docker for the one job that is run (the same machine will do).
-- About an hour. The script waits where a step needs you and says what to do.
+- About an hour for everything; about a quarter of an hour for the verdict alone (`--deciding-only`). The script waits where a step needs you and says what to do.
 
 Optional, for L-11: a private repository of a personal account on which the App is installed too.
 
@@ -51,7 +51,7 @@ bun scripts/scale-set-spike.ts --cleanup                                        
 
 ### The steps, in order
 
-The script stops at the first failure that makes the rest meaningless (L-01, L-05, L-13, L-18). The report's first line is the verdict; each check has a section with what was observed; a last part lists, per kind of call, the statuses, header names and the *shape* of each body (member names and value types, lengths of tokens, digit counts of numbers — never a value, and not even the length of a name or an address). The ids are those of [evidence/README.md](./evidence/README.md).
+The script stops at the first failure that makes the rest meaningless (L-01, L-05, L-13, L-18). Every job message, and every acquire call, is printed as it comes and listed in the report as one redacted line: seconds since the session opened, the step, the capacity reported, how many digits the message id has, the message type by name, which job of the run it is about (by number), how many digits the request id has and whether it is 0, the result word, whose runner it names (none, the spike's, another), and the totals. A stop prints what was seen until then. The report's first line is the verdict; each check has a section with what was observed; a last part lists, per kind of call, the statuses, header names and the *shape* of each body (member names and value types, lengths of tokens, digit counts of numbers — never a value, and not even the length of a name or an address). The ids are those of [evidence/README.md](./evidence/README.md).
 
 | Step | Does | You do | Settles |
 | --- | --- | --- | --- |
@@ -62,13 +62,13 @@ The script stops at the first failure that makes the rest meaningless (L-01, L-0
 | 5 | Exchange with a plain `User-Agent`; a second scale set without Go's zero `createdOn`; a session without the nil `sessionId`; removes both | — | L-03 |
 | 6 | Opens a session; opens a second one on purpose | — | L-14 (what a second listener gets), first totals |
 | 7 | Long-polls three times with nothing queued, capacity 1, then twice asking for a connection of its own | — | **L-05** (the poll from Bun), the hold, L-15 (rate-limit header names) |
-| 8 | Listens for 3 minutes | Start the workflow in the repository **outside** with the printed name | **L-13 — the boundary.** Nothing must be announced. If anything is, the script stops and the first line says so. |
-| 9 | Listens until a job is announced | Cancel that run; start the workflow in the repository **in** the group | The `available` message and totals, L-04 (id magnitudes), L-19 (`jobId` against REST) |
-| 10 | Acknowledges **without taking**; polls with capacity 0 for 5 minutes, then capacity 1 for 5 | Say what the run page shows (one letter) | L-06, L-07 (announced again?), L-16 in part |
-| 11 | Takes the job (now at least 10 minutes old) | — | L-07 (late take), `assigned` |
-| 12 | Gives it no runner for 20 minutes (`--wait-assigned 90` for the full picture) | — | L-08 |
-| 13 | Obtains a one-job configuration; reads the runner back; lists the group's runners through REST; hands the configuration over through the pipe | Run the printed command in a second terminal | L-18, L-20, L-15 |
-| 14 | Records `started` and `completed`; checks the runner is gone | Watch the job finish | **L-18**, times usable for minutes |
+| 8 | Listens for 3 minutes | Start the workflow in the repository **outside** with the printed name | **L-13 — the boundary.** Nothing must reach the scale set: no message, no assigned job in the totals. If anything does, the script stops and the first line says so. |
+| 9 | Listens until a job reaches the scale set: `JobAvailable`, or `JobAssigned` with nothing before it, or an assigned job in the totals. An announced job is taken at once with an acquire call; an assigned one needs none and gets none | Cancel that run; start the workflow in the repository **in** the group | L-07 in part (which of the two ways), L-04 (id magnitudes), L-19 (`jobId` against REST) |
+| 10 | At once: obtains a one-job configuration; reads the runner back; lists the group's runners through REST; hands the configuration over through the pipe | Run the printed command in a second terminal, promptly | L-18, L-20, L-15 |
+| 11 | Records `started` and `completed`; checks the runner is gone. An assignment taken back and given again meanwhile is recorded and waited through | Watch the job finish | **L-18**, times usable for minutes. **The four deciding checks are settled here**; `--deciding-only` ends the run. |
+| 12 | A second job, left alone: 5 minutes reporting capacity 0, then 5 reporting capacity 1. If it was announced: not taken until the end, then taken | Start the workflow again; say what the run page shows (one letter) | L-06; L-07 (announced again? late take?) — or "not applicable in this flow" where it is assigned directly; L-16 in part |
+| 13 | Gives that job no runner for 20 minutes more (`--wait-assigned 90` for the full picture) | — | L-08 |
+| 14 | — | Cancel that run | What a cancelled assigned job sends |
 | 15 | Closes the session and waits 3 minutes; opens a new session | Start the workflow again; say what the run page shows | L-16 (nobody listening), L-09 |
 | 16 | Obtains a second configuration nobody uses and removes that registration | Cancel the waiting run | Removing an idle registration; what a cancelled waiting job sends |
 | 17 | Forgets its session without closing it, waits 1 minute, opens a new one | — | L-14 (how long a dead session blocks; closing by the remembered id) |
