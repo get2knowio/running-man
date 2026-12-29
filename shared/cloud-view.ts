@@ -99,13 +99,15 @@ export interface Availability {
   idle: number;
   /** Each host by itself, in pairing order. */
   hosts: HostAvailability[];
-  /** Jobs queued asking for the own-runner labels. */
+  /** Jobs queued asking for the own-runner labels, in every repository served. */
   waiting: number;
   oldestWaitingSince: number | null;
 }
 
 export interface JobView {
   jobId: number;
+  /** The repository the job belongs to: any of those served (014 increment B). */
+  repository: string;
   labels: string[];
   /** `own`, `dst:<id>` or `other`. */
   askedFor: string;
@@ -126,23 +128,36 @@ export type CloudWarning =
   | { code: "jobs_will_fail" }
   | { code: "on_without_switch_back"; since: number }
   | { code: "switch_back_overdue"; since: number; canAct: boolean }
-  | { code: "not_picking_up"; destinationId: string; name: string; waitedMs: number; jobs: number }
+  /** `repositories`: where those jobs are, when more than one repository is served. */
+  | { code: "not_picking_up"; destinationId: string; name: string; waitedMs: number; jobs: number; repositories?: string[] }
+  /**
+   * Said of the repository the switch acts on only: for any other, a destination would not take its new jobs,
+   * because the switch cannot send them there yet.
+   */
   | { code: "cloud_would_help"; reason: "own_cannot_take_work" | "own_job_waiting"; waitedMs: number | null }
   | { code: "not_routed"; jobs: number }
   /** A destination's labels are all carried by a host's runners, so a job for it can run on that host. */
   | { code: "destination_also_served_by_host"; destinationId: string; name: string; hosts: Array<{ hostId: string; name: string }> }
   | { code: "threshold"; budget: string; name: string | null; threshold: number; figureMicros: number; budgetMicros: number; basis: StoredBasis | "estimate" }
-  | { code: "over_budget"; budget: string; name: string | null; figureMicros: number; budgetMicros: number; basis: StoredBasis | "estimate"; acted: boolean; canAct: boolean }
-  | { code: "observation_behind"; since: number };
+  /**
+   * `sinceCounting`: the budget was reached at the moment every repository began to be counted (an upgrade), and
+   * for that reason alone the budget action is not taken this period. The operator decides.
+   */
+  | { code: "over_budget"; budget: string; name: string | null; figureMicros: number; budgetMicros: number; basis: StoredBasis | "estimate"; acted: boolean; canAct: boolean; sinceCounting?: number }
+  /** `repositories`: which are behind, when more than one repository is served. */
+  | { code: "observation_behind"; since: number; repositories?: string[] };
 
 export interface SpendSummary {
   period: string;
   totalMicros: number | null;
   budgetMicros: number | null;
   includesEstimate: boolean;
+  /** A destination's spend is unknown, or something that belongs in the total could not be counted (`SpendView.missing`). */
   incomplete: boolean;
   /** The oldest reading time among the figures in the total. */
   readAt: number | null;
+  /** How many repositories' observed jobs the estimates count (014 increment B). */
+  repositoriesCounted: number;
 }
 
 export interface CloudEventView {
@@ -181,9 +196,25 @@ export interface CloudView extends CloudSummary {
   pendingDetail: { target: string; name: string | null; at: number; by: string | null; cause: "operator" | "timer" | "budget" } | null;
   switchBackDetail: { at: number; setBy: string | null; setAt: number | null; overdueSince: number | null } | null;
   destinations: DestinationView[];
+  /** Of every repository served, each naming its repository. */
   unservedJobs: JobView[];
   notRouted: JobView[];
-  observation: { completeSince: number | null; behindSince: number | null; requestsThisHour: number; requestsLimit: number };
+  /**
+   * Jobs that ask for self-hosted runners and have no runner yet, per repository served: the same count as the
+   * rows of the accounts table, so the two agree. A repository with none waiting is listed with zero.
+   */
+  waitingByRepository: Array<{ repository: string; waiting: number }>;
+  observation: {
+    /** Of the repository the switch acts on, as before 014; `repositories` has every one. */
+    completeSince: number | null;
+    behindSince: number | null;
+    requestsThisHour: number;
+    requestsLimit: number;
+    /** Every repository served: since when its jobs are all counted, and whether it is behind now. */
+    repositories: Array<{ repository: string; completeSince: number | null; behindSince: number | null }>;
+    /** Requests to GitHub in the last hour for each installation a served repository is reached through. */
+    installations: Array<{ account: string; requestsThisHour: number; requestsLimit: number }>;
+  };
   budget: { totalMicros: number | null; thresholds: number[]; action: "warn" | "switch_back"; comparisonDestinationId: string | null };
   githubUsage: {
     via: "none" | "installation" | "token";
@@ -211,8 +242,13 @@ export interface DestinationSpend {
   account: string | null;
   /** The latest failure of the source, while no good reading has followed it. */
   failure: { failure: UsageFailure; at: number } | null;
-  /** Worked out by Running Man from the jobs it observed in the connected repository. Always shown as an estimate. */
+  /** Worked out by Running Man from the jobs it observed in every repository served. Always shown as an estimate. */
   estimate: Estimate;
+  /**
+   * Each repository's part of that estimate (014 increment B): their sums are the estimate's jobs and minutes.
+   * Only repositories with a job in it are listed. Empty while one repository is all that is counted.
+   */
+  observedByRepository: Array<{ repository: string; account: string; jobs: number; minutes: number; valueMicros: number | null }>;
   budgetMicros: number | null;
   budgetLeftMicros: number | null;
   allowance: AllowanceLeft | null;
@@ -220,7 +256,7 @@ export interface DestinationSpend {
   byCategory: CategoryLine[] | null;
   byRepository: BreakdownLine[] | null;
   byWorkflow: BreakdownLine[] | null;
-  /** Observed in the connected repository only; money is an estimate at the declared rate. */
+  /** Observed in every repository served; money is an estimate at the declared rate. */
   observedByWorkflow: Array<{ name: string; jobs: number; minutes: number; valueMicros: number | null }>;
   /** What would make an unknown figure known. */
   toKnow: "set_a_rate_or_a_source" | "choose_how_github_figures_are_read" | null;
@@ -241,7 +277,8 @@ export interface OwnRunnerSpend {
   observedAt: number | null;
   /**
    * Every repository served in the period (0.7.0): each repository, a subtotal per account, and the total.
-   * The figures above stay those of the primary repository. Absent while it is the only one.
+   * Since 014 increment B the figures above are this total too, and `byHost` counts every repository.
+   * Absent while one repository is all that is counted.
    */
   all?: AllRepositoriesSpend;
 }
@@ -260,6 +297,32 @@ export interface AllRepositoriesSpend {
   incomplete: boolean;
 }
 
+/**
+ * Something that belongs in the total and could not be counted (014 increment B). While any is listed the total is
+ * marked incomplete: it is a lower bound, never shown as if it were everything.
+ */
+export type SpendMissing =
+  /** Jobs of this repository have not all been looked at since then: an estimate that counts it is short. */
+  | { kind: "observation_behind"; repository: string; since: number }
+  /** A repository served now whose jobs have not been looked at yet. */
+  | { kind: "not_observed_yet"; repository: string }
+  /**
+   * GitHub's figures are read for one account, and jobs of this destination were observed in repositories of
+   * other accounts. Their minutes are not in the reported figure; what they would cost at the declared rate is
+   * `valueMicros` (an estimate, not added to the figure).
+   */
+  | {
+      kind: "account_not_read";
+      destinationId: string;
+      name: string;
+      readFor: string;
+      accounts: string[];
+      repositories: string[];
+      jobs: number;
+      minutes: number;
+      valueMicros: number | null;
+    };
+
 export interface SpendView {
   at: number;
   period: string;
@@ -267,8 +330,22 @@ export interface SpendView {
   /** The periods that can be asked for, newest first. */
   periods: string[];
   currency: "USD";
+  /** The one repository whose jobs are counted; null when several are (see `counted`) or none is. */
   repository: string | null;
+  /**
+   * Every repository whose observed jobs the estimates and the own-runner figures count (014 increment B): served
+   * now, or served earlier with jobs in this period. Each from when Running Man first looked at it, and no earlier.
+   */
+  counted: Array<{ repository: string; account: string; served: boolean; completeSince: number | null; behindSince: number | null }>;
+  /**
+   * When this installation began to count every repository served: before it, the estimate and the thresholds
+   * recorded were of one repository. Null where one repository is all there ever was, and for a period after it.
+   */
+  countingWidenedAt: number | null;
+  /** What belongs in the total and is not in it. Empty: nothing is known to be missing. */
+  missing: SpendMissing[];
   destinations: DestinationSpend[];
+  /** `incomplete` is also true while `missing` lists anything. */
   total: Total;
   budgets: Array<BudgetStatus & { name: string | null }>;
   thresholds: number[];
