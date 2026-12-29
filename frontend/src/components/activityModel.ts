@@ -109,7 +109,14 @@ export function aggregate(view: ActivityView, hosts: ActivityHostView[]): Aggreg
   const busy = sum('busy')
   const starting = sum('starting')
   const idle = sum('idle')
-  const cap = busy.map((v, i) => (v === null ? null : v + (starting[i] ?? 0) + (idle[i] ?? 0)))
+  // The edge of the room is what the hosts in contact are asked to keep, not the runners they have at the moment: a slot
+  // whose runner is being replaced is still a slot. Runners still at work on a host that keeps fewer are never drawn above it.
+  const cap = busy.map((v, i) => {
+    if (v === null) return null
+    let slots = 0
+    for (const host of hosts) slots += (host.series.slots[i] ?? 0) * (host.series.contact[i] ?? 0)
+    return Math.max(slots, v + (starting[i] ?? 0))
+  })
   const system = (name: 'cpu' | 'mem', weight: (host: ActivityHostView) => number | null): SystemRange => {
     const out: SystemRange = { min: [], max: [], mean: [], hot: [], count: [] }
     for (let i = 0; i < n; i++) {

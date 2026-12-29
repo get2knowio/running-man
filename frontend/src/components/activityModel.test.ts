@@ -52,6 +52,20 @@ describe('sums and ranges over the hosts shown', () => {
     expect(a.cpu.mean[0]).toBeCloseTo(0.6, 10)
     expect(a.mem.mean[0]).toBeCloseTo((0.25 * 48 + 0.75 * 16) / 64, 10)
   })
+  it('draws the edge of the room at what the hosts in contact are asked to keep: flat while a runner is replaced, a step when a host goes quiet or keeps fewer', () => {
+    const view = activityView([
+      // At point 10 a runner has ended and its replacement is not counted yet: one runner fewer, the same three slots.
+      { id: 'a', slots: 3, busy: 1, idle: (i) => (i === 10 ? 1 : 2) },
+      // Out of contact from point 100, with a runner the server still holds as busy.
+      { id: 'b', slots: 2, busy: 1, idle: (i) => (i < 100 ? 1 : 0), contact: (i) => (i < 100 ? 1 : 0) },
+    ])
+    view.hosts[0]!.series.slots = view.hosts[0]!.series.slots.map((v, i) => (i >= 200 ? 1 : v))
+    const a = aggregate(view, view.hosts)
+    expect([a.run.cap[9], a.run.cap[10], a.run.cap[11]]).toEqual([5, 5, 5])
+    expect([a.run.cap[99], a.run.cap[100]]).toEqual([5, 3])
+    // Lowered to one slot from point 200; the busy runner of the quiet host is still drawn inside the room.
+    expect([a.run.cap[199], a.run.cap[200]]).toEqual([3, 2])
+  })
   it('leaves out a host with nothing recorded, and says nothing — not zero — where no host has anything', () => {
     const view = activityView([
       { id: 'a', cpu: (i) => (i < 100 ? 0.4 : null), busy: (i) => (i < 100 ? 2 : null), contact: (i) => (i < 100 ? 1 : 0) },

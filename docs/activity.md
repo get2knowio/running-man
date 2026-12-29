@@ -48,7 +48,7 @@ in every served repository of every account.
 | **Memory** | Memory in use as a share of the machine's memory: what could not be given to a new program without swapping | `MemTotal − MemAvailable` from `/proc/meminfo` (not "free": Linux uses spare memory as cache and gives it back on demand) | What Activity Monitor calls *Memory Used*: app memory + wired + compressed, from `vm_stat` |
 | **Engine disk** | Free space of the file system where the container engine keeps images and containers | `statfs` of the engine's data directory, when the engine is local | Not measured — see below |
 | **Engine size** | The CPUs and memory the container engine itself has | The machine's own | The engine's Linux virtual machine's |
-| **Runners** busy / starting / idle, of **slots** | What the server knows of the host's runners; slots are the host's maximum | — | — |
+| **Runners** busy / starting / idle, of **slots** | What the server knows of the host's runners; slots are how many the host is asked to keep. A runner being replaced leaves them as they were; a drain, a lower target or a host out of contact lowers them | — | — |
 | **In contact** | Whether the host's worker polled within the last minute | — | — |
 | **Jobs waiting** | Jobs queued for a self-hosted runner in the served repositories | — | — |
 

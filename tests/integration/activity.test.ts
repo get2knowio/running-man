@@ -9,7 +9,7 @@ import { recordActivityReport, recordFleetState, waitingJobs } from "../../src/c
 import { addFleetState, addHostState } from "../../src/db/activity";
 import { upsertJob, type ListedJob } from "../../src/db/jobs";
 import { ACME, ALICE, JOB_LABELS, serve, severalAccounts } from "../targets-support";
-import { bringUp, createHarness, enable, pairHosts, pollMac, selectRepo, type Harness } from "../support";
+import { bringUp, createHarness, enable, pairHosts, pollMac, report, selectRepo, setCapacity, type Harness } from "../support";
 
 const GIB = 1024 ** 3;
 const STEP = 15_000;
@@ -186,13 +186,14 @@ describe("the server's own record", () => {
     await h.reconciler.tick();
     let view = await activity(h);
     const at = (series: Array<number | null>) => series.at(-1);
-    expect([at(host(view, mac.hostId).series.slots), at(host(view, linux.hostId).series.slots)]).toEqual([2, 1]);
+    // Slots are what a host is asked to keep: two of the Mac, none of the Linux host, which has not been enabled.
+    expect([at(host(view, mac.hostId).series.slots), at(host(view, linux.hostId).series.slots)]).toEqual([2, 0]);
     expect(at(host(view, mac.hostId).series.busy)).toBe(1);
     expect(at(host(view, mac.hostId).series.busyPeak)).toBe(1);
     expect(at(host(view, mac.hostId).series.contact)).toBe(1);
     expect(at(host(view, linux.hostId).series.busy)).toBe(0);
     // The fleet is the sum of its hosts.
-    expect([at(view.fleet.slots), at(view.fleet.busy), at(view.fleet.busyPeak)]).toEqual([3, 1, 1]);
+    expect([at(view.fleet.slots), at(view.fleet.busy), at(view.fleet.busyPeak)]).toEqual([2, 1, 1]);
     expect(at(view.fleet.idle)! + at(view.fleet.starting)!).toBe(at(host(view, mac.hostId).series.idle)! + at(host(view, mac.hostId).series.starting)!);
 
     // The Linux host goes quiet: it is out of contact, which is not the same as idle or as zero load.
@@ -208,6 +209,52 @@ describe("the server's own record", () => {
     expect(at(host(view, linux.hostId).series.cpu)).toBeNull();
   });
 
+  test("slots are what the hosts in contact are asked to keep: flat while a runner is replaced, a step when a host goes quiet, is given fewer, or is drained", async () => {
+    const { h, hosts } = await fleet(["mac", "linux-x64"]);
+    const [mac, linux] = hosts as [(typeof hosts)[0], (typeof hosts)[0]];
+    await enable(h, mac.token, 2, 2, mac.hostId);
+    await enable(h, linux.token, 1, 1, linux.hostId);
+    const up = await bringUp(h, mac.token, 2);
+    const [only] = await bringUp(h, linux.token, 1);
+    const seen: Array<{ slots: number; runners: number }> = [];
+    const step = async (macRunning: string[], linuxPolls = true) => {
+      h.clock.advance(STEP);
+      await pollMac(h, mac.token, 2, macRunning);
+      if (linuxPolls) await pollMac(h, linux.token, 1, [only!.id]);
+      await h.reconciler.tick();
+      const view = await activity(h);
+      const last = (series: Array<number | null>) => series.at(-1)!;
+      seen.push({ slots: last(view.fleet.slots), runners: last(view.fleet.busy) + last(view.fleet.idle) + last(view.fleet.starting) });
+      return view;
+    };
+    await step(up.map((runner) => runner.id));
+    expect(seen.at(-1)).toEqual({ slots: 3, runners: 3 });
+    // One of the Mac's runners takes a job and ends; its container is gone. Until its replacement is counted the Mac
+    // has a runner fewer — and as many slots as before.
+    h.github.takeJob(up[0]!.name);
+    await step(up.map((runner) => runner.id));
+    h.github.completeJob(up[0]!.name);
+    await report(h, mac.token, up[0]!.id, { type: "container_exited", exitCode: 0 });
+    for (let i = 0; i < 4; i++) await step([up[1]!.id]);
+    expect(Math.min(...seen.map((point) => point.runners))).toBeLessThan(3);
+    expect(seen.map((point) => point.slots)).toEqual(seen.map(() => 3));
+
+    // Given one slot instead of two: a step down, at once.
+    expect((await setCapacity(h, { target: 1 }, mac.hostId)).status).toBe(200);
+    await step([up[1]!.id]);
+    expect(seen.at(-1)!.slots).toBe(2);
+    // The Linux host goes quiet: its slot leaves the pool's, though the host is still asked to keep it.
+    let view = await step([up[1]!.id], false);
+    for (let i = 0; i < 6; i++) view = await step([up[1]!.id], false);
+    expect(host(view, linux.hostId).inContact).toBe(false);
+    expect(host(view, linux.hostId).series.slots.at(-1)).toBe(1);
+    expect(seen.at(-1)!.slots).toBe(1);
+    // Drained: none.
+    expect((await setCapacity(h, { enabled: false }, mac.hostId)).status).toBe(200);
+    await step([up[1]!.id], false);
+    expect(seen.at(-1)!.slots).toBe(0);
+  });
+
   test("is written once for each point however often the reconciler runs, and not at all for a point the server was not running in", async () => {
     const { h, hosts } = await fleet(["linux-x64"]);
     const { hostId } = hosts[0]!;
@@ -217,7 +264,8 @@ describe("the server's own record", () => {
     h.clock.advance(10 * 60_000);
     await h.reconciler.tick();
     const { series } = host(await activity(h), hostId);
-    expect(recorded(series.slots)).toEqual([1, 1]);
+    // Not enabled, so asked to keep none; recorded as that, at both points.
+    expect(recorded(series.slots)).toEqual([0, 0]);
     expect(series.busy.slice(-41)).toEqual([0, ...Array.from({ length: 39 }, () => null), 0]);
   });
 
@@ -267,7 +315,7 @@ describe("resolutions, and what is kept", () => {
     expect(recorded(day.series.cpu)).toEqual([0.145]);
     expect(recorded(day.series.cpuPeak)).toEqual([1]);
     expect(recorded(day.series.mem)).toEqual([0.5]);
-    expect(recorded(day.series.slots)).toEqual([1]);
+    expect(recorded(day.series.slots)).toEqual([0]);
     const week = await activity(h, "window=7d");
     expect(week).toMatchObject({ stepMs: 30 * 60_000, points: 336 });
     expect(recorded(host(week, hostId).series.cpu)).toEqual([0.145]);

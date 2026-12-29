@@ -65,7 +65,7 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
                 return (
                   <tr key={runner.id}>
                     <td className="mono"><Link to={`/runners/${runner.id}`}>{runner.name}</Link></td>
-                    <td>{runner.hostName}</td>
+                    <td className="runner-host"><span title={runner.hostName}>{runner.hostName}</span></td>
                     <td className="runner-for"><RunnerFor runner={runner} /></td>
                     <td><StatusBadge state={runner.display} /></td>
                     <td>{formatTime(runner.stateChangedAt)}</td>

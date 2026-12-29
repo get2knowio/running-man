@@ -30,7 +30,6 @@
 
 ## Where the built panel differs from the mock-up
 
-- The idle edge of the runners chart shows a small notch wherever a runner was replaced; the mock-up's invented data was smooth.
 - Jobs waiting moves in steps of about a minute and can read "not known" for a stretch.
 - The 7-day axis reads −7 d, −5¼ d, −3½ d, −1¾ d, now: the mock-up's −5 d and −2 d were not where they were drawn.
 - The selector is 360 px wide (330), and describes each host as the hosts table does ("Linux ARM64 Docker · 3 slots").

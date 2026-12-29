@@ -833,7 +833,8 @@ describe("upgrading from 0.8.2 to 0.9.0: migration 10, and a poll that may say m
     expect(activity.hosts[0]).toMatchObject({ reporting: "not_reported", facts: null, workerVersion: "0.8.2", inContact: true });
     expect(activity.hosts[0]!.series.cpu.every((value) => value === null)).toBe(true);
     // What the server itself knows of that host is recorded all the same.
-    expect(activity.hosts[0]!.series.slots.at(-1)).toBe(1);
+    // It has not been enabled, so it is asked to keep no runners: recorded as none, and as in contact — not left empty.
+    expect([activity.hosts[0]!.series.slots.at(-1), activity.hosts[0]!.series.busy.at(-1), activity.hosts[0]!.series.contact.at(-1)]).toEqual([0, 0, 1]);
     expect(activity.minWorker).toBe("0.9.0");
   });
 

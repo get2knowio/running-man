@@ -53,6 +53,7 @@ Anything else → `400 invalid_request`.
 - **`null` means nothing was recorded** — the server was not running, the host was not paired, the host did not report, or (waiting) the server did not know. It never means zero.
 - Shares are rounded to a thousandth; runner counts are averages over the point and so may be fractional in the longer windows.
 - With `after`, the answer has the same shape with `from` moved to the point holding `after` and fewer `points`: a page that has the window asks for the tail and replaces its last point.
+- A host's `slots` is how many runners it is asked to keep (not its maximum, nor a count of its runners): unchanged while a runner is replaced, lower when it is drained or given fewer. `fleet.slots` counts each host for the share of the point it was in contact.
 - Hosts are those currently paired, in the snapshot's order.
 - The answer carries no token, no runner or job name, no repository and no path.
 

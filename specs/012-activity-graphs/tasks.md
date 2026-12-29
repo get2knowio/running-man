@@ -54,6 +54,7 @@
 - [x] T029a Jobs waiting counted across every served repository of every account: already so; a test added (`tests/integration/activity.test.ts`)
 - [x] T029b Runners table "For" column: `jobFrom` on the snapshot's runner (repository, workflow, address — only from what the server already holds); the runner's page, Recent runners, phone (`tests/integration/runner-job-from.test.ts`, `frontend/src/components/RunnerFor.test.tsx`)
 - [x] T029c Found while measuring how soon a group runner's job is known: only the first repository of a group was searched on the pass a runner turned busy; fixed in `src/core/reconciler.ts`, with a test that fails without it
+- [x] T029e Slots are what a host is asked to keep (its offerings' effective capacity), not its maximum nor a count of its runners; the pool's slots count hosts in contact. The room's edge in the runners chart is drawn there, so a replaced runner leaves it flat and a host going quiet, a drain or a lowered target is a step (`src/core/activity.ts`, `src/core/offerings.ts`, `activityModel.ts`; tests in `tests/integration/activity.test.ts` and `activityModel.test.ts`)
 - [x] T029d The stand-in service of the worker's lifecycle tests answered before its first report was written, so a later removal could race it (`worker/lifecycle/remove.test.ts` failed now and then); it now finishes first, with a test
 
 ## Phase 7: Live validation — LIVE VALIDATION PENDING
@@ -81,10 +82,9 @@
 6. **Renumber the migration** if the other feature that plans a migration 10 lands first.
 7. **Keep the job's name** (a column on the job observer's record; GitHub's job list already carries it) so the "For" cell can say workflow and job.
 8. **Jobs waiting reads "not known" while the job observer is behind** — during a burst, when it is most wanted — and moves in one-minute steps. Consider showing the last known count with its age.
-9. **The idle edge of the runners chart notches** for one point whenever a runner is replaced (busy + starting + idle dips below slots between the old runner ending and the new one being counted). True to the record; consider counting a slot being refilled as starting.
-10. **The panel's JavaScript is 10.5 kB gzip against a 10 kB target** (SC-008). Either accept it or load the panel apart from the rest.
-11. **The charts are `role="img"` elements that take arrow keys.** It works with the live region, but a more fitting role should be tried with a screen reader.
-12. **The runners table scrolls sideways on a phone**, as it did before this feature; the "For" column did not change that, but the table deserves a phone layout of its own.
+9. **The panel's JavaScript is 10.5 kB gzip against a 10 kB target** (SC-008). Either accept it or load the panel apart from the rest.
+10. **The charts are `role="img"` elements that take arrow keys.** It works with the live region, but a more fitting role should be tried with a screen reader.
+11. **The runners table scrolls sideways on a phone**, as it did before this feature; the "For" column did not change that, but the table deserves a phone layout of its own.
 
 ## Notes
 

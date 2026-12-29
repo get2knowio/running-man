@@ -33,7 +33,7 @@ import { isSettled, launchGate } from "./reconcile";
 import { AppError, securityEvent, type Core } from "./context";
 import { cancelUnlaunched, endRunner, placeOf, repoName, requestCleanup, retireRegistration, yieldToJob } from "./lifecycle";
 import { errorMessage } from "./log";
-import { hostArch, hostMaximum, isLaunchable, offeringState, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
+import { effectiveOf, hostArch, hostMaximum, isLaunchable, offeringState, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { launchRunner } from "./start";
 import { placeDeferred } from "./listing";
 
@@ -415,8 +415,6 @@ function noteAccess(core: Core, host: Host): void {
 }
 
 /** What one offering may hold: nothing new unless it is known and still offered. */
-const effectiveOf = (state: OfferingState, share: number): number =>
-  isLaunchable(state) ? effectiveCapacity(state.capacity.enabled, state.capacity.target, share) : 0;
 
 /**
  * One pass for one host: lower, launch, retire, confirm, for each of its offerings.

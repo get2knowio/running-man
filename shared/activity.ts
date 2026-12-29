@@ -170,7 +170,9 @@ export interface ActivityHostView {
   } | null;
   /**
    * `contact`: the share of the point the host was in contact, 0 to 1; null where the server kept no record (it was not running).
-   * `slots`, `busy`, `idle`, `starting`: runners, averaged over the point; `busyPeak` the most at once.
+   * `slots`: how many runners the host is asked to keep, averaged over the point — not a count of the runners it has, so a
+   * runner being replaced leaves it as it was; it falls when the host is drained or its targets are lowered.
+   * `busy`, `idle`, `starting`: runners, averaged over the point; `busyPeak` the most at once.
    * `cpu`, `mem`, `disk`: shares 0 to 1, averaged; `cpuPeak`, `memPeak` the highest sample of the point.
    */
   series: Record<"contact" | "slots" | "busy" | "busyPeak" | "idle" | "starting" | "cpu" | "cpuPeak" | "mem" | "memPeak" | "disk", Series>;
@@ -186,7 +188,7 @@ export interface ActivityView {
   generatedAt: number;
   minWorker: string;
   /**
-   * Sums over the hosts, per point; `busyPeak` the most runners busy at once over all hosts (the sum of the hosts' own
+   * Sums over the hosts, per point; `slots` counts only the share of each point a host was in contact; `busyPeak` the most runners busy at once over all hosts (the sum of the hosts' own
    * peaks would overstate it: they need not coincide). `waiting` is jobs queued for self-hosted runners in the served
    * repositories, null where the server did not know.
    */

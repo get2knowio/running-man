@@ -23,7 +23,7 @@ import { getSettings } from "../db/settings";
 import { listServed } from "../db/targets";
 import type { Core } from "./context";
 import { WAITING_HORIZON_MS } from "./demand";
-import { hostMaximum } from "./offerings";
+import { hostWanted } from "./offerings";
 
 const PRUNE_EVERY_MS = 10 * 60_000;
 /** The queue is believed for this long after the jobs of a repository were last listed. */
@@ -83,7 +83,7 @@ export function recordFleetState(core: Core): void {
       const count = (...states: string[]) => own.filter((runner) => states.includes(runner.state)).length;
       addHostState(
         core.db,
-        { hostId: host.id, inContact: isInContact(host, now), slots: hostMaximum(host), busy: count("busy"), idle: count("waiting"), starting: count("requested", "verifying", "starting") },
+        { hostId: host.id, inContact: isInContact(host, now), slots: hostWanted(core.db, host), busy: count("busy"), idle: count("waiting"), starting: count("requested", "verifying", "starting") },
         now
       );
     }
@@ -141,7 +141,9 @@ export function buildActivity(core: Core, window: ActivityWindow, after: number 
         series.busyPeak[i] = row.busyMax;
         series.idle[i] = round(row.idleSum / row.ticks);
         series.starting[i] = round(row.startingSum / row.ticks);
-        for (const name of ["slots", "busy", "idle", "starting"] as const) add(fleet[name], i, series[name][i]!);
+        for (const name of ["busy", "idle", "starting"] as const) add(fleet[name], i, series[name][i]!);
+        // The pool's slots are those of the hosts in contact: a host that has gone quiet keeps none of them filled.
+        add(fleet.slots, i, series.slots[i]! * series.contact[i]!);
       }
       if (row.cpuN > 0) [series.cpu[i], series.cpuPeak[i]] = [round(row.cpuSum / row.cpuN), round(row.cpuMax)];
       if (row.memN > 0) [series.mem[i], series.memPeak[i]] = [round(row.memSum / row.memN), round(row.memMax)];
