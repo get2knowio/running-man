@@ -14,7 +14,9 @@ import type { Move } from "../../shared/allocation";
 import { DEFAULT_MIN } from "../../shared/allocation";
 import { differenceText, groupDifferences, groupName, mergedLimits, type GroupMoveState, type TargetState } from "../../shared/targets";
 import { getAccepted, listAccepted } from "../db/installations";
-import { listActiveRunners, type Runner } from "../db/runners";
+import { appendRunnerEvent } from "../db/events";
+import { getRunner, isTerminal, listActiveRunners, updateRunner, type Runner } from "../db/runners";
+import { ownsRegistration } from "../../shared/reconcile";
 import { getSettings } from "../db/settings";
 import {
   addRepository,
@@ -40,10 +42,11 @@ import {
   type Target,
   type Through,
 } from "../db/targets";
-import { ORG_RUNNERS_PERMISSION, type GitHubRefusal, type ListedRunner, type Place, type RepoInfo, type Where } from "../github/client";
+import { ORG_RUNNERS_PERMISSION, placeKey, type GitHubRefusal, type ListedRunner, type Place, type RepoInfo, type Where } from "../github/client";
 import { createAccessMonitor, type AccessMonitor } from "./access";
 import { AppError, type Core, type CoreDeps, type Bus } from "./context";
-import { LIST_LOG_EVERY_MS, type ListingTrouble } from "./listing";
+import { LIST_LOG_EVERY_MS, listPlace, type ListingTrouble, type PlaceListing } from "./listing";
+import { placeOf, retireRegistration } from "./lifecycle";
 import { errorMessage } from "./log";
 import { createRequestBudget, type RequestBudget } from "./request-budget";
 
@@ -75,6 +78,8 @@ export interface TargetsRuntime {
   checkWarned: Map<string, { at: number; error: string }>;
   /** Requests that change what is served, or a runner group, are applied one at a time. */
   queue: Promise<unknown>;
+  /** When the registrations of a target that is being removed were last asked about (`settleTargets`). */
+  settleAskedAt: Map<string, number>;
 }
 
 export const createTargetsRuntime = (): TargetsRuntime => ({
@@ -88,6 +93,7 @@ export const createTargetsRuntime = (): TargetsRuntime => ({
   listed: new Map(),
   checkWarned: new Map(),
   queue: Promise.resolve(),
+  settleAskedAt: new Map(),
 });
 
 /** One at a time: two requests never decide on the same targets, or create a runner group each for one organization. */
@@ -347,6 +353,14 @@ function stopServing(core: Core, repoId: number, reason: "became_public" | "out_
   core.log.warn("repository_not_served", { repoId, reason });
   const target = getTarget(core.db, served.targetId);
   if (target && !listRepositories(core.db, target.id).length) updateTarget(core.db, target.id, { removeRequestedAt: now });
+  // The primary repository is never left without a target: the cloud switch, the budgets and the heartbeat go on
+  // acting on it, and with no target at all the pool would serve it as if nothing else had ever been set up. Out of
+  // the group, it is a repository served on its own again, as before it joined: its row says what is wrong with it,
+  // nothing is registered for it while that lasts, and it joins a group again only when the operator asks.
+  if (target && getSettings(core.db).repo?.id === repoId) {
+    const own = createRepositoryTarget(core.db, { appRef: target.appRef, installationId: target.installationId, account: target.account, accountType: target.accountType }, { id: repoId, fullName: served.fullName }, "system", now);
+    appendTargetEvent(core.db, own.id, "left_group", now, null, { repoId, from: target.id, reason });
+  }
   core.bus.publish();
 }
 
@@ -402,6 +416,8 @@ export function groupMoveOf(core: Pick<Core, "db" | "cloud">, target: Target): {
   if (!candidates.some((candidate) => candidate.id === target.id)) return null;
   const existing = organizationTarget(core.db, installation.account);
   const group = existing && existing.removeRequestedAt === null && existing.installationId === installation.id ? existing : null;
+  // A group on its way out, or one written through another installation, is not one to join, and none can be created beside it.
+  if (existing && !group) return null;
   if (!group && candidates.length < 2) return null;
   const repositories = candidates.flatMap((candidate) => listRepositories(core.db, candidate.id).map((repo) => repo.fullName));
   const reasons = new Set(candidates.map((candidate) => candidate.fallbackReason));
@@ -625,6 +641,11 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
     }
     // A group is for two repositories or more, or for a repository that is not served yet: one served alone stays as it is.
     if (!repos.length && joining.length < 2) continue;
+    // The organization's earlier group is still on its way out, and an organization has one target at a time: a second
+    // one could not be recorded, and the group created for it at GitHub would be left there with no record of it.
+    if (existing) {
+      throw new AppError(409, "target_removing", `The runner group ${installation.account} had is still on its way out. Try again once its row has gone from the dashboard.`);
+    }
     plans.push({ base, repos, how: "group", existing: null, fallback: null, joining });
   }
   const targetsNeeded = () => plans.reduce((sum, plan) => sum + (plan.how === "extend" ? 0 : plan.how === "group" ? 1 : plan.repos.length), 0);
@@ -779,14 +800,48 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
   return result;
 }
 
+/**
+ * Whether every registration of a target that is being removed, and has no runner left that has not ended, is
+ * recorded as removed. One that is not (GitHub did not answer when its runner ended, or the record is older than
+ * such records) is asked about here, since nothing else would ask again and the row would stay for good: against
+ * the listing of its own place, at most once a minute for each target. Listed: removed there. Not listed: it is gone.
+ * A place GitHub refuses or does not answer for says nothing, and the row waits for it.
+ */
+async function registrationsSettled(core: Core, target: Target): Promise<boolean> {
+  const open = () => core.db.query<{ id: string }, [string]>("SELECT id FROM runners WHERE target_id = ? AND registration_retired IS NOT 1").all(target.id);
+  if (!open().length) return true;
+  const now = core.clock.now();
+  const asked = core.targets.settleAskedAt.get(target.id);
+  if (asked !== undefined && now - asked < GROUP_WATCH_MS) return false;
+  core.targets.settleAskedAt.set(target.id, now);
+  const listings = new Map<string, PlaceListing>();
+  for (const { id } of open()) {
+    const runner = getRunner(core.db, id);
+    if (!runner || !isTerminal(runner.state)) return false;
+    const place = placeOf(core, runner);
+    const key = placeKey(place);
+    if (!listings.has(key)) listings.set(key, await listPlace(core, place));
+    const listing = listings.get(key)!;
+    // What changed since the listing was asked for, the next one tells.
+    if (!listing.ok || runner.updatedAt > listing.at) continue;
+    const record = { name: runner.name, githubRunnerId: runner.githubRunnerId, claimed: runner.launchClaimedAt !== null };
+    if (listing.runners.some((entry) => ownsRegistration(entry, [record]) !== null)) {
+      await retireRegistration(core, id);
+      continue;
+    }
+    updateRunner(core.db, id, { registrationRetired: true }, core.clock.now());
+    appendRunnerEvent(core.db, id, "cleanup_registration", core.clock.now(), { retired: true, reason: "not_listed" });
+  }
+  return !open().length;
+}
+
 /** Targets being removed go once nothing of theirs is left; an organization's group is deleted with them. */
 export async function settleTargets(core: Core): Promise<void> {
   const active = listActiveRunners(core.db);
   for (const target of listTargets(core.db)) {
     if (target.removeRequestedAt === null) continue;
     if (active.some((runner) => runner.targetId === target.id)) continue;
-    const unretired = core.db.query("SELECT 1 FROM runners WHERE target_id = ? AND registration_retired IS NOT 1 LIMIT 1").get(target.id);
-    if (unretired) continue;
+    if (!(await registrationsSettled(core, target))) continue;
     if (target.kind === "organization" && target.runnerGroupId !== null) {
       const deleted = await core.github.deleteRunnerGroup(target.installationId, target.account, target.runnerGroupId);
       // Not being able to delete it leaves an empty group nobody can use: said, and not waited for beyond ten minutes.
@@ -798,6 +853,7 @@ export async function settleTargets(core: Core): Promise<void> {
     core.targets.monitors.delete(target.id);
     core.targets.groupReadAt.delete(target.id);
     core.targets.checkWarned.delete(target.id);
+    core.targets.settleAskedAt.delete(target.id);
     core.bus.publish();
   }
 }
