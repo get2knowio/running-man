@@ -12,8 +12,8 @@ import { join } from "path";
 import { LIFECYCLE, type ReasonCode, type RollbackCause } from "../../shared/lifecycle";
 import type { InstallReport } from "../../shared/protocol";
 import { isLoopbackUrl } from "../../shared/protocol";
-import { assetFor, isReleaseVersion, isSha256 } from "../../shared/release";
-import { VERSION } from "../../shared/version";
+import { assetFor, isReleaseVersion, isSha256, SUMS_FILE } from "../../shared/release";
+import { compareVersions, VERSION } from "../../shared/version";
 import { createWorkerClient, WorkerApiError } from "../client";
 import { loadCredential } from "../credential";
 import { createDocker, parseContainerList } from "../docker";
@@ -23,8 +23,8 @@ import { plistPath } from "../service";
 import { systemPaths } from "../service-systemd";
 import { directory, readJson, writePrivate } from "../state";
 import { discardStaging, installedVersions, PROGRAM, point, pointed, promote, prune, readInstall, stage, stagingDir } from "./layout";
-import { directorySource, fetchVerified, httpSource, ReleaseRefusal } from "./release";
-import { createReporter } from "./report";
+import { directorySource, httpSource, ReleaseRefusal, verify } from "./release";
+import { createReporter, type Reporter } from "./report";
 import { measureMachine, programRootOf } from "./setup";
 
 export interface UpdateRecord {
@@ -37,12 +37,14 @@ export interface UpdateRecord {
   starts: number;
   cause?: RollbackCause;
   endedAt?: number;
+  /** The server has been told how it ended (increment B). */
+  reported?: boolean;
 }
 
 const updatePath = (home: string) => join(directory(home), "update.json");
 const restartPath = (home: string) => join(directory(home), "restart-request.json");
 export const readUpdate = (home: string) => readJson<UpdateRecord>(updatePath(home)).catch(() => null);
-const writeUpdate = (home: string, record: UpdateRecord) => writePrivate(home, updatePath(home), record);
+export const writeUpdate = (home: string, record: UpdateRecord) => writePrivate(home, updatePath(home), record);
 
 /** The running service is asked to end with an error, so that its service manager starts it again on `current`. */
 export const requestRestart = (home: string, at: number) => writePrivate(home, restartPath(home), { at });
@@ -87,11 +89,35 @@ export interface UpdateOptions {
   json: boolean;
 }
 
-/** U1 to U7. U8 or U9 follows in the service, after its restart. */
-export async function update(io: Io, platform: Platform, options: UpdateOptions): Promise<number> {
-  const report = createReporter("update", io.out, options.json);
+/** A version that was fetched, verified, tried once and waits in its staging directory (U1 to U4 done). */
+export interface Prepared {
+  root: string;
+  running: string;
+  target: string;
+}
+
+export interface PrepareOptions {
+  to?: string;
+  sha256?: string;
+  from?: string;
+  /**
+   * The instruction came from the server (increment B). Then a version and a checksum are both required; the
+   * release is the project's and nothing else — no other base is read from anywhere — and an older version is
+   * refused unless it was asked for as one.
+   */
+  remote?: { downgrade: boolean };
+  /** Told as each part begins, for whoever shows progress. Never part of the records. */
+  onPhase?: (phase: "fetching" | "verifying") => void;
+  /** Asked between the parts: a prepare that was cancelled stops there and removes what it staged. */
+  cancelled?: () => boolean;
+}
+
+/**
+ * U1 to U4: able, fetch, verify, self-test. Nothing that runs has changed when it returns: the version waits in
+ * its staging directory. Null when a step refused or failed, which the reporter then holds; the staging is gone.
+ */
+export async function prepareUpdate(io: Io, platform: Platform, options: PrepareOptions, report: Reporter): Promise<Prepared | null> {
   const root = programRootOf(platform, io);
-  const sleep = io.sleep ?? Bun.sleep;
   /** The version being staged, once it is known to be one: the only name a staging directory is ever removed by. */
   let staging: string | null = null;
   try {
@@ -99,17 +125,18 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
     const ability = await installReport(io, platform);
     if (!ability.selfUpdate) {
       report.refuse("able", ability.reason as ReasonCode, { path: root, owner: "another user" });
-      return report.exitCode();
+      return null;
     }
     const pending = await readUpdate(io.home);
     if (pending?.state === "switched") {
       report.refuse("able", "update_in_progress", { version: pending.to });
-      return report.exitCode();
+      return null;
     }
     const running = (await pointed(root, "current"))!;
     let target = options.to;
     let expected = options.sha256;
     let asked = "";
+    if (options.remote && (target === undefined || expected === undefined)) throw new Error("An update asked for by the server names a version and a checksum.");
     if (target === undefined) {
       // The server's version, and the checksum the server was built with for this machine's worker.
       const credential = await loadCredential(io.home, io.runner);
@@ -128,7 +155,12 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
     if (expected !== undefined && !isSha256(expected)) throw new Error("`--sha256` is the 64 hexadecimal digits of the worker's SHA-256.");
     if (target === running) {
       report.refuse("able", "already_current", { version: running });
-      return report.exitCode();
+      return null;
+    }
+    // Told by the server to go back, without it having been asked for as going back: not done.
+    if (options.remote && !options.remote.downgrade && compareVersions(target, running) === -1) {
+      report.refuse("able", "downgrade_refused", { running, version: target });
+      return null;
     }
     report.step("able", "done", `from ${running} to ${target}${asked}`);
 
@@ -136,23 +168,27 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
     const choice = assetFor(await measureMachine(io));
     if ("refused" in choice) {
       report.refuse("fetch", "cpu_too_old", { model: "this machine", flags: choice.lacks?.join(", ") });
-      return report.exitCode();
+      return null;
     }
     // Another base is only ever the choice of whoever types this command, in its own environment: it is not
     // remembered by setup, not read from a file, and never named by the server. It is said before anything is fetched.
-    const base = io.env.RUNNING_MAN_RELEASE_BASE?.trim() || undefined;
+    // An update the server asked for reads none: it is fetched from the project's release.
+    const base = options.remote ? undefined : io.env.RUNNING_MAN_RELEASE_BASE?.trim() || undefined;
     if (base && !options.from) report.note(`Fetching from ${base}, as RUNNING_MAN_RELEASE_BASE says, not from the project's release.`);
-    const source = options.from ? directorySource(options.from, target) : httpSource(target, { base, fetch: io.fetch });
+    const source = options.from && !options.remote ? directorySource(options.from, target) : httpSource(target, { base, fetch: io.fetch });
     let fetched;
     try {
-      fetched = await fetchVerified(source, choice.asset, target, { sha256: expected });
+      options.onPhase?.("fetching");
+      const [sums, bytes] = [new TextDecoder().decode(await source.read(SUMS_FILE)), await source.read(choice.asset)];
+      options.onPhase?.("verifying");
+      fetched = { bytes, sha256: verify(choice.asset, bytes, sums, target, { sha256: expected }) };
     } catch (error) {
       if (!(error instanceof ReleaseRefusal)) throw error;
       // The contract reports a download and a checksum as two steps; which one refused says which.
       const verifying = ["server_checksum_mismatch", "checksum_mismatch", "checksum_missing"].includes(error.code);
       if (verifying) report.step("fetch", "done", `${choice.asset} and SHA256SUMS of v${target} from ${source.from}`);
       report.refuse(verifying ? "verify" : "fetch", error.code, error.measured);
-      return report.exitCode();
+      return null;
     }
     const staged = await stage(root, target);
     try {
@@ -162,7 +198,7 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
       await discardStaging(root);
       if ((error as NodeJS.ErrnoException).code !== "ENOSPC") throw error;
       report.refuse("fetch", "no_space", { path: root });
-      return report.exitCode();
+      return null;
     }
     report.step("fetch", "done", `${choice.asset} and SHA256SUMS of v${target} from ${source.from}`);
     report.step(
@@ -172,6 +208,10 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
         ? `${choice.asset} matches SHA256SUMS of v${target}. No expected checksum was given, so it was checked against the release only`
         : `${choice.asset} matches SHA256SUMS of v${target} and the expected checksum`
     );
+    if (options.cancelled?.()) {
+      await discardStaging(root);
+      return null;
+    }
 
     // U4: the staged worker, run once by this one.
     const tested = await io.runner.run([join(staged, PROGRAM), "update", "selftest", "--expect", target]);
@@ -180,9 +220,39 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
       const code = (["wrong_version", "credential_unreadable", "refused_by_server", "server_unreachable"] as const).find((known) => said.startsWith(known));
       await discardStaging(root);
       report.refuse("selftest", code ?? "not_runnable", { message: (tested.stderr.trim() || said || `exit code ${tested.exitCode}`).split("\n").at(-1), actual: said.split(" ")[1], expected: target, url: "the server" });
-      return report.exitCode();
+      return null;
     }
     report.step("selftest", "done", `${target} runs here, reads the pairing and is accepted by the server`);
+    return { root, running, target };
+  } catch (error) {
+    if (staging !== null) await rm(stagingDir(root, staging), { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * U6 and U7: the staged version takes its place and the service is asked to start again on it. From here the
+ * update is undone, not cancelled. The service itself ends only at a contact at which it holds no runner.
+ */
+export async function switchUpdate(io: Io, prepared: Prepared, id: string, report: Reporter): Promise<void> {
+  const { root, running, target } = prepared;
+  await writeUpdate(io.home, { id, from: running, to: target, state: "switched", switchedAt: now(io), starts: 0 });
+  await promote(root, target);
+  await point(root, "current", target);
+  report.step("switch", "done", `current is ${target}; ${running} is kept as known-good`);
+  await requestRestart(io.home, now(io));
+  report.step("restart", "done", "the service was asked to start again on the new version");
+}
+
+/** U1 to U7. U8 or U9 follows in the service, after its restart. */
+export async function update(io: Io, platform: Platform, options: UpdateOptions): Promise<number> {
+  const report = createReporter("update", io.out, options.json);
+  const sleep = io.sleep ?? Bun.sleep;
+  let prepared: Prepared | null = null;
+  try {
+    prepared = await prepareUpdate(io, platform, { to: options.to, sha256: options.sha256, from: options.from }, report);
+    if (!prepared) return report.exitCode();
+    const { root } = prepared;
 
     // U5: no runner held.
     const docker = createDocker(io.runner);
@@ -201,20 +271,13 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
     }
     report.step("quiesce", "done", "the host holds no runner");
 
-    // U6: the switch. From here it is undone, not cancelled.
-    await writeUpdate(io.home, { id: `local_${now(io).toString(36)}`, from: running, to: target, state: "switched", switchedAt: now(io), starts: 0 });
-    await promote(root, target);
-    await point(root, "current", target);
-    report.step("switch", "done", `current is ${target}; ${running} is kept as known-good`);
-
-    // U7: the service ends itself with an error at its next contact, and is started again on `current`.
-    await requestRestart(io.home, now(io));
-    report.step("restart", "done", "the service was asked to start again on the new version");
+    // U6, U7: the switch, and the service ends itself with an error at its next contact, to be started again on `current`.
+    await switchUpdate(io, prepared, `local_${now(io).toString(36)}`, report);
     report.note("It starts again at its next contact with the server, and not while it holds a runner: no runner is ended for it.");
     report.note("It is confirmed at its first accepted contact with the server, or put back. `running-man-worker update status` says which.");
     return report.exitCode();
   } catch (error) {
-    if (staging !== null) await rm(stagingDir(root, staging), { recursive: true, force: true }).catch(() => {});
+    if (prepared) await rm(stagingDir(prepared.root, prepared.target), { recursive: true, force: true }).catch(() => {});
     io.err(message(error));
     return 1;
   }

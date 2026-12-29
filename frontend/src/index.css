@@ -175,6 +175,7 @@ h1.card-title { font-size: 15px; }
 .message-warning { color: #3a2a00; background: #fde68a; border-color: #d4a106; }
 .message-warning::before { content: "\26A0\FE0E"; margin-right: 6px; font-weight: 700; }
 .message-info { color: #1d2f7d; background: var(--info-bg); border-color: #bfcaf1; }
+.message-success { color: #14532d; background: var(--success-bg); border-color: #a9d3b8; }
 .message-flush { margin: 0; }
 .message p + p { margin-top: 2px; }
 .message-warning > p:first-child { display: inline; }
@@ -194,7 +195,7 @@ h1.card-title { font-size: 15px; }
 
 /* ── Hosts: one row each, the rest on demand ───────────────────────────────── */
 .host-table { container: hosts / inline-size; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
-.host-cols, .host-row { --cols: 12px minmax(100px, .8fr) minmax(160px, 2fr) minmax(96px, .7fr) minmax(180px, .8fr) 108px 100px 44px minmax(88px, .8fr); display: grid; grid-template-columns: var(--cols); column-gap: 12px; align-items: center; padding: 0 12px; }
+.host-cols, .host-row { --cols: 12px minmax(100px, .8fr) minmax(160px, 2fr) minmax(96px, .7fr) minmax(180px, .8fr) 108px 100px 96px minmax(88px, .8fr); display: grid; grid-template-columns: var(--cols); column-gap: 12px; align-items: center; padding: 0 12px; }
 .host-cols { min-height: 26px; color: var(--muted); background: var(--surface-2); border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; font-size: 11.5px; font-weight: 550; }
 .host-card + .host-card { border-top: 1px solid var(--line-2); }
 .host-row { min-height: 36px; cursor: pointer; list-style: none; font-size: 12.5px; }
@@ -222,6 +223,34 @@ details[open] > .host-row { background: var(--surface-2); border-bottom: 1px sol
 .host-contact-lost { color: var(--danger); font-weight: 600; }
 .host-contact-lost::before { background: transparent; box-shadow: inset 0 0 0 2px var(--danger); }
 .host-worker-behind { color: var(--warning); font-weight: 650; }
+.host-attention-info { color: var(--info); }
+
+/* ── A worker's version against the server's, and its update from here ─────── */
+/* A chip says one word about a version. No dot: the dot is a runner's state. */
+.chip { display: inline-block; padding: 0 5px; border-radius: 3px; font-size: 10.5px; font-weight: 650; line-height: 1.5; letter-spacing: .01em; white-space: nowrap; vertical-align: 1px; }
+.chip-warning { color: var(--warning); background: var(--warning-bg); }
+.chip-danger { color: var(--danger); background: var(--danger-bg); }
+.chip-info { color: var(--info); background: var(--info-bg); }
+.chip-muted { color: #4d5562; background: #e9ecf0; }
+.worker-update { padding-top: 8px; border-top: 1px solid var(--line-2); }
+.worker-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; font-size: 12.5px; }
+.update-progress { display: grid; gap: 4px; justify-items: start; max-width: 96ch; }
+.update-progress p, .update-run p { margin: 0; }
+.update-progress .inline-actions .button, .update-run .button { margin-top: 2px; }
+.update-who { font-size: 11.5px; opacity: .85; }
+.update-advice { white-space: pre-line; }
+.update-cannot { display: grid; gap: 4px; max-width: 96ch; font-size: 12px; color: var(--ink-2); }
+.update-cannot p { margin: 0; }
+.by-hand { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.by-hand > .command { flex: 1 1 auto; min-width: 0; padding: 5px 8px; overflow-wrap: anywhere; }
+.by-hand > .button { flex: none; margin-top: 0; }
+.update-run { display: grid; gap: 4px; justify-items: start; }
+.choice-list, .plan-list { display: grid; gap: 4px; margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 12px; }
+.choice-list { list-style: disc; }
+ol.plan-list { list-style: decimal; }
+ul.plan-list { list-style: disc; }
+.plan-list .by-hand { margin-top: 3px; }
+.section-wide { flex: 1 0 100%; }
 
 /*
  * The slots of a host as one meter: a single rounded track of joined segments, one for each slot — at work, ready,

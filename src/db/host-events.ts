@@ -24,7 +24,18 @@ export type HostEventType =
   | "extra_labels_changed"
   // The host's own `remove` asked to be drained, and was unpaired (009).
   | "leaving"
-  | "left";
+  | "left"
+  // An update of the host's worker asked for in the dashboard (009 increment B): who asked, for which version, how it went.
+  | "update_requested"
+  | "update_hold"
+  | "update_prepared"
+  | "update_waiting"
+  | "update_applying"
+  | "update_not_returned"
+  | "update_done"
+  | "update_failed"
+  | "update_rolled_back"
+  | "update_cancelled";
 
 export interface HostEvent {
   id: number;

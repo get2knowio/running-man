@@ -79,6 +79,13 @@
     "template": "The new worker could not read the pairing.",
     "placeholders": []
   },
+  "downgrade_refused": {
+    "template": "This host runs <running>, and <version> is older. An older version is installed only when it is asked for as one.",
+    "placeholders": [
+      "running",
+      "version"
+    ]
+  },
   "download_failed": {
     "template": "Could not download <asset>: <message>.",
     "placeholders": [

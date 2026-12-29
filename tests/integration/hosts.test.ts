@@ -818,7 +818,8 @@ describe("a 0.5.0 worker against this server (FR-017)", () => {
       os: null,
       name: hostDescription.displayName,
       deploymentLabel: "running-man-mac",
-      worker: { version: "0.5.0", supported: true, match: false },
+      // Since 009 increment B: an old worker is behind, says nothing of how it is installed, and cannot be updated from here.
+      worker: { version: "0.5.0", supported: true, match: false, relation: "behind", selfUpdate: expect.objectContaining({ able: false, reason: "worker_too_old" }), install: null, update: null },
     });
     expect(host.offerings.map((o) => [o.offering, o.source, o.known])).toEqual([[LINUX_ARM64, "implied", true]]);
     expect(h.github.jitCalls[0]!.labels).toEqual(["self-hosted", "linux", "ARM64", "docker-container", "running-man-mac"]);

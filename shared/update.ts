@@ -1,0 +1,183 @@
+/**
+ * An update of a host's worker asked for in the dashboard (009 increment B): the instruction a worker is
+ * given, what it says back, and the words for each state. The server says which version and which
+ * checksum; the worker fetches the program from the project's release itself. Nothing here holds, or can
+ * hold, an address.
+ */
+import { isReleaseVersion, isSha256 } from "./release";
+
+/** The version of the instruction a worker says it understands (`install.remoteUpdate`). A worker that says none is never sent one. */
+export const REMOTE_UPDATE = 1;
+
+export const UPDATE_ID = /^upd_[A-Za-z0-9_-]{6,40}$/;
+/** An update typed on the machine reports under an identifier of its own. */
+export const LOCAL_UPDATE_ID = /^local_[a-z0-9]{1,20}$/;
+
+export type UpdateAction = "prepare" | "apply" | "cancel";
+
+/** What a poll may be answered with. No address, no program, no script: a version and a checksum. */
+export interface UpdateInstruction {
+  command: "update";
+  updateId: string;
+  action: UpdateAction;
+  /** MAJOR.MINOR.PATCH: the server's own version. */
+  version: string;
+  /** The SHA-256 the server was built with for the asset this host said it takes. Required besides the release's own. */
+  sha256: string;
+  /** Present and true only when the operator confirmed going to an older version. */
+  downgrade?: boolean;
+}
+
+/** Null for anything that is not a whole instruction: it is then not acted on, and reported. */
+export function parseUpdateInstruction(input: unknown): UpdateInstruction | null {
+  if (typeof input !== "object" || input === null) return null;
+  const value = input as Record<string, unknown>;
+  if (value.command !== "update" || typeof value.updateId !== "string" || !UPDATE_ID.test(value.updateId)) return null;
+  if (value.action !== "prepare" && value.action !== "apply" && value.action !== "cancel") return null;
+  if (!isReleaseVersion(value.version) || !isSha256(value.sha256)) return null;
+  return { command: "update", updateId: value.updateId, action: value.action, version: value.version, sha256: value.sha256, ...(value.downgrade === true ? { downgrade: true } : {}) };
+}
+
+/** What the worker is doing with an update, between the states the server keeps. */
+export const UPDATE_PHASES = ["fetching", "verifying", "installing", "restarting"] as const;
+export type UpdatePhase = (typeof UPDATE_PHASES)[number];
+
+export const ROLLBACK_CAUSE_NAMES = ["did_not_start", "no_contact", "credential_unreadable", "refused_by_server", "by_hand"] as const;
+
+/** What a worker says about an update (`POST /worker/v1/updates/:id/events`). */
+export type UpdateEvent =
+  | { type: "progress"; phase: UpdatePhase }
+  | { type: "prepared" }
+  | { type: "prepare_failed"; code: string; detail?: string }
+  | { type: "apply_refused"; code: "busy" | "not_prepared"; runners?: number }
+  | { type: "cancelled" }
+  | { type: "confirmed"; version: string }
+  | { type: "rolled_back"; cause: (typeof ROLLBACK_CAUSE_NAMES)[number]; from: string; to: string };
+
+const CODE = /^[a-z][a-z0-9_]{0,59}$/;
+export const UPDATE_DETAIL_MAX = 300;
+
+export function parseUpdateEvent(body: Record<string, unknown>): UpdateEvent | null {
+  switch (body.type) {
+    case "progress":
+      return (UPDATE_PHASES as readonly unknown[]).includes(body.phase) ? { type: "progress", phase: body.phase as UpdatePhase } : null;
+    case "prepared":
+    case "cancelled":
+      return { type: body.type };
+    case "prepare_failed":
+      if (typeof body.code !== "string" || !CODE.test(body.code)) return null;
+      return { type: "prepare_failed", code: body.code, ...(typeof body.detail === "string" ? { detail: body.detail.slice(0, UPDATE_DETAIL_MAX) } : {}) };
+    case "apply_refused":
+      if (body.code !== "busy" && body.code !== "not_prepared") return null;
+      return { type: "apply_refused", code: body.code, ...(Number.isInteger(body.runners) && (body.runners as number) >= 0 ? { runners: Math.min(body.runners as number, 64) } : {}) };
+    case "confirmed":
+      return isReleaseVersion(body.version) ? { type: "confirmed", version: body.version } : null;
+    case "rolled_back": {
+      const cause = ROLLBACK_CAUSE_NAMES.find((known) => known === body.cause);
+      return cause && isReleaseVersion(body.from) && isReleaseVersion(body.to) ? { type: "rolled_back", cause, from: body.from, to: body.to } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** The states of an update as the server keeps them (data-model.md). */
+export const UPDATE_STATES = ["queued", "requested", "preparing", "waiting", "applying", "not_returned", "done", "failed", "rolled_back", "cancelled", "skipped"] as const;
+export type UpdateState = (typeof UPDATE_STATES)[number];
+export const UPDATE_IN_FLIGHT: readonly UpdateState[] = ["requested", "preparing", "waiting", "applying", "not_returned"];
+export const isUpdateInFlight = (state: UpdateState): boolean => UPDATE_IN_FLIGHT.includes(state);
+
+/** A worker that has not said it prepared within this long is given up on; the host was never held. */
+export const PREPARE_DEADLINE_MS = 15 * 60_000;
+/** A worker told to switch that has not been heard of as the new version within this long is shown as not returned. */
+export const RETURN_DEADLINE_MS = 15 * 60_000;
+
+/** Why a host cannot be updated from the dashboard, in the order asked. */
+export type CannotUpdate =
+  | "built_in"
+  | "worker_too_old"
+  | "not_from_dashboard"
+  | "layout_not_managed"
+  | "service_not_managed"
+  | "program_not_writable"
+  | "no_checksum"
+  | "asset_unknown";
+
+/** Where the managed program lives on each kind of host: said in a command, never read from a host's report. */
+const ROOTS = { linux: "/opt/running-man", darwin: "~/Library/Application\\ Support/running-man" } as const;
+
+/**
+ * The one line to type on the machine for each reason. A Linux host's worker runs as a user of its own,
+ * which has no administrator rights: where the worker lacks a right, the line is one its administrator types.
+ */
+export function byHandCommand(reason: CannotUpdate, os: "linux" | "darwin" | null, version: string, setupLine: { linux: string; macos: string } | null): string | null {
+  const linux = os === "linux";
+  switch (reason) {
+    case "built_in":
+      return null;
+    case "worker_too_old":
+    case "layout_not_managed":
+    case "service_not_managed":
+      // The setup command adopts a pairing made by hand: it installs the service and the managed layout and keeps the pairing.
+      return setupLine ? (linux ? setupLine.linux : setupLine.macos) : null;
+    case "program_not_writable":
+      return linux ? `sudo chown -R running-man: ${ROOTS.linux}` : `sudo chown -R "$(id -un)" ${ROOTS.darwin}`;
+    case "not_from_dashboard":
+    case "no_checksum":
+    case "asset_unknown":
+      return linux ? `sudo -u running-man running-man-worker update --to ${version}` : `running-man-worker update --to ${version}`;
+  }
+}
+
+export const CANNOT_UPDATE: Record<CannotUpdate, (version: string) => string> = {
+  built_in: () => "This host is part of the server's own deployment and moves with it.",
+  worker_too_old: () => "This worker is too old to be updated from here: a worker before 0.8.0 has no update command. Run the setup command once on the machine; it keeps the pairing.",
+  not_from_dashboard: () => "This worker can update itself but does not take the instruction from the dashboard yet. Update it once on the machine; after that it can be updated from here.",
+  layout_not_managed: () => "This worker was installed by hand, so it cannot replace itself. Run the setup command once on the machine; it keeps the pairing.",
+  service_not_managed: () => "This worker's service was installed by hand, so it cannot restart itself on a new version. Run the setup command once on the machine; it keeps the pairing.",
+  program_not_writable: () => "The worker cannot replace its own program: the directory it is installed in belongs to another user. The worker has no administrator rights and is given none. On the machine, an administrator runs this once.",
+  no_checksum: () => "This server was not built from a release, so it has no checksum to state for a worker, and without one it asks no host to update. The host can still be updated on the machine.",
+  asset_unknown: () => "This server's release has no checksum for the worker this machine takes, so it cannot ask for the update. The host can still be updated on the machine.",
+};
+
+/** What the dashboard says for each cause of a failure a worker or the server reports; anything else is shown as its code. */
+export const UPDATE_FAILURES: Record<string, string> = {
+  server_checksum_mismatch: "The worker it downloaded is not the one this server was built with. Nothing was installed.",
+  checksum_mismatch: "The worker it downloaded does not match the release's own checksums. Nothing was installed.",
+  checksum_missing: "The release's checksums do not list the worker this machine takes. Nothing was installed.",
+  release_not_found: "There is no such release to download. Nothing was installed.",
+  asset_missing: "The release has no worker for this machine. Nothing was installed.",
+  download_failed: "The host could not download the worker from the project's release. Nothing was installed.",
+  no_route_to_release: "The host cannot reach GitHub's release downloads. Nothing was installed.",
+  no_space: "The host has no room for the new version. Nothing was installed.",
+  not_runnable: "The verified worker does not run on this machine. Nothing was installed.",
+  wrong_version: "The downloaded worker says it is another version. Nothing was installed.",
+  credential_unreadable: "The new worker could not read the pairing.",
+  refused_by_server: "The server did not accept the new worker.",
+  server_unreachable: "The new worker could not reach the server when it was tried. Nothing was installed.",
+  downgrade_refused: "The worker refused to go to an older version that was not asked for as one.",
+  update_in_progress: "Another update is in progress on the host.",
+  already_current: "The host already runs this version.",
+  layout_not_managed: CANNOT_UPDATE.layout_not_managed(""),
+  service_not_managed: CANNOT_UPDATE.service_not_managed(""),
+  program_not_writable: CANNOT_UPDATE.program_not_writable(""),
+  cpu_too_old: "This machine's processor cannot run the worker of that release.",
+  invalid_instruction: "The worker did not accept the instruction as a version and a checksum.",
+  not_prepared: "The host no longer has the version it had prepared (its worker started again in between). Nothing was installed. Ask again.",
+  prepare_timeout: "The host did not say within 15 minutes that it had prepared the version. It was never held.",
+  did_not_start: "The new worker did not start, so the previous version was put back.",
+  no_contact: "The new worker had no accepted contact with the server in time, so the previous version was put back.",
+  by_hand: "The previous version was put back on the machine.",
+  host_removed: "The host was unpaired or revoked.",
+  run_stopped: "The update of all hosts stopped before this one.",
+  run_cancelled: "The update of all hosts was cancelled before this one.",
+  out_of_contact: "The host was not in contact when its turn came.",
+};
+
+export const updateFailure = (code: string | null): string => (code && UPDATE_FAILURES[code]) || (code ? `It failed: ${code.replaceAll("_", " ")}.` : "It failed.");
+
+/** What to look at on a host that did not come back. */
+export const notReturnedAdvice = (os: "linux" | "darwin" | null): string =>
+  os === "linux"
+    ? "On the machine: `sudo -u running-man running-man-worker update status` says which version runs and why; `systemctl status running-man-worker` says whether the service is up. The previous version is kept on the machine and is put back by itself if the new one does not start."
+    : "On the machine: `running-man-worker update status` says which version runs and why; `running-man-worker service status` says whether the service is up. The previous version is kept on the machine and is put back by itself if the new one does not start.";

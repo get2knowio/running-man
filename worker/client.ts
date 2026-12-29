@@ -1,5 +1,6 @@
 /** HTTPS client for /worker/v1. Outbound only; refuses plaintext except flagged loopback. */
 import { VERSION } from "../shared/version";
+import type { UpdateEvent } from "../shared/update";
 import {
   isSecureServerUrl,
   WORKER_VERSION_HEADER,
@@ -92,6 +93,8 @@ export function createWorkerClient(options: ClientOptions) {
     checks: (request: ChecksRequest) => post<void>("/checks", request),
     claim: (runnerId: string, request: ClaimRequest) =>
       post<ClaimResponse>(`/runners/${encodeURIComponent(runnerId)}/claim`, request),
+    /** What this worker says about an update of itself (009 increment B). */
+    updateEvent: (updateId: string, event: UpdateEvent) => post<{ ok: true }>(`/updates/${encodeURIComponent(updateId)}/events`, event),
     report: (runnerId: string, report: RunnerEventReport) =>
       post<void>(`/runners/${encodeURIComponent(runnerId)}/events`, report),
   };

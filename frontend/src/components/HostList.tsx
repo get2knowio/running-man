@@ -3,6 +3,7 @@ import { useAppState } from '../context/appStateStore'
 import HostCard from './HostCard'
 import More from './More'
 import PairDialog from './PairDialog'
+import { UpdateAllButton, UpdateRunBanner } from './UpdateAll'
 
 /** Every host that has registered, in the order they were paired: one row each. A host exists here only because an operator paired it. */
 export default function HostList() {
@@ -30,8 +31,9 @@ export default function HostList() {
         <h2 id="hosts-title" className="section-heading">
           {hosts.length === 0 ? 'Nothing has registered yet' : `${hosts.length} ${hosts.length === 1 ? 'host' : 'hosts'} registered`}
         </h2>
-        {hosts.length > 0 && pairButton}
+        {hosts.length > 0 && <div className="inline-actions"><UpdateAllButton />{pairButton}</div>}
       </div>
+      {snapshot.updateRun && <UpdateRunBanner run={snapshot.updateRun} />}
       {full && <p id="pair-blocked" className="message message-warning message-flush">This server manages at most {pool.hostCeiling} hosts. Unpair or revoke one to pair another.</p>}
       {hosts.length === 0 && (
         <div className="card">

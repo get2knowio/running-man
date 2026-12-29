@@ -72,7 +72,18 @@ describe("snapshot", () => {
       const snapshot = singleHostView(buildSnapshot(h.core, "a"));
       return { server: snapshot.versions.server, ...snapshot.host!.worker };
     };
-    expect(versions()).toEqual({ server: VERSION, version: "0.4.0", match: false, supported: true });
+    // Since 009 increment B the same block says how the worker stands to the server and whether it can be updated from here:
+    // one that does not say how it is installed is too old for that, and nothing is in progress.
+    expect(versions()).toEqual({
+      server: VERSION,
+      version: "0.4.0",
+      match: false,
+      supported: true,
+      relation: "behind",
+      selfUpdate: expect.objectContaining({ able: false, reason: "worker_too_old" }),
+      install: null,
+      update: null,
+    });
     await h.worker("/poll", { workerVersion: VERSION }, token);
     expect(versions()).toMatchObject({ version: VERSION, match: true, supported: true });
     await h.worker("/poll", { workerVersion: "0.3.0" }, token);

@@ -69,6 +69,11 @@ export interface LoopDeps {
   onIsolation?: (isolation: Isolation) => void | Promise<void>;
   /** How this worker is installed, told to the server at each contact (009). */
   install?: InstallReport;
+  /**
+   * A poll answered with `update` (009 increment B): handed on as it came, with a way to ask how many runners this
+   * machine holds or is starting now. Absent: this worker acts on no such instruction, and says so by not claiming to.
+   */
+  onUpdate?: (command: unknown, held: () => Promise<number | null>) => void | Promise<void>;
   /** A runner image this worker verified for use, by id: what removal of the host later takes away. */
   onImage?: (imageId: string) => void | Promise<void>;
   /** The machine owner's limit, read before every poll and every start. */
@@ -883,6 +888,13 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return count;
   }
 
+  /** As `runningNow`, and counting a runner that is being started and has not ended: none of either may be lost to an update. */
+  async function heldNow(): Promise<number | null> {
+    const up = await runningNow();
+    if (up === null) return null;
+    return Math.max(up, [...launches.values()].filter((launch) => !launch.released).length);
+  }
+
   /** At most every 30 seconds; observations only, the server decides. */
   async function engine(): Promise<EngineReport | undefined> {
     const at = now();
@@ -1036,6 +1048,11 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
           break;
         case "cleanup":
           if (RUNNER_ID_PATTERN.test(command.runnerId)) await cleanUpAfter(command.runnerId);
+          break;
+        case "update":
+          // Never while a runner would be lost: the handler asks, and switches only when the answer is none.
+          await deps.onUpdate?.(command, heldNow);
+          await sleep(Math.min(delayMs, 250), AbortSignal.any([signal, interrupt.signal]));
           break;
         case "none":
         default:

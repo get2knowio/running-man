@@ -11,6 +11,7 @@ import { ACTIVITY_WINDOWS, type ActivityWindow } from "../../shared/activity";
 import { retryCleanup, stopRunner } from "../core/start";
 import { setDesired, setHostDraining } from "../core/capacity";
 import { readManifest, setupOffer } from "../core/setup-command";
+import { cancelRun, cancelUpdate, dismissUpdate, holdForUpdate, planRun, requestUpdate, startRun } from "../core/update";
 import { isLaunchable, offeringState, offeringStates } from "../core/offerings";
 import { buildEvidence, buildPoolEvidence, buildQualificationEvidence } from "../core/evidence";
 import { retryHeartbeat, setHeartbeat } from "../core/heartbeat";
@@ -455,6 +456,46 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   api.post("/heartbeat/retry", async (c) => {
     await retryHeartbeat(core);
     return c.json(snapshot(c.get("session").userId));
+  });
+
+  // Updating a host's worker (009 increment B). Only an operator starts one; the target is always this server's version.
+  api.post("/hosts/:hostId/update", async (c) => {
+    const operator = c.get("session").userId;
+    const update = requestUpdate(core, operator, c.req.param("hostId"), await jsonBody(c.req.raw));
+    return c.json({ updateId: update.id, targetVersion: update.targetVersion, state: update.state, snapshot: snapshot(operator) }, 202);
+  });
+
+  api.post("/hosts/:hostId/update/hold", (c) => {
+    const operator = c.get("session").userId;
+    holdForUpdate(core, operator, c.req.param("hostId"));
+    return c.json(snapshot(operator));
+  });
+
+  api.post("/hosts/:hostId/update/cancel", (c) => {
+    const operator = c.get("session").userId;
+    cancelUpdate(core, operator, c.req.param("hostId"));
+    return c.json(snapshot(operator));
+  });
+
+  api.post("/hosts/:hostId/update/dismiss", (c) => {
+    const operator = c.get("session").userId;
+    dismissUpdate(core, operator, c.req.param("hostId"));
+    return c.json(snapshot(operator));
+  });
+
+  // What "update all" would do, without doing it.
+  api.get("/updates/plan", (c) => c.json(planRun(core)));
+
+  api.post("/updates", async (c) => {
+    const operator = c.get("session").userId;
+    const { run, plan } = startRun(core, operator, await jsonBody(c.req.raw));
+    return c.json({ runId: run.id, order: plan.order.map((entry) => entry.hostId), skipped: plan.skipped, snapshot: snapshot(operator) }, 202);
+  });
+
+  api.post("/updates/:runId/cancel", (c) => {
+    const operator = c.get("session").userId;
+    cancelRun(core, operator, c.req.param("runId"));
+    return c.json(snapshot(operator));
   });
 
   // Issues a single-use command for one new host, whether or not others are paired.

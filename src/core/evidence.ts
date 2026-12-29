@@ -3,6 +3,7 @@
  * (003 data-model.md). Built from an explicit list of fields, then scrubbed
  * again as a whole.
  */
+import { listUpdates } from "../db/updates";
 import { getTarget, listEverServed, listRepositories, type Target } from "../db/targets";
 import { listCapacityEvents, SYSTEM_ACTORS as LIMIT_ACTORS } from "../db/capacity";
 import { listRunnerEvents, listSecurityEvents, scrubText } from "../db/events";
@@ -178,6 +179,28 @@ const listEveryTarget = (core: Core): Target[] =>
 /** A target is "target-1", "target-2", … in the order it was first served. */
 const targetPlaceholders = (core: Core): Map<string, string> => new Map(listEveryTarget(core).map((target, index) => [target.id, `target-${index + 1}`]));
 
+/**
+ * The updates of a host's worker asked for in the dashboard (009 increment B), oldest first: which versions, who
+ * asked (replaced like every operator), how each ended. The checksum is public and is left out as noise.
+ */
+const updatesOf = (core: Core, host: Host, since: number) =>
+  listUpdates(core.db, host.id, 200)
+    .filter((update) => update.requestedAt >= since)
+    .reverse()
+    .map((update) => ({
+      from: update.fromVersion,
+      to: update.targetVersion,
+      state: update.state,
+      cause: update.code,
+      detail: update.detail,
+      requestedBy: update.requestedBy,
+      requestedAt: update.requestedAt,
+      finishedAt: update.finishedAt,
+      heldTheHost: update.hold,
+      downgrade: update.downgrade,
+      partOfUpdateAll: update.runId !== null,
+    }));
+
 /** The redacted record of one host's pool since `since` (003 data-model.md "Redacted pool evidence"; 008: of one host, by a replacement name). */
 export function buildPoolEvidence(core: Core, host: Host, since: number, includeLabels = false) {
   const all = listHostRunners(core.db, host.id);
@@ -185,7 +208,7 @@ export function buildPoolEvidence(core: Core, host: Host, since: number, include
   const events = listCapacityEvents(core.db, host.id, { since });
   const { repo } = getSettings(core.db);
   const scrub = scrubber(
-    [host.pairedBy, ...events.map((e) => e.by), ...runners.flatMap((r) => [r.createdBy, r.stopRequestedBy])],
+    [host.pairedBy, ...events.map((e) => e.by), ...runners.flatMap((r) => [r.createdBy, r.stopRequestedBy]), ...listUpdates(core.db, host.id, 200).map((update) => update.requestedBy)],
     // An event can quote a runner older than `since`.
     [...all.flatMap((r) => [r.repoFullName, r.jobRepoFullName]), ...(repo ? [repo.fullName] : []), ...servedNames(core)],
     false
@@ -218,6 +241,7 @@ export function buildPoolEvidence(core: Core, host: Host, since: number, include
       maximum: target.max,
       removed: target.removedAt !== null,
     })),
+    workerUpdates: updatesOf(core, host, since),
     peakConcurrent: peakConcurrent(core, runners),
     capacityEvents: events.map(({ at, type, by, offering, detail }) => ({ at, type, by, offering, detail })),
     runners: runners.map((runner) => ({
@@ -260,6 +284,7 @@ export function buildQualificationEvidence(core: Core, since: number, includeRep
       ...events.flat().map((e) => e.by),
       ...hosts.flatMap((h) => listHostEvents(core.db, h.id).map((e) => (typeof e.detail.by === "string" ? e.detail.by : null))),
       ...runners.flatMap((r) => [r.createdBy, r.stopRequestedBy]),
+      ...hosts.flatMap((h) => listUpdates(core.db, h.id, 200).map((update) => update.requestedBy)),
     ],
     [...runners.flatMap((r) => [r.repoFullName, r.jobRepoFullName]), ...(repo ? [repo.fullName] : []), ...servedNames(core)],
     includeRepo
@@ -296,6 +321,7 @@ export function buildQualificationEvidence(core: Core, since: number, includeRep
       image: host.lastCheck ? { ref: host.lastCheck.imageRef, id: host.lastCheck.facts.image.id, checkedAt: host.lastCheckAt } : null,
       contactEpisodes: contactEpisodes(core.db, host.id).filter((e) => e.lostAt >= since),
       events: listHostEvents(core.db, host.id, { since }).map(({ at, type, detail }) => ({ at, type, detail })),
+      workerUpdates: updatesOf(core, host, since),
       reconciliations: listReconciliations(core.db, host.id, since).map(({ hostId: _host, sessionId: _session, ...record }) => record),
       capacityEvents: events[index]!.map(({ at, type, by, offering, detail }) => ({ at, type, by, offering, detail })),
       runners: listHostRunners(core.db, host.id)

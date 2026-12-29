@@ -178,7 +178,8 @@
           "service_not_managed",
           "program_not_writable",
           "update_in_progress",
-          "already_current"
+          "already_current",
+          "downgrade_refused"
         ]
       },
       {

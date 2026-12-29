@@ -69,6 +69,8 @@ import { LIFECYCLE, sentence } from "../shared/lifecycle";
 import { isManagedProgram } from "./lifecycle/layout";
 import { pulledImagesPath, remove } from "./lifecycle/remove";
 import { programRootOf, setup } from "./lifecycle/setup";
+import { createRemoteUpdater } from "./lifecycle/remote";
+import { REMOTE_UPDATE } from "../shared/update";
 import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, selftest, update, updateLines } from "./lifecycle/update";
 import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf } from "./service-systemd";
 import { readInstall } from "./lifecycle/layout";
@@ -420,7 +422,9 @@ async function run(io: Io, platform: Platform): Promise<number> {
     }
     await clearStopped(io.home);
     if (managed) await clearRestartRequest(io.home);
-    const install = await installReport(io, platform).catch(() => undefined);
+    const measured = await installReport(io, platform).catch(() => undefined);
+    // Said only by a worker that can replace itself and runs from the managed layout: then the server may ask (increment B).
+    const install = measured && measured.selfUpdate && managed ? { ...measured, remoteUpdate: REMOTE_UPDATE } : measured;
     const images = new Set<string>((await readJson<{ images: string[] }>(pulledImagesPath(io.home)).catch(() => null))?.images ?? []);
     const ca = state.caCertPath ? await Bun.file(state.caCertPath).text() : undefined;
     // A loopback http:// URL can only have been stored with the pairing flag.
@@ -436,9 +440,11 @@ async function run(io: Io, platform: Platform): Promise<number> {
     const takeSample = () => void sampler?.sample().catch(() => {});
     sampling = sampler ? setInterval(takeSample, SAMPLE_EVERY_MS) : undefined;
     takeSample();
+    const remote = install?.remoteUpdate ? createRemoteUpdater({ io, platform, log: out, send: async (id, event) => void (await client.updateEvent(id, event)) }) : null;
     await runLoop({
       client,
       activity: sampler,
+      onUpdate: remote ? (command, held) => remote.handle(command, held) : undefined,
       hostId: state.hostId,
       sessionId: randomBytes(16).toString("base64url"),
       journal: await createJournal(io.home, out),
@@ -468,6 +474,8 @@ async function run(io: Io, platform: Platform): Promise<number> {
         if (ok) {
           const confirmed = await confirmUpdate(io, platform).catch(() => null);
           if (confirmed) out(`Update confirmed: ${confirmed.from} → ${confirmed.to}.`);
+          // What the server has not been told of an update it asked for, and how the last one ended.
+          await remote?.flush().catch(() => {});
         } else if ((await overdue(io)) && (await putBack("no_contact"))) return restart.abort();
         // `update` on this machine switched the program: end with an error, so that the service manager starts the new one.
         // Ending removes the runners this worker holds, so it waits until it holds none: no runner is ended for an update (FR-049).

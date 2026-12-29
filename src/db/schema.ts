@@ -631,6 +631,49 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
       disk_source TEXT
     )`,
   ],
+  // 11: updates of a host's worker asked for in the dashboard (009 increment B). Additive: no row is changed, and no
+  // host is held, started or stopped by it.
+  [
+    // What the worker last said of how it is installed. Null: it never said (a worker older than 0.8.0).
+    `ALTER TABLE hosts ADD COLUMN install TEXT`,
+    `ALTER TABLE hosts ADD COLUMN install_at INTEGER`,
+    `CREATE TABLE update_runs (
+      id TEXT PRIMARY KEY,
+      target_version TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('running','done','stopped','cancelled')),
+      stopped_host_id TEXT,
+      requested_by TEXT NOT NULL,
+      requested_at INTEGER NOT NULL,
+      finished_at INTEGER
+    )`,
+    `CREATE UNIQUE INDEX update_runs_one_running ON update_runs (state) WHERE state = 'running'`,
+    // One row per update asked of one host: who asked, for which version, and how it ended. Never deleted.
+    `CREATE TABLE host_updates (
+      id TEXT PRIMARY KEY,
+      host_id TEXT NOT NULL REFERENCES hosts(id),
+      run_id TEXT REFERENCES update_runs(id),
+      position INTEGER,
+      from_version TEXT NOT NULL,
+      target_version TEXT NOT NULL,
+      sha256 TEXT,
+      asset TEXT,
+      downgrade INTEGER NOT NULL DEFAULT 0,
+      hold INTEGER NOT NULL DEFAULT 0,
+      state TEXT NOT NULL CHECK (state IN ('queued','requested','preparing','waiting','applying','not_returned','done','failed','rolled_back','cancelled','skipped')),
+      phase TEXT,
+      cancel_requested_at INTEGER,
+      code TEXT,
+      detail TEXT,
+      requested_by TEXT NOT NULL,
+      requested_at INTEGER NOT NULL,
+      state_at INTEGER NOT NULL,
+      finished_at INTEGER,
+      dismissed_at INTEGER
+    )`,
+    `CREATE INDEX host_updates_by_host ON host_updates (host_id, requested_at)`,
+    `CREATE UNIQUE INDEX host_updates_one_in_flight ON host_updates (host_id)
+       WHERE state IN ('requested','preparing','waiting','applying','not_returned')`,
+  ],
 ];
 
 

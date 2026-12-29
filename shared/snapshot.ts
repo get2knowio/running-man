@@ -1,4 +1,5 @@
 /** The dashboard snapshot (data-model.md). Types only; contains no secrets. */
+import type { CannotUpdate, UpdatePhase, UpdateState } from "./update";
 import type { Isolation } from "./isolation";
 import type { RunnerLimits } from "./resources";
 import type { CheckResult, Facts, Reason } from "./verification";
@@ -94,7 +95,9 @@ export type RetireReason =
   | "moved_to_another_target"
   /** Its target is paused, held, being removed, or may not be served. */
   | "target_not_serving"
-  | "target_maximum";
+  | "target_maximum"
+  /** Its host is held for an update of its worker (009 increment B): withdrawn while idle, never while it has a job. */
+  | "host_updating";
 export type RunnerOutcome = "finished_after_job" | "retired" | "stopped" | "failed";
 export type JobResult =
   | { known: false }
@@ -252,6 +255,76 @@ export interface SharedLabelView {
   mixedArchitectures: boolean;
 }
 
+/** One update of a host's worker asked for in the dashboard (009 increment B). */
+export interface HostUpdateView {
+  id: string;
+  fromVersion: string;
+  targetVersion: string;
+  /** Who asked. */
+  requestedBy: string;
+  requestedAt: number;
+  state: Exclude<UpdateState, "queued" | "skipped">;
+  /** What the worker last said it was doing, where it said. */
+  phase: UpdatePhase | null;
+  /** When the state last changed. */
+  since: number;
+  code: string | null;
+  /** The sentence for how it ended, where it did not end well. */
+  message: string | null;
+  /** What to look at on the machine: for a host that did not come back. */
+  advice: string | null;
+  /** Nothing new starts on the host while it waits, and its idle runners are withdrawn. */
+  hold: boolean;
+  /** Runners of this host that have not ended: what the update waits for. */
+  runners: number;
+  /** Those of them that have a job. */
+  waitingFor: Array<{ runnerName: string; jobUrl: string | null }>;
+  /** By when the new worker is expected back; null unless it was told to switch. */
+  returnBy: number | null;
+  canCancel: boolean;
+  canHold: boolean;
+  canDismiss: boolean;
+  /** Part of an update of all hosts. */
+  runId: string | null;
+}
+
+export interface WorkerView {
+  version: string;
+  match: boolean;
+  supported: boolean;
+  /** The worker's version against the server's. `unknown`: it is not MAJOR.MINOR.PATCH. */
+  relation: "behind" | "same" | "ahead" | "unknown";
+  /** Whether this host can be updated from here, and if not, why and the one line to run on the machine. */
+  selfUpdate: { able: true } | { able: false; reason: CannotUpdate; message: string; byHand: string | null };
+  /** How the worker says it is installed; null when it does not say (older than 0.8.0). */
+  install: { layout: "managed" | "manual"; service: "managed" | "manual" | "none" } | null;
+  update: HostUpdateView | null;
+}
+
+/** An update of every host that is behind, one at a time (009 increment B). */
+export interface UpdateRunView {
+  id: string;
+  targetVersion: string;
+  state: "running" | "done" | "stopped" | "cancelled";
+  requestedBy: string;
+  requestedAt: number;
+  finishedAt: number | null;
+  /** The host being updated now. */
+  current: { hostId: string; name: string } | null;
+  done: Array<{ hostId: string; name: string }>;
+  pending: Array<{ hostId: string; name: string }>;
+  skipped: Array<{ hostId: string; name: string; reason: string; message: string }>;
+  /** The host whose update stopped the run, and why. */
+  stoppedBy: { hostId: string; name: string; message: string } | null;
+}
+
+/** What "update all" would do, before it is asked for. */
+export interface UpdatePlan {
+  targetVersion: string;
+  order: Array<{ hostId: string; name: string; fromVersion: string; busy: number }>;
+  skipped: Array<{ hostId: string; name: string; reason: string; message: string; byHand: string | null }>;
+}
+
 export interface HostView {
   id: string;
   /** The operator's name for the host. A handle: nothing is concluded from it. */
@@ -279,7 +352,7 @@ export interface HostView {
   /** What happened to this host, and what on it is not ours. */
   recovery: { contactEpisodes: ContactEpisode[]; unrecognised: Unrecognised };
   /** Its worker, against this server. */
-  worker: { version: string; match: boolean; supported: boolean };
+  worker: WorkerView;
   /** The machine's own name, as its worker reported it. */
   displayName: string;
   model: string;
@@ -355,6 +428,8 @@ export interface Snapshot {
   /** Repositories that stopped being served by themselves in the last week. */
   notServed: NotServedView[];
   versions: { server: string };
+  /** The update of all hosts that is running, or the last one until another begins; null when there was none. */
+  updateRun: UpdateRunView | null;
   lastRevocation: RevocationView | null;
 }
 

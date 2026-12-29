@@ -2,7 +2,7 @@ import type { CloudSummary, CloudView, DestinationView, SpendView, DestinationSp
 import { PERMISSIONS_NEEDED, type PermissionComparison } from '../../../shared/cloud'
 import type { HeartbeatSetting, HeartbeatView } from '../../../shared/heartbeat'
 import type { Figure } from '../../../shared/spend'
-import type { CapacityView, HostView, OfferingView, RunnerView, Snapshot } from '../../../shared/snapshot'
+import type { CapacityView, HostUpdateView, HostView, OfferingView, RunnerView, Snapshot, WorkerView } from '../../../shared/snapshot'
 import type { CloudApi, InstallationsView } from '../api/cloud'
 
 export function capacityView(overrides: Partial<CapacityView> = {}): CapacityView {
@@ -98,6 +98,20 @@ export const x64Offering = (overrides: Partial<OfferingView> = {}): OfferingView
  * One paired host. `capacity` is a shorthand for the capacity of its one offering (null: it has
  * reported no offering yet).
  */
+/** A host's worker: by default the server's own version, installed by the setup command, with no update asked. */
+export function workerView(overrides: Partial<WorkerView> = {}): WorkerView {
+  return { version: '0.6.0', match: true, supported: true, relation: 'same', selfUpdate: { able: true }, install: { layout: 'managed', service: 'managed' }, update: null, ...overrides }
+}
+
+/** An update of a host's worker asked for here: by default just asked, from 0.5.0 to the server's 0.6.0. */
+export function updateView(overrides: Partial<HostUpdateView> = {}): HostUpdateView {
+  return {
+    id: 'upd_1', fromVersion: '0.5.0', targetVersion: '0.6.0', requestedBy: 'alice', requestedAt: 1, state: 'requested', phase: null, since: 1, code: null,
+    message: null, advice: null, hold: false, runners: 0, waitingFor: [], returnBy: null, canCancel: true, canHold: false, canDismiss: false, runId: null,
+    ...overrides,
+  }
+}
+
 export function hostView(overrides: Partial<HostView> & { capacity?: CapacityView | null } = {}): HostView {
   const { capacity, ...rest } = overrides
   return {
@@ -113,7 +127,7 @@ export function hostView(overrides: Partial<HostView> & { capacity?: CapacityVie
     offerings: capacity === null ? [] : [offeringView(capacity ? { capacity } : {})],
     counts: { records: { active: 0, at: 1 }, github: null, host: null, agree: null },
     recovery: { contactEpisodes: [], unrecognised: { containers: [], registrations: [] } },
-    worker: { version: '0.6.0', match: true, supported: true },
+    worker: workerView(),
     displayName: 'Build Mac',
     model: 'Mac14,12',
     chip: 'Apple M2',
@@ -167,6 +181,7 @@ export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     targets: [],
     notServed: [],
     versions: { server: '0.6.0' },
+    updateRun: null,
     lastRevocation: null,
     cloud: cloudSummary(),
     heartbeat: heartbeatView(),

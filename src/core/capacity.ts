@@ -37,6 +37,7 @@ import { cancelUnlaunched, endRunner, placeOf, repoName, requestCleanup, retireR
 import { errorMessage } from "./log";
 import { effectiveOf, hostArch, hostMaximum, isLaunchable, offeringState, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { launchRunner } from "./start";
+import { updateHold } from "./update";
 import { placeDeferred } from "./listing";
 
 import { allocate, HYSTERESIS_MS, type Allocation, type StandingRunner } from "../../shared/allocation";
@@ -462,13 +463,15 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
   const untrusted = single ? core.access.refusal() !== null : accessOk === false;
   const active = single ? [] : listActiveRunners(core.db);
 
+  // Held for an update of its worker: emptied as a drained host is, without the operator's desired state being written.
+  const updating = updateHold(core, host.id) !== null;
   for (const state of states) {
     const { key, capacity } = state;
     const launchable = isLaunchable(state);
     const planInput = {
-      enabled: capacity.enabled && launchable,
+      enabled: capacity.enabled && launchable && !updating,
       // An offering the host no longer reports is emptied as a drained one is (FR-018).
-      drainRequested: capacity.drainRequestedAt !== null || !launchable,
+      drainRequested: capacity.drainRequestedAt !== null || !launchable || updating,
       target: capacity.target,
       localMax: shares.get(key) ?? 0,
       hostInContact: inContact,
@@ -538,6 +541,7 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
     const reasonFor = (runner: Runner): RetireReason => {
       if (draining) return "drain";
       if (!launchable) return "offering_withdrawn";
+      if (updating) return "host_updating";
       if (untrusted) return "repository_untrusted";
       if (repoName(core, runner) !== runner.repoFullName) return "repository_renamed";
       return isLimitActor(capacity.updatedBy) ? "local_limit" : "capacity_reduced";
@@ -553,7 +557,7 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
       const now = offeringState(core.db, host.id, key);
       if (!now) break;
       const changed =
-        now.capacity.enabled !== capacity.enabled || now.capacity.target !== capacity.target || isLaunchable(now) !== launchable;
+        now.capacity.enabled !== capacity.enabled || now.capacity.target !== capacity.target || isLaunchable(now) !== launchable || (updateHold(core, host.id) !== null) !== updating;
       // What the operator asks for does not make an untrusted repository one to serve.
       // With several targets, or a primary repository inside its organization's group (0.8.2), "untrusted" is that no
       // target may be served, which `core.access` does not tell: it answers for the primary repository alone.

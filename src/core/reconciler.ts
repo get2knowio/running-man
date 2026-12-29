@@ -20,6 +20,7 @@ import { getSettings } from "../db/settings";
 import type { ListedRunner } from "../github/client";
 import { noteRunnerAvailable } from "./backoff";
 import { runCapacityStep, type Listing } from "./capacity";
+import { stepUpdates } from "./update";
 import type { Core } from "./context";
 import {
   correlateJob,
@@ -414,6 +415,12 @@ export function createReconciler(core: Core) {
   }
 
   async function pass(): Promise<void> {
+    // Updates of workers asked for in the dashboard: deadlines and the next host of a run. Contacts nothing.
+    try {
+      stepUpdates(core);
+    } catch (error) {
+      core.log.error("update_step_failed", { error: errorMessage(error) });
+    }
     const hosts = listActiveHosts(core.db);
     const inContact = new Map<string, boolean>();
     for (const host of hosts) {

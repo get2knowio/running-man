@@ -12,6 +12,8 @@ import OfferingRow from './OfferingRow'
 import RecoveryCard from './RecoveryCard'
 import RevokeDialog from './RevokeDialog'
 import StatusBadge from './StatusBadge'
+import { underWay, updateWord, workerChip } from './updateText'
+import WorkerUpdate from './WorkerUpdate'
 
 /** Measured on the host with two throwaway containers; information, not a limit. */
 const ISOLATION_LABELS = {
@@ -112,11 +114,16 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
   const heldShort = several
     ? `${kinds.map((kind) => `${kind.short} ${kind.capacity.actual.starting + kind.capacity.actual.idle + kind.capacity.actual.busy}`).join(' · ')} of ${host.maximum.value}`
     : held
+  const update = host.worker.update
+  const chip = workerChip(host)
+  // An update that is under way, or ended badly, is said in place of "version differs": it is why the version differs.
+  const updateSaid = update !== null && update.state !== 'done' && update.state !== 'cancelled'
   const foreign = host.recovery.unrecognised.containers.length + host.recovery.unrecognised.registrations.length
   // One word each, most pressing first; the body says the rest.
   const attention = [
     ...(capacities.some((capacity) => capacity.hold?.kind) ? ['held'] : []),
-    ...(host.worker.match ? [] : [host.worker.supported ? 'version differs' : 'worker too old']),
+    ...(updateSaid ? [updateWord(update)] : []),
+    ...(host.worker.match || (updateSaid && host.worker.supported) ? [] : [host.worker.supported ? 'version differs' : 'worker too old']),
     ...(host.offerings.length === 0 && host.inContact ? ['offers nothing'] : []),
     ...(host.lastCheck && !host.lastCheck.pass ? ['check failed'] : []),
     ...(host.counts.agree === false ? ['counts differ'] : []),
@@ -160,8 +167,11 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
           >
             {host.inContact ? 'in contact' : 'not in contact'}
           </span>
-          <span className={`host-worker ${host.worker.match ? '' : 'host-worker-behind'}`}><span className="sr-only">worker </span>{host.worker.version}</span>
-          <span className={`host-attention ${attention[0] === 'held' || attention[0] === 'worker too old' ? 'host-attention-danger' : ''}`} title={attention.join(', ')}>
+          <span className={`host-worker ${host.worker.match ? '' : 'host-worker-behind'}`} title={`worker ${host.worker.version} · server ${snapshot.versions.server}`}>
+            <span className="sr-only">worker </span>{host.worker.version}
+            {chip && <> <span className={`chip chip-${chip.tone}`}>{chip.text}</span></>}
+          </span>
+          <span className={`host-attention ${attention[0] === 'held' || attention[0] === 'worker too old' || attention[0] === 'did not come back' || attention[0] === 'update failed' ? 'host-attention-danger' : underWay(update) && attention[0] === updateWord(update) ? 'host-attention-info' : ''}`} title={attention.join(', ')}>
             {attention.length > 0 && <>{attention[0]}{attention.length > 1 && ` +${attention.length - 1}`}</>}
           </span>
         </summary>
@@ -191,7 +201,7 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
               </More>
             </div>
           ))}
-          {!host.worker.match && (
+          {!host.worker.match && update === null && (
             <p className="message message-warning message-flush">
               {host.worker.supported
                 ? 'This host’s worker and the server are different versions. Upgrade them together.'
@@ -216,6 +226,7 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
             </p>
           )}
           {host.offerings.map((offering) => <OfferingRow key={offering.offering} host={host} offering={offering} />)}
+          {(host.worker.relation !== 'same' || update !== null) && <WorkerUpdate host={host} />}
 
           <div className="host-section">
             <h3 className="subhead">The machine, as measured</h3>
