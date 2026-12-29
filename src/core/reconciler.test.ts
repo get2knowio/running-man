@@ -321,7 +321,7 @@ describe("reconciler", () => {
     const { h, token } = await ready();
     await enable(h, token, 3);
     const up = await bringUp(h, token, 3);
-    await h.operator("PUT", capacityPath(h), { enabled: false });
+    // Not drained first: a runner the server withdrew while idle had no job, and none is looked for (0.9.0). These end by themselves.
     const scans: number[] = [];
     const scan = h.github.findJobsForRunners.bind(h.github);
     h.github.findJobsForRunners = (...args) => (scans.push(h.clock.now()), scan(...args));

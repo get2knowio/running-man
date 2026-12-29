@@ -8,7 +8,6 @@ import { buildRunnerRecord, buildSnapshot } from "../core/snapshot";
 import { buildActivity } from "../core/activity";
 import { ACTIVITY_WINDOWS, type ActivityWindow } from "../../shared/activity";
 
-const isActivityWindow = (value: string): value is ActivityWindow => (ACTIVITY_WINDOWS as readonly string[]).includes(value);
 import { retryCleanup, stopRunner } from "../core/start";
 import { setDesired, setHostDraining } from "../core/capacity";
 import { readManifest, setupOffer } from "../core/setup-command";
@@ -61,6 +60,8 @@ import { appendCloudEvent } from "../db/cloud-events";
 import { clearReadings, getCloudSettings, listDestinations } from "../db/cloud";
 import { registerCloudRoutes } from "./cloud";
 import { errorHandler } from "./errors";
+
+const isActivityWindow = (value: string): value is ActivityWindow => (ACTIVITY_WINDOWS as readonly string[]).includes(value);
 
 const DEFAULT_PING_MS = 25_000;
 

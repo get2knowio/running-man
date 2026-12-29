@@ -74,6 +74,11 @@ describe("the activity block of a poll, as untrusted input", () => {
     expect(parsed.samples).toHaveLength(MAX_SAMPLES);
     expect(parsed.samples.at(-1)!.agoMs).toBe(0);
     expect(parsed.samples[0]!.agoMs).toBe((MAX_SAMPLES - 1) * 1_000);
+    // A worker lists the oldest first. Of a list longer than is looked at, it is the end — the newest — that is read.
+    const length = MAX_SAMPLES * 4 + 72;
+    const long = Array.from({ length }, (_, i) => sample((length - 1 - i) * 100));
+    const newest = parseActivity(block(long))!.samples;
+    expect([newest[0]!.agoMs, newest.at(-1)!.agoMs]).toEqual([(MAX_SAMPLES - 1) * 100, 0]);
     // However many are sent, no more than a bounded number are even looked at.
     expect(parseActivity(block(Array.from({ length: 5_000 }, () => sample(1_000))))!.samples).toHaveLength(MAX_SAMPLES);
   });

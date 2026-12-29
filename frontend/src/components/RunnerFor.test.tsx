@@ -43,6 +43,20 @@ describe('where a runner’s work comes from, in the runners table', () => {
     expect(lines(early!)).toEqual([['runner-for-repo', 'octo/private-repo', 'octo/private-repo']])
   })
 
+  it('an address that is not an https page of github.com is never a link: the workflow is given as words', () => {
+    for (const url of ['http://github.com/octo/private-repo/actions/runs/1/job/2', 'https://github.com.example.org/x', 'javascript:alert(1)']) {
+      const [named, unnamed] = show([
+        busy({ id: 'r1', target: repoTarget, jobFrom: { repository: 'octo/private-repo', workflow: 'Build and test', url } }),
+        busy({ id: 'r2', name: 'rm-other', target: repoTarget, jobFrom: { repository: 'octo/private-repo', workflow: null, url } }),
+      ])
+      expect(lines(named!).map((line) => line[1])).toEqual(['octo/private-repo', 'Build and test'])
+      expect(lines(unnamed!).map((line) => line[1])).toEqual(['octo/private-repo'])
+      expect(within(named!).queryByRole('link', { name: 'Build and test' })).toBeNull()
+      expect(within(unnamed!).queryByRole('link', { name: 'job on GitHub' })).toBeNull()
+      cleanup()
+    }
+  })
+
   it('a group’s runner: idle, the group; busy before its job is found, "not known yet" in words and never a blank; then the repository the job is from', () => {
     const [idle, early, known] = show([
       runnerView({ id: 'r1', target: groupTarget }),
@@ -50,7 +64,7 @@ describe('where a runner’s work comes from, in the runners table', () => {
       busy({ id: 'r3', name: 'rm-known', target: { ...groupTarget, repository: 'acme/web' }, jobFrom: { repository: 'acme/web', workflow: 'Deploy', url: null } }),
     ])
     expect(lines(idle!)).toEqual([['runner-for-quiet', 'acme (group)', 'Registered for acme (group); it has taken no job']])
-    expect(lines(early!)).toEqual([['runner-for-unknown', 'not known yet', 'Its job has not been found yet in the repositories of acme (group). They are looked through every 15 seconds while it is busy.']])
+    expect(lines(early!)).toEqual([['runner-for-unknown', 'not known yet', 'Its job has not been found yet in the repositories of acme (group). They are looked through, a few at a time, while it is busy.']])
     expect(early!.textContent).not.toBe('')
     expect(lines(known!)).toEqual([['runner-for-repo', 'acme/web', 'acme/web — a job of acme (group)'], ['runner-for-work', 'Deploy', 'Workflow: Deploy']])
     // No page of the job is held: the workflow is said and is not a link to nowhere.

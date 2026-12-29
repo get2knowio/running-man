@@ -105,7 +105,7 @@ aid, not a security boundary.
 A minor release with a migration (10). **Copy `DATA_DIR` first**: stop the
 container, copy the directory, then pull the new image and start it. The
 migration adds three tables for the [activity record](../activity.md) and
-changes nothing else, but 0.8.2 will not open the database afterwards — going
+changes nothing else, but 0.8.x will not open the database afterwards — going
 back is restoring the copy. Workers need not be updated and may be before or
 after the server; a host on a worker older than 0.9.0 keeps working and reads
 "not reported" for CPU and memory until its worker is updated. The record adds

@@ -3,6 +3,7 @@
  * counts and its own account of what happened (008 data-model.md "Dashboard snapshot").
  * Nothing here is decided for one host from another's state. No field carries a credential.
  */
+import { githubPage } from "../../shared/github-url";
 import { cloudSummary, type PoolFacts } from "./cloud-view";
 import { heartbeatView } from "./heartbeat";
 import { installationsSummary } from "./installations";
@@ -655,7 +656,8 @@ function jobFromOf(core: Core, runner: Runner): RunnerView["jobFrom"] {
   if (runner.state !== "busy" && runner.jobRunId === null) return null;
   const seen = runner.jobId === null ? null : jobSeen(core.db, runner.jobId);
   const repository = runner.repoId === 0 ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
-  return { repository: repository || null, workflow: seen?.workflowName ?? null, url: runner.jobUrl || seen?.htmlUrl || null };
+  // The address is what GitHub answered; it is passed on as a link only when it is an https page of GitHub's own host.
+  return { repository: repository || null, workflow: seen?.workflowName ?? null, url: githubPage(runner.jobUrl) ?? githubPage(seen?.htmlUrl) };
 }
 
 const MOVED_LINE = "Its repository is served from the organization's runner group now. This row goes when the last runner registered for the repository alone has ended; a job in progress finishes first.";

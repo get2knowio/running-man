@@ -182,6 +182,16 @@ export function queuedJobs(db: Database, repoId: number): JobObservation[] {
     .map(observationOf);
 }
 
+/** The repositories that have a job seen queued or running: where a runner that has just turned busy most likely took its job. */
+export function reposWithOpenJobs(db: Database): Set<number> {
+  return new Set(
+    db
+      .query<{ repo_id: number }, []>("SELECT DISTINCT repo_id FROM job_observations WHERE status IN ('queued', 'in_progress')")
+      .all()
+      .map((row) => row.repo_id)
+  );
+}
+
 /** Runs with a job that has not been seen completed: each needs looking at again. */
 export function unfinishedRunIds(db: Database, repoId: number): number[] {
   return db

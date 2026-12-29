@@ -173,9 +173,9 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
-Coming to 0.9.0 from 0.8.2: a minor release **with a migration** (10). **Copy
+Coming to 0.9.0 from 0.8.x: a minor release **with a migration** (10). **Copy
 `DATA_DIR` before upgrading the server**: the migration only adds three tables
-and changes nothing that was there, but once it has run, 0.8.2 refuses to open
+and changes nothing that was there, but once it has run, 0.8.x refuses to open
 the database, so going back means putting that copy back. Then upgrade the
 server; the workers can follow in any order, or not at all. From 0.9.0 a worker
 measures its machine's CPU and memory every 15 seconds and sends them with its

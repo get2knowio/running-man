@@ -106,6 +106,23 @@ describe("where a busy runner's job comes from", () => {
     expect((await taken()).jobFrom).toEqual({ repository: "acme/web", workflow: "Deploy", url });
   });
 
+  test("the job's address is passed on only when it is an https page of github.com; anything else is no link", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const hosts = fleet(h, 2);
+    await hosts.pair(["linux-arm64"], 2);
+    const [a, b] = (await state(h)).runners;
+    h.github.takeJob(a!.name, { runId: 71, jobId: 72, url: "https://github.com.example.org/octo/private-repo/actions/runs/71/job/72", conclusion: null });
+    h.github.takeJob(b!.name, { runId: 81, jobId: 82, url: "http://github.com/octo/private-repo/actions/runs/81/job/82", conclusion: null });
+    h.clock.advance(TICK_MS);
+    await h.reconciler.tick();
+    const shown = (await state(h)).runners;
+    expect(shown.map((runner) => [runner.state, runner.jobFrom])).toEqual([
+      ["busy", { repository: "octo/private-repo", workflow: null, url: null }],
+      ["busy", { repository: "octo/private-repo", workflow: null, url: null }],
+    ]);
+  });
+
   test("a runner that has ended keeps where its job ran, and one that never took a job says nothing of one", async () => {
     const { h } = await severalAccounts();
     expect((await serve(h, [{ installationId: ACME, repoId: 21 }])).status).toBe(200);

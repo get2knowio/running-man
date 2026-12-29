@@ -24,6 +24,8 @@ type Kept = Pick<Storage, 'getItem' | 'setItem'>
 const browserStorage = (): Kept | null => { try { return window.localStorage } catch { return null } }
 
 export const REFRESH_MS = 15_000
+/** After repeated failures the server is asked at most this many refreshes apart less one: every two minutes. */
+const MOST_RESTS = 7
 const REST_MS = 600
 const KEY = { sel: 'rm.activity.hosts', win: 'rm.activity.window', hidden: 'rm.activity.hidden' }
 const PHONE = '(max-width: 760px)'
@@ -76,21 +78,41 @@ export default function ActivityPanel({ api = activityApi, timers = realTimers, 
   useEffect(() => {
     if (hidden || !visible) return
     let current = true
+    // One question at a time: while one is unanswered the next is not put, so a slow server is not asked faster than it
+    // answers and no late answer can land on top of a newer one. After a second failure in a row it is asked less
+    // often — every second time, then every fourth, then every eighth — and as before once it answers.
+    let asking = false
+    let failures = 0
+    let resting = 0
     const load = (whole: boolean) => {
+      if (asking) return
+      asking = true
       const held = whole ? null : viewRef.current
       const asked = held && held.window === win ? api.activity(win, tailFrom(held)) : api.activity(win)
       asked.then(
         (answer) => {
+          asking = false
+          // The window changed, or the panel was folded away, while this was on its way: it answers a question no longer put.
           if (!current) return
+          failures = 0
           const before = viewRef.current
           setView(held && before && before.window === win ? mergeTail(before, answer) : answer)
           setError(null)
         },
-        (problem) => { if (current) setError(errorText(problem)) }
+        (problem) => {
+          asking = false
+          if (!current) return
+          failures += 1
+          resting = Math.min(2 ** (failures - 1), MOST_RESTS + 1) - 1
+          setError(errorText(problem))
+        }
       )
     }
     load(true)
-    const stop = timers.every(REFRESH_MS, () => load(false))
+    const stop = timers.every(REFRESH_MS, () => {
+      if (resting > 0) { resting -= 1; return }
+      load(false)
+    })
     return () => { current = false; stop() }
   }, [api, timers, win, hidden, visible])
 

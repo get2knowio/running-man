@@ -53,7 +53,7 @@ Anything else → `400 invalid_request`.
 - **`null` means nothing was recorded** — the server was not running, the host was not paired, the host did not report, or (waiting) the server did not know. It never means zero.
 - Shares are rounded to a thousandth; runner counts are averages over the point and so may be fractional in the longer windows.
 - With `after`, the answer has the same shape with `from` moved to the point holding `after` and fewer `points`: a page that has the window asks for the tail and replaces its last point.
-- A host's `slots` is how many runners it is asked to keep (not its maximum, nor a count of its runners): unchanged while a runner is replaced, lower when it is drained or given fewer. `fleet.slots` counts each host for the share of the point it was in contact.
+- A host's `slots` is how many runners it is asked to keep (not its maximum, nor a count of its runners): unchanged while a runner is replaced, lower when it is drained or given fewer. `fleet.slots` counts each host for the share of the point it was in contact. The `fleet` sums are over every host recorded at the point, paired still or not: unpairing a host removes it from `hosts` and leaves the pool's past as it was.
 - Hosts are those currently paired, in the snapshot's order.
 - The answer carries no token, no runner or job name, no repository and no path.
 
@@ -70,4 +70,5 @@ jobFrom: { repository: string | null; workflow: string | null; url: string | nul
 - `null` unless the runner is busy or has had a job.
 - `repository` — `owner/name` of the repository the job comes from: the runner's own for a repository's runner; for a group's runner the repository the job was found in, `null` until it is found.
 - `workflow` — the workflow's name once the job observer has seen the job; `url` — the job's page on GitHub once known.
+- `url` is given only when it is an https page of `github.com`; anything else is `null` and shown as words.
 - Filled only from what the server already holds; building the snapshot makes no request to GitHub.

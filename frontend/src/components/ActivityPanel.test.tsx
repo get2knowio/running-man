@@ -373,6 +373,46 @@ describe('keeping up', () => {
     expect(fake.calls[2]).toEqual({ window: '1h', after: FROM + 240 * 15_000 })
   })
 
+  it('does not ask again while a question is unanswered, and drops an answer that arrives after the window was changed', async () => {
+    const first = activityView(FIVE, { waiting: 0 })
+    const { fake, clock } = await show(first)
+    // The server stops answering.
+    const slow: Array<(view: ActivityView) => void> = []
+    fake.state.answer = () => new Promise<ActivityView>((resolve) => slow.push(resolve))
+    await act(async () => clock.advance(4 * REFRESH_MS))
+    expect(fake.calls).toHaveLength(2)
+    // The operator asks for the day meanwhile: that is a new question, and the old one's answer is no longer wanted.
+    const day = activityView(FIVE, { window: '24h', waiting: 5 })
+    fake.state.answer = day
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '24 h' })))
+    expect(fake.calls.at(-1)).toEqual({ window: '24h', after: undefined })
+    expect(cap(/^Jobs waiting/)).toBe('Jobs waiting5 now · most 5')
+    await act(async () => { slow[0]!(tailOf(first, 1, 2, (tail) => ({ ...tail, fleet: { ...tail.fleet, waiting: [9, 9], waitingPeak: [9, 9] } }))) })
+    expect(cap(/^Jobs waiting/)).toBe('Jobs waiting5 now · most 5')
+  })
+
+  it('asks less often while the server keeps failing — every second, fourth, then eighth time — and as before once it answers', async () => {
+    const first = activityView(FIVE, { waiting: 0 })
+    const { fake, clock } = await show(first)
+    fake.state.answer = () => Promise.reject(new Error('502'))
+    const askedAt: number[] = []
+    for (let tick = 1; tick <= 32; tick++) {
+      const before = fake.calls.length
+      await act(async () => clock.advance(REFRESH_MS))
+      if (fake.calls.length > before) askedAt.push(tick)
+    }
+    // The first failure is tried again at once; then one refresh is let pass, then three, then seven, and seven thereafter.
+    expect(askedAt).toEqual([1, 2, 4, 8, 16, 24, 32])
+    // What was drawn stays drawn.
+    expect(cap(/^Jobs waiting/)).toBe('Jobs waiting0 now · most 0')
+    fake.state.answer = tailOf(first, 1, 2)
+    // Tick by tick, as a browser's timer does: each answer arrives before the next refresh.
+    for (let tick = 0; tick < 8; tick++) await act(async () => clock.advance(REFRESH_MS))
+    const resumed = fake.calls.length
+    for (let tick = 0; tick < 3; tick++) await act(async () => clock.advance(REFRESH_MS))
+    expect(fake.calls.length - resumed).toBe(3)
+  })
+
   it('stops asking while the page is not being looked at, and asks for the whole record when it is again', async () => {
     const { fake, clock } = await show(activityView(FIVE))
     seen = 'hidden'

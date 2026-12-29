@@ -100,7 +100,8 @@ function parseSample(input: unknown): ParsedSample | null {
 export function parseActivity(input: unknown): ParsedActivity | null {
   if (!isRecord(input) || input.v !== ACTIVITY_VERSION || !Array.isArray(input.samples)) return null;
   const samples = input.samples
-    .slice(0, MAX_SAMPLES * 4)
+    // The newest are the last a worker lists; of an over-long list it is those that are read.
+    .slice(-MAX_SAMPLES * 4)
     .map(parseSample)
     .filter((sample) => sample !== null)
     .sort((a, b) => b.agoMs - a.agoMs)

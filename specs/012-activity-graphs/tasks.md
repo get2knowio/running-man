@@ -55,6 +55,7 @@
 - [x] T029b Runners table "For" column: `jobFrom` on the snapshot's runner (repository, workflow, address — only from what the server already holds); the runner's page, Recent runners, phone (`tests/integration/runner-job-from.test.ts`, `frontend/src/components/RunnerFor.test.tsx`)
 - [x] T029c Found while measuring how soon a group runner's job is known: only the first repository of a group was searched on the pass a runner turned busy; fixed in `src/core/reconciler.ts`, with a test that fails without it
 - [x] T029e Slots are what a host is asked to keep (its offerings' effective capacity), not its maximum nor a count of its runners; the pool's slots count hosts in contact. The room's edge in the runners chart is drawn there, so a replaced runner leaves it flat and a host going quiet, a drain or a lowered target is a step (`src/core/activity.ts`, `src/core/offerings.ts`, `activityModel.ts`; tests in `tests/integration/activity.test.ts` and `activityModel.test.ts`)
+- [x] T029f Review of the pull request: storing a report is fenced on the poll; a future newest-sample mark is ignored and points ahead of now pruned; each read of the machine has a 10 s limit; the group search is bounded (above); the pool's sums survive unpairing; the panel asks one question at a time and backs off on failures; a job link must be an https page of github.com; the newest 128 entries of a report are read
 - [x] T029d The stand-in service of the worker's lifecycle tests answered before its first report was written, so a later removal could race it (`worker/lifecycle/remove.test.ts` failed now and then); it now finishes first, with a test
 
 ## Phase 7: Live validation — LIVE VALIDATION PENDING
@@ -70,7 +71,15 @@
 - Disk and the engine's size are measured and kept; the engine's size and, on Linux, the engine disk are stated in the one-host facts line. Disk is not charted.
 - The fleet's `waiting` reuses the job observer's list over every served repository; it adds no request to GitHub. It moves in steps of the observer's pace (about a minute) and reads "not known" while any repository has not been looked at recently.
 - The runners table's "For" column reads the runner's own record and the job observer's; the job's *name* is not kept anywhere, so the cell shows the workflow, not the job.
-- How soon a busy runner's job is known: a repository's runner — the repository at once, the job's address within the reconciler pass that sees it busy (5 s, up to 20 s when that place was searched in the last 15 s), the workflow's name at the job observer's next look at that repository (about a minute, times the repositories of the installation). A group's runner — the repository and address by the same search, now over every repository of the group (5–20 s); before the fix of T029c, only the group's first repository was searched and the others waited for the observer.
+- How soon a busy runner's job is known. A repository's runner — the repository at once, the job's address within the reconciler pass that sees it busy (5 s, up to 20 s when that place was searched in the last 15 s), the workflow's name at the job observer's next look. A group's runner — its job is looked for in at most 3 of the group's repositories a pass, those the job observer saw a queued or running job in first, a different lot each pass until all have had a turn, and no further once found. Searches of a repository and the server's time to find, simulated (`tests/integration/group-job-search.test.ts`):
+
+  | Repositories in the group | Job in the first | Job in the last, not yet seen by the observer | Busy, job never listed, 5 min |
+  | --- | --- | --- | --- |
+  | 1 | 1 search, 5 s | 1 search, 5 s | 20 searches |
+  | 3 | 1 search, 5 s | 3 searches, 5 s | 21 searches |
+  | 10 | 1 search, 5 s | 10 searches, 50 s | 26 searches |
+
+  A job in a repository the observer has seen a queued or running job in is found by the first search whatever the group's size. A runner the server withdrew while idle is not looked for at all.
 
 ## Deferred work (to be filed as GitHub issues, never as TODOs)
 
