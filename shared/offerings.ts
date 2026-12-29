@@ -106,8 +106,15 @@ export function confusable(offerings: readonly string[]): Array<[string, string]
 export function hostOnlyLabels(offering: string, deploymentLabel: string, siblings: readonly string[]): string[] {
   const found = knownOffering(offering);
   const others = siblings.filter((key) => key.toLowerCase() !== offering.toLowerCase() && isKnown(key));
-  return found && others.length > 0 ? [SELF_HOSTED, ...found.labels, deploymentLabel] : [SELF_HOSTED, deploymentLabel];
+  return [SELF_HOSTED, ...kindOnHostLabels(found?.labels ?? [], others.length), deploymentLabel];
 }
+
+/**
+ * The rule itself, for whoever has a kind's own labels in hand (the dashboard has them from the server): what
+ * is named besides `self-hosted` and a label of the host — nothing where the host has no other kind, the
+ * kind's measured labels where it has.
+ */
+export const kindOnHostLabels = (kindLabels: readonly string[], otherKinds: number): string[] => (otherKinds > 0 ? [...kindLabels] : []);
 
 /**
  * The labels of a runner, in order: the five every runner has, then its host's extra labels as the

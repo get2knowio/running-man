@@ -1,3 +1,4 @@
+import { kindOnHostLabels } from '../../../shared/offerings'
 import type { HostView, OfferingView } from '../../../shared/snapshot'
 
 /** What a host is called in a sentence. Chosen from the operating system its worker measured, never from its name. */
@@ -59,7 +60,7 @@ export const kindLabels = (offering: Kind, others: Kind[] = []): string[] => {
  * there: nothing where the host has one kind; the three measured labels where it has several, because every runner of
  * the host carries the host's labels whatever it runs (issue #59).
  */
-export const kindOnHost = (offering: Kind, others: Kind[]): string[] => (others.length > 0 ? offering.labels.slice(1, 4) : [])
+export const kindOnHost = (offering: Kind, others: Kind[]): string[] => kindOnHostLabels(offering.labels.slice(1, 4), others.length)
 
 /** One word for a kind among the others on its host, for a row: the method where the methods differ, else the system. */
 export const offeringShort = (offering: Pick<OfferingView, 'os' | 'method'>, all: Array<Pick<OfferingView, 'os' | 'method'>>): string =>
