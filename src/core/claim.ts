@@ -1,6 +1,6 @@
 /** The claim use-case: verify the measured facts, then (and only then) mint the registration. */
 import type { ClaimResponse } from "../../shared/protocol";
-import { evaluateNative, parseFacts } from "../../shared/verification";
+import { parseFacts } from "../../shared/verification";
 import { appendRunnerEvent, type SecurityEventKind } from "../db/events";
 import { getActiveHost, getHost, type Host } from "../db/hosts";
 import { renameRepo } from "../db/settings";
@@ -10,7 +10,7 @@ import { constantTimeEqual } from "../secrets";
 import { MUST_BE_PRIVATE } from "./access";
 import { AppError, githubUnavailable, securityEvent, type Core } from "./context";
 import { endRunner, failUnlaunched, logState, NEVER_LAUNCHED, retireRegistration } from "./lifecycle";
-import { archOfOffering } from "./offerings";
+import { judge } from "./offerings";
 import { launchGate } from "./reconcile";
 
 import { getTarget } from "../db/targets";
@@ -86,7 +86,7 @@ export async function claimLaunch(
     facts.errors.push({ check: "image", message: `measured image ${facts.image.ref ?? "unknown"}, expected ${runner.imageRef}` });
   }
   // Judged for the architecture of the offering this runner was started for: emulation is refused, whatever the host.
-  const verdict = evaluateNative(archOfOffering(runner.offering), facts);
+  const verdict = judge(runner.offering, facts);
   const patch = {
     verification: { facts, verdict },
     imageId: facts.image.id,

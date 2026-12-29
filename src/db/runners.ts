@@ -180,7 +180,7 @@ export interface NewRunner {
   targetId?: string | null;
   labels: string[];
   /** The offering it is started for; its three parts are stored with it, from the measurement and never as literals. */
-  offering: Offering & { key: string };
+  offering: Offering & { key: string; launchTtlMs?: number };
   imageRef: string;
   launchId: string;
   createdBy: string;
@@ -208,7 +208,7 @@ export function createRunner(db: Database, runner: NewRunner, now: number): Runn
         runner.imageRef,
         runner.launchId,
         now,
-        now + LAUNCH_TTL_MS,
+        now + (runner.offering.launchTtlMs ?? LAUNCH_TTL_MS),
         now,
         runner.createdBy,
         now,

@@ -5,6 +5,7 @@
 import type { Database } from "bun:sqlite";
 import { allocate, DEFAULT_SLOTS, type OfferingDemand } from "../../shared/capacity";
 import { knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
+import { evaluateNative, type Facts, type Verdict } from "../../shared/verification";
 import { getCapacity, type Capacity } from "../db/capacity";
 import type { Host } from "../db/hosts";
 import { listOfferings, type HostOffering } from "../db/offerings";
@@ -66,3 +67,10 @@ export function archOfOffering(offering: string): OfferingArch {
 
 /** The architecture the host's engine and machine are judged for when no offering is named. */
 export const hostArch = (db: Database, host: Pick<Host, "id">): OfferingArch => archOfOffering(primaryOffering(db, host.id));
+
+/**
+ * The verdict on what a host measured for one offering, at a check and at a claim. One function so that a
+ * further launch method brings its own judgement here and nowhere else; every offering this release knows
+ * is a container, judged native for the architecture that offering was measured to have.
+ */
+export const judge = (offering: string, facts: Facts): Verdict => evaluateNative(archOfOffering(offering), facts);

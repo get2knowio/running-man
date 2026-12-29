@@ -24,7 +24,7 @@ import { AppError, securityEvent, type Core } from "../core/context";
 import { nextCommand } from "../core/dispatch";
 import { applyWorkerReport } from "../core/lifecycle";
 import { recordCheck } from "../core/preflight";
-import { beginReconciliation, completeReconciliation } from "../core/reconcile";
+import { beginReconciliation, completeReconciliation, wantCheckOf } from "../core/reconcile";
 import { ensureCapacityRow } from "../db/capacity";
 import { appendHostEvent } from "../db/host-events";
 import {
@@ -221,6 +221,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
     })();
     // What is offered anew, or again, is checked afresh before anything starts for it (FR-018).
     if ([...changes.added, ...changes.restored].some(isKnown)) {
+      for (const offering of [...changes.added, ...changes.restored].filter(isKnown)) wantCheckOf(core, host.id, offering);
       requestCheck(core.db, host.id, now);
       core.sent.delete(`check:${host.id}`);
     }

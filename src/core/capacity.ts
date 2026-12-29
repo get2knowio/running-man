@@ -7,6 +7,7 @@
  */
 import { effectiveCapacity, isSlotCount, loweredTargets, planCapacity, wanted, type PlanRunner } from "../../shared/capacity";
 import { isValidImageRef } from "../../shared/labels";
+import { usesEngine } from "../../shared/offerings";
 import { ownsRegistration } from "../../shared/reconcile";
 import type { RetireReason, StartCause } from "../../shared/snapshot";
 import { evaluateEngine, type EngineVerdict } from "../../shared/verification";
@@ -471,7 +472,8 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
       target: capacity.target,
       localMax: shares.get(key) ?? 0,
       hostInContact: inContact,
-      engineOk,
+      // An engine that is away holds the offerings that are started with it, and no other.
+      engineOk: usesEngine(key) ? engineOk : null,
       accessOk,
       nextLaunchAt: capacity.nextLaunchAt,
       now: core.clock.now(),

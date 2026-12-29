@@ -6,8 +6,8 @@ import { decide, type RunnerRecordView } from "../../shared/reconcile";
 import type { ContainerItem, ReconcileCause, ReconcileRequest, ReconcileResponse, ReconcileResult } from "../../shared/protocol";
 import type { ContactEpisode, InterruptionCause } from "../../shared/snapshot";
 import { supportsReconcile } from "../../shared/version";
-import { LINUX_ARM64, type OfferingArch } from "../../shared/offerings";
-import { evaluateEngine, evaluateHost, evaluateNative, type Verdict } from "../../shared/verification";
+import { LINUX_ARM64, usesEngine, type OfferingArch } from "../../shared/offerings";
+import { evaluateEngine, evaluateHost, type Verdict } from "../../shared/verification";
 import { appendRunnerEvent, listRunnerEvents } from "../db/events";
 import { appendHostEvent, listHostEvents } from "../db/host-events";
 import {
@@ -20,6 +20,7 @@ import {
   setReconcileState,
   storeHostFacts,
   type Host,
+  type StoredCheck,
 } from "../db/hosts";
 import {
   completeReconciliation as closeReconciliation,
@@ -35,7 +36,7 @@ import type { ListedRunner } from "../github/client";
 import { applyLocalMaximum } from "./capacity";
 import { AppError, securityEvent, type Core } from "./context";
 import { applyVerdict } from "./hold";
-import { archOfOffering, offeringState, offeringStates, primaryOffering } from "./offerings";
+import { archOfOffering, isLaunchable, judge, offeringState, offeringStates, primaryOffering } from "./offerings";
 import { markInterrupted } from "./interrupted";
 import {
   applyWorkerReport,
@@ -81,19 +82,70 @@ export function gateSentence(reason: GateReason, offering: string = LINUX_ARM64)
 export const checkOffering = (core: Pick<Core, "db">, host: Host): string => host.lastCheck?.offering ?? primaryOffering(core.db, host.id);
 
 /**
- * The preflight that the gate asks for: of the configured image, and made since the host last
- * came back. Judged for the architecture of the offering it measured.
+ * The check stored for one offering of the host, and when: the latest check where it measured that
+ * offering, else the one kept beside it. A check of one offering never answers for another (issue #59).
  */
-export function preflight(core: Core, host: Host): { current: boolean; verdict: Verdict; offering: string } | null {
-  const check = host.lastCheck;
+export function checkOf(core: Pick<Core, "db">, host: Host, offering: string): (StoredCheck & { at: number }) | null {
+  const last = host.lastCheck;
+  if (!last) return null;
+  if (checkOffering(core, host) === offering) return { imageRef: last.imageRef, facts: last.facts, trigger: last.trigger, at: host.lastCheckAt! };
+  return last.also?.[offering] ?? null;
+}
+
+/**
+ * The preflight that the gate asks for: of the configured image, and made since the host last
+ * came back. Judged for the offering it measured. Without `offering`: the latest check, whichever it measured.
+ */
+export function preflight(core: Core, host: Host, offering: string = checkOffering(core, host)): { current: boolean; verdict: Verdict; offering: string } | null {
+  const check = checkOf(core, host, offering);
   if (!check) return null;
-  const offering = checkOffering(core, host);
   return {
-    current: check.imageRef === getSettings(core.db).runnerImage && host.lastCheckAt! >= (host.reconciledAt ?? Infinity),
-    verdict: evaluateNative(archOfOffering(offering), check.facts),
+    current: check.imageRef === getSettings(core.db).runnerImage && check.at >= (host.reconciledAt ?? Infinity),
+    verdict: judge(offering, check.facts),
     offering,
   };
 }
+
+const wantedKey = (hostId: string, offering: string) => `checkof/${offering}:${hostId}`;
+
+/**
+ * Asks for one offering of the host to be checked again although it has a check: it was reported again, or
+ * the operator released its hold. Remembered until that check arrives or the host reconciles, which asks
+ * for every offering anyway; the caller says when (`requestCheck`).
+ */
+export function wantCheckOf(core: Core, hostId: string, offering: string): void {
+  core.sent.set(wantedKey(hostId, offering), core.clock.now());
+}
+
+/** The check of this offering has arrived. */
+export const checkArrived = (core: Core, hostId: string, offering: string): void => void core.sent.delete(wantedKey(hostId, offering));
+
+/**
+ * The offering the next check is asked for. The first, in the order reported, that this release can
+ * launch and that has no check of the configured image since the host came back; where each has one, the
+ * first that was asked to be checked again; then the one whose check failed longest ago (it is being
+ * asked again); otherwise the one a measurement that names no offering is about. With one offering this
+ * is always that offering.
+ */
+export function offeringToCheck(core: Core, host: Host): string {
+  const checks = offeringStates(core.db, host.id)
+    .filter(isLaunchable)
+    .map((state) => ({ key: state.key, check: preflight(core, host, state.key), at: checkOf(core, host, state.key)?.at ?? 0 }));
+  const unchecked = checks.find((entry) => !entry.check?.current);
+  if (unchecked) return unchecked.key;
+  const wanted = checks.find((entry) => core.sent.has(wantedKey(host.id, entry.key)));
+  if (wanted) return wanted.key;
+  const failed = checks.filter((entry) => !entry.check!.verdict.pass).sort((a, b) => a.at - b.at)[0];
+  return failed?.key ?? primaryOffering(core.db, host.id);
+}
+
+/** Whether an offering other than this one still waits for its check, on a host that has been heard out. */
+export const othersUnchecked = (core: Core, host: Host, offering: string): boolean =>
+  host.reconcileState === "complete" &&
+  host.reconciledAt !== null &&
+  offeringStates(core.db, host.id).some(
+    (state) => state.key !== offering && isLaunchable(state) && (!preflight(core, host, state.key)?.current || core.sent.has(wantedKey(host.id, state.key)))
+  );
 
 /** Why nothing may be started on this host at all, or null: 004's gate, for this host alone. */
 export function hostGate(host: Host): GateReason | null {
@@ -113,8 +165,8 @@ export function launchGate(core: Core, host: Host, offering: string = primaryOff
   if (gate) return gate;
   const state = offeringState(core.db, host.id, offering);
   if (!state || state.known === null || state.reported.withdrawnAt !== null) return "offering_unavailable";
-  const check = preflight(core, host);
-  return check?.current && check.offering === offering && check.verdict.pass ? null : "check_pending";
+  const check = preflight(core, host, offering);
+  return check?.current && check.verdict.pass ? null : "check_pending";
 }
 
 /** Whether what the host says now can be relied on: it has been reconciled with, or cannot be. */
@@ -486,11 +538,12 @@ export function applyMachineVerdict(core: Core, host: Host): void {
   for (const state of offeringStates(core.db, host.id)) {
     if (state.known === null || state.reported.withdrawnAt !== null) continue;
     const machine = evaluateHost(JSON.parse(facts.host_facts), [], state.known.arch);
-    const engine = evaluateEngine(host.engine.facts, host.engine.errors, state.known.arch);
-    const failed = [machine, engine].find((verdict) => !verdict.pass);
+    // The engine says nothing of an offering that is not started with it.
+    const engine = usesEngine(state.key) ? evaluateEngine(host.engine.facts, host.engine.errors, state.known.arch) : null;
+    const failed = [machine, ...(engine ? [engine] : [])].find((verdict) => !verdict.pass);
     const reasons = failed ? [{ check: "host" as const, code: failed.code!, observed: failed.observed, message: failed.message }] : [];
     // Passing releases an architecture hold only: the image was not looked at.
-    applyVerdict(core, host, state.key, { pass: !failed, reasons }, host.lastCheck?.facts.image.id ?? null);
+    applyVerdict(core, host, state.key, { pass: !failed, reasons }, checkOf(core, host, state.key)?.facts.image.id ?? null);
   }
 }
 

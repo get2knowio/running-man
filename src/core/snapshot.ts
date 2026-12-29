@@ -8,7 +8,7 @@ import { heartbeatView } from "./heartbeat";
 import { installationsSummary } from "./installations";
 import { holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
-import { isReservedLabel, labelsOf } from "../../shared/offerings";
+import { isReservedLabel, labelsOf, usesEngine } from "../../shared/offerings";
 import { guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
 import { ownsRegistration, looksLikeOurs } from "../../shared/reconcile";
 import { OFFLINE_WITHDRAW_MS } from "../../shared/recovery";
@@ -370,7 +370,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
   } else if (capacity.enabled) {
     const code = holdReason({
       hostInContact: inContact,
-      engineOk: engineVerdict(core, host)?.pass ?? null,
+      engineOk: usesEngine(key) ? (engineVerdict(core, host)?.pass ?? null) : null,
       accessOk: core.access.current().accessOk,
       nextLaunchAt: capacity.nextLaunchAt,
       now,

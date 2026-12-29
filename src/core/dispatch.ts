@@ -13,8 +13,8 @@ import { getRunner, isTerminal, listActiveRunners, listSlotRunners, transition, 
 import { getSettings } from "../db/settings";
 import type { Core } from "./context";
 import { logState } from "./lifecycle";
-import { offeringStates, primaryOffering, sharesOf } from "./offerings";
-import { hasExited, launchGate } from "./reconcile";
+import { offeringStates, sharesOf } from "./offerings";
+import { hasExited, launchGate, offeringToCheck } from "./reconcile";
 
 /** A host still polling this long after a command was sent did not get it. Repeating these is harmless. */
 const RESEND_MS = 10_000;
@@ -77,8 +77,8 @@ function checkCommand(core: Core, host: Host): PollResponse | null {
   if (sentAt !== undefined && now - sentAt < CHECK_RESEND_MS) return null;
   core.sent.set(key, now);
   const imageRef = getSettings(core.db).runnerImage;
-  // A worker that has reported its offerings is told which to check; an older one has only the one.
-  return host.offeringsReportedAt === null ? { command: "check", imageRef } : { command: "check", imageRef, offering: primaryOffering(core.db, host.id) };
+  // A worker that has reported its offerings is told which to check, one offering at a time; an older one has only the one.
+  return host.offeringsReportedAt === null ? { command: "check", imageRef } : { command: "check", imageRef, offering: offeringToCheck(core, host) };
 }
 
 function startCommand(core: Core, host: Host, active: Runner[]): PollResponse | null {

@@ -44,6 +44,16 @@ const make = (id: string, now = 100) =>
   );
 
 describe("runners", () => {
+  test("an offering that needs longer than two minutes to be made ready is given the ticket it asks for, and no other is", () => {
+    const slow = createRunner(
+      db,
+      { id: "slow", name: "slow", hostId, repoId: 1, repoFullName: "o/r", labels: ["self-hosted"], offering: { ...knownOffering(LINUX_ARM64)!, launchTtlMs: 10 * 60_000 }, imageRef: "img", launchId: "t2", createdBy: "op", startCause: "fill" },
+      100
+    );
+    expect(slow.launchExpiresAt).toBe(100 + 10 * 60_000);
+    expect(make("usual").launchExpiresAt).toBe(100 + LAUNCH_TTL_MS);
+  });
+
   test("are created requested with a 2-minute ticket and the fixed offering", () => {
     const runner = make("r1");
     expect(runner).toMatchObject({

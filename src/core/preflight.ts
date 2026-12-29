@@ -5,15 +5,15 @@
 import { CHECK_RESEND_MS, classify } from "../../shared/recovery";
 import type { ChecksRequest } from "../../shared/protocol";
 import { parseIsolation } from "../../shared/isolation";
-import { evaluateNative, parseFacts } from "../../shared/verification";
+import { parseFacts } from "../../shared/verification";
 import { appendHostEvent } from "../db/host-events";
-import { storeCheck, storeIsolation, requestCheck, type Host } from "../db/hosts";
+import { getHost, storeCheck, storeIsolation, requestCheck, type Host } from "../db/hosts";
 import { getSettings } from "../db/settings";
 import { AppError, type Core } from "./context";
 import { applyVerdict, isImageUnread, noteCheckPassed, noteUnreadImage } from "./hold";
 import { isKnown } from "../../shared/offerings";
-import { archOfOffering, offeringState, primaryOffering } from "./offerings";
-import { noteHostOs } from "./reconcile";
+import { judge, offeringState, primaryOffering } from "./offerings";
+import { checkArrived, checkOf, checkOffering, noteHostOs, othersUnchecked } from "./reconcile";
 
 export function recordCheck(core: Core, host: Host, body: Record<string, unknown>): void {
   const { imageRef, trigger } = body as Partial<ChecksRequest>;
@@ -37,15 +37,26 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
   const facts = parseFacts(body.verification);
   if (facts.image.ref !== imageRef) facts.errors.push({ check: "image", message: "measured another image" });
   noteHostOs(core, host, facts.host);
-  const verdict = evaluateNative(archOfOffering(offering), facts);
-  const before = host.lastCheck?.imageRef === imageRef ? host.lastCheck.facts.image.id : null;
+  const verdict = judge(offering, facts);
+  // Against the last check of the same offering: another offering's image is another image.
+  const earlier = checkOf(core, host, offering);
+  const before = earlier?.imageRef === imageRef ? earlier.facts.image.id : null;
   // A failure that may pass by itself is asked about again.
   const reason = verdict.reasons[0];
   let again: number | null = null;
   if (reason && isImageUnread(reason) && offered) again = noteUnreadImage(core, host.id, offering, reason, facts.image.id);
   else if (reason && classify(reason.code) === "transient") again = now + CHECK_RESEND_MS;
-  storeCheck(core.db, host.id, { imageRef, facts, trigger, ...(typeof named === "string" ? { offering } : {}) }, now, again);
+  // The latest check of each other offering is kept beside this one; of what the host has never offered, nothing is.
+  const also = { ...(host.lastCheck?.also ?? {}) };
+  const last = host.lastCheck ? checkOffering(core, host) : null;
+  if (last !== null && last !== offering) also[last] = { imageRef: host.lastCheck!.imageRef, facts: host.lastCheck!.facts, trigger: host.lastCheck!.trigger, at: host.lastCheckAt! };
+  delete also[offering];
+  for (const key of Object.keys(also)) if (!offeringState(core.db, host.id, key)) delete also[key];
+  storeCheck(core.db, host.id, { imageRef, facts, trigger, ...(typeof named === "string" ? { offering } : {}), ...(Object.keys(also).length ? { also } : {}) }, now, again);
   core.sent.delete(`check:${host.id}`);
+  checkArrived(core, host.id, offering);
+  // The host's other offerings are checked in turn, each before anything is started for it.
+  if (othersUnchecked(core, getHost(core.db, host.id)!, offering)) requestCheck(core.db, host.id, now);
   // Recorded and shown; it decides nothing. How many runners run together is the operator's choice.
   const isolation = parseIsolation(body.isolation);
   if (isolation) {
