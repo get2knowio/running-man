@@ -128,7 +128,7 @@ describe('HostCard', () => {
     expect(screen.getByText(/Apple M2 · Mac14,12 · arm64/)).toBeInTheDocument()
     expect(screen.getByText('in contact')).toBeInTheDocument()
     expect(card('Build Mac')).toHaveTextContent('label running-man-mac')
-    expect(card('Build Mac')).toHaveTextContent(/Runner host · paired · macOS · arm64/)
+    expect(card('Build Mac')).toHaveTextContent(/Runs Linux ARM64 Docker · on macOS · paired/)
     cleanup()
     show(snapshot({ hosts: [hostView({ inContact: false })] }))
     expect(screen.getByText('not in contact')).toBeInTheDocument()
@@ -139,9 +139,9 @@ describe('HostCard', () => {
     // The names suggest the opposite of what was measured.
     show(snapshot({ hosts: [hostView({ name: 'linux-x64-box' }), linuxHost({ name: 'my-arm-mac' })] }))
     expect(screen.getByRole('heading', { name: '2 hosts registered' })).toBeInTheDocument()
-    expect(card('linux-x64-box')).toHaveTextContent(/Runner host · paired · macOS · arm64/)
+    expect(card('linux-x64-box')).toHaveTextContent(/Runs Linux ARM64 Docker · on macOS · paired/)
     expect(card('linux-x64-box')).toHaveTextContent('Capacity · Linux ARM64 in a container')
-    expect(card('my-arm-mac')).toHaveTextContent(/Runner host · paired · Linux · x86_64/)
+    expect(card('my-arm-mac')).toHaveTextContent(/Runs Linux x64 Docker · on Linux · paired/)
     expect(card('my-arm-mac')).toHaveTextContent('Capacity · Linux x64 in a container')
     expect(within(card('my-arm-mac')).getByText('Its own name').nextElementSibling).toHaveTextContent('rack-01')
     // Each card has its own actions.
