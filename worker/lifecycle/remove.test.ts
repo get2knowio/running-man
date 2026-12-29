@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { createHarness, selectRepo } from "../../tests/support";
 import { pairingToken } from "../harness";
@@ -237,6 +237,23 @@ describe("remove on a Linux host", () => {
     expect(l.output()).toContain("[privileges_declined]");
     expect(existsSync(join(l.root, "opt/running-man"))).toBe(true);
     expect(await hostsOf(h)).toHaveLength(1);
+  });
+});
+
+describe("the stand-in service of these tests", () => {
+  // The cause of a failure seen once in a full run ("--keep-images leaves the runner images": ENOENT writing
+  // last-contact.json.<pid>.tmp). Starting the service set its first report going and did not wait for it, so a removal
+  // that followed could delete the directory between the report's mkdir and its write.
+  test("starting it answers only when its first report is written, so nothing of it is still in flight when the next command runs", async () => {
+    const { l } = await installed();
+    const contact = join(directory(l.serviceHome), "last-contact.json");
+    rmSync(contact, { force: true });
+    l.machine.uid = "0";
+    expect((await l.machine.run(["systemctl", "restart", "running-man-worker"])).exitCode).toBe(0);
+    expect(existsSync(contact)).toBe(true);
+    // And a removal straight after finds nothing being written under what it deletes.
+    expect(await l.run(["remove"], { program: l.installed() })).toBe(EXIT.ok);
+    expect(existsSync(l.serviceHome)).toBe(false);
   });
 });
 

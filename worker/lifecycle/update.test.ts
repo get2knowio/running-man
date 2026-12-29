@@ -11,10 +11,10 @@ import { until } from "../testing";
 import { FakeMacHost, lifecycle, programBytes } from "./testing";
 import { confirmUpdate, EXIT_RESTART, guard, installReport, overdue, readUpdate, restartRequested, type UpdateRecord } from "./update";
 
-// A release later than this one. It read 0.8.1 until that became this one; it has to be raised again when 0.9.0 is.
+// A release later than this one. It read 0.9.0 until that became this one; it has to be raised again when 0.10.0 is.
 // The same holds for tests/integration/host-lifecycle.test.ts.
-const NEXT = "0.9.0";
-const LATER = "0.9.1";
+const NEXT = "0.10.0";
+const LATER = "0.10.1";
 async function installed(machine?: FakeMacHost) {
   const h = createHarness();
   const l = machine ? lifecycle(h, machine) : lifecycle(h);
@@ -82,7 +82,7 @@ describe("update on a managed host", () => {
 
   test("a staged worker that is not the version asked for, or does not run, is refused", async () => {
     const { l, root } = await installed();
-    const other = programBytes("0.9.9");
+    const other = programBytes("0.10.9");
     const wrong = l.release(NEXT, { asset: other, sums: `${sha256(Buffer.from(other))}  running-man-worker-linux-x64\n` });
     expect(await l.run(["update", "--to", NEXT, "--from", wrong], { as: "service" })).toBe(EXIT.refused);
     expect(l.output()).toContain("Self-test: refused [wrong_version]");

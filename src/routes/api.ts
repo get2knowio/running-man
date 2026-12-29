@@ -5,6 +5,9 @@ import { encodePairingToken } from "../../shared/protocol";
 import type { PairingOffer } from "../../shared/snapshot";
 import { AppError, githubUnavailable, type Core } from "../core/context";
 import { buildRunnerRecord, buildSnapshot } from "../core/snapshot";
+import { buildActivity } from "../core/activity";
+import { ACTIVITY_WINDOWS, type ActivityWindow } from "../../shared/activity";
+
 import { retryCleanup, stopRunner } from "../core/start";
 import { setDesired, setHostDraining } from "../core/capacity";
 import { readManifest, setupOffer } from "../core/setup-command";
@@ -57,6 +60,8 @@ import { appendCloudEvent } from "../db/cloud-events";
 import { clearReadings, getCloudSettings, listDestinations } from "../db/cloud";
 import { registerCloudRoutes } from "./cloud";
 import { errorHandler } from "./errors";
+
+const isActivityWindow = (value: string): value is ActivityWindow => (ACTIVITY_WINDOWS as readonly string[]).includes(value);
 
 const DEFAULT_PING_MS = 25_000;
 
@@ -128,6 +133,16 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   api.get("/state", async (c) => {
     await core.access.refreshIfStale();
     return c.json(snapshot(c.get("session").userId));
+  });
+
+  // What the fleet has been doing: read by the dashboard on its own timer, so that the pushed snapshot does not grow.
+  api.get("/activity", (c) => {
+    const window = c.req.query("window") ?? "1h";
+    if (!isActivityWindow(window)) throw new AppError(400, "invalid_request", "window is 1h, 24h or 7d.");
+    const after = c.req.query("after");
+    if (after !== undefined && !/^\d{1,15}$/.test(after)) throw new AppError(400, "invalid_request", "after is a time in milliseconds.");
+    c.header("Cache-Control", "no-store");
+    return c.json(buildActivity(core, window, after === undefined ? null : Number(after)));
   });
 
   api.get("/events", (c) => {
