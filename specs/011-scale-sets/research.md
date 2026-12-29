@@ -1,0 +1,270 @@
+# Research: Take Jobs Through Runner Scale Sets, With No Idle Runners
+
+**Feature**: `011-scale-sets` · **Date**: 2026-12-29 · **Nothing in this document was tried against GitHub.** Every statement about GitHub is marked **CONFIRMED** (read in a primary source, named with file and line) or **UNVERIFIED** (not found in a source; the live check that settles it and the fallback are given). "CONFIRMED" means *confirmed by reading the source*, never *observed*.
+
+## Sources and how far each can be trusted
+
+| Key | Source | Read as | Trust |
+| --- | --- | --- | --- |
+| **[S]** | `github.com/actions/scaleset`, commit `8acc0ce` (2026-12-25), cloned whole | GitHub's own Go client for the scale set API, MIT, "Public Preview" | What the client *sends and accepts* is certain. What the service *does* is known only where the client's comments or README say so. |
+| **[A]** | `github.com/actions/actions-runner-controller`, commit `a8d2b33` (2026-12-29); depends on [S] `v0.5.0` (`go.mod:9`) | The reference user of [S] | Shows which calls a production user makes and in what order. |
+| **[A93]** | The same repository at tag `gha-runner-scale-set-0.9.3` (`cmd/ghalistener/listener/listener.go`, `github/actions/client.go`), fetched from `raw.githubusercontent.com` | The listener before it moved into [S] | Used for one fact [S] no longer shows: the handling of 409 on session creation. |
+| **[D]** | `github/docs`, branch `main`, files under `content/actions/…`, fetched from `raw.githubusercontent.com` on 2026-12-29 | GitHub's documentation sources | Normative for what GitHub promises; written for Actions Runner Controller (ARC), not for third-party clients. |
+| **[RM]** | This repository at `main` (0.8.1, schema 9) | What exists | Certain. |
+
+Not reachable: the `github/docs` repository through the GitHub API (refused for this session; the raw files were reachable, so nothing was lost but directory listings). `docs.github.com` was not tried. No REST reference for the scale set calls was found in [D]; **there is none that we have read**.
+
+Line numbers of [S] refer to commit `8acc0ce`. Paths of [D] are relative to `content/actions/`.
+
+---
+
+# Part 1 — What GitHub's sources say
+
+## R1 (a) — Every HTTP call
+
+Two hosts are involved. **GitHub's REST API** (`api.github.com`) is used only to obtain credentials. Everything else goes to the **Actions service**, whose base URL is not fixed: it is returned by the token exchange.
+
+### R1.1 Credentials: three steps from an App to an admin token — CONFIRMED [S]
+
+| # | Call | Request | Response | Source |
+| --- | --- | --- | --- | --- |
+| 1 | `POST https://api.github.com/app/installations/{installation_id}/access_tokens` | `Authorization: Bearer <app JWT>`, `Content-Type: application/vnd.github+json`, no body | `201` `{ "token", "expires_at" }` | `client.go:993-1029`. Running Man already makes this call (`src/github/credentials.ts`). |
+| 2 | `POST https://api.github.com/orgs/{org}/actions/runners/registration-token` (organization) · `/repos/{owner}/{repo}/actions/runners/registration-token` (repository) · `/enterprises/{e}/actions/runners/registration-token` (enterprise) | `Authorization: Bearer <installation token>`, `Content-Type: application/vnd.github.v3+json`, empty body | `201` `{ "token", "expires_at" }` | `client.go:936-985`, paths `client.go:1107-1124` |
+| 3 | `POST https://api.github.com/actions/runner-registration` | `Authorization: RemoteAuth <registration token>`, `Content-Type: application/json`, body `{ "url": "<config URL>", "runner_event": "register" }` — the config URL is `https://github.com/{org}` or `https://github.com/{owner}/{repo}`, written without HTML escaping | `2xx` `{ "url": "<Actions service base URL>", "token": "<admin token, a JWT>" }` | `client.go:1037-1105` |
+
+- The scope (organization, repository, enterprise) is read from the config URL's path: one segment is an organization, `enterprises/x` an enterprise, two segments a repository (`config.go:47-70`). The API host for `github.com` is `api.github.com` (`config.go:75-97`).
+- Step 3 is retried on `401` and `403` as well as on the usual failures, because "a freshly minted registration token is not always usable immediately" (`client.go:1075-1078`).
+- **Admin token lifetime**: not a constant in the client. The expiry is read from the JWT's `exp` claim without verifying the signature (`client.go:1132-1149`), and the three steps are repeated when the token is within 60 seconds of it (`client.go:1193-1207`, refresh `client.go:1151-1191`). **The lifetime itself is UNVERIFIED** (the design reads `exp` and needs no number; the spike records it — L-02).
+- The registration token's lifetime is whatever `expires_at` says; the client does not reuse it (a new one per refresh).
+- Every request carries a `User-Agent` that is a JSON object: `{"system","version","commit_sha","scale_set_id","subsystem","build_version","build_commit_sha","kind":"scaleset"}` (`client.go:181-193`, `326-331`, `common_client.go:466-474`). Whether the service requires that shape is **UNVERIFIED** (L-03; fallback: send exactly that shape with `system: "running-man"`).
+
+### R1.2 Actions service calls with the admin token — CONFIRMED [S]
+
+All of these: URL = `<service base URL>` joined with the path, **query `api-version=6.0-preview` added when absent** (`client.go:379-404`); headers `Content-Type: application/json`, `Authorization: Bearer <admin token>`, `User-Agent` as above (`client.go:349-370`). Paths: `_apis/runtime/runnerscalesets`, `_apis/runtime/runnergroups/`, `_apis/distributedtask/pools/0/agents` (`client.go:22-26`).
+
+| Purpose | Method and path | Request | Success | Source |
+| --- | --- | --- | --- | --- |
+| Find a scale set by name in a group | `GET _apis/runtime/runnerscalesets?runnerGroupId={id}&name={name}` | — | `200` `{ "count", "value": [RunnerScaleSet] }`; count 0 = none, >1 is an error | `client.go:432-468` |
+| List a group's scale sets | `GET _apis/runtime/runnerscalesets?runnerGroupId={id}` | — | `200` same shape | `client.go:471-500` |
+| Get by id | `GET _apis/runtime/runnerscalesets/{id}` | — | `200` RunnerScaleSet, or JSON `null` | `client.go:502-524`, README:376 |
+| Create | `POST _apis/runtime/runnerscalesets` | RunnerScaleSet: `name`, `runnerGroupId`, `labels: [{ "type": "System", "name" }]`, `RunnerSetting: { "disableUpdate": bool }` | `200` RunnerScaleSet with `id` | `client.go:614-648`; label defaults `client.go:592-611`; ARC sends `disableUpdate: true` ([A] `controllers/actions.github.com/autoscalingrunnerset_controller.go:1072-1079`) |
+| Update | `PATCH _apis/runtime/runnerscalesets/{id}` | partial RunnerScaleSet (ARC sends only `runnerGroupId`, or only `name`) | `200` RunnerScaleSet | `client.go:651-684`; [A] same file `:1144`, `:1181` |
+| Delete | `DELETE _apis/runtime/runnerscalesets/{id}` | — | `204` | `client.go:686-704` |
+| Runner group by name | `GET _apis/runtime/runnergroups/?groupName={name}` | — | `200` `{ "count", "value": [{ "id", "name", "size", "isDefaultGroup" }] }` | `client.go:527-559`, `types.go:69-79` |
+| List runner groups | `GET _apis/runtime/runnergroups/` | — | `200` same shape | `client.go:565-588` |
+| One-job runner configuration | `POST _apis/runtime/runnerscalesets/{id}/generatejitconfig` | `{ "name", "workFolder" }` (ARC sends the name only: [A] `ephemeralrunner_controller.go:871-873`) | `200` `{ "runner": { "id", "name", "runnerScaleSetId" }, "encodedJITConfig" }` | `client.go:809-841`, `types.go:93-96`, `152-161` |
+| Get runner | `GET _apis/distributedtask/pools/0/agents/{runnerId}` | — | `200` `{ "id", "name", "runnerScaleSetId" }` or `null` | `client.go:844-868` |
+| Find runner by name | `GET _apis/distributedtask/pools/0/agents?agentName={name}` | — | `200` `{ "count", "value": [...] }` | `client.go:871-907` |
+| Remove runner | `DELETE _apis/distributedtask/pools/0/agents/{runnerId}` | — | `204`; a busy runner answers `JobStillRunningException` | `client.go:910-929`, `errors.go:309-310` |
+
+The RunnerScaleSet as returned: `id`, `name`, `runnerGroupId`, `runnerGroupName`, `labels`, `RunnerSetting`, `createdOn`, `runnerJitConfigUrl`, `statistics` (`types.go:81-91`).
+
+Details a reimplementation must copy, each **UNVERIFIED as to whether the service insists on it** (the spike sends what Go sends and then tries the plainer form — L-03):
+
+- Go's encoder sends `createdOn` as the zero time `"0001-01-01T00:00:00Z"` and always sends `"RunnerSetting"` (capital R, no `omitempty`) on create and update (`types.go:87-88`).
+- A response body may begin with a UTF-8 byte order mark, which the client strips before decoding (`client.go:1128-1130`, `common_client.go:134`).
+
+### R1.3 The message session — CONFIRMED [S]
+
+| Purpose | Method and URL | Request | Success | Source |
+| --- | --- | --- | --- | --- |
+| Create a session | `POST _apis/runtime/runnerscalesets/{id}/sessions` (admin token, `api-version` query) | `{ "ownerName": "<any name for this listener>" }` | `200` `{ "sessionId" (UUID), "ownerName", "runnerScaleSet", "messageQueueUrl", "messageQueueAccessToken", "statistics" }` | `session_client.go:44-71`, `types.go:124-131`; the owner is the hostname in the example (`examples/dockerscaleset/main.go:130-137`) |
+| Refresh the session's queue token | `PATCH _apis/runtime/runnerscalesets/{id}/sessions/{sessionId}` (admin token) | no body | `200` session with a new `messageQueueAccessToken` | `session_client.go:81-102` |
+| Delete the session | `DELETE _apis/runtime/runnerscalesets/{id}/sessions/{sessionId}` (admin token) | — | `204` | `session_client.go:74-77` |
+| Get a message (long poll) | `GET <messageQueueUrl>` exactly as returned, plus `?lastMessageId={n}` **only when n > 0** | `Accept: application/json; api-version=6.0-preview`, `Authorization: Bearer <messageQueueAccessToken>`, `X-ScaleSetMaxCapacity: <int ≥ 0>`, `User-Agent` | `200` one message · `202` nothing arrived · `401` the queue token expired: refresh the session, repeat once | `session_client.go:147-196`, header name `client.go:40` |
+| Acknowledge a message | `DELETE <messageQueueUrl path>/{messageId}` | `Authorization: Bearer <messageQueueAccessToken>` | `204`; `401` → refresh, repeat once | `session_client.go:219-251` |
+| Acquire jobs | `POST <service base URL>/_apis/runtime/runnerscalesets/{id}/acquirejobs?api-version=6.0-preview` | body: a JSON array of `runnerRequestId` numbers; `Authorization: Bearer <messageQueueAccessToken>` (the queue token replaces the admin token on this one call) | `200` `{ "count", "value": [acquired ids] }`; `401` → refresh, repeat once | `session_client.go:282-317`, `types.go:119-122` |
+
+- **Long poll timing**: the service answers at once when messages wait, otherwise holds the request "up to ~50 seconds", then answers `202` (README:93-97). The client allows one attempt 2 minutes (`http_client.go:73`), other calls 5 minutes (`http_client.go:62`). "Poll again immediately after handling each response" (README:101).
+- **Acknowledgement**: an unacknowledged message is delivered again on the next poll (README:105-108). The listener acknowledges only after its handler succeeded, and does not let a shutdown cancel the acknowledgement (`listener/listener.go:169-180`).
+- **Last message id**: "Omitting this (or passing 0) returns the first available message, potentially causing reprocessing" (README:110-112). The listener starts each run at 0 (`listener/listener.go:151`). Whether ids continue across sessions is **UNVERIFIED** (L-09; the design starts each session at 0 and makes every handler idempotent, so either answer is safe).
+- **Queue token lifetime**: not stated; the client reacts to `401` (`session_client.go:190-191`). **UNVERIFIED** number, not needed.
+
+### R1.4 Errors, retries and limits — CONFIRMED [S]
+
+- Error body: `{ "typeName": "...", "message": "..." }` (`errors.go:205-208`), possibly `text/plain`. Three type names are recognised by substring: `AgentExistsException` (a runner of that name exists), `AgentNotFoundException`, `JobStillRunningException` (`errors.go:304-313`). Status `400`, `401`, `404`, `409` map to bad request, unauthorized, not found, conflict (`errors.go:327-338`). Failures carry the headers `ActivityId` and `X-GitHub-Request-Id` for a support request (`common_client.go:16-19`).
+- Default retry: transport errors, `429` and `5xx` except `501`, up to 4 times, 1 s to 30 s with jitter; a rate-limited `403` is not retried except in step 3 above (`http_client.go:254-256`, `304-330`, `395-397`; README:259).
+- A rate-limited response is any `429`, or a `403` carrying `Retry-After`, `X-RateLimit-Remaining: 0` or a "secondary rate" message (`errors.go:83`, `106-108`; README:261). The same classification Running Man already uses (`src/github/client.ts`, `isRateLimited`).
+
+### R1.5 Can all of this be done from Bun and TypeScript? — yes, with five things to mind
+
+Nothing in the client needs Go. It is HTTP/1.1-compatible JSON over TLS with bearer tokens. What a TypeScript implementation must not get wrong:
+
+1. **64-bit ids.** `runnerRequestId` and `workflowRunId` are `int64` (`types.go:49`, `55`), and acquire sends request ids back as JSON numbers. `JSON.parse` rounds integers above 2^53. The design reads these fields as decimal strings with a small lossless tokenizer and writes the acquire body from those strings. Whether real ids ever exceed 2^53 is **UNVERIFIED**; the spike records the magnitudes (L-04), and the lossless path is built regardless.
+2. **A message's `body` is a string holding a JSON array** (`types.go:98-103`, `client.go:721-726`): two decodes.
+3. **Byte order mark** before JSON (above).
+4. **The long poll needs an explicit time limit** of its own (2 minutes) and must not share the 20-second limit of `src/github/credentials.ts`. Bun's `fetch` accepts an abort signal; its default limits are **UNVERIFIED** here and are not relied on.
+5. **The `RemoteAuth` authorization scheme and the JSON `User-Agent`** are plain header strings.
+
+The Go transport forces HTTP/2 and pings silent connections (`http_client.go:103-110`). Whether the service's long poll behaves over HTTP/1.1 keep-alive as Bun's `fetch` uses it is **UNVERIFIED** (L-05; nothing in the protocol depends on HTTP/2; fallback: a new connection per poll).
+
+**Nothing was found that cannot reasonably be done from Bun/TypeScript.**
+
+## R2 (b) — Messages, statistics, acquiring, and a job nobody takes
+
+- **Envelope** — CONFIRMED: `{ "messageId": int, "messageType": "RunnerScaleSetJobMessages", "body": "<JSON array as a string>", "statistics": {...} }`; any other `messageType` is an error (`types.go:98-103`, `client.go:706-714`).
+- **Job messages** — CONFIRMED (`types.go:14-62`): `messageType` is `JobAvailable`, `JobAssigned`, `JobStarted` or `JobCompleted`. All carry `runnerRequestId`, `repositoryName`, `ownerName`, `jobId` (a **string**), `jobWorkflowRef`, `jobDisplayName`, `workflowRunId`, `eventName`, `requestLabels`, `queueTime`, `scaleSetAssignTime`, `runnerAssignTime`, `finishTime`. `JobAvailable` adds `acquireJobUrl`; `JobStarted` adds `runnerId`, `runnerName`; `JobCompleted` adds `result`, `runnerId`, `runnerName`. Unknown types are skipped (`client.go:767-768`). There is no separate "statistics" message: statistics ride on every message and on the session.
+- **Statistics** — CONFIRMED (`types.go:133-141`): `totalAvailableJobs`, `totalAcquiredJobs`, `totalAssignedJobs`, `totalRunningJobs`, `totalRegisteredRunners`, `totalBusyRunners`, `totalIdleRunners`. `totalAssignedJobs` is "the total number of jobs assigned to your scale set, including both jobs waiting for a runner and jobs already running" and is the number to scale to; a response holds at most 50 messages, so messages must not be counted (README:42-47).
+- **Is acquiring mandatory?** — CONFIRMED: "Every JobAvailable the implementation wants must be passed to Client.AcquireJobs, or the job stays unassigned" (`listener/listener.go:111-112`). "Acquiring an already acquired job is a no-op" (`examples/dockerscaleset/scaler.go:33-35`). ARC acquires every available job it is told of ([A] `cmd/ghalistener/scaler/scaler.go:143-153`). GitHub's architecture page says the listener "checks whether it can scale up to the desired count. If it can, the Runner ScaleSet Listener acknowledges the message" ([D] `concepts/runners/actions-runner-controller.md:33`).
+- **Not stated anywhere — UNVERIFIED**: whether a `JobAvailable` that was acknowledged but **not** acquired is announced again; whether it can still be acquired minutes later; whether an available job is offered to another matching scale set or runner meanwhile. **L-07** settles it. The design's choice between "acquire when a slot is granted" and "acquire everything" depends on it (R12).
+- **An assigned job no runner takes** — partly CONFIRMED: "Jobs may appear multiple times as `JobAssigned` followed by `JobCompleted` (with `result: "canceled"`). This occurs when a job is assigned to your scale set but not acquired by a runner in time—GitHub cancels the assignment and requeues the job. This can happen up to 3 times with incremental delays" (README:114-118). The architecture page says "After 24 hours the Actions Service unassigns the job if no runner accepts it" ([D] `concepts/runners/actions-runner-controller.md:35`), and the limits page gives self-hosted "Job queue time: 24 hours … before it is automatically cancelled" ([D] `reference/limits.md:43`). **The delays, and what happens after the third time, are UNVERIFIED** (L-08). Design consequence: a job is never failed quickly by GitHub for want of a runner; the worst case is a wait bounded by 24 hours.
+- **What `X-ScaleSetMaxCapacity` does** — CONFIRMED as intent: it "allows the backend to assign jobs accurately and avoid creating backlogs your scale set cannot fulfill" (README:49). Whether a value of 0 stops assignment entirely is **UNVERIFIED** (L-06).
+
+## R3 (c) — Labels
+
+- CONFIRMED: the name is the label: "You create a scale set with a name, which also serves as the label workflows use to target it (e.g., `runs-on: my-scale-set`)" (README:15); when no labels are given the client sends the name as the only label (`client.go:600-611`).
+- CONFIRMED (documentation, github.com included: the page is versioned `fpt: '*'`): "A runner scale set can have more than one label, and workflows can target it by its name or by its labels in `runs-on`. Support for multiple labels was added in Actions Runner Controller 0.14.0" ([D] `concepts/runners/runner-scale-sets.md:20`); "specify the labels as an array in the `runs-on` key" with the example `runs-on: [linux, gpu, private-network]` ([D] `how-tos/manage-runners/use-actions-runner-controller/use-arc-in-a-workflow.md:52-68`). GitHub Enterprise Server needs 3.18 and a feature flag, on by default from 3.21 (README:187-202): which implies, without saying, that github.com has it.
+- CONFIRMED: when labels are given, the name is **not** added to them by the client (`client.go:600-611`, `examples/dockerscaleset/config.go:130-141`).
+- **UNVERIFIED**: whether `runs-on: [self-hosted, <name>]` matches a scale set (no source mentions `self-hosted` together with scale sets); whether a job naming a subset of a scale set's labels matches; which wins when a registered runner and a scale set both match. **L-10.** Fallback, and the design's default: a scale set carries **its name as its only label**, and a workflow writes `runs-on: <name>`. That is the oldest and most-documented form.
+- CONFIRMED: names are unique within a runner group, not across groups ([D] `use-arc-in-a-workflow.md:48`; `client.go:613`).
+
+## R4 (d) — Scope, permissions, runner groups
+
+- CONFIRMED: scale sets exist at repository, organization and enterprise level (README:15; `client.go:1107-1124`).
+- CONFIRMED: a GitHub App cannot authenticate for enterprise-level runners ([D] `how-tos/manage-runners/use-actions-runner-controller/authenticate-to-the-api.md:21`). Out of scope here anyway.
+- CONFIRMED (documentation, for ARC): the App needs repository "Administration: Read and write" — "only required when configuring … to register at the repository scope. It is not required to register at the organization scope" — plus "Metadata: Read-only", and organization "Self-hosted runners: Read and write" (same file, lines 25-38). **These are exactly the permissions Running Man 0.7.0 already asks for** ([RM] `src/github/client.ts:219-224`): no new permission is expected. UNVERIFIED that nothing more is needed in practice (L-01, L-11).
+- **A personal account's repository** — the client treats `https://github.com/{owner}/{repo}` the same whoever the owner is (`config.go:58-67`) and asks `/repos/{owner}/{repo}/actions/runners/registration-token`, which Running Man already obtains for personal repositories. The documentation speaks only of an App "owned by an organization" (same file, line 25). **UNVERIFIED** whether the service creates a scale set for a personal account's repository (L-11). Fallback: such an account stays on the 0.7.x registration, which this feature keeps.
+- CONFIRMED: a scale set belongs to exactly one runner group ("runner scale sets can belong to only one runner group at a time", [D] `concepts/runners/runner-scale-sets.md:20`), named at creation by `runnerGroupId` (`types.go:84`); "You can use runner groups to control which organizations or repositories have access to your runner scale sets" ([D] `how-tos/manage-runners/use-actions-runner-controller/deploy-runner-scale-sets.md:207-214`); "GitHub matches jobs to your scale set based on the label and runner group policies, just like regular self-hosted runners" (README:17).
+- The group is **read** exactly as 0.7.0 reads it: through the REST runner-group calls of `specs/010-several-repositories/contracts/github-port.md`. The Actions service's own group listing returns only `id`, `name`, `size`, `isDefaultGroup` (`types.go:69-74`) — no visibility, no members.
+- **UNVERIFIED**: that the `id` the Actions service gives for a group equals the REST runner group id (L-12; the design looks the group up by name through the Actions service and refuses when the ids differ or the name is not unique); that the group's repository restriction is enforced for a scale set as it is for a registered runner (L-13 — the security boundary, the first check to run on an organization).
+
+## R5 (e) — Sessions, concurrency, limits
+
+- **One listener per scale set** — CONFIRMED indirectly: ARC 0.9.3 treats `409 Conflict` on session creation as "the existing session might not have been cleaned up" and retries every 30 seconds, up to 10 times ([A93] `cmd/ghalistener/listener/listener.go:19`, `241-256`); for two clusters GitHub says "each runner scale set must be assigned to a distinct runner group" under one name ([D] `deploy-runner-scale-sets.md:1268`). **UNVERIFIED**: the exact status and body today, and how long an abandoned session blocks a new one (L-14). The design deletes a remembered session before creating one, so it does not depend on the answer.
+- **How many sessions one process may hold** — not stated. ARC runs one listener process per scale set; the Go transport is tuned for "a long poll open per scale set alongside regular API traffic" (`http_client.go:111-113`). **UNVERIFIED** (L-15). The design caps itself at 32 sessions, each one open connection.
+- **Rate limits** — CONFIRMED: only steps 1 and 2 of R1.1 go to the REST API and are counted there; "Runner registrations: 1500 runners / 5 minutes / repository/org/enterprise" ([D] `reference/limits.md:40`). **UNVERIFIED**: whether Actions service calls (polls, configurations) count against the installation's REST allowance or have a limit of their own (L-15; the spike reads `X-RateLimit-*` headers on every response and the REST allowance before and after).
+
+## R6 (f) — What a workflow job sees
+
+- CONFIRMED for self-hosted runners in general: "If GitHub doesn't find an online and idle runner that matches the job's `runs-on` labels and groups, then the job will remain queued until a runner comes online. If the job remains queued for more than 24 hours, the job will fail" and "the job does not immediately fail at the time of queueing" ([D] `reference/runners/self-hosted-runners.md:66-70`, `119`).
+- **Scale set exists, no listener connected** — no source says. By R2 the job is announced to the set and waits to be acquired; nothing fails. **UNVERIFIED** (L-16): expected "queued, up to 24 hours".
+- **Scale set does not exist (or was deleted)** — the general statement above applies to a label nobody serves: queued, then failed after 24 hours. **UNVERIFIED** for a name that was a scale set (L-17).
+- **Consequence for Routing 01** (R17): a scale set does **not** give automatic fallback to hosted runners. A job sent to a scale set whose hosts are away waits. Routing 01's variable is still needed for availability; what changes is that its signal becomes exact and free.
+
+## R7 (g) — Status, licence, support
+
+- CONFIRMED: "Status: **Public Preview** – While the API is stable, interfaces and examples in this repository may change" (README:3). The preview is of the *client*; the API under it is the one ARC has used in production since its 0.x "runner scale set" mode.
+- CONFIRMED: MIT (`LICENSE`; README:428). The README invites reimplementation: "Treat this repo as reference documentation to design an API integration in another language" and "Copilot can also help you translate this Go code into your language of choice" (README:136-141). **Reimplementing its wire knowledge is permitted**; where code is translated rather than re-derived, the MIT notice is kept in the file and in `THIRD_PARTY_NOTICES`.
+- CONFIRMED: the stated audience is "platform teams, integrators, and infrastructure providers" building "their own custom autoscaling solutions" (README:5). Support is "limited to" the repository's issues (`SUPPORT.md`). **There is no published API reference and no stated compatibility promise beyond "the API is stable"**; the `api-version` is `6.0-preview`. That is a standing risk (plan.md, R-1).
+- UNVERIFIED: that every plan may use scale sets on private repositories (no source restricts it; L-01 is the first thing the spike does).
+
+## R8 (h) — The one-job configuration and the stock runner image
+
+- CONFIRMED by source: GitHub's own example starts `ghcr.io/actions/actions-runner:latest` with the command `/home/runner/run.sh` and the environment variable `ACTIONS_RUNNER_INPUT_JITCONFIG=<encodedJITConfig>` (`examples/dockerscaleset/scaler.go:148-156`, `config.go:31-33`); "The supported runner image is … `actions-runner`" ([D] `concepts/runners/actions-runner-controller.md:171`).
+- [RM] the worker already passes the configuration in exactly that variable to that image family (`worker/docker.ts:28`, `:136-139`) and does nothing with a runner's labels. **No worker change is expected.** UNVERIFIED until a job runs (L-18).
+
+## R9 — What is unverified, in one place
+
+| # | Unverified | Live check | If it is otherwise |
+| --- | --- | --- | --- |
+| U1 | An ordinary organization's App with today's permissions may create a scale set | L-01 | The feature stops at the spike; the 0.7.x registration stays. |
+| U2 | Admin token lifetime; that reading `exp` is enough | L-02 | Refresh on every `401` as well (built anyway). |
+| U3 | The service accepts requests without Go's exact body and header shapes | L-03 | Send Go's shapes (zero `createdOn`, `RunnerSetting`, JSON User-Agent). |
+| U4 | Magnitude of `runnerRequestId` | L-04 | None needed: lossless handling is built. |
+| U5 | The long poll works from Bun's `fetch` over a reused connection | L-05 | A connection per poll; if that fails too, stop and report: it would be the one thing not doable from this stack. |
+| U6 | `X-ScaleSetMaxCapacity: 0` stops assignment | L-06 | Do not acquire; the gate is acquisition, not the header. |
+| U7 | A job left available can be acquired later, and is announced again | L-07 | Acquire everything up to the reported capacity, as ARC does; fairness then orders runner starts only (R12). |
+| U8 | Delays and end state of an assigned job with no runner | L-08 | Wording only: the dashboard says what was observed. |
+| U9 | Message ids across sessions | L-09 | None: handlers are idempotent. |
+| U10 | `self-hosted`, label subsets, precedence against registered runners | L-10 | Name-only scale sets (the default). |
+| U11 | A personal account's repository can have a scale set | L-11 | Personal accounts stay on registration. |
+| U12 | Actions service group id equals REST group id | L-12 | Map by name; refuse on mismatch (built anyway). |
+| U13 | **The runner group's repository restriction holds for a scale set** | L-13 | Organization scale sets are disabled by one constant; repository-level scale sets only. |
+| U14 | Conflict on a second session; how long a dead session blocks | L-14 | Wait and retry every 30 s, shown as "taking over". |
+| U15 | Sessions per process; how polls and configurations are rate-limited | L-15 | Lower the cap; back off per session. |
+| U16 | Job with no listener: queued | L-16 | If it fails instead, Routing 01 becomes urgent and the dashboard warns before a server stop. |
+| U17 | Job naming a deleted scale set: queued then failed | L-17 | Wording in the removal dialog. |
+| U18 | The configuration starts a runner in the unchanged image; one job; then gone | L-18 | A worker change, stated and versioned (none is expected). |
+| U19 | `jobId` in messages is the id the REST API gives a job | L-19 | The record keeps both; the link to the job page is built from the run id. |
+| U20 | Runners of a scale set appear in the REST runner list | L-20 | Not relied on: the Actions service calls are used. |
+
+---
+
+# Part 2 — Decisions
+
+## R10 — Implementation approach: TypeScript in the server (owner decision)
+
+**Decided by the owner on 2026-12-29: "prefer making the calls directly from the server, no go helper".**
+
+| Option | For | Against |
+| --- | --- | --- |
+| **1. The calls in TypeScript, behind the GitHub port, `FakeGitHub` extended** (chosen) | One process, one language, one image, one test style (injected port, in-memory fake, controllable clock). Credentials never leave the process that already holds them. About fifteen calls, all plain JSON. | We own the wire knowledge of a preview API with no reference: every call is traced to source (R1) and proven by increment A's live spike before anything is built on it. Drift must be watched (plan.md R-1). |
+| 2. A Go sidecar on the official client | GitHub's own code talks to GitHub; drift is absorbed by a dependency bump. | A second language, toolchain and build in a Bun project; a larger image; a private protocol between two processes that must carry App credentials or admin tokens and one-job configurations across a process boundary (each a new place for the rule "never stored, logged or on a command line" to be broken); two things to supervise and restart; the fake would have to stand in for the sidecar rather than for GitHub, so the tests would prove less. Workers are unaffected either way, so it buys nothing on hosts. |
+| 3. Wait for a REST reference or a stable client | No risk of drift. | No date exists. The owner's first priority (stop overages across several accounts with few hosts) is paid for every week by standing idle runners divided between accounts. The 0.7.x registration stays as the fallback per account, so adopting now is reversible. |
+
+Because there is no helper to fall back on, R1 is the contract, and **increment A is a spike with tests whose only purpose is to prove R1 from this stack on one account**.
+
+## R11 — What a scale set is in Running Man
+
+- **One scale set per served place and per kind of runner.** A *place* is what 0.7.0 calls a target: an organization (with its runner group) or one repository of a personal account. A *kind* is an offering key as hosts measure it (`linux/arm64/docker-container`, [RM] `shared/offerings.ts`). The operator creates it for an **account** and a kind, with a name; for an organization that is one scale set in Running Man's runner group; for a personal account it is one repository-level scale set per served repository, all under the same name. Rejected: one scale set per label set as hosts carry them today — it would bring host labels and extra labels into `runs-on` again and tie a set to particular hosts.
+- **Labels**: the name only (R3). The kind is not expressed as labels in this release; it decides which hosts may be granted the job.
+- **How host offerings map**: a host offering whose key equals the scale set's kind can take its jobs. Nothing is read from a label or a name; architecture stays a measurement.
+- **Warm runners**: none. A warm runner belongs to one account again.
+
+## R12 — The grant: what replaces allocation and observation
+
+For a target in scale-set mode there are no standing runners, so `shared/allocation.ts` (which moves standing runners between targets) and the job observer (which polls for waiting jobs and for what a runner ran) have nothing to do. They **stay, unchanged, for targets still in registration mode**. Replacing them for scale-set targets:
+
+| 0.7.x | Scale-set mode |
+| --- | --- |
+| Job observer polls runs and jobs to find waiting jobs | `JobAvailable` messages and `statistics` say what waits, with queue times, at no REST cost |
+| `allocate` assigns standing runners to targets | **`planGrants`** (new, pure, `shared/grants.ts`) decides which waiting job gets which free slot |
+| A runner is registered ahead of demand and reconciled by REST listing | A runner row is created when a job is granted; its registration is minted at claim; `JobStarted` and `JobCompleted` say what it ran |
+| Savings from observed jobs | Savings from `JobCompleted` (repository, run, times, result) |
+
+**`planGrants`** — one call per kind, pure, fuzz-tested:
+
+- *Input*: the hosts offering the kind, each with its free slots and busy count; per scale set: its account, whether it may be served now, the account's maximum, its live runners, its waiting jobs oldest first (request id, queue time).
+- *Rule*: rounds. In each round every account that still has a waiting job and is under its maximum gets at most one slot; accounts take their turn in the order of their oldest waiting job (ties: least recently granted, then a stable order). Rounds repeat until no slot is free or nothing waits. A slot is taken from the host with the most free slots of that kind (ties: fewest busy, then stable order).
+- *Output*: an ordered list of (scale set, request id, host), and for each scale set the capacity to report on its next poll.
+- *Properties tested*: never more grants than free slots per host; never more runners for an account than its maximum; never more than one grant per request id; an account with a waiting job gets a slot no later than the round after it first waits, however many jobs another account has; a scale set that may not be served gets nothing; deterministic.
+
+**Acquire on grant (default), acquire all (fallback).** By default a job is acquired only when `planGrants` gives it a slot, so "assigned" always means "a slot is reserved" and GitHub's assignment timers never run against an empty pool. This rests on U7. If L-07 shows a late acquire does not work, one constant switches to ARC's proven behaviour — acquire every announced job up to the reported capacity — and `planGrants` orders runner starts among acquired jobs instead. Both paths are specified in `contracts/scale-set-session.md` and tested against the fake.
+
+**Reported capacity** (`X-ScaleSetMaxCapacity`) per scale set: its live runners plus the free slots of its kind on hosts that can take a job now, capped by the account's maximum; 0 when the scale set is held, its account is not serving, or no host of the kind can take a job.
+
+**Mixed mode on one host offering.** Registration targets keep their standing minimum; a scale-set grant may use any free slot and, when none is free, displaces a standing idle runner above a registration target's minimum (the existing withdrawal of an idle runner). `allocate` is given the offering's capacity less the slots held or granted to scale-set jobs.
+
+## R13 — Worker protocol: no change
+
+The existing sequence already has the right shape ([RM] `src/core/claim.ts`): the server answers a poll with `start`; the host measures and claims; **the server mints the registration at claim** and returns it once. For a scale-set runner the mint is `generatejitconfig` on the scale set instead of the REST call. `StartRunner.labels` carries the scale set's name (the worker does not use labels). The minimum worker version does not change; a 0.8.x worker works. A contract test freezes the wire.
+
+## R14 — Data model and migration 10
+
+New: `scale_sets`, `scale_set_jobs`, `scale_set_events`; `targets.mode`; `runners.scale_set_id` and `runners.request_id` (data-model.md). Nothing existing is rewritten: every target starts in `registration` mode and the upgrade writes nothing to GitHub. **Downgrade guard**: schema 10 cannot be opened by 0.8.x ([RM] `src/db/schema.ts`, `DatabaseNewerError`). Going back to 0.8.x means restoring the copy of the data directory taken before the upgrade; scale sets created meanwhile stay at GitHub and are listed in the upgrade notes with how to delete them. The spike (increment A) adds **no** migration, so trying it costs no downgrade.
+
+## R15 — Budget
+
+Per scale set: one open long poll (about 1.2 requests a minute when idle, on the Actions service); one credential exchange per admin-token lifetime, shared by all scale sets of a place (two REST requests); one group read per 60 s per organization, as today; one configuration per job. With the ceiling of 16 targets and up to 4 kinds the design caps at 32 sessions. The REST cost of a scale-set account is **lower** than a registration account's: no run and job listings, no runner listings.
+
+## R16 — Restart and crash recovery
+
+- **Session ownership**: the session id is remembered (it is an identifier; deleting it needs the admin token). On a clean stop the session is deleted. On start, a remembered session is deleted first, then a new one is created; `409` is retried every 30 s and shown as "taking over".
+- **No job left to nobody**: a job that was granted but whose acquisition was not recorded is acquired again (a no-op when it already was). A job acquired with no runner row gets one. The new session's statistics are compared with the local record and a difference is shown, never silently corrected by starting runners.
+- **No runner twice for one job**: a runner row is tied to one request id under a unique index, written in the same transaction as the grant; a start is refused at claim when the scale set's live runners would exceed its assigned jobs.
+- **Orphans**: a runner whose job was cancelled before it started is stopped through the existing `stop`; one that is registered and idle past a grace period with no job to take is removed (`DELETE …/agents/{id}`, refused by GitHub while a job runs) and stopped on its host. Hosts reconcile as today.
+
+## R17 — The cloud switch, the heartbeat and Routing 01
+
+- **Cloud switch**: unchanged. It writes a variable; "own runners" for a scale-set account is the one-element list holding the scale set's name.
+- **Heartbeat**: not offered for scale-set accounts. Its question ("can my runners take a job?") is answered by the server directly; a tick would cost a runner start each time.
+- **Routing 01** is **still needed, smaller, and should follow this feature**. Still needed: by R6 a job sent to a scale set waits, it does not fall back. Smaller: the signal "a host of this kind can take a job and the session is connected" exists in the server with no workflow, no dispatcher and no polling; the backlog (`totalAvailableJobs`, oldest queue time) is exact. Its remaining work is the variable, the anti-flap rule and the manual override, as the owner decided on 2026-12-27. If L-16 shows a job *fails* without a listener, Routing 01 moves ahead of increment D.
+
+## R18 — Increments
+
+| | What | Release |
+| --- | --- | --- |
+| **A** | The spike: the wire calls of R1 in TypeScript behind the port, the fake, and a script that proves them on one organization. No migration, no dashboard, no behaviour change. | 0.8.2 (or unreleased) |
+| **B** | Scale sets for accounts: create, session, grants, runners, records, savings, guards, recovery, the dashboard; registration untouched beside it | 0.9.0, migration 10 |
+| **C** | Moving an account between the two ways and back; mixed mode on one host; acceptance on two accounts | 0.9.x |
+| **D** | The cloud switch and budgets for scale-set accounts; what Routing 01 needs from this | with Routing 01 |
+
+## R19 — Deferred, to be filed as issues (never as inline markers)
+
+1. Public repositories through a scale set with a per-job check (issue #26 stands; add what R2 showed: messages do not say who triggered a run).
+2. Several labels on a scale set, after L-10.
+3. Warm runners per account.
+4. Choosing a host by anything but free capacity.
+5. Watching `actions/scaleset` for wire changes (a scheduled comparison of the pinned commit with `main`).
+6. Removing repository "Administration" from an organization App that uses scale sets only.
+7. Routing 01 re-scoped per R17.
