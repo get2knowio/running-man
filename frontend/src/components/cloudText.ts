@@ -68,7 +68,7 @@ export function warningText(warning: CloudWarning): string {
         ? `The switch-back has been due since ${formatTime(warning.since)} and GitHub has not confirmed it. Running Man keeps trying.`
         : `The switch-back has been due since ${formatTime(warning.since)}, and Running Man may not change the variable. Remove it in GitHub, or grant the permission.`
     case 'not_picking_up':
-      return `${warning.name} is on, and ${warning.jobs === 1 ? 'a job has' : `${warning.jobs} jobs have`} waited ${formatDuration(warning.waitedMs)} for it. Nothing was switched.`
+      return `${warning.name} is on, and ${warning.jobs === 1 ? 'a job has' : `${warning.jobs} jobs have`} waited ${formatDuration(warning.waitedMs)} for it${warning.repositories?.length ? ` (in ${warning.repositories.join(', ')})` : ''}. Nothing was switched.`
     case 'cloud_would_help':
       return warning.reason === 'own_job_waiting'
         ? `A job has waited ${formatDuration(warning.waitedMs ?? 0)} for your own runners. A destination would take new jobs; this one stays where it is. Nothing was switched.`
@@ -81,10 +81,16 @@ export function warningText(warning: CloudWarning): string {
       return `${warning.threshold}% of ${budgetName(warning)} is used: ${formatMoney(warning.figureMicros)} of ${formatMoney(warning.budgetMicros)} (${BASIS[warning.basis]}).`
     case 'over_budget':
       return `${formatMoney(warning.figureMicros)} of ${formatMoney(warning.budgetMicros)}: ${budgetName(warning)} is reached (${BASIS[warning.basis]}). ${
-        warning.acted ? 'New jobs were switched back to your own runners.' : warning.canAct ? 'Nothing was switched.' : 'Running Man may not change the variable, so nothing was switched.'
+        warning.acted
+          ? 'New jobs were switched back to your own runners.'
+          : warning.sinceCounting !== undefined
+            ? `It was reached when every repository served began to be counted, at ${formatTime(warning.sinceCounting)}; for that alone Running Man does not switch back this month. Nothing was switched: switch back yourself if new jobs should return to your own runners.`
+            : warning.canAct
+              ? 'Nothing was switched.'
+              : 'Running Man may not change the variable, so nothing was switched.'
       } Figures lag: this is not a cap.`
     case 'observation_behind':
-      return `Jobs have not been looked at fully since ${formatTime(warning.since)}. Waiting jobs, own-runner minutes and estimates are incomplete until they have been.`
+      return `Jobs ${warning.repositories?.length ? `of ${warning.repositories.join(', ')} ` : ''}have not been looked at fully since ${formatTime(warning.since)}. Waiting jobs, own-runner minutes and estimates are incomplete until they have been.`
   }
 }
 
@@ -148,6 +154,15 @@ export function eventText(event: CloudEventView, names: (id: string) => string):
     case 'heartbeat_changed':
       if (detail.followed === 'default_branch') return `Availability heartbeat follows the default branch: ${detail.ref}, was ${detail.from}`
       return withWho(detail.enabled ? `Availability heartbeat on: ${detail.workflow} on ${detail.ref}, every ${detail.intervalMinutes} minutes${detail.label ? `, for hosts that carry ${detail.label}` : ''}` : 'Availability heartbeat turned off')
+    case 'counting_widened': {
+      const held = Array.isArray(detail.heldBudgets) && detail.heldBudgets.length > 0
+      // Nothing rose when a second repository was simply added: only an upgrade finds minutes that were not counted.
+      const rose = typeof detail.afterMicros === 'number' && detail.afterMicros !== detail.beforeMicros
+      const from = typeof detail.beforeMicros === 'number' ? formatMoney(detail.beforeMicros) : 'unknown'
+      return `Every repository served is counted from here on (${detail.repositories}), where one was before${
+        rose ? `: this month's total went from ${from} to ${formatMoney(Number(detail.afterMicros))} without more being spent` : ''
+      }${held ? '. A budget this alone reached is not acted on this month' : ''}`
+    }
     default:
       return withWho(event.type.replaceAll('_', ' '))
   }

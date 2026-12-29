@@ -46,27 +46,40 @@ import { getSettings } from "../db/settings";
 import type { AccessRefusal } from "./access";
 import { drainPlaces, engineVerdict, whereMaximumIsSet } from "./capacity";
 import { listingTrouble } from "./listing";
+import { waitingSelfHosted } from "./demand";
 import type { Core } from "./context";
 import { needsAttention, RESTORABLE, targetText, throughText } from "../../shared/targets";
 import type { NotServedView, TargetView } from "../../shared/snapshot";
-import { jobSeen, queuedJobs } from "../db/jobs";
+import { jobSeen } from "../db/jobs";
 import { getTarget, listRepositories, listTargets, reachedThrough, targetOfRepo } from "../db/targets";
 import { listActiveRunners } from "../db/runners";
-import { groupMoveOf, isPrimaryTarget, targetStatus } from "./targets";
+import { groupMoveOf, isPrimaryTarget, isSingle, placeOfTarget, targetStatus } from "./targets";
 import { placeOf, repoName } from "./lifecycle";
-import { placeKey } from "../github/client";
+import { placeKey, type ListedRunner, type Where } from "../github/client";
 import { hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
 
 const RECENT_LIMIT = 20;
 const RECENT_CHANGES = 10;
 
+/**
+ * Where to look for a run that is not known. A runner of an organization's group has no repository of its own
+ * (its name is empty until its job is found): the link then goes to the organization, never to an address
+ * with no repository in it.
+ */
+function runsUrlOf(core: Core, runner: Runner): string {
+  const repository = runner.jobRepoFullName || repoName(core, runner);
+  if (repository) return `https://github.com/${repository}/actions`;
+  const account = runner.targetId === null ? null : (getTarget(core.db, runner.targetId)?.account ?? null);
+  return account ? `https://github.com/${account}` : "https://github.com";
+}
+
 function interruption(core: Core, runner: Runner): InterruptionView | null {
   if (runner.jobInterruptedAt === null && !runner.jobMayBeInterrupted) return null;
   const run: InterruptionView["run"] =
     runner.jobRunId !== null
       ? { known: true, runId: runner.jobRunId, jobId: runner.jobId, url: runner.jobUrl, conclusion: runner.jobConclusion }
-      : { known: false, runsUrl: `https://github.com/${repoName(core, runner)}/actions` };
+      : { known: false, runsUrl: runsUrlOf(core, runner) };
   return {
     interrupted: runner.jobInterruptedAt !== null,
     cause: runner.interruptionCause,
@@ -189,6 +202,8 @@ export function hostView(core: Core, host: Host): HostView {
   const verdict = engineVerdict(core, host);
   const states = offeringStates(core.db, host.id);
   const shares = sharesOf(host, states);
+  // Worked out once for the host's counts and its recovery panel; with one repository they read its listing as before.
+  const stray = isSingle(core) ? undefined : unrecognisedRegistrations(core);
   return {
     id: host.id,
     name: host.name,
@@ -200,8 +215,8 @@ export function hostView(core: Core, host: Host): HostView {
     os: host.os,
     maximum: { value: hostMaximum(host), setOn: "host", known: host.maxRunners !== null },
     offerings: states.map((state) => offeringView(core, host, state, shares.get(state.key) ?? 0)),
-    counts: counts(core, host),
-    recovery: { contactEpisodes: contactEpisodes(core.db, host.id), unrecognised: unrecognised(core, host) },
+    counts: counts(core, host, stray),
+    recovery: { contactEpisodes: contactEpisodes(core.db, host.id), unrecognised: unrecognised(core, host, stray) },
     worker: {
       version: host.workerVersion,
       match: host.workerVersion === VERSION,
@@ -495,16 +510,65 @@ function holdSentence(capacity: Pick<Capacity, "holdKind" | "holdCode" | "holdDe
   return `${what}${observed}. ${recoveryAction(capacity, host)}`;
 }
 
+const recordOf = (r: Runner) => ({ name: r.name, githubRunnerId: r.githubRunnerId, claimed: r.launchClaimedAt !== null, hostId: r.hostId });
+
 /** What a listed registration can belong to: ids are the repository's own, so only its runners. */
-function ownersIn(core: Core, repoFullName: string) {
+function ownersIn(core: Core, repoFullName: string, all = listAllRunners(core.db)) {
   const { repo } = getSettings(core.db);
-  return listAllRunners(core.db)
-    .filter((r) => (r.repoId === repo?.id ? repo.fullName : r.repoFullName) === repoFullName)
-    .map((r) => ({ name: r.name, githubRunnerId: r.githubRunnerId, claimed: r.launchClaimedAt !== null, hostId: r.hostId }));
+  return all.filter((r) => (r.repoId === repo?.id ? repo.fullName : r.repoFullName) === repoFullName).map(recordOf);
+}
+
+/** Where an operator looks at the runners registered at a place. */
+export const placeSettingsUrl = (where: Where): string =>
+  typeof where !== "string" && where.kind === "organization"
+    ? `https://github.com/organizations/${where.org}/settings/actions/runners`
+    : `https://github.com/${typeof where === "string" ? where : where.repoFullName}/settings/actions/runners`;
+
+interface ListedPlace {
+  where: Where;
+  at: number;
+  runners: ListedRunner[];
+  /** The records that can own a registration there: ids are the place's own. */
+  records: ReturnType<typeof ownersIn>;
+}
+
+/**
+ * Every place runners are registered at, as each was last listed (014 increment B): the first repository as
+ * 0.6.x listed it, and each organization's runner group and each other repository served on its own. A place
+ * that has not been listed since the start is absent: nothing is said about it, and nothing is asked here.
+ */
+function listedPlaces(core: Core): ListedPlace[] {
+  const places: ListedPlace[] = [];
+  const targets = listTargets(core.db);
+  const listing = core.listing;
+  const all = listAllRunners(core.db);
+  // The first repository's own listing is kept current only while it is served on its own.
+  if (listing && (isSingle(core) || targets.some((target) => isPrimaryTarget(core, target)))) {
+    places.push({ where: listing.repoFullName, at: listing.at, runners: listing.runners, records: ownersIn(core, listing.repoFullName, all) });
+  }
+  for (const target of targets) {
+    if (isPrimaryTarget(core, target)) continue;
+    const where = placeOfTarget(core, target);
+    if (where.kind === "repository" && where.repoFullName === "") continue;
+    const listed = core.targets.listed.get(placeKey(where));
+    if (!listed) continue;
+    places.push({ where, at: listed.at, runners: listed.runners, records: all.filter((r) => r.targetId === target.id).map(recordOf) });
+  }
+  return places;
+}
+
+/** Registrations that look like ours and that no record owns, in every place listed. Listed, never touched. */
+function unrecognisedRegistrations(core: Core): Unrecognised["registrations"] {
+  return listedPlaces(core).flatMap((place) =>
+    place.runners
+      .filter((entry) => looksLikeOurs(entry.name) && !ownsRegistration(entry, place.records))
+      .map((entry) => ({ name: entry.name, settingsUrl: placeSettingsUrl(place.where) }))
+  );
 }
 
 /** The three counts of one host: its records, GitHub's registrations of its runners, and the containers it lists. */
-export function counts(core: Core, host: Host): CountsView {
+export function counts(core: Core, host: Host, stray?: Unrecognised["registrations"]): CountsView {
+  const strays = () => (stray ?? unrecognisedRegistrations(core)).length;
   const now = core.clock.now();
   const runners = listHostRunners(core.db, host.id);
   const listing = core.listing;
@@ -521,7 +585,8 @@ export function counts(core: Core, host: Host): CountsView {
       const entries = [...primary.runners, ...lists.flatMap((list) => list!.runners)];
       github = {
         owned: entries.filter((entry) => mine.get(entry.name)?.githubRunnerId === entry.id).length,
-        unrecognised: 0,
+        // Looked for in every place listed, not written as none without looking (014 increment B).
+        unrecognised: strays(),
         at: Math.min(primary.at, ...lists.map((list) => list!.at)),
       };
     }
@@ -530,7 +595,10 @@ export function counts(core: Core, host: Host): CountsView {
     const owned = listing.runners.map((entry) => ownsRegistration(entry, all));
     github = {
       owned: owned.filter((r) => r?.hostId === host.id).length,
-      unrecognised: listing.runners.filter((entry, i) => !owned[i] && looksLikeOurs(entry.name)).length,
+      // With one repository this is its listing alone, as before; with more, every place listed.
+      unrecognised: isSingle(core)
+        ? listing.runners.filter((entry, i) => !owned[i] && looksLikeOurs(entry.name)).length
+        : strays(),
       at: listing.at,
     };
   }
@@ -548,19 +616,20 @@ export function counts(core: Core, host: Host): CountsView {
 }
 
 /** What looks like ours and cannot be shown to be. Listed, never touched. */
-function unrecognised(core: Core, host: Host): Unrecognised {
+function unrecognised(core: Core, host: Host, stray?: Unrecognised["registrations"]): Unrecognised {
   const latest = latestReconciliation(core.db, host.id);
-  const settingsUrl = (repo: string) => `https://github.com/${repo}/settings/actions/runners`;
   let registrations: Unrecognised["registrations"] = [];
   const listing = core.listing;
-  if (listing) {
+  if (!isSingle(core)) {
+    registrations = stray ?? unrecognisedRegistrations(core);
+  } else if (listing) {
     const all = ownersIn(core, listing.repoFullName);
     registrations = listing.runners
       .filter((entry) => looksLikeOurs(entry.name) && !ownsRegistration(entry, all))
-      .map((entry) => ({ name: entry.name, settingsUrl: settingsUrl(listing.repoFullName) }));
+      .map((entry) => ({ name: entry.name, settingsUrl: placeSettingsUrl(listing.repoFullName) }));
   } else {
     const repo = getSettings(core.db).repo?.fullName;
-    registrations = (latest?.unrecognised.registrations ?? []).map((entry) => ({ name: entry.name, settingsUrl: settingsUrl(repo ?? "") }));
+    registrations = (latest?.unrecognised.registrations ?? []).map((entry) => ({ name: entry.name, settingsUrl: placeSettingsUrl(repo ?? "") }));
   }
   return {
     containers: (latest?.unrecognised.containers ?? []).map((c) => ({ ...c, command: `docker rm -f ${c.containerId}` })),
@@ -589,17 +658,23 @@ function lastRevocation(core: Core): RevocationView | null {
   // already paired do not hide it: what is left to do on the revoked machine is still to be said.
   const pairedSince = listActiveHosts(core.db).some((other) => other.pairedAt > host.revokedAt!);
   if (!outstanding.length && pairedSince) return null;
-  const listed = (name: string) => core.listing?.runners.find((r) => r.name === name);
+  // Each registration is looked for where it was made: the first repository's listing, an organization's group, or
+  // another repository's own (014 increment B). A place not listed since the start says nothing: "unknown".
+  const listed = (runner: Runner) => {
+    const where = placeOf(core, runner);
+    const listing = typeof where === "string" ? (core.listing?.repoFullName === where ? core.listing : undefined) : core.targets.listed.get(placeKey(where));
+    return listing?.runners.find((r) => r.name === runner.name);
+  };
   return {
     at: event.at,
     hostName: host.name,
     withdrawn: runners.length - outstanding.length,
     outstanding: outstanding.map((r) => {
-      const entry = listed(r.name);
+      const entry = listed(r);
       return {
         runnerName: r.name,
         githubStatus: entry ? (entry.busy ? "busy with a job" : entry.status) : "unknown",
-        settingsUrl: `https://github.com/${repoName(core, r)}/settings/actions/runners`,
+        settingsUrl: placeSettingsUrl(placeOf(core, r)),
       };
     }),
     hostSteps: [
@@ -713,7 +788,7 @@ export function targetsView(core: Core): TargetView[] {
         busy: mine.filter((runner) => runner.state === "busy").length,
         starting: mine.filter((runner) => runner.state !== "waiting" && runner.state !== "busy").length,
       },
-      waiting: repositories.reduce((sum, repo) => sum + queuedJobs(core.db, repo.repoId).filter((job) => job.labels.some((label) => label.toLowerCase() === "self-hosted")).length, 0),
+      waiting: repositories.reduce((sum, repo) => sum + waitingSelfHosted(core, repo.repoId), 0),
       rate: rate ? { remaining: rate.remaining, limit: rate.limit, resetAt: rate.resetAt } : null,
       delayedUntil: target.nextLaunchAt !== null && target.nextLaunchAt > core.clock.now() ? target.nextLaunchAt : null,
     };

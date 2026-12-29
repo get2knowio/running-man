@@ -21,6 +21,13 @@ export function canServe(runnerLabels: readonly string[], jobLabels: readonly st
   return asked.includes(SELF_HOSTED) && asked.every((label) => own.has(label));
 }
 
+/**
+ * Jobs of one repository that ask for self-hosted runners and have no runner yet. The one count behind the
+ * "waiting" of a row of the accounts table and of the Availability card, so the two cannot disagree.
+ */
+export const waitingSelfHosted = (core: Pick<Core, "db">, repoId: number): number =>
+  queuedJobs(core.db, repoId).filter((job) => job.labels.some((label) => label.toLowerCase() === SELF_HOSTED)).length;
+
 export interface Waiting {
   waiting: number;
   oldestWaitingAt: number | null;

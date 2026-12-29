@@ -260,7 +260,7 @@ describe('the cloud card', () => {
 
   it('gives the spend so far with its lag, and the record of changes in words', async () => {
     await show(cloudView({
-      spend: { period: '2023-11', totalMicros: 4_250_000, budgetMicros: 10_000_000, includesEstimate: true, incomplete: true, readAt: NOW - 600_000 },
+      spend: { period: '2023-11', totalMicros: 4_250_000, budgetMicros: 10_000_000, includesEstimate: true, incomplete: true, readAt: NOW - 600_000, repositoriesCounted: 1 },
       destinations: [PROVIDER],
       events: [
         { id: 3, at: NOW, type: 'auto_switch_back', cause: 'timer', by: null, detail: { outcome: 'done' } },
