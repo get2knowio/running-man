@@ -49,9 +49,13 @@ sbx settings set telemetry.disabled true    # optional
 sbx daemon restart
 ```
 
-Then the runner template: a Dockerfile `FROM dhi.io/sbx-templates:shell-docker` that adds the Actions runner, at a pinned version with its digest checked, under `/home/agent/actions-runner`; built by the operator, saved to a tar, and loaded with `sbx template load`. The guide carries the Dockerfile; its exact content is fixed after P-SBX-09.
+Turning agent forwarding off is **required**: the offering is held while it is on, because a job must not be able to use your SSH agent. It also stops your own sandboxes on this account from using it. Keep no credential stored for all sandboxes (`sbx secret ls --global` lists nothing).
 
-Then, once increment B exists: `running-man-worker engine sbx enable`, the per-offering limit command for `linux/arm64/sbx-sandbox`, and `running-man-worker check`.
+Then, once increment B exists: `running-man-worker engine sbx enable` (records the absolute path of `sbx` from your shell; a login service's path does not include Homebrew's), and `running-man-worker engine sbx template` (builds the runner template: the Actions runner at the version and digest the release pins, inside a sandbox of the stock image, saved under a name of Running Man's). An operator who needs ICU or other tools builds a template of their own and names it in `engine-sbx.json`.
+
+Then `running-man-worker limit --offering linux/arm64/sbx-sandbox 1` and `running-man-worker check`.
+
+**Before any of it**: Docker's terms are accepted by the owner "for now", until there are paying customers. Read them again before any commercial or multi-tenant use ([spec.md](./spec.md) "Standing constraint").
 
 ### C.2 For `proxmox-vm` (a host that is a guest of a Proxmox node)
 
@@ -130,4 +134,4 @@ bun test tests/integration --test-name-pattern "outgoing requests"
 
 ## Status
 
-Design only. Section A has not been run. Sections B, D and E describe checks of code that does not exist.
+Design only. Section A: the Mac half was run by another session and is recorded as reported by the operator, not verified by us; the lab half has not been run. Sections B, D and E describe checks of code that does not exist.

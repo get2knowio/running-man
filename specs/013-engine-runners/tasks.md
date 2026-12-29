@@ -10,23 +10,31 @@ Format: `[ID] [P?] [Story] Description`. **[P]** may run in parallel with its ne
 
 # Increment A — the proofs (no product code)
 
+A box is ticked here only for work this project did or saw. **The Mac rows were run by another session and reported to us by the owner: they are marked "reported", not ticked.**
+
 ## Phase 1: Consent and preparation
 
-- [ ] T001 [US1] Read "What this will install or change" of [evidence/proof-sbx-mac.md](./evidence/proof-sbx-mac.md) to the owner; record a yes or no per item C1–C9
+- [ ] T001 [US1] The owner's yes or no per item C1–C9 of [evidence/proof-sbx-mac.md](./evidence/proof-sbx-mac.md) — *reported done on 2026-12-29 (the run took place); the per-item answers were not passed on*
 - [ ] T002 [US1] Read "What this will install or change" of [evidence/proof-proxmox-lab.md](./evidence/proof-proxmox-lab.md) to the owner; record a yes or no per item N1–N7, H1–H3
-- [ ] T003 [US1] The owner names a scratch private repository for the two real-job rows, or declines them (they stay pending, and the method is not cleared)
+- [ ] T003 [US1] A scratch private repository for the real-job rows — *reported: `<owner-1>/<repo-1>` for the Mac; the lab's still to be named*
 
-## Phase 2: The Mac
+## Phase 2: The Mac — reported by the operator, not verified by us
 
-- [ ] T004 [US1] P-SBX-01: the owner's reading of Docker's terms — **gate**; if any answer is not "allowed", stop here and record the verdict
-- [ ] T005 [US1] P-SBX-02 to P-SBX-07: install, sign-in, policy, diagnosis, unattended listing, the first sandbox measured
-- [ ] T006 [US1] P-SBX-08 (and 08b): the channel, with a marker
-- [ ] T007 [US1] P-SBX-09, P-SBX-10: a real job with `docker build` and `docker run`
-- [ ] T008 [US1] P-SBX-11: the baseline, then what is reached
-- [ ] T009 [US1] P-SBX-12, P-SBX-13, P-SBX-15: session survival, the marker search, sizes and times
-- [ ] T010 [US1] P-SBX-16 (if agreed): sleep
-- [ ] T011 [US1] P-SBX-17 and Cleanup; record that nothing named `rmproof-` remains
-- [ ] T012 [US1] P-SBX-14, one week later
+- [ ] T004 [US1] P-SBX-01 — *reported passed, **conditionally**: "for now", until there are paying customers*
+- [ ] T005 [US1] P-SBX-02 to P-SBX-07 — *reported passed or recorded*
+- [ ] T006 [US1] P-SBX-08 — *reported passed; 08b not needed*
+- [ ] T007 [US1] P-SBX-09, P-SBX-10 — *reported passed, on the second registration and second run*
+- [ ] T008 [US1] P-SBX-11 — *reported passed by data; connecting proves nothing*
+- [ ] T009 [US1] P-SBX-12, P-SBX-13, P-SBX-15 — *reported*
+- [ ] T010 [US1] P-SBX-16: sleep — **blocked**: the owner does not want the Mac put to sleep
+- [ ] T011 [US1] P-SBX-17 and Cleanup — *reported passed*
+- [ ] T012 [US1] P-SBX-14 — **pending**: read on or after 2027-01-05
+- [ ] T012a [US1] The owner's yes or no to C10 (agent forwarding turned off for the installation, the daemon restarted)
+- [ ] T012b [US1] **P-SBX-18 (gate)**: the SSH agent, four cases
+- [ ] T012c [US1] **P-SBX-19 (gate)**: stored credentials and the placeholder
+- [ ] T012d [US1] P-SBX-20, P-SBX-21, P-SBX-22: no folder; wildcards and the blocked-connection log's fields; a saved template
+- [ ] T012e [US1] **P-SBX-23 (gate)**: the probe by data, by hand, exactly as [contracts/launch-method.md](./contracts/launch-method.md) §5.2
+- [ ] T012f [US1] Record T012b–e in the proof file; correct [contracts/sbx-method.md](./contracts/sbx-method.md) at each ◇; scan the evidence
 
 ## Phase 3: The lab
 
@@ -41,42 +49,49 @@ Format: `[ID] [P?] [Story] Description`. **[P]** may run in parallel with its ne
 
 ## Phase 4: Verdict
 
-- [ ] T021 [US1] Fill both Verdict tables; `bun scripts/scan-evidence.ts specs/*/evidence`
-- [ ] T022 [US1] Correct research.md (each UNVERIFIED becomes CONFIRMED with the row, or the fallback is taken), the two method contracts, and the spec's Decisions, wherever a row differed from what was read
-- [ ] T023 [US1] Reconcile [contracts/launch-method.md](./contracts/launch-method.md) §1 with the seam as merged for issue #59; list what is missing
-- [ ] T024 [US1] The owner confirms or changes decisions D1 to D15; record each in the spec's Clarifications in their words
+- [ ] T021 [US1] The lab's Verdict table; `bun scripts/scan-evidence.ts specs/*/evidence` — *the Mac's is filled, as reported*
+- [X] T022 [US1] research.md, the sbx contract and the spec's Decisions corrected for the Mac report (research.md R11; this revision) — *the lab's half remains*
+- [X] T023 [US1] [contracts/launch-method.md](./contracts/launch-method.md) reconciled with the seam on `claude/macos-jobs` (§1a)
+- [ ] T024 [US1] The owner confirms or changes decisions D1 to D21; record each in the spec's Clarifications in their words
 
-**Checkpoint**: a recorded verdict per method. Nothing below starts without it.
+**Checkpoint for B**: T012a–f done with the three gates passed, and the seam merged. Nothing of B's Phase 6 is merged before that; Phase 5 may be written meanwhile.
 
 ---
 
-# Increment B — the first method (sbx, if cleared)
+# Increment B — `sbx-sandbox` on the Mac
 
-## Phase 5: Shared foundation (blocks both methods)
+Files are named against the seam as it is on `claude/macos-jobs` (`worker/method.ts`, `worker/methods/`). Every task carries its tests. No task reads an outcome from an exit code. Recorded transcripts used as fixtures come from T012b–f and from the acceptance run, scrubbed.
 
-- [ ] T025 Anything of [contracts/launch-method.md](./contracts/launch-method.md) §1 that the seam lacks (T023), added to the seam with its tests
-- [ ] T026 [P] `shared/offerings.ts`: `kind`; the three known offerings; `labelsOf` for the engine kind; the three reserved labels; the `-engine` suffix refused; table tests of §4, including "the container offerings' labels are byte for byte what they were"
-- [ ] T027 [P] `shared/separation.ts` and its tests: findings, the baseline rule, the sentences for `check` and the dashboard
-- [ ] T028 [P] `shared/reasons.ts`: the hold codes with one sentence and one fix each; `shared/scrub.ts`: a hypervisor token's pattern, with tests
-- [ ] T029 `worker/engine-config.ts`: the method files, mode `0600`; a secret read from a prompt without echo or from standard input, never from an argument; `remove` (009) deletes them
-- [ ] T030 `worker/methods/probe.ts`: the in-instance measurements of [contracts/launch-method.md](./contracts/launch-method.md) §5 behind a small "run this inside" interface each method implements
-- [ ] T031 Server: no launch for a held offering; `label_collision`; a job waiting on a held offering listed with the hold; the measurements through `redactMeasured`; a test that the server's set of outgoing destinations did not grow
-- [ ] T032 Snapshot and operator API delta ([contracts/operator-api.md](./contracts/operator-api.md)); label refusals on host and pairing routes
-- [ ] T033 Dashboard: the offering line, findings, outgoing, hold; frontend tests
+## Phase 5: What the seam and the server need first
 
-## Phase 6: User Stories 2–7 for `sbx-sandbox`
+- [ ] T025 **Held offerings (S3).** `worker/method.ts`: `Offered` gains optional `hold: {code, detail}` and `measured` (the object of [data-model.md](./data-model.md), at most 2 KB). `worker/main.ts`/the report path: a held offering is reported with its evidence, not dropped. Server: `host_offerings.measured` stores it through `redactMeasured`; `start` is never sent for a held offering; a job waiting on one is listed with the hold. Tests: a method returning a held offering; an older worker's report unchanged
+- [ ] T026 **`judge()` by method.** `src/core/offerings.ts`: for an offering whose method is not `docker-container`, the verdict comes from `measured` — native architecture by `uname` and `runner_elf`, `engine_is_hosts = no`, `host_mounts = none`, `host_agent = not_reachable`, `sep.how = by_data` where the method requires it, no `hold`. Container offerings: byte for byte as now, with a test that says so. `usesEngine()` stays false for the new methods
+- [ ] T027 **A maximum per offering (S14).** `worker/limits.ts` and `worker/main.ts`: `limit --offering <key> [<0-8>]`, stored beside the host maximum; default **0** for any offering whose method is not `docker-container`. `MethodContext.maxRunners()` gains the offering; the host maximum still bounds the sum. Tests: default 0 means the offering is reported with `max: 0` and never placed
+- [ ] T028 [P] `shared/offerings.ts`: `linux/arm64/sbx-sandbox` in `KNOWN_OFFERINGS` with labels `linux-engine`, `ARM64`, `sbx-sandbox` (x64 and Proxmox rows are **not** added in B); `labelsOf` and `hostOnlyLabels` for the engine kind per [contracts/launch-method.md](./contracts/launch-method.md) §4 (no `linux`, no host label, no extra labels; `<label>-engine`); `linux-engine` and `sbx-sandbox` reserved; the `-engine` suffix refused; `confusable()` still empty for all known rows; table tests
+- [ ] T029 [P] `shared/separation.ts`: the findings, the rule "control failed ⇒ everything not measured", the sentences for `check` and the dashboard, `sep.how`; tests for every row of the §5.2 table
+- [ ] T030 [P] `shared/reasons.ts`: the hold codes of [contracts/launch-method.md](./contracts/launch-method.md) §6 that sbx can produce, one sentence and one fix each
+- [ ] T031 Server and dashboard: the offering line, the findings (with "not measured" for the network), outgoing and `egress_blocked` with the missing-log sentence, the hold; "the launcher ended" in place of an exit status for engine runners (FR-049); `label_collision`; operator API delta; frontend tests; a test that the server's outgoing destinations did not grow
 
-- [ ] T034 [US2] `worker/methods/sbx.ts`: check, launch, observe, remove, list, sweep exactly as [contracts/sbx-method.md](./contracts/sbx-method.md); tests against the transcripts recorded in increment A; a test that no argv of any call contains the configuration
-- [ ] T035 [US2] The channel as P-SBX-08 settled it; the fixed launcher as a constant with a test of its bytes
-- [ ] T036 [US3] Probes for sbx; `engine_is_hosts`, `host_mounts`, `sep.*`, `egress`; the listener of D15 if the proof showed a baseline refusal
-- [ ] T037 [US3] The allow list: default, per-sandbox rules, `engine allow`; never `localhost`, a private range or `*`
-- [ ] T038 [US4] Ownership and sweep by record; start, wake and contact-restored; "interrupted" on wake; tests with a person's own sandboxes present and untouched
-- [ ] T039 [US5] Every hold of [contracts/launch-method.md](./contracts/launch-method.md) §6 that applies to sbx, produced in a test, with its lifting
-- [ ] T040 [US6] The engine maximum (default 0), under the host maximum; `check`'s reservation and its warning
-- [ ] T041 [US7] `engine sbx enable`, `engine disable sbx`; the setup's one line; `check` and `status` output (FR-040)
-- [ ] T042 [US2] The worker's self-update waits for an sbx job, unless the proof showed a job survives (D14)
-- [ ] T043 [P] Documents: the operator guide's chapter (labels and `runs-on`, the allow list and what does not work, sizes, sleep), the runner template's Dockerfile, SECURITY.md "Engine runners"; `tests/integration/docs.test.ts` rows for them
-- [ ] T044 [US8] `evidence/acceptance-report-b.md` written with every live row pending; then the live run on the Mac ([quickstart.md](./quickstart.md) D)
+## Phase 6: The method
+
+- [ ] T032 `worker/methods/sbx-env.ts`: a `CommandRunner` wrapper that runs `sbxPath` only, with `SSH_AUTH_SOCK`, `GH_TOKEN`, `GITHUB_TOKEN`, `DOCKER_*`, `SBX_*` absent from the child's environment, `--no-input`, a time limit. Test with a fake `sbx` that prints its environment and argv
+- [ ] T033 `worker/engine-config.ts`: `engine-sbx.json` (mode `0600`): `sbxPath`, sizes, template name, extra allowed names. `engine sbx enable`: resolves `sbx` in the operator's shell to an absolute real path, checks ownership and mode, records it; installs nothing, signs in to nothing, changes no setting; makes `engine-sbx/` `0700`. `engine disable sbx`. `remove` (009) deletes all of it
+- [ ] T034 `worker/methods/sbx-check.ts`: the commands of [contracts/sbx-method.md](./contracts/sbx-method.md) §3 in that order, each mapped to its hold; parsers for the JSON of `version`, `diagnose`, `ls`, `policy ls`, `settings get`, `secret ls --global`, `template ls`, bounded and tolerant of unknown fields. Tests: one fixture per hold, including forwarding **on** and a global secret present
+- [ ] T035 `worker/methods/sbx-folder.ts`: make, verify and remove the runner's folder exactly as §5 step 1 and §7. Tests: exists already; not empty; a symbolic link in place of `ws`; a parent writable by group; removal that meets a symbolic link pointing outside, and a file on another filesystem — nothing outside `engine-sbx/` is ever touched
+- [ ] T036 `worker/methods/sbx.ts`, `ready`: folder, `run -d` with exactly the argv of §5 step 2 (asserted in a test, flag by flag, with no `-e`, mount or port), the scoped allow rules; on any failure §7; honours `stopped` and `deadline`. `place`: refuses at the offering's maximum
+- [ ] T037 `worker/methods/sbx.ts`, `run`: `exec -i` with the configuration on standard input and the fixed launcher as a constant; a test of the launcher's bytes; a test that the configuration is in no argv and no child environment of any call in a whole launch; `neverStarted` only for the tool's own failures (125, 127); then runner-ended confirmed by the process check; then blocked connections read; then §7
+- [ ] T038 `worker/methods/sbx.ts`, `list`, `leftovers`, `wait`, `job`, `remove`, `removeInstance`, `sweep`: by name and mark only; tests with a person's own sandboxes and folders present and untouched, a sandbox with our mark and no record, a folder with no sandbox; never `--all`, `prune` or `reset` (asserted over every argv the method can produce)
+- [ ] T039 `worker/methods/probe-listener.ts`: the listener of [contracts/launch-method.md](./contracts/launch-method.md) §5.2. Tests: binds only the two addresses; closes at 20 s and on abort; reads at most 256 bytes; writes nothing; a seventeenth connection is refused; nothing read appears in any log
+- [ ] T040 `worker/methods/sbx-probe.ts`, called from `isolation(measurement)`: two probe sandboxes, tests N1–N6 and C1–C2, the agent-socket and mounts checks, the inner engine build and run; removal in every outcome. Tests from fixtures: control fails ⇒ `separation_not_measured`; a nonce arrives ⇒ `separation_failed`; a socket found ⇒ `host_agent_reachable`
+- [ ] T041 `measure({purpose: "launch"})`: no probe; re-reads the version, forwarding, the socket path and global secrets; a change since the check refuses the launch with the hold
+- [ ] T042 `engine sbx template`: §4, with the runner's version and SHA-256 as constants of the release and the digest verified inside before unpacking. `check` warns when the template's runner is older than GitHub requires or the tool's version differs from the one it was built with. Until T012d shows `template save` works: the fallback of §4, behind the same command
+- [ ] T043 The allow list: the constant of §9; `engine allow <name>`, `engine allow --list`, `engine blocked`; refusal of `localhost`, private ranges, `*` and bare IP addresses; blocked names kept for 20 jobs on the machine and classified into the three kinds — a test that a name of a job's choosing reaches the server only as `other:<n>`
+- [ ] T044 `worker/methods/index.ts`: `sbxSandbox` added to `METHODS`; offered only on `darwin`/`arm64` in B (`runs()` false elsewhere); `offerings()` returns the offering held with `engine_tool_missing` only when `engine-sbx.json` exists — a Mac that never ran `enable` reports nothing
+- [ ] T045 `check` and `status` output for the offering (FR-040): ready or held with the fix; versions; every measurement with what was seen; the reservation `max × 4 GiB` and the three-quarters warning; the count of allowed names; the blocked kinds
+- [ ] T046 [P] Documents: the guide's chapter — **opening with the standing constraint on Docker's terms and the date of the reading** — then preparation (including turning agent forwarding off and what that costs), labels and `runs-on`, the allow list and "a job that passes with no log", what is not measured, sizes, sleep and sign-in as open; SECURITY.md "Engine runners" with F1–F7; `tests/integration/docs.test.ts` rows for each
+- [ ] T047 [US8] `evidence/acceptance-report-b.md` with every live row pending; then the live run on the Mac ([quickstart.md](./quickstart.md) D), adding: a job across a worker restart; two jobs at once; a job with a host deliberately blocked; forwarding turned on mid-way and the hold seen
+
+**Order**: T025–T031 in any order, T028–T030 in parallel; then T032, T033 → T034, T035 → T036 → T037 → T038; T039 → T040 → T041; T042–T045 after T037; T046 alongside; T047 last.
 
 ---
 
@@ -84,14 +99,14 @@ Format: `[ID] [P?] [Story] Description`. **[P]** may run in parallel with its ne
 
 ## Phase 7
 
-- [ ] T045 [US2] `worker/methods/proxmox-client.ts`: the thirteen requests of [contracts/proxmox-method.md](./contracts/proxmox-method.md) §3 and no other; a pinned authority or fingerprint with no way to skip verification; bounded bodies; tests against an in-memory node that checks privileges by path as the source read does
-- [ ] T046 [US2] `worker/methods/proxmox.ts`: the sequences of §4; machine first, claim second (S16); the guest process id in the journal; re-attachment after a worker restart
-- [ ] T047 [US3] Probes through the guest agent; `sep.hypervisor`; `clone`; `egress = not_limited` said in those words
-- [ ] T048 [US4] Ownership: pool, range, name and record together; sweep; a second worker's machines and a foreign member left alone; removal retried with a growing delay
-- [ ] T049 [US5] Holds for Proxmox: unreachable, refused, certificate changed, token too wide (by `GET /access/permissions`, per version), template missing, no free id, inner engine missing
-- [ ] T050 [US7] `engine proxmox enable` and `disable`; the token never echoed, argued, logged or reported; `check` output
-- [ ] T051 [P] Documents: the node preparation, the template script (operator-run), the two scripts' exact content, the privilege table by version, what the token can and cannot do; SECURITY.md
-- [ ] T052 [US8] `evidence/acceptance-report-c.md` with every live row pending; then the live run on the lab
+- [ ] T048 [US2] `worker/methods/proxmox-client.ts`: the thirteen requests of [contracts/proxmox-method.md](./contracts/proxmox-method.md) §3 and no other; a pinned authority or fingerprint with no way to skip verification; bounded bodies; tests against an in-memory node that checks privileges by path as the source read does
+- [ ] T049 [US2] `worker/methods/proxmox.ts`: the sequences of §4; machine first, claim second (S16); the guest process id kept where the seam allows (the machine's own description, not the journal: the seam keeps a method's notes out of it); re-attachment after a worker restart
+- [ ] T050 [US3] Probes through the guest agent; `sep.hypervisor`; `clone`; `egress = not_limited` said in those words
+- [ ] T051 [US4] Ownership: pool, range, name and record together; sweep; a second worker's machines and a foreign member left alone; removal retried with a growing delay
+- [ ] T052 [US5] Holds for Proxmox: unreachable, refused, certificate changed, token too wide (by `GET /access/permissions`, per version), template missing, no free id, inner engine missing
+- [ ] T053 [US7] `engine proxmox enable` and `disable`; the token never echoed, argued, logged or reported; `check` output
+- [ ] T054 [P] Documents: the node preparation, the template script (operator-run), the two scripts' exact content, the privilege table by version, what the token can and cannot do; SECURITY.md
+- [ ] T055 [US8] `evidence/acceptance-report-c.md` with every live row pending; then the live run on the lab
 
 ---
 
@@ -99,11 +114,11 @@ Format: `[ID] [P?] [Story] Description`. **[P]** may run in parallel with its ne
 
 ## Phase 8
 
-- [ ] T053 [P] `check` shows the template's age and the runner version measured inside, and warns against GitHub's minimum
-- [ ] T054 [P] The redacted pool export carries the engine fields; a scan test
-- [ ] T055 [P] The first job's workflow change, written as guidance for its repository's owner: `runs-on`, and the x64 conditions of the spec
-- [ ] T056 Grep: no inline deferred-work marker in anything this feature added; file the issues below
-- [ ] T057 Move the pointer in `CLAUDE.md` and `.specify/feature.json` when implementation of B starts (not before)
+- [ ] T056 [P] `check` shows the template's age and the runner version measured inside, and warns against GitHub's minimum
+- [ ] T057 [P] The redacted pool export carries the engine fields; a scan test
+- [ ] T058 [P] The first job's workflow change, written as guidance for its repository's owner: `runs-on`, and the x64 conditions of the spec
+- [ ] T059 Grep: no inline deferred-work marker in anything this feature added; file the issues below
+- [ ] T060 Move the pointer in `CLAUDE.md` and `.specify/feature.json` when implementation of B starts (not before)
 
 ---
 
@@ -120,13 +135,17 @@ From [research.md](./research.md) R9:
 7. Public repositories on this kind (with issue #26): the items of plan.md "Towards untrusted code".
 8. More than one Proxmox node per host; clusters.
 9. Credential patterns of further hypervisors in the redaction guard.
+10. `sbx-sandbox` on a bare-metal Linux host, x64 or ARM64: the whole proof checklist there first; nothing reported for the Mac carries over.
+11. One sum of what every method reserves, in `resources` (S11 of the launch-method contract).
+12. The sleep case for sbx (P-SBX-16), if the owner later allows the Mac to be put to sleep.
+13. Re-reading Docker's terms before any commercial or multi-tenant use (FR-046): an issue that stays open as the reminder.
 
 ## Dependencies
 
-- T004 gates T005–T012. T017 gates increment C whatever else passed.
-- T021–T024 gate everything after.
-- T025–T033 block both methods. Increment C needs none of T034–T044.
-- The seam (issue #59) must be merged before T025.
+- T012a–f gate everything in Phase 6 being merged. T017 gates increment C whatever else passed.
+- The seam (issue #59, `claude/macos-jobs`) must be merged before T025.
+- T025–T031 serve both methods. Increment C needs none of T032–T047.
+- T024 (the owner on D1–D21) before T047.
 
 ## Notes
 

@@ -127,6 +127,8 @@ Three ways, in order of preference. None puts the value on a command line.
 
 ### R1.9 Verdict on sbx
 
+> **Superseded in part by R11**: the Mac proof has been reported. The paragraph below is what was read before it.
+
 Usable **on paper**: an unattended, agent-less sandbox with its own kernel and engine, a non-interactive lifecycle, a default-deny outgoing allow list, explicit CPU and memory, and Docker's own page on running it in CI. **What would rule it out**, in the order the proof asks: the owner's reading of the terms (P-SBX-01); no way to pass the configuration that leaves no trace (P-SBX-08, P-SBX-13); the daemon not serving the worker's account without a person signed in at the keyboard on the Mac (P-SBX-06); a sign-in that lapses in days (P-SBX-14); a job's `docker build`/`docker run` not working inside (P-SBX-10); the measured separation reaching the host or the LAN (P-SBX-11).
 
 ## R2 — A throwaway virtual machine on Proxmox VE
@@ -281,8 +283,8 @@ Unchanged in principle: Running Man changes a thing only if it matches a record.
 | Increment | What | Gate |
 | --- | --- | --- |
 | **A** | The two proofs, run live with the owner's consent. No product code | the owner's go for each list of changes |
-| **B** | The first method, on the launch-method seam | A's verdict for that method; the seam merged |
-| **C** | The second method | A's verdict for it |
+| **B** | `sbx-sandbox` on the Mac, on the launch-method seam: [tasks.md](./tasks.md) | reported cleared; P-SBX-18, 19 and 23 first; the seam merged |
+| **C** | `proxmox-vm` | its proof, not yet run |
 | **D** | Polish: the template's age and runner-version warning, the allow list edited from the machine, evidence export, deferred items | — |
 
 ## R9 — Deferred, to be filed as issues (never as inline notes)
@@ -299,23 +301,86 @@ Unchanged in principle: Running Man changes a thing only if it matches a record.
 
 ## R10 — What is unverified, in one place
 
-| # | Unverified | Settled by | If otherwise |
-| --- | --- | --- | --- |
-| U1 | The terms allow unattended CI use of sbx on several machines | P-SBX-01 (the owner's reading) | sbx not built; Tart Linux guests on the Mac, Proxmox or R9.4 on Linux |
-| U2 | `sbx exec -i` carries a pipe to the command | P-SBX-08 | the child-environment channel (P-SBX-08b) |
-| U3 | Neither channel is logged | P-SBX-13 | that channel is not used; both: sbx ruled out |
-| U4 | The daemon serves a service account with no login session | P-SBX-06 | macOS: unaffected; Linux: held |
-| U5 | A sandbox on Apple Silicon is native arm64 | P-SBX-07 | refused as emulated |
-| U6 | A job's `docker build`/`run` works inside as the runner's user | P-SBX-10 | sbx not built |
-| U7 | Host, LAN and other sandboxes are not reached | P-SBX-11 | shown as reached; owner decides |
-| U8 | A process outlives its exec session | P-SBX-12 | worker holds the session; a worker stop interrupts the job |
-| U9 | Sign-in lasts | P-SBX-14 | held with one command to fix |
-| U10 | Behaviour on sleep | P-SBX-16 | interrupted, either way |
-| U11 | Start time and footprint of sbx | P-SBX-07, P-SBX-15 | capacity guidance corrected |
-| U12 | The privilege set of R2.2 is sufficient and minimal on the owner's version | P-PVE-04 to P-PVE-12 | table corrected |
-| U13 | Linked clones on the owner's storage; times | P-PVE-07 to P-PVE-09 | full clone; figures recorded |
-| U14 | `input-data` is not logged at the node | P-PVE-13 | Proxmox method not built |
-| U15 | The guest agent allows exec; the size limit on 8.x | P-PVE-10, P-PVE-11 | template build enables it |
-| U16 | The isolated network isolates, by the operator's rules | P-PVE-14 | shown as reached; owner decides |
-| U17 | Disk is freed on destroy | P-PVE-12 | shown; a storage-level cleanup is the operator's |
-| U18 | The runner accepts its configuration from the environment at all | inherited from 002 (`ACTIONS_RUNNER_INPUT_JITCONFIG`); P-SBX-09, P-PVE-11 | both methods change with the container path |
+**Reported** means: reported by the operator on 2026-12-29, not verified by us ([evidence/proof-sbx-mac.md](./evidence/proof-sbx-mac.md)). It is not "confirmed".
+
+| # | Unverified | Settled by | Now | If otherwise |
+| --- | --- | --- | --- | --- |
+| U1 | The terms allow unattended CI use of sbx on several machines | P-SBX-01 (the owner's reading) | **Reported: accepted "for now", until there are paying customers.** A condition, not a clearance: spec.md "Standing constraint" | sbx not built; Tart Linux guests on the Mac, Proxmox or R9.4 on Linux |
+| U2 | `sbx exec -i` carries a pipe to the command | P-SBX-08 | Reported: yes, intact at 4096 characters | — |
+| U3 | The channel is not logged | P-SBX-13 | Reported: every count 0 (binary files outside the sbx folders were skipped by the wider search) | — |
+| U4 | The daemon serves a service account with no login session | P-SBX-06 | Reported: yes on macOS under launchd, by full path only. **Linux: open** | Linux: held |
+| U5 | A sandbox on Apple Silicon is native arm64 | P-SBX-07 | Reported: `aarch64`, 4 KB pages | — |
+| U6 | A job's `docker build`/`run` works inside as the runner's user | P-SBX-10 | Reported: passed | — |
+| U7 | Host, LAN and other sandboxes are not reached | P-SBX-11 | Reported: no data crossed. **Not by connecting**: R11.3 | shown as reached; owner decides |
+| U8 | A process outlives its exec session | P-SBX-12 | Reported: yes with `run -d`; **no** in a `create`d sandbox (stopped after about 32 s). Not tried with a real worker and job | the job is recorded as interrupted |
+| U9 | Sign-in lasts | P-SBX-14 | **Open**: read on or after 2027-01-05 | held with one command to fix |
+| U10 | Behaviour on sleep | P-SBX-16 | **Open: blocked** by the owner's choice | interrupted, either way |
+| U11 | Start time and footprint of sbx | P-SBX-07, P-SBX-15 | Reported: R11.6 | — |
+| U12 | The privilege set of R2.2 is sufficient and minimal on the owner's version | P-PVE-04 to P-PVE-12 | Open | table corrected |
+| U13 | Linked clones on the owner's storage; times | P-PVE-07 to P-PVE-09 | Open | full clone; figures recorded |
+| U14 | `input-data` is not logged at the node | P-PVE-13 | Open | Proxmox method not built |
+| U15 | The guest agent allows exec; the size limit on 8.x | P-PVE-10, P-PVE-11 | Open | template build enables it |
+| U16 | The isolated network isolates, by the operator's rules | P-PVE-14 | Open | shown as reached; owner decides |
+| U17 | Disk is freed on destroy | P-PVE-12 | Open | shown; a storage-level cleanup is the operator's |
+| U18 | The runner accepts its configuration from the environment at all | inherited from 002; P-SBX-09, P-PVE-11 | Reported for sbx: a real job ran | — |
+| U19 | The built-in `shell` sandbox is given no SSH agent socket when forwarding is off; and whether it is given one when on | **P-SBX-18** | **Open — a gate** | on with the setting off: sbx not used |
+| U20 | No credential is injected into a job's requests when none is stored for all sandboxes | **P-SBX-19** | **Open — a gate** | sbx not used on a machine that stores one |
+| U21 | A sandbox made with no folder can be kept detached | P-SBX-20 | Open | the empty folder stays |
+| U22 | `*.actions.githubusercontent.com` is accepted and matches; whether a wildcard inside a label is | P-SBX-21 | Open | every name listed singly |
+| U23 | `template save`, and a start from it with no pull | P-SBX-22 | Open | the stock image and a download per job |
+| U24 | The probe by data works as specified (the control arrives through `host.docker.internal`) | **P-SBX-23** | **Open — a gate** | findings read "not measured" and the offering is held |
+| U25 | A real job outlives a real worker's restart | B's acceptance run | Open | interrupted |
+| U26 | Two jobs at once, under load, stay apart and within the reported memory | B's acceptance run | Open | the maximum stays 1 |
+| U27 | Anything at all on a bare-metal Linux host | the same checklist, there | Open | the method is not offered on Linux |
+
+## R11 — What the Mac proof's report changed
+
+Everything in this section is **reported by the operator, not verified by us**, except where it says "read" (Docker's documentation source, `docker/docs` `5103ce13`).
+
+### R11.1 Making the sandbox
+
+- A sandbox made by `sbx create` stopped about 32 s after its last session and killed its background process. One made by `sbx run -d` was still running, with its process, after 2 minutes idle; a process also survived `kill -9` of its `sbx exec` client. **So: `run -d`, always.** What R1.4 took from the documentation (`create` then `exec`) is withdrawn.
+- `sbx run -d` with no path mounts the current folder read-write. **So: an empty folder made for that runner** ([contracts/sbx-method.md](./contracts/sbx-method.md) §5 step 1). Whether `create` with no path followed by `run -d --name` gives a detached sandbox with no folder is not known (P-SBX-20).
+- Files persist between jobs in one sandbox (a third run failed on what the second left). **So: one sandbox per runner, never reused** — which the design already required for separation, and now also for correctness.
+- Plain `sbx` is not found under launchd; `/opt/homebrew/bin/sbx` is. **So: an absolute path recorded at setup.**
+
+### R11.2 Outcome
+
+The pipeline exited 0 when the runner was refused by GitHub and when a job failed. **So: no outcome from an exit code**, for the runner or the job. Whether the runner has ended is the client returning, confirmed by no `Runner.Listener` process inside; how it ended is the server's record and GitHub's.
+
+### R11.3 Separation
+
+- Every TCP connection by address appears to open in about 2 ms, even to `192.0.2.1`: the tool answers it. The baseline this design put first (R3) did its job: **connect-based findings are void on this method.**
+- By data: the Mac's SSH, the gateway's web page and a listener in a second sandbox returned nothing; the Mac's own listener heard only the control. Through the proxy a blocked host is a 403; a name not allowed does not resolve.
+- So the probe is by data ([contracts/launch-method.md](./contracts/launch-method.md) §5.2). The route for the control is read, not reported: the tool's proxy translates `host.docker.internal` to the host's loopback, and only for a port allowed as `localhost:<port>`. That gives a control the worker can open and close for one probe sandbox — and a clean negative: the same request before the rule, and from the other probe.
+- **What cannot be measured by the product**: the gateway and other machines on the owner's network. Nothing of ours listens there. They read "not measured"; the hand-run row P-SBX-11 is the only evidence.
+
+### R11.4 The owner's SSH agent — a security finding
+
+- Reported: `ssh.agentForwardingEnabled` was **true** on a fresh install.
+- Read, `sandboxes-cli/configuration/settings.md`: the setting is a boolean, default true; "Set this to `false` when sandboxes should not be able to request signatures from your host SSH agent"; `sbx settings set ssh.agentForwardingEnabled false` then `sbx daemon restart`; "Restarting the daemon applies the change to existing forwarders."
+- Read, `sandboxes-cli/workflows/git.md`: "SSH agent forwarding is enabled by default. V3 kits must also request `ssh-agent@1` for the phase where they need it. Without that request, no agent socket is forwarded to a v3 sandbox." And: "When `SSH_AUTH_SOCK` is set, Docker Sandboxes uses the value from the client that creates, starts, or joins each sandbox. It forwards that agent into the sandbox and sets `SSH_AUTH_SOCK` there." A setting `ssh.agentSocketPath` fixes one socket for every sandbox.
+- Read, `sandboxes/security/isolation.md`: "Private keys stay on the host", and "A sandbox receives no SSH agent when forwarding is disabled, the configuration is unavailable, or the selected socket can't be used."
+- Read, the CLI reference for `create` and `run`: **no flag turns it off for one sandbox.**
+- **Not stated anywhere read**: whether the built-in `shell` agent is a "v3 kit", and whether it asks for the agent. So whether a `shell` sandbox gets the socket by default is **unknown**.
+- **What a job could do with it**: not read keys, but have the owner's agent sign — authenticate as the owner to any SSH server the sandbox can reach, and `github.com` is on every job's allow list (over 443; whether SSH to it is passed is one more thing unknown). That is the owner's push access lent to a job.
+- **Concluded**: three lines, each sufficient alone if it holds, none assumed to. (1) The offering is held until the installation's setting is false and `ssh.agentSocketPath` is empty — the one control the documentation states outright. (2) The worker starts every `sbx` client with `SSH_AUTH_SOCK` removed — the documented source of the socket; a launchd service normally has the variable set on macOS, so this is not hypothetical. (3) Every check looks inside a probe for the variable and for any socket. And P-SBX-18 tries all four combinations by hand before a job is served.
+
+### R11.5 Placeholders and stored credentials
+
+- Reported: sandboxes carry a token-shaped `GH_TOKEN` that is a placeholder, not the owner's token.
+- Read, the credentials pages: the tool keeps credentials on the host; a sandbox gets placeholders; the proxy puts the real value in on the way out for matching hosts. "Service secrets apply globally by default. Use --sandbox to scope a secret to one sandbox." `sbx secret ls` has `--global`.
+- **So the placeholder is harmless and the stored credential is not**: a job in a sandbox, sending the placeholder to the matching host, would have it replaced by the owner's. Held while any global secret exists (P-SBX-19 confirms the empty case). The launcher unsets `GH_TOKEN` and `GITHUB_TOKEN` so the runner and the job's tools do not present a placeholder — tidiness; a job can read the placeholder's shape from any sandbox.
+
+### R11.6 Hosts, image, sizes
+
+- **Hosts a job needed**: `github.com`; `release-assets.` and `objects.githubusercontent.com` (the runner's download); six names under `actions.githubusercontent.com`, two of them regional (`pipelinesghubeus24`, `run-actions-2-azure-eastus`); `productionresultssa<n>.blob.core.windows.net` — number 4 seen, 0 to 19 allowed. The first registration was "Forbidden" from a host not yet allowed. With log storage blocked **the job passed and its log was lost**.
+- Read, the rule syntax: `*.example.com` is one subdomain level, `**.example.com` any depth; a wildcard inside a label is not described. So the regional names fold into `*.actions.githubusercontent.com` (P-SBX-21 to confirm) and the numbered ones do not fold, short of `*.blob.core.windows.net`.
+- **The image has no ICU**; the runner aborts without `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`. It also has no `mount`.
+- **Sizes**: host memory about 230 MB with no sandbox, 1006 MB with one, 1792 MB with two — about 0.8 GB per idle sandbox, with a 4020060 kB limit inside. Image 978 MB; a sandbox with the runner about 320 MB. Create 1.84, 1.83, 1.88 s (15.5 s the first time, with the download); remove 0.30, 0.26, 0.27 s; exec 0.24 s.
+- **Capacity guidance**: reserve the full limit per sandbox (4 GiB), not the idle figure: a build fills it. On the 36 GB Mac with another engine limited to 23.6 GiB, two engine runners reserve 8 GiB and leave about 4 GB for macOS: `check` warns at that. The owner's number decides.
+- **`ready()`**: still used. At two seconds it needs no longer ticket; what it buys is unchanged — no registration at GitHub for a sandbox that could not be made.
+
+### R11.7 The verdict, and what it does not cover
+
+Reported verdict: build, subject to P-SBX-14 and the untested sleep case. The design adds U19, U20 and U24 as gates before any job is served, and lists U21 to U27 as open.

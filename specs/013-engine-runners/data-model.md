@@ -49,17 +49,20 @@ All values are short text. None is a secret, an address of a hypervisor, an acco
 | `sep.host`, `sep.hypervisor`, `sep.lan`, `sep.peer` | `reached`, `not_reached`, `not_measured` | FR-017, FR-018 |
 | `sep.control` | `reached`, `not_reached` | the internet; without it the four above are `not_measured` |
 | `sep.observed` | free text, at most 300 characters | what was seen, in words |
+| `sep.how` | `by_connecting`, `by_data` | `by_data` where the method answers connections itself ([launch-method.md](./contracts/launch-method.md) §5); a finding `by_connecting` on such a method is never accepted |
+| `host_agent` | `not_reachable`, `reachable`, `not_measured` | whether an SSH agent socket of the owner's was found inside a probe |
+| `egress_blocked` | up to three of `log_storage:<n>`, `actions_service:<n>`, `other:<n>` | kinds and counts from the last 20 jobs; never a name a job chose |
 | `egress` | `limited`, `not_limited`, `not_measured` | `limited` only when a name off the list was measured refused |
 | `egress_names` | a count | never the names |
 | `cpus`, `memory_mb` | numbers | what one machine is given |
 | `clone` | `linked`, `full` | Proxmox |
-| `survives_worker` | `yes`, `no` | whether a job outlives a worker stop on this method here |
+| `survives_worker` | `yes`, `no`, `not_measured` | whether a job outlives a worker stop on this method here |
 | `hold` | a code of the list below, or absent | |
 | `hold_detail` | free text, at most 300 characters, scrubbed | |
 
 ### Hold codes
 
-`engine_tool_missing` · `engine_tool_too_old` · `engine_tool_not_usable` · `engine_sign_in_needed` · `engine_policy_not_set` · `virtualisation_unavailable` · `template_missing` · `hypervisor_unreachable` · `hypervisor_refused` · `hypervisor_certificate_changed` · `token_too_wide` · `no_free_id` · `inner_engine_missing` · `host_engine_reachable` · `host_path_mounted` · `secret_channel_unavailable` · `label_collision` · `launches_failing`.
+`host_agent_forwarded` · `host_agent_reachable` · `host_credential_injectable` · `separation_not_measured` · `separation_failed` · `engine_tool_missing` · `engine_tool_too_old` · `engine_tool_not_usable` · `engine_sign_in_needed` · `engine_policy_not_set` · `virtualisation_unavailable` · `template_missing` · `hypervisor_unreachable` · `hypervisor_refused` · `hypervisor_certificate_changed` · `token_too_wide` · `no_free_id` · `inner_engine_missing` · `host_engine_reachable` · `host_path_mounted` · `secret_channel_unavailable` · `label_collision` · `launches_failing`.
 
 Each has one sentence and one fix in `shared/reasons.ts`, the same on the machine and in the dashboard. `label_collision` is set by the server; every other by the worker.
 
@@ -88,7 +91,7 @@ Beside the pairing, in the worker account's configuration directory (009's layou
 
 | File | Holds | Leaves the host |
 | --- | --- | --- |
-| `engine-sbx.json` | `cpus`, `memoryMb`, `pageSize`, `template` (an image reference loaded into sbx, or none for the built-in shell image plus a runner installed by the operator's image), `allow` (names) | only as the measurements above |
+| `engine-sbx.json` | `sbxPath` (absolute, resolved once by `engine sbx enable` in the operator's shell), `cpus`, `memoryMb`, `pageSize`, `template` (an image reference loaded into sbx, or none for the built-in shell image plus a runner installed by the operator's image), `allow` (names) | only as the measurements above |
 | `engine-proxmox.json` | `url`, `caFile` or `fingerprint`, `node`, `pool`, `template` (a machine id), `idFrom`, `idTo`, `tokenId`, `tokenSecret` | **never**, in any part |
 | the journal (existing) | per engine runner: runner id, method, the machine's id, for Proxmox the guest process id; never a secret | as today's journal does, on reconcile |
 

@@ -10,11 +10,13 @@ A host offers a second kind of runner — one in a machine of its own, with its 
 
 - **Labels**: `self-hosted`, `linux-engine`, the measured architecture, the method, `<host label>-engine`. Not `linux`, not the host's label, not its extra labels: an ordinary job cannot land on an engine runner ([contracts/launch-method.md](./contracts/launch-method.md) §4).
 - **One machine per runner**, sizes explicit, nothing of the host inside, removed afterwards by the worker's own record.
-- **The one-job configuration**: sbx — the standard input of `sbx exec -i`; Proxmox — the guest agent's `input-data` through the node's API. Neither stores it, logs it or names it on a command line ([research.md](./research.md) R1.3, R2.4, both pending their proof).
+- **The one-job configuration**: sbx — the standard input of `sbx exec -i` (settled, **as reported by the operator, not verified by us**); Proxmox — the guest agent's `input-data` through the node's API (pending its proof). Neither stores it, logs it or names it on a command line.
+- **After the Mac proof's report** ([research.md](./research.md) R11): the sandbox is made by `sbx run -d` in an empty folder of the worker's making, one per runner, never reused; `sbx` is run by a recorded absolute path; **no outcome is read from an exit code**; separation is measured **by data**, with a control; the runner comes from a template the operator builds with one worker command; the offering is **held** while the tool would forward the owner's SSH agent or holds a credential for all sandboxes.
+- **A standing condition**: Docker's terms are accepted by the owner "for now", until there are paying customers (spec.md "Standing constraint", FR-046).
 - **Separation is measured** from inside a probe machine and shown; it limits nothing, except that the host's own engine or a host path found inside holds the offering.
 - **Hold, never fall back**: an offering that cannot launch says why and what fixes it.
 - **No migration**: new known offerings, reserved labels, measurement keys and reason codes ([data-model.md](./data-model.md)).
-- **Increments**: A — live proofs, no code; B — the first method (sbx, if its gates pass); C — the second; D — polish.
+- **Increments**: A — live proofs, no code (Mac: reported; lab: not run); B — `sbx-sandbox` on the Mac, beginning with proof rows P-SBX-18, 19 and 23; C — `proxmox-vm`; D — polish.
 
 ## Technical Context
 
@@ -112,7 +114,7 @@ docs/                   # operator guide chapter; the template build script (ope
 
 **Why a probe machine and not the job's own.** Measuring inside every job's machine would put the worker's hands in the job. A probe machine is made by `check`, like the container probes of today, and removed. The job's machine is touched three times: made, given its configuration, removed.
 
-**Why the worker holds the session with sbx.** Until P-SBX-12 shows that a runner survives the end of its `sbx exec`, the worker keeps that child for the job's length, exactly as it keeps `docker run`. The cost is that a worker stop interrupts the job; the gain is one code path that is known to work.
+**Why the worker holds the session with sbx.** It keeps the `sbx exec` child for the job's length, exactly as it keeps `docker run`: that is the seam's `run`. Reported: with `run -d` the runner does not depend on that child, so after an unplanned worker stop the method's `list`, `job` and `wait` find the sandbox by name and let it finish. The child's exit code is carried and never judged (FR-049).
 
 **Why Proxmox needs no path between worker and job.** The worker talks to the node's API; the node talks to the guest over a virtual serial device. The job's network can therefore be cut off from the worker's entirely, which a callback or SSH would make impossible.
 
@@ -138,12 +140,28 @@ docs/                   # operator guide chapter; the template build script (ope
 | --- | --- | --- |
 | Job ↔ host kernel | a virtual machine (the tool's; mechanism recorded by the proof) | a virtual machine (KVM on the node); the worker's machine is a sibling guest |
 | Job ↔ host engine | no path, asserted by Docker and **measured** | no path: different machines; **measured** |
-| Job ↔ host files | none shared (mountless, skills store off, agent forwarding off); **measured** | none: a clone of a template |
+| Job ↔ host files | one folder shared, made empty by the worker for that runner and deleted with it ([contracts/sbx-method.md](./contracts/sbx-method.md) §5); skills store off; **measured** from `/proc/mounts` | none: a clone of a template |
 | Job ↔ worker credential, server address | not in the machine; not on any allow list | not in the machine; the worker's network is not reachable by design; **measured** |
 | Job ↔ hypervisor management | n/a | dropped by the operator's rules; **measured** (8006, 22, the gateway) |
-| Job ↔ other jobs | "Sandboxes cannot communicate directly with each other" (Docker); **measured** | port isolation on the job network; **measured** |
-| Job ↔ local network | default-deny allow list by name; **measured** | the operator's rules; **measured** |
+| Job ↔ the account's SSH agent | **forwarded by default by the tool**: held until off; variable removed; **measured** (finding F1 below) | n/a |
+| Job ↔ credentials stored in the tool | injected by the tool's proxy if stored for all sandboxes: held while any is (F2) | n/a |
+| Job ↔ other jobs | "Sandboxes cannot communicate directly with each other" (Docker); **measured by data** | port isolation on the job network; **measured** |
+| Job ↔ local network | default-deny allow list by name; **not measurable by the product** (the tool answers every connection; nothing of ours listens on the network): shown "not measured"; reported once by hand | the operator's rules; **measured** |
 | Job ↔ internet | limited to the allow list | **not limited** by this method |
+
+**Findings from the Mac proof's report.** Each is reported by the operator or read from Docker's documentation source; none was tried by us.
+
+| # | Finding | Severity | What the design does |
+| --- | --- | --- | --- |
+| **F1** | **The tool forwards the account's SSH agent into sandboxes by default** (`ssh.agentForwardingEnabled` true, reported; default true, read). There is no switch per sandbox (read). Whether the built-in `shell` sandbox receives the socket is not stated. With it, a job could have the owner's agent sign: authenticate as the owner wherever the sandbox can reach, GitHub first | **High** — it would break "the job cannot reach the host's credentials", the reason the kind exists | The offering is **held** (`host_agent_forwarded`) until the setting is false and no fixed socket path is set; the worker removes `SSH_AUTH_SOCK` from every `sbx` child; each check looks for a socket in a probe (`host_agent_reachable`); a launch re-reads the setting and refuses if it changed; **P-SBX-18 is a gate**. The worker does not change the setting itself: it is the person's tool |
+| **F2** | The tool's proxy replaces placeholders with credentials stored on the host, for every sandbox unless scoped (read). A `GH_TOKEN` placeholder is present in sandboxes (reported) | **High** where a credential is stored; none where none is | Held (`host_credential_injectable`) while `secret ls --global` lists anything; the worker never stores one; the launcher unsets the placeholders; **P-SBX-19 is a gate** |
+| **F3** | `sbx run -d` with no path mounts the current folder read-write (reported). A worker started in its own state directory would hand a job the host token and pairing | **High if missed** | The folder is always given, empty, exclusive, checked; the child's working directory is that folder too; `host_mounts` is measured at every check |
+| **F4** | The tool answers every TCP connection (reported). A connect-based probe would have shown "reached" for everything — or, read carelessly, the design's refusal rule would have been "fixed" into showing nothing reached | **Medium** — a false line on the dashboard | Probe by data with a control; a failed control is "not measured" and a hold |
+| **F5** | Exit 0 from the client when the runner was refused or the job failed (reported) | **Low** for safety, **medium** for truthfulness | FR-049 |
+| **F6** | Blocked log storage: the job passes and its log is lost (reported). A stale allow list fails silently | **Medium** — evidence of what a job did disappears | Blocked connections read per job and shown by kind; D16 |
+| **F7** | Sandboxes are reused unless removed, and files persist (reported) | **Medium** — one job's leavings in the next | One sandbox per runner; removal is part of the runner's end; the sweep |
+
+**The probe listener (D15)** is the first thing a worker listens on. Its whole surface: two sockets for at most 20 s, loopback and one LAN address, system-chosen ports, 16 connections, 256 bytes read, nothing written, nothing parsed, logged or stored ([contracts/launch-method.md](./contracts/launch-method.md) §5.2). The LAN socket is the price of a real negative ("the job cannot reach the Mac's own address"); the alternative is to show that line as "not measured" too. Recommended: keep it; the owner may decide otherwise, and the loopback pair alone still proves the control and the scoping of rules.
 
 **What a compromised job can do.**
 
@@ -163,11 +181,13 @@ docs/                   # operator guide chapter; the template build script (ope
 | One-job configuration | one HTTPS response to the worker; the worker's memory; a pipe to `sbx exec`, or one HTTPS request body to the node; the runner's environment inside the machine | on a command line; in `sbx create -e`; in cloud-init; in a file; in a log (two proof rows) |
 | Proxmox token | `engine-proxmox.json`, mode `0600`, the worker's account; the `Authorization` header to the pinned node | to the server; in a report, measurement, log line, `check` output or evidence; as an argument; to a node whose certificate does not match |
 | Docker sign-in (sbx) | wherever `sbx` keeps it for that account (a keychain, or a file "protected by filesystem permissions") | read, copied or sent by the worker. The worker only observes "signed in or not" |
+| The account's SSH agent, and credentials stored in sbx | the account's own | reachable from a job: the offering is held while the tool would lend either |
+| Probe nonces | the worker's memory, one request path each, for one check | reused; worth anything afterwards |
 | Host token | unchanged | given to any machine |
 
 **What the server learns.** [research.md](./research.md) R6. A redaction test feeds a report with an address, a token-shaped string and a pool name through the path and asserts none is stored.
 
-**What is new on the worker's attack surface.** A second long-lived secret on one host; an HTTPS client to one pinned address; a parser for a hypervisor's JSON and a tool's JSON, both bounded. The worker still listens on nothing.
+**What is new on the worker's attack surface.** A second long-lived secret on one host; an HTTPS client to one pinned address; a parser for a hypervisor's JSON and a tool's JSON, both bounded. The worker listens on nothing **except the probe listener**, for seconds, during a check on a host that offers `sbx-sandbox`.
 
 ### Towards untrusted code
 
@@ -178,7 +198,11 @@ The kind is shaped so that a throwaway machine could later take a public reposit
 | What happens | What the worker does | What the operator sees |
 | --- | --- | --- |
 | Worker killed mid-job (Proxmox) | On start: lists the pool, finds the machine by its record, re-attaches (reads `exec-status` by the recorded process id) | Nothing: the job runs on |
-| Worker killed mid-job (sbx) | On start: finds the sandbox by its record; its runner is gone with the session; removes it; reports the runner lost | The job **interrupted**, with its link |
+| Worker killed mid-job (sbx) | On start: finds the sandbox by its name. Runner still inside (reported possible with `run -d`; not tried with a real job): left to finish, then removed. Runner gone: removed, the runner reported lost | Nothing, or the job **interrupted** with its link |
+| The client exits 0 but the runner never came online | Removes the sandbox; reports what it saw; decides nothing | The server's own rule: the launch failed |
+| A host the job needs is blocked | Reads the sandbox's blocked connections before removing it; reports kinds and counts | "Outgoing: … blocked in the last job. Its log may be missing." |
+| Agent forwarding turned back on after a check | The launch's own measurement reads the setting, refuses, holds | `host_agent_forwarded` |
+| The sandbox's folder exists already, or is not empty | The launch fails before anything is made; never adopts it | "could not make an empty folder for this runner" |
 | Host restarted | Start: list, report, remove what is over, then serve | Interrupted jobs listed; nothing left |
 | Host slept (Mac) | On wake: as a restart for any machine whose runner is gone; a runner still alive is left alone | Interrupted, not failed |
 | Hypervisor unreachable | Holds the offering; keeps trying with a growing delay; a running job's machine is unaffected and is looked at again when contact returns | `hypervisor_unreachable`, since when |
@@ -196,6 +220,8 @@ The kind is shaped so that a throwaway machine could later take a public reposit
 
 [research.md](./research.md) R5 and [data-model.md](./data-model.md) "Derived values". In one line each: the host's maximum holds across offerings (the seam); the engine offering has its own, default 0, set on the machine; with sbx `check` adds the engine virtual machine's limit and `engine maximum × machine memory` and warns past three quarters of the machine's memory; with Proxmox nothing of the node is measured and `check` says so; nothing is refused.
 
+**Figures reported for the Mac** (not verified by us): about 0.8 GB of host memory per idle sandbox; the reservation counted is the full limit, 4 GiB each; a start takes about 2 s and a removal 0.3 s, so readying before the claim (`ready`) is cheap and kept.
+
 ## What the dashboard shows
 
 On a host's row, one line per offering. For an engine offering: "Engine runners (own kernel and container engine) · sandbox (sbx)" or "· virtual machine (Proxmox)"; idle and busy against the maximum; then the findings as short chips — "Host: not reached", "Hypervisor: not reached", "Local network: reached ⚠", "Other jobs: not reached", "Outgoing: limited to 7 names" or "Outgoing: not limited by this method" — each with the age of its measurement; a hold as a banner on the offering with its fix. Nothing of the hypervisor is shown, because nothing of it is known.
@@ -210,14 +236,18 @@ On a host's row, one line per offering. For an engine offering: "Engine runners 
 
 | Risk | Handling |
 | --- | --- |
-| Docker's terms do not allow this use | Proof row P-SBX-01 first; D13 names the alternatives |
+| Docker's terms do not allow this use | Reported accepted **"for now", until there are paying customers**: FR-046, re-read before any commercial or multi-tenant use; D13 names the alternatives |
+| The sign-in lapses (P-SBX-14 open) | Held with one command; the operator is told on the dashboard. Not known how often |
+| The Mac sleeps mid-job (P-SBX-16 blocked) | Treated as a restart on wake; nothing is promised |
+| The allow list goes stale when GitHub adds a storage or regional host | Blocked connections shown per job by kind; `engine blocked` prints the fix; D16 |
+| The stock image changes under the template | The template pins what it was built from; `check` compares the tool's version with the one the template was built with and says "build it again" |
 | A channel for the configuration leaves a trace | Marker rows in both proofs, before anything is built |
 | The seam differs from what is assumed here | [contracts/launch-method.md](./contracts/launch-method.md) §1 lists exactly what is needed; reconciled when #59 merges, before increment B |
 | `sbx` changes its commands between releases | A pinned minimum, `--json` only, recorded transcripts as tests, a warning above the tested version |
 | The operator's Proxmox network does not isolate | It is measured and shown; nothing is claimed |
 | The token is over-granted | The worker reads it back and refuses |
 | A full clone is slow on the owner's storage | Measured in the proof; the owner decides whether the method is worth it |
-| Engine jobs are interrupted by worker updates (sbx) | D14; P-SBX-12 may remove the cause |
+| Engine jobs are interrupted by worker updates (sbx) | The seam's rule: no update or restart while any runner is up |
 | Two workers share a pool | Each acts on its own mark and record only |
 
 ## Complexity Tracking

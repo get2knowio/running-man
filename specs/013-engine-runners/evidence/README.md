@@ -1,12 +1,12 @@
 # Validation Evidence
 
-**Nothing is accepted, and nothing has been run.** This feature is a design. Its first increment is two live proofs, and neither has been carried out: every row below reads **LIVE VALIDATION PENDING**. No machine of the owner's, no `sbx` program and no Proxmox node was available where the design was written.
+**Nothing is accepted, and this project has observed nothing.** This feature is a design. Its first increment is two live proofs. **The Mac proof was run on 2026-12-29 by another session and its results were pasted to us by the owner: they are recorded as REPORTED by the operator, not verified by us.** The lab proof has not been run. No machine of the owner's, no `sbx` program and no Proxmox node was available where the design was written or revised.
 
 | What | Where | Status |
 | --- | --- | --- |
-| Increment A, the Mac: Docker Sandboxes (`sbx`) as a method | [proof-sbx-mac.md](./proof-sbx-mac.md) | Every row **LIVE VALIDATION PENDING** |
+| Increment A, the Mac: Docker Sandboxes (`sbx`) as a method | [proof-sbx-mac.md](./proof-sbx-mac.md) | **REPORTED by the operator; not verified by us**: gates reported passed; the terms accepted **conditionally** ("for now", until there are paying customers); P-SBX-14 **LIVE VALIDATION PENDING** (read on or after 2027-01-05); P-SBX-16 **BLOCKED** (no sleep test); six rows added afterwards (P-SBX-18 to 23) **LIVE VALIDATION PENDING** |
 | Increment A, the lab: a throwaway Proxmox machine as a method | [proof-proxmox-lab.md](./proof-proxmox-lab.md) | Every row **LIVE VALIDATION PENDING** |
-| Verdict of increment A: which method is built first, or neither | written into both files' summaries after the runs | **LIVE VALIDATION PENDING** |
+| Verdict of increment A | sbx: reported "build, subject to row 14 and the untested sleep case"; the design adds P-SBX-18, 19 and 23 as gates before any job is served. Proxmox: not run | sbx **REPORTED**; Proxmox **LIVE VALIDATION PENDING** |
 | Acceptance report, increment B (the first method) | written when B is planned | not yet written |
 | Acceptance report, increment C (the second method) | written when C is planned | not yet written |
 | Procedure | [quickstart.md](../quickstart.md) | — |
@@ -17,18 +17,11 @@ No simulated row may stand in for a live one. When methods are built, their auto
 
 Kept here so that nobody mistakes the design's confidence for knowledge. Sources are in [research.md](../research.md); R10 there lists each with what happens if it is otherwise.
 
-**About `sbx`** — none of it observed:
+**About `sbx`** — reported by the operator on 2026-12-29, **not observed by us**; and what is still open:
 
-- That Docker's terms allow `sbx` to run unattended, as a CI executor, on several machines. **The terms were not read at all** (the site could not be reached). **P-SBX-01**, a gate.
-- That `sbx exec -i` carries a pipe to the command inside, and that neither that nor an exec's environment is written to any log. **P-SBX-08, P-SBX-13**, gates.
-- That the daemon serves the worker's account without a person at the keyboard. **P-SBX-06**.
-- That a sandbox on Apple Silicon is a native ARM64 guest, and what its page size is. **P-SBX-07**.
-- That an Actions runner started this way takes a job, and that `docker build` and `docker run` work inside as its user. **P-SBX-09, P-SBX-10**, gates.
-- That the host, the local network and another sandbox are not reached from inside — and what a blocked connection even looks like from inside (silence, or an answer from the tool's proxy). **P-SBX-11**.
-- Whether a job outlives the session that started it. **P-SBX-12**.
-- How long a sign-in lasts. **P-SBX-14**.
-- Start time, memory, disk. **P-SBX-15**.
-- What sleep does to a running sandbox. **P-SBX-16**.
+- Reported settled: the terms (conditionally), the standard-input channel and no trace of it, an unattended listing under launchd (by full path only), native ARM64 with 4 KB pages, a real job with `docker build` and `docker run`, that data does not cross to the Mac, the gateway or another sandbox, sizes and times.
+- **Still open, with a row**: whether the owner's SSH agent can be reached from inside (forwarding was found **on**) — **P-SBX-18**, a gate; whether credentials stored in the tool are injected into a job's requests — **P-SBX-19**, a gate; a sandbox with no folder at all — P-SBX-20; wildcard forms — P-SBX-21; a prepared image — P-SBX-22; the probe by data as the product will run it — **P-SBX-23**, a gate; how long a sign-in lasts — **P-SBX-14**.
+- **Still open, with no row run**: sleep (**P-SBX-16**, blocked by the owner's choice); a real job across a real worker restart; two jobs at once under load; every Linux host.
 
 **About Proxmox** — none of it observed:
 
