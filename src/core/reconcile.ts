@@ -3,11 +3,11 @@
  * everything here is its I/O, and the gate that stays shut until it is done.
  */
 import { decide, type RunnerRecordView } from "../../shared/reconcile";
-import type { ContainerItem, ReconcileCause, ReconcileRequest, ReconcileResponse, ReconcileResult } from "../../shared/protocol";
+import { listCovers, listUsable, type ContainerItem, type ReconcileCause, type ReconcileRequest, type ReconcileResponse, type ReconcileResult } from "../../shared/protocol";
 import type { ContactEpisode, InterruptionCause } from "../../shared/snapshot";
 import { supportsReconcile } from "../../shared/version";
-import { LINUX_ARM64, type OfferingArch } from "../../shared/offerings";
-import { evaluateEngine, evaluateHost, evaluateNative, type Verdict } from "../../shared/verification";
+import { LINUX_ARM64, methodOf, usesEngine, type OfferingArch } from "../../shared/offerings";
+import { evaluateEngine, evaluateHost, type Verdict } from "../../shared/verification";
 import { appendRunnerEvent, listRunnerEvents } from "../db/events";
 import { appendHostEvent, listHostEvents } from "../db/host-events";
 import {
@@ -20,6 +20,7 @@ import {
   setReconcileState,
   storeHostFacts,
   type Host,
+  type StoredCheck,
 } from "../db/hosts";
 import {
   completeReconciliation as closeReconciliation,
@@ -35,7 +36,7 @@ import type { ListedRunner } from "../github/client";
 import { applyLocalMaximum } from "./capacity";
 import { AppError, securityEvent, type Core } from "./context";
 import { applyVerdict } from "./hold";
-import { archOfOffering, offeringState, offeringStates, primaryOffering } from "./offerings";
+import { archOfOffering, isLaunchable, judge, offeringState, offeringStates, primaryOffering } from "./offerings";
 import { markInterrupted } from "./interrupted";
 import {
   applyWorkerReport,
@@ -53,6 +54,8 @@ export type GateReason =
   | "waiting_for_github"
   | "waiting_for_engine"
   | "check_pending"
+  /** What runs this kind of runner on the host cannot answer now; the host's other kinds are not held by it. */
+  | "method_unable"
   /** The host no longer reports the offering, or this release cannot launch it. */
   | "offering_unavailable";
 
@@ -68,6 +71,8 @@ export const GATE_SENTENCES: Record<GateReason, string> = {
   waiting_for_github: "Reconciling: waiting for GitHub to be reachable. Nothing will start until then.",
   waiting_for_engine: "Reconciling: waiting for the host to be able to list its containers. Nothing will start until then.",
   check_pending: "Waiting for this host to pass the native check of the runner image.",
+  method_unable:
+    "The host cannot reach what runs this kind of runner now, so it cannot say what it has of it. Nothing will start for it until it can; its runners are kept as they were last known, and the host's other kinds go on.",
   offering_unavailable: "The host does not offer this now. Nothing will start for it.",
 };
 
@@ -81,19 +86,70 @@ export function gateSentence(reason: GateReason, offering: string = LINUX_ARM64)
 export const checkOffering = (core: Pick<Core, "db">, host: Host): string => host.lastCheck?.offering ?? primaryOffering(core.db, host.id);
 
 /**
- * The preflight that the gate asks for: of the configured image, and made since the host last
- * came back. Judged for the architecture of the offering it measured.
+ * The check stored for one offering of the host, and when: the latest check where it measured that
+ * offering, else the one kept beside it. A check of one offering never answers for another (issue #59).
  */
-export function preflight(core: Core, host: Host): { current: boolean; verdict: Verdict; offering: string } | null {
-  const check = host.lastCheck;
+export function checkOf(core: Pick<Core, "db">, host: Host, offering: string): (StoredCheck & { at: number }) | null {
+  const last = host.lastCheck;
+  if (!last) return null;
+  if (checkOffering(core, host) === offering) return { imageRef: last.imageRef, facts: last.facts, trigger: last.trigger, at: host.lastCheckAt! };
+  return last.also?.[offering] ?? null;
+}
+
+/**
+ * The preflight that the gate asks for: of the configured image, and made since the host last
+ * came back. Judged for the offering it measured. Without `offering`: the latest check, whichever it measured.
+ */
+export function preflight(core: Core, host: Host, offering: string = checkOffering(core, host)): { current: boolean; verdict: Verdict; offering: string } | null {
+  const check = checkOf(core, host, offering);
   if (!check) return null;
-  const offering = checkOffering(core, host);
   return {
-    current: check.imageRef === getSettings(core.db).runnerImage && host.lastCheckAt! >= (host.reconciledAt ?? Infinity),
-    verdict: evaluateNative(archOfOffering(offering), check.facts),
+    current: check.imageRef === getSettings(core.db).runnerImage && check.at >= (host.reconciledAt ?? Infinity),
+    verdict: judge(offering, check.facts),
     offering,
   };
 }
+
+const wantedKey = (hostId: string, offering: string) => `checkof/${offering}:${hostId}`;
+
+/**
+ * Asks for one offering of the host to be checked again although it has a check: it was reported again, or
+ * the operator released its hold. Remembered until that check arrives or the host reconciles, which asks
+ * for every offering anyway; the caller says when (`requestCheck`).
+ */
+export function wantCheckOf(core: Core, hostId: string, offering: string): void {
+  core.sent.set(wantedKey(hostId, offering), core.clock.now());
+}
+
+/** The check of this offering has arrived. */
+export const checkArrived = (core: Core, hostId: string, offering: string): void => void core.sent.delete(wantedKey(hostId, offering));
+
+/**
+ * The offering the next check is asked for. The first, in the order reported, that this release can
+ * launch and that has no check of the configured image since the host came back; where each has one, the
+ * first that was asked to be checked again; then the one whose check failed longest ago (it is being
+ * asked again); otherwise the one a measurement that names no offering is about. With one offering this
+ * is always that offering.
+ */
+export function offeringToCheck(core: Core, host: Host): string {
+  const checks = offeringStates(core.db, host.id)
+    .filter(isLaunchable)
+    .map((state) => ({ key: state.key, check: preflight(core, host, state.key), at: checkOf(core, host, state.key)?.at ?? 0 }));
+  const unchecked = checks.find((entry) => !entry.check?.current);
+  if (unchecked) return unchecked.key;
+  const wanted = checks.find((entry) => core.sent.has(wantedKey(host.id, entry.key)));
+  if (wanted) return wanted.key;
+  const failed = checks.filter((entry) => !entry.check!.verdict.pass).sort((a, b) => a.at - b.at)[0];
+  return failed?.key ?? primaryOffering(core.db, host.id);
+}
+
+/** Whether an offering other than this one still waits for its check, on a host that has been heard out. */
+export const othersUnchecked = (core: Core, host: Host, offering: string): boolean =>
+  host.reconcileState === "complete" &&
+  host.reconciledAt !== null &&
+  offeringStates(core.db, host.id).some(
+    (state) => state.key !== offering && isLaunchable(state) && (!preflight(core, host, state.key)?.current || core.sent.has(wantedKey(host.id, state.key)))
+  );
 
 /** Why nothing may be started on this host at all, or null: 004's gate, for this host alone. */
 export function hostGate(host: Host): GateReason | null {
@@ -113,9 +169,14 @@ export function launchGate(core: Core, host: Host, offering: string = primaryOff
   if (gate) return gate;
   const state = offeringState(core.db, host.id, offering);
   if (!state || state.known === null || state.reported.withdrawnAt !== null) return "offering_unavailable";
-  const check = preflight(core, host);
-  return check?.current && check.offering === offering && check.verdict.pass ? null : "check_pending";
+  if (methodUnable(host, offering)) return "method_unable";
+  const check = preflight(core, host, offering);
+  return check?.current && check.verdict.pass ? null : "check_pending";
 }
+
+/** Whether the host said, with its latest list, that the launch method of this offering could not answer (issue #59). */
+export const methodUnable = (host: Pick<Host, "inventory">, offering: string): boolean =>
+  (host.inventory?.unable ?? []).includes(methodOf(offering));
 
 /** Whether what the host says now can be relied on: it has been reconciled with, or cannot be. */
 export const isSettled = (host: Host) => host.reconcileState === "complete" || !supportsReconcile(host.workerVersion);
@@ -165,8 +226,16 @@ function returnNoted(core: Core, host: Host): boolean {
   return last?.type === "contact_restored";
 }
 
-function recordView(core: Core, runner: Runner, listedRepoId: number | null, listedTargets: ReadonlySet<string> = new Set()): RunnerRecordView {
+function recordView(
+  core: Core,
+  runner: Runner,
+  listedRepoId: number | null,
+  listedTargets: ReadonlySet<string> = new Set(),
+  inventory?: { ok: boolean; unable?: string[] }
+): RunnerRecordView {
   return {
+    // Said only where a method could not be listed: everywhere else the list speaks for all or for none, as before.
+    ...(inventory?.unable?.length ? { listed: listCovers(inventory, runner.executionMethod) } : {}),
     id: runner.id,
     name: runner.name,
     hostId: runner.hostId,
@@ -209,7 +278,7 @@ async function endLost(core: Core, runnerId: string, exit: ContainerItem | undef
   );
 }
 
-function inventoryReport(core: Core, host: Host, request: { inventoryOk: boolean; containers: ContainerItem[] }) {
+function inventoryReport(core: Core, host: Host, request: { inventoryOk: boolean; unable?: string[]; containers: ContainerItem[] }) {
   const running = request.containers.filter((c) => c.state === "running").map((c) => c.runnerId);
   const current = getHost(core.db, host.id)!;
   recordHostReport(
@@ -217,7 +286,11 @@ function inventoryReport(core: Core, host: Host, request: { inventoryOk: boolean
     host.id,
     {
       maxRunners: current.maxRunners,
-      inventory: { ok: request.inventoryOk, runners: [...new Set(running)].map((runnerId) => ({ runnerId, container: "running" as const })) },
+      inventory: {
+        ok: request.inventoryOk,
+        runners: [...new Set(running)].map((runnerId) => ({ runnerId, container: "running" as const })),
+        ...(request.unable?.length ? { unable: request.unable } : {}),
+      },
       engine: null,
     },
     core.clock.now()
@@ -267,7 +340,7 @@ export async function beginReconciliation(core: Core, host: Host, request: Recon
   }
   const record = createReconciliation(
     core.db,
-    { hostId: host.id, sessionId: request.sessionId, cause: reportedCause, inventoryOk: request.inventoryOk },
+    { hostId: host.id, sessionId: request.sessionId, cause: reportedCause, inventoryOk: listUsable({ ok: request.inventoryOk, unable: request.unable }) },
     now
   );
   setReconcileState(core.db, host.id, "in_progress", request.sessionId);
@@ -322,7 +395,7 @@ export async function beginReconciliation(core: Core, host: Host, request: Recon
   const decisions = decide({
     hostId: host.id,
     earlierHostIds,
-    records: runners.map((runner) => recordView(core, runner, listedRepoId, listedTargets)),
+    records: runners.map((runner) => recordView(core, runner, listedRepoId, listedTargets, { ok: request.inventoryOk, unable: request.unable })),
     inventory: { ok: request.inventoryOk, containers: request.containers, networks: request.networks },
     listing: listed,
     launching: request.launching,
@@ -372,7 +445,7 @@ export async function beginReconciliation(core: Core, host: Host, request: Recon
   core.bus.publish();
   return {
     reconciliationId: record.id,
-    state: state === "in_progress" && !request.inventoryOk ? "waiting_for_engine" : state,
+    state: state === "in_progress" && !listUsable({ ok: request.inventoryOk, unable: request.unable }) ? "waiting_for_engine" : state,
     decisions: decisions.items,
     cancelled: decisions.cancel,
     journalAccepted,
@@ -414,15 +487,22 @@ export async function completeReconciliation(core: Core, host: Host, id: string,
   inventoryReport(core, host, result);
   const present = new Set([...result.containers].map((c) => c.runnerId));
   const cause = INTERRUPTION[record.cause as ReconcileCause];
+  // A list that is whole but for a method that could not answer concludes nothing about that method's runners:
+  // they are neither confirmed gone nor declared lost, and are settled when the method answers again.
+  const list = { ok: result.inventoryOk, unable: result.unable };
+  const covered = (runnerId: string) => {
+    const runner = getRunner(core.db, runnerId);
+    return runner ? listCovers(list, runner.executionMethod) : result.inventoryOk;
+  };
   const decisions = record.decisions.map((decision) =>
-    decision.action === "remove" ? { ...decision, done: result.inventoryOk && !present.has(decision.runnerId) } : decision
+    decision.action === "remove" ? { ...decision, done: covered(decision.runnerId) && !present.has(decision.runnerId) } : decision
   );
 
-  if (result.inventoryOk) {
+  if (listUsable(list)) {
     const now = core.clock.now();
     for (const decision of decisions) {
       const runner = getRunner(core.db, decision.runnerId);
-      if (!runner || decision.action !== "remove") continue;
+      if (!runner || decision.action !== "remove" || !covered(runner.id)) continue;
       if (!decision.done) updateRunner(core.db, runner.id, { containerRemoved: false }, now);
       // Removed because the operator stopped it: the runner ends now.
       else if (!isTerminal(runner.state) && runner.stopRequestedAt !== null) {
@@ -433,6 +513,7 @@ export async function completeReconciliation(core: Core, host: Host, id: string,
     const pairings = new Set([host.id, ...findEarlierPairings(core.db, host.hardwareIdHash)]);
     for (const runner of listAllRunners(core.db)) {
       if (!pairings.has(runner.hostId) || runner.containerRemoved === true || present.has(runner.id)) continue;
+      if (!listCovers(list, runner.executionMethod)) continue;
       if (!isTerminal(runner.state) && !hasExited(core, runner.id)) continue;
       updateRunner(core.db, runner.id, { containerRemoved: true, cleanupRequestedAt: null }, core.clock.now());
       appendRunnerEvent(core.db, runner.id, "cleanup_container", core.clock.now(), { removed: true });
@@ -440,7 +521,7 @@ export async function completeReconciliation(core: Core, host: Host, id: string,
     // A container said to be kept that is not there after all. A launch that so far
     // has only its network has lost nothing.
     for (const decision of decisions) {
-      if (decision.action !== "keep" || decision.item !== "container" || present.has(decision.runnerId)) continue;
+      if (decision.action !== "keep" || decision.item !== "container" || present.has(decision.runnerId) || !covered(decision.runnerId)) continue;
       await endLost(core, decision.runnerId, undefined, cause);
     }
   }
@@ -450,7 +531,7 @@ export async function completeReconciliation(core: Core, host: Host, id: string,
   }
   outdated();
   // Without a list to begin with, nothing was concluded from what is missing and nothing was adopted.
-  if (!record.inventoryOk || !result.inventoryOk) {
+  if (!record.inventoryOk || !listUsable(list)) {
     setReconcileState(core.db, host.id, "waiting_for_engine");
     core.bus.publish();
     return;
@@ -486,11 +567,12 @@ export function applyMachineVerdict(core: Core, host: Host): void {
   for (const state of offeringStates(core.db, host.id)) {
     if (state.known === null || state.reported.withdrawnAt !== null) continue;
     const machine = evaluateHost(JSON.parse(facts.host_facts), [], state.known.arch);
-    const engine = evaluateEngine(host.engine.facts, host.engine.errors, state.known.arch);
-    const failed = [machine, engine].find((verdict) => !verdict.pass);
+    // The engine says nothing of an offering that is not started with it.
+    const engine = usesEngine(state.key) ? evaluateEngine(host.engine.facts, host.engine.errors, state.known.arch) : null;
+    const failed = [machine, ...(engine ? [engine] : [])].find((verdict) => !verdict.pass);
     const reasons = failed ? [{ check: "host" as const, code: failed.code!, observed: failed.observed, message: failed.message }] : [];
     // Passing releases an architecture hold only: the image was not looked at.
-    applyVerdict(core, host, state.key, { pass: !failed, reasons }, host.lastCheck?.facts.image.id ?? null);
+    applyVerdict(core, host, state.key, { pass: !failed, reasons }, checkOf(core, host, state.key)?.facts.image.id ?? null);
   }
 }
 

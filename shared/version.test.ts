@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { MIN_RECONCILING_WORKER, MIN_SELF_UPDATING_WORKER, supportsReconcile, VERSION } from "./version";
+import { MIN_ACTIVITY_WORKER } from "./activity";
+import { compareVersions, MIN_RECONCILING_WORKER, MIN_SELF_UPDATING_WORKER, supportsReconcile, VERSION } from "./version";
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.8.3");
+    expect(VERSION).toBe("0.9.0");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -55,6 +56,15 @@ describe("versions", () => {
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
     expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
     expect(supportsReconcile("0.8.0")).toBe(true);
+  });
+
+  test("0.9.0 adds to the poll and asks nothing new: a worker that sends no activity is served as before, and shows as not reporting", () => {
+    // What a host measures of itself (012) is an optional block of the poll. No worker is refused for leaving it out.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(supportsReconcile("0.8.2")).toBe(true);
+    expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBe(0);
   });
 
   test("0.8.2 is a patch: no migration, nothing on the wire, the least worker served does not move, and server and workers go in either order", () => {

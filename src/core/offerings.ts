@@ -3,11 +3,13 @@
  * can launch (008 FR-012 to FR-026). Reads only; the control step and the snapshot share it.
  */
 import type { Database } from "bun:sqlite";
-import { allocate, DEFAULT_SLOTS, type OfferingDemand } from "../../shared/capacity";
+import { allocate, DEFAULT_SLOTS, effectiveCapacity, type OfferingDemand } from "../../shared/capacity";
 import { knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
+import { evaluateNative, type Facts, type Verdict } from "../../shared/verification";
 import { getCapacity, type Capacity } from "../db/capacity";
 import type { Host } from "../db/hosts";
 import { listOfferings, type HostOffering } from "../db/offerings";
+import { countSlotRunners } from "../db/runners";
 
 export interface OfferingState {
   key: string;
@@ -15,16 +17,23 @@ export interface OfferingState {
   /** null: this release cannot verify or launch it, so nothing is ever started for it. */
   known: KnownOffering | null;
   capacity: Capacity;
+  /** How many slots its runners hold now. */
+  occupied: number;
 }
 
 /** Every offering the host has or had, in the order first reported, each with its desired state. */
-export const offeringStates = (db: Database, hostId: string): OfferingState[] =>
-  listOfferings(db, hostId).map((reported) => ({
-    key: reported.offering,
-    reported,
-    known: knownOffering(reported.offering),
-    capacity: getCapacity(db, hostId, reported.offering),
+export function offeringStates(db: Database, hostId: string): OfferingState[] {
+  const reported = listOfferings(db, hostId);
+  // One offering has the whole of the host's maximum, whatever it holds: nothing is read for it.
+  const held = reported.length > 1 ? countSlotRunners(db, hostId) : new Map<string, number>();
+  return reported.map((entry) => ({
+    key: entry.offering,
+    reported: entry,
+    known: knownOffering(entry.offering),
+    capacity: getCapacity(db, hostId, entry.offering),
+    occupied: held.get(entry.offering) ?? 0,
   }));
+}
 
 export function offeringState(db: Database, hostId: string, offering: string): OfferingState | null {
   return offeringStates(db, hostId).find((state) => state.key === offering) ?? null;
@@ -43,6 +52,7 @@ export const toDemand = (state: OfferingState): OfferingDemand => ({
   known: state.known !== null,
   offeringMax: state.reported.offeringMax,
   updatedAt: state.capacity.updatedAt,
+  occupied: state.occupied,
 });
 
 /** The most each offering of the host may hold now: its share of the host's maximum. */
@@ -66,3 +76,23 @@ export function archOfOffering(offering: string): OfferingArch {
 
 /** The architecture the host's engine and machine are judged for when no offering is named. */
 export const hostArch = (db: Database, host: Pick<Host, "id">): OfferingArch => archOfOffering(primaryOffering(db, host.id));
+
+/**
+ * The verdict on what a host measured for one offering, at a check and at a claim. One function so that a
+ * further launch method brings its own judgement here and nowhere else; every offering this release knows
+ * is a container, judged native for the architecture that offering was measured to have.
+ */
+export const judge = (offering: string, facts: Facts): Verdict => evaluateNative(archOfOffering(offering), facts);
+/** How many runners one offering is asked to keep, given its share of the host's maximum. */
+export const effectiveOf = (state: OfferingState, share: number): number =>
+  isLaunchable(state) ? effectiveCapacity(state.capacity.enabled, state.capacity.target, share) : 0;
+
+/**
+ * How many runners a host is asked to keep, over all its offerings: its slots. Not a count of the runners it has —
+ * a slot whose runner is being replaced is still a slot — and it falls when the host is drained or its targets lowered.
+ */
+export function hostWanted(db: Database, host: Host): number {
+  const states = offeringStates(db, host.id);
+  const shares = sharesOf(host, states);
+  return states.reduce((sum, state) => sum + effectiveOf(state, shares.get(state.key) ?? 0), 0);
+}

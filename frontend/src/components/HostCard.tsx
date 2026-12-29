@@ -6,7 +6,7 @@ import { useAppState } from '../context/appStateStore'
 import ConfirmDialog from './ConfirmDialog'
 import CountsPanel from './CountsPanel'
 import { formatTime } from './format'
-import { hostNoun, hostOs, hostOsNote, hostRuns } from './hostText'
+import { hostNoun, hostOs, hostOsNote, hostRuns, offeringShort } from './hostText'
 import More from './More'
 import OfferingRow from './OfferingRow'
 import RecoveryCard from './RecoveryCard'
@@ -100,8 +100,18 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
   const starting = count((actual) => actual.starting)
   const wanted = capacities.reduce((sum, capacity) => sum + (capacity.enabled ? capacity.target : 0), 0)
   const slots = Math.max(host.maximum.value, busy + idle + starting)
+  const said = (actual: { starting: number; idle: number; busy: number }) => `${actual.starting > 0 ? `${actual.starting} starting, ` : ''}${actual.busy} busy, ${actual.idle} idle`
+  /** A host with more than one kind of runner says each kind's own share of its one maximum (issue #59); with one kind, nothing changes. */
+  const kinds = known.filter((offering) => offering.capacity !== null).map((offering) => ({ short: offeringShort(offering, known), capacity: offering.capacity!, key: offering.offering }))
+  const several = kinds.length > 1
   /** The words beside the meter, which say all the meter shows. */
-  const held = `${starting > 0 ? `${starting} starting, ` : ''}${busy} busy, ${idle} idle of ${host.maximum.value}`
+  const held = several
+    ? `${kinds.map((kind) => `${kind.short}: ${said(kind.capacity.actual)}`).join('; ')}; of ${host.maximum.value} in all`
+    : `${said({ starting, idle, busy })} of ${host.maximum.value}`
+  /** The same, short enough for the row: how many each kind holds now. */
+  const heldShort = several
+    ? `${kinds.map((kind) => `${kind.short} ${kind.capacity.actual.starting + kind.capacity.actual.idle + kind.capacity.actual.busy}`).join(' · ')} of ${host.maximum.value}`
+    : held
   const foreign = host.recovery.unrecognised.containers.length + host.recovery.unrecognised.registrations.length
   // One word each, most pressing first; the body says the rest.
   const attention = [
@@ -135,12 +145,14 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
                 />
               ))}
             </span>
-            <span className="host-capacity-text">{held}</span>
+            <span className="host-capacity-text" title={several ? held : undefined}>{several ? <><span aria-hidden="true">{heldShort}</span><span className="sr-only">{held}</span></> : held}</span>
           </span>
-          <span className="host-state">
+          <span className={`host-state ${several ? 'host-state-several' : ''}`}>
             {capacities.length === 0
               ? <span className="status status-muted">nothing to start</span>
-              : capacities.map((capacity, index) => <StatusBadge key={index} state={capacity.status} />)}
+              : several
+                ? kinds.map((kind) => <span key={kind.key} className="host-state-kind"><span className="host-state-name">{kind.short}</span> <StatusBadge state={kind.capacity.status} /></span>)
+                : capacities.map((capacity, index) => <StatusBadge key={index} state={capacity.status} />)}
           </span>
           <span
             className={`host-contact ${host.inContact ? '' : 'host-contact-lost'}`}
@@ -193,6 +205,14 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
               {host.inContact
                 ? `${host.name} reports nothing this release can run. Its container engine must be of the machine’s own architecture: nothing is run under emulation.`
                 : `${host.name} has not said what it can run yet. It says so when its worker runs.`}
+            </p>
+          )}
+          {known.length > 1 && (
+            <p className="offering-note" role="note" aria-label={`Kinds of runner on ${host.name}`}>
+              {host.name} runs {known.length} kinds of runner, which share its maximum of {host.maximum.value}. Each has its own capacity, Drain and
+              Resume below; "Drain this host" drains them all. Every runner here carries the host's label{host.extraLabels.length > 0 ? 's' : ''}, whatever it
+              runs, so a job that names only <code>[self-hosted, {host.deploymentLabel}]</code> can be given to any kind: name the kind too, as
+              "This host only" shows for each.
             </p>
           )}
           {host.offerings.map((offering) => <OfferingRow key={offering.offering} host={host} offering={offering} />)}

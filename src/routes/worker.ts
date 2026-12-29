@@ -15,16 +15,18 @@ import {
 import { isKnown, normalizeArch, offeringKey } from "../../shared/offerings";
 import { supportsReconcile } from "../../shared/version";
 import { applyLocalMaximum, engineVerdict } from "../core/capacity";
+import { recordActivityReport } from "../core/activity";
 import { claimLaunch } from "../core/claim";
 import { leave } from "../core/leave";
 import { readManifest, workerChecksums } from "../core/setup-command";
-import { parseLeaveRequest, type HelloResponse } from "../../shared/protocol";
+import { listUsable, parseLeaveRequest, type HelloResponse } from "../../shared/protocol";
 import { VERSION } from "../../shared/version";
 import { AppError, securityEvent, type Core } from "../core/context";
+import { errorMessage } from "../core/log";
 import { nextCommand } from "../core/dispatch";
 import { applyWorkerReport } from "../core/lifecycle";
 import { recordCheck } from "../core/preflight";
-import { beginReconciliation, completeReconciliation } from "../core/reconcile";
+import { beginReconciliation, completeReconciliation, wantCheckOf } from "../core/reconcile";
 import { ensureCapacityRow } from "../db/capacity";
 import { appendHostEvent } from "../db/host-events";
 import {
@@ -43,7 +45,7 @@ import {
   assertExtraLabelsUsable,
   setExtraLabels,
 } from "../db/hosts";
-import { impliedOffering, replaceOfferings } from "../db/offerings";
+import { impliedOffering, listOfferings, replaceOfferings } from "../db/offerings";
 import { listDestinations } from "../db/cloud";
 import { findPairingCode, redeemPairingCode, setPairingCodeHost } from "../db/pairing";
 import { getRunner, updateRunner } from "../db/runners";
@@ -210,7 +212,11 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       return false;
     });
     const changes = core.db.transaction(() => {
-      const changed = replaceOfferings(core.db, host.id, native, now);
+      // A list that answers for no launch method says nothing of which method is silent, so with several
+      // kinds on the host nothing is withdrawn on it: one that has not answered has not said it offers nothing.
+      const stored = listOfferings(core.db, host.id);
+      const silent = !listUsable(report.inventory) && stored.length > 1 ? stored.map((offering) => offering.method.toLowerCase()) : report.unable;
+      const changed = replaceOfferings(core.db, host.id, native, now, silent);
       markOfferingsReported(core.db, host.id, now);
       // A new offering wants nothing until the operator says so (FR-020).
       for (const offering of changed.added) ensureCapacityRow(core.db, host.id, offering, now);
@@ -221,6 +227,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
     })();
     // What is offered anew, or again, is checked afresh before anything starts for it (FR-018).
     if ([...changes.added, ...changes.restored].some(isKnown)) {
+      for (const offering of [...changes.added, ...changes.restored].filter(isKnown)) wantCheckOf(core, host.id, offering);
       requestCheck(core.db, host.id, now);
       core.sent.delete(`check:${host.id}`);
     }
@@ -283,11 +290,23 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       touchHost(core.db, host.id, core.clock.now(), report.workerVersion);
     }
     storeReport(getHost(core.db, host.id)!, report);
+    // What the machine measured of itself: recorded, never decided on, and never a reason to wake anyone.
+    // Storing it is fenced like the reconciler's own record: a record that cannot be written costs those samples (the
+    // worker drops what a poll that succeeded carried) and never the command this poll was made for.
+    if (report.activity) {
+      try {
+        recordActivityReport(core, host.id, report.activity);
+      } catch (error) {
+        core.log.error("activity_record_failed", { error: errorMessage(error) });
+      }
+    }
     // Before anything else: has this worker process said what it has?
     const current = getHost(core.db, host.id)!;
     const resync = { command: "resync" } satisfies PollResponse;
     if (supportsReconcile(current.workerVersion)) {
-      const engineBack = current.reconcileState === "waiting_for_engine" && report.inventory.ok;
+      // The host can list again: wholly, or for every method but ones that cannot answer. (A method that returns
+      // later is reconciled with on the worker's own initiative, as an engine that returns always was.)
+      const engineBack = current.reconcileState === "waiting_for_engine" && listUsable(report.inventory);
       if (
         report.sessionId !== current.reconcileSession ||
         current.reconcileState === "required" ||

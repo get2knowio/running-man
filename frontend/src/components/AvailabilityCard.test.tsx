@@ -66,11 +66,11 @@ describe('the availability card', () => {
     await show({}, {
       unservedJobs: [
         {
-          jobId: 1, labels: ['self-hosted', 'linux', 'X64'], askedFor: 'own', askedForName: null, workflowName: 'build', since: NOW - 200_000, waitedMs: 200_000, url: null,
+          repository: 'octo/private-repo', jobId: 1, labels: ['self-hosted', 'linux', 'X64'], askedFor: 'own', askedForName: null, workflowName: 'build', since: NOW - 200_000, waitedMs: 200_000, url: null,
           eligible: [{ hostId: 'host_2', name: 'rack-01', reason: 'not_in_contact' }, { hostId: 'host_3', name: 'rack-02', reason: null }],
           noHostOffers: false,
         },
-        { jobId: 2, labels: ['self-hosted', 'windows'], askedFor: 'other', askedForName: null, workflowName: 'win', since: NOW - 200_000, waitedMs: 200_000, url: null, eligible: [], noHostOffers: true },
+        { repository: 'octo/private-repo', jobId: 2, labels: ['self-hosted', 'windows'], askedFor: 'other', askedForName: null, workflowName: 'win', since: NOW - 200_000, waitedMs: 200_000, url: null, eligible: [], noHostOffers: true },
       ],
     })
     const waiting = within(screen.getByRole('list', { name: 'Jobs waiting more than two minutes' })).getAllByRole('listitem')
@@ -85,11 +85,11 @@ describe('the availability card', () => {
   it('lists the jobs nobody is picking up with what each asked for, how long it has waited and a link to GitHub', async () => {
     await show({}, {
       unservedJobs: [
-        { jobId: 1, labels: ['provider-a-arm64'], askedFor: 'dst:dst_p', askedForName: 'Provider A', workflowName: 'deploy', since: NOW - 420_000, waitedMs: 420_000, url: 'https://github.com/octo/private-repo/actions/runs/9/job/1', eligible: [], noHostOffers: false },
-        { jobId: 2, labels: ['macos-99'], askedFor: 'other', askedForName: null, workflowName: null, since: NOW - 180_000, waitedMs: 180_000, url: null, eligible: [], noHostOffers: false },
+        { repository: 'octo/private-repo', jobId: 1, labels: ['provider-a-arm64'], askedFor: 'dst:dst_p', askedForName: 'Provider A', workflowName: 'deploy', since: NOW - 420_000, waitedMs: 420_000, url: 'https://github.com/octo/private-repo/actions/runs/9/job/1', eligible: [], noHostOffers: false },
+        { repository: 'octo/private-repo', jobId: 2, labels: ['macos-99'], askedFor: 'other', askedForName: null, workflowName: null, since: NOW - 180_000, waitedMs: 180_000, url: null, eligible: [], noHostOffers: false },
       ],
-      notRouted: [{ jobId: 3, labels: ['provider-a-arm64'], askedFor: 'dst:dst_p', askedForName: 'Provider A', workflowName: 'legacy', since: NOW, waitedMs: 0, url: null, eligible: [], noHostOffers: false }],
-      observation: { completeSince: NOW - 3_600_000, behindSince: NOW - 600_000, requestsThisHour: 120, requestsLimit: 600 },
+      notRouted: [{ repository: 'octo/private-repo', jobId: 3, labels: ['provider-a-arm64'], askedFor: 'dst:dst_p', askedForName: 'Provider A', workflowName: 'legacy', since: NOW, waitedMs: 0, url: null, eligible: [], noHostOffers: false }],
+      observation: { completeSince: NOW - 3_600_000, behindSince: NOW - 600_000, requestsThisHour: 120, requestsLimit: 600, repositories: [{ repository: 'octo/private-repo', completeSince: NOW - 3_600_000, behindSince: NOW - 600_000 }], installations: [{ account: 'octo', requestsThisHour: 120, requestsLimit: 600 }] },
     })
     const waiting = within(screen.getByRole('list', { name: 'Jobs waiting more than two minutes' })).getAllByRole('listitem')
     expect(waiting[0]).toHaveTextContent('deploy · asked for Provider A (provider-a-arm64) · waiting 7 minutes')
@@ -105,5 +105,57 @@ describe('the availability card', () => {
   it('shows nothing without a connected repository', () => {
     const { container } = render(<WithState initial={snapshot({ repo: null })}><AvailabilityCard api={fakeCloudApi().api} /></WithState>)
     expect(container).toBeEmptyDOMElement()
+  })
+
+  describe('with several repositories served', () => {
+    const job = (jobId: number, repository: string) => ({ repository, jobId, labels: ['self-hosted', 'linux', 'X64'], askedFor: 'other', askedForName: null, workflowName: 'x64 tests', since: NOW - 300_000, waitedMs: 300_000, url: null, eligible: [], noHostOffers: true })
+    const several = (overrides: Partial<CloudView['observation']> = {}): Partial<CloudView> => ({
+      unservedJobs: [job(1, 'octo/private-repo'), job(2, 'acme/api'), job(3, 'acme/web')],
+      waitingByRepository: [{ repository: 'octo/private-repo', waiting: 1 }, { repository: 'acme/api', waiting: 1 }, { repository: 'acme/web', waiting: 1 }, { repository: 'acme/tools', waiting: 0 }],
+      observation: {
+        completeSince: NOW - 3_600_000,
+        behindSince: null,
+        requestsThisHour: 120,
+        requestsLimit: 600,
+        repositories: ['octo/private-repo', 'acme/api', 'acme/web', 'acme/tools'].map((repository) => ({ repository, completeSince: NOW - 3_600_000, behindSince: null })),
+        installations: [{ account: 'octo', requestsThisHour: 120, requestsLimit: 600 }, { account: 'acme', requestsThisHour: 95, requestsLimit: 600 }],
+        ...overrides,
+      },
+    })
+    async function showSeveral(view: Partial<CloudView>) {
+      const fake = fakeCloudApi({ view: cloudView(view) })
+      render(
+        <WithState initial={snapshot({ cloud: cloudSummary({ unserved: 3 }) })}>
+          <AvailabilityCard api={fake.api} />
+        </WithState>
+      )
+      await screen.findByText(/Jobs are those of every repository served/)
+    }
+
+    it('lists the waiting jobs of every repository, each named, and counts them as the repositories table does', async () => {
+      await showSeveral(several())
+      const waiting = within(screen.getByRole('list', { name: 'Jobs waiting more than two minutes' })).getAllByRole('listitem').map((item) => item.textContent)
+      expect(waiting).toHaveLength(3)
+      expect(waiting[1]).toMatch(/^acme\/api · x64 tests/)
+      expect(screen.getByLabelText('Waiting by repository')).toHaveTextContent('3 jobs ask for self-hosted runners and have no runner yet: 1 in octo/private-repo, 1 in acme/api, 1 in acme/web. The same count as the rows of the repositories table.')
+      const note = screen.getByText(/Jobs are those of every repository served/)
+      expect(note).toHaveTextContent('Jobs are those of every repository served (4), each named.')
+      expect(note).toHaveTextContent('Requests to GitHub used this hour, of at most 600 for each account’s App installation: octo 120, acme 95.')
+      expect(note).toHaveTextContent('The more repositories one installation serves, the less often each is looked at.')
+      expect(note).not.toHaveTextContent('only')
+    })
+
+    it('names the repositories whose jobs have not all been looked at, and never calls the list complete meanwhile', async () => {
+      await showSeveral(several({
+        repositories: [
+          { repository: 'octo/private-repo', completeSince: NOW - 3_600_000, behindSince: null },
+          { repository: 'acme/api', completeSince: NOW - 3_600_000, behindSince: NOW - 600_000 },
+          { repository: 'acme/web', completeSince: null, behindSince: null },
+        ],
+      }))
+      const note = screen.getByText(/Jobs are those of every repository served/)
+      expect(note).toHaveTextContent(/Incomplete: jobs have not all been looked at in acme\/api since .*; acme\/web has not been looked at yet\. Some jobs may be missing\./)
+      expect(note).not.toHaveTextContent('complete since')
+    })
   })
 })

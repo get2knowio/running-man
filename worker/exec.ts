@@ -11,6 +11,8 @@ export interface RunOptions {
   env?: Record<string, string>;
   /** Written to the child's standard input: how a secret reaches a program that would otherwise need it on its command line. */
   stdin?: string;
+  /** Aborting it kills the child: for a caller that will not wait for ever. */
+  signal?: AbortSignal;
 }
 
 export interface CommandRunner {
@@ -38,6 +40,7 @@ export const bunCommandRunner: CommandRunner = {
         stdin: options.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
         stdout: "pipe",
         stderr: "pipe",
+        ...(options.signal ? { signal: options.signal } : {}),
       });
       const [stdout, stderr, exitCode] = await Promise.all([tail(child.stdout), tail(child.stderr), child.exited]);
       return { exitCode, stdout, stderr };

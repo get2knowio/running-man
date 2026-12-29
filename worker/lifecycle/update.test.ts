@@ -5,16 +5,16 @@ import { VERSION } from "../../shared/version";
 import { createHarness, selectRepo, setCapacity, view } from "../../tests/support";
 import { pairingToken } from "../harness";
 import { EXIT } from "../main";
-import { directory } from "../state";
+import { directory, heldPath } from "../state";
 import { sha256 } from "./release";
 import { until } from "../testing";
 import { FakeMacHost, lifecycle, programBytes } from "./testing";
 import { confirmUpdate, EXIT_RESTART, guard, installReport, overdue, readUpdate, restartRequested, type UpdateRecord } from "./update";
 
-// A release later than this one. It read 0.8.1 until that became this one; it has to be raised again when 0.9.0 is.
+// A release later than this one. It read 0.9.0 until that became this one; it has to be raised again when 0.10.0 is.
 // The same holds for tests/integration/host-lifecycle.test.ts.
-const NEXT = "0.9.0";
-const LATER = "0.9.1";
+const NEXT = "0.10.0";
+const LATER = "0.10.1";
 async function installed(machine?: FakeMacHost) {
   const h = createHarness();
   const l = machine ? lifecycle(h, machine) : lifecycle(h);
@@ -82,7 +82,7 @@ describe("update on a managed host", () => {
 
   test("a staged worker that is not the version asked for, or does not run, is refused", async () => {
     const { l, root } = await installed();
-    const other = programBytes("0.9.9");
+    const other = programBytes("0.10.9");
     const wrong = l.release(NEXT, { asset: other, sums: `${sha256(Buffer.from(other))}  running-man-worker-linux-x64\n` });
     expect(await l.run(["update", "--to", NEXT, "--from", wrong], { as: "service" })).toBe(EXIT.refused);
     expect(l.output()).toContain("Self-test: refused [wrong_version]");
@@ -430,6 +430,57 @@ describe("the service, after `update` switched the program", () => {
     expect(await restartRequested(l.serviceHome)).toBe(false);
     // Judged from the moment it restarts: the guard does not put the new version back for the time spent waiting.
     expect((await readUpdate(l.serviceHome))!.switchedAt).toBeGreaterThan(typed + 3 * 60_000);
+  });
+
+  test("asked to start again while what runs its runner cannot be listed, it waits: “cannot be listed” is never “holds none”, and the busy runner is not ended", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const l = lifecycle(h);
+    expect(await l.run(["setup", "--code-stdin"], { code: await pairingToken(h) })).toBe(EXIT.ok);
+    const run = l.run(["run"], { as: "service" });
+    await until(async () => (await view(h)).hosts[0]?.offerings.length === 1);
+    expect((await setCapacity(h, { enabled: true })).status).toBe(200);
+    await until(async () => (await h.reconciler.tick(), l.machine.containers.size === 1));
+    // The engine stops answering while the runner is there, and then the restart is asked for.
+    l.machine.failures.set("docker", "Cannot connect to the Docker daemon. Is the docker daemon running?");
+    const typed = (l.machine.clocks?.wall ?? Date.now)() - 4 * 60_000;
+    writeRecord(l.serviceHome, { id: "u1", from: VERSION, to: NEXT, state: "switched", switchedAt: typed, starts: 0 });
+    const { requestRestart } = await import("./update");
+    await requestRestart(l.serviceHome, typed);
+    // Counted as it was last seen: one.
+    await until(() => l.out.some((line) => line.includes("Waiting until this host holds no runner (1 now)")));
+    expect(l.machine.containers.size).toBe(1);
+    expect(await restartRequested(l.serviceHome)).toBe(true);
+    // It answers again, the runner goes its ordinary way, and only then does the worker end.
+    l.machine.failures.delete("docker");
+    expect((await setCapacity(h, { enabled: false })).status).toBe(200);
+    await until(async () => (await h.reconciler.tick(), l.machine.containers.size === 0));
+    expect(await run).toBe(EXIT_RESTART);
+    expect(l.out.findIndex((line) => line.endsWith("Cleanup complete."))).toBeGreaterThan(l.out.findIndex((line) => line.includes("Waiting until this host holds no runner")));
+  });
+
+  test("asked to start again when it cannot be told what the host holds, it says so and waits, and starts again once that can be told", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const l = lifecycle(h);
+    expect(await l.run(["setup", "--code-stdin"], { code: await pairingToken(h) })).toBe(EXIT.ok);
+    // What an earlier process kept of its runners cannot be read, and the engine does not answer.
+    writeFileSync(heldPath(l.serviceHome), "{ not json", { mode: 0o600 });
+    l.machine.failures.set("docker", "Cannot connect to the Docker daemon. Is the docker daemon running?");
+    const run = l.run(["run"], { as: "service" });
+    await until(() => l.out.some((line) => line.includes("Waiting for work.")));
+    const typed = (l.machine.clocks?.wall ?? Date.now)() - 4 * 60_000;
+    writeRecord(l.serviceHome, { id: "u1", from: VERSION, to: NEXT, state: "switched", switchedAt: typed, starts: 0 });
+    const { requestRestart } = await import("./update");
+    await requestRestart(l.serviceHome, typed);
+    await until(() => l.out.some((line) => line.includes("Waiting until it can be told whether this host holds a runner")));
+    expect(l.out.filter((line) => line.includes("Waiting until it can be told")).join(" ")).toContain("service stop");
+    expect(await restartRequested(l.serviceHome)).toBe(true);
+    // Said once, not at every contact.
+    await until(() => l.out.filter((line) => line.includes("Cannot connect") || line.includes("Waiting until it can be told")).length >= 1);
+    l.machine.failures.delete("docker");
+    expect(await run).toBe(EXIT_RESTART);
+    expect(l.out.filter((line) => line.includes("Waiting until it can be told"))).toHaveLength(1);
   });
 
   test("a new worker whose credential the server refuses puts the previous version back and asks for another start", async () => {

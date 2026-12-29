@@ -95,7 +95,9 @@ describe("the owner's sequence: the primary repository of an organization, a sec
       ["octo/second", false, true, 2],
     ]);
     expect(spend.ownRunners.all!.total.jobs).toBe(3);
-    expect(spend.ownRunners.jobs).toBe(1);
+    // The headline is that total (014 increment B), and by host counts both repositories.
+    expect(spend.ownRunners.jobs).toBe(3);
+    expect(spend.ownRunners.byHost.reduce((sum, line) => sum + line.jobs, 0)).toBe(3);
     // No host ever held more than it may, and the pool is full again.
     expect(hosts.samples.every((sample) => sample.unended <= sample.maximum)).toBe(true);
     expect(standing(h)).toEqual({ octo: 4 });

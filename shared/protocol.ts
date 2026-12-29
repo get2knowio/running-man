@@ -4,6 +4,7 @@
  * specs/008-runner-host-pool/contracts/worker-api.md). Everything 008 adds is optional on the
  * wire, so a 0.5.0 worker keeps working against this server. No I/O.
  */
+import { parseActivity, type ActivityReport, type ParsedActivity } from "./activity";
 import { isSlotCount } from "./capacity";
 import type { Isolation } from "./isolation";
 import { parseRunnerLimits, type RunnerLimits } from "./resources";
@@ -184,8 +185,14 @@ export interface PollRequest {
   sessionId?: string;
   /** The host owner's local maximum. */
   maxRunners?: number;
-  /** Whether listing the runner containers succeeded. */
+  /** Whether listing the runner containers succeeded: for every launch method of the worker, and whole. */
   inventoryOk?: boolean;
+  /**
+   * The launch methods that could not answer now (issue #59): what they have was not listed and what they offer
+   * was not measured. Everything else in this report is whole for the other methods. Absent: none, or a worker
+   * that has one method — `inventoryOk` then speaks for the host, as it always did.
+   */
+  unable?: string[];
   /** Measured with the container engine, not remembered. */
   runners?: InventoryEntry[];
   engine?: EngineReport;
@@ -196,6 +203,8 @@ export interface PollRequest {
   resources?: ResourceReport;
   /** How this worker is installed (009). Absent: a worker older than 0.8.0, which cannot replace itself. */
   install?: InstallReport;
+  /** What the machine measured of itself since the last poll the server took (012). Absent: a worker older than 0.9.0, shown as not reporting. */
+  activity?: ActivityReport;
 }
 
 /** What a worker says about how it is installed, at each contact (009 contracts/worker-api.md). Parsed and not used by this release. */
@@ -259,7 +268,9 @@ export interface ParsedPoll {
   /** null when not reported, or reported as something else than 1-8. */
   maxRunners: number | null;
   maxRunnersInvalid: boolean;
-  inventory: { ok: boolean; runners: InventoryEntry[] };
+  inventory: Inventory;
+  /** The launch methods the worker says cannot answer now, whatever the list says; none for a worker that names none. */
+  unable: string[];
   engine: EngineReport | null;
   /** null when the worker sent none: an older worker. */
   offerings: ParsedOffering[] | null;
@@ -268,6 +279,8 @@ export interface ParsedPoll {
   resources: ResourceReport | null;
   /** null when the worker sent none, or something that is not a report. */
   install: InstallReport | null;
+  /** null when the worker sent none, or a block this server does not read. */
+  activity: ParsedActivity | null;
 }
 
 const ago = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 24 * 60 * 60 * 1000) : 0);
@@ -325,6 +338,33 @@ function engineReport(input: unknown): EngineReport | null {
   return { measuredAgoMs, facts: engine, errors, ...perRunner(value.perRunner) };
 }
 
+/** What a host listed of its runners. `unable` is stored only when a method could not be listed. */
+export interface Inventory {
+  ok: boolean;
+  runners: InventoryEntry[];
+  unable?: string[];
+}
+
+const METHOD_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+/** The methods a worker says cannot answer; anything malformed is read as none, which is the careful reading. */
+export function parseUnable(input: unknown): string[] {
+  if (!Array.isArray(input) || input.length > MAX_OFFERINGS) return [];
+  return input.every((entry) => typeof entry === "string" && METHOD_NAME.test(entry)) ? [...new Set(input as string[])] : [];
+}
+
+/**
+ * Whether a list says anything about the runners of one launch method: it does when it is whole, and when it is
+ * whole but for methods that could not answer and this is not one of them. An absence from a list that does not
+ * cover a runner's method is not an absence.
+ */
+export const listCovers = (inventory: { ok: boolean; unable?: readonly string[] } | null | undefined, method: string): boolean =>
+  inventory?.ok === true || ((inventory?.unable?.length ?? 0) > 0 && !inventory!.unable!.includes(method.toLowerCase()));
+
+/** Whether a list can be worked with at all: whole, or whole for the methods that answered. */
+export const listUsable = (inventory: { ok: boolean; unable?: readonly string[] } | null | undefined): boolean =>
+  inventory?.ok === true || (inventory?.unable?.length ?? 0) > 0;
+
 export function parsePollRequest(body: Record<string, unknown>): ParsedPoll {
   const maxRunners = isSlotCount(body.maxRunners) ? body.maxRunners : null;
   let inventory: ParsedPoll["inventory"];
@@ -332,7 +372,8 @@ export function parsePollRequest(body: Record<string, unknown>): ParsedPoll {
     const runners = body.runners.slice(0, MAX_INVENTORY).map(inventoryEntry);
     // A list that was cut short or garbled confirms nothing.
     const whole = body.runners.length <= MAX_INVENTORY && runners.every((entry) => entry !== null);
-    inventory = { ok: body.inventoryOk === true && whole, runners: runners.filter((entry) => entry !== null) };
+    const unable = whole && body.inventoryOk !== true ? parseUnable(body.unable) : [];
+    inventory = { ok: body.inventoryOk === true && whole, runners: runners.filter((entry) => entry !== null), ...(unable.length ? { unable } : {}) };
   } else {
     const active = inventoryEntry(body.active);
     inventory = { ok: false, runners: active ? [active] : [] };
@@ -343,10 +384,12 @@ export function parsePollRequest(body: Record<string, unknown>): ParsedPoll {
     maxRunners,
     maxRunnersInvalid: body.maxRunners !== undefined && maxRunners === null,
     inventory,
+    unable: parseUnable(body.unable),
     engine: engineReport(body.engine),
     ...offeringsOf(body.offerings),
     resources: parseResources(body.resources),
     install: parseInstallReport(body.install),
+    activity: parseActivity(body.activity),
   };
 }
 
@@ -489,6 +532,8 @@ export interface ReconcileRequest {
   engine: { facts: Facts["engine"]; errors: Facts["errors"]; perRunner?: RunnerLimits };
   /** Whether listing containers and networks succeeded. */
   inventoryOk: boolean;
+  /** The launch methods that could not be listed (see `PollRequest.unable`). */
+  unable?: string[];
   containers: ContainerItem[];
   networks: NetworkItem[];
   /** Launches between `start` and a running container. */
@@ -507,6 +552,7 @@ export interface ReconcileResponse {
 export interface ReconcileResult {
   removed: Array<{ runnerId: string; removed: boolean; detail?: string }>;
   inventoryOk: boolean;
+  unable?: string[];
   containers: ContainerItem[];
   networks: NetworkItem[];
 }
@@ -572,6 +618,7 @@ export function parseReconcileRequest(body: Record<string, unknown>): ReconcileR
     host: facts.host,
     engine: { facts: facts.engine, errors: facts.errors, ...perRunner(engine.perRunner) },
     inventoryOk: body.inventoryOk === true,
+    ...(body.inventoryOk !== true && parseUnable(body.unable).length ? { unable: parseUnable(body.unable) } : {}),
     containers,
     networks,
     launching: launching as string[],
@@ -591,5 +638,6 @@ export function parseReconcileResult(body: Record<string, unknown>): ReconcileRe
     if (!runnerId || typeof entry.removed !== "boolean") return null;
     return { runnerId, removed: entry.removed, ...(typeof entry.detail === "string" ? { detail: entry.detail.slice(0, 300) } : {}) };
   });
-  return containers && networks && removed ? { removed, inventoryOk: body.inventoryOk === true, containers, networks } : null;
+  const unable = body.inventoryOk !== true ? parseUnable(body.unable) : [];
+  return containers && networks && removed ? { removed, inventoryOk: body.inventoryOk === true, ...(unable.length ? { unable } : {}), containers, networks } : null;
 }

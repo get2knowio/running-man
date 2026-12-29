@@ -342,6 +342,7 @@ describe("several hosts (008 US4)", () => {
     expect(listed).toEqual([
       {
         jobId: nobody,
+        repository: "octo/private-repo",
         labels: ["self-hosted", "macOS", "ARM64"],
         askedFor: "other",
         askedForName: null,

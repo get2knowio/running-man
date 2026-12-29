@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   allocate,
+  heldBack,
   effectiveCapacity,
   loweredTargets,
   nextLaunchDelay,
@@ -244,6 +245,25 @@ describe("host allocation across offerings (008)", () => {
     const shares = allocate(3, [demand("late", { target: 3, updatedAt: 9 }), demand("early", { target: 2, updatedAt: 1 })]);
     expect(shares.get("early")).toBe(3);
     expect(shares.get("late")).toBe(1);
+  });
+
+  test("slots still held by runners nobody wants any more are not given to another offering; one offering alone keeps the whole maximum", () => {
+    // Max 3: the container kind is draining with two runners still there; the other kind is wanted three times.
+    const draining = demand("docker", { enabled: false, target: 2, updatedAt: 9, occupied: 2 });
+    const raised = demand("vm", { target: 3, updatedAt: 8, occupied: 1 });
+    expect(allocate(3, [draining, raised]).get("vm")).toBe(1);
+    expect(heldBack(3, [draining, raised], "vm")).toEqual({ runners: 2, slots: 2 });
+    // As they finish, the share grows.
+    expect(allocate(3, [{ ...draining, occupied: 1 }, { ...raised, occupied: 2 }]).get("vm")).toBe(2);
+    expect(allocate(3, [{ ...draining, occupied: 0 }, { ...raised, occupied: 3 }]).get("vm")).toBe(3);
+    expect(heldBack(3, [{ ...draining, occupied: 0 }, raised], "vm")).toBeNull();
+    // It is never given less than it already holds of what is wanted: nothing of it is ended for another's leftovers.
+    expect(allocate(3, [{ ...draining, occupied: 3 }, { ...raised, occupied: 2 }]).get("vm")).toBe(2);
+    // One offering: whatever it holds, its share is the host's maximum, as it always was.
+    for (let hostMax = 1; hostMax <= 8; hostMax++)
+      for (let target = 1; target <= 8; target++)
+        for (let occupied = 0; occupied <= 8; occupied++)
+          for (const enabled of [true, false]) expect(allocate(hostMax, [demand("only", { enabled, target, occupied })]).get("only")).toBe(hostMax);
   });
 
   test("an offering's own maximum caps its own share and nobody else's", () => {

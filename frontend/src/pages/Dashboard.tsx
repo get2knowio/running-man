@@ -1,3 +1,4 @@
+import ActivityPanel from '../components/ActivityPanel'
 import AvailabilityCard from '../components/AvailabilityCard'
 import CloudCard from '../components/CloudCard'
 import ConnectionCard from '../components/ConnectionCard'
@@ -31,6 +32,7 @@ export default function Dashboard() {
 
         {connectionError && <p className="message message-warning message-flush" role="alert">{connectionError}</p>}
         {!snapshot && <div className="loading-state"><p>Connecting…</p></div>}
+        {snapshot && <ActivityPanel />}
         {snapshot && (
           <div className="dash">
             <div className="stack">

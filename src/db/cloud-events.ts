@@ -29,7 +29,9 @@ export type CloudEventType =
   | "overbudget_confirmed"
   | "reading_entered"
   /** The availability heartbeat's setting (0.6.0): the newest entry of this type is the setting. */
-  | "heartbeat_changed";
+  | "heartbeat_changed"
+  /** Written once (014 increment B): from here on, figures count every repository served, not one of them. */
+  | "counting_widened";
 
 export interface CloudEvent {
   id: number;
@@ -68,6 +70,12 @@ export function listCloudEvents(db: Database, options: { before?: number; limit?
     .query<any, [number, number]>("SELECT * FROM cloud_events WHERE id < ? ORDER BY id DESC LIMIT ?")
     .all(options.before ?? Number.MAX_SAFE_INTEGER, limit)
     .map(eventOf);
+}
+
+/** The first entry of a type, or null: for what is written once. */
+export function firstCloudEvent(db: Database, type: CloudEventType): CloudEvent | null {
+  const row = db.query<any, [string]>("SELECT * FROM cloud_events WHERE type = ? ORDER BY id LIMIT 1").get(type);
+  return row ? eventOf(row) : null;
 }
 
 /** Oldest first, for the export. */

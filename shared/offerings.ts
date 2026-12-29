@@ -20,6 +20,12 @@ export interface KnownOffering extends Offering {
   labels: readonly [os: string, arch: string, method: string];
   /** What the engine is asked for when a container of this offering is pulled, checked or run. */
   platform: string;
+  /**
+   * How long a launch of this offering may take from the server's `start` to the worker's claim, where two
+   * minutes are not enough: a method that must clone and boot a machine before it asks for the launch secret
+   * (worker/method.ts `ready`). Absent: two minutes, as every offering had before.
+   */
+  launchTtlMs?: number;
 }
 
 const PART = /^[a-z0-9][a-z0-9._-]{0,31}$/;
@@ -55,7 +61,60 @@ export const KNOWN_OFFERINGS: ReadonlyMap<string, KnownOffering> = KNOWN;
 export const knownOffering = (key: string): KnownOffering | null => KNOWN.get(key.toLowerCase()) ?? null;
 export const isKnown = (key: string): boolean => knownOffering(key) !== null;
 
+/** The method whose runners are containers of the host's container engine. */
+export const ENGINE_METHOD = "docker-container";
+
+/**
+ * Whether runners of this offering need the host's container engine. Only those are held when the engine
+ * is away or refused: an offering started another way (a virtual machine, say) goes on serving (issue #59).
+ */
+/** The launch method of an offering key: its third part. Empty for what is not a key. */
+export const methodOf = (offering: string): string => parseOffering(offering.toLowerCase())?.method ?? "";
+
+export const usesEngine = (offering: string): boolean => parseOffering(offering.toLowerCase())?.method === ENGINE_METHOD;
+
 export const SELF_HOSTED = "self-hosted";
+
+/**
+ * Whether a runner with the first label set could be given a job meant for the second: GitHub gives a job
+ * to a runner that has every label the job names, in any letter case.
+ */
+const covers = (runner: readonly string[], asked: readonly string[]): boolean => {
+  const own = new Set(runner.map((label) => label.toLowerCase()));
+  return asked.every((label) => own.has(label.toLowerCase()));
+};
+
+/**
+ * The offerings among these whose runners could take a job that names every label of another's: two
+ * offerings of one host that GitHub cannot tell apart. Two known offerings never are — each carries the
+ * three labels of what was measured, and no two keys agree in all three — so this returns nothing for
+ * any set this release can launch; it is what a test of a further offering asks, and what `registerOfferingForTest` refuses.
+ */
+export function confusable(offerings: readonly string[]): Array<[string, string]> {
+  const pairs: Array<[string, string]> = [];
+  const known = offerings.map(knownOffering).filter((found): found is KnownOffering => found !== null);
+  for (const a of known) for (const b of known) if (a.key < b.key && (covers(a.labels, b.labels) || covers(b.labels, a.labels))) pairs.push([a.key, b.key]);
+  return pairs;
+}
+
+/**
+ * What a job names to run on this host and nowhere else. A host with one kind of runner: `self-hosted` and
+ * the host's own label, as since 0.6.0. A host with several: the three measured labels of the kind as well,
+ * because the host's own label is on every runner of the host, whatever it runs — a job that named only
+ * that label could be given to either kind (issue #59).
+ */
+export function hostOnlyLabels(offering: string, deploymentLabel: string, siblings: readonly string[]): string[] {
+  const found = knownOffering(offering);
+  const others = siblings.filter((key) => key.toLowerCase() !== offering.toLowerCase() && isKnown(key));
+  return [SELF_HOSTED, ...kindOnHostLabels(found?.labels ?? [], others.length), deploymentLabel];
+}
+
+/**
+ * The rule itself, for whoever has a kind's own labels in hand (the dashboard has them from the server): what
+ * is named besides `self-hosted` and a label of the host — nothing where the host has no other kind, the
+ * kind's measured labels where it has.
+ */
+export const kindOnHostLabels = (kindLabels: readonly string[], otherKinds: number): string[] => (otherKinds > 0 ? [...kindLabels] : []);
 
 /**
  * The labels of a runner, in order: the five every runner has, then its host's extra labels as the
@@ -97,6 +156,8 @@ export function normalizeArch(value: string | null | undefined): OfferingArch | 
  * registers a known offering and returns what takes it away again.
  */
 export function registerOfferingForTest(offering: KnownOffering): () => void {
+  const clash = [...KNOWN.values()].find((other) => other.key !== offering.key && (covers(other.labels, offering.labels) || covers(offering.labels, other.labels)));
+  if (clash) throw new Error(`The labels of ${offering.key} cannot be told from those of ${clash.key}.`);
   KNOWN.set(offering.key, offering);
   return () => void KNOWN.delete(offering.key);
 }

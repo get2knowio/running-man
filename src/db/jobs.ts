@@ -1,4 +1,4 @@
-/** Jobs of the connected repository as the observer has seen them (data-model.md `job_observations`). */
+/** Jobs of every served repository as the observer has seen them (data-model.md `job_observations`). */
 import type { Database } from "bun:sqlite";
 import { jobMinutes, periodBefore, periodOf, PERIODS_KEPT } from "../../shared/spend";
 
@@ -182,6 +182,16 @@ export function queuedJobs(db: Database, repoId: number): JobObservation[] {
     .map(observationOf);
 }
 
+/** The repositories that have a job seen queued or running: where a runner that has just turned busy most likely took its job. */
+export function reposWithOpenJobs(db: Database): Set<number> {
+  return new Set(
+    db
+      .query<{ repo_id: number }, []>("SELECT DISTINCT repo_id FROM job_observations WHERE status IN ('queued', 'in_progress')")
+      .all()
+      .map((row) => row.repo_id)
+  );
+}
+
 /** Runs with a job that has not been seen completed: each needs looking at again. */
 export function unfinishedRunIds(db: Database, repoId: number): number[] {
   return db
@@ -216,7 +226,21 @@ export function minutesAskedFor(db: Database, repoId: number, period: string, as
     .get(repoId, period, askedFor)!;
 }
 
-/** The same, per workflow: Running Man's own observation, for the connected repository only. */
+/**
+ * Completed in the period, by what was asked for, in each repository that has any (014 increment B): one read
+ * for however many repositories are served. The caller keeps the repositories it counts.
+ */
+export function minutesAskedForByRepo(db: Database, period: string, askedFor: string): Map<number, MinuteTotals> {
+  const rows = db
+    .query<MinuteTotals & { repoId: number }, [string, string]>(
+      `SELECT repo_id AS repoId, COUNT(*) AS jobs, COALESCE(SUM(minutes), 0) AS minutes FROM job_observations
+       WHERE period = ? AND asked_for = ? AND status = 'completed' AND minutes IS NOT NULL GROUP BY repo_id`
+    )
+    .all(period, askedFor);
+  return new Map(rows.map(({ repoId, jobs, minutes }) => [repoId, { jobs, minutes }]));
+}
+
+/** The same, per workflow: Running Man's own observation, for one repository. */
 export function minutesByWorkflow(db: Database, repoId: number, period: string, askedFor: string): Array<MinuteTotals & { name: string }> {
   return db
     .query<MinuteTotals & { name: string }, [number, string, string]>(
@@ -251,6 +275,29 @@ export function ownRunnerTotalsByHost(db: Database, repoId: number, period: stri
     .all(repoId, period);
 }
 
+/**
+ * The same over several repositories (014 increment B): a job is counted once, for the host whose runner ran it,
+ * whichever repository it belongs to.
+ */
+export function ownRunnerTotalsByHostIn(db: Database, repoIds: readonly number[], period: string): Array<MinuteTotals & { hostId: string }> {
+  const totals = new Map<string, MinuteTotals & { hostId: string; first: number }>();
+  for (const repoId of repoIds) {
+    const rows = db
+      .query<MinuteTotals & { hostId: string; first: number }, [number, string]>(
+        `SELECT own_host_id AS hostId, COUNT(*) AS jobs, COALESCE(SUM(minutes), 0) AS minutes, MIN(created_at) AS first FROM job_observations
+         WHERE repo_id = ? AND period = ? AND own_runner IS NOT NULL AND own_host_id IS NOT NULL AND status = 'completed' AND minutes IS NOT NULL
+         GROUP BY own_host_id`
+      )
+      .all(repoId, period);
+    for (const row of rows) {
+      const sum = totals.get(row.hostId);
+      if (!sum) totals.set(row.hostId, { ...row });
+      else Object.assign(sum, { jobs: sum.jobs + row.jobs, minutes: sum.minutes + row.minutes, first: Math.min(sum.first, row.first) });
+    }
+  }
+  return [...totals.values()].sort((a, b) => a.first - b.first || a.hostId.localeCompare(b.hostId)).map(({ hostId, jobs, minutes }) => ({ hostId, jobs, minutes }));
+}
+
 /** Jobs first seen since a moment whose labels the switch did not hand them. Newest first. */
 export function notRoutedJobs(db: Database, repoId: number, since: number, limit = 20): JobObservation[] {
   return db
@@ -271,6 +318,15 @@ export function listJobsSince(db: Database, repoId: number, since: number): JobO
 /** When any job of the repository was last looked at. */
 export const lastObservedAt = (db: Database, repoId: number): number | null =>
   db.query<{ at: number | null }, [number]>("SELECT MAX(last_seen_at) AS at FROM job_observations WHERE repo_id = ?").get(repoId)?.at ?? null;
+
+/** The same for each repository that has any job on record: one read. */
+export const lastObservedAtByRepo = (db: Database): Map<number, number> =>
+  new Map(
+    db
+      .query<{ repoId: number; at: number }, []>("SELECT repo_id AS repoId, MAX(last_seen_at) AS at FROM job_observations GROUP BY repo_id")
+      .all()
+      .map((row) => [row.repoId, row.at])
+  );
 
 /** Thirteen periods of completed jobs; queued rows not seen for 26 hours are dropped. */
 export function pruneJobs(db: Database, now: number): void {
@@ -295,4 +351,10 @@ export function unroutedSince(db: Database, repoId: number, firstSeenSince: numb
 /** Says once whether the switch routed a job. Never changes an answer already given. */
 export function setRouted(db: Database, jobId: number, routed: boolean): void {
   db.run("UPDATE job_observations SET routed = ? WHERE job_id = ? AND routed IS NULL", [routed ? 1 : 0, jobId]);
+}
+
+/** What the job observer has read of a job, by its id: the workflow it belongs to and its page. Null when no reading has shown it yet. */
+export function jobSeen(db: Database, jobId: number): Pick<JobObservation, "workflowName" | "htmlUrl"> | null {
+  const row = db.query<any, [number]>("SELECT workflow_name, html_url FROM job_observations WHERE job_id = ?").get(jobId);
+  return row ? { workflowName: row.workflow_name ?? null, htmlUrl: row.html_url ?? null } : null;
 }

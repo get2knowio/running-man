@@ -1,3 +1,4 @@
+import { kindOnHostLabels } from '../../../shared/offerings'
 import type { HostView, OfferingView } from '../../../shared/snapshot'
 
 /** What a host is called in a sentence. Chosen from the operating system its worker measured, never from its name. */
@@ -38,5 +39,29 @@ export const offeringTitle = (offering: Pick<OfferingView, 'os' | 'arch' | 'meth
 /** A `runs-on` line for a list of labels. */
 export const runsOn = (labels: string[]): string => `runs-on: [${labels.join(', ')}]`
 
-/** The labels that name a kind of runner on any host: `self-hosted`, the operating system and the architecture. */
-export const kindLabels = (offering: Pick<OfferingView, 'labels'>): string[] => offering.labels.slice(0, 3)
+type Kind = Pick<OfferingView, 'offering' | 'labels' | 'known'>
+
+/** The other kinds of runner this release can start on the same host. One the host no longer reports counts: it can come back. */
+export const siblings = (host: Pick<HostView, 'offerings'>, offering: Pick<OfferingView, 'offering'>): OfferingView[] =>
+  host.offerings.filter((other) => other.known && other.offering !== offering.offering)
+
+/**
+ * The labels that name a kind of runner on any host: `self-hosted`, the operating system and the architecture — and the
+ * method too where the same host has another kind with that system and architecture, which those three would not tell apart.
+ */
+export const kindLabels = (offering: Kind, others: Kind[] = []): string[] => {
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+  const twin = others.some((other) => same(other.labels[1] ?? '', offering.labels[1] ?? '') && same(other.labels[2] ?? '', offering.labels[2] ?? ''))
+  return offering.labels.slice(0, twin ? 4 : 3)
+}
+
+/**
+ * What a job names besides `self-hosted` and a label of the host (its own, or an extra one) to get this kind of runner
+ * there: nothing where the host has one kind; the three measured labels where it has several, because every runner of
+ * the host carries the host's labels whatever it runs (issue #59).
+ */
+export const kindOnHost = (offering: Kind, others: Kind[]): string[] => kindOnHostLabels(offering.labels.slice(1, 4), others.length)
+
+/** One word for a kind among the others on its host, for a row: the method where the methods differ, else the system. */
+export const offeringShort = (offering: Pick<OfferingView, 'os' | 'method'>, all: Array<Pick<OfferingView, 'os' | 'method'>>): string =>
+  new Set(all.map((other) => other.method)).size === all.length ? (MANY[offering.method] ?? offering.method) : (OS[offering.os] ?? offering.os)

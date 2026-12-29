@@ -135,6 +135,11 @@ still wanted are kept and watched again; leftovers are removed.
   the containers present and the service.
 - **Limit:** `running-man-worker limit [<1-8>]` sets the most runners this Mac
   runs at once. It is 1 until you raise it, and only this command changes it.
+- **Activity:** `running-man-worker activity` prints the CPU and memory this
+  Mac would report and how each was measured; it sends nothing. The numbers are
+  the whole Mac's, the container engine's Linux VM included
+  ([activity.md](./activity.md)). Not yet compared with Activity Monitor on a
+  real Mac.
 - **Resources and hardening:** `running-man-worker resources` and
   `running-man-worker hardening` set what each runner is given and how it is
   confined ([below](#what-each-runner-is-given)).

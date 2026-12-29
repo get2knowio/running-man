@@ -16,7 +16,8 @@ import { refreshInstallations } from "./installations";
 import { observeJobs } from "./job-observer";
 import { errorMessage } from "./log";
 import { poolFacts } from "./snapshot";
-import { evaluateSpend, readUsage } from "./spend";
+import { evaluateSpend, heldByCounting, noteCountingWidened, readUsage } from "./spend";
+import { listServed } from "../db/targets";
 
 /** A failed switch-back is tried again no sooner than this, doubling to the longest wait. */
 export const RETRY_MIN_MS = 15_000;
@@ -71,6 +72,9 @@ async function budgetAction(core: Core): Promise<void> {
   const evaluation = evaluateSpend(core);
   const act = evaluation.act;
   if (!act) return;
+  // Reached only because every repository began to be counted (an upgrade): that alone switches nothing this period.
+  // The warning stays, and says so; the operator decides.
+  if (heldByCounting(core, act.budget) !== null) return;
   const now = core.clock.now();
   if (now < core.cloud.budgetRetryAt) return;
   const outcome = await switchBackNow(core, "budget", act);
@@ -93,7 +97,15 @@ function maintain(core: Core): void {
 
 /** One step of everything 006 does on its own. A failure of one part does not stop the others. */
 export async function cloudTick(core: Core): Promise<void> {
-  if (!connectedRepo(core)) return;
+  // It runs for whatever is served (014 increment B): a first repository that is missing, or whose App is not
+  // installed, no longer stops the others from being looked at. The switch itself still acts on the first one only,
+  // and each step that needs it does nothing without it.
+  if (!connectedRepo(core) && listServed(core.db).length === 0) return;
+  try {
+    noteCountingWidened(core);
+  } catch (error) {
+    core.log.error("cloud_tick_failed", { step: "counting", error: errorMessage(error) });
+  }
   const steps: Array<[string, () => Promise<void> | void]> = [
     [
       "installations",
@@ -102,8 +114,9 @@ export async function cloudTick(core: Core): Promise<void> {
         if (!cached || core.clock.now() - cached.at >= INSTALLATIONS_EVERY_MS) await refreshInstallations(core, true);
       },
     ],
-    ["read", () => read(core)],
-    ["switch_back", () => switchBackIfDue(core)],
+    // The switch is the first repository's: without it there is no variable to read and nothing to switch back.
+    ["read", () => (connectedRepo(core) ? read(core) : undefined)],
+    ["switch_back", () => (connectedRepo(core) ? switchBackIfDue(core) : undefined)],
     ["observe", () => observeJobs(core)],
     ["usage", () => readUsage(core)],
     ["budget", () => budgetAction(core)],
