@@ -3,6 +3,7 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import Dashboard from './Dashboard'
 import { apiFetch } from '../api/client'
 import { capacityView, cloudView, hostView, linuxHost, runnerView, snapshot, x64Offering } from '../test/fixtures'
+import { emptyActivity } from '../test/activity'
 import { WithState } from '../test/WithState'
 import type { Snapshot } from '../../../shared/snapshot'
 
@@ -10,7 +11,8 @@ vi.mock('../api/client', async (original) => ({ ...(await original<typeof import
 
 beforeEach(() => {
   vi.mocked(apiFetch).mockReset()
-  vi.mocked(apiFetch).mockImplementation(async () => cloudView())
+  // The one stand-in answers by address: the activity record is asked for by the panel at the top of the page.
+  vi.mocked(apiFetch).mockImplementation(async (path: string) => (path.startsWith('/api/activity') ? emptyActivity() : cloudView()))
 })
 afterEach(cleanup)
 
@@ -55,7 +57,8 @@ describe('the dashboard of a pool', () => {
     expect(within(second).getByRole('button', { name: 'Resume with 2' })).toBeEnabled()
     // Hosts come first, in the order they were paired; the runners name their host.
     const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)
-    expect(headings.slice(0, 3)).toEqual(['2 hosts registered', 'Build Mac', 'rack-01'])
+    // The activity of the pool stands above them (0.9.0).
+    expect(headings.slice(0, 4)).toEqual(['Activity', '2 hosts registered', 'Build Mac', 'rack-01'])
     const table = screen.getByRole('heading', { name: 'Runners' }).closest('section')!
     expect(within(table).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[1]!.textContent)).toEqual(['Build Mac', 'rack-01'])
   })
