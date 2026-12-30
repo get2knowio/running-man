@@ -4,7 +4,8 @@
  * simulated hour. They say nothing about GitHub's limits, which nobody has measured for the Actions service.
  *
  * The numbers under MAIN were produced by running `tests/request-hour-support.ts`, unchanged, in a checkout of
- * main at 441f9f9 (the release before 011, 0.9.1 plus two dashboard changes). When main changes what it asks of
+ * main at 441f9f9 (the release before 011, 0.9.1 plus two dashboard changes), and again, with the same result to
+ * the last digit, in a checkout of main at 656f5fc (0.9.2, with the landscape home page). When main changes what it asks of
  * GitHub, run it there again and replace them.
  */
 import { describe, expect, test } from "bun:test";
