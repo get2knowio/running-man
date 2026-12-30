@@ -174,6 +174,73 @@ export function classifyLabels(labels: readonly string[], ownSets: OwnLabelSets,
   return anyOwnContains(ownSets, labels) ? "own" : "other";
 }
 
+/** What a destination must say of itself for a job's labels to be told as meant for it. */
+export interface KnownDestination {
+  id: string;
+  name: string;
+  kind: DestinationKind;
+  labels: string[];
+}
+
+/**
+ * Whom a waiting job is waiting for, as things stand now:
+ * - `own`: some own label set contains every label it names;
+ * - `no_host`: it names `self-hosted`, or a label only own runners carry, and no own set contains them all;
+ * - `cloud`: it names runners that are not the operator's (a declared destination, or GitHub's own);
+ * - `unknown`: none of these.
+ */
+export type AskKind = "own" | "no_host" | "cloud" | "unknown";
+
+export interface Ask {
+  kind: AskKind;
+  /** The declared destination it is meant for, when one is. */
+  destinationId: string | null;
+  /** That destination's name, or `GitHub` for a name of GitHub's own runners with no GitHub-hosted destination declared. */
+  cloudName: string | null;
+}
+
+/** What is told from labels alone, beyond the declared destinations and the own label sets: nothing built in but these two. */
+export interface LabelKnowledge {
+  /** A label Running Man assigns itself (`self-hosted`, `linux`, `ARM64`, …): only self-hosted runners carry it. */
+  isReserved(label: string): boolean;
+  /** A name GitHub gives its own runners (`ubuntu-latest`, `macos-15`, …). */
+  isGitHubHostedName(label: string): boolean;
+}
+
+export const GITHUB_CLOUD_NAME = "GitHub";
+
+/** The word a label begins with, before its first `-`; null when it has none of at least three characters. */
+const familyOf = (label: string): string | null => {
+  const at = label.indexOf("-");
+  return at >= 3 ? key(label.slice(0, at)) : null;
+};
+
+/**
+ * The one classification of what a job asked for, for everything that lists or counts waiting jobs.
+ * No label table: a cloud runner is known from the destinations the operator declared and from the names
+ * GitHub gives its own runners. A provider's other sizes are told by the word its declared labels begin with
+ * (`acme-4vcpu-…` declared, `acme-2vcpu-…` asked for). This routes nothing and prices nothing.
+ */
+export function askOf(labels: readonly string[], ownSets: OwnLabelSets, destinations: readonly KnownDestination[], knowledge: LabelKnowledge): Ask {
+  const cloud = (destination: KnownDestination | undefined): Ask => ({ kind: "cloud", destinationId: destination?.id ?? null, cloudName: destination?.name ?? GITHUB_CLOUD_NAME });
+  const none = { destinationId: null, cloudName: null };
+  // Same order as `classifyLabels`: a destination that holds exactly these labels keeps its meaning.
+  const exact = destinations.find((candidate) => sameLabelSet(labels, candidate.labels));
+  if (exact) return cloud(exact);
+  if (anyOwnContains(ownSets, labels)) return { kind: "own", ...none };
+  const carried = new Set(ownSets.flatMap((set) => set.map(key)));
+  if (labels.some((label) => knowledge.isReserved(label) || carried.has(key(label)))) return { kind: "no_host", ...none };
+  const hosted = labels.some((label) => knowledge.isGitHubHostedName(label));
+  if (hosted) return cloud(destinations.find((candidate) => candidate.kind === "github_hosted"));
+  const families = new Set(labels.map(familyOf).filter((family) => family !== null));
+  const provider = destinations.find((candidate) => candidate.kind === "provider" && candidate.labels.some((label) => families.has(familyOf(label) ?? "")));
+  if (provider) return cloud(provider);
+  return { kind: "unknown", ...none };
+}
+
+/** A job that waits for the operator's own runners, whether or not a host offers what it names. */
+export const asksForOwn = (ask: Ask): boolean => ask.kind === "own" || ask.kind === "no_host";
+
 /**
  * Whether a job's labels are what the switch held when it was queued.
  * `held` is the label list in the variable then, null when it was absent or unusable.

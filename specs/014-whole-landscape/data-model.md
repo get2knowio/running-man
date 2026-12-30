@@ -74,6 +74,7 @@ numbers and budget ids, no repository named:
 | `heldUntilMicros` | For each of them, the figure at which it acts: its amount and its excess |
 | `noticedAt` | When the server found that several repositories are counted |
 | `afterFirstLook` | Whether every served repository had been looked at completely when this was written |
+| `repositoriesServed` | How many repositories were served when this was written (`repositories` counts every one ever counted); absent in a record of 0.9.1 or earlier. Nothing is written while fewer than two are served |
 | `repositoriesLookedAt`, `repositoriesNotLookedAt` | How many had, and how many had not |
 
 A budget is held while `figure - excess < budget` (spec FR-023a). Before the event exists the

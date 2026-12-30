@@ -75,7 +75,7 @@ export function activityView(hosts: HostSketch[], options: { window?: ActivityWi
   const waiting = fill(points, said(options.waiting, 0))
   const from = options.from ?? FROM
   return {
-    window, from, stepMs, points, generatedAt: from + points * stepMs - 1, minWorker: '0.9.0',
+    window, from, stepMs, points, generatedAt: from + points * stepMs - 1, minWorker: '0.9.0', waitingAtLeast: false,
     fleet: { slots: sum('slots'), busy: sum('busy'), busyPeak: sum('busyPeak'), idle: sum('idle'), starting: sum('starting'), waiting, waitingPeak: waiting },
     hosts: built,
   }

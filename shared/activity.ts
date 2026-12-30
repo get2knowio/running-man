@@ -189,8 +189,13 @@ export interface ActivityView {
   generatedAt: number;
   minWorker: string;
   /**
+   * The newest count of jobs waiting is a lower bound: some served repository is not being looked at, or its jobs
+   * have not all been looked at. Of now only: a stored point keeps its count, and not whether it was one.
+   */
+  waitingAtLeast: boolean;
+  /**
    * Sums over the hosts, per point; `slots` counts only the share of each point a host was in contact; `busyPeak` the most runners busy at once over all hosts (the sum of the hosts' own
-   * peaks would overstate it: they need not coincide). `waiting` is jobs queued for self-hosted runners in the served
+   * peaks would overstate it: they need not coincide). `waiting` is jobs queued for the operator's own runners in the served
    * repositories, null where the server did not know.
    */
   fleet: Record<"slots" | "busy" | "busyPeak" | "idle" | "starting" | "waiting" | "waitingPeak", Series>;
