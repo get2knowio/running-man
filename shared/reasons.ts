@@ -136,7 +136,7 @@ export const ENGINE_HOLDS: Record<EngineHoldCode, { sentence: string; fix: strin
   },
   engine_egress_not_limited: {
     sentence: "Nothing was seen to limit what a sandbox here may connect to, so the list of allowed names would restrict nothing. No engine runner is started until outgoing connections are denied by default.",
-    fix: `On the host, as the account the worker runs as: \`sbx policy ls\` shows the preset in force; it must be the one \`sbx policy init deny-all\` sets. Running Man does not change it for you. ${CHECK_AGAIN}`,
+    fix: `On the host, as the account the worker runs as: \`sbx policy ls\` shows the preset in force; it must be the one \`sbx policy init deny-all\` sets, with no rule of your own for all sandboxes beside it: such a rule applies to a job's sandbox too. Running Man does not change it for you. ${CHECK_AGAIN}`,
   },
   engine_daemon_down: {
     sentence: "The Docker Sandboxes daemon is not running for the account the worker runs as.",

@@ -8,7 +8,8 @@
  * the earlier variant as a switch:
  *   - `folder`    "none":  a sandbox is made with no folder of the host's at all (P-SBX-20); "empty" gives it
  *                          one that holds nothing;
- *   - `wildcards` "all":   the two patterns of the allow list (P-SBX-21); "none" writes every name out;
+ *   - `wildcards` "actions": the one pattern of the allow list, for GitHub's Actions service (P-SBX-21);
+ *                          "none" writes those names out;
  *   - `template`  null:    the stock image, and the runner downloaded and verified per sandbox; a name: the
  *                          template `engine sbx template` saved, and no download at all (P-SBX-22).
  * Whichever is set, every check measures what the sandbox really has: a shared mount that should not be there,
@@ -16,7 +17,7 @@
  */
 import { join } from "path";
 import { LINUX_ARM64_SBX } from "../shared/offerings";
-import { isAllowName } from "./methods/sbx-env";
+import { isAllowName, LOCAL_ENDINGS, TEMPLATE_NAME } from "./methods/sbx-env";
 import { directory, readJson, writePrivate } from "./state";
 
 export const SBX_OFFERING = LINUX_ARM64_SBX;
@@ -30,7 +31,7 @@ export const engineConfigPath = (home: string) => join(directory(home), "engine-
 export const engineRoot = (home: string) => join(directory(home), "engine-sbx");
 export const blockedPath = (home: string) => join(directory(home), "engine-sbx-blocked.json");
 
-export type Wildcards = "none" | "actions" | "all";
+export type Wildcards = "none" | "actions";
 
 export interface SbxConfig {
   /**
@@ -45,6 +46,9 @@ export interface SbxConfig {
   /** The Actions runner each sandbox is given, by version and by the SHA-256 of its archive. */
   runner: { version: string; sha256: string } | null;
   template: string | null;
+  /** The runner the worker's own template was saved with; and the second image the tool made at that save, if it was seen to. */
+  templateRunner: { version: string; sha256: string } | null;
+  templateKit: { name: string; id: string | null } | null;
   folder: "empty" | "none";
   wildcards: Wildcards;
   /** Names the owner added with `engine allow`. */
@@ -58,11 +62,10 @@ export const DEFAULT_MEMORY_MB = 4096;
 
 const VERSION = /^\d{1,3}\.\d{1,4}\.\d{1,4}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
-const TEMPLATE = /^[a-z0-9][a-z0-9._/-]{0,100}(:[A-Za-z0-9._-]{1,100})?$/;
 
 export const isRunnerVersion = (value: unknown): value is string => typeof value === "string" && VERSION.test(value);
 export const isSha256 = (value: unknown): value is string => typeof value === "string" && SHA256.test(value);
-export const isTemplateName = (value: unknown): value is string => typeof value === "string" && TEMPLATE.test(value);
+export const isTemplateName = (value: unknown): value is string => typeof value === "string" && TEMPLATE_NAME.test(value);
 
 export type StoredConfig = { state: "absent" } | { state: "unreadable"; problem: string } | { state: "set"; config: SbxConfig };
 
@@ -83,6 +86,10 @@ export async function readSbxConfig(home: string): Promise<StoredConfig> {
   if (runner !== null && !(isRunnerVersion(runner.version) && isSha256(runner.sha256))) return bad("a runner version and SHA-256");
   const template = stored.template ?? null;
   if (template !== null && !isTemplateName(template)) return bad("a template name");
+  const saved = stored.templateRunner ?? null;
+  if (saved !== null && !(isRunnerVersion(saved.version) && isSha256(saved.sha256))) return bad("the runner a template was saved with");
+  const kit = stored.templateKit ?? null;
+  if (kit !== null && !(typeof kit === "object" && /^sandbox-kit-assembled:\d{1,3}\.\d{1,4}\.\d{1,4}$/.test(kit.name ?? "") && (kit.id === null || (typeof kit.id === "string" && /^[A-Za-z0-9:._-]{1,128}$/.test(kit.id))))) return bad("what was saved with a template");
   const allow = Array.isArray(stored.allow) ? stored.allow.filter((name): name is string => typeof name === "string" && isAllowName(name)).slice(0, 100) : [];
   return {
     state: "set",
@@ -93,8 +100,10 @@ export async function readSbxConfig(home: string): Promise<StoredConfig> {
       memoryMb: stored.memoryMb,
       runner: runner === null ? null : { version: runner.version, sha256: runner.sha256 },
       template,
+      templateRunner: saved === null ? null : { version: saved.version, sha256: saved.sha256 },
+      templateKit: kit === null ? null : { name: kit.name, id: kit.id },
       folder: stored.folder === "empty" ? "empty" : "none",
-      wildcards: stored.wildcards === "actions" || stored.wildcards === "none" ? stored.wildcards : "all",
+      wildcards: stored.wildcards === "none" ? "none" : "actions",
       allow,
       probeLan: stored.probeLan !== false,
     },
@@ -105,29 +114,36 @@ export const writeSbxConfig = (home: string, config: SbxConfig) => writePrivate(
 
 // ── The allow list (contracts/sbx-method.md §9) ─────────────────────────────────────────────
 
-const STORAGE = Array.from({ length: 20 }, (_, n) => `productionresultssa${n}.blob.core.windows.net`);
+/**
+ * GitHub's log storage: the ONE account name the operator's runs recorded as used (first round: "number 4 was
+ * seen"). Not a pattern — `productionresultssa*` would match an account anybody registered — and not the other
+ * nineteen names that were allowed in that round without being seen. A job whose logs go to another account
+ * has that connection blocked, and `engine blocked` shows the exact name for the owner to allow.
+ */
+export const OBSERVED_STORAGE: readonly string[] = ["productionresultssa4.blob.core.windows.net"];
 /** The names of GitHub's Actions service that a job was reported to use. A region GitHub adds is not among them. */
 const ACTIONS = ["broker", "run", "token", "results-receiver", "pipelinesghubeus24", "run-actions-2-azure-eastus"].map((name) => `${name}.actions.githubusercontent.com`);
-const ALWAYS = ["github.com", "api.github.com", "codeload.github.com"];
 /**
- * Where the runner's archive is fetched from, beside `github.com`. It is allowed to a sandbox only while that
- * sandbox downloads the runner, and taken away again before the runner starts; a sandbox made from a template
- * never has it. Actions that fetch tools from GitHub's releases need it: the owner adds it (`engine allow`).
+ * Where the runner's archive is fetched from, beside `github.com`: the host GitHub serves the files of public
+ * releases from. ON a job's list by the owner's decision (asked, and answered yes): actions that fetch a tool
+ * from a release (`setup-*`) need it. By its exact name, never a pattern. What it lets a job do: fetch any
+ * public release file of any repository. The sandbox a TEMPLATE is made in is still given it for the download
+ * only, and has it taken away, and seen to be gone, before it is saved.
  */
 export const DOWNLOAD_ONLY = "release-assets.githubusercontent.com";
+const ALWAYS = ["github.com", "api.github.com", "codeload.github.com", DOWNLOAD_ONLY];
 
 /**
- * The part of the list that comes with this release, for these settings. By default five entries: three names
- * and two patterns. A `*` covers one label and never a dot (reported, P-SBX-21: `a.b.actions…` is refused), and
- * every name of GitHub's Actions service that a job was reported to use is one label under
- * `actions.githubusercontent.com`, every storage name one label under `blob.core.windows.net` — so no name of
- * the reported list needs writing out beside the patterns.
+ * The part of the list that comes with this release, for these settings. By default six entries: four names,
+ * one pattern, and the one log-storage account that was seen used. A `*` covers one label and never a dot
+ * (reported, P-SBX-21: `a.b.actions…` is refused), and every name of GitHub's Actions service that a job was
+ * reported to use is one label under `actions.githubusercontent.com`, a domain that is GitHub's alone.
  */
 export function releaseAllowList(config: Pick<SbxConfig, "wildcards" | "template">): string[] {
   return [
     ...ALWAYS,
     ...(config.wildcards === "none" ? ACTIONS : ["*.actions.githubusercontent.com"]),
-    ...(config.wildcards === "all" ? ["productionresultssa*.blob.core.windows.net"] : STORAGE),
+    ...OBSERVED_STORAGE,
   ];
 }
 
@@ -137,6 +153,7 @@ export const allowList = (config: Pick<SbxConfig, "wildcards" | "template" | "al
 /** Why a name cannot be added by `engine allow`, or null. */
 export function allowProblem(name: string): string | null {
   if (name === "*" || name === "localhost" || /^[\d.:[\]]+$/.test(name)) return "The worker never allows `*`, `localhost` or an address: only names.";
+  if (!name.includes(".") || LOCAL_ENDINGS.some((ending) => name.endsWith(ending))) return "That is a name of a local network (one label, or an ending such as .local, .lan, .home, .home.arpa, .corp, .internal): the worker never allows one.";
   if (!isAllowName(name)) return "That is not a host name the allow list can hold: a whole name in lower case, such as registry-1.docker.io. Patterns are not added by hand.";
   return null;
 }
@@ -144,6 +161,10 @@ export function allowProblem(name: string): string | null {
 // ── What a job was not allowed to reach (FR-053) ───────────────────────────────────────────
 
 export type BlockedKind = "log_storage" | "actions_service" | "other";
+/**
+ * By the SHAPE of a name only. `log_storage` is "shaped like GitHub's log storage": anybody can register a
+ * storage account under such a name, so nothing calls it GitHub's and nothing proposes to allow it.
+ */
 export const blockedKind = (name: string): BlockedKind =>
   /^productionresultssa\d+\.blob\.core\.windows\.net$/.test(name) ? "log_storage" : /^[a-z0-9-]+\.actions\.githubusercontent\.com$/.test(name) ? "actions_service" : "other";
 
@@ -200,4 +221,18 @@ export function parseBlockedLog(text: string): Record<string, number> | null {
     if (/^[a-z0-9.-]{1,253}$/.test(name)) names[name] = (names[name] ?? 0) + (typeof count === "number" && count > 0 ? Math.floor(count) : 1);
   }
   return names;
+}
+
+/** An address no job is to be sent to through a public-looking name: loopback, private, link-local, carrier-grade, unspecified. */
+export function isLocalAddress(address: string): boolean {
+  const lower = address.toLowerCase();
+  if (lower.includes(":")) {
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower)?.[1];
+    if (mapped) return isLocalAddress(mapped);
+    return lower === "::" || lower === "::1" || /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower);
+  }
+  const parts = lower.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return true;
+  const [a, b] = parts as [number, number, number, number];
+  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
 }

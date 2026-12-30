@@ -205,6 +205,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       processArch: deps.processArch,
       platform,
       now,
+      ...(deps.clocks ? { monotonic: deps.clocks.monotonic } : {}),
       log,
       delayMs,
       signal,

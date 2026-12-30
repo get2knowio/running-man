@@ -243,6 +243,11 @@ export const HOLD_NOTES = {
   runner_not_found: "The runner program was not found in a test sandbox, or its archive was not the one recorded.",
   test_ended_early: "The test ended before it was complete.",
   egress_policy: "The tool's policy does not deny outgoing connections by default.",
+  policy_extra_rule: "The tool's policy holds a rule that is neither its deny-by-default rule nor a rule of one of this host's own sandboxes — a rule of the owner's for all sandboxes, or one in a shape this release does not know. It would apply to a job's sandbox too. On the host: `sbx policy ls`.",
+  template_other_runner: "The recorded template was saved with another Actions runner than the one recorded now. Save it again on the host: `running-man-worker engine sbx template`.",
+  cannot_ask_runner: "Whether a runner's program is running could not be asked inside a test sandbox, so a runner here could never be seen to have ended.",
+  agent_search_cut: "The search for an SSH agent's socket inside a test sandbox did not finish, or found more sockets than are read.",
+  no_host_id: "This host's own id could not be read, so its sandboxes cannot be told from others.",
   egress_seen_open: "A name that is on no list answered from inside a test sandbox.",
   egress_unread: "Whether outgoing connections are limited could not be measured: GitHub did not answer from inside a test sandbox, or the answer could not be read.",
 } as const;
@@ -317,7 +322,7 @@ export function parseBlocked(value: string | undefined): EngineView["egressBlock
 export function blockedSentence(blocked: NonNullable<EngineView["egressBlocked"]>): string | null {
   const parts: string[] = [];
   const plural = (n: number, what: string) => `${n} connection${n === 1 ? "" : "s"} to ${what}`;
-  if (blocked.logStorage > 0) parts.push(plural(blocked.logStorage, "GitHub's log storage"));
+  if (blocked.logStorage > 0) parts.push(plural(blocked.logStorage, "what looks like GitHub's log storage"));
   if (blocked.actionsService > 0) parts.push(plural(blocked.actionsService, "GitHub's Actions service"));
   if (blocked.other > 0) parts.push(plural(blocked.other, "other names"));
   if (parts.length === 0) return null;

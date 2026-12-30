@@ -21,13 +21,13 @@ import { networkInterfaces } from "os";
 import { LINUX_ARM64_SBX, parseOffering, SBX_METHOD } from "../../shared/offerings";
 import { RUNNER_ID_PATTERN } from "../../shared/labels";
 import { engineHoldText } from "../../shared/reasons";
-import { holdOf, orderedMeasured, type Measured } from "../../shared/separation";
+import { HOLD_NOTES, holdOf, orderedMeasured, type Measured } from "../../shared/separation";
+import type { CommandResult } from "../exec";
 import { evaluateEngineKind, parseFacts, type Facts } from "../../shared/verification";
 import { createDocker } from "../docker";
 import {
   allowList,
   blockedSummary,
-  DOWNLOAD_ONLY,
   engineRoot,
   noteBlocked,
   parseBlockedLog,
@@ -38,7 +38,7 @@ import {
 import type { Instance, LaunchMethod, Measurement, MethodContext, MethodFactory, Offered } from "../method";
 import { listen as realListen, type Listen } from "./probe-listener";
 import { held, parseSandboxes, staticCheck, type CheckLine, type Held, type StaticCheck } from "./sbx-check";
-import { answer, createSbx, removeRule, said, SCRIPTS, tokens, type Sbx } from "./sbx-env";
+import { answer, createSbx, said, SCRIPTS, tokens, type Sbx } from "./sbx-env";
 import { listWorkspaces, removeWorkspace } from "./sbx-folder";
 import { DOWNLOAD_RULES, elfOf, makeSandbox, probe, sharedMounts } from "./sbx-probe";
 
@@ -85,12 +85,17 @@ export interface SbxOptions {
   lanAddress?: () => string | null;
   /** The worker's account, where a test has another. */
   uid?: number;
+  /** Where a name leads now, for `engine allow`: every address, or null when it cannot be looked up. */
+  lookup?: (name: string) => Promise<string[] | null>;
   /** Always make a probe at a check: `running-man-worker check`, which is asked for by a person. */
   probeAlways?: boolean;
 }
 
 interface Probed {
+  /** By the wall clock: what is shown as the time of the test. */
   at: number;
+  /** By a clock that only goes forward: what its age is counted from. Setting the wall clock back cannot make a test young again. */
+  mono: number;
   measured: Measured;
   hold: Held | null;
   key: string;
@@ -102,6 +107,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
   const prefix = `rm-${mark}-`;
   const root = home === undefined ? null : engineRoot(home);
   const onMac = context.platform.name === "darwin" && context.processArch === "arm64";
+  const mono = context.monotonic ?? (() => performance.now());
 
   let lastStatic: { at: number; result: StaticCheck; path: string } | null = null;
   let lastProbe: Probed | null = null;
@@ -114,14 +120,17 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
   const config = async (): Promise<SbxConfig | null | { problem: string }> => {
     if (!onMac || home === undefined) return null;
     const stored = await readSbxConfig(home);
-    return stored.state === "absent" ? null : stored.state === "unreadable" ? { problem: stored.problem } : stored.config;
+    if (stored.state === "absent") return null;
+    // Without this host's id there is no mark: a name made from nothing would be every unpaired worker's.
+    if (!context.hostId) return { problem: HOLD_NOTES.no_host_id };
+    return stored.state === "unreadable" ? { problem: stored.problem } : stored.config;
   };
   const tool = (set: SbxConfig): Sbx => createSbx(context.runner, { path: set.sbxPath, mark, root, template: set.template, ending: context.signal, log: context.log });
-  const keyOf = (set: SbxConfig) => JSON.stringify([set.sbxPath, set.template, set.runner, set.folder, set.cpus, set.memoryMb]);
-  /** The last probe of these settings, if it is young enough to start a job on. A clock that went backwards makes it old. */
+  const keyOf = (set: SbxConfig) => JSON.stringify([set.sbxPath, set.template, set.templateRunner, set.runner, set.folder, set.cpus, set.memoryMb]);
+  /** The last probe of these settings, if it is young enough to start a job on — by a clock that only goes forward. */
   const usable = (set: SbxConfig): Probed | "too_old" | null => {
     if (lastProbe === null || lastProbe.key !== keyOf(set)) return null;
-    const age = context.now() - lastProbe.at;
+    const age = mono() - lastProbe.mono;
     return age >= 0 && age < PROBE_MAX_AGE_MS ? lastProbe : "too_old";
   };
 
@@ -265,7 +274,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       let found = usable(set);
       // A probe is made at a check only, and only when nothing read from the tool already holds the offering:
       // no sandbox is made while, say, the owner's SSH agent would be forwarded into it.
-      const due = found === null || found === "too_old" || context.now() - found.at >= PROBE_EVERY_MS;
+      const due = found === null || found === "too_old" || mono() - found.mono >= PROBE_EVERY_MS;
       if (purpose === "check" && fixed.hold === null && root !== null && (options.probeAlways || due)) {
         const stamp = context.now();
         // A test sandbox of an earlier check that is still there may still be allowed a port of this host
@@ -277,7 +286,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         const still = before === null ? null : before.length === 0 ? [] : stale(await ours(set));
         if (still === null || still.length > 0) {
           const left = held("separation_not_measured", still === null ? "cannot_read_sandboxes" : "test_sandbox_left", still?.map((sandbox) => sandbox.name).join(", ") ?? null);
-          found = lastProbe = { at: stamp, measured: {}, hold: left, key: keyOf(set) };
+          found = lastProbe = { at: stamp, mono: mono(), measured: {}, hold: left, key: keyOf(set) };
           const now = await measuredNow(set, fixed, found);
           const leftFacts = await facts(imageRef, set, now.measured, errors);
           return { offering: key, facts: leftFacts, verdict: evaluateEngineKind("arm64", leftFacts), lines, hold: now.hold };
@@ -293,11 +302,12 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
             lanAddress: options.lanAddress ?? lanAddress,
             hostEngineId,
             uid: options.uid,
+            pause: sleep,
             knownElf: knownElf !== null && knownElf.sha === (set.runner?.sha256 ?? set.template ?? "") ? knownElf.elf : null,
           });
           lines.push(...result.lines);
           if (result.measured.runner_elf) knownElf = { sha: set.runner?.sha256 ?? set.template ?? "", elf: result.measured.runner_elf };
-          found = lastProbe = { at: stamp, measured: result.measured, hold: result.hold, key: keyOf(set) };
+          found = lastProbe = { at: stamp, mono: mono(), measured: result.measured, hold: result.hold, key: keyOf(set) };
           if (result.hold === null) failures = 0;
         } finally {
           making.delete(`probe-${stamp}-a`);
@@ -324,12 +334,19 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         context.log(`Removing a sandbox of this host's that was cut short: ${sandbox.name}.`);
         await tool(set).run(["rm", "--force", sandbox.name]);
       }
-      // Folders go only against a list read after that: one whose sandbox cannot be seen to be gone is left.
+      // Folders go only against lists read after that — two of them, a pause apart: one listing that leaves a
+      // sandbox out is what a daemon that is restarting prints as well, and a sandbox that may be alive can
+      // change its folder under a delete.
+      const folders = (await listWorkspaces(root)).filter((id) => !making.has(id) && !young(id));
+      if (folders.length === 0) return;
       const after = await ours(set);
       if (after === null) return;
-      const left = new Set(after.map((sandbox) => sandbox.rest));
-      for (const id of await listWorkspaces(root)) {
-        if (left.has(id) || making.has(id) || young(id)) continue;
+      await sleep();
+      const again = await ours(set);
+      if (again === null) return;
+      const left = new Set([...after, ...again].map((sandbox) => sandbox.rest));
+      for (const id of folders) {
+        if (left.has(id) || making.has(id)) continue;
         const gone = await removeWorkspace(root, id);
         context.log(gone.removed ? `Removed the folder of a sandbox that is gone: ${id}.` : `${id}: ${gone.detail}`);
       }
@@ -386,14 +403,12 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         const list = allowList(set);
         if (set.template === null) {
           if (set.runner === null) return fail("no runner version and SHA-256 are recorded");
-          // The runner is fetched while the sandbox may reach only the two names it is fetched through, and
-          // before anything else is allowed. The second of them is no part of a job's list: it is taken away
-          // again, and seen to be gone, before the runner is started — or this sandbox is not used.
+          // The runner is fetched while the sandbox may reach only the two names it is fetched through — both
+          // are on a job's list (the second by the owner's decision) — and before anything else is allowed.
           const first = await allow(DOWNLOAD_RULES);
           if (first !== null) return first;
           const fetched = await sbx.exec(name, "download", { args: [set.runner.version, set.runner.sha256], timeoutMs: 15 * 60_000, signal: stopped });
           if (fetched.exitCode !== 0 || tokens(fetched.stdout).get("download") !== "verified") return fail("the runner could not be downloaded, or its SHA-256 was not the one recorded", said(fetched));
-          if (!list.includes(DOWNLOAD_ONLY) && !(await removeRule(sbx, name, DOWNLOAD_ONLY))) return fail("the rule for the runner's download could not be seen to be taken away again");
         }
         // The program that will run, read where it will run: never taken from the name of an image or a template.
         const read = await sbx.exec(name, "elf");
@@ -447,19 +462,23 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       const set = await config();
       if (set === null || "problem" in set || root === null) return { removed: true };
       const name = sandboxName(mark, runnerId);
-      const here = await ours(set);
-      if (here === null) return { removed: false, detail: "the sandboxes here cannot be listed" };
-      if (here.some((sandbox) => sandbox.name === name)) {
-        // By its exact name, and only that one. Its rules go with it.
-        const gone = await tool(set).run(["rm", "--force", name]);
-        const after = await ours(set);
-        if (after === null || after.some((sandbox) => sandbox.name === name)) {
-          context.log(`${name} could not be removed: ${said(gone)}`);
-          // Its folder stays: a sandbox that may be alive can change it under a delete.
-          return { removed: false, detail: "the sandbox could not be removed, so its folder was left as well" };
-        }
+      // "Gone" is the name missing from TWO listings, a pause apart: one listing without it is also what a
+      // daemon that is restarting prints. Whenever it is listed, it is removed by its exact name — its rules go
+      // with it — and the count begins again. Nothing is deleted, and nothing is reported removed, before that.
+      let absent = 0;
+      let last: CommandResult | null = null;
+      for (let look = 0; look < 5; look++) {
+        const here = await ours(set);
+        if (here === null) return { removed: false, detail: "the sandboxes here cannot be listed" };
+        if (here.some((sandbox) => sandbox.name === name)) {
+          absent = 0;
+          last = await tool(set).run(["rm", "--force", name]);
+        } else if (++absent >= 2) return removeWorkspace(root, runnerId);
+        await sleep();
       }
-      return removeWorkspace(root, runnerId);
+      context.log(`${name} could not be removed${last ? `: ${said(last)}` : ""}`);
+      // Its folder stays: a sandbox that may be alive can change it under a delete.
+      return { removed: false, detail: "the sandbox could not be removed, so its folder was left as well" };
     },
 
     async removeInstance(instanceId) {
@@ -478,15 +497,22 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
     async wait(instanceId) {
       const set = await config();
       if (set === null || "problem" in set || !instanceId.startsWith(prefix)) return null;
+      // Nothing ends a runner on one reading. "Not running" is the script's own line read twice in a row, a
+      // pause apart (one such line is also what a runner replacing its own program prints for a moment). "Gone"
+      // is the sandbox missing from the list, or listed as stopped, twice in a row, a pause apart, AND the
+      // question inside failing both times: a list that leaves a live sandbox out once — as a daemon that is
+      // restarting was not ruled out to do — ends nothing, and a runner that still answers is never ended by a list.
+      let [ended, gone] = [0, 0];
       for (;;) {
         if (context.signal.aborted) return null;
         const here = await ours(set).catch(() => null);
         if (here !== null) {
           const found = here.find((sandbox) => sandbox.name === instanceId);
-          if (found === undefined || found.running === false) return 0;
           const alive = await tool(set).exec(instanceId, "alive").then((result) => answer(result, "alive"), () => null);
-          if (alive === false) return 0;
-        }
+          ended = alive === false ? ended + 1 : 0;
+          gone = (found === undefined || found.running === false) && alive === null ? gone + 1 : 0;
+          if (ended >= 2 || gone >= 2) return 0;
+        } else [ended, gone] = [0, 0];
         await sleep();
       }
     },

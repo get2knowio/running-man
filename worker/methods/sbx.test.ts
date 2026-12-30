@@ -10,7 +10,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { LINUX_ARM64_SBX } from "../../shared/offerings";
 import { HOLD_NOTES, holdOf } from "../../shared/separation";
-import { allowList, allowProblem, engineRoot, parseBlockedLog, readBlocked, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
+import { allowList, allowProblem, engineRoot, isLocalAddress, OBSERVED_STORAGE, parseBlockedLog, readBlocked, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
 import { bunCommandRunner, childEnv } from "../exec";
 import type { LaunchMethod, MethodContext } from "../method";
 import { PLATFORMS } from "../platform";
@@ -22,7 +22,7 @@ import { createSbxMethod, LAUNCHER, markOf, PROBE_MAX_AGE_MS, sandboxName, type 
 import { staticCheck, storedCount, toolProblem } from "./sbx-check";
 import { answer, createSbx, createArgs, execArgs, isAllowName, makeArgs, parseAllowed, removeRule, startArgs, SBX_TIMEOUT_MS, SBX_UNSET, SbxRefused, sbxRefusal, SCRIPTS, type SbxScope } from "./sbx-env";
 import { assertWorkspace, FolderRefused, makeRoot, makeWorkspace, removeWorkspace } from "./sbx-folder";
-import { DOWNLOAD_RULES, LISTEN_WINDOW_MS } from "./sbx-probe";
+import { DOWNLOAD_RULES, LISTEN_WINDOW_MS, sharedMounts } from "./sbx-probe";
 
 const IMAGE = "ghcr.io/example/runner:1";
 const HOST = "host_test";
@@ -38,8 +38,10 @@ const config = (mac: FakeSbxMac, over: Partial<SbxConfig> = {}): SbxConfig => ({
   memoryMb: 4096,
   runner: { version: "2.330.0", sha256: "a".repeat(64) },
   template: null,
+  templateRunner: null,
+  templateKit: null,
   folder: "none",
-  wildcards: "all",
+  wildcards: "actions",
   allow: [],
   probeLan: true,
   ...over,
@@ -60,12 +62,15 @@ async function setUp(over: Partial<SbxConfig> = {}, prepare: (mac: FakeSbxMac) =
   const stop = new AbortController();
   stops.push(stop);
   let now = 1_800_000_000_000;
+  /** How far the wall clock is from the clock that only goes forward: somebody set the time. */
+  let wallOff = 0;
   const context: MethodContext = {
     runner: mac,
     env: {},
     processArch: "arm64",
     platform: PLATFORMS.darwin,
-    now: () => now,
+    now: () => now + wallOff,
+    monotonic: () => now,
     log: (line) => log.push(line),
     delayMs: 1,
     signal: stop.signal,
@@ -78,7 +83,7 @@ async function setUp(over: Partial<SbxConfig> = {}, prepare: (mac: FakeSbxMac) =
   const method = createSbxMethod(context, { lanAddress: () => FAKE_LAN, ...extra });
   const check = async () => (await method.measure({ offering: LINUX_ARM64_SBX, imageRef: IMAGE, purpose: "check" })) as SbxMeasurement;
   const launchMeasure = async () => (await method.measure({ offering: LINUX_ARM64_SBX, imageRef: IMAGE, purpose: "launch" })) as SbxMeasurement;
-  return { mac, home, log, method, check, launchMeasure, stop, root: engineRoot(home), advance: (ms: number) => void (now += ms) };
+  return { mac, home, log, method, check, launchMeasure, stop, root: engineRoot(home), context, advance: (ms: number) => void (now += ms), setWall: (ms: number) => void (wallOff += ms) };
 }
 
 /** Until something the fake counts has happened: no time is waited for, only the worker's own next steps. */
@@ -489,7 +494,18 @@ describe("held: an offering whose gates were not measured true serves no job", (
     ["separation_not_measured", (mac) => (mac.mountsCut = true)],
     ["host_path_mounted", (mac) => (mac.extraMounts = ["/Users/owner"])],
     ["host_agent_reachable", (mac) => (mac.sshAuthSock = "/run/host-services/ssh-auth.sock")],
-    ["host_agent_reachable", (mac) => mac.sockets.push("/run/host-services/ssh-auth.sock")],
+    // Where a forwarded agent's socket would be: under /run, /tmp or /dev/shm, each a filesystem of its own.
+    ["host_agent_reachable", (mac) => mac.tmpfsSockets.push("/run/host-services/ssh-auth.sock")],
+    ["host_agent_reachable", (mac) => mac.tmpfsSockets.push("/dev/shm/x/ssh-agent.sock")],
+    ["host_agent_reachable", (mac) => mac.sockets.push("/home/agent/.ssh/agent.sock")],
+    // A search that ran out of time, or found as many sockets as are read at most, looked at less than everything.
+    ["separation_not_measured", (mac) => (mac.findRc = 124)],
+    ["separation_not_measured", (mac) => (mac.tmpfsSockets = Array.from({ length: 200 }, (_, n) => `/run/s/${n}.sock`))],
+    // An image without the program the runner is asked about with: a runner in it could never be seen to end.
+    ["separation_not_measured", (mac) => (mac.noPgrep = true)],
+    // The neighbour's requests cannot be made at all: "it did not arrive" was never tried.
+    ["separation_not_measured", (mac) => (mac.sendFailsIn = ["-b"])],
+    ["separation_not_measured", (mac) => (mac.sendFailsIn = ["-a"])],
     ["host_agent_reachable", (mac) => (mac.answeringSockets = ["/tmp/x/unnamed.sock"])],
     ["secret_channel_unavailable", (mac) => (mac.stdinBroken = true)],
     ["separation_not_measured", (mac) => (mac.controlBroken = true)],
@@ -601,7 +617,7 @@ describe("the test by data", () => {
       // Never shown as kept apart: nothing of the worker's listens on the network.
       "sep.lan": "not_measured",
       egress: "limited",
-      egress_names: "5",
+      egress_names: "6",
       cpus: "2",
       memory_mb: "4096",
       own_kernel: "by_method",
@@ -618,13 +634,15 @@ describe("the test by data", () => {
     expect(mac.sbxArgs().find((args) => args[1] === "rm")).toEqual(["policy", "rm", "network", "--sandbox", runs[0]!.args[4]!, expect.stringMatching(/^localhost:\d+$/), "--force"]);
     expect(order.indexOf("policy rm")).toBeLessThan(order.indexOf("policy check"));
     expect(order.indexOf("policy check")).toBeLessThan(order.indexOf("rm --force"));
-    expect(measurement.lines.find((line) => line.what === "the control's rule is gone again")).toMatchObject({ ok: true });
+    expect(measurement.lines.find((line) => line.what === "the controls' rules are gone again")).toMatchObject({ ok: true });
     expect(mac.names()).toEqual([]);
     expect(readdirSync(root)).toEqual([]);
-    // The only loopback rule there ever is: one port, on a test sandbox.
+    // The only loopback rules there ever are: one port each, on the two test sandboxes — each its own control —
+    // and both taken away again, with --force, before the sandboxes went.
     const loopback = mac.sbxArgs().filter((args) => args[1] === "allow" && args[5]!.startsWith("localhost"));
-    expect(loopback).toHaveLength(1);
-    expect(loopback[0]![4]).toMatch(/-probe-\d+-a$/);
+    expect(loopback.map((args) => args[4]!.slice(-2))).toEqual(["-a", "-b"]);
+    expect(new Set(loopback.map((args) => args[5])).size).toBe(2);
+    expect(mac.sbxArgs().filter((args) => args[1] === "rm" && args[0] === "policy").map((args) => [args[4], args[5], args[6]])).toEqual(loopback.map((args) => [args[4], args[5], "--force"]));
   });
 
   test.each([
@@ -719,20 +737,21 @@ describe("a job", () => {
     expect([made!.options.cwd, started!.options.cwd]).toEqual([root, root]);
     expect(mac.sandboxes.get(name)!.ws).toBeNull();
     expect(existsSync(join(root, RUNNER))).toBe(false);
-    // The job's list: three names and two patterns. The download host was allowed for the download and is gone again.
+    // The job's list: four names, one pattern, one exact storage name. `release-assets` is on it by the owner's
+    // decision, by its exact name; nothing with a `*` but the one pattern under GitHub's own domain.
     const rules = [...mac.sandboxes.get(name)!.rules].sort();
-    expect(rules).toEqual(["*.actions.githubusercontent.com", "api.github.com", "codeload.github.com", "github.com", "productionresultssa*.blob.core.windows.net"]);
+    expect(rules).toEqual(["*.actions.githubusercontent.com", "api.github.com", "codeload.github.com", "github.com", "productionresultssa4.blob.core.windows.net", "release-assets.githubusercontent.com"]);
     expect(rules).toEqual([...allowList(config(mac))].sort());
     expect(mac.rulesAtDownload).toEqual(["github.com", "release-assets.githubusercontent.com"]);
-    expect(mac.ruleOrder.map((line) => line.split(" ")[1])).toEqual(["github.com", "release-assets.githubusercontent.com", "-release-assets.githubusercontent.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", "productionresultssa*.blob.core.windows.net"]);
-    expect(mac.sbxArgs()).toContainEqual(["policy", "rm", "network", "--sandbox", name, "release-assets.githubusercontent.com", "--force"]);
+    // The two names the runner is fetched through first, the rest only after it was verified; nothing is taken away.
+    expect(mac.ruleOrder.map((line) => line.split(" ")[1])).toEqual(["github.com", "release-assets.githubusercontent.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"]);
+    expect(mac.sbxArgs().some((args) => args[0] === "policy" && args[1] === "rm")).toBe(false);
     expect(rules.some((target) => target === "*" || target.startsWith("localhost") || /^\d/.test(target))).toBe(false);
-    // In order: made, its mounts read, the runner fetched, the download's rule gone, the rest of the list — and only then the session.
+    // In order: made, its mounts read, the runner fetched, the rest of the list — and only then the session.
     const order = mac.sbxArgs().map((args) => (args[0] === "exec" ? (args.includes(LAUNCHER) ? "session" : args.includes(SCRIPTS.mounts.script) ? "mounts" : args.at(-3) === "bash" ? "download" : "exec") : args[0] === "policy" ? `policy ${args[1]}` : args[0]));
     expect(order.indexOf("run")).toBeLessThan(order.indexOf("mounts"));
     expect(order.indexOf("mounts")).toBeLessThan(order.indexOf("policy allow"));
-    expect(order.indexOf("download")).toBeLessThan(order.indexOf("policy rm"));
-    expect(order.indexOf("policy check")).toBeLessThan(order.lastIndexOf("policy allow"));
+    expect(order.indexOf("download")).toBeLessThan(order.lastIndexOf("policy allow"));
     expect(order.lastIndexOf("policy allow")).toBeLessThan(order.indexOf("session"));
     expect(await method.list()).toEqual([{ runnerId: RUNNER, containerId: name, state: "running", exitCode: null, hostLabel: null }]);
     expect(await method.job(name)).toBe("none");
@@ -763,22 +782,15 @@ describe("a job", () => {
     for (const other of ["", "{}", "[]", "null", '{"allowed":"false"}', "allowed: false", "false"]) expect([other, said(other)]).toEqual([other, null]);
     expect(said('{"allowed":false}', 1)).toBeNull();
 
-    // A tool that keeps the rule even so, or whose answer cannot be read: the launch fails before anything is claimed.
+    // A tool that keeps the rule even so, or whose answer cannot be read: not seen to be gone.
     for (const prepare of [(m: FakeSbxMac) => (m.ruleStays = true), (m: FakeSbxMac) => m.blank.add("policy check")]) {
-      const { mac, method, check, log } = await setUp();
-      const measurement = await check();
-      expect(measurement.hold).toBeNull();
-      prepare(mac);
-      const { unready, outcome } = await start(method, measurement);
-      expect(unready).toBe("the rule for the runner's download could not be seen to be taken away again");
-      expect(outcome ?? null).toBeNull();
-      expect(mac.sbxCalls.some((call) => call.options.stdin?.includes(SECRET))).toBe(false);
-      expect(log.join("\n")).toContain("could not be seen to be taken away");
-      expect(await method.remove(RUNNER)).toEqual({ removed: true });
-      expect(mac.names()).toEqual([]);
+      const stuck = new FakeSbxMac();
+      stuck.sandboxes.set(sandboxName(MARK, RUNNER), { running: true, rules: new Set(["release-assets.githubusercontent.com"]), ws: null, cwd: undefined, hasRunner: false, listener: false, job: false, inner: null });
+      prepare(stuck);
+      expect(await removeRule(createSbx(stuck, { path: stuck.sbxPath, mark: MARK }), sandboxName(MARK, RUNNER), "release-assets.githubusercontent.com")).toBe(false);
     }
-    // Where the owner allowed that name for jobs, it stays, and nothing is removed.
-    const { mac, method, check } = await setUp({ allow: ["release-assets.githubusercontent.com"] });
+    // A job's own sandbox has no rule taken away: everything it is given is on its list.
+    const { mac, method, check } = await setUp();
     await start(method, await check());
     expect(mac.sbxArgs().some((args) => args[1] === "rm" && args[4] === sandboxName(MARK, RUNNER))).toBe(false);
   });
@@ -839,9 +851,9 @@ describe("a job", () => {
     }
   });
 
-  test("from a saved template: made without a pull, nothing downloaded, and no download host ever allowed", async () => {
+  test("from a saved template: made without a pull, and nothing downloaded by the worker", async () => {
     const template = "running-man-runner:2.339.1";
-    const { mac, method, check } = await setUp({ template }, (m) => (m.templates = [{ name: template }]));
+    const { mac, method, check } = await setUp({ template, templateRunner: { version: "2.330.0", sha256: "a".repeat(64) } }, (m) => (m.templates = [{ name: template }]));
     const measurement = await check();
     expect(measurement.hold).toBeNull();
     mac.sbxCalls.length = 0;
@@ -849,9 +861,8 @@ describe("a job", () => {
     await start(method, measurement);
     const made = mac.sbxArgs().find((args) => args[0] === "create")!;
     expect(made.slice(-5)).toEqual(["--pull", "never", "--template", template, "shell"]);
-    expect(mac.ruleOrder.map((line) => line.split(" ")[1])).toEqual(["github.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", "productionresultssa*.blob.core.windows.net"]);
+    expect(mac.ruleOrder.map((line) => line.split(" ")[1])).toEqual(["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"]);
     expect(mac.sbxArgs().some((args) => args.at(-3) === "bash")).toBe(false);
-    expect(mac.sbxArgs().flat()).not.toContain("release-assets.githubusercontent.com");
   });
 
   test("the switches kept for the earlier variants: an empty folder of its own, and the list written out by name", async () => {
@@ -867,11 +878,11 @@ describe("a job", () => {
     expect(made.options.cwd).toBe(ws);
     expect(mac.sbxArgs().some((args) => args[0] === "create")).toBe(false);
     const rules = [...mac.sandboxes.get(name)!.rules];
-    expect(rules).toHaveLength(29);
+    expect(rules).toHaveLength(11);
     expect(rules.some((target) => target.includes("*"))).toBe(false);
-    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(29);
-    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(24);
-    expect(releaseAllowList({ wildcards: "all", template: null })).toEqual(["github.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", "productionresultssa*.blob.core.windows.net"]);
+    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(11);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(6);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toEqual(["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"]);
     // A sandbox whose size is not a whole number of gigabytes is asked for in megabytes.
     expect(createArgs({ cpus: 2, memoryMb: 3000, template: null }, name)).toContain("3000m");
   });
@@ -1180,8 +1191,9 @@ describe("the test by data cannot pass because its listener was not there", () =
     const port = /localhost:(\d+)/.exec(mac.ruleOrder.find((rule) => rule.includes("localhost:"))!)![1]!;
     const onPort = mac.sentUrls.map((url, index) => ({ url, index })).filter(({ url }) => url.includes(`host.docker.internal:${port}/`));
     expect(onPort).toHaveLength(4);
-    expect(onPort.at(-2)!.index).toBe(mac.sentUrls.length - 2);
-    expect(onPort.at(-1)!.index).toBe(mac.sentUrls.length - 1);
+    // (After each of A's comes the neighbour's own: its control again, and its own "after the rule went".)
+    expect(onPort.at(-2)!.index).toBe(mac.sentUrls.length - 4);
+    expect(onPort.at(-1)!.index).toBe(mac.sentUrls.length - 2);
     expect(onPort[0]!.index).toBe(0);
   });
 
@@ -1207,7 +1219,7 @@ describe("the test by data cannot pass because its listener was not there", () =
     const { windows, watching } = watched();
     const { mac, check } = await setUp({}, () => {}, 2, { listen: watching });
     await check();
-    expect(windows).toEqual([LISTEN_WINDOW_MS, LISTEN_WINDOW_MS, LISTEN_WINDOW_MS]);
+    expect(windows).toEqual([LISTEN_WINDOW_MS, LISTEN_WINDOW_MS, LISTEN_WINDOW_MS, LISTEN_WINDOW_MS]);
     const inside = mac.sbxArgs().filter((args) => (["send", "sendDirect", "innerListen", "innerHeard"] as const).some((script) => args.includes(SCRIPTS[script].script)));
     expect(inside.length).toBeGreaterThan(8);
     // Each command ends by itself within the wrapper's limit, so together they cannot outlast the window.
@@ -1267,7 +1279,7 @@ describe("what the operator reported of the real tool (P-SBX-18 to 23), and what
       const measurement = await check();
       expect(measurement.hold).toMatchObject({ code: "separation_not_measured", note: "rule_not_removed" });
       expect(measurement.verdict.pass).toBe(false);
-      expect(measurement.lines.find((line) => line.what === "the control's rule is gone again")).toMatchObject({ ok: false });
+      expect(measurement.lines.find((line) => line.what === "the controls' rules are gone again")).toMatchObject({ ok: false });
       // Asked for with --force all the same; the sandbox, and its rules with it, removed afterwards.
       expect(mac.sbxArgs().filter((args) => args[1] === "rm").every((args) => args.at(-1) === "--force")).toBe(true);
       expect(mac.names()).toEqual([]);
@@ -1349,6 +1361,10 @@ describe("what the operator reported of the real tool (P-SBX-18 to 23), and what
   test("stored credentials: the reported object is read, anything stored at all holds, and another shape is not \"none\"", async () => {
     expect(storedCount('{"secrets":[],"custom_secrets":[],"shadowed_services":[],"env_only_count":0}')).toBe(0);
     expect(storedCount('{"secrets":[{"name":"a"}],"custom_secrets":[{"name":"b"}],"shadowed_services":["github"],"env_only_count":2}')).toBe(5);
+    // A key nobody reported may be where a credential is listed: never read as "none".
+    for (const other of ['{"secrets":[],"custom_secrets":[],"shadowed_services":[],"env_only_count":0,"sandbox_secrets":[{"name":"x"}]}', '{"secrets":[],"custom_secrets":[],"shadowed_services":[],"env_only_count":0,"global_count":2}', '{"secrets":[],"custom_secrets":[],"shadowed_services":[],"env_only_count":0,"scopes":{"global":["GH_TOKEN"]}}', '{"secrets":[],"custom_secrets":[],"shadowed_services":[],"env_only_count":0,"total":0}']) {
+      expect([other, storedCount(other)]).toEqual([other, null]);
+    }
     for (const other of ["", "[]", "{}", "null", '{"secrets":[]}', '{"secrets":[],"custom_secrets":[],"shadowed_services":[]}', '{"secrets":{},"custom_secrets":[],"shadowed_services":[],"env_only_count":0}', '{"secrets":[],"custom_secrets":[],"shadowed_services":[],"env_only_count":"0"}']) {
       expect([other, storedCount(other)]).toEqual([other, null]);
     }
@@ -1485,6 +1501,224 @@ describe("what the tool was given, and what it leaves behind", () => {
     }
     for (const name of ["registry-1.docker.io", "ghcr.io", "auth.docker.io", "pkg-containers.githubusercontent.com"]) expect([name, isAllowName(name), allowProblem(name)]).toEqual([name, true, null]);
     // The name only the runner's own archive was once fetched through is on nobody's list.
-    for (const wildcards of ["none", "actions", "all"] as const) expect(releaseAllowList({ wildcards, template: null })).not.toContain("objects.githubusercontent.com");
+    for (const wildcards of ["none", "actions"] as const) expect(releaseAllowList({ wildcards, template: null })).not.toContain("objects.githubusercontent.com");
+  });
+});
+
+describe("what the second review found", () => {
+  test("the search for an agent's socket looks on every filesystem, and a search that was cut short answers nothing", async () => {
+    // `-xdev` from `/` never looks under /run, /tmp or /dev/shm — where a forwarded socket would be.
+    expect(SCRIPTS.agent.script).not.toContain("-xdev");
+    expect(SCRIPTS.agent.script).toContain("find / \\( -path /proc -o -path /sys \\) -prune -o -type s -print");
+    expect(SCRIPTS.agent.script).toContain("timeout 30 find");
+    const seen = await setUp({}, (m) => m.tmpfsSockets.push("/dev/shm/fwd/ssh-auth.sock"));
+    expect((await seen.check()).hold).toMatchObject({ code: "host_agent_reachable", note: "agent_socket" });
+    const cut = await setUp({}, (m) => (m.findRc = 124));
+    const measurement = await cut.check();
+    expect(measurement.hold).toMatchObject({ code: "separation_not_measured", note: "agent_search_cut" });
+    expect(measurement.facts.measured!.host_agent).toBe("not_measured");
+    // The engine's own sockets, on those filesystems too, are no agent.
+    const plain = await setUp();
+    expect((await plain.check()).hold).toBeNull();
+  });
+
+  test("a value that was never sent is not one that did not arrive: a neighbour that cannot send proves nothing, leak or no leak", async () => {
+    for (const leak of [true, false]) {
+      const { mac, check } = await setUp({}, (m) => ((m.sendFailsIn = ["-b"]), leak && m.leaks.add("rule")));
+      const measurement = await check();
+      expect([leak, measurement.hold?.code]).toEqual([leak, "separation_not_measured"]);
+      expect(measurement.facts.measured!["sep.peer"]).toBe("not_measured");
+      expect(measurement.verdict.pass).toBe(false);
+      expect(mac.names()).toEqual([]);
+    }
+    // A neighbour whose requests run but do not leave it by the proxied path: its own control says so, and
+    // "it could not use the other's rule" is then not a finding.
+    const mute = await setUp({}, (m) => (m.controlBrokenIn = ["-b"]));
+    const muted = await mute.check();
+    expect(muted.hold?.code).toBe("separation_not_measured");
+    expect(muted.facts.measured!["sep.peer"]).toBe("not_measured");
+    // "The rule is gone" is the listener's explicit no for a value that was really sent — not the absence of a yes.
+    const unsent = await setUp({}, (m) => (m.sendFailsOnceRuleRemoved = true));
+    expect((await unsent.check()).hold).toMatchObject({ code: "separation_not_measured", note: "rule_not_removed" });
+    // The neighbour's own control: a rule of its own, for a port of its own, sent before and after its attempt.
+    const { mac, check } = await setUp();
+    expect((await check()).hold).toBeNull();
+    const rules = mac.ruleOrder.filter((rule) => rule.includes(" localhost:"));
+    expect(rules.map((rule) => rule.split(" ")[0]!.slice(-2))).toEqual(["-a", "-b"]);
+    const portB = rules[1]!.split(":")[1]!;
+    const fromB = mac.sentUrls.filter((url) => url.includes(`host.docker.internal:${portB}/`));
+    // Its control, its control again, and once more after its rule was taken away.
+    expect(fromB).toHaveLength(3);
+    // And the same leak, with a neighbour that can send, is seen.
+    const leaking = await setUp({}, (m) => m.leaks.add("rule"));
+    expect((await leaking.check()).hold?.code).toBe("separation_failed");
+  });
+
+  test("one listing that leaves a live sandbox out ends nothing: the runner goes on, and its sandbox is not removed", async () => {
+    const { mac, method, check } = await setUp({}, (m) => (m.listenerOutlivesSession = true));
+    let returned = false;
+    const running = start(method, await check()).then((value) => ((returned = true), value));
+    const name = sandboxName(MARK, RUNNER);
+    await until(() => asked(mac, "alive") >= 2);
+    // A daemon that is coming back: `ls --json` answers `[]`, exit 0, again and again — while the runner answers.
+    mac.lsEmpty = 6;
+    await until(() => mac.lsEmpty === 0);
+    const now = asked(mac, "alive");
+    await until(() => asked(mac, "alive") >= now + 2);
+    expect(returned).toBe(false);
+    expect(mac.names()).toContain(name);
+    // One "not running" is not the end either: a runner that replaces its own program prints it for a moment.
+    mac.aliveNext = [1];
+    await until(() => mac.aliveNext.length === 0);
+    const after = asked(mac, "alive");
+    await until(() => asked(mac, "alive") >= after + 3);
+    expect(returned).toBe(false);
+    // Two in a row are.
+    mac.sandboxes.get(name)!.listener = false;
+    expect((await running).outcome).toEqual({ exitCode: 0, neverStarted: null });
+  });
+
+  test("`remove` never reports a sandbox gone, or deletes its folder, on one listing that leaves it out", async () => {
+    const { mac, method, check, root } = await setUp({ folder: "empty" });
+    const measurement = await check();
+    mac.holdSessions = true;
+    void start(method, measurement);
+    const name = sandboxName(MARK, RUNNER);
+    await until(() => mac.sessions.has(name));
+    mac.sbxCalls.length = 0;
+    mac.lsEmpty = 1;
+    expect(await method.remove(RUNNER)).toEqual({ removed: true });
+    // It was listed again on the second look, so it was removed by its name — and only then was its folder deleted.
+    expect(mac.sbxArgs().filter((args) => args[0] === "rm")).toEqual([["rm", "--force", name]]);
+    expect(mac.names()).toEqual([]);
+    expect(existsSync(join(root, RUNNER))).toBe(false);
+    expect(mac.sbxArgs().filter((args) => args[0] === "ls").length).toBeGreaterThanOrEqual(4);
+    // A sandbox that will not go is never reported gone, and its folder stays.
+    const stuck = await setUp({ folder: "empty" }, (m) => (m.holdSessions = true));
+    void start(stuck.method, await stuck.check());
+    await until(() => stuck.mac.sessions.has(name));
+    stuck.mac.rmFails = true;
+    stuck.mac.lsEmpty = 1;
+    expect(await stuck.method.remove(RUNNER)).toMatchObject({ removed: false });
+    expect(existsSync(join(stuck.root, RUNNER))).toBe(true);
+  });
+
+  test("a policy that denies by default and ALSO holds another rule limits nothing: held at a check and at a launch", async () => {
+    for (const extra of [{ name: "allow-all" }, { name: "**" }, { name: "localhost:5432" }, { name: "github.com", sandbox: "somebody-elses" }, { name: "github.com", sandbox: `rm-${"0".repeat(8)}-rnr_x` }, { name: "default-deny-all", sandbox: "x" }] as const) {
+      const { mac, check } = await setUp({}, (m) => m.policy.push(extra as never));
+      const measurement = await check();
+      expect([extra, measurement.hold?.code, measurement.hold?.note]).toEqual([extra, "engine_egress_not_limited", "policy_extra_rule"]);
+      expect(measurement.facts.measured!.egress).toBe("not_limited");
+      // Nothing was made: no sandbox while the policy is wider than this release understands.
+      expect(mac.sbxArgs().some((args) => args[0] === "create" || args[0] === "run")).toBe(false);
+    }
+    // Added after a check that passed: seen at the launch, before a sandbox is made or anything is claimed.
+    const { mac, method, check, launchMeasure } = await setUp();
+    expect((await check()).hold).toBeNull();
+    mac.policy.push({ name: "allow-all" });
+    mac.sbxCalls.length = 0;
+    const atLaunch = await launchMeasure();
+    expect(atLaunch.hold).toMatchObject({ code: "engine_egress_not_limited", note: "policy_extra_rule" });
+    expect((await start(method, atLaunch)).unready).toBe("held: engine_egress_not_limited");
+    expect(mac.sbxArgs().some((args) => args[0] === "create")).toBe(false);
+    // The rules of this host's own sandboxes, where the tool lists them, hold nothing: a second runner can start.
+    mac.policy.pop();
+    mac.holdSessions = true;
+    void start(method, await launchMeasure(), "rnr_a");
+    await until(() => mac.sessions.size === 1);
+    expect(JSON.parse((await mac.run([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout).length).toBeGreaterThan(3);
+    expect((await launchMeasure()).hold).toBeNull();
+  });
+
+  test("a template of the worker's own is used only with the runner it was saved with", async () => {
+    const template = "running-man-runner:2.330.0";
+    const runner = { version: "2.330.0", sha256: "a".repeat(64) };
+    for (const templateRunner of [null, { version: "2.330.0", sha256: "c".repeat(64) }, { version: "2.329.0", sha256: "a".repeat(64) }]) {
+      const { mac, method, check, launchMeasure } = await setUp({ template, runner, templateRunner }, (m) => (m.templates = [{ name: template }]));
+      const measurement = await check();
+      expect(measurement.hold).toMatchObject({ code: "template_missing", note: "template_other_runner" });
+      // At a launch as well, and nothing is made from it.
+      expect((await launchMeasure()).hold?.note).toBe("template_other_runner");
+      expect((await start(method, await launchMeasure())).unready).toBe("held: template_missing");
+      expect(mac.sbxArgs().some((args) => args.includes("--template"))).toBe(false);
+    }
+    const same = await setUp({ template, runner, templateRunner: { ...runner } }, (m) => (m.templates = [{ name: template }]));
+    expect((await same.check()).hold).toBeNull();
+  });
+
+  test("a template's name is checked where the command is built, not only where the file is read", () => {
+    const scope = (template: string | null): SbxScope => ({ mark: MARK, root: "/r", template, loopback: new Map(), loopbackEver: new Map() });
+    const ours = sandboxName(MARK, RUNNER);
+    const shape = { cpus: 2, memoryMb: 4096 };
+    for (const template of ["--mount=/Users", "-v", "UPPER", "a b", "", "x".repeat(300), "name:tag:more", "$(id)"]) {
+      expect([template, sbxRefusal(createArgs({ ...shape, template }, ours), scope(template)) !== null]).toEqual([template, true]);
+      expect([template, sbxRefusal(makeArgs({ ...shape, template }, ours, `/r/${RUNNER}/ws`), scope(template)) !== null]).toEqual([template, true]);
+    }
+    expect(sbxRefusal(createArgs({ ...shape, template: "running-man-runner:2.339.1" }, ours), scope("running-man-runner:2.339.1"))).toBeNull();
+  });
+
+  test("an image in which a runner cannot be asked about holds at the check, and never gets a runner to ask about", async () => {
+    const { mac, method, check } = await setUp({}, (m) => (m.noPgrep = true));
+    const measurement = await check();
+    expect(measurement.hold).toMatchObject({ code: "separation_not_measured", note: "cannot_ask_runner" });
+    expect(measurement.lines.find((line) => line.what === "whether a runner is running can be asked inside")).toMatchObject({ ok: false });
+    // Each question was asked once, in a test sandbox: nothing spins on it.
+    expect([asked(mac, "alive"), asked(mac, "job")]).toEqual([1, 1]);
+    expect((await start(method, measurement)).unready).toBe("held: separation_not_measured");
+  });
+
+  test("without this host's id there is no mark: the kind is held and no `sbx` command names a sandbox", async () => {
+    const { mac, home } = await setUp();
+    const method = createSbxMethod({ runner: mac, env: {}, processArch: "arm64", platform: PLATFORMS.darwin, now: Date.now, log: () => {}, delayMs: 1, signal: new AbortController().signal, maxRunners: async () => 1, resources: async () => ({ limits: DEFAULT_RUNNER_LIMITS }), home, hostId: "", offeringMax: async () => 1 });
+    mac.sbxCalls.length = 0;
+    const [offered] = (await method.offerings({} as never))!;
+    expect(offered!.evidence).toMatchObject({ kind: "engine", hold: "engine_tool_missing" });
+    const measurement = (await method.measure({ offering: LINUX_ARM64_SBX, imageRef: IMAGE, purpose: "check" })) as SbxMeasurement;
+    expect(measurement.hold?.local).toBe(HOLD_NOTES.no_host_id);
+    expect(await method.list()).toBeNull();
+    expect(mac.sbxCalls).toEqual([]);
+  });
+
+  test("the age of a test is counted on a clock that only goes forward: setting the time back does not make it young", async () => {
+    const { check, launchMeasure, advance, setWall } = await setUp();
+    expect((await check()).hold).toBeNull();
+    advance(PROBE_MAX_AGE_MS + 1);
+    setWall(-(PROBE_MAX_AGE_MS + 60_000));
+    expect((await launchMeasure()).hold).toMatchObject({ code: "separation_not_measured", note: "probe_too_old" });
+    // And setting it forward does not make a young one old.
+    const other = await setUp();
+    expect((await other.check()).hold).toBeNull();
+    other.setWall(10 * PROBE_MAX_AGE_MS);
+    expect((await other.launchMeasure()).hold).toBeNull();
+  });
+
+  test("a disk of the `fuseblk` kind counts as shared in", () => {
+    const mounts = (extra: string) => ({ exitCode: 0, stderr: "", stdout: `overlay / overlay rw 0 0\nresolv /etc/resolv.conf virtiofs ro 0 0\n${extra}\nend=mounts rc=0\n` });
+    expect(sharedMounts(mounts("/dev/sdb1 /mnt/host fuseblk rw 0 0"), null)).toEqual({ shared: ["/mnt/host"], resolvWritable: false });
+    expect(sharedMounts(mounts("tmpfs /run tmpfs rw 0 0"), null)).toEqual({ shared: [], resolvWritable: false });
+    // What this cannot see, said here so that nobody takes it for seen: a disk of the host's attached as a block device.
+    expect(sharedMounts(mounts("/dev/vdb /data ext4 rw 0 0"), null)).toEqual({ shared: [], resolvWritable: false });
+  });
+
+  test("names of a local network are never allowed, and there is no pattern for log storage", () => {
+    for (const name of ["nas.lan", "printer.home", "router.home.arpa", "build.corp", "db.internal", "x.local", "wiki.intranet", "host.localdomain", "intranet", "nas"]) {
+      expect([name, isAllowName(name)]).toEqual([name, false]);
+      expect([name, allowProblem(name) !== null]).toEqual([name, true]);
+    }
+    expect(allowProblem("nas.lan")).toContain("local network");
+    const scope: SbxScope = { mark: MARK, root: "/r", template: null, loopback: new Map(), loopbackEver: new Map() };
+    const ours = sandboxName(MARK, RUNNER);
+    // The open pattern would match a storage account anybody registered: no command of the worker can allow it.
+    for (const pattern of ["productionresultssa*.blob.core.windows.net", "*.blob.core.windows.net", "productionresultssa4*.blob.core.windows.net"]) {
+      expect([pattern, sbxRefusal(["policy", "allow", "network", "--sandbox", ours, pattern], scope) !== null]).toEqual([pattern, true]);
+      for (const wildcards of ["actions", "none"] as const) expect(releaseAllowList({ wildcards, template: null })).not.toContain(pattern);
+    }
+    // Log storage is on the list by the one exact name the operator's runs recorded.
+    expect(OBSERVED_STORAGE).toEqual(["productionresultssa4.blob.core.windows.net"]);
+    expect(releaseAllowList({ wildcards: "actions", template: null }).filter((name) => name.includes("blob.core"))).toEqual([...OBSERVED_STORAGE]);
+    expect(releaseAllowList({ wildcards: "actions", template: null }).filter((name) => name.includes("*"))).toEqual(["*.actions.githubusercontent.com"]);
+    for (const [address, local] of [["127.0.0.1", true], ["10.1.2.3", true], ["172.16.0.9", true], ["172.32.0.9", false], ["192.168.1.1", true], ["169.254.169.254", true], ["100.64.0.1", true], ["0.0.0.0", true], ["::1", true], ["fd00::1", true], ["fe80::1", true], ["::ffff:10.0.0.1", true], ["140.82.112.3", false], ["2606:50c0:8000::154", false], ["not an address", true]] as const) {
+      expect([address, isLocalAddress(address)]).toEqual([address, local]);
+    }
   });
 });

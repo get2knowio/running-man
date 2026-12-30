@@ -149,6 +149,8 @@ export interface MethodContext {
   platform: Platform;
   /** Wall-clock time, as the loop reads it. */
   now: () => number;
+  /** A clock that only goes forward, for an age that a change of the wall clock must not shorten. The process's own where left out. */
+  monotonic?: () => number;
   log: (line: string) => void;
   /** The unit of every wait; tests shorten it. */
   delayMs: number;

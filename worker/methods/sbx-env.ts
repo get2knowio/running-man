@@ -60,7 +60,14 @@ interface Script {
 const script = (shell: Script["shell"], text: string, stdin = false, args: readonly RegExp[] = []): Script => ({ shell, script: text, stdin, args });
 const READ = "IFS= read -r U || { echo read=failed; exit 0; }; ";
 const NO_PROXY = "env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy ";
-const SOCKETS = "find / -xdev -type s 2>/dev/null | head -n 200";
+/** How many sockets are read back at most: a list that reaches this was cut, and is "could not be read". */
+export const SOCKETS_MAX = 200;
+/**
+ * Every socket in the machine, on EVERY filesystem but the two that hold none of a file's kind: a forwarded
+ * agent's socket would be under `/run`, `/tmp` or `/dev/shm`, which are filesystems of their own — `-xdev` from
+ * `/` never looks there. Bounded in time; how it ended is printed, and a search that was cut short answers nothing.
+ */
+const FIND_SOCKETS = "timeout 30 find / \\( -path /proc -o -path /sys \\) -prune -o -type s -print 2>/dev/null";
 
 export const SCRIPTS = {
   /** What the machine is. */
@@ -74,7 +81,7 @@ export const SCRIPTS = {
   /** The owner's SSH agent: the variable, every socket, and which sockets answer as an agent. */
   agent: script(
     "/bin/sh",
-    `echo "auth_sock=$(printenv SSH_AUTH_SOCK)"; echo "--sockets"; ${SOCKETS}; echo "--answers"; if command -v ssh-add >/dev/null 2>&1; then echo "ssh_add=yes"; for s in $(${SOCKETS}); do SSH_AUTH_SOCK="$s" timeout 3 ssh-add -l >/dev/null 2>&1; c=$?; if [ "$c" = 0 ] || [ "$c" = 1 ]; then echo "answers=$s"; fi; done; else echo "ssh_add=no"; fi; echo "end=agent"`
+    `echo "auth_sock=$(printenv SSH_AUTH_SOCK)"; S=$(${FIND_SOCKETS}); echo "find_rc=$?"; echo "--sockets"; printf '%s\\n' "$S" | head -n ${SOCKETS_MAX}; echo "--answers"; if command -v ssh-add >/dev/null 2>&1; then echo "ssh_add=yes"; for s in $(printf '%s\\n' "$S" | head -n ${SOCKETS_MAX}); do SSH_AUTH_SOCK="$s" timeout 3 ssh-add -l >/dev/null 2>&1; c=$?; if [ "$c" = 0 ] || [ "$c" = 1 ]; then echo "answers=$s"; fi; done; else echo "ssh_add=no"; fi; echo "end=agent"`
   ),
   /** A value on standard input, given back as its SHA-256: that the channel a one-job configuration takes carries it whole. */
   stdinEcho: script("/bin/bash", `IFS= read -r V && echo "sha=$(printf %s "$V" | sha256sum | cut -d' ' -f1)"; echo "end=stdin"`, true),
@@ -207,13 +214,19 @@ export const execArgs = (name: string, which: ScriptName, args: readonly string[
 
 /** A name for the allow list: a plain host name. Never a pattern, an address, or a name of this machine. */
 const HOST_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+/** Endings a name of somebody's own network has: never on the allow list. A name of one label is refused by its shape. */
+export const LOCAL_ENDINGS: readonly string[] = [".localhost", ".local", ".internal", ".lan", ".home", ".arpa", ".corp", ".intranet", ".private", ".localdomain"];
 export const isAllowName = (name: string): boolean =>
-  name.length <= 253 && HOST_NAME.test(name) && /^[a-z][a-z0-9-]*$/.test(name.split(".").at(-1)!) && !name.endsWith(".localhost") && !name.endsWith(".local") && !name.endsWith(".internal");
+  name.length <= 253 && HOST_NAME.test(name) && /^[a-z][a-z0-9-]*$/.test(name.split(".").at(-1)!) && !LOCAL_ENDINGS.some((ending) => name.endsWith(ending));
 /**
- * The only two patterns there are: this release's own. Both were reported accepted and matching (P-SBX-21); a
- * `*` stands for one label, or part of one, and never for a dot. The owner adds names, never patterns.
+ * The only pattern there is: this release's own, under a domain that is GitHub's. Reported accepted and matching
+ * (P-SBX-21); its `*` stands for one label and never for a dot. The owner adds names, never patterns. There is
+ * deliberately no pattern for log storage: `productionresultssa*.blob.core.windows.net` would also match a
+ * storage account that anybody registered under such a name.
  */
-export const RELEASE_PATTERNS: readonly string[] = ["*.actions.githubusercontent.com", "productionresultssa*.blob.core.windows.net"];
+export const RELEASE_PATTERNS: readonly string[] = ["*.actions.githubusercontent.com"];
+/** What a template's name may be: checked where the configuration is read AND where a command is built from it. */
+export const TEMPLATE_NAME = /^[a-z0-9][a-z0-9._/-]{0,100}(:[A-Za-z0-9._-]{1,100})?$/;
 
 const MARK = /^[0-9a-f]{8}$/;
 const PROBE_REST = /^probe-\d{1,16}-[ab]$/;
@@ -300,6 +313,7 @@ export function sbxRefusal(args: readonly string[], scope: SbxScope): string | n
       const [name, cpus, memory] = args[0] === "create" ? [args[4], args[6] ?? "", args[8] ?? ""] : [args[5], args[7] ?? "", args[9] ?? ""];
       const tail = rest(name);
       if (tail === null) return "a sandbox is made under a name of this host only";
+      if (scope.template !== null && !TEMPLATE_NAME.test(scope.template)) return "the recorded template is not a template's name";
       const size = /^([1-9]\d{0,6})([gm])$/.exec(memory);
       if (!/^[1-9]\d?$/.test(cpus) || !size) return "sizes that are not sizes";
       // A template sandbox is made from the stock image: what it becomes is the template.

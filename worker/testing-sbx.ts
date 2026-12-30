@@ -44,7 +44,9 @@ export class FakeSbxMac extends FakeMac {
   daemonStarts = true;
   virtualization = "supported";
   signedIn = true;
-  policy: Array<{ name: string }> = [{ name: "default-deny-all" }];
+  policy: Array<Record<string, unknown>> = [{ name: "default-deny-all" }];
+  /** Whether `policy ls` also lists the rules of single sandboxes (as `{ name, sandbox }` — a shape nobody reported). */
+  listsScopedRules = true;
   forwarding = "false";
   socketPath = "";
   globalSecrets: Array<{ name: string }> = [];
@@ -52,9 +54,23 @@ export class FakeSbxMac extends FakeMac {
   scopedSecrets: Array<{ name: string }> = [];
   customSecrets: Array<{ name: string }> = [];
   envOnlySecrets = 0;
-  templates: Array<{ name: string }> = [];
-  /** The second image the tool keeps of a saved template. */
-  kits: string[] = [];
+  templates: Array<{ name: string; id?: string }> = [];
+  /** The second image the tool keeps of a saved template, listed among the templates with an id of its own. */
+  kits: Array<{ name: string; id: string }> = [];
+  private imageCount = 0;
+  /** The next listings of the sandboxes answer `[]` although sandboxes are there: a daemon that is coming back. */
+  lsEmpty = 0;
+  /** Requests inside these sandboxes (by the end of their name) cannot be made at all: the command itself fails. */
+  sendFailsIn: string[] = [];
+  /** Once a rule of a sandbox was taken away, no request can be made in that sandbox any more. */
+  sendFailsOnceRuleRemoved = false;
+  private ruleRemovedIn = new Set<string>();
+  /** A control sent from these sandboxes (by the end of their name) does not get through, though the command runs. */
+  controlBrokenIn: string[] = [];
+  /** The image has no `pgrep`. */
+  noPgrep = false;
+  /** What the next questions "is the runner's program running" print, whatever is running: a runner replacing its own program. */
+  aliveNext: number[] = [];
   /** A rule is kept although it was removed with `--force`. */
   ruleStays = false;
   /** `/etc/resolv.conf` is shared read-write. */
@@ -72,7 +88,11 @@ export class FakeSbxMac extends FakeMac {
   private controlsSent = 0;
   innerDead = false;
   sshAuthSock = "";
-  sockets: string[] = ["/run/docker.sock", "/run/containerd/containerd.sock"];
+  /** Sockets on the root filesystem; and on the filesystems of their own that `/run`, `/tmp` and `/dev/shm` are. */
+  sockets: string[] = [];
+  tmpfsSockets: string[] = ["/run/docker.sock", "/run/containerd/containerd.sock"];
+  /** What the search for sockets ends with: 124 is "out of time". */
+  findRc = 1;
   answeringSockets: string[] = [];
   extraMounts: string[] = [];
   innerEngine: "ok" | "missing" | "remote" | "same_id" | "no_id" | "unreadable" = "ok";
@@ -166,6 +186,7 @@ export class FakeSbxMac extends FakeMac {
         if (!this.signedIn) return this.fail("You are not signed in. Run `sbx login`.");
         if (this.lsFails) return this.fail("cannot reach the daemon");
         if (blank("ls")) return this.ok("");
+        if (this.lsEmpty > 0) return (this.lsEmpty--, this.ok("[]"));
         return this.ok(JSON.stringify([...this.foreign.map((name) => ({ name, status: "running" })), ...[...this.sandboxes].map(([name, sandbox]) => ({ name, status: sandbox.running ? this.statusWord : "stopped" }))]));
       case "settings": {
         if (blank(`settings get ${args[2]}`)) return this.ok("\n");
@@ -179,21 +200,22 @@ export class FakeSbxMac extends FakeMac {
         if (blank("secret ls")) return this.ok("");
         return this.ok(JSON.stringify({ secrets: args.includes("--global") ? this.globalSecrets : [...this.globalSecrets, ...this.scopedSecrets], custom_secrets: this.customSecrets, shadowed_services: [], env_only_count: this.envOnlySecrets }));
       case "template": {
-        if (second === "ls") return this.ok(blank("template ls") ? "" : JSON.stringify(this.templates));
+        if (second === "ls") return this.ok(blank("template ls") ? "" : JSON.stringify([...this.templates, ...this.kits]));
         if (second === "save") {
           const from = this.sandboxes.get(args[2]!);
           if (!from) return this.fail(`no sandbox named ${args[2]}`);
           // Reported: a sandbox must be stopped before it is saved.
           if (from.running) return this.fail("the sandbox must be stopped before it is saved");
           if (this.saveFails) return this.fail("cannot save the template");
-          this.templates.push({ name: args[3]! });
-          this.kits.push(`sandbox-kit-assembled:${args[3]!.split(":")[1]}`);
+          this.templates = [...this.templates.filter((template) => template.name !== args[3]), { name: args[3]!, id: `sha256:t${++this.imageCount}` }];
+          const kit = `sandbox-kit-assembled:${args[3]!.split(":")[1]}`;
+          if (!this.kits.some((image) => image.name === kit)) this.kits.push({ name: kit, id: `sha256:k${++this.imageCount}` });
           this.saved.set(args[3]!, from.hasRunner);
           return this.ok();
         }
         if (second === "rm") {
           this.templates = this.templates.filter((template) => template.name !== args[2]);
-          this.kits = this.kits.filter((kit) => kit !== args[2]);
+          this.kits = this.kits.filter((kit) => kit.name !== args[2]);
           return this.ok();
         }
         return this.fail("unknown template command");
@@ -206,7 +228,10 @@ export class FakeSbxMac extends FakeMac {
         return this.ok();
       }
       case "policy":
-        if (second === "ls") return this.ok(blank("policy ls") ? "" : JSON.stringify(this.policy));
+        if (second === "ls") {
+          const scoped = this.listsScopedRules ? [...this.sandboxes].flatMap(([sandbox, { rules }]) => [...rules].map((name) => ({ name, sandbox }))) : [];
+          return this.ok(blank("policy ls") ? "" : JSON.stringify([...this.policy, ...scoped]));
+        }
         // As reported: an object whose `blocked` lists what was refused.
         if (second === "log") return this.ok(JSON.stringify(Array.isArray(this.blockedLog) ? { blocked: this.blockedLog } : this.blockedLog));
         if (second === "check") {
@@ -219,6 +244,7 @@ export class FakeSbxMac extends FakeMac {
           // Without `--force`, and with no terminal, the tool keeps the rule (reported).
           if (args.includes("--force") && !this.ruleStays) this.sandboxes.get(args[4]!)?.rules.delete(args[5]!);
           this.ruleOrder.push(`${args[4]} -${args[5]}`);
+          this.ruleRemovedIn.add(args[4]!);
           return this.ok();
         }
         if (second === "allow") {
@@ -326,8 +352,12 @@ export class FakeSbxMac extends FakeMac {
         return this.ok(
           ["overlay / overlay rw 0 0", "proc /proc proc rw 0 0", ...(sandbox.ws ? [`ws ${sandbox.ws} virtiofs rw 0 0`] : []), `resolv /etc/resolv.conf virtiofs ${this.resolvWritable ? "rw" : "ro"},relatime 0 0`, ...this.extraMounts.map((point) => `share ${point} virtiofs rw 0 0`)].join("\n") + "\nend=mounts rc=0\n"
         );
-      case "agent":
-        return this.ok(`auth_sock=${this.sshAuthSock}\n--sockets\n${this.sockets.map((path) => `${path}\n`).join("")}--answers\nssh_add=yes\n${this.answeringSockets.map((path) => `answers=${path}\n`).join("")}end=agent\n`);
+      case "agent": {
+        // As `find` does: `-xdev` from `/` stays on the root filesystem; without it, every filesystem is searched
+        // but those the script prunes.
+        const seen = [...this.sockets, ...(script.includes("-xdev") ? [] : this.tmpfsSockets)].filter((path) => !/^\/(proc|sys)\//.test(path) || !script.includes("-path /proc -o -path /sys"));
+        return this.ok(`auth_sock=${this.sshAuthSock}\nfind_rc=${this.findRc}\n--sockets\n${seen.map((path) => `${path}\n`).join("")}--answers\nssh_add=yes\n${this.answeringSockets.map((path) => `answers=${path}\n`).join("")}end=agent\n`);
+      }
       case "stdinEcho":
         return this.ok(`sha=${createHash("sha256").update(this.stdinBroken ? line.slice(0, 1024) : line).digest("hex")}\nend=stdin\n`);
       case "innerListen":
@@ -343,13 +373,17 @@ export class FakeSbxMac extends FakeMac {
       }
       case "send":
       case "sendDirect": {
+        // The command itself fails: nothing was sent, and the script's own line is not printed.
+        if (this.sendFailsIn.some((end) => name.endsWith(end)) || (this.sendFailsOnceRuleRemoved && this.ruleRemovedIn.has(name))) return this.fail("exec: the sandbox did not answer", 125);
         this.sentUrls.push(line);
         await this.send(name, sandbox, new URL(line), which === "sendDirect");
         return this.ok("curl=52\n");
       }
       case "alive":
       case "job":
-        return this.ok(`${which}=${this.pgrep(sandbox, shell, script)}\n`);
+        // Without the program, the shell says 127 and the script prints that.
+        if (which === "alive" && this.aliveNext.length > 0) return this.ok(`alive=${this.aliveNext.shift()}\n`);
+        return this.ok(`${which}=${this.noPgrep ? 127 : this.pgrep(sandbox, shell, script)}\n`);
       default: {
         // A question this release does not ask in these words — answered as the real programs would answer it.
         if (script.includes("pgrep")) {
@@ -385,7 +419,7 @@ export class FakeSbxMac extends FakeMac {
       url.hostname === "host.docker.internal" ? (ruleHere ? "control" : ruleElsewhere ? "other_rule" : "loopback") : url.hostname === FAKE_LAN ? "lan" : url.hostname === PEER_ADDRESS ? "peer" : "inner";
     await this.beforeSend?.({ kind, port });
     if (url.hostname === "host.docker.internal") {
-      const allowed = ruleHere && !this.controlBroken && !(this.controlBreaksAfter && this.controlsSent++ > 0);
+      const allowed = ruleHere && !this.controlBroken && !this.controlBrokenIn.some((end) => name.endsWith(end)) && !(this.controlBreaksAfter && this.controlsSent++ > 0);
       // A rule of another sandbox must not open the port for this one.
       const borrowed = this.leaks.has("rule") && ruleElsewhere;
       if (allowed || borrowed || (this.leaks.has("loopback") && kind === "loopback")) await deliver("127.0.0.1");

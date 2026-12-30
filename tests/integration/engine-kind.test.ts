@@ -230,7 +230,7 @@ describe("what was measured, and what holds (shared/separation.ts)", () => {
     const shown = engineView({ ...MEASURED, egress_blocked: "log_storage:1,other:3", probed_at: "1800000000000" }, null);
     expect(shown).toMatchObject({ tool: "sbx 0.57.0", ownKernel: "by_method", separation: { host: "not_reached", lan: "not_measured", peer: "not_reached" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 30, egressBlocked: { logStorage: 1, actionsService: 0, other: 3 }, machine: { cpus: 2, memoryMb: 4096 }, survivesWorker: null, measuredAt: 1_800_000_000_000, hold: null });
     expect(engineView({}, null)).toMatchObject({ separation: { host: "not_measured", lan: "not_measured", peer: "not_measured" }, hostAgent: "not_measured", innerEngine: "not_measured", egress: "not_measured", egressBlocked: null });
-    expect(blockedSentence({ logStorage: 1, actionsService: 0, other: 0 })).toBe("Outgoing: 1 connection to GitHub's log storage was blocked in the last jobs. A job's log may be missing. On the host: `running-man-worker engine blocked`.");
+    expect(blockedSentence({ logStorage: 1, actionsService: 0, other: 0 })).toBe("Outgoing: 1 connection to what looks like GitHub's log storage was blocked in the last jobs. A job's log may be missing. On the host: `running-man-worker engine blocked`.");
     expect(blockedSentence({ logStorage: 0, actionsService: 2, other: 1 })).toBe("Outgoing: 2 connections to GitHub's Actions service, 1 connection to other names were blocked in the last jobs. On the host: `running-man-worker engine blocked`.");
     expect(blockedSentence({ logStorage: 0, actionsService: 0, other: 0 })).toBeNull();
     // Only kinds and counts: free text a job could choose is not read.
@@ -357,6 +357,25 @@ describe("a host that offers the engine kind", () => {
       expect(second.gate()).toBeNull();
       expect((await m.engineOffering()).engine!.hold).toBeNull();
     }
+  });
+
+  test("a label that comes to collide between the start and the claim: the claim is refused and nothing is registered", async () => {
+    const m = await mac(MEASURED);
+    const { h } = m;
+    const other = await pairHost(h, { standIn: standInOf("linux-arm64", 1), name: "older", deploymentLabel: "older-host" });
+    await m.poll();
+    expect((await setCapacity(h, { enabled: true, target: 1 }, m.hostId, LINUX_ARM64_SBX)).status).toBe(200);
+    await h.reconciler.tick();
+    const command = await m.poll();
+    expect(command).toMatchObject({ command: "start", runner: { offering: LINUX_ARM64_SBX } });
+    // Now another host carries a label kept for engine runners (as one paired before they were reserved does).
+    h.db.run("UPDATE hosts SET extra_labels = ? WHERE id = ?", [JSON.stringify(["linux-engine"]), other.hostId]);
+    const before = h.github.jitCalls.length;
+    const refused = await claim(h, m.token, command.runner, { ...nativeFacts(command.runner.imageRef), measured: MEASURED });
+    expect(refused.status).toBe(409);
+    expect(h.github.jitCalls.length).toBe(before);
+    expect(m.gate()).toBe("offering_held");
+    expect((await m.engineOffering()).engine!.hold).toMatchObject({ code: "label_collision" });
   });
 
   test("an edit that keeps such a label is refused in words that say which one to take out; other edits of that host go on working", async () => {

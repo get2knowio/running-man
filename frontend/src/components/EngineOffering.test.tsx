@@ -34,7 +34,7 @@ describe('an engine kind on a host (013)', () => {
     // Never shown as kept apart.
     expect(within(measured).getByText('Your local network').nextElementSibling).toHaveTextContent(/^Not measured: this method answers connections itself/)
     expect(within(measured).getByText('Your SSH agent').nextElementSibling).toHaveTextContent('not reachable from inside')
-    expect(within(measured).getByText('Outgoing').nextElementSibling).toHaveTextContent('limited to 5 allowed names and patterns')
+    expect(within(measured).getByText('Outgoing').nextElementSibling).toHaveTextContent('limited to 6 allowed names and patterns')
     expect(within(measured).getByText('Survives a worker restart').nextElementSibling).toHaveTextContent('not measured')
     const reach = within(row).getByLabelText('How a workflow reaches Linux ARM64 engine runner (Docker Sandboxes) on studio')
     expect(within(reach).getByText('This kind, any host').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, linux-engine, ARM64]')
@@ -79,7 +79,7 @@ describe('an engine kind on a host (013)', () => {
   it('says that its maximum is 0, with the command on the host, and what a blocked connection may have cost', () => {
     show(mac(docker(), engine({ offeringMax: 0, engine: engineView({ egressBlocked: { logStorage: 1, actionsService: 0, other: 2 } }) })))
     expect(engineRow()).toHaveTextContent('Its maximum on studio is 0, so nothing can be started. On the host: running-man-worker limit --offering linux/arm64/sbx-sandbox <n>')
-    expect(engineRow()).toHaveTextContent("Outgoing: 1 connection to GitHub's log storage, 2 connections to other names were blocked in the last jobs. A job's log may be missing. On the host: running-man-worker engine blocked.")
+    expect(engineRow()).toHaveTextContent("Outgoing: 1 connection to what looks like GitHub's log storage, 2 connections to other names were blocked in the last jobs. A job's log may be missing. On the host: running-man-worker engine blocked.")
   })
 
   it('does not say that every runner of the host carries its label: an engine runner does not', () => {

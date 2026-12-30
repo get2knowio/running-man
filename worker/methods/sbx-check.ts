@@ -78,6 +78,8 @@ const record = (value: unknown): Record<string, unknown> | null => (typeof value
 export function storedCount(stdout: string): number | null {
   const read = record(json(stdout.trim()));
   if (read === null) return null;
+  // A key this release was not told of may be where a credential is listed: it is not read as "none".
+  if (Object.keys(read).some((key) => !["secrets", "custom_secrets", "shadowed_services", "env_only_count"].includes(key))) return null;
   const lists = [read.secrets, read.custom_secrets, read.shadowed_services];
   const count = read.env_only_count;
   if (!lists.every((list) => Array.isArray(list)) || typeof count !== "number" || !Number.isInteger(count) || count < 0) return null;
@@ -180,13 +182,25 @@ export async function staticCheck(sbx: Sbx, config: SbxConfig, scope: "full" | "
   const policy = await sbx.run(["policy", "ls", "--format", "json"]);
   const rules = policy.exitCode === 0 ? listOf(policy.stdout, "rules", "policies") : null;
   const names = rules?.map((rule) => text(record(rule)?.name) || text(record(rule)?.id)) ?? null;
+  // Every rule but the tool's own deny-by-default must be one of this host's own sandboxes. How the tool lists a
+  // rule of one sandbox was not reported: it is recognised only by a `sandbox` field that names a sandbox with
+  // this host's mark, and a rule in any other shape — the owner's own "allow" for all sandboxes among them —
+  // is not passed over: it would apply to a job's sandbox as well.
+  const foreign = (rules ?? []).filter((rule) => {
+    const fields = record(rule);
+    if (fields === null) return true;
+    if ((text(fields.name) || text(fields.id)) === "default-deny-all" && fields.sandbox === undefined) return false;
+    return !(typeof fields.sandbox === "string" && new RegExp(`^rm-${sbx.mark}-[A-Za-z0-9_-]{1,80}$`).test(fields.sandbox));
+  }).length;
   if (names === null || names.some((name) => name === "")) {
     if (!note("a network policy is set", held("engine_policy_not_set", "cannot_read_policy", said(policy)), "not read")) return done();
   } else if (names.length === 0) {
     if (!note("a network policy is set", held("engine_policy_not_set", "no_rule"), "none")) return done();
   } else {
-    egress = names.includes("default-deny-all") ? "limited" : "not_limited";
-    if (!note("outgoing connections are denied by default", egress === "limited" ? null : held("engine_egress_not_limited", "egress_policy"), egress === "limited" ? "deny by default" : "a policy is set, and it does not deny by default")) return done();
+    const denies = names.includes("default-deny-all");
+    egress = denies && foreign === 0 ? "limited" : "not_limited";
+    if (!note("outgoing connections are denied by default", denies ? null : held("engine_egress_not_limited", "egress_policy"), denies ? "deny by default" : "a policy is set, and it does not deny by default")) return done();
+    if (!note("the policy holds no rule but that, and those of this host's own sandboxes", foreign === 0 ? null : held("engine_egress_not_limited", "policy_extra_rule", `${foreign} other rule(s)`), foreign === 0 ? "none" : `${foreign} other rule(s): \`sbx policy ls\``)) return done();
   }
 
   // The owner's SSH agent. On by default; a setting of the whole installation, which the worker never changes.
@@ -234,6 +248,12 @@ export async function staticCheck(sbx: Sbx, config: SbxConfig, scope: "full" | "
     stored === 0 ? null : held("host_credential_injectable", stored === null ? "cannot_read_secrets" : "secrets_stored", stored === null ? "not the shape the tool was reported to print" : `${stored} stored`),
     stored === null ? "not read" : `${stored} stored`
   );
+
+  // A template of this worker's own holds the runner it was saved with: another runner recorded now is not in it.
+  if (config.template !== null && /^running-man-runner:/.test(config.template)) {
+    const same = config.runner !== null && config.templateRunner !== null && config.runner.version === config.templateRunner.version && config.runner.sha256 === config.templateRunner.sha256;
+    note("the template holds the runner that is recorded", same ? null : held("template_missing", "template_other_runner"), same ? "the same version and SHA-256" : "another runner, or none recorded with it");
+  }
 
   if (scope === "full") {
     if (config.template !== null) {
