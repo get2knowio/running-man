@@ -284,8 +284,20 @@ export interface HostUpdateView {
   message: string | null;
   /** What to look at on the machine: for a host that did not come back. */
   advice: string | null;
-  /** Nothing new starts on the host while it waits, and its idle runners are withdrawn. */
+  /** Asked to drain the host for it: once it is staged and it is this host's turn, nothing new starts and idle runners are withdrawn. */
   hold: boolean;
+  /** Started in the dashboard, or by the host's own `update --drain`. */
+  origin: "dashboard" | "host";
+  /** The host is drained for this update now, and since when: not the operator's Drain, which is untouched. */
+  draining: { since: number } | null;
+  /** Staged, and waiting for another host's update to be over before this host is drained: never two at once. */
+  turn: { hostId: string; name: string; restoring: boolean } | null;
+  /** It ended, the host is released, and it is waited for until it has a runner again (the next host is not drained before). */
+  restoring: boolean;
+  /** The host went out of contact while its update waited: since when, and when the update is cancelled if it stays away. */
+  contactLost: { since: number; cancelAt: number } | null;
+  /** The phrase for the home page's "needs a look", only where a person is needed: it failed, it has waited long, contact was lost. */
+  look: string | null;
   /** Runners of this host that have not ended: what the update waits for. */
   runners: number;
   /** Those of them that have a job. */
@@ -295,6 +307,8 @@ export interface HostUpdateView {
   canCancel: boolean;
   canHold: boolean;
   canDismiss: boolean;
+  /** An operator may say not to wait for this host's runners before the next host is drained. */
+  canGoOn: boolean;
   /** Part of an update of all hosts. */
   runId: string | null;
 }
@@ -320,8 +334,8 @@ export interface UpdateRunView {
   requestedBy: string;
   requestedAt: number;
   finishedAt: number | null;
-  /** The host being updated now. */
-  current: { hostId: string; name: string } | null;
+  /** The host being updated now. `restoring`: it is back on the new version and waited for until it has a runner. */
+  current: { hostId: string; name: string; restoring: boolean } | null;
   done: Array<{ hostId: string; name: string }>;
   pending: Array<{ hostId: string; name: string }>;
   skipped: Array<{ hostId: string; name: string; reason: string; message: string }>;

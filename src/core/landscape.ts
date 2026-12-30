@@ -142,13 +142,18 @@ function attention(facts: LandscapeFacts, senders: LandscapeSender[], now: numbe
   const entries: AttentionEntry[] = [];
   for (const host of facts.hosts) {
     const mine = facts.runners.filter((runner) => runner.hostId === host.id && runner.endedAt === null).length;
+    // An update of its worker, only where it needs a person: it failed, it has waited long, or contact was lost in the middle of it.
+    const look = host.worker.update?.look ?? null;
     if (!host.inContact) {
       const since = host.lastSeenAt === null ? "has not been in contact yet" : `not in contact for ${minutesOf(now - host.lastSeenAt)} min`;
-      entries.push({ kind: "host", ref: host.id, name: host.name, line: mine ? `${since}, ${count(mine, "runner")} not confirmed` : since });
+      // Why it matters more than a host that is merely away: it is, or was about to be, drained for the update.
+      const line = look ? (look.includes("not in contact") ? look : `${look}; ${since}`) : since;
+      entries.push({ kind: "host", ref: host.id, name: host.name, line: mine ? `${line}, ${count(mine, "runner")} not confirmed` : line });
       continue;
     }
     const held = host.offerings.find((offering) => offering.capacity?.hold?.kind);
     if (held) entries.push({ kind: "host", ref: host.id, name: host.name, line: `held: ${held.capacity!.hold!.code ?? held.capacity!.hold!.kind}` });
+    else if (look) entries.push({ kind: "host", ref: host.id, name: host.name, line: look });
     else if (!host.worker.supported) entries.push({ kind: "host", ref: host.id, name: host.name, line: "its worker is too old to be given runners" });
   }
   for (const target of facts.targets) {

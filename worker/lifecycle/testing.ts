@@ -210,7 +210,9 @@ export function lifecycle<M extends FakeLinuxHost | FakeMacHost = FakeLinuxHost>
   /** Everything every process printed, in order: where a secret would show. */
   const everything: string[] = [];
   const escalations: Array<{ argv: string[]; stdin?: string }> = [];
-  const fetch: FetchLike = async (url, init) => h.app.request(new URL(url).pathname, init);
+  /** What a test puts in front of the server: an answer of its own for a request, or null to let the server answer. */
+  const between: { answer: ((path: string, init: RequestInit) => Response | null) | null } = { answer: null };
+  const fetch: FetchLike = async (url, init) => between.answer?.(new URL(url).pathname, init) ?? h.app.request(new URL(url).pathname, init);
   const stop = new AbortController();
   // The program the operator starts: downloaded beside its checksums, as the script leaves it.
   const download = mkdtempSync(join(tmpdir(), "rm-download-"));
@@ -279,6 +281,7 @@ export function lifecycle<M extends FakeLinuxHost | FakeMacHost = FakeLinuxHost>
     everything,
     escalations,
     answers,
+    between,
     stop,
     program: join(download, LIFECYCLE.program),
     io: (program = join(download, LIFECYCLE.program), stdin?: string) => ioFor(program, linux && machine.uid === "0" ? join(root, "root") : userHome, stdin, { out, err }),

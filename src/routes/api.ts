@@ -11,7 +11,7 @@ import { ACTIVITY_WINDOWS, type ActivityWindow } from "../../shared/activity";
 import { retryCleanup, stopRunner } from "../core/start";
 import { setDesired, setHostDraining } from "../core/capacity";
 import { readManifest, setupOffer } from "../core/setup-command";
-import { cancelRun, cancelUpdate, dismissUpdate, holdForUpdate, planRun, requestUpdate, startRun } from "../core/update";
+import { cancelRun, cancelUpdate, dismissUpdate, goOn, holdForUpdate, planRun, requestUpdate, startRun } from "../core/update";
 import { isLaunchable, offeringState, offeringStates } from "../core/offerings";
 import { buildEvidence, buildPoolEvidence, buildQualificationEvidence } from "../core/evidence";
 import { retryHeartbeat, setHeartbeat } from "../core/heartbeat";
@@ -501,6 +501,13 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   api.post("/hosts/:hostId/update/dismiss", (c) => {
     const operator = c.get("session").userId;
     dismissUpdate(core, operator, c.req.param("hostId"));
+    return c.json(snapshot(operator));
+  });
+
+  // "Go on": the host is back from its update and has no runner yet; the next host is drained without waiting for one.
+  api.post("/hosts/:hostId/update/go-on", (c) => {
+    const operator = c.get("session").userId;
+    goOn(core, operator, c.req.param("hostId"));
     return c.json(snapshot(operator));
   });
 

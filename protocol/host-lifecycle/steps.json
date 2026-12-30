@@ -226,7 +226,9 @@
         "title": "No runner held",
         "by": "worker",
         "refusals": [
-          "busy"
+          "busy",
+          "drain_unsupported",
+          "drain_refused"
         ]
       },
       {

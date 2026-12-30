@@ -24,7 +24,7 @@ import { VERSION } from "../../shared/version";
 import { AppError, securityEvent, type Core } from "../core/context";
 import { errorMessage } from "../core/log";
 import { nextCommand } from "../core/dispatch";
-import { applyUpdateEvent, noteWorkerVersion, updateCommand } from "../core/update";
+import { applyUpdateEvent, noteWorkerVersion, requestFromHost, statusForHost, updateCommand } from "../core/update";
 import { getInstall, setInstall } from "../db/updates";
 import { LOCAL_UPDATE_ID, parseUpdateEvent, UPDATE_ID } from "../../shared/update";
 import { applyWorkerReport } from "../core/lifecycle";
@@ -426,6 +426,21 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
     if (!event) throw invalid("Unknown or incomplete event.");
     applyUpdateEvent(core, getHost(core.db, c.get("host").id)!, id, event);
     return c.json({ ok: true });
+  });
+
+  // `update --drain` on the machine (issue #119): the host asks for the operation an operator starts in the dashboard,
+  // for itself only (the host is the one its credential names; no field names another), for this server's version only,
+  // and only with the checksum of what it has itself verified. Asked again, it is answered with the same update.
+  router.post("/updates", authenticated, async (c) => {
+    const host = getHost(core.db, c.get("host").id)!;
+    const update = requestFromHost(core, host, await workerBody(c.req.raw));
+    return c.json(statusForHost(core, host, update.id), 202);
+  });
+
+  router.get("/updates/:id", authenticated, (c) => {
+    const id = c.req.param("id");
+    if (!UPDATE_ID.test(id)) throw new AppError(404, "unknown_update", "No such update of this host.");
+    return c.json(statusForHost(core, getHost(core.db, c.get("host").id)!, id));
   });
 
   router.post("/runners/:id/events", authenticated, async (c) => {

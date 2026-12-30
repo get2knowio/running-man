@@ -88,6 +88,11 @@ export interface UpdateOptions {
   sha256?: string;
   from?: string;
   wait: boolean;
+  /**
+   * Ask the server to drain this host for the update, switch it and resume it afterwards (issue #119): the same
+   * operation an operator starts in the dashboard. This command then changes nothing on the machine itself.
+   */
+  drain?: boolean;
   json: boolean;
 }
 
@@ -246,6 +251,69 @@ export async function switchUpdate(io: Io, prepared: Prepared, id: string, repor
   report.step("restart", "done", "the service was asked to start again on the new version");
 }
 
+const ENDED_STATES = new Set(["done", "failed", "rolled_back", "cancelled", "skipped"]);
+
+/**
+ * `--drain`: this command has fetched, verified and tried the version (U1 to U4); it now asks the server to do
+ * with this host what an operator asks for in the dashboard. The worker gives up no capacity on its own
+ * authority: the server drains, the running service fetches and verifies again by the server's instruction and
+ * switches when it holds no runner, and the server resumes what was served before. What was staged here is
+ * removed first: the service stages its own.
+ */
+async function handOver(io: Io, prepared: Prepared, options: UpdateOptions, report: Reporter): Promise<number> {
+  const sleep = io.sleep ?? Bun.sleep;
+  const checksum = new Bun.CryptoHasher("sha256").update(await readFile(join(stagingDir(prepared.root, prepared.target), PROGRAM))).digest("hex");
+  await discardStaging(prepared.root);
+  const credential = await loadCredential(io.home, io.runner);
+  if (!credential) throw new Error("This host is not paired, so there is no server to ask. Without `--drain`, the update is this machine's alone.");
+  const ca = credential.caCertPath ? await readFile(credential.caCertPath, "utf8") : undefined;
+  const client = createWorkerClient({ url: credential.url, token: credential.token, ca, allowInsecureLoopback: isLoopbackUrl(credential.url), fetch: io.fetch });
+  let status;
+  try {
+    status = await client.requestUpdate(prepared.target, checksum);
+  } catch (error) {
+    // A server from before this has no such route; one that has it says why not, in its own words.
+    if (error instanceof WorkerApiError && (error.status === 404 || error.status === 405)) report.refuse("quiesce", "drain_unsupported");
+    else if (error instanceof WorkerApiError && error.status >= 400 && error.status < 500) report.refuse("quiesce", "drain_refused", { message: message(error) });
+    else throw new Error(`The server could not be asked to drain this host: ${message(error)}`);
+    return report.exitCode();
+  }
+  report.step("quiesce", "not_applicable", `the server was asked to drain this host, update it to ${prepared.target} and resume it (${status.updateId}); this command changed nothing`);
+  report.note("The server stops giving this host new runners and withdraws idle ones; a job in progress finishes first and none is ended.");
+  report.note("The service then switches to the new version, and the server serves the host again as before. It can be followed, and cancelled, in the dashboard.");
+  if (!options.wait) return report.exitCode();
+  let said = "";
+  for (;;) {
+    const line =
+      status.state === "waiting"
+        ? status.waitsItsTurn
+          ? "Waiting: another host is being updated first."
+          : status.runners > 0
+            ? `Waiting: this host holds ${status.runners} runner(s), ${status.busy} with a job.`
+            : "Waiting: the host holds no runner; it is told to switch at its next contact."
+        : status.state === "applying"
+          ? "Switching to the new version."
+          : status.state === "not_returned"
+            ? "The service was told to switch and has not been heard of on the new version."
+            : null;
+    if (line && line !== said) report.note((said = line));
+    if (ENDED_STATES.has(status.state)) break;
+    await sleep(5000);
+    try {
+      status = await client.updateStatus(status.updateId);
+    } catch (error) {
+      if (error instanceof WorkerApiError && error.status >= 400 && error.status < 500 && error.status !== 429) throw new Error(`The server no longer says how the update goes: ${message(error)}`);
+      // Not reached just now (the service restarting is not this command's contact): asked again.
+    }
+  }
+  if (status.state === "done") {
+    report.note(`Updated to ${status.version}. The server serves this host again as before.`);
+    return report.exitCode();
+  }
+  io.err(status.message ?? `The update ended as ${status.state.replaceAll("_", " ")}. The server no longer holds this host for it.`);
+  return 1;
+}
+
 /** U1 to U7. U8 or U9 follows in the service, after its restart. */
 export async function update(io: Io, platform: Platform, options: UpdateOptions): Promise<number> {
   const report = createReporter("update", io.out, options.json);
@@ -255,6 +323,7 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
     prepared = await prepareUpdate(io, platform, { to: options.to, sha256: options.sha256, from: options.from }, report);
     if (!prepared) return report.exitCode();
     const { root } = prepared;
+    if (options.drain) return await handOver(io, prepared, options, report);
 
     // U5: no runner held.
     const docker = createDocker(io.runner);

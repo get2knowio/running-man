@@ -197,7 +197,10 @@ const updatesOf = (core: Core, host: Host, since: number) =>
       requestedBy: update.requestedBy,
       requestedAt: update.requestedAt,
       finishedAt: update.finishedAt,
+      startedFrom: update.origin,
       heldTheHost: update.hold,
+      drainedAt: update.drainAt,
+      restoredAt: update.restoredAt,
       downgrade: update.downgrade,
       partOfUpdateAll: update.runId !== null,
     }));
@@ -209,7 +212,7 @@ export function buildPoolEvidence(core: Core, host: Host, since: number, include
   const events = listCapacityEvents(core.db, host.id, { since });
   const { repo } = getSettings(core.db);
   const scrub = scrubber(
-    [host.pairedBy, ...events.map((e) => e.by), ...runners.flatMap((r) => [r.createdBy, r.stopRequestedBy]), ...listUpdates(core.db, host.id, 200).map((update) => update.requestedBy)],
+    [host.pairedBy, ...events.map((e) => e.by), ...runners.flatMap((r) => [r.createdBy, r.stopRequestedBy]), ...listUpdates(core.db, host.id, 200).flatMap((update) => (update.origin === "dashboard" ? [update.requestedBy, update.releasedBy] : [update.releasedBy]))],
     // An event can quote a runner older than `since`.
     [...all.flatMap((r) => [r.repoFullName, r.jobRepoFullName]), ...(repo ? [repo.fullName] : []), ...servedNames(core)],
     false
@@ -285,7 +288,7 @@ export function buildQualificationEvidence(core: Core, since: number, includeRep
       ...events.flat().map((e) => e.by),
       ...hosts.flatMap((h) => listHostEvents(core.db, h.id).map((e) => (typeof e.detail.by === "string" ? e.detail.by : null))),
       ...runners.flatMap((r) => [r.createdBy, r.stopRequestedBy]),
-      ...hosts.flatMap((h) => listUpdates(core.db, h.id, 200).map((update) => update.requestedBy)),
+      ...hosts.flatMap((h) => listUpdates(core.db, h.id, 200).flatMap((update) => (update.origin === "dashboard" ? [update.requestedBy, update.releasedBy] : [update.releasedBy]))),
     ],
     [...runners.flatMap((r) => [r.repoFullName, r.jobRepoFullName]), ...(repo ? [repo.fullName] : []), ...servedNames(core)],
     includeRepo

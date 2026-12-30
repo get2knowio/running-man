@@ -31,6 +31,14 @@ export interface HostUpdate {
   stateAt: number;
   finishedAt: number | null;
   dismissedAt: number | null;
+  /** An operator in the dashboard, or the host's own `update --drain`. */
+  origin: "dashboard" | "host";
+  /** When the host began to be drained for this update; null while it has not (it was never held, or waits its turn). */
+  drainAt: number | null;
+  /** When the host was seen to have a runner again, or to want none; null while that is waited for. */
+  restoredAt: number | null;
+  /** The operator who said to go on without waiting for that. */
+  releasedBy: string | null;
 }
 
 export interface UpdateRun {
@@ -64,6 +72,10 @@ const toUpdate = (row: any): HostUpdate => ({
   stateAt: row.state_at,
   finishedAt: row.finished_at,
   dismissedAt: row.dismissed_at,
+  origin: row.origin,
+  drainAt: row.drain_at,
+  restoredAt: row.restored_at,
+  releasedBy: row.released_by,
 });
 
 const toRun = (row: any): UpdateRun => ({
@@ -92,13 +104,14 @@ export interface NewUpdate {
   state: "queued" | "requested" | "skipped";
   code?: string;
   requestedBy: string;
+  origin?: "dashboard" | "host";
 }
 
 export function createUpdate(db: Database, update: NewUpdate, now: number): HostUpdate {
   const id = `upd_${randomBytes(9).toString("base64url")}`;
   db.run(
-    `INSERT INTO host_updates (id, host_id, run_id, position, from_version, target_version, sha256, asset, downgrade, hold, state, code, requested_by, requested_at, state_at, finished_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO host_updates (id, host_id, run_id, position, from_version, target_version, sha256, asset, downgrade, hold, state, code, requested_by, requested_at, state_at, finished_at, origin)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       update.hostId,
@@ -116,6 +129,7 @@ export function createUpdate(db: Database, update: NewUpdate, now: number): Host
       now,
       now,
       update.state === "skipped" ? now : null,
+      update.origin ?? "dashboard",
     ]
   );
   return getUpdate(db, id)!;
@@ -181,6 +195,30 @@ export function owedCancel(db: Database, hostId: string): HostUpdate | null {
     .query("SELECT * FROM host_updates WHERE host_id = ? AND cancel_requested_at IS NOT NULL AND finished_at IS NOT NULL ORDER BY cancel_requested_at DESC, rowid DESC LIMIT 1")
     .get(hostId);
   return row ? toUpdate(row) : null;
+}
+
+/**
+ * The update that has the turn: its host is drained for it, or was and is not yet seen restored. At most one
+ * (the database refuses a second), so that two hosts are never drained for an update at once.
+ */
+export const turnHolder = (db: Database): HostUpdate | null => {
+  const row = db.query("SELECT * FROM host_updates WHERE drain_at IS NOT NULL AND restored_at IS NULL").get();
+  return row ? toUpdate(row) : null;
+};
+
+/** Updates that are staged and wait for the turn to drain their host, oldest first. */
+export const awaitingTurn = (db: Database): HostUpdate[] =>
+  db.query("SELECT * FROM host_updates WHERE state = 'waiting' AND hold = 1 AND drain_at IS NULL ORDER BY state_at, rowid").all().map(toUpdate);
+
+/** Takes the turn for an update; false when another has it, or this one already does. */
+export function takeTurn(db: Database, id: string, now: number): boolean {
+  if (turnHolder(db)) return false;
+  return db.run("UPDATE host_updates SET drain_at = ? WHERE id = ? AND drain_at IS NULL", [now, id]).changes > 0;
+}
+
+/** Gives the turn back. Guarded as `moveUpdate` is: twice changes nothing the second time. */
+export function giveTurn(db: Database, id: string, now: number, releasedBy: string | null = null): boolean {
+  return db.run("UPDATE host_updates SET restored_at = ?, released_by = ? WHERE id = ? AND drain_at IS NOT NULL AND restored_at IS NULL", [now, releasedBy, id]).changes > 0;
 }
 
 export function patchUpdate(db: Database, id: string, patch: { phase?: UpdatePhase | null; hold?: boolean; cancelRequestedAt?: number | null; dismissedAt?: number; code?: string | null }): void {

@@ -28,6 +28,9 @@ export type HostEventType =
   // An update of the host's worker asked for in the dashboard (009 increment B): who asked, for which version, how it went.
   | "update_requested"
   | "update_hold"
+  // Drained for the update, and seen to serve again afterwards (issue #119): the server's doing, never the operator's Drain.
+  | "update_draining"
+  | "update_restored"
   | "update_prepared"
   | "update_waiting"
   | "update_applying"

@@ -130,7 +130,7 @@ const AS_THE_ACCOUNT = new Set(["pair", "check", "run", "status", "unpair", "lim
 const USAGE = `Usage:
   running-man-worker setup [--account <name>] [--max <1-8>] [--cpus <n>] [--memory <size>] [--ca-cert <file>] [--json]
   running-man-worker remove [--now] [--yes] [--keep-images] [--json]
-  running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--from <directory>] [--wait] [--json]
+  running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--from <directory>] [--wait] [--drain] [--json]
   running-man-worker update status|rollback
   running-man-worker pair [--code-stdin] [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
   running-man-worker check [--image <ref>] [--json]
@@ -921,6 +921,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         sha256: { type: "string" },
         from: { type: "string" },
         wait: { type: "boolean" },
+        drain: { type: "boolean" },
         expect: { type: "string" },
         // Engine runners (013).
         "sbx-path": { type: "string" },
@@ -1048,7 +1049,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
           return EXIT.ok;
         }
         if (argument !== undefined) break;
-        return await update(io, platform, { to: values.to, sha256: values.sha256, from: values.from, wait: values.wait ?? false, json: values.json ?? false });
+        return await update(io, platform, { to: values.to, sha256: values.sha256, from: values.from, wait: values.wait ?? false, drain: values.drain ?? false, json: values.json ?? false });
       }
       case "cleanup":
         return await cleanupCommand(io, await measured(), values.yes ?? false);

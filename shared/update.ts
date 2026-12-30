@@ -92,6 +92,37 @@ export const PREPARE_DEADLINE_MS = 15 * 60_000;
 /** A worker told to switch that has not been heard of as the new version within this long is shown as not returned. */
 export const RETURN_DEADLINE_MS = 15 * 60_000;
 
+/**
+ * A host that stays out of contact this long while its update is staged or draining has the update cancelled:
+ * it is never left drained with nobody knowing why. Nothing was installed, and what it staged is dropped.
+ */
+export const CONTACT_LOST_DEADLINE_MS = 15 * 60_000;
+/**
+ * There is no limit on how long a drain waits for jobs: a job is never ended for an update, and a limit that
+ * cancelled the update would only make a host with long jobs impossible to update. After this long it is said
+ * on the home page, where Cancel is one click away.
+ */
+export const DRAIN_LONG_MS = 30 * 60_000;
+/** A host that is back on the new version and has no runner after this long is said on the home page. */
+export const RESTORE_LONG_MS = 10 * 60_000;
+
+/** Who asked, for an update started by the host's own `update --drain`: not an operator's name. */
+export const HOST_REQUESTED_BY = "the host's own command";
+
+/** What the host's own command is told of the update it asked the server for (`GET /worker/v1/updates/:id`). */
+export interface HostUpdateStatus {
+  updateId: string;
+  version: string;
+  state: UpdateState;
+  /** The server is draining this host for it now. */
+  draining: boolean;
+  /** Staged, and another host's update has to be over first. */
+  waitsItsTurn: boolean;
+  runners: number;
+  busy: number;
+  message: string | null;
+}
+
 /** Why a host cannot be updated from the dashboard, in the order asked. */
 export type CannotUpdate =
   | "built_in"
@@ -142,7 +173,8 @@ export function byHandCommand(
 export const CANNOT_UPDATE: Record<CannotUpdate, (version: string) => string> = {
   built_in: () => "This host is part of the server's own deployment and moves with it.",
   worker_too_old: () => "This worker is too old to be updated from here: a worker before 0.8.0 has no update command. Run the setup command once on the machine; it keeps the pairing.",
-  not_from_dashboard: () => "This worker can update itself but does not take the instruction from the dashboard yet. Update it once on the machine; after that it can be updated from here.",
+  not_from_dashboard: () =>
+    "This worker can update itself but does not take the instruction from the dashboard yet, so this server cannot drain it for the update and resume it either. Update it once on the machine, as before: with `--wait` it switches when the host holds no runner, so drain the host here first and resume it afterwards. After that it can be updated from here.",
   layout_not_managed: () => "This worker was installed by hand, so it cannot replace itself. Run the setup command once on the machine; it keeps the pairing.",
   service_not_managed: () => "This worker's service was installed by hand, so it cannot restart itself on a new version. Run the setup command once on the machine; it keeps the pairing.",
   program_not_writable: () => "The worker cannot replace its own program: the directory it is installed in belongs to another user. The worker has no administrator rights and is given none. On the machine, an administrator runs this once.",
@@ -195,6 +227,7 @@ export const UPDATE_FAILURES: Record<string, string> = {
   run_stopped: "The update of all hosts stopped before this one.",
   run_cancelled: "The update of all hosts was cancelled before this one.",
   out_of_contact: "The host was not in contact when its turn came.",
+  contact_lost: "The host stayed out of contact for 15 minutes while its update waited, so the update was cancelled and the host is no longer held for it. Nothing was installed.",
 };
 
 export const updateFailure = (code: string | null): string => (code && UPDATE_FAILURES[code]) || (code ? `It failed: ${code.replaceAll("_", " ")}.` : "It failed.");

@@ -668,11 +668,20 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
       requested_at INTEGER NOT NULL,
       state_at INTEGER NOT NULL,
       finished_at INTEGER,
-      dismissed_at INTEGER
+      dismissed_at INTEGER,
+      -- Who started it: an operator in the dashboard, or the host's own update --drain (issue #119).
+      origin TEXT NOT NULL DEFAULT 'dashboard' CHECK (origin IN ('dashboard','host')),
+      -- The drain for the update, kept here and never in the capacity table: when it began, when the host was seen to have what
+      -- it had before (or to want nothing), and who said to go on without waiting for that.
+      drain_at INTEGER,
+      restored_at INTEGER,
+      released_by TEXT
     )`,
     `CREATE INDEX host_updates_by_host ON host_updates (host_id, requested_at)`,
     `CREATE UNIQUE INDEX host_updates_one_in_flight ON host_updates (host_id)
        WHERE state IN ('requested','preparing','waiting','applying','not_returned')`,
+    // Never two hosts drained for an update at once: one row at a time holds the turn, from the drain until it is restored.
+    `CREATE UNIQUE INDEX host_updates_one_draining ON host_updates ((1)) WHERE drain_at IS NOT NULL AND restored_at IS NULL`,
   ],
 ];
 
