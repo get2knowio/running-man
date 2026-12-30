@@ -5,7 +5,6 @@ import { ApiError, apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
 import ConfirmDialog from './ConfirmDialog'
 import { formatTime } from './format'
-import HowItEnded from './HowItEnded'
 import Interruption from './Interruption'
 import JobResult from './JobResult'
 import RunnerFor from './RunnerFor'
@@ -14,11 +13,10 @@ import StatusBadge from './StatusBadge'
 import { offeringShort } from './hostText'
 
 /**
- * The runners that occupy a slot, or (`recent`) the ones that have ended. Only the recent list has the "Runner
- * outcome" and "Job result" columns: a runner occupying a slot has usually not ended, and one that has ended but is
- * still listed because its cleanup did not finish says how it ended under Details.
+ * A table of runners with how each ended: the Recent runners of the home page. The runners that occupy a slot are
+ * listed under their hosts (`RunnerLines`), where one that has ended but is still listed says how it ended.
  */
-export default function RunnerList({ title, runners, empty, recent = false }: { title: string; runners: RunnerView[]; empty?: string; recent?: boolean }) {
+export default function RunnerList({ title, runners, empty }: { title: string; runners: RunnerView[]; empty?: string }) {
   const { snapshot, apply } = useAppState()
   const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
@@ -69,7 +67,7 @@ export default function RunnerList({ title, runners, empty, recent = false }: { 
         <div className="runner-wrap">
           <table className="runner-table">
             <thead>
-              <tr><th>Name</th><th>Host</th><th>For</th><th>State</th><th>Since</th>{recent && <><th>Runner outcome</th><th>Job result</th></>}<th>Details</th><th>Actions</th></tr>
+              <tr><th>Name</th><th>Host</th><th>For</th><th>State</th><th>Since</th><th>Runner outcome</th><th>Job result</th><th>Details</th><th>Actions</th></tr>
             </thead>
             <tbody>
               {runners.map((runner) => {
@@ -77,19 +75,14 @@ export default function RunnerList({ title, runners, empty, recent = false }: { 
                 const unconfirmed = containerUnconfirmed(runner)
                 return (
                   <tr key={runner.id}>
-                    <td className="mono"><Link to={`/runners/${runner.id}`}>{runner.name}</Link></td>
-                    <td className="runner-host"><span title={runner.hostName}>{runner.hostName}</span>{kindOf(runner) && <span className="runner-kind">{kindOf(runner)}</span>}</td>
-                    <td className="runner-for"><RunnerFor runner={runner} /></td>
-                    <td><StatusBadge state={runner.display} /></td>
-                    <td>{formatTime(runner.stateChangedAt)}</td>
-                    {recent && (
-                      <>
-                        <td>{runner.outcome ? OUTCOMES[runner.outcome] : '—'}</td>
-                        <td><JobResult job={runner.job} /></td>
-                      </>
-                    )}
-                    <td className={recent ? undefined : 'runner-details'}>
-                      {!recent && <HowItEnded runner={runner} />}
+                    <td className="mono" data-label="Name"><Link to={`/runners/${runner.id}`}>{runner.name}</Link></td>
+                    <td className="runner-host" data-label="Host"><span title={runner.hostName}>{runner.hostName}</span>{kindOf(runner) && <span className="runner-kind">{kindOf(runner)}</span>}</td>
+                    <td className="runner-for" data-label="For"><RunnerFor runner={runner} /></td>
+                    <td data-label="State"><StatusBadge state={runner.display} /></td>
+                    <td data-label="Since">{formatTime(runner.stateChangedAt)}</td>
+                    <td data-label="Outcome">{runner.outcome ? OUTCOMES[runner.outcome] : '—'}</td>
+                    <td data-label="Job"><JobResult job={runner.job} /></td>
+                    <td data-label="Details">
                       {runner.contactLost && <div>Contact with {runner.hostName} is lost; this may be out of date.</div>}
                       {runner.lastConfirmedAt !== null && runner.endedAt === null && runner.contactLost && (
                         <div>Last known {runner.display}, at {formatTime(runner.lastConfirmedAt)}.</div>
@@ -100,7 +93,7 @@ export default function RunnerList({ title, runners, empty, recent = false }: { 
                       {left.length > 0 && <div>Cleanup did not finish. Still there: {left.join(' and ')}.</div>}
                       {unconfirmed && <div>{CONTAINER_UNCONFIRMED}</div>}
                     </td>
-                    <td>
+                    <td data-label="Actions">
                       {runner.endedAt === null && (
                         <button
                           type="button"

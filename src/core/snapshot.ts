@@ -6,6 +6,7 @@
 import { githubPage } from "../../shared/github-url";
 import { cloudSummary, type PoolFacts } from "./cloud-view";
 import { heartbeatView } from "./heartbeat";
+import { landscapeView } from "./landscape";
 import { installationsSummary } from "./installations";
 import { heldBack, holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
@@ -348,7 +349,7 @@ function needsAction(refusal: AccessRefusal, slots: Runner[], remedy: string): s
  * not the account its App is installed on (0.8.1). It names no account: the same words go into redacted records.
  */
 export const OTHER_ACCOUNT_REMEDY =
-  "Its GitHub App is installed on another account than the repository's owner, so it cannot be given access to this repository. On the dashboard, choose repositories the App does reach, make one of them the primary repository in Settings, then stop serving this one.";
+  "Its GitHub App is installed on another account than the repository's owner, so it cannot be given access to this repository. On the dashboard, choose repositories the App does reach, keep the cloud switch in one of them (Settings), then stop serving this one.";
 
 /** What to do about a refusal for the primary repository. */
 function remedyOf(core: Core, refusal: AccessRefusal): string {
@@ -719,10 +720,14 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
   const hosts = listActiveHosts(core.db).map((host) => hostView(core, host));
   const capacities = hosts.flatMap((host) => host.offerings.flatMap((offering) => (offering.capacity ? [offering.capacity] : [])));
   const sum = (pick: (capacity: CapacityView) => number) => capacities.reduce((total, capacity) => total + pick(capacity), 0);
+  const cloud = cloudSummary(core, { hosts });
+  const runners = hosts.flatMap((host) => listSlotRunners(core.db, host.id).map((runner) => runnerView(core, runner)));
+  const targets = targetsView(core);
+  const revocation = lastRevocation(core);
   return {
     operator,
     versions: { server: VERSION },
-    lastRevocation: lastRevocation(core),
+    lastRevocation: revocation,
     github: {
       appCreated: github.created,
       connected: github.installed,
@@ -730,7 +735,7 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
       ...core.access.current(),
       installations: installationsSummary(core),
     },
-    cloud: cloudSummary(core, { hosts }),
+    cloud,
     heartbeat: heartbeatView(core, { hosts }),
     repo: settings.repo,
     settings: { runnerImage: settings.runnerImage, defaultDeploymentLabel: settings.defaultDeploymentLabel },
@@ -740,10 +745,12 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
       hostCeiling: HOST_CEILING,
       runners: { wanted: sum((c) => c.effective), idle: sum((c) => c.actual.idle), busy: sum((c) => c.actual.busy) },
     },
-    runners: hosts.flatMap((host) => listSlotRunners(core.db, host.id).map((runner) => runnerView(core, runner))),
+    runners,
     recentRunners: listEndedRunners(core.db, RECENT_LIMIT).map((runner) => runnerView(core, runner)),
-    targets: targetsView(core),
+    targets,
     notServed: notServedView(core),
+    // The whole landscape, from the very hosts, runners and targets above: the header and the lists cannot disagree.
+    landscape: landscapeView(core, { hosts, runners, targets, cloud, lastRevocation: revocation, wanted: sum((c) => c.effective) }),
   };
 }
 

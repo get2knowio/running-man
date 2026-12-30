@@ -1,7 +1,8 @@
 # running-man
 
 Keep disposable, native Linux GitHub Actions runners ready on your own machines
-from a web dashboard, for one trusted private repository.
+from a web dashboard, for the trusted private repositories you choose, of one
+GitHub account or several.
 
 Each machine you pair is a **runner host**. An Apple Silicon Mac or an ARM64
 Linux machine runs **linux/arm64** jobs in Docker; an x86-64 Linux machine runs
@@ -49,7 +50,7 @@ From 0.7.0 one Running Man serves several private repositories of several accoun
 
 ## Cloud runners and spend
 
-From 0.5.0 the dashboard can send the new jobs of the connected repository to
+From 0.5.0 the dashboard can send the new jobs of one repository (the one the cloud switch is kept in) to
 GitHub's hosted runners or to another provider's, and back, and reports what
 that cost against a budget. It does so by setting and removing one Actions
 variable that your workflows read in `runs-on`; own runners are the state in

@@ -100,6 +100,14 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.9.2
+
+Pull the new image and start it. There is no migration; going back to 0.9.1 is
+starting it again on the same data. Workers need no update. Reload the
+dashboard: the home page now shows every host, runner, account and repository
+served, and the list of waiting jobs no longer counts jobs that asked for cloud
+runners as unserved. See the operator guide.
+
 ### Upgrading to 0.9.1
 
 Pull the new image and start it. There is no migration; going back to 0.9.0 is

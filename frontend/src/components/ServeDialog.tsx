@@ -114,7 +114,7 @@ export default function ServeDialog({ onClose, request = apiFetch }: { onClose: 
                   {(repo.primary || repo.reachable === false) && (
                     <span className="note">
                       {[
-                        repo.primary ? 'primary: changed in Settings' : null,
+                        repo.primary ? 'the cloud switch is kept here: stop serving it last, or keep the switch elsewhere in Settings' : null,
                         repo.reachable !== false
                           ? null
                           : `${repo.through ? `reached through an App installed on ${repo.through}, which cannot see it` : 'not among what GitHub lists for its App now'}${repo.primary ? '' : ': untick to stop serving it'}`,
@@ -135,7 +135,7 @@ export default function ServeDialog({ onClose, request = apiFetch }: { onClose: 
           <p className="message message-info message-flush">
             {[...new Set(joining.map((target) => target.account))].join(', ')}: {joining.map((target) => target.repositories[0]!.fullName).join(', ')}{' '}
             {joining.length === 1 ? 'is' : 'are'} served on {joining.length === 1 ? 'its' : 'their'} own now. {hasGroup ? 'With what you add,' : 'If GitHub lets the App create a runner group there,'}{' '}
-            {joining.length === 1 ? 'it joins' : 'they join'} the organization’s runner group{hasGroup ? '' : ' together with what you add'}, the primary repository like any other: idle runners registered for{' '}
+            {joining.length === 1 ? 'it joins' : 'they join'} the organization’s runner group{hasGroup ? '' : ' together with what you add'}: idle runners registered for{' '}
             {joining.length === 1 ? 'that repository' : 'those repositories'} alone are exchanged for runners of the group, and a running job finishes first.
             {!hasGroup && ' If GitHub does not, each repository is served on its own and its row says why.'}
           </p>
