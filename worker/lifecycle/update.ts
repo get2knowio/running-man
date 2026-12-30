@@ -67,9 +67,11 @@ export async function installReport(io: Io, platform: Platform): Promise<Install
   const serviceThere = platform.name === "linux" ? await exists(systemPaths(io.root).unitPath) : await exists(plistPath(io.home));
   const service = install && serviceThere ? "managed" : serviceThere ? "manual" : "none";
   if (!install || current === null) return { layout: "manual", service, ...asset, selfUpdate: false, reason: "layout_not_managed" };
-  if (service !== "managed") return { layout: "managed", service, ...asset, selfUpdate: false, reason: "service_not_managed" };
-  if (!(await writable(root))) return { layout: "managed", service, ...asset, selfUpdate: false, reason: "program_not_writable" };
-  return { layout: "managed", service, ...asset, selfUpdate: true };
+  // Where it is and whose it is, as the install itself records: a line shown for this host then names them rather than assumes them.
+  const where = { root, ...(install.account ? { account: install.account } : {}) };
+  if (service !== "managed") return { layout: "managed", service, ...asset, ...where, selfUpdate: false, reason: "service_not_managed" };
+  if (!(await writable(root))) return { layout: "managed", service, ...asset, ...where, selfUpdate: false, reason: "program_not_writable" };
+  return { layout: "managed", service, ...asset, ...where, selfUpdate: true };
 }
 
 const exists = (path: string) => access(path).then(

@@ -1,6 +1,6 @@
 # Evaluation Record: a fresh Tart macOS guest per job
 
-> **Every row below is REPORTED by the operator; not verified by us.** The evaluation was carried out on the owner's Mac on 2026-12-29 following [quickstart.md](../quickstart.md) section A, and reported in the owner's words; this record restates that report and adds nothing to it. No command output was saved here. No person, organisation, host or address is named; `<node>` is a placeholder of the report.
+> **Every row below is REPORTED by the operator; not verified by us.** The evaluation was carried out on the owner's Mac on 2026-12-29 following [quickstart.md](../quickstart.md) section A, and reported in the owner's words; this record restates that report and adds nothing to it. No command output was saved here. No person, organisation, host or address is named; nothing on the operator's network is named.
 
 ## 1. Decision
 
@@ -10,7 +10,7 @@
 | Decided by | — |
 | Date | — |
 | Versions reported | macOS 27.2 (26B123) host · Tart 2.43.0 (Softnet 0.26.0 with it) · guest image `macos-tahoe-base`, macOS 26.6.2, runner 2.338.2 |
-| Still open before the launcher is built | A-16, A-17 (pending); the second half of A-03 (the owner's) |
+| Still open before the launcher is built | the second half of A-03 (the owner's); A-15 itself. A-16 and A-17 were run and are in section 4 |
 
 ## 2. What was read before the evaluation (not measurements)
 
@@ -32,22 +32,39 @@
 | A-09 | Guest footprint 8.2 GB; `ps` RSS was unreliable (10.4 GB idle, 1.6 GB working). Free memory 68 % before load, 50 % working, 42 % with two guests, at pressure level 2 (warning). Swap went from almost 0 to 2.4 GB. Docker's limit is 23.6 GiB. A compiler and hashing loop was used instead of `xcodebuild` | REPORTED by the operator; not verified by us |
 | A-10 | Hashes equal, all counts 0. The one-job runner reached "Listening for Jobs"; its registration is removed | REPORTED by the operator; not verified by us · passed |
 | A-11 | **Could not be measured, because the owner does not want the Mac put to sleep** | NOT MEASURED |
-| A-12 | Passed with the third option. From the guest, in the order default network; `--net-softnet`; plus `--net-softnet-block=@host` — the Mac by the gateway address: reached; reached; NOT reached. The Mac by its home-network address: reached; not reached; not reached. Home router, `<node>:8006`: reached; not reached; not reached. The other guest: not reached in all three. GitHub: yes; yes; only with a public DNS server set in the guest. Softnet picks a new subnet each run, so block `@host`, not a fixed address. Its set-up made the binary root-owned and setuid; running it set the DHCP lease to 600 s. No IPv6 neighbour answered | REPORTED by the operator; not verified by us · passed |
+| A-12 | Passed with the third option. From the guest, in the order default network; `--net-softnet`; plus `--net-softnet-block=@host` — the Mac by the gateway address: reached; reached; NOT reached. The Mac by its address on the local network: reached; not reached; not reached. A service on the local network: reached; not reached; not reached. The other guest: not reached in all three. GitHub: yes; yes; only with a public DNS server set in the guest. Softnet picks a new subnet each run, so block `@host`, not a fixed address. Its set-up made the binary root-owned and setuid; running it set the DHCP lease to 600 s. No IPv6 neighbour answered | REPORTED by the operator; not verified by us · passed |
 | A-13 | The guest survived its terminal closing. The `tart exec` client did not, and the loop inside the guest stopped with it. A job started this way would not survive a worker restart unless it is detached inside the guest | REPORTED by the operator; not verified by us |
 | A-14 | Done. `rm-eval-base` kept until the owner decides | REPORTED by the operator; not verified by us |
 | A-15 | The decision | **OPEN — the owner's** |
 
-## 4. Rows added after the report
+## 4. Rows added after the report: A-16 and A-17
 
-| Item | What | Variants | Status |
-| --- | --- | --- | --- |
-| A-16 | A real job with the runner detached inside the guest: a launcher reads one line from standard input, starts the runner, returns | detached by `nohup` in its own session first, a per-user launchd job second; the Mac learns the runner ended by polling for `Runner.Listener` with `tart exec`, or by the guest shutting itself down | **LIVE VALIDATION PENDING** |
-| A-17 | A guest and its job across a worker restart, with a throwaway launchd agent as the parent of `tart run` | (1) plain child + `launchctl kickstart -k`; (2) with `AbandonProcessGroup`; (3) own session and process group; (4) `bootout` / `bootstrap`; (5) `tart run` as its own transient launchd job | **LIVE VALIDATION PENDING** |
+Reported by the operator as: "PASS, with two requirements for the worker". Tart 2.43.0, Softnet 0.26.0. Seven workflow runs, one of which never got a runner. At the start: 75 % of memory free, pressure level 1, 2.4 GB of swap already in use.
+
+| Item | Reported | Status |
+| --- | --- | --- |
+| A-16 result | Two jobs green, every step, on two fresh guests | REPORTED by the operator; not verified by us · passed |
+| A-16 timings | Clone to "Listening for Jobs": 41.1 s and 35.5 s. Clone to job start: 42.5 s and 36.6 s. The launcher pipeline returned in 4.4 s and 1.0 s, including GitHub's call | REPORTED by the operator; not verified by us |
+| A-16 detaching | `perl` with `fork` and `setsid` worked first time. Its shell has parent 1 and its own process group, so `launchctl submit` was not needed | REPORTED by the operator; not verified by us |
+| A-16 configuration | Present in the runner's environment. Not in guest arguments or in the guest folders searched (home, temp, logs), nor in Mac arguments or the test logs. During the job the runner keeps `.runner`, `.credentials` and `.credentials_rsaparams`, and removes them at the end | REPORTED by the operator; not verified by us |
+| A-16 guest agent log | `/private/tmp/tart-guest-agent.log` records `tart exec` command text, but not standard input. "Never put the value in the command" | REPORTED by the operator; not verified by us |
+| A-16 (a) polling | `tart exec <guest> pgrep -f bin/Runner.Listener`: 0 while running, 1 once ended, 2 when the guest is stopped or deleted | REPORTED by the operator; not verified by us |
+| A-16 (b) guest shuts itself down | `sudo -n /sbin/shutdown -h now` after `run.sh`: no password; `tart run` exits by itself, status 0 (measured in a separate guest without a job); Softnet goes too. The job was still reported green. Afterwards: 0 registrations | REPORTED by the operator; not verified by us |
+| A-17 case 1 | Plain child, `kickstart -k`: guest dead within 5 s, with `tart run` and Softnet; job failed | REPORTED by the operator; not verified by us |
+| A-17 case 2 | `AbandonProcessGroup`, `kickstart -k`: survived, parent became 1; job green | REPORTED by the operator; not verified by us |
+| A-17 case 3 | Own session, `kickstart -k`, then `bootout` / `bootstrap` on the same guest: survived both, parent already 1; green | REPORTED by the operator; not verified by us |
+| A-17 case 4a | `AbandonProcessGroup`, `bootout` / `bootstrap`: survived; green | REPORTED by the operator; not verified by us |
+| A-17 case 4b | Own session, `bootout` of the parent that started it: survived; no job in this check | REPORTED by the operator; not verified by us |
+| A-17 case 5 | `launchctl submit`: not needed | NOT RUN |
+| A-17 survivors | The same `tart run` pid throughout, `tart list` shows running, and another process could stop and delete the guest. Softnet: a child of `tart run`, running as the normal user, never left behind | REPORTED by the operator; not verified by us |
+| A-17 lost job (case 1) | GitHub showed it running for about 10 minutes, then failed it and removed the registration by itself | REPORTED by the operator; not verified by us |
+| Requirement 1 | Start `tart run` in its own session, or set `AbandonProcessGroup`. Own session preferred, since it does not depend on the plist. After a restart, find guests again by name | REPORTED by the operator; not verified by us |
+| Requirement 2 | Add `/opt/homebrew/bin` to `PATH`. Without it, `tart run` under launchd fails with "softnet not found in PATH". Also check that the guest answers before requesting a configuration: a first try did not, and left an unused registration that was removed | REPORTED by the operator; not verified by us |
 
 ## 5. What the report changed in the design
 
-[research.md](../research.md) R15. In short: the ceiling is the constant 2 and the licence's purposes are a standing constraint; the image is the base image, Xcode out of scope; the two-minute launch ticket is kept; memory is checked by configured sizes, with this Mac as the worked example; `--net-softnet --net-softnet-block=@host` is required and DNS is set in the image; the runner is detached in the guest; no outcome is read from an exit status.
+[research.md](../research.md) R15. In short: the ceiling is the constant 2 and the licence's purposes are a standing constraint; the image is the base image, Xcode out of scope; the two-minute launch ticket is kept; memory is checked by configured sizes, with this Mac as the worked example; `--net-softnet --net-softnet-block=@host` is required and DNS is set in the image; the runner is detached in the guest with `perl` (fork, setsid) and the guest shuts itself down when it ends; `tart run` has its own session and guests are found again by name; `tart` and Softnet's directory are recorded when the offering is enabled; the guest answers before anything is claimed; no outcome is read from an exit status.
 
 ## 6. Not shown by this evaluation
 
-Sleep (A-11). A real job end to end and a worker restart (A-16, A-17, pending). The licences of the base image's contents (the owner's). The Softnet block proved by data rather than by a refused connection. Anything through the worker itself.
+Sleep (A-11). The licences of the base image's contents (the owner's). The Softnet block proved by data through the worker's own probe rather than by a refused connection. The own-session start made by the real worker rather than by the evaluation's means. Anything through the worker itself.

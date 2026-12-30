@@ -14,6 +14,7 @@ import { scrubText } from "../../shared/scrub";
 import type { HostUpdateView, UpdatePlan, UpdateRunView, WorkerView } from "../../shared/snapshot";
 import {
   byHandCommand,
+  byHandNote,
   CANNOT_UPDATE,
   LOCAL_UPDATE_ID,
   notReturnedAdvice,
@@ -42,6 +43,7 @@ import {
   listInFlight,
   listRunUpdates,
   moveUpdate,
+  owedCancel,
   patchUpdate,
   runningRun,
   shownUpdate,
@@ -53,18 +55,16 @@ import { readManifest, setupOffer, workerChecksums, type ReleaseManifest } from 
 
 /** A worker still polling this long after an instruction was sent, with nothing heard of it, did not get it. Repeating one is harmless. */
 export const UPDATE_RESEND_MS = 30_000;
-/** How often a `cancel` is offered to a worker that has not said it dropped what it staged. */
-const CANCEL_OFFERS = 5;
+/** For how long a `cancel` is offered to a worker that has not said it dropped what it fetched. After that it is left: the worker drops it at its next prepare. */
+export const CANCEL_FOR_MS = 10 * 60_000;
 
 interface Runtime {
   manifest: { path: string; value: ReleaseManifest | null } | null;
-  /** Host → the update whose staging the worker has not yet said it removed, and how often it was told. Lost on a restart: the worker drops it at its next prepare. */
-  cancels: Map<string, { update: HostUpdate; offers: number }>;
 }
 const runtimes = new WeakMap<object, Runtime>();
 const runtimeOf = (core: Core): Runtime => {
   let runtime = runtimes.get(core.sent);
-  if (!runtime) runtimes.set(core.sent, (runtime = { manifest: null, cancels: new Map() }));
+  if (!runtime) runtimes.set(core.sent, (runtime = { manifest: null }));
   return runtime;
 };
 
@@ -90,10 +90,12 @@ export function abilityOf(core: Core, host: Host): Ability {
     // The setup line with no pairing code in it: run on a paired machine it keeps the pairing and asks for none.
     const offer = manifest ? setupOffer(manifest, { token: "", workerUrl: core.config.workerUrl }) : null;
     const setupLine = offer?.available ? offer.askOnMachine : null;
-    return { able: false, reason, message: CANNOT_UPDATE[reason](VERSION), byHand: byHandCommand(reason, host.os, VERSION, setupLine) };
+    const stated = { account: install?.account, root: install?.root };
+    const note = byHandNote(reason, host.os, stated);
+    return { able: false, reason, message: `${CANNOT_UPDATE[reason](VERSION)}${note ? ` ${note}` : ""}`, byHand: byHandCommand(reason, host.os, VERSION, setupLine, stated) };
   };
+  const install = host.kind === "built_in" ? null : getInstall(core.db, host.id);
   if (host.kind === "built_in") return cannot("built_in");
-  const install = getInstall(core.db, host.id);
   if (!install) return cannot("worker_too_old");
   if (!install.selfUpdate) return cannot(install.reason ?? "layout_not_managed");
   if (!install.remoteUpdate) return cannot("not_from_dashboard");
@@ -187,8 +189,8 @@ export function cancelUpdate(core: Core, operator: string, hostId: string): void
   if (!moveUpdate(core.db, update.id, ["requested", "preparing", "waiting"], "cancelled", core.clock.now())) {
     throw new AppError(409, "too_late", "The update moved on while this was asked.");
   }
-  // A worker that was never told has nothing to drop.
-  if (update.state !== "requested") runtimeOf(core).cancels.set(hostId, { update, offers: 0 });
+  // A worker that was never told has nothing to drop. One that was is owed a `cancel`: written down, so that a server started again still tells it.
+  if (update.state !== "requested") patchUpdate(core.db, update.id, { cancelRequestedAt: core.clock.now() });
   ended(core, getUpdate(core.db, update.id)!, { by: operator });
 }
 
@@ -242,20 +244,17 @@ const instruction = (update: HostUpdate, action: UpdateInstruction["action"]): U
  * reports no runner at all, while the server's own records show none that has not ended.
  */
 export function updateCommand(core: Core, host: Host, inventory: Inventory): PollResponse | null {
-  const runtime = runtimeOf(core);
   const update = inFlightUpdate(core.db, host.id);
-  const cancel = runtime.cancels.get(host.id);
+  const cancel = owedCancel(core.db, host.id);
   if (cancel && !update) {
-    if (cancel.offers >= CANCEL_OFFERS) runtime.cancels.delete(host.id);
-    else if (!sentRecently(core, `update:${cancel.update.id}:cancel`)) {
-      cancel.offers++;
-      return instruction(cancel.update, "cancel");
-    }
+    if (core.clock.now() - cancel.cancelRequestedAt! >= CANCEL_FOR_MS) patchUpdate(core.db, cancel.id, { cancelRequestedAt: null });
+    // Only to a worker that takes the instruction; the throttle is in memory, so a server started again tells it at once.
+    else if (abilityOf(core, host).able && !sentRecently(core, `update:${cancel.id}:cancel`)) return instruction(cancel, "cancel");
     return null;
   }
   if (!update || update.sha256 === null) return null;
   // Asked again before it was told: it does not know of the other one, and what it staged for it goes at this prepare.
-  if (cancel) runtime.cancels.delete(host.id);
+  if (cancel) patchUpdate(core.db, cancel.id, { cancelRequestedAt: null });
   // Never to a worker that has not said, in this very contact, that it acts on the instruction.
   if (!abilityOf(core, host).able) return null;
   const now = core.clock.now();
@@ -333,7 +332,7 @@ export function applyUpdateEvent(core: Core, host: Host, updateId: string, event
       } else if (move(["waiting", "applying"], "failed", { code: "not_prepared" })) ended(core, after());
       return;
     case "cancelled":
-      if (runtimeOf(core).cancels.get(host.id)?.update.id === update.id) runtimeOf(core).cancels.delete(host.id);
+      if (update.cancelRequestedAt !== null) patchUpdate(core.db, update.id, { cancelRequestedAt: null });
       if (move(["requested", "preparing", "waiting"], "cancelled")) ended(core, after(), { by: "host" });
       return;
     case "confirmed":
@@ -355,7 +354,7 @@ export function stepUpdates(core: Core): void {
     }
     if ((update.state === "requested" || update.state === "preparing") && now - update.stateAt >= PREPARE_DEADLINE_MS) {
       if (moveUpdate(core.db, update.id, ["requested", "preparing"], "failed", now, { code: "prepare_timeout" })) {
-        if (update.state === "preparing") runtimeOf(core).cancels.set(update.hostId, { update, offers: 0 });
+        if (update.state === "preparing") patchUpdate(core.db, update.id, { cancelRequestedAt: now });
         ended(core, getUpdate(core.db, update.id)!);
       }
     } else if (update.state === "applying" && now - update.stateAt >= RETURN_DEADLINE_MS) {
@@ -501,7 +500,7 @@ function updateView(core: Core, host: Host, update: HostUpdate): HostUpdateView 
     since: update.stateAt,
     code: update.code,
     message,
-    advice: update.state === "not_returned" || update.code === "not_returned" ? notReturnedAdvice(host.os) : null,
+    advice: update.state === "not_returned" || update.code === "not_returned" ? notReturnedAdvice(host.os, getInstall(core.db, host.id)?.account) : null,
     hold: update.hold,
     runners: runners.length,
     waitingFor: runners.filter((runner) => runner.state === "busy").map((runner) => ({ runnerName: runner.name, jobUrl: runner.jobUrl })),

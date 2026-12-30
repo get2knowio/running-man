@@ -12,7 +12,7 @@ import type { HostView, Snapshot, UpdatePlan } from "../../shared/snapshot";
 import { PREPARE_DEADLINE_MS, REMOTE_UPDATE, RETURN_DEADLINE_MS } from "../../shared/update";
 import { VERSION } from "../../shared/version";
 import { launchGate } from "../../src/core/reconcile";
-import { UPDATE_RESEND_MS } from "../../src/core/update";
+import { CANCEL_FOR_MS, UPDATE_RESEND_MS } from "../../src/core/update";
 import { listHostEvents } from "../../src/db/host-events";
 import { getHost } from "../../src/db/hosts";
 import { bringUp, createHarness, enable, pairHost, pollMac, record, report, selectRepo, standInOf, type Harness, type StandInKind } from "../support";
@@ -21,6 +21,9 @@ import { bringUp, createHarness, enable, pairHost, pollMac, record, report, sele
 const BEHIND = "0.8.9";
 const sumOf = (asset: string) => Buffer.from(`${asset}@${VERSION}`).toString("hex").padEnd(64, "0").slice(0, 64);
 const ASSET: Record<StandInKind, string> = { mac: "running-man-worker", "linux-arm64": "running-man-worker-linux-arm64", "linux-x64": "running-man-worker-linux-x64" };
+
+/** What a worker of this release says of where it is installed and as whom. Not the setup command's defaults: nothing shown may assume those. */
+const STATED = { linux: { account: "svc-ci", root: "/srv/runner host" }, mac: { root: "/Users/ci/Library/Application Support/running-man" } };
 
 function manifest(): string {
   const file = join(mkdtempSync(join(tmpdir(), "rm-manifest-")), "SHA256SUMS");
@@ -51,7 +54,7 @@ async function fleet(specs: Spec[], options: { manifest?: boolean } = {}) {
     const stand = standInOf(spec.kind, index);
     const name = `host-${String.fromCharCode(97 + index)}`;
     const { hostId, token } = await pairHost(h, { standIn: { ...stand, workerVersion: version, description: { ...stand.description, workerVersion: version } }, name, deploymentLabel: `rm-${name}` });
-    const install = spec.install === null ? undefined : (spec.install ?? { layout: "managed", service: "managed", asset: ASSET[spec.kind], selfUpdate: true, remoteUpdate: REMOTE_UPDATE });
+    const install = spec.install === null ? undefined : (spec.install ?? { layout: "managed", service: "managed", asset: ASSET[spec.kind], selfUpdate: true, remoteUpdate: REMOTE_UPDATE, ...STATED[spec.kind === "mac" ? "mac" : "linux"] });
     hosts.push({ hostId, token, name, kind: spec.kind, install, version });
     await contact(h, hosts.at(-1)!);
   }
@@ -92,7 +95,11 @@ describe("a worker that cannot be updated from here", () => {
       { kind: "mac", version: "0.7.0", install: null },
       { kind: "linux-x64", version: "0.8.3", install: { layout: "managed", service: "managed", asset: "running-man-worker-linux-x64", selfUpdate: true } },
       { kind: "linux-arm64", install: { layout: "manual", service: "none", selfUpdate: false, reason: "layout_not_managed" } },
+      { kind: "linux-x64", install: { layout: "managed", service: "managed", asset: "running-man-worker-linux-x64", selfUpdate: false, reason: "program_not_writable", ...STATED.linux } },
+      // The same, from a worker that says neither where it is nor as whom, and one whose account is not a word a shell would take as one.
       { kind: "linux-x64", install: { layout: "managed", service: "managed", asset: "running-man-worker-linux-x64", selfUpdate: false, reason: "program_not_writable" } },
+      { kind: "linux-x64", install: { layout: "managed", service: "managed", asset: "running-man-worker-linux-x64", selfUpdate: false, reason: "program_not_writable", account: "x; rm -rf /", root: "/opt/$(reboot)" } },
+      { kind: "mac", install: { layout: "managed", service: "managed", asset: "running-man-worker", selfUpdate: false, reason: "program_not_writable", ...STATED.mac } },
     ]);
     const views = await Promise.all(hosts.map((host) => shown(h, host)));
     expect(views.map((view) => [view.worker.relation, view.worker.selfUpdate.able, view.worker.selfUpdate.able ? null : view.worker.selfUpdate.reason])).toEqual([
@@ -101,8 +108,12 @@ describe("a worker that cannot be updated from here", () => {
       ["behind", false, "not_from_dashboard"],
       ["behind", false, "layout_not_managed"],
       ["behind", false, "program_not_writable"],
+      ["behind", false, "program_not_writable"],
+      ["behind", false, "program_not_writable"],
+      ["behind", false, "program_not_writable"],
     ]);
     const line = (view: HostView) => (view.worker.selfUpdate.able ? null : view.worker.selfUpdate.byHand)!;
+    const said = (view: HostView) => (view.worker.selfUpdate as { message: string }).message;
     // A worker before 0.8.0 has no update command at all: the setup line, which keeps the pairing and holds no code.
     expect((views[0]!.worker.selfUpdate as { message: string }).message).toContain("too old to be updated from here");
     expect(line(views[0]!)).toContain(`https://github.com/get2knowio/running-man/releases/download/v${VERSION}/install.sh`);
@@ -110,10 +121,21 @@ describe("a worker that cannot be updated from here", () => {
     expect(line(views[0]!)).not.toContain("RUNNING_MAN_PAIR");
     expect(line(views[1]!)).toContain("shasum -a 256 -c -");
     // One that has the command but does not take it from here: typed once on the machine, as the worker's own user.
-    expect(line(views[2]!)).toBe(`sudo -u running-man running-man-worker update --to ${VERSION}`);
+    // A worker of 0.8.0 to 0.9.0 does not say which account that is, and none is assumed: the command alone, and the sentence says as whom.
+    expect(line(views[2]!)).toBe(`running-man-worker update --to ${VERSION}`);
+    expect(said(views[2]!)).toContain("Run it as the account the worker runs as, not as yourself");
     // One that lacks a right is given none: an administrator's one line, and no advice to loosen anything.
-    expect(line(views[4]!)).toBe("sudo chown -R running-man: /opt/running-man");
-    expect((views[4]!.worker.selfUpdate as { message: string }).message).toContain("given none");
+    // The account and the directory are the ones this host states, quoted where a shell needs it.
+    expect(line(views[4]!)).toBe("sudo chown -R svc-ci: '/srv/runner host'");
+    expect(said(views[4]!)).toContain("given none");
+    expect(said(views[4]!)).not.toContain("does not say");
+    // Stated by neither, or stated as something that is not a name and a path: no line is made up, and the sentence says what to do.
+    for (const view of [views[5]!, views[6]!]) {
+      expect(view.worker.selfUpdate).toMatchObject({ byHand: null });
+      expect(said(view)).toContain("give the directory it is installed in to the account the worker runs as");
+    }
+    expect(line(views[7]!)).toBe(`sudo chown -R "$(id -un)" '/Users/ci/Library/Application Support/running-man'`);
+    for (const view of views) expect(JSON.stringify(view.worker.selfUpdate)).not.toMatch(/running-man:|-u running-man|\/opt\/running-man|reboot|rm -rf/);
     for (const host of hosts) {
       const answered = await ask(h, host);
       const body = (await answered.json()) as { error: string; byHand: string; reason: string };
@@ -132,14 +154,14 @@ describe("a worker that cannot be updated from here", () => {
     // "Update all" has nothing it may start, and lists each with its reason.
     const plan = (await h.json(h.operator("GET", "/api/updates/plan"))) as UpdatePlan;
     expect(plan.order).toEqual([]);
-    expect(plan.skipped.map((entry) => entry.reason)).toEqual(["worker_too_old", "worker_too_old", "not_from_dashboard", "layout_not_managed", "program_not_writable"]);
+    expect(plan.skipped.map((entry) => entry.reason)).toEqual(["worker_too_old", "worker_too_old", "not_from_dashboard", "layout_not_managed", "program_not_writable", "program_not_writable", "program_not_writable", "program_not_writable"]);
     expect(await refusal(h.operator("POST", "/api/updates", { confirm: true }))).toEqual([409, "nothing_to_update"]);
   });
 
   test("a server that was not built from a release has no checksum to state, so it asks nothing and says what to run", async () => {
     const { h, hosts } = await fleet(["linux-x64"], { manifest: false });
     const view = await shown(h, hosts[0]!);
-    expect(view.worker.selfUpdate).toMatchObject({ able: false, reason: "no_checksum", byHand: `sudo -u running-man running-man-worker update --to ${VERSION}` });
+    expect(view.worker.selfUpdate).toMatchObject({ able: false, reason: "no_checksum", byHand: `sudo -u svc-ci running-man-worker update --to ${VERSION}` });
     expect(await refusal(ask(h, hosts[0]!))).toEqual([409, "cannot_update"]);
     expect((await contact(h, hosts[0]!)).command).toBe("none");
   });
@@ -346,7 +368,7 @@ describe("an update that does not go through", () => {
     const [linux, mac] = [(await shown(h, hosts[0]!)).worker.update!, (await shown(h, hosts[1]!)).worker.update!];
     expect(linux).toMatchObject({ state: "not_returned", canDismiss: true, canCancel: false });
     expect(linux.message).toContain("did not come back within 15 minutes");
-    expect(linux.advice).toContain("sudo -u running-man running-man-worker update status");
+    expect(linux.advice).toContain("as the account the worker runs as (`sudo -u svc-ci` before it): `running-man-worker update status`");
     expect(linux.advice).toContain("The previous version is kept on the machine");
     expect(mac.advice).toContain("running-man-worker service status");
     // The previous version came up again on both. Until that is known, nothing is started on either.
@@ -445,6 +467,53 @@ describe("cancelling", () => {
     h.clock.advance(UPDATE_RESEND_MS);
     expect((await contact(h, host)).command).toBe("none");
     expect((await shown(h, host)).worker.update!.state).toBe("cancelled");
+  });
+
+  test("a server started again between the cancel and the worker's next contact still tells it: what is owed is in the database", async () => {
+    const { h, hosts } = await fleet(["linux-x64"]);
+    const host = hosts[0]!;
+    await ask(h, host);
+    const { updateId } = await prepared(h, host, ["rnr_unknown"]);
+    expect((await h.operator("POST", `/api/hosts/${host.hostId}/update/cancel`)).status).toBe(200);
+    // Nothing in memory survives this: the same database, another server.
+    const again = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false, env: { RELEASE_MANIFEST: h.core.config.releaseManifest } });
+    expect(await contact(again, host)).toMatchObject({ command: "update", action: "cancel", updateId });
+    // Told again until it answers, at the pace of any instruction.
+    expect((await contact(again, host)).command).toBe("none");
+    again.clock.advance(UPDATE_RESEND_MS);
+    expect(await contact(again, host)).toMatchObject({ action: "cancel", updateId });
+    expect(await say(again, host, updateId, { type: "cancelled" })).toBe(200);
+    again.clock.advance(UPDATE_RESEND_MS);
+    expect((await contact(again, host)).command).toBe("none");
+    expect((await shown(again, host)).worker.update!.state).toBe("cancelled");
+  });
+
+  test("a new request replaces what is owed: the worker hears the new prepare, and the old cancel is not sent after it", async () => {
+    const { h, hosts } = await fleet(["linux-x64"]);
+    const host = hosts[0]!;
+    await ask(h, host);
+    await prepared(h, host, ["rnr_unknown"]);
+    await h.operator("POST", `/api/hosts/${host.hostId}/update/cancel`);
+    expect((await ask(h, host)).status).toBe(202);
+    const sent = await contact(h, host);
+    expect(sent).toMatchObject({ action: "prepare" });
+    await say(h, host, sent.updateId, { type: "prepare_failed", code: "download_failed" });
+    h.clock.advance(UPDATE_RESEND_MS);
+    expect((await contact(h, host)).command).toBe("none");
+  });
+
+  test("a worker that never says it dropped it is told for ten minutes and then left", async () => {
+    const { h, hosts } = await fleet(["linux-x64"]);
+    const host = hosts[0]!;
+    await ask(h, host);
+    await prepared(h, host, ["rnr_unknown"]);
+    await h.operator("POST", `/api/hosts/${host.hostId}/update/cancel`);
+    h.clock.advance(CANCEL_FOR_MS - 1);
+    expect(await contact(h, host)).toMatchObject({ action: "cancel" });
+    for (let round = 0; round < 3; round++) {
+      h.clock.advance(UPDATE_RESEND_MS);
+      expect((await contact(h, host)).command).toBe("none");
+    }
   });
 
   test("once the host was told to switch it is too late: it comes back or puts the previous version back by itself", async () => {

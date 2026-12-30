@@ -171,7 +171,19 @@ export function moveUpdate(
   return result.changes > 0;
 }
 
-export function patchUpdate(db: Database, id: string, patch: { phase?: UpdatePhase | null; hold?: boolean; cancelRequestedAt?: number; dismissedAt?: number; code?: string | null }): void {
+/**
+ * The ended update of a host whose worker was told to prepare and has not yet said that it dropped what it
+ * fetched: `cancel_requested_at` is set while the worker is still owed a `cancel`. Kept in the database, so
+ * that a server started again in between still tells it.
+ */
+export function owedCancel(db: Database, hostId: string): HostUpdate | null {
+  const row = db
+    .query("SELECT * FROM host_updates WHERE host_id = ? AND cancel_requested_at IS NOT NULL AND finished_at IS NOT NULL ORDER BY cancel_requested_at DESC, rowid DESC LIMIT 1")
+    .get(hostId);
+  return row ? toUpdate(row) : null;
+}
+
+export function patchUpdate(db: Database, id: string, patch: { phase?: UpdatePhase | null; hold?: boolean; cancelRequestedAt?: number | null; dismissedAt?: number; code?: string | null }): void {
   const sets: string[] = [];
   const values: Array<string | number | null> = [];
   if (patch.phase !== undefined) sets.push("phase = ?"), values.push(patch.phase);

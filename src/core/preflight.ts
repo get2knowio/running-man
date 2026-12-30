@@ -6,14 +6,14 @@ import { CHECK_RESEND_MS, classify } from "../../shared/recovery";
 import type { ChecksRequest } from "../../shared/protocol";
 import { parseIsolation } from "../../shared/isolation";
 import { parseFacts } from "../../shared/verification";
-import { appendHostEvent } from "../db/host-events";
+import { appendHostEvent, listHostEvents } from "../db/host-events";
 import { getHost, storeCheck, storeIsolation, requestCheck, type Host } from "../db/hosts";
 import { getSettings } from "../db/settings";
 import { AppError, type Core } from "./context";
 import { applyVerdict, isImageUnread, noteCheckPassed, noteUnreadImage } from "./hold";
 import { isKnown } from "../../shared/offerings";
 import { judge, offeringState, primaryOffering } from "./offerings";
-import { checkArrived, checkOf, checkOffering, noteHostOs, othersUnchecked } from "./reconcile";
+import { checkArrived, checkOf, checkOffering, methodUnable, noteHostOs, othersUnchecked } from "./reconcile";
 
 export function recordCheck(core: Core, host: Host, body: Record<string, unknown>): void {
   const { imageRef, trigger } = body as Partial<ChecksRequest>;
@@ -69,7 +69,17 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
   if (before && facts.image.id && before !== facts.image.id) {
     appendHostEvent(core.db, host.id, "image_changed", now, { from: before, to: facts.image.id });
   }
-  appendHostEvent(core.db, host.id, verdict.pass ? "check_passed" : "check_failed", now, {
+  // A kind whose launch method cannot answer fails every check the same way until it answers: that is one
+  // event when it begins, not one at every check that is asked for meanwhile.
+  const code = verdict.pass ? null : verdict.reasons[0]!.code;
+  const sameAsLast = () => {
+    const last = listHostEvents(core.db, host.id, { limit: 50 })
+      .reverse()
+      .find((event) => (event.type === "check_passed" || event.type === "check_failed") && (event.detail.offering ?? null) === (typeof named === "string" ? offering : null));
+    return last?.type === "check_failed" && last.detail.code === code && last.detail.imageId === facts.image.id;
+  };
+  const repeated = !verdict.pass && methodUnable(getHost(core.db, host.id)!, offering) && sameAsLast();
+  if (!repeated) appendHostEvent(core.db, host.id, verdict.pass ? "check_passed" : "check_failed", now, {
     imageRef,
     imageId: facts.image.id,
     ...(typeof named === "string" ? { offering } : {}),

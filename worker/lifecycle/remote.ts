@@ -13,6 +13,7 @@ import { parseUpdateInstruction, UPDATE_DETAIL_MAX, type UpdateEvent } from "../
 import { WorkerApiError } from "../client";
 import type { Io } from "../main";
 import type { Platform } from "../platform";
+import type { Secrets } from "../secrets";
 import { discardStaging, stagingDir } from "./layout";
 import { createReporter } from "./report";
 import { prepareUpdate, readUpdate, rollBack, switchUpdate, writeUpdate, type Prepared } from "./update";
@@ -23,6 +24,8 @@ export interface RemoteUpdaterDeps {
   /** Tells the server; rejects when it could not be told. */
   send: (updateId: string, event: UpdateEvent) => Promise<void>;
   log: (line: string) => void;
+  /** The launch secrets this process holds: whatever an update logs or tells the server is cleared of them first. */
+  secrets?: Pick<Secrets, "scrub" | "scrubbed">;
 }
 
 const REPORT_WITHIN_MS = 24 * 60 * 60_000;
@@ -50,7 +53,9 @@ export interface RemoteUpdater {
 const answered = (error: unknown) => error instanceof WorkerApiError && error.status >= 400 && error.status < 500 && error.status !== 401 && error.status !== 429;
 
 export function createRemoteUpdater(deps: RemoteUpdaterDeps): RemoteUpdater {
-  const { io, platform, log } = deps;
+  const { io, platform } = deps;
+  const log = (line: string) => deps.log(deps.secrets ? deps.secrets.scrub(line) : line);
+  const send = (updateId: string, event: UpdateEvent) => deps.send(updateId, deps.secrets ? deps.secrets.scrubbed(event) : event);
   let job: Job | null = null;
   let queue: Array<{ updateId: string; event: UpdateEvent }> = [];
   let flushing: Promise<void> = Promise.resolve();
@@ -65,7 +70,7 @@ export function createRemoteUpdater(deps: RemoteUpdaterDeps): RemoteUpdater {
     while (queue.length > 0) {
       const next = queue[0]!;
       try {
-        await deps.send(next.updateId, next.event);
+        await send(next.updateId, next.event);
       } catch (error) {
         if (!answered(error)) return;
       }
@@ -78,7 +83,7 @@ export function createRemoteUpdater(deps: RemoteUpdaterDeps): RemoteUpdater {
     if ((io.clocks?.wall ?? Date.now)() - (record.endedAt ?? record.switchedAt) > REPORT_WITHIN_MS) return void (await writeUpdate(io.home, { ...record, reported: true }).catch(() => {}));
     const event: UpdateEvent = record.state === "confirmed" ? { type: "confirmed", version: record.to } : { type: "rolled_back", cause: record.cause ?? "by_hand", from: record.to, to: record.from };
     try {
-      await deps.send(record.id, event);
+      await send(record.id, event);
     } catch (error) {
       if (!answered(error)) return;
     }
@@ -196,7 +201,11 @@ export function createRemoteUpdater(deps: RemoteUpdaterDeps): RemoteUpdater {
       const runners = await held();
       if (runners !== 0) {
         say(id, { type: "apply_refused", code: "busy", ...(runners === null ? {} : { runners }) });
-        log(`Update to ${version}: this machine holds ${runners ?? "an unknown number of"} runner(s). It is installed when it holds none.`);
+        log(
+          runners === null
+            ? `Update to ${version}: waiting until it can be told whether this ${platform.noun} holds a runner. What runs one kind of runner cannot be listed now, and what it held was not kept; nothing is ended on a guess. It is installed once that answers and it holds none.`
+            : `Update to ${version}: this ${platform.noun} holds ${runners} runner(s). It is installed when it holds none; none is ended for it.`
+        );
         return flush();
       }
       say(id, { type: "progress", phase: "installing" });

@@ -28,7 +28,7 @@ const card = (name: string) => screen.getByRole('heading', { name, level: 2 }).c
 const row = (name: string) => card(name).querySelector('summary') as HTMLElement
 const worker = (name: string) => within(card(name)).getByRole('group', { name: `Worker of ${name}` })
 const behind = (overrides = {}) => workerView({ version: '0.5.0', match: false, relation: 'behind', ...overrides })
-const BY_HAND = 'sudo -u running-man running-man-worker update --to 0.6.0'
+const BY_HAND = 'sudo -u svc-ci running-man-worker update --to 0.6.0'
 
 describe('a host whose worker is the server’s version', () => {
   it('says nothing about updating: no chip, no button, no section', () => {
@@ -45,7 +45,7 @@ describe('a host that is behind', () => {
     answers['POST /api/hosts/host_2/update'] = { status: 202, body: { updateId: 'upd_1', targetVersion: '0.6.0', state: 'requested', snapshot: after } }
     show(snapshot({ hosts: [linuxHost({ worker: behind() })] }))
     expect(row('rack-01').querySelector('.host-worker')).toHaveTextContent('worker 0.5.0 behind')
-    expect(worker('rack-01')).toHaveTextContent('0.5.0behindthis server is 0.6.0 · installed by the setup command')
+    expect(worker('rack-01')).toHaveTextContent('0.5.0behinda different version from this server, which is 0.6.0 · installed by the setup command')
 
     fireEvent.click(within(worker('rack-01')).getByRole('button', { name: 'Update to 0.6.0' }))
     expect(asked).toEqual([])
@@ -171,12 +171,12 @@ describe('an update under way', () => {
 describe('how an update ended', () => {
   it('a worker that did not come back: said in red, with what to look at, and a way to stop waiting', async () => {
     answers['POST /api/hosts/host_2/update/dismiss'] = { body: snapshot({ hosts: [linuxHost({ worker: behind() })] }) }
-    show(snapshot({ hosts: [linuxHost({ worker: behind({ update: updateView({ state: 'not_returned', canCancel: false, canDismiss: true, message: 'The host was told to switch to 0.6.0 and did not come back within 15 minutes.', advice: 'On the machine: `sudo -u running-man running-man-worker update status` says which version runs.' }) }) })] }))
+    show(snapshot({ hosts: [linuxHost({ worker: behind({ update: updateView({ state: 'not_returned', canCancel: false, canDismiss: true, message: 'The host was told to switch to 0.6.0 and did not come back within 15 minutes.', advice: 'On the machine: `sudo -u svc-ci running-man-worker update status` says which version runs.' }) }) })] }))
     const status = within(worker('rack-01')).getByRole('status')
     expect(status).toHaveClass('message-error')
     expect(status).toHaveTextContent('did not come back within 15 minutes')
-    expect(status).toHaveTextContent('On the machine: sudo -u running-man running-man-worker update status says which version runs.')
-    expect(status.querySelector('code')).toHaveTextContent('sudo -u running-man running-man-worker update status')
+    expect(status).toHaveTextContent('On the machine: sudo -u svc-ci running-man-worker update status says which version runs.')
+    expect(status.querySelector('code')).toHaveTextContent('sudo -u svc-ci running-man-worker update status')
     expect(row('rack-01').querySelector('.host-attention')).toHaveClass('host-attention-danger')
     expect(row('rack-01').querySelector('.host-attention')).toHaveTextContent('did not come back')
     expect(worker('rack-01').querySelector('.chip')).toHaveTextContent('no return')

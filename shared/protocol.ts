@@ -221,7 +221,15 @@ export interface InstallReport {
   reason?: "layout_not_managed" | "service_not_managed" | "program_not_writable";
   /** The version of the `update` instruction this worker acts on when a poll is answered with it (009 increment B). Absent: it acts on none, and is sent none. */
   remoteUpdate?: number;
+  /** The account the worker runs as, where its install records one (a managed Linux host). Said so that a line shown for this host names it rather than assumes it. */
+  account?: string;
+  /** The directory the program is installed in, for a managed install. */
+  root?: string;
 }
+
+/** An account name and a directory as they may be put into a line an operator copies: nothing a shell would read as more than a word. */
+const ACCOUNT_NAME = /^[a-z_][a-z0-9_-]{0,31}$/;
+const INSTALL_ROOT = /^\/[A-Za-z0-9._\/ -]{1,200}$/;
 
 const INSTALL_REASONS = ["layout_not_managed", "service_not_managed", "program_not_writable"] as const;
 
@@ -235,7 +243,18 @@ export function parseInstallReport(input: unknown): InstallReport | null {
   const reason = INSTALL_REASONS.find((known) => known === value.reason);
   const asset = typeof value.asset === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(value.asset) ? value.asset : undefined;
   const remoteUpdate = Number.isInteger(value.remoteUpdate) && (value.remoteUpdate as number) >= 1 && (value.remoteUpdate as number) <= 99 ? (value.remoteUpdate as number) : undefined;
-  return { layout: value.layout, service: value.service, selfUpdate: value.selfUpdate, ...(asset ? { asset } : {}), ...(reason ? { reason } : {}), ...(remoteUpdate ? { remoteUpdate } : {}) };
+  const account = typeof value.account === "string" && ACCOUNT_NAME.test(value.account) ? value.account : undefined;
+  const root = typeof value.root === "string" && INSTALL_ROOT.test(value.root) && !value.root.split("/").includes("..") ? value.root : undefined;
+  return {
+    layout: value.layout,
+    service: value.service,
+    selfUpdate: value.selfUpdate,
+    ...(asset ? { asset } : {}),
+    ...(reason ? { reason } : {}),
+    ...(remoteUpdate ? { remoteUpdate } : {}),
+    ...(account ? { account } : {}),
+    ...(root ? { root } : {}),
+  };
 }
 
 /** `GET /worker/v1/hello`: an authenticated request with no effect (009). */

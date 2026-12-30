@@ -14,7 +14,7 @@ import { appendRunnerEvent, listRunnerEvents } from "../db/events";
 import { getActiveHost, isInContact, listActiveHosts, setReconcileState, type Host } from "../db/hosts";
 import { appendHostEvent } from "../db/host-events";
 import { OFFLINE_WITHDRAW_MS } from "../../shared/recovery";
-import { getRunner, isTerminal, listActiveRunners, listEndedSince, transition, updateRunner, type Runner } from "../db/runners";
+import { getRunner, isTerminal, listActiveRunners, ticketText, listEndedSince, transition, updateRunner, type Runner } from "../db/runners";
 import { reposWithOpenJobs } from "../db/jobs";
 import { getSettings } from "../db/settings";
 import type { ListedRunner } from "../github/client";
@@ -212,7 +212,7 @@ export function createReconciler(core: Core) {
 
     if (runner.state === "requested" || runner.state === "verifying") {
       if (now >= runner.launchExpiresAt) {
-        failUnlaunched(core, runner.id, "launch_expired: The launch ticket was not claimed within 2 minutes.");
+        failUnlaunched(core, runner.id, `launch_expired: The launch ticket was not claimed within ${ticketText(runner)}.`);
       }
       return;
     }

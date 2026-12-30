@@ -9,6 +9,7 @@ import { evaluateNative, type Facts, type Verdict } from "../../shared/verificat
 import { getCapacity, type Capacity } from "../db/capacity";
 import type { Host } from "../db/hosts";
 import { listOfferings, type HostOffering } from "../db/offerings";
+import { countSlotRunners } from "../db/runners";
 
 export interface OfferingState {
   key: string;
@@ -16,16 +17,23 @@ export interface OfferingState {
   /** null: this release cannot verify or launch it, so nothing is ever started for it. */
   known: KnownOffering | null;
   capacity: Capacity;
+  /** How many slots its runners hold now. */
+  occupied: number;
 }
 
 /** Every offering the host has or had, in the order first reported, each with its desired state. */
-export const offeringStates = (db: Database, hostId: string): OfferingState[] =>
-  listOfferings(db, hostId).map((reported) => ({
-    key: reported.offering,
-    reported,
-    known: knownOffering(reported.offering),
-    capacity: getCapacity(db, hostId, reported.offering),
+export function offeringStates(db: Database, hostId: string): OfferingState[] {
+  const reported = listOfferings(db, hostId);
+  // One offering has the whole of the host's maximum, whatever it holds: nothing is read for it.
+  const held = reported.length > 1 ? countSlotRunners(db, hostId) : new Map<string, number>();
+  return reported.map((entry) => ({
+    key: entry.offering,
+    reported: entry,
+    known: knownOffering(entry.offering),
+    capacity: getCapacity(db, hostId, entry.offering),
+    occupied: held.get(entry.offering) ?? 0,
   }));
+}
 
 export function offeringState(db: Database, hostId: string, offering: string): OfferingState | null {
   return offeringStates(db, hostId).find((state) => state.key === offering) ?? null;
@@ -44,6 +52,7 @@ export const toDemand = (state: OfferingState): OfferingDemand => ({
   known: state.known !== null,
   offeringMax: state.reported.offeringMax,
   updatedAt: state.capacity.updatedAt,
+  occupied: state.occupied,
 });
 
 /** The most each offering of the host may hold now: its share of the host's maximum. */

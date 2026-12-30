@@ -104,14 +104,21 @@ export type CannotUpdate =
   | "asset_unknown";
 
 /** Where the managed program lives on each kind of host: said in a command, never read from a host's report. */
-const ROOTS = { linux: "/opt/running-man", darwin: "~/Library/Application\\ Support/running-man" } as const;
 
 /**
  * The one line to type on the machine for each reason. A Linux host's worker runs as a user of its own,
  * which has no administrator rights: where the worker lacks a right, the line is one its administrator types.
  */
-export function byHandCommand(reason: CannotUpdate, os: "linux" | "darwin" | null, version: string, setupLine: { linux: string; macos: string } | null): string | null {
+export function byHandCommand(
+  reason: CannotUpdate,
+  os: "linux" | "darwin" | null,
+  version: string,
+  setupLine: { linux: string; macos: string } | null,
+  /** What the host's own install report states. Nothing is assumed where it states nothing: an account or a directory is never guessed. */
+  stated: { account?: string; root?: string } = {}
+): string | null {
   const linux = os === "linux";
+  const quoted = (path: string) => (/^[A-Za-z0-9._\/-]+$/.test(path) ? path : `'${path}'`);
   switch (reason) {
     case "built_in":
       return null;
@@ -121,11 +128,14 @@ export function byHandCommand(reason: CannotUpdate, os: "linux" | "darwin" | nul
       // The setup command adopts a pairing made by hand: it installs the service and the managed layout and keeps the pairing.
       return setupLine ? (linux ? setupLine.linux : setupLine.macos) : null;
     case "program_not_writable":
-      return linux ? `sudo chown -R running-man: ${ROOTS.linux}` : `sudo chown -R "$(id -un)" ${ROOTS.darwin}`;
+      if (!stated.root) return null;
+      if (!linux) return `sudo chown -R "$(id -un)" ${quoted(stated.root)}`;
+      return stated.account ? `sudo chown -R ${stated.account}: ${quoted(stated.root)}` : null;
     case "not_from_dashboard":
     case "no_checksum":
     case "asset_unknown":
-      return linux ? `sudo -u running-man running-man-worker update --to ${version}` : `running-man-worker update --to ${version}`;
+      // On Linux the worker has an account of its own. Named when the host says which; otherwise the line is the command alone, and the sentence says as whom.
+      return linux && stated.account ? `sudo -u ${stated.account} running-man-worker update --to ${version}` : `running-man-worker update --to ${version}`;
   }
 }
 
@@ -139,6 +149,19 @@ export const CANNOT_UPDATE: Record<CannotUpdate, (version: string) => string> = 
   no_checksum: () => "This server was not built from a release, so it has no checksum to state for a worker, and without one it asks no host to update. The host can still be updated on the machine.",
   asset_unknown: () => "This server's release has no checksum for the worker this machine takes, so it cannot ask for the update. The host can still be updated on the machine.",
 };
+
+/**
+ * What is added to the sentence where the line cannot name the account or the directory, because the host's
+ * worker does not state them (one of 0.8.0 to 0.9.0 never does).
+ */
+export function byHandNote(reason: CannotUpdate, os: "linux" | "darwin" | null, stated: { account?: string; root?: string } = {}): string | null {
+  if (os !== "linux") return reason === "program_not_writable" && !stated.root ? "This worker does not say where it is installed: give that directory to the account the worker runs as." : null;
+  if (reason === "program_not_writable") return stated.account && stated.root ? null : "This worker does not say where it is installed or as which account it runs: give the directory it is installed in to the account the worker runs as.";
+  if (reason === "not_from_dashboard" || reason === "no_checksum" || reason === "asset_unknown") {
+    return stated.account ? null : "Run it as the account the worker runs as, not as yourself: this worker does not say which account that is (`sudo -u <that account>` before the command).";
+  }
+  return null;
+}
 
 /** What the dashboard says for each cause of a failure a worker or the server reports; anything else is shown as its code. */
 export const UPDATE_FAILURES: Record<string, string> = {
@@ -177,7 +200,7 @@ export const UPDATE_FAILURES: Record<string, string> = {
 export const updateFailure = (code: string | null): string => (code && UPDATE_FAILURES[code]) || (code ? `It failed: ${code.replaceAll("_", " ")}.` : "It failed.");
 
 /** What to look at on a host that did not come back. */
-export const notReturnedAdvice = (os: "linux" | "darwin" | null): string =>
+export const notReturnedAdvice = (os: "linux" | "darwin" | null, account?: string): string =>
   os === "linux"
-    ? "On the machine: `sudo -u running-man running-man-worker update status` says which version runs and why; `systemctl status running-man-worker` says whether the service is up. The previous version is kept on the machine and is put back by itself if the new one does not start."
+    ? `On the machine, as the account the worker runs as${account ? ` (\`sudo -u ${account}\` before it)` : ""}: \`running-man-worker update status\` says which version runs and why; \`systemctl status running-man-worker\` says whether the service is up. The previous version is kept on the machine and is put back by itself if the new one does not start.`
     : "On the machine: `running-man-worker update status` says which version runs and why; `running-man-worker service status` says whether the service is up. The previous version is kept on the machine and is put back by itself if the new one does not start.";

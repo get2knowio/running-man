@@ -9,6 +9,7 @@ import { confusable, hostOnlyLabels, LINUX_ARM64, registerOfferingForTest } from
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { getCapacity } from "../../src/db/capacity";
 import { getHost } from "../../src/db/hosts";
+import { listHostEvents } from "../../src/db/host-events";
 import { getRunner, listActiveRunners, listSlotRunners } from "../../src/db/runners";
 import type { HostView, Snapshot } from "../../shared/snapshot";
 import { ACME, ALICE, serve, severalAccounts } from "../targets-support";
@@ -244,6 +245,26 @@ describe("issue #59: a host launches runners for more than one offering at once"
     expect((await w.capacityOf(LINUX_ARM64)).status).toBe("idle");
   });
 
+  test("a kind that is merely unable fails its checks the same way each time: that is one host event when it begins, and one again when the result changes", async () => {
+    const w = await twoOfferings(2);
+    const { h, hostId, token } = w;
+    const failed = () => listHostEvents(h.db, hostId).filter((event) => event.type === "check_failed" && event.detail.offering === SECOND);
+    await w.pollOnce({ inventoryOk: false, unable: ["test-vm"], runners: [] });
+    // What runs it cannot be reached, and every check of it says so.
+    const facts = nativeFacts();
+    facts.image.architecture = null;
+    facts.errors = [{ check: "image", message: "the stand-in method cannot answer" }];
+    for (let round = 0; round < 5; round++) {
+      h.clock.advance(60_000);
+      expect((await checkImage(h, token, facts.image.ref!, facts, undefined, SECOND)).status).toBe(204);
+    }
+    expect(failed()).toHaveLength(1);
+    // While it can answer, each failed check is recorded as before.
+    await w.pollOnce();
+    for (let round = 0; round < 2; round++) expect((await checkImage(h, token, facts.image.ref!, facts, undefined, SECOND)).status).toBe(204);
+    expect(failed()).toHaveLength(3);
+  });
+
   test("launch failures of one offering back that offering off and no other; the other goes on being replaced", async () => {
     const w = await twoOfferings(2);
     const { h, hostId, token } = w;
@@ -330,6 +351,51 @@ describe("issue #59: a host launches runners for more than one offering at once"
     const waiting = await w.capacityOf(SECOND);
     expect(waiting.effective).toBe(0);
     expect(waiting.hold!.reason).toContain("allows 1 in all, and its other offerings have the rest");
+  });
+
+  test("raising one kind while another is still draining is accepted, and the host is never asked for more than its maximum: the rest start as the draining runners finish", async () => {
+    const w = await twoOfferings(3);
+    const { h, hostId } = w;
+    await start(h, hostId, LINUX_ARM64, 2);
+    await start(h, hostId, SECOND, 1);
+    await h.reconciler.tick();
+    await w.bringUp();
+    expect([w.of(LINUX_ARM64).length, w.of(SECOND).length]).toEqual([2, 1]);
+    const containers = [...w.of(LINUX_ARM64)];
+    for (const runner of containers) h.github.takeJob(runner.name);
+    await h.reconciler.tick();
+    // The container kind is drained with both its runners busy; the other kind is raised to the whole maximum.
+    expect((await setCapacity(h, { enabled: false }, hostId, LINUX_ARM64)).status).toBe(200);
+    expect((await setCapacity(h, { target: 3 }, hostId, SECOND)).status).toBe(200);
+    let most = w.up.length;
+    const step = async () => {
+      await w.work();
+      most = Math.max(most, w.up.length, w.slots().filter((runner) => runner.endedAt === null).length);
+    };
+    for (let round = 0; round < 6; round++) (h.clock.advance(10_000), await h.reconciler.tick(), await step());
+    // Nothing more was started: the two busy containers still hold two of the three.
+    expect(most).toBe(3);
+    expect([w.of(LINUX_ARM64).length, w.of(SECOND).length]).toEqual([2, 1]);
+    const held = await w.capacityOf(SECOND);
+    expect(held).toMatchObject({ target: 3, effective: 1, heldBack: { runners: 2, slots: 2 } });
+    // The operator is told, on that kind's card, and it is not a failure.
+    expect(held.hold!.reason).toBe("2 of the 3 asked for start as runners of two's other kinds finish: those that are no longer wanted still hold 2 of the 3 it allows in all. Nothing is ended for it.");
+    expect(held.status).not.toBe("failing");
+    expect(getCapacity(h.db, hostId, SECOND)).toMatchObject({ launchFailures: 0, holdKind: null });
+    // One container finishes its job: one more of the other kind starts, and no more.
+    h.github.completeJob(containers[0]!.name);
+    await w.end(containers[0]!, 0);
+    for (let round = 0; round < 3; round++) (h.clock.advance(10_000), await h.reconciler.tick(), await step());
+    expect([w.of(LINUX_ARM64).length, w.of(SECOND).length]).toEqual([1, 2]);
+    expect((await w.capacityOf(SECOND)).heldBack).toEqual({ runners: 1, slots: 1 });
+    h.github.completeJob(containers[1]!.name);
+    await w.end(containers[1]!, 0);
+    for (let round = 0; round < 3; round++) (h.clock.advance(10_000), await h.reconciler.tick(), await step());
+    expect([w.of(LINUX_ARM64).length, w.of(SECOND).length]).toEqual([0, 3]);
+    expect(most).toBe(3);
+    expect(await w.capacityOf(SECOND)).toMatchObject({ effective: 3, hold: null });
+    expect((await w.capacityOf(SECOND)).heldBack).toBeUndefined();
+    expect(getCapacity(h.db, hostId, SECOND)).toMatchObject({ launchFailures: 0, holdKind: null });
   });
 
   test("Drain on the host drains every offering; Resume on the host resumes those that were started, and never one that was not", async () => {
@@ -422,6 +488,17 @@ describe("issue #59: a host launches runners for more than one offering at once"
     await h.reconciler.tick();
     expect((await w.host()).offerings[1]!.capacity!.hold).toBeNull();
     expect(w.slots(SECOND).map((runner) => runner.id)).toEqual([other.id]);
+  });
+
+  test("a list that answers for no kind withdraws nothing: a kind that is not said then has not been said to be gone", async () => {
+    const w = await twoOfferings(2);
+    const { h } = w;
+    await w.pollOnce({ inventoryOk: false, runners: [], offerings: [both()[0]!] });
+    await h.reconciler.tick();
+    expect((await w.host()).offerings.map((offering) => offering.withdrawnAt)).toEqual([null, null]);
+    // Said to be gone by a host whose list can be relied on, it is withdrawn.
+    await w.pollOnce({ offerings: [both()[0]!] });
+    expect((await w.host()).offerings[1]!.withdrawnAt).not.toBeNull();
   });
 
   test("after the host has been away, runners of both offerings are recognised and kept, and each offering is checked again before anything new starts for it", async () => {

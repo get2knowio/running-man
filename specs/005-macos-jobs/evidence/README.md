@@ -9,10 +9,10 @@
 | [tart-evaluation.md](./tart-evaluation.md) — A-01 to A-14 | **REPORTED by the operator on 2026-12-29; not verified by us.** A-11 (sleep) not measured |
 | A-03, second half — licences of what the base image contains | **OPEN — the owner's** |
 | A-15 — the GO / NO-GO decision | **OPEN — the owner's. Decision: none.** |
-| A-16 — a real job, runner detached in the guest | **LIVE VALIDATION PENDING** |
-| A-17 — a guest and its job across a worker restart | **LIVE VALIDATION PENDING** |
+| A-16 — a real job, runner detached in the guest | **REPORTED by the operator on 2026-12-29; not verified by us** |
+| A-17 — a guest and its job across a worker restart | **REPORTED by the operator on 2026-12-29; not verified by us** |
 
-Until A-15 reads **GO** and A-16 and A-17 are recorded, no launcher is built. Values in the design that come from this record are marked as reported, never as measured by us.
+Until A-15 reads **GO**, no launcher is built. Values in the design that come from this record are marked as reported, never as measured by us.
 
 ## 2. Live acceptance ([quickstart.md](../quickstart.md) section C)
 
@@ -32,7 +32,7 @@ Until A-15 reads **GO** and A-16 and A-17 are recorded, no launcher is built. Va
 | C-12 | An interrupted start leaves nothing | FR-017, FR-022 | **LIVE VALIDATION PENDING** | — |
 | C-13 | The Mac's maximum lowered and raised with both kinds started | FR-006 | **LIVE VALIDATION PENDING** | — |
 | C-14 | No one-job configuration in logs, process lists or evidence | FR-002, FR-018, SC-008 | **LIVE VALIDATION PENDING** | scan output |
-| C-16 | A worker restart during a job in a guest | FR-031 | **LIVE VALIDATION PENDING** | `restart-job.json` |
+| C-16 | The real worker restarted (`kickstart -k`) during a job in a guest it started in its own session: guest and job go on, the guest is found again by name | FR-031 | **LIVE VALIDATION PENDING** | `restart-job.json` |
 | C-17 | A failed and a cancelled job recorded as GitHub says | FR-030 | **LIVE VALIDATION PENDING** | — |
 | C-15 | A workflow naming only the host's label runs on either kind | FR-011 | **LIVE VALIDATION PENDING** | — |
 

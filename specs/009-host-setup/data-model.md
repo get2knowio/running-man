@@ -73,7 +73,7 @@ Additive only. No row is changed; no host is held, started or stopped by the mig
 | `hold` | INTEGER NOT NULL DEFAULT 0 | "drain, then update": nothing new starts on the host while it waits |
 | `phase` | TEXT, null | what the worker last said it was doing: `fetching`, `verifying`, `installing`, `restarting` |
 | `sent_at` | INTEGER, null | when the instruction was last sent |
-| `cancel_requested_at` | INTEGER, null | |
+| `cancel_requested_at` | INTEGER, null | set while the worker is still owed a `cancel` for this ended update; cleared when it answers, a new update is asked for, or after ten minutes |
 | `state` | TEXT NOT NULL | `queued`, `requested`, `preparing`, `waiting`, `applying`, `not_returned`, `done`, `failed`, `rolled_back`, `cancelled`, `skipped` |
 | `code` | TEXT, null | reason of a `failed`, `rolled_back`, `skipped` |
 | `detail` | TEXT, null | at most 300 characters, scrubbed |

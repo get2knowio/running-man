@@ -55,7 +55,7 @@ describe('what the own runners did', () => {
     expect(NOW).toBeGreaterThan(0)
   })
 
-  it('adds every repository served: a total on one line, and each account and repository behind it', () => {
+  it('counts every repository served in the headline, and lists each account and repository behind it', () => {
     const line = (jobs: number, minutes: number) => ({ jobs, minutes, savingMicros: null })
     const repo = (repoId: number, repository: string, primary: boolean, jobs: number, minutes: number, served = true) => ({ ...line(jobs, minutes), repoId, repository, account: repository.split('/')[0]!, primary, served, completeSince: NOW, behindSince: null })
     const all = {
@@ -64,19 +64,43 @@ describe('what the own runners did', () => {
       total: line(46, 333),
       incomplete: true,
     }
-    render(<SavingsCard own={{ ...own, all }} repository="octo/private-repo" />)
-    const block = screen.getByLabelText('Every repository served')
-    expect(block.querySelector('p')).toHaveTextContent('Every repository served: 46 jobs, 333 minutes · not complete yet for every repository')
-    expect(within(block).getByText('By account and repository').closest('details')).not.toHaveAttribute('open')
+    // As the server sends it since 014 increment B: the headline figures are the total over every repository.
+    render(<SavingsCard own={{ ...own, jobs: 46, minutes: 333, all }} repository={null} />)
+    expect(screen.getByRole('heading')).toHaveTextContent('46 jobs, 333 minutes')
+    const lede = screen.getByText(/that ran on runners this server started/)
+    expect(lede).toHaveTextContent('Jobs of every repository served (3 counted) that ran on runners this server started, each rounded up to a whole minute.')
+    expect(lede).toHaveTextContent('Not complete yet for every repository: the figures are a lower bound.')
+    // No second line with another total, and no repository is "the" one.
+    expect(screen.queryByLabelText('Every repository served')).toBeNull()
+    expect(document.body.textContent).not.toContain('primary')
+    const block = screen.getByRole('list', { name: 'By account and repository' })
+    expect(screen.getByText('By account and repository').closest('details')).not.toHaveAttribute('open')
     expect(block).toHaveTextContent('acme: 6 jobs, 23 minutes')
     expect(block).toHaveTextContent('acme/web (no longer served): 1 job, 3 minutes')
-    expect(block).toHaveTextContent('octo/private-repo (primary): 40 jobs, 310 minutes')
-    // The heading stays the primary repository's own figure.
-    expect(screen.getByRole('heading')).toHaveTextContent('40 jobs, 310 minutes')
+    expect(block).toHaveTextContent('octo/private-repo: 40 jobs, 310 minutes')
+  })
+
+  it('says of a repository in the list that it is behind, or has not been looked at yet', () => {
+    const line = { jobs: 1, minutes: 2, savingMicros: null }
+    const all = {
+      repositories: [
+        { ...line, repoId: 1, repository: 'octo/private-repo', account: 'octo', primary: true, served: true, completeSince: NOW, behindSince: NOW },
+        { ...line, repoId: 21, repository: 'acme/api', account: 'acme', primary: false, served: true, completeSince: null, behindSince: null },
+      ],
+      accounts: [{ account: 'octo', ...line }, { account: 'acme', ...line }],
+      total: { jobs: 2, minutes: 4, savingMicros: null },
+      incomplete: true,
+    }
+    render(<SavingsCard own={{ ...own, jobs: 2, minutes: 4, all }} repository={null} />)
+    const block = screen.getByRole('list', { name: 'By account and repository' })
+    expect(block).toHaveTextContent('octo/private-repo: 1 job, 2 minutes · behind: some jobs may be missing')
+    expect(block).toHaveTextContent('acme/api: 1 job, 2 minutes · not looked at yet')
   })
 
   it('says nothing of other repositories while there is only the one', () => {
     render(<SavingsCard own={own} repository="octo/private-repo" />)
     expect(screen.queryByLabelText('Every repository served')).toBeNull()
+    expect(screen.queryByText('By account and repository')).toBeNull()
+    expect(screen.getByText(/that ran on runners this server started/)).toHaveTextContent('Jobs of octo/private-repo that ran on runners this server started')
   })
 })

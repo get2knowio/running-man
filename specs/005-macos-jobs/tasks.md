@@ -2,7 +2,7 @@
 
 > **Revised on 2026-12-29 onto hosts and offerings, and again the same day for the evaluation's report.** Increment A's boxes are ticked where the operator **reported** the row as carried out (reported, not verified by us — [evidence/tart-evaluation.md](./evidence/tart-evaluation.md)). Nothing of the product is built. Xcode is out of scope.
 
-**Order**: A before everything. B's first tasks (T020, T021) wait on A-16 and A-17; nothing of B is merged before A-15 reads GO. Then C, then D.
+**Order**: A before everything; nothing of B is merged before A-15 reads GO. A-16 and A-17 are reported, so T020 and T021 no longer wait. Then C, then D.
 
 ## Increment A — The evaluation on the owner's Mac (no product code)
 
@@ -22,19 +22,20 @@
 - [x] T014 A-14 Clean up — reported
 - [ ] T015 A-15 GO or NO-GO (**blocking**) — **the owner's, open**
 - [x] T016 The design revised for what was reported ([research R15](./research.md))
-- [ ] T017 A-16 A real job with the runner detached inside the guest (**blocking**) — **pending**
-- [ ] T018 A-17 A guest and its job across a worker restart, five variants (**blocking**) — **pending**
+- [x] T017 A-16 A real job with the runner detached inside the guest — reported: passed
+- [x] T018 A-17 A guest and its job across a worker restart — reported: passed with its own session or `AbandonProcessGroup`; case 5 not run
 
-**Checkpoint**: A-15 GO, A-16 and A-17 recorded, T003 answered. Otherwise stop.
+**Checkpoint**: A-15 GO and T003 answered. Otherwise stop.
 
 ## Increment B — The `tart-vm` method on the launch-method seam
 
 Files: `shared/offerings.ts`, `shared/macos.ts`, `src/core/offerings.ts`, `worker/methods/tart-vm.ts`, `worker/methods/tart-scripts.ts`, `worker/probe-listener.ts`, `worker/methods/index.ts`. Every test uses the recording command runner (`worker/testing.ts`) or the stand-in; no Mac is needed. The seam is `worker/method.ts`; nothing in `worker/loop.ts` or on the server is to learn the word "tart".
 
-**First, from the proof rows (these two tasks wait on A-16 and A-17):**
+**First, what A-16 and A-17 fixed:**
 
-- [ ] T020 From A-16: fix `LAUNCHER` in `worker/methods/tart-scripts.ts` as one constant text — read one line from standard input, export it for the runner only, start the supervisor detached by the way A-16 showed to work (expected: `nohup` in its own session), the supervisor running `./run.sh` and then shutting the guest down, print `started` or `failed`. Record in [research R8](./research.md) which way was shown and replace "provisional". Test: the text contains no interpolation; a snapshot test pins it
-- [ ] T021 From A-17: fix how `tart run` is started (`guestStart()` in `worker/methods/tart-vm.ts`; expected: its own session and process group, standard streams to a file under the worker's state directory that never holds a secret). Record in [research R9](./research.md) and `contracts/worker-cli.md`; if only `AbandonProcessGroup` works, the agent's definition in `worker/service.ts` changes and its test with it
+- [ ] T020 `LAUNCHER` in `worker/methods/tart-scripts.ts`, one constant text with no interpolation, as [research R8](./research.md): read one line from standard input; export it for the runner only; `perl -e` (fork, `setsid`, streams reopened, `exec`) the supervisor that runs `./run.sh` and then `sudo -n /sbin/shutdown -h now`; wait for `pgrep -f bin/Runner.Listener`; print `started` or `failed`. A snapshot test pins the text; a test that it contains no `$`-substitution of anything from outside and no value of the server's
+- [ ] T021 The command runner's `detached` option (`worker/run.ts` and the recording runner in `worker/testing.ts`): started in a new session, standard streams to a named log file, not waited for. `guestStart()` in `worker/methods/tart-vm.ts` uses it with the recorded absolute path of `tart` and `PATH` = the recorded Softnet directory then the system's. Unit test with the injected runner: the option, the exact argument list and the environment. The live proof is C-16; the fallbacks of [research R9](./research.md) are not built unless it fails
+- [ ] T021a `running-man-worker macos enable` / `disable`: resolves `tart` and the directory of `softnet` in the owner's shell, shows and records them (worker settings; no secret), refuses when either is absent with what to install; nothing is searched for at run time, and a recorded path that no longer answers makes the offering not launchable. CLI tests
 
 **The offering on the server:**
 
@@ -52,10 +53,10 @@ Files: `shared/offerings.ts`, `shared/macos.ts`, `src/core/offerings.ts`, `worke
 - [ ] T030 The guests' ledger (`running-man-<runner id>`): written before clone, removed after delete; ownership tests including a look-alike name and a guest of the owner's
 - [ ] T031 `ready`: clone (`TART_NO_AUTO_PRUNE=1`), `guestStart()` with exactly `--no-graphics --no-audio --no-clipboard --net-softnet --net-softnet-block=@host`, wait for the agent at most 90 s on the injected clock, measure inside. Tests: never answers → removed, nothing claimed, the time said; stopped midway → removed; refused → removed; "exceeds the system limit" mapped to the ceiling's reason
 - [ ] T032 `run({ jitConfig })`: `tart exec -i <vm> /bin/bash -c LAUNCHER` with the configuration on standard input; `started` → returns; `failed`, nothing, or a non-zero status → a failed start with that word. The leak test: the value appears in exactly one place — the standard input of one call — and in no argument list, environment, log line, event, ledger, file or evidence
-- [ ] T033 `wait` and `list`: a runner has ended when its guest is no longer running in `tart list`; the exit is reported as unknown, always. `job()`: `tart exec <vm> /usr/bin/pgrep -x Runner.Worker` → running / none; no answer → unknown, and unknown declines a retire. Tests for each, and that no code path reads an exit status as an outcome
+- [ ] T033 `wait` and `list`: a runner has ended when its guest is no longer running in `tart list`; the exit is reported as unknown, always. `job()`: `tart exec <vm> /usr/bin/pgrep -f bin/Runner.Worker` → 0 running, 1 none, anything else (2: the guest is stopped or gone) unknown, and unknown declines a retire. Tests for each, and that no code path reads an exit status as an outcome
 - [ ] T034 `remove`, `removeInstance`, `sweep`, `leftovers`: stop and delete; a guest with no claimed runner is removed at reconciliation; the owner's guests are reported as unrecognised and never touched
 - [ ] T035 The exact-argument-list test and the deny-list of `contracts/worker-cli.md` §2, over every call the method can make
-- [ ] T036 Register in `worker/methods/index.ts`. The real loop with this method (recorded commands) and the container method together, as `worker/two-offerings.test.ts` does with the stand-in: both started; the machine's maximum across both; the engine stopped → macOS goes on (`unable: ["docker-container"]`); `tart` failing → Linux goes on; a worker restart adopts a running guest by name and waits for it; no second registration
+- [ ] T036 Register in `worker/methods/index.ts`. The real loop with this method (recorded commands) and the container method together, as `worker/two-offerings.test.ts` does with the stand-in: both started; the machine's maximum across both; the engine stopped → macOS goes on (`unable: ["docker-container"]`); `tart` failing → Linux goes on; a worker restart adopts a running guest by name (`running-man-<runner id>`) and waits for it, deletes a stopped one and reports its end; no second registration
 - [ ] T037 [P] `protocol/host-lifecycle/` vectors for the offering's report, its facts and its declines
 - [ ] T038 [P] Frontend: the offering's card with the measured macOS and runner versions; no new component
 

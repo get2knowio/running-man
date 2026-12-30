@@ -48,7 +48,7 @@ import {
   assertExtraLabelsUsable,
   setExtraLabels,
 } from "../db/hosts";
-import { impliedOffering, replaceOfferings } from "../db/offerings";
+import { impliedOffering, listOfferings, replaceOfferings } from "../db/offerings";
 import { listDestinations } from "../db/cloud";
 import { findPairingCode, redeemPairingCode, setPairingCodeHost } from "../db/pairing";
 import { getRunner, updateRunner } from "../db/runners";
@@ -215,7 +215,11 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       return false;
     });
     const changes = core.db.transaction(() => {
-      const changed = replaceOfferings(core.db, host.id, native, now, report.unable);
+      // A list that answers for no launch method says nothing of which method is silent, so with several
+      // kinds on the host nothing is withdrawn on it: one that has not answered has not said it offers nothing.
+      const stored = listOfferings(core.db, host.id);
+      const silent = !listUsable(report.inventory) && stored.length > 1 ? stored.map((offering) => offering.method.toLowerCase()) : report.unable;
+      const changed = replaceOfferings(core.db, host.id, native, now, silent);
       markOfferingsReported(core.db, host.id, now);
       // A new offering wants nothing until the operator says so (FR-020).
       for (const offering of changed.added) ensureCapacityRow(core.db, host.id, offering, now);

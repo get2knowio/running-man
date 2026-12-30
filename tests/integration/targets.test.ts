@@ -157,8 +157,11 @@ describe("two organizations and a person's repository, from two hosts", () => {
     expect(all.total.jobs).toBe(5);
     expect(all.total.minutes).toBe(all.repositories.reduce((sum, entry) => sum + entry.minutes, 0));
     expect(all.total.minutes).toBeGreaterThan(0);
-    // The primary repository's own figures are what they were before there were others.
-    expect(spend.ownRunners.jobs).toBe(1);
+    // The headline counts every repository (014 increment B): it is the total, not one repository's part.
+    expect(spend.ownRunners.jobs).toBe(5);
+    expect(spend.ownRunners.minutes).toBe(all.total.minutes);
+    expect(spend.ownRunners.byHost.reduce((sum, line) => sum + line.jobs, 0)).toBe(5);
+    expect(spend.repository).toBeNull();
     // A job counts as run on own runners only by the runner's identity within its target, never by its labels.
     const byRunner = h.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM job_observations WHERE own_runner IS NOT NULL").get()!.n;
     expect(byRunner).toBe(5);

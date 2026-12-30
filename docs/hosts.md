@@ -115,7 +115,7 @@ switches to it and restarts. Your server sends no program and no address, and ca
   progress finishes. Then it updates, and serves again as you had set it: your capacity setting is
   not changed.
 
-You can **Cancel the update** until the host has been told to switch. After that it either comes
+You can **Cancel the update** until the host has been told to switch (the cancellation is kept in the database: a server restarted in between still tells the worker to drop what it fetched). After that it either comes
 back on the new version (**done**) or puts the previous version back by itself and says why.
 
 **If it does not come back within 15 minutes** the host says so in red, with what to look at on
@@ -134,9 +134,9 @@ the rest are left as they are.
 | The host says | Run on the machine |
 | --- | --- |
 | "too old to be updated from here" (a worker before 0.8.0 has no update command) | the setup line shown; it keeps the pairing |
-| "does not take the instruction from the dashboard yet" (a 0.8.0 to 0.9.0 worker) | `sudo -u running-man running-man-worker update --to <version>` on Linux, without `sudo -u running-man` on a Mac; once, and after that it can be updated from here |
+| "does not take the instruction from the dashboard yet" (a 0.8.0 to 0.9.0 worker) | `running-man-worker update --to <version>`, **as the account the worker runs as** (on Linux `sudo -u <that account>` before it; the setup command calls it `running-man` unless you chose otherwise). Such a worker does not say which account that is, so the dashboard does not guess. Once, and after that it can be updated from here |
 | it was installed by hand, or its service is not the one setup installs | the setup line: it moves the host to the managed install and keeps the pairing |
-| the worker may not replace its own program | `sudo chown -R running-man: /opt/running-man`. The worker is given no administrator rights and asks for none |
+| the worker may not replace its own program | the `sudo chown -R <account>: <directory>` line shown, with the account and the directory that host's worker reports; where it reports neither, the host says to give the directory it is installed in to the account the worker runs as. The worker is given no administrator rights and asks for none |
 | this server has no checksums (it was not built from a release) | `running-man-worker update --to <version>` |
 
 A host that runs a **newer** version than your server is not touched by "update all"; its own
@@ -297,6 +297,11 @@ and they are tested with a stand-in second kind.
   they are settled. The host's other kinds go on starting, replacing and
   draining. A machine that has no container engine at all still offers and
   serves its other kind.
+  A worker asked to start again for an update while one kind cannot be
+  listed counts that kind's runners as it last saw them and waits; it never
+  takes "cannot be listed" for "holds none". To start it again regardless,
+  ending what it holds, use `running-man-worker service stop` and then
+  `service start`.
 - **Recovery** asks the host what is really there once, for all its kinds
   that can answer; until it has answered nothing is started for any of them. Counts, savings and
   the runner list name the kind of every runner.

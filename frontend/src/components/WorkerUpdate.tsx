@@ -6,6 +6,7 @@ import { formatTime } from './format'
 import { hostNoun } from './hostText'
 import Modal from './Modal'
 import More from './More'
+import { typed } from './typed'
 import { underWay, updateSentence, updateTone, workerChip } from './updateText'
 
 /** A line to run on the machine, with a button that copies it. */
@@ -71,10 +72,13 @@ export default function WorkerUpdate({ host }: { host: HostView }) {
         <span className="mono">{worker.version}</span>
         {chip && <span className={`chip chip-${chip.tone}`}>{chip.text}</span>}
         <span className="note">
-          {worker.relation === 'same' ? 'the same version as this server' : `this server is ${server}`}
+          {worker.relation === 'same' ? 'the same version as this server' : `a different version from this server, which is ${server}`}
           {worker.install && ` · installed ${worker.install.layout === 'managed' ? 'by the setup command' : 'by hand'}`}
         </span>
       </p>
+      {!worker.supported && (
+        <p className="message message-warning message-flush">This worker is too old to be given anything to start. Update it to the server’s version.</p>
+      )}
       {error && <p className="message message-error message-flush" role="alert">{error}</p>}
 
       {update && (
@@ -92,7 +96,7 @@ export default function WorkerUpdate({ host }: { host: HostView }) {
               ))}
             </ul>
           )}
-          {update.advice && <p className="update-advice">{update.advice.split('`').map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part))}</p>}
+          {update.advice && <p className="update-advice">{typed(update.advice)}</p>}
           <p className="update-who">
             {update.fromVersion} → {update.targetVersion} · asked by {update.requestedBy}, {formatTime(update.requestedAt)}
             {update.runId && ' · part of an update of all hosts'}
@@ -131,7 +135,7 @@ export default function WorkerUpdate({ host }: { host: HostView }) {
       )}
       {!going && differs && !worker.selfUpdate.able && (
         <div className="update-cannot" role="note" aria-label={`Updating ${host.name}`}>
-          <p>{worker.selfUpdate.message}</p>
+          <p>{typed(worker.selfUpdate.message)}</p>
           {worker.selfUpdate.byHand && (
             <>
               <p className="note">Run this on the {noun}:</p>

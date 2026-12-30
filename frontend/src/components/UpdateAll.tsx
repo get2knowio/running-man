@@ -5,6 +5,7 @@ import { useAppState } from '../context/appStateStore'
 import { formatTime } from './format'
 import Modal from './Modal'
 import More from './More'
+import { typed } from './typed'
 import { ByHand } from './WorkerUpdate'
 
 const hostsText = (count: number) => `${count} ${count === 1 ? 'host' : 'hosts'}`
@@ -71,7 +72,7 @@ export function UpdateAllButton() {
               <ul className="plan-list plan-skipped">
                 {plan.skipped.map((entry) => (
                   <li key={entry.hostId}>
-                    <strong>{entry.name}</strong> <span className="note">· {entry.message}</span>
+                    <strong>{entry.name}</strong> <span className="note">· {typed(entry.message)}</span>
                     {entry.byHand && <ByHand line={entry.byHand} label={`Command to update ${entry.name}`} />}
                   </li>
                 ))}

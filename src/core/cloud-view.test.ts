@@ -57,7 +57,7 @@ describe("jobs nobody is picking up", () => {
     const listed = await cloud(h);
     expect(listed.unserved).toBe(1);
     expect(listed.unservedJobs).toEqual([
-      { jobId: waiting, labels: PROVIDER.labels, askedFor: `dst:${id}`, askedForName: PROVIDER.name, workflowName: "deploy", since: expect.any(Number), waitedMs: 3 * MIN, url: expect.stringContaining(`/job/${waiting}`), eligible: [], noHostOffers: false },
+      { jobId: waiting, repository: "octo/private-repo", labels: PROVIDER.labels, askedFor: `dst:${id}`, askedForName: PROVIDER.name, workflowName: "deploy", since: expect.any(Number), waitedMs: 3 * MIN, url: expect.stringContaining(`/job/${waiting}`), eligible: [], noHostOffers: false },
     ]);
     // Taken: no longer waiting.
     takeElsewhere(h, waiting);

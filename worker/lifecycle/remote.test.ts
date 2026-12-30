@@ -17,6 +17,7 @@ import { WorkerApiError, type FetchLike } from "../client";
 import { cli, pairingToken, withCode } from "../harness";
 import { EXIT, main, type Io } from "../main";
 import { PLATFORMS } from "../platform";
+import { createSecrets, REDACTED } from "../secrets";
 import { directory } from "../state";
 import { FakeMac, until } from "../testing";
 import { createRemoteUpdater } from "./remote";
@@ -149,6 +150,38 @@ describe("an update asked for by the server: what is refused", () => {
     setHeld(0);
     await handle(instruction("apply"));
     expect(readlinkSync(join(root, "current"))).toBe(`versions/${NEXT}`);
+  });
+
+  test("it cannot tell whether it holds a runner: that is not none. Nothing is installed, and it says what it waits for", async () => {
+    const { remote, handle, events, logs, root } = await host();
+    await handle(instruction("prepare"));
+    await remote.settled();
+    // What the loop answers when a kind of runner cannot be listed and what it held was not kept.
+    await remote.handle(instruction("apply"), async () => null);
+    expect(events.at(-1)).toEqual({ id: ID, type: "apply_refused", code: "busy" });
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${VERSION}`);
+    expect(logs.at(-1)).toContain("waiting until it can be told whether this host holds a runner");
+    expect(logs.at(-1)).toContain("nothing is ended on a guess");
+    // Once it can tell, and holds none, it is installed.
+    await handle(instruction("apply"));
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${NEXT}`);
+  });
+
+  test("whatever an update logs or tells the server passes the one place that clears launch secrets", async () => {
+    const { l, io, platform } = await host();
+    const secret = "one-job-configuration-0123456789abcdef";
+    const secrets = createSecrets();
+    secrets.hold(secret);
+    const sent: UpdateEvent[] = [];
+    const logged: string[] = [];
+    const remote = createRemoteUpdater({ io, platform, secrets, log: (line) => logged.push(line), send: async (_id, event) => void sent.push(event) });
+    // A record on disk and an instruction are the two ways text from elsewhere reaches what an update says.
+    writeFileSync(join(directory(l.serviceHome), "update.json"), JSON.stringify({ id: ID, from: VERSION, to: NEXT, state: "rolled_back", cause: secret, switchedAt: io.clocks!.wall(), starts: 1, endedAt: io.clocks!.wall() }));
+    await remote.flush();
+    expect(sent as unknown[]).toEqual([{ type: "rolled_back", cause: REDACTED, from: NEXT, to: VERSION }]);
+    await remote.handle({ ...instruction("prepare", { updateId: "upd_test0003" }), version: "0.0.1" }, async () => 0);
+    await remote.settled();
+    expect(JSON.stringify([sent, logged])).not.toContain(secret.slice(0, 16));
   });
 
   test("a worker that is the release's but not the one the server was built with", async () => {
@@ -341,6 +374,8 @@ describe("the running service and the server, end to end over the wire", () => {
   test("the worker says it takes the instruction; asked, it fetches, checks, waits for nothing, switches, and ends to be started again", async () => {
     const { h, l, run, wire, asked, ask, root, credential } = await serving();
     expect(wire.find((entry) => entry.path.endsWith("/poll"))!.body.install).toMatchObject({ layout: "managed", service: "managed", selfUpdate: true, remoteUpdate: REMOTE_UPDATE, asset: "running-man-worker-linux-x64" });
+    // Where it is installed and as whom, as its own install records: what a line shown for this host then names.
+    expect(wire.find((entry) => entry.path.endsWith("/poll"))!.body.install).toMatchObject({ account: [...l.machine.accounts.keys()][0], root: join(l.root, "opt/running-man") });
     const update = ask();
     h.core.bus.publish();
     expect(await run).toBe(EXIT_RESTART);

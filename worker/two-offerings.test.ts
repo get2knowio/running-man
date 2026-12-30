@@ -14,6 +14,10 @@ import { VERSION } from "../shared/version";
 import { launchGate } from "../src/core/reconcile";
 import { cli, pairingToken, withCode } from "./harness";
 import { EXIT, main } from "./main";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { journalPath } from "./journal";
+import { heldPath } from "./state";
 import { ENGINE_EVERY_MS } from "./loop";
 import { METHODS } from "./methods";
 import { FakeMac, until } from "./testing";
@@ -30,7 +34,7 @@ afterAll(() => unregister());
 const setCapacity = (h: Harness, offering: string, body: { enabled?: boolean; target?: number }) => h.operator("PUT", capacityPath(h, soleHost(h.db)!.id, offering), body);
 
 /** A Mac paired and running the loop with both methods, the machine's limit set, and both offerings checked. */
-async function running(limit = 2, prepare: (fake: FakeMethod, mac: FakeMac) => void = () => {}, options: { settle?: boolean } = {}) {
+async function running(limit = 2, prepare: (fake: FakeMethod, mac: FakeMac) => void = () => {}, options: { settle?: boolean; home?: (home: string) => void } = {}) {
   const h: Harness = createHarness({ pollHoldMs: 30 });
   await selectRepo(h);
   const mac = new FakeMac();
@@ -40,14 +44,18 @@ async function running(limit = 2, prepare: (fake: FakeMethod, mac: FakeMac) => v
   c.io.methods = [...METHODS, fake.factory];
   expect(await main(["pair"], withCode(c.io, await pairingToken(h)))).toBe(EXIT.ok);
   expect(await main(["limit", String(limit)], c.io)).toBe(EXIT.ok);
+  options.home?.(c.io.home);
   const polls: Array<Record<string, any>> = [];
   const checks: Array<Record<string, any>> = [];
   const events: Array<{ runnerId: string; body: Record<string, any> }> = [];
   const forward = c.io.fetch!;
+  const net = { withholdEvents: false };
   c.io.fetch = (url, init) => {
     const path = new URL(url).pathname;
     if (path.endsWith("/poll")) polls.push(JSON.parse(String(init.body)));
     if (path.endsWith("/checks")) checks.push(JSON.parse(String(init.body)));
+    // Reports kept from the server, so that what the journal holds meanwhile can be read.
+    if (path.endsWith("/events") && net.withholdEvents) return Promise.reject(new Error("no route to the server"));
     if (path.endsWith("/events")) events.push({ runnerId: path.split("/").at(-2)!, body: JSON.parse(String(init.body)) });
     return forward(url, init);
   };
@@ -61,7 +69,7 @@ async function running(limit = 2, prepare: (fake: FakeMethod, mac: FakeMac) => v
   const online = () => {
     for (const runner of listSlotRunners(h.db, hostId())) if (runner.state === "starting") h.github.goOnline(runner.name);
   };
-  return { h, c, mac, fake, polls, checks, events, hostId, view, tick, online, finish: async () => (c.stop.abort(), done) };
+  return { h, c, mac, fake, net, polls, checks, events, hostId, view, tick, online, finish: async () => (c.stop.abort(), done) };
 }
 
 describe("issue #59 on the worker: two launch methods in one run loop", () => {
@@ -144,6 +152,37 @@ describe("issue #59 on the worker: two launch methods in one run loop", () => {
     await until(async () => (await w.tick(), getCapacity(h.db, w.hostId(), SECOND).launchFailures >= 1));
     expect(getCapacity(h.db, w.hostId(), LINUX_ARM64)).toMatchObject({ launchFailures: 0, holdKind: null });
     expect(mac.containers.size).toBe(1);
+    await w.finish();
+  });
+
+  test.each([
+    ["run", (fake: FakeMethod): void => void (fake.throwRun = "could not write to the guest")],
+    ["prepare", (fake: FakeMethod): void => void (fake.throwPrepare = "the guest's disk could not be made")],
+  ] as const)("a method whose %s throws: the start is reported as failed, what it made is cleaned up, and the launch secret is in no log, report or journal", async (step, arrange) => {
+    const w = await running(2, arrange);
+    const { h, fake, c } = w;
+    w.net.withholdEvents = true;
+    expect((await setCapacity(h, SECOND, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), h.github.jitCalls.length === 1 && c.output().includes("Cleanup complete.")));
+    const secret = `fake-jit-config-for-${h.github.jitCalls[0]!.name}`;
+    const kept = () => readFileSync(journalPath(c.io.home), "utf8");
+    await until(() => kept().includes('"cleanup"'));
+    const journal = kept();
+    expect(journal).toContain("start_failed");
+    expect(journal).not.toContain(secret);
+    expect(journal).not.toContain(secret.slice(2, 26));
+    w.net.withholdEvents = false;
+    await until(async () => (await w.tick(), w.events.some((event) => event.body.type === "cleanup")));
+    const failed = w.events.find((event) => event.body.type === "start_failed")!;
+    expect(failed.body.reason).toBe(step === "run" ? "could not write to the guest: [redacted] | [redacted]" : "the guest's disk could not be made");
+    expect(w.events.find((event) => event.body.type === "cleanup")!.body).toMatchObject({ containerRemoved: true });
+    for (const text of [c.output(), JSON.stringify(w.events), JSON.stringify(w.polls)]) {
+      expect(text).not.toContain(secret);
+      expect(text).not.toContain(secret.slice(2, 26));
+    }
+    if (step === "run") expect(fake.starts[0]!.jitConfig).toBe(secret);
+    // The server has its answer at once: the runner is ended and the failure counted, not left to a timeout.
+    await until(async () => (await w.tick(), getCapacity(h.db, w.hostId(), SECOND).launchFailures >= 1));
     await w.finish();
   });
 
@@ -244,6 +283,8 @@ describe("issue #59 on the worker: two launch methods in one run loop", () => {
     // The other kind's runners are still listed, whole.
     expect(new Set(w.polls.at(-1)!.runners.map((entry: any) => entry.runnerId))).toEqual(new Set([busy!.id, idle!.id]));
     await until(async () => (await w.tick(), soleHost(h.db)!.reconcileState === "complete" && soleHost(h.db)!.inventory?.unable?.[0] === "docker-container"));
+    // The stop itself has been told to the server, once.
+    await until(() => w.c.output().includes("docker-container: cannot be listed now") && w.c.output().split("Reconciled with the server.").length - 1 >= 2);
     for (let round = 0; round < 3; round++) (h.clock.advance(1000), await w.tick());
     // Both go on. The container kind's runner is neither forgotten nor declared gone: it shows as it was last known.
     const states = () => Object.fromEntries(listSlotRunners(h.db, w.hostId()).map((r) => [r.id, r.state]));
@@ -280,6 +321,66 @@ describe("issue #59 on the worker: two launch methods in one run loop", () => {
     expect(fake.instances.size).toBe(2);
     const names = [...h.github.runners.values()].map((r: any) => r.name);
     expect(new Set(names).size).toBe(names.length);
+    await w.finish();
+  });
+
+  test("a finished container runner is cleaned up and said to be, while the other kind's method is silent", async () => {
+    const w = await running(2);
+    const { h, mac, fake } = w;
+    expect((await setCapacity(h, LINUX_ARM64, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), w.online(), mac.containers.size === 1));
+    await w.tick();
+    const [docker] = listSlotRunners(h.db, w.hostId(), LINUX_ARM64);
+    fake.listable = false;
+    await until(() => w.polls.at(-1)!.unable?.includes(TEST_METHOD) === true);
+    // Its job done, the container ends as an ephemeral runner's does.
+    h.github.takeJob(docker!.name);
+    await w.tick();
+    h.github.completeJob(docker!.name);
+    mac.exitRunner(0);
+    await until(() => w.events.some((event) => event.runnerId === docker!.id && event.body.type === "cleanup"));
+    expect(w.events.find((event) => event.runnerId === docker!.id && event.body.type === "cleanup")!.body).toEqual({ type: "cleanup", containerRemoved: true });
+    expect(w.c.output()).not.toContain("Cleanup incomplete");
+    await w.finish();
+  });
+
+  test("a method that comes and goes between looks is not chased with a reconciliation at every change; one that stays changed is reconciled once", async () => {
+    const w = await running(2);
+    const { fake } = w;
+    const reconciled = () => w.c.output().split("Reconciled with the server.").length - 1;
+    const before = reconciled();
+    // It flips at every poll the worker sends, forty times over.
+    const flips = w.polls.length + 40;
+    let seen = w.polls.length;
+    await until(() => {
+      if (w.polls.length > seen) {
+        seen = w.polls.length;
+        fake.listable = !fake.listable;
+      }
+      return w.polls.length >= flips;
+    });
+    expect(reconciled()).toBe(before);
+    // Then it stays silent: that is told once.
+    fake.listable = false;
+    await until(() => reconciled() === before + 1);
+    const settled = w.polls.length;
+    await until(() => w.polls.length >= settled + 8);
+    expect(reconciled()).toBe(before + 1);
+    await w.finish();
+  });
+
+  test("what a silent method held is remembered by the next process: its runner still counts towards the machine's maximum after a restart of the worker", async () => {
+    // An earlier process of this worker saw one runner of the other kind; this one starts while that kind cannot be listed.
+    const earlier = "rnr_heldByAnEarlier1";
+    const w = await running(1, (fake) => (fake.listable = false), { settle: false, home: (home) => (mkdirSync(dirname(heldPath(home)), { recursive: true }), writeFileSync(heldPath(home), JSON.stringify({ [TEST_METHOD]: [earlier] }), { mode: 0o600 })) });
+    const { h } = w;
+    await until(() => soleHost(h.db)!.offeringsReportedAt !== null && launchGate(h.core, soleHost(h.db)!, LINUX_ARM64) === null);
+    expect((await setCapacity(h, LINUX_ARM64, { enabled: true, target: 1 })).status).toBe(200);
+    // The machine allows one runner, and the one it cannot see now is still that one: the container is declined.
+    await until(async () => (await w.tick(), w.events.some((event) => event.body.type === "declined")));
+    expect(w.events.find((event) => event.body.type === "declined")!.body).toMatchObject({ reason: "local_limit" });
+    expect(w.mac.containers.size).toBe(0);
+    expect(h.github.jitCalls).toHaveLength(0);
     await w.finish();
   });
 

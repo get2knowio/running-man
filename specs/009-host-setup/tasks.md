@@ -237,7 +237,7 @@ What the review left open, as design questions for the owner, is in the review's
 > - The checksum comes from the `release/SHA256SUMS` the server's image already carries. No new secret, no request to github.com by the server.
 > - Waiting for runners does not hold the host by default ("update when idle"); "drain, then update" does, and "update all" always does. `POST /api/hosts/:id/update/hold` and the `progress` event are additions.
 > - Tests are where the behaviour is: `tests/integration/update.test.ts` (server), `worker/lifecycle/remote.test.ts` (worker, and the loop end to end), `frontend/src/components/WorkerUpdate.test.tsx` (card, dialog, banner). There is no separate `src/core/update.test.ts`, `src/db/updates.test.ts`, `UpdateAllDialog.test.tsx` or `UpdateRunBanner.test.tsx` (T060, T062, T075 stay open as named).
-> - **Not built**: `all_at_once` (T073's second half); the acceptance report's section 3 (T080); a live run (T081 — nothing has run on a real host); verification of the build attestation on the host (not in increment A either); a cancel that survives a server restart between the operator's click and the worker's next poll (the wish is in memory; the update itself is already `cancelled` in the database and never applied).
+> - **Not built**: `all_at_once` (T073's second half); the acceptance report's section 3 (T080); a live run (T081 — nothing has run on a real host); verification of the build attestation on the host (not in increment A either).
 
 ## Phase 9: Setup and Foundational
 

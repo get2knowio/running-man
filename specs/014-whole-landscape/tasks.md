@@ -1,0 +1,154 @@
+# Tasks: The Whole Landscape
+
+**Input**: [spec.md](./spec.md), [plan.md](./plan.md), [research.md](./research.md), [data-model.md](./data-model.md), [contracts/](./contracts/), [quickstart.md](./quickstart.md), [mockups/home.html](./mockups/home.html).
+
+**Status**: design only. Every box is unchecked. Each increment is a release on its own and is re-planned in detail when it starts; the ten decisions in spec.md (Clarifications) are the owner's to confirm first, and the first two gate increment A.
+
+**Conventions**: tests beside the code (`foo.test.ts`) except integration tests; dependencies injected, no `mock.module`, no sleeps; no platform named in product or tests; deferred work goes to the list at the end, never into a TODO. No migration number is written down: "the next free".
+
+---
+
+# Increment A — the home page is the landscape (no migration)
+
+## Phase 1: Setup
+
+- [ ] T001 Owner confirms decisions 1, 2, 6, 9 and 10 of spec.md, or changes them
+- [ ] T002 Confirm the starting point: version, `SCHEMA_VERSION`, whether the Activity panel and several kinds per host have merged; `bun tsc --noEmit && bun test` green
+- [ ] T003 Set the release version
+
+## Phase 2: The server says what the page needs (US1, US2)
+
+- [ ] T004 [P] `src/db/jobs.ts`: running now on own runners, and served today, per repository; tests beside
+- [ ] T005 [P] `shared/snapshot.ts`: `landscape` and the runner additions of contracts/snapshot.md
+- [ ] T006 `src/core/landscape.ts`: senders (accounts, how each reaches the pool, App, targets, hosts), repository activity, "no host offers it", totals; unit tests for an organization group, an organization served one by one, a personal account, a row that is removing
+- [ ] T007 `src/core/landscape.ts`: attention, most pressing first: hosts out of contact or held, accounts and repositories in trouble, jobs no host offers, the last revocation; tests
+- [ ] T008 `src/core/snapshot.ts`: `landscape`; each runner's kind and job repository; snapshot test with the fixture of quickstart.md
+- [ ] T009 `src/routes/api.ts`: the first repository through `PUT /api/served-repositories`; `primary` no longer sent by `/github/repos` and `/github/apps`; error texts without "primary"; route tests, including a new database (A-10)
+
+## Phase 3: The page (US1–US5)
+
+- [ ] T010 [P] `frontend/src/index.css`: the rules of the mock-up (`.land`, `.panel`, `.pool-host`, `.runner-line`, `.src-*`, `.tiles`, `.attention`, `.scope`), with its two breakpoints
+- [ ] T011 [P] `ScopeSelect`: everything, account, repository; in the address; remembered; falls back and says so; absent with one repository; tests
+- [ ] T012 [P] `AttentionStrip`; tests for none, one, several
+- [ ] T013 `PoolList`: host rows with the existing expandable body, runner lines beneath, grouped by kind when a host has several; filtered by scope with "N other runners not shown"; tests
+- [ ] T014 `SenderList`: account blocks, the group's runners once, a line per repository, trouble and fallback lines; the row actions of `TargetList` (pause, minimum and maximum, put the group back, move to a group, choose repositories) kept; tests
+- [ ] T015 Pointing and focus mark the counterpart in the other list (FR-007); keyboard reachable; tests
+- [ ] T016 `RollupTiles`: spend, cloud minutes, own-runner minutes, where new jobs go, from what the snapshot has in A; the tile for the switch names the one repository it acts on and says the others are not covered yet (FR-017), and opens today's Cloud and Availability cards in place
+- [ ] T017 `Dashboard.tsx`: header without a repository, metric rail with jobs waiting, strip, Activity panel's place, the two lists, tiles, recent runners; the right-hand column and `ConnectionCard` removed
+- [ ] T018 One repository: no selector, no breakdowns, no "of 1" (US5); tests
+- [ ] T019 390 pixels: every figure without sideways scrolling; a screenshot check for the three cases
+
+## Phase 4: No "primary" (US6)
+
+- [ ] T020 `Settings.tsx`: remove the "Primary repository" section and its anchor; the lock that needed it follows "nothing is served"
+- [ ] T021 [P] `TargetList`/`SenderList`, `ServeDialog`, `InstallationsSection`, `SavingsCard`, `SpendTable`, `CloudCard`, `AvailabilityCard`, `HeartbeatSettings`: no "primary"; where one repository is still acted on, its name and "the others are not covered yet"
+- [ ] T022 A test that fails when the built page, the API's error texts or the guides contain "primary repository" outside the upgrade notes
+
+## Phase 5: Documents, acceptance
+
+- [ ] T023 [P] `docs/several-repositories.md`, `docs/operator-guide.md` (upgrade notes: what changed on the page, that nothing changed in what is served), `README.md`
+- [ ] T024 Stand-in acceptance A-1 to A-13; screenshots at 1440 and 390 for one, three and ten repositories, looked at
+- [ ] T025 Live checks L-A1, L-A2 on the lab, redacted; `bun scripts/scan-evidence.ts`
+- [ ] T026 Independent review; release
+
+---
+
+# Increment B — count everything (no migration)
+
+- [ ] T030 Owner confirms decision 5 (the figure may rise on upgrade) — not asked in this build; the rise is recorded and switches nothing (T033)
+- [x] T031 `src/core/cloud-view.ts`: waiting, unserved and unrouted jobs and their warnings over every served repository; each job names its repository; tests
+  - Built: `waitingByRepository` uses the same rule as the accounts table (`waitingSelfHosted` in `demand.ts`). "Jobs the switch did not route" and the `cloud_would_help` hint stay with the switch's repository: `routed` is told for its jobs only, until increment C.
+- [x] T032 `src/core/spend.ts`: the estimate over every served repository, per repository beneath; own-runner headline and by host over every repository; incomplete when any is behind; tests
+  - Built: `SpendView.missing` names what is not in a total (`observation_behind`, `not_observed_yet`, `account_not_read`); the total is `incomplete` while it lists anything. Which account GitHub's figures are read for is unchanged (increment D), and an estimate is still never added to a reported figure.
+- [x] T033 `counting_widened` written once; no switch-back by the upgrade; test with a threshold crossed by the wider figure (B-4)
+- [x] T034 [P] Observation and request counts per repository and installation in `GET /api/cloud`
+- [x] T035 [P] Unrecognised registrations, and the status of a revoked host's registrations, from every place (`snapshot.ts`); tests
+- [x] T036 [P] `evidence.ts`: a run's link from the repository its job was found in
+- [x] T037 Frontend: `AvailabilityCard`, `UnservedJobs`, `SpendTable`, `SavingsCard`, `Spend`; texts "of every repository served"
+- [x] T038 The run of research.md R1 as an integration test (B-1 to B-3): `tests/integration/whole-landscape.test.ts`, `tests/landscape-support.ts`
+- [ ] T039 Guides (`docs/cloud-runners.md` spend chapter), release notes saying the figure can rise; acceptance B-1 to B-6; review; release
+  - Done: the guides (`docs/cloud-runners.md` "What is counted", `docs/several-repositories.md`, `docs/operator-guide.md`); B-1 to B-6 as stand-in tests and one run of the real server against the in-memory GitHub at 1440 and 390, with a one-repository differential against 0.8.3.
+  - Open: release notes and the version (another change holds the next release), independent review, the release itself.
+  - The cloud tick also runs with no first repository connected while others are served (research E1): it observes and counts, and reads or writes nothing of the switch.
+
+---
+
+# Increment C — the cloud switch for everything (one migration, the next free)
+
+- [ ] T040 Owner confirms decisions 3 and 7; live checks C-L1 to C-L3 done, or C is planned with the per-repository way only
+- [ ] T041 Migration: `switch_places`; `cloud_events.place_id`, `repo_id`; the first repository's place filled from `cloud_settings`; upgrade and roll-back tests
+- [ ] T042 [P] GitHub port and the in-memory GitHub: organization variables (get, set with selected repositories, delete, access); a repository variable wins
+- [ ] T043 `cloud-switch.ts` per place: read, record, pending, changed outside; every rule of 006 holds per place; tests carried over per place
+- [ ] T044 Repository state derived from its places; overrides; "set in the repository, not by Running Man"; adopt on request only
+- [ ] T045 Scope on switch and switch-back: the smallest set of writes, each read back, outcomes per place; one failure hides nothing; tests
+- [ ] T046 Switch-back time and budget action per place, each overdue on its own (`cloud-guards.ts`)
+- [ ] T047 The organization variable kept in step with the group's repositories; the move from one by one offered, never done by itself; the permission shown in Settings as for runner groups
+- [ ] T048 `job-observer.ts`: routed told for every repository from its own readings
+- [ ] T049 Removing a repository whose switch is on a destination needs confirmation
+- [ ] T050 `Cloud` page: per account and repository; switch dialog with scope; waiting and unrouted jobs; the home tile becomes the roll-up; `CloudCard` and `AvailabilityCard` leave the home page
+- [ ] T051 `docs/cloud-runners.md`: the routing guide for workflow authors (one line, never changed); the permission; overrides
+- [ ] T052 Cloud evidence per place; acceptance C-1 to C-10; review; release
+
+---
+
+# Increment D — spend and budgets per account (one migration, the next free)
+
+- [ ] T060 Owner confirms decision 4
+- [ ] T061 Migration: `billing_accounts`; `usage_readings.account_login`; the first account filled from `cloud_settings`; upgrade and roll-back tests
+- [ ] T062 `github-billing.ts` and `readUsage` per account, each charged to its installation; a token per account, sealed, tried once
+- [ ] T063 Figures per account and destination; overall as their sum; incomplete, never zero; tests
+- [ ] T064 Budgets per account; `account:<login>` marks; the action acts on that account's repositories only
+- [ ] T065 Routes of contracts/operator-api.md (D); the deprecated one kept for a release
+- [ ] T066 Spend page: overall, by account, by repository, with scope; Settings: usage source and budget per account
+- [ ] T067 Guides; acceptance D-1 to D-5; live D-L1; review; release
+
+---
+
+# Increment E — heartbeat per repository (no migration)
+
+- [ ] T070 Owner confirms decision 8
+- [ ] T071 `db/heartbeat.ts`: the newest setting per repository; `core/heartbeat.ts`: state per repository; idle runner of that repository's target; its installation's allowance; tests
+- [ ] T072 Routes take a repository; `GET /api/cloud` lists heartbeats; snapshot roll-up
+- [ ] T073 Cloud page: the list; Settings: per repository; `docs/availability-heartbeat.md`; acceptance E-1 to E-3; review; release
+
+---
+
+# Increment F — the first repository like any other (no migration)
+
+- [ ] T080 One path for every target: `isPrimaryTarget`, `isSingle`, `core.access`, `core.listing`, `core.requests`, the cursors in `cloud_settings`; single mode's suites pass unchanged
+- [ ] T081 `cloudTick` runs for whatever is served
+- [ ] T082 Any repository removable, the first and the last; the pointer kept filled with the longest-served one
+- [ ] T083 Deprecated fields and `PUT /api/github/repo` removed; credentials take an installation always
+- [ ] T084 Guides; acceptance F-1 to F-3; review; release
+
+---
+
+## Dependencies
+
+- A needs nothing. B needs nothing and can ship before or after A; A first, because it is what was asked for.
+- C, D and E each need B (they replace figures B made whole) and are independent of each other. C before D, because the budget action of D acts through the switch of C.
+- F needs C, D and E.
+
+## Deferred work (to be filed as GitHub issues, never as TODOs)
+
+1. Let the Activity panel's runners and jobs-waiting charts follow "Show" (account or repository). CPU and memory stay per host.
+2. Fold quiet repositories to one line per account above twenty repositories.
+3. A page per account or repository with its history (010's deferred item 15 covers the target's events).
+4. Show which hosts *could* take a waiting job per kind when targets can be limited to chosen hosts (with 010 increment D).
+5. A minimum of runners per repository inside a group is not possible at GitHub; say so where an operator looks for it.
+6. An organization variable for an organization served one by one for want of a runner group.
+7. A provider's usage per account, once a provider's interface is verified (issue #52).
+8. Currencies and billing periods per account (issue #53).
+9. "Served today" over a chosen range, and a per-repository sparkline, from the Activity panel's store.
+10. Remove the unused columns of `settings` and the reading columns of `cloud_settings` once no supported release reads them.
+11. Enterprise-level variables.
+12. (from increment B) A place where no runner of ours is registered is not listed, so a look-alike registration there is not seen; and when a place's listing fails, its look-alikes drop out of the count without the count saying it is partial.
+13. (from increment B) With one repository served, a "behind" observation still does not mark the spend total incomplete (it is said beside the estimate, as in 0.8.3). Decide whether one repository should follow the rule of several.
+14. (from increment B) The Availability card repeats the same "no host offers this" explanation under each waiting job; with many repositories, group the jobs by what they asked for.
+15. (from increment B) The Spend page's budget line does not say that the budget action is held after counting widened; the dashboard's warning and the change record do.
+16. (from increment B) At 390 wide the Spend table's Detail column runs off the card (so it did in 0.8.3); the per-repository list makes it longer.
+
+## Notes
+
+- 010's tasks T050 to T055 and its deferred item 17 are replaced by increments B to F here.
+- Issues that this feature answers in part: #47 (organization-wide cloud switch) by C; #48 by A and B; #54 (GitHub's own budgets) is not touched.

@@ -49,6 +49,8 @@ Authenticated with the host credential. For removal (`X1`, `X2`).
   "asset": "running-man-worker-linux-x64-baseline",   // which release asset this machine takes, as measured
   "selfUpdate": true,                     // this worker can replace itself (`update`)
   "remoteUpdate": 1,                      // as built, increment B: it takes the `update` answer below. Sent only with selfUpdate true on a managed install
+  "account": "running-man",               // as built, increment B: the account the install records (a managed Linux host); `^[a-z_][a-z0-9_-]{0,31}$`, else dropped
+  "root": "/opt/running-man",             // as built, increment B: the directory of a managed install; a plain absolute path, else dropped
   "reason": "layout_not_managed" | "service_not_managed" | "program_not_writable"   // present when selfUpdate is false
 }
 ```
@@ -99,6 +101,9 @@ The worker calls it from 0.8.0; the route exists from increment B. Repeated unti
 - `update` is sent only to a host whose latest poll carried `install.selfUpdate: true` and `install.remoteUpdate: 1`, whose asset the manifest lists.
 - `apply` is sent only when the poll being answered reports no runner at all (`runners` empty and `inventoryOk` true) and the server's records show none that has not ended.
 - **Waiting does not hold by itself.** After `prepared` the host goes on serving ("update when idle") until the operator asks for "drain, then update" (`hold`), which an "update all" always does. While an update holds, or is `applying` or `not_returned`, the host is given no `start` (launch gate `updating`) and its idle runners are withdrawn with the existing `retire` (reason `host_updating`). A runner with a job is never told anything. The operator's capacity rows are not written: when the update ends, what was asked for resumes.
+- A line the dashboard shows for a host names the account and the directory **only as that host's install report states them**; a worker that states neither (0.8.0 to 0.9.0) is shown the command alone and told to run it as the account the worker runs as. Nothing a host reports is put into a shown line unless it is a plain account name or path.
+- A cancelled or timed-out update whose worker had been told to prepare is owed a `cancel`: `host_updates.cancel_requested_at` is set until the worker answers `cancelled`, a new update is asked for, or ten minutes pass. It is read from the database at each poll, so a server started again in between still sends it.
+- What the update path logs on the host or reports to the server passes through `worker/secrets.ts`, like everything the loop says. Whether the host holds a runner is the loop's `runningNow()`: "cannot tell" is never read as none — the worker answers `apply_refused`/`busy` without a count and says what it waits for.
 - `prepare` and `cancel` are sent again every 30 seconds until the worker says something; a host that says nothing for 15 minutes after `prepare` fails with `prepare_timeout`, never having been held.
 - 15 minutes after `apply` with nothing heard: `not_returned`. The host stays held until its worker reports (a poll on the target version is `done`; `rolled_back` is `rolled_back`) or an operator stops waiting.
 - The restart is seen as any restart: a new `sessionId`, `resync`, reconciliation; nothing is started on the host before that is complete (unchanged).

@@ -201,13 +201,8 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
               </More>
             </div>
           ))}
-          {!host.worker.match && update === null && (
-            <p className="message message-warning message-flush">
-              {host.worker.supported
-                ? 'This host’s worker and the server are different versions. Upgrade them together.'
-                : 'This worker is too old to be given anything to start. Update it to the server’s version.'}
-            </p>
-          )}
+          {/* The worker against this server: what differs, what that means, and what to do about it — said once, here. */}
+          {(!host.worker.match || update !== null) && <WorkerUpdate host={host} />}
           {!host.inContact && <p>Start <code>running-man-worker run</code> on the {noun}.</p>}
           {hostOsNote(host) && <p>{hostOsNote(host)}</p>}
           {host.offerings.length === 0 && (
@@ -226,7 +221,6 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
             </p>
           )}
           {host.offerings.map((offering) => <OfferingRow key={offering.offering} host={host} offering={offering} />)}
-          {(host.worker.relation !== 'same' || update !== null) && <WorkerUpdate host={host} />}
 
           <div className="host-section">
             <h3 className="subhead">The machine, as measured</h3>
