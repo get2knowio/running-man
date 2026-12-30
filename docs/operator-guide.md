@@ -193,6 +193,15 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.10.1 from 0.10.0 or 0.9.2: no migration, either order, and going
+back is starting the earlier version on the same data. **Update the workers
+too**: from 0.10.1 a runner's home directory is closed to group and others
+before the runner starts. GitHub's runner image ships it open to everyone, and
+tools that refuse a cache under such a directory failed in jobs that pass on
+hosted runners. An open dashboard now notices a sign-in that has lapsed at a
+proxy in front of it, stops asking, says so and reloads once; when the server
+cannot be reached it asks less and less often and marks what it shows as old.
+
 Coming to 0.10.0 from 0.9.2: no migration, and going back is starting 0.9.2
 again on the same data. Server and workers go in either order; a worker of
 0.9.0 or later needs no update and nothing about its containers changes. What
