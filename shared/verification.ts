@@ -5,6 +5,8 @@
  * label, tag, name or operator value is consulted. No I/O.
  */
 import type { OfferingArch } from "./offerings";
+import { engineHoldText } from "./reasons";
+import { holdOf, MAX_MEASURED_KEYS } from "./separation";
 
 export const RUNNER_BINARY_PATH = "/home/runner/bin/Runner.Listener";
 /** ELF `e_machine` for AArch64 (bytes 18-19, little-endian). */
@@ -12,7 +14,7 @@ export const ELF_MACHINE_AARCH64 = "b7 00";
 /** ELF `e_machine` for x86-64. */
 export const ELF_MACHINE_X86_64 = "3e 00";
 
-export type CheckId =
+export type ContainerCheckId =
   | "host"
   | "worker"
   | "engine_location"
@@ -20,6 +22,8 @@ export type CheckId =
   | "image"
   | "runner_binary"
   | "emulation";
+/** A container's checks, and the one an engine offering has instead of the engine's and the image's (013). */
+export type CheckId = ContainerCheckId | "offering";
 
 export type RefusalCode =
   | "host_not_apple_silicon"
@@ -38,7 +42,9 @@ export type RefusalCode =
   | "image_not_native"
   | "runner_binary_not_native"
   // The engine is there and refused this user (0.6.1). A side that does not know it says `check_incomplete` for the same facts.
-  | "engine_not_permitted";
+  | "engine_not_permitted"
+  // An engine offering whose gates were not all measured true (013). `observed` names the hold.
+  | "offering_held";
 
 export interface Facts {
   host: {
@@ -80,6 +86,12 @@ export interface Facts {
   };
   /** Commands that failed or produced unreadable output. */
   errors: Array<{ check: CheckId; message: string }>;
+  /**
+   * What a launch method other than a container measured for its offering, as short text (013; the keys are in
+   * shared/separation.ts). Absent for a container offering, whose facts are the fields above: nothing is sent
+   * or stored for one that was not before.
+   */
+  measured?: Record<string, string>;
 }
 
 export interface Reason {
@@ -106,7 +118,7 @@ export interface Verdict {
   reasons: Reason[];
 }
 
-export const CHECK_TITLES: Record<CheckId, string> = {
+export const CHECK_TITLES: Record<ContainerCheckId, string> = {
   host: "Host is Apple Silicon",
   worker: "Worker runs natively",
   engine_location: "Container engine is local",
@@ -115,6 +127,10 @@ export const CHECK_TITLES: Record<CheckId, string> = {
   runner_binary: "Runner program is ARM64",
   emulation: "No emulation",
 };
+/** The one check of an engine offering that a container has not (013). */
+export const OFFERING_CHECK_TITLE = "A machine of its own for the job, measured";
+/** The title of any check, for a record that may hold either kind. */
+export const titleOfCheck = (check: CheckId): string => (check === "offering" ? OFFERING_CHECK_TITLE : CHECK_TITLES[check]);
 
 /** What a host's own measurements say it is. A Mac measured by an older worker says nothing about its operating system. */
 export const isLinuxHost = (host: Pick<Facts["host"], "os">) => host.os === "linux";
@@ -127,6 +143,7 @@ const IMAGE_ARCH: Record<OfferingArch, string> = { arm64: "arm64", x64: "amd64" 
  * `CHECK_TITLES` word for word, so that what a Mac's owner reads does not change.
  */
 export function checkTitle(check: CheckId, arch: OfferingArch, linux: boolean): string {
+  if (check === "offering") return OFFERING_CHECK_TITLE;
   if (arch === "arm64" && !linux) return CHECK_TITLES[check];
   const name = ARCH_NAME[arch];
   switch (check) {
@@ -153,7 +170,7 @@ function obj(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
-const CHECK_IDS = Object.keys(CHECK_TITLES) as CheckId[];
+const CHECK_IDS = Object.keys(CHECK_TITLES) as ContainerCheckId[];
 
 /** Coerces untrusted JSON into `Facts`; anything unexpected becomes null. */
 export function parseFacts(input: unknown): Facts {
@@ -167,7 +184,7 @@ export function parseFacts(input: unknown): Facts {
     for (const entry of root.errors.slice(0, 20)) {
       const check = obj(entry).check;
       errors.push({
-        check: CHECK_IDS.includes(check as CheckId) ? (check as CheckId) : "host",
+        check: check === "offering" || CHECK_IDS.includes(check as ContainerCheckId) ? (check as CheckId) : "host",
         message: str(obj(entry).message) ?? "unreported error",
       });
     }
@@ -210,7 +227,18 @@ export function parseFacts(input: unknown): Facts {
       elfMachine: str(binary.elfMachine),
     },
     errors,
+    ...measuredOf(root.measured),
   };
+}
+
+/** A method's own measurements: plain short text only, a bounded number of keys. Nothing where none were sent. */
+function measuredOf(input: unknown): { measured?: Record<string, string> } {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return {};
+  const measured: Record<string, string> = {};
+  for (const [key, value] of Object.entries(input).slice(0, MAX_MEASURED_KEYS)) {
+    if (typeof value === "string") measured[key.slice(0, 60)] = value.slice(0, 300);
+  }
+  return { measured };
 }
 
 type Outcome =
@@ -448,6 +476,31 @@ export function evaluateNative(arch: OfferingArch, facts: Facts): Verdict {
     reasons.push({ code: outcome.code, check, observed: outcome.observed, message: outcome.message, ...expected });
   }
 
+  return { pass: reasons.length === 0, checks, reasons };
+}
+
+/**
+ * The verdict on an engine offering (013): the machine and the worker as for any offering, and then what the
+ * method measured for a machine of the job's own — every gate measured true, and no hold. The host's container
+ * engine, the runner image and the program in it are not part of it: an engine runner uses none of them.
+ * Anything that could not be measured, and any error at all, fails it: nothing here passes for lack of an answer.
+ */
+export function evaluateEngineKind(arch: OfferingArch, facts: Facts): Verdict {
+  const machine = evaluateNative(arch, { ...facts, errors: facts.errors.filter((entry) => entry.check === "host" || entry.check === "worker") });
+  const checks = machine.checks.filter((entry) => entry.check === "host" || entry.check === "worker");
+  const reasons = machine.reasons.filter((entry) => entry.check === "host" || entry.check === "worker");
+  const error = facts.errors.find((entry) => entry.check !== "host" && entry.check !== "worker");
+  const hold = error ? { code: "check_incomplete", detail: error.message } : holdOf(facts.measured, arch);
+  if (hold === null) {
+    checks.push({ check: "offering", status: "pass", code: null, observed: "every gate measured true, by data", message: OFFERING_CHECK_TITLE });
+  } else {
+    const code: RefusalCode = error ? "check_incomplete" : "offering_held";
+    const text = error ? `The measurement of this kind of runner could not be completed (${error.message}).` : engineHoldText(hold.code);
+    const message = typeof text === "string" ? text : `${text.sentence} ${text.fix}`;
+    const observed = error ? error.message : `hold=${hold.code}${hold.detail ? `: ${hold.detail}` : ""}`;
+    checks.push({ check: "offering", status: "fail", code, observed, message });
+    reasons.push({ code, check: "offering", observed, message });
+  }
   return { pass: reasons.length === 0, checks, reasons };
 }
 

@@ -246,7 +246,7 @@ export function assertLabelFree(db: Database, label: string, except: string | nu
   if (!isValidDeploymentLabel(label)) {
     throw new HostConflictError(
       "label_invalid",
-      "The label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm)."
+      "The label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm, linux-engine, sbx-sandbox, proxmox-vm, or anything ending in -engine)."
     );
   }
   const holder = holderOf(db, "deployment_label", label, except);
@@ -286,7 +286,12 @@ export function assertExtraLabelsUsable(db: Database, id: string | null, labels:
     );
   }
   const seen = new Set<string>();
+  const carried = new Set((id === null ? [] : (getHost(db, id)?.extraLabels ?? [])).map((label) => label.toLowerCase()));
   for (const label of labels) {
+    if (extraLabelProblem(label) === "reserved" && carried.has(String(label).toLowerCase())) {
+      // Carried since before the label was reserved: said plainly, so that the edit that takes it out is the obvious one.
+      throw invalid(`${label} is now kept for engine runners, and this host still carries it. Take it out of the extra labels in this change; every other label can stay.`);
+    }
     if (extraLabelProblem(label) !== null) throw invalid(`${JSON.stringify(String(label).slice(0, 80))} cannot be an extra label. ${EXTRA_LABEL_RULE}`);
     const key = label.toLowerCase();
     if (seen.has(key)) throw invalid(`The extra label ${label} is listed twice.`);

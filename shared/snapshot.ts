@@ -1,5 +1,6 @@
 /** The dashboard snapshot (data-model.md). Types only; contains no secrets. */
 import type { Isolation } from "./isolation";
+import type { EngineView } from "./separation";
 import type { RunnerLimits } from "./resources";
 import type { CheckResult, Facts, Reason } from "./verification";
 import type { CloudSummary, NotLookedAt } from "./cloud-view";
@@ -247,6 +248,11 @@ export interface OfferingView {
   source: "reported" | "implied";
   /** null for an offering this release does not know. */
   capacity: CapacityView | null;
+  /**
+   * For an engine offering only (013): what the host measured of a machine of the job's own, and what holds it.
+   * Absent for a container offering, which is what tells the two apart.
+   */
+  engine?: EngineView;
 }
 
 /** One extra label of a host, with the other hosts that carry it. */

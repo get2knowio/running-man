@@ -77,6 +77,16 @@ describe('RunnerRecord', () => {
     expect(screen.queryByText(/interrupted/)).not.toBeInTheDocument()
   })
 
+  it('does not call what an engine runner\'s launcher ended with an exit code, or a result (013)', async () => {
+    await show({ offering: 'linux/arm64/sbx-sandbox', executionMethod: 'sbx-sandbox', processExitCode: 0 })
+    expect(screen.queryByText('Runner exit code')).toBeNull()
+    expect(screen.getByText('Launcher ended').nextElementSibling).toHaveTextContent('with 0 · not a result: the job’s result is what GitHub says below')
+    cleanup()
+    await show({ processExitCode: 0 })
+    expect(screen.getByText('Runner exit code').nextElementSibling).toHaveTextContent('0')
+    expect(screen.queryByText('Launcher ended')).toBeNull()
+  })
+
   it('offers no retry when everything is gone', async () => {
     await show({})
     expect(screen.queryByRole('button', { name: 'Retry cleanup' })).not.toBeInTheDocument()

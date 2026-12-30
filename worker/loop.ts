@@ -41,7 +41,7 @@ import { PLATFORMS, type Platform } from "./platform";
 import type { Journal } from "./journal";
 import type { Limit } from "./limits";
 import type { Instance, LaunchMethod, Measurement, MethodFactory, Offered, Placement, RunOutcome } from "./method";
-import { METHODS } from "./methods";
+import { DEFAULT_METHODS } from "./methods";
 import type { StoredResources } from "./resources";
 import { engineNote, type ActivitySampler } from "./activity";
 import { createSecrets } from "./secrets";
@@ -74,6 +74,8 @@ export interface LoopDeps {
   onImage?: (imageId: string) => void | Promise<void>;
   /** The machine owner's limit, read before every poll and every start. */
   limit?: () => Promise<Limit>;
+  /** The account's home, for a launch method that keeps files of its own in the worker's state directory. */
+  home?: string;
   /** What the machine's owner has each runner given, read before every start and every report. */
   resources?: () => Promise<StoredResources>;
   /** For pacing measurements and noticing sleep. */
@@ -196,8 +198,24 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return current.maxRunners;
   }
   /** Every way this worker starts a runner. The loop below names none of them. */
-  const methods: LaunchMethod[] = (deps.methods ?? METHODS).map((create) =>
-    create({ runner: deps.runner, env: deps.env, processArch: deps.processArch, platform, now, log, delayMs, signal, maxRunners, resources: readResources, onImage: deps.onImage })
+  const methods: LaunchMethod[] = (deps.methods ?? DEFAULT_METHODS).map((create) =>
+    create({
+      runner: deps.runner,
+      env: deps.env,
+      processArch: deps.processArch,
+      platform,
+      now,
+      ...(deps.clocks ? { monotonic: deps.clocks.monotonic } : {}),
+      log,
+      delayMs,
+      signal,
+      maxRunners,
+      resources: readResources,
+      onImage: deps.onImage,
+      home: deps.home,
+      hostId: deps.hostId,
+      offeringMax: async (offering) => (await readLimit()).offerings?.[offering] ?? null,
+    })
   );
   let engineMeasuredAt: number | null = null;
   /** A reconciliation that is owed, and why. */
@@ -264,7 +282,11 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     // Nothing until a method has answered: the server takes the set for what the answering methods offer, and is
     // told which methods have not answered yet (`unable`), whose offerings it then leaves as they were.
     if (offeredBy.size === 0) return;
-    const set = methods.flatMap((method) => offeredBy.get(method) ?? []);
+    // A kind's own maximum, where the machine's owner set one (`limit --offering`), is what is said of it.
+    const own = (await readLimit()).offerings;
+    const set = methods
+      .flatMap((method) => offeredBy.get(method) ?? [])
+      .map((offering) => (own?.[offeringKey(offering)] === undefined ? offering : { ...offering, max: own[offeringKey(offering)]! }));
     offered = { set, at };
     const said = set.map((offering) => offeringKey(offering)).join(", ") || "nothing";
     if (said !== offeredSaid) log(`This ${machine} offers: ${said}.`);

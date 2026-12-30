@@ -16,9 +16,9 @@ export const hostOsNote = (host: Pick<HostView, 'os'>): string | null =>
 
 const OS: Record<string, string> = { linux: 'Linux', macos: 'macOS', windows: 'Windows' }
 const ARCH: Record<string, string> = { arm64: 'ARM64', x64: 'x64' }
-const METHOD: Record<string, string> = { 'docker-container': 'in a container', 'tart-vm': 'in a virtual machine' }
+const METHOD: Record<string, string> = { 'docker-container': 'in a container', 'tart-vm': 'in a virtual machine', 'sbx-sandbox': 'engine runner (Docker Sandboxes)' }
 
-const MANY: Record<string, string> = { 'docker-container': 'Docker', 'tart-vm': 'VM' }
+const MANY: Record<string, string> = { 'docker-container': 'Docker', 'tart-vm': 'VM', 'sbx-sandbox': 'engine' }
 
 /**
  * What a host's runners are, for its row: "Linux ARM64 Docker", a Linux runner in a Docker container. The row used to give the machine's own system
@@ -43,7 +43,11 @@ type Kind = Pick<OfferingView, 'offering' | 'labels' | 'known'>
 
 /** The other kinds of runner this release can start on the same host. One the host no longer reports counts: it can come back. */
 export const siblings = (host: Pick<HostView, 'offerings'>, offering: Pick<OfferingView, 'offering'>): OfferingView[] =>
-  host.offerings.filter((other) => other.known && other.offering !== offering.offering)
+  // An engine kind is not one of them: its runners carry none of the host's labels, so it is no reason to name more.
+  host.offerings.filter((other) => other.known && other.offering !== offering.offering && other.engine === undefined)
+
+/** The licence constraint of engine runners in Docker Sandboxes, said wherever the kind is shown as on (013 FR-046). */
+export const SBX_LICENCE = "Docker's terms accepted for now; not for commercial or multi-tenant use until re-read."
 
 /**
  * The labels that name a kind of runner on any host: `self-hosted`, the operating system and the architecture — and the

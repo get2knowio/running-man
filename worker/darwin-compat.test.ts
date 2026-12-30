@@ -28,6 +28,10 @@ const ADDED_OUTPUT = [
   /^  running-man-worker (setup|remove|update) /,
   // 0.9.0 (012), the usage text: the command that prints what the machine measures of itself.
   /^  running-man-worker activity \[--json\]$/,
+  // 013 (increment B), the usage text: the engine kind's commands and the maximum of one kind. Nothing else is
+  // said or run on a Mac where engine runners were never turned on.
+  /^  running-man-worker engine (sbx enable|sbx template|disable sbx|allow|blocked)\b/,
+  /^  running-man-worker limit --offering <kind> /,
 ];
 /**
  * Lines 0.8.0 says differently on purpose (009 FR-023): the usage text no longer shows the pairing
