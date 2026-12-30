@@ -35,7 +35,7 @@ The earlier registration stays, per account. The worker protocol does not change
 | Long-lived GitHub credentials stay on the server | App keys stay sealed where they are. The three derived tokens (registration, admin, queue) live in the server's memory only. The worker receives what it receives today and nothing else. |
 | The JIT runner config is never stored, logged or put on a command line | Minted at claim, returned once in the existing field, passed by the worker in the environment only (unchanged). The port never logs a body; errors carry no body. The spike never prints the configuration: it writes it once to a named pipe, and prints a command that reads the pipe into the environment of the runner's container ([quickstart.md](./quickstart.md)). The redaction guard and the evidence scan cover the new tables and the spike's report. |
 | Architecture is established by measurement, never from labels or names | A scale set's kind is an offering key hosts measured. A scale set's name is a queue's name and decides nothing about architecture. A job's repository comes from GitHub's message and the place, never from a label. |
-| Deferred work becomes GitHub issues, never inline TODOs | [research.md](./research.md) R19 lists them (seventeen entries, one of them done); tasks.md ends with filing them and a grep. (This design session files none: it may not write to GitHub.) |
+| Deferred work becomes GitHub issues, never inline TODOs | [research.md](./research.md) R19 lists them (twenty-two entries, one of them done); tasks.md ends with filing them and a grep. (This design session files none: it may not write to GitHub.) |
 | `specs/001-runner-management-ui/` is historical | Not used. |
 
 ## Project Structure
