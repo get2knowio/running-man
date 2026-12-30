@@ -4,7 +4,7 @@ import { compareVersions, MIN_RECONCILING_WORKER, MIN_SELF_UPDATING_WORKER, supp
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.9.1");
+    expect(VERSION).toBe("0.9.2");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -65,6 +65,14 @@ describe("versions", () => {
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
     expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.9.2 changes the server and the web app only: no migration, nothing on the worker interface", () => {
+    // The home page is the whole landscape, waiting jobs are told by whom they wait for, and the live runner list says how an ended runner ended.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(supportsReconcile("0.9.0")).toBe(true);
   });
 
   test("0.9.1 changes the server and the web app only: no migration, and one optional word more on the poll", () => {
