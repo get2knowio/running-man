@@ -296,7 +296,9 @@ each host separately:
 
 Two things are the same for every host: the **repository** and the **runner
 image**. They can be changed only while every host is drained; the refusal names
-the hosts that are not. The image must have a build for each host's
+the hosts that are not. Until you name one, the image is the
+[runner image](./runner-image.md) of the server's own release, which moves with
+the server. The image must have a build for each host's
 architecture: a host it has no build for is held with a reason, and the others
 go on. Losing access to the repository stops every host.
 

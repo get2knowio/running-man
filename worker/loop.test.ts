@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
+import { DEFAULT_RUNNER_IMAGE } from "../shared/runner-image";
 import { createHarness, record, selectRepo, setCapacity, startOne, view, type Harness, hostPath, soleHost } from "../tests/support";
 import { cli, pairingToken, withCode } from "./harness";
 import { HOME_WRITABLE_MARK, RUNNER_LAUNCH_SCRIPT } from "./docker";
@@ -220,7 +221,7 @@ describe("run", () => {
     };
     const { h, c, finish } = await running(mac);
     // Gone since the preflight, so the launch has to pull it again.
-    mac.images["ghcr.io/actions/actions-runner:latest"]!.local = null;
+    mac.images[DEFAULT_RUNNER_IMAGE]!.local = null;
     const first = await start(h);
     await until(() => c.output().includes("Start requested"));
     await h.operator("POST", `/api/runners/${first}/stop`, {});
@@ -873,12 +874,12 @@ describe("run with per-runner limits", () => {
 
   test("says in the log which user the image runs as, and warns when that is root", async () => {
     const first = await running();
-    expect(first.c.output()).toContain('ghcr.io/actions/actions-runner:latest runs as the user "runner", not as root.');
+    expect(first.c.output()).toContain(`${DEFAULT_RUNNER_IMAGE} runs as the user "runner", not as root.`);
     await first.finish();
     const mac = new FakeMac();
     mac.imageUser = "";
     const second = await running(mac);
-    expect(second.c.output()).toContain("Warning: ghcr.io/actions/actions-runner:latest is configured to run as root. Hardening takes root's capabilities away in the container.");
+    expect(second.c.output()).toContain(`Warning: ${DEFAULT_RUNNER_IMAGE} is configured to run as root. Hardening takes root's capabilities away in the container.`);
     await second.finish();
   });
 });

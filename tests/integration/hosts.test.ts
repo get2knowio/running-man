@@ -3,6 +3,7 @@
  * machine, session, measurements and reported offering, and does what the server tells it.
  * Nothing here is a real machine, engine or GitHub.
  */
+import { DEFAULT_RUNNER_IMAGE } from "../../shared/runner-image";
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
@@ -217,7 +218,7 @@ describe.each([2, 4])("independence with %d hosts (US2)", (count) => {
   test("an image that one host refuses holds that host's offering and no other", async () => {
     const { h, hosts } = await unaffected(async ({ h, hosts }) => {
       const [first] = hosts;
-      const facts = nativeFacts("ghcr.io/actions/actions-runner:latest");
+      const facts = nativeFacts(DEFAULT_RUNNER_IMAGE);
       facts.image.architecture = "amd64";
       expect((await checkImage(h, first!.token, facts.image.ref!, facts)).status).toBe(204);
       await h.reconciler.tick();
@@ -553,7 +554,7 @@ describe("emulation refused (US3)", () => {
     await selectRepo(h);
     const [arm, x64] = await pairHosts(h, ["mac", "linux-x64"]);
     // The x64 host measures an image that is ARM64 only.
-    const facts = linuxFacts("x64", "ghcr.io/actions/actions-runner:latest");
+    const facts = linuxFacts("x64", DEFAULT_RUNNER_IMAGE);
     facts.image.architecture = "arm64";
     facts.runnerBinary = null as never;
     await checkImage(h, x64!.token, facts.image.ref!, facts);
@@ -577,7 +578,7 @@ describe("emulation refused (US3)", () => {
     const h = createHarness();
     await selectRepo(h);
     const [x64] = await pairHosts(h, ["linux-x64"]);
-    const facts = linuxFacts("x64", "ghcr.io/actions/actions-runner:latest");
+    const facts = linuxFacts("x64", DEFAULT_RUNNER_IMAGE);
     facts.engine!.architecture = "aarch64";
     await checkImage(h, x64!.token, facts.image.ref!, facts);
     expect((await setCapacity(h, { enabled: true }, x64!.hostId)).status).toBe(200);
@@ -611,9 +612,9 @@ describe("unknown and withdrawn offerings (US3)", () => {
     const [mac] = await pairHosts(h, ["mac"], { handshake: false });
     // An engine of another architecture: nothing is offered.
     await h.worker("/poll", { workerVersion: "0.6.0", sessionId: "nothing-offered-0001", maxRunners: 1, inventoryOk: true, runners: [], offerings: [] }, mac!.token);
-    const facts = standInOf("mac", 1).facts("ghcr.io/actions/actions-runner:latest");
+    const facts = standInOf("mac", 1).facts(DEFAULT_RUNNER_IMAGE);
     facts.engine = { ...facts.engine, architecture: "x86_64" };
-    const sent = await checkImage(h, mac!.token, "ghcr.io/actions/actions-runner:latest", facts, undefined, LINUX_ARM64);
+    const sent = await checkImage(h, mac!.token, DEFAULT_RUNNER_IMAGE, facts, undefined, LINUX_ARM64);
     expect(sent.status).toBe(204);
     const shown = await hostView(h, mac!.hostId);
     expect(shown.offerings).toEqual([]);
@@ -625,7 +626,7 @@ describe("unknown and withdrawn offerings (US3)", () => {
     expect(refused.status).toBe(404);
     expect(h.github.jitCalls).toHaveLength(0);
     // What this release cannot judge is still refused.
-    const unknown = await checkImage(h, mac!.token, "ghcr.io/actions/actions-runner:latest", facts, undefined, "macos/arm64/some-later-vm");
+    const unknown = await checkImage(h, mac!.token, DEFAULT_RUNNER_IMAGE, facts, undefined, "macos/arm64/some-later-vm");
     expect([unknown.status, ((await unknown.json()) as any).error]).toEqual([409, "offering_not_supported"]);
   });
 

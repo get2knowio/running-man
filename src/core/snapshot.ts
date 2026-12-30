@@ -12,6 +12,7 @@ import { heldBack, holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
 import { hasOwnGates, isReservedLabel, labelsOf, methodOf, usesEngine } from "../../shared/offerings";
 import { listCovers } from "../../shared/protocol";
+import { isPullRefused, PULL_REFUSED_FIX } from "../../shared/runner-image";
 import { guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
 import { macosLines } from "../../shared/macos";
 import { engineView, type EngineView, type OfferingHold } from "../../shared/separation";
@@ -522,8 +523,10 @@ function isOfOffering(core: Core, host: Host, offering: string, runnerId: string
 
 const running = (host: Host) => (host.inventory?.runners ?? []).filter((r) => r.container === "running");
 
-function recoveryAction(capacity: Pick<Capacity, "holdKind" | "holdCode">, host: Pick<Host, "os">): string {
+function recoveryAction(capacity: Pick<Capacity, "holdKind" | "holdCode" | "holdDetail">, host: Pick<Host, "os">): string {
   if (capacity.holdKind === "too_many_failures") return WHAT_TO_DO.too_many_failures;
+  // The image may be exactly right and the registry not let this host have it: choosing another image is not the fix.
+  if ((capacity.holdCode === "image_missing_native" || capacity.holdCode === "image_missing_arm64") && isPullRefused(capacity.holdDetail)) return PULL_REFUSED_FIX;
   return Object.hasOwn(WHAT_TO_DO, capacity.holdCode!) ? guidanceFor(capacity.holdCode as ReasonCode, host.os) : WHAT_TO_DO.too_many_failures;
 }
 
@@ -740,7 +743,7 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
     cloud,
     heartbeat: heartbeatView(core, { hosts }),
     repo: settings.repo,
-    settings: { runnerImage: settings.runnerImage, defaultDeploymentLabel: settings.defaultDeploymentLabel },
+    settings: { runnerImage: settings.runnerImage, defaultRunnerImage: settings.defaultRunnerImage, defaultDeploymentLabel: settings.defaultDeploymentLabel },
     hosts,
     pool: {
       hosts: hosts.length,
