@@ -24,9 +24,9 @@ Optional: `sbx settings set telemetry.disabled true`.
 
 A login service's `PATH` does not include Homebrew's directory: under launchd, plain `sbx` was not found and `/opt/homebrew/bin/sbx` was (reported). So:
 
-- `engine sbx enable`, run by the operator in their own shell, resolves `sbx` there (`command -v`), makes the path absolute and real (no symlink left unresolved), and **records it** in `engine-sbx.json` as `sbxPath`.
+- `engine sbx enable`, run by the operator in their own shell, resolves `sbx` there (`command -v`) and **records that absolute path as the shell gave it** in `engine-sbx.json` as `sbxPath`. Not where its links lead today: a package manager's own path (`/opt/homebrew/bin/sbx`) stays put while the versioned file behind it moves with every upgrade.
 - Every command uses `sbxPath`. The worker never runs a bare `sbx` and never searches `PATH` at launch.
-- `check` verifies that `sbxPath` is a regular executable file not writable by anyone but its owner or root, and that `sbxPath version` answers. Missing or changed → `engine_tool_missing`, with "run `engine sbx enable` again".
+- **Every check, and every launch, looks again at what `sbxPath` leads to**: a regular executable file, the worker's account's or root's (the link too), not writable by group or others, under no folder — as written or once links are followed — that is another account's or that anybody may write without the sticky bit; and `sbxPath version` answers. Anything else → `engine_tool_missing`.
 - A fixed list of likely places is **not** tried: a path is measured once, by the operator's own shell, and recorded.
 
 ## 3. Check
@@ -34,18 +34,20 @@ A login service's `PATH` does not include Homebrew's directory: under launchd, p
 | Purpose | Command | Read from it |
 | --- | --- | --- |
 | present, version | `<sbxPath> version` | at least 0.57.0, else `engine_tool_too_old` |
-| the daemon answers this account | `daemon status`; if stopped, `daemon start` once | else `engine_tool_not_usable` |
+| the daemon is running for this account | `daemon status` | not running → **held, `engine_daemon_down`**, with `sbx daemon start` for the operator to run. **The worker never starts it**: a daemon it started would inherit the worker's own environment, and the owner has not agreed to that |
 | health, virtualisation | `diagnose --format json` | checks matched by `id`; `virtualization` not "supported" → `virtualisation_unavailable`. The `host-processes` warning (reported) is not a failure |
 | signed in | `ls --json` answering (reported: `[]`) | failing for lack of a sign-in → `engine_sign_in_needed` |
-| a preset is set, and which | `policy ls --format json` | none → `engine_policy_not_set`; the rule `default-deny-all` present (reported name) → deny by default; otherwise ready with `egress = not_limited` |
-| **agent forwarding is off** | `settings get ssh.agentForwardingEnabled` | anything but `false` → **held, `host_agent_forwarded`**; and `settings get ssh.agentSocketPath` must be empty (a fixed socket path would be forwarded whatever the client's environment says) |
-| **no credential stored for all sandboxes** | `secret ls --global --json` (names only; the tool never prints values) | any entry → **held, `host_credential_injectable`**. The flag is read from the CLI reference; ◇ that an empty answer means no injection is P-SBX-19 |
+| a preset is set, and which | `policy ls --format json` | none, or unreadable → `engine_policy_not_set`; the rule `default-deny-all` present (reported name) → deny by default; anything else → **held, `engine_egress_not_limited`**: with a policy that allows by default the allow list restricts nothing. Read again at every launch |
+| **agent forwarding is off** | `settings get ssh.agentForwardingEnabled` | anything but the word `false` → **held, `host_agent_forwarded`**; and `settings get ssh.agentSocketPath` must print an explicit empty value (`""`, `null`) — a fixed socket path would be forwarded whatever the client's environment says. **No output at all is not "unset"**: it is "could not be read", and holds |
+| **no credential stored for all sandboxes** | `secret ls --global --json` (names only; the tool never prints values) | any entry, or an answer that is not a list (no output included) → **held, `host_credential_injectable`**. The flag is read from the CLI reference; ◇ that an empty answer means no injection is P-SBX-19 |
 | the template is there | `template ls --format json` | the name of §4 absent → `template_missing` |
 | the probes | §8 | [launch-method.md](./launch-method.md) §5 |
 
 ## 4. The runner image: a prepared template, built by a worker command the operator runs
 
 **Decided**: the runner is **inside a prepared template**, not downloaded per job. A download per job costs time on every job and needs two more hosts on every job's allow list (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`); a template costs one build.
+
+**As built (the template command, T042, is not built)**: without a template each sandbox downloads the runner in `ready`, before anything is registered. It does so while the sandbox may reach **only `github.com` and `release-assets.githubusercontent.com`**, both of which are on a job's list anyway; the rest of the list is applied after the archive's SHA-256 was verified. `objects.githubusercontent.com` is on no list of the build: if GitHub serves the archive from it the launch fails closed, and the operator decides (`engine allow`). No rule is ever removed by the worker, because no command of the tool for that is known to this build.
 
 `running-man-worker engine sbx template`, run by the operator, when they choose, never by itself:
 
@@ -109,16 +111,17 @@ unset GH_TOKEN GITHUB_TOKEN SSH_AUTH_SOCK; export DOTNET_SYSTEM_GLOBALIZATION_IN
 
 **The exit code of `sbx exec` says nothing about the outcome**: it was 0 when the runner was refused by GitHub and 0 when the job failed (reported). So:
 
-- **Whether the runner has ended**: the `sbx exec` child returning, **confirmed** by `exec … /bin/sh -c 'pgrep -f Runner.Listener'` finding nothing. After a worker restart there is no child to wait for: `wait` polls that same command until it finds nothing or the sandbox is gone.
+- **Whether the runner has ended**: the `sbx exec` child returning, **confirmed** by `exec … /bin/sh -c 'pgrep -x Runner.Listener >/dev/null 2>&1; echo "alive=$?"'`. Ended means: that command exited 0 **and** printed exactly `alive=1`; or `ls --json` was read and the sandbox is absent or in a state known to be stopped. Everything else — the command failing (most tools fail with 1, which is also what a bare `pgrep` says for "none"), another number, no output, a list that cannot be read, a state named in a word this release does not know — is "cannot tell": asked again, and nothing is removed. The search is by exact name (`-x`) because under a shell that does not `exec` its last command (`dash`) the asking `sh -c` is itself a process whose command line holds the pattern, and a search of command lines (`-f`) finds it. After a worker restart there is no child to wait for: `wait` polls the same question.
+- **Every question asked inside a sandbox is answered so**: by a line the script itself prints (`end=mounts rc=0`, `download=verified`, `job=1`). An exit status alone is never read as an answer.
 - **How the runner or its job ended**: never from this method. As for containers, the server's record and GitHub say: whether the runner registered and came online, whether it took a job, and that job's conclusion. The method reports the exit code it saw as what it is; nothing in Running Man reads success from it.
-- **A launch that never started**: `sbx` exit 125 (the sandbox could not be used) or 127 (no runner program) is `neverStarted`, with the tool's message scrubbed. A runner that started and was refused by GitHub looks like a clean exit here; the server sees a runner that never came online and records the launch as failed, as it does today.
+- **A launch that never started**: `sbx` exit 125 (the sandbox could not be used) or 127 (no runner program) is `neverStarted`, reported as the exit status and fixed words only — **nothing the tool printed**, because it was given the configuration and may repeat any part of it. A runner that started and was refused by GitHub looks like a clean exit here; the server sees a runner that never came online and records the launch as failed, as it does today.
 - **What exists**: `ls --json` — names and state.
-- **A job is executing**: `exec … 'ps -eo args'`, looking for `Runner.Worker` (`jobProcess`); unreadable → `unknown`.
+- **A job is executing**: `exec … 'pgrep -x Runner.Worker >/dev/null 2>&1; echo "job=$?"'`; `job=0` → running, `job=1` → none, anything else → `unknown`.
 
 ## 7. Remove
 
 1. `rm --force rm-<mark>-<runner id>` — by the exact name of an instance that is ours ([launch-method.md](./launch-method.md) §3). Reported: about 0.3 s; the scoped rules go with it.
-2. Then the folder: `<state>/engine-sbx/<runner id>` removed recursively, entry by entry, never following a symbolic link, never crossing onto another filesystem, and only if its real path is inside `engine-sbx/`.
+2. Then the folder: `<state>/engine-sbx/<runner id>` removed recursively, entry by entry, never following a symbolic link, never crossing onto another filesystem, and only if its real path is inside `engine-sbx/`. **Only once the sandbox was seen to be gone** (`ls --json` read, and the name absent): a sandbox that may be alive can change the folder under the delete, so after a removal that failed, or a list that cannot be read, the folder is left for a later sweep.
 
 Never `rm --all`, `prune`, `reset`, `policy reset`: each acts on things the worker did not make.
 

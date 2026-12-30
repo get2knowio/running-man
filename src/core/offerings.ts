@@ -4,7 +4,7 @@
  */
 import type { Database } from "bun:sqlite";
 import { allocate, DEFAULT_SLOTS, effectiveCapacity, type OfferingDemand } from "../../shared/capacity";
-import { engineHostLabel, isEngineKind, knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
+import { hasEngineSuffix, isEngineKind, isReservedLabel, knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
 import { holdOf, type OfferingHold } from "../../shared/separation";
 import { evaluateEngineKind, evaluateNative, type Facts, type Verdict } from "../../shared/verification";
 import { getCapacity, type Capacity } from "../db/capacity";
@@ -94,11 +94,13 @@ export const judge = (offering: string, facts: Facts): Verdict =>
  */
 export function engineHold(db: Database, host: Pick<Host, "id" | "deploymentLabel">, state: Pick<OfferingState, "key" | "reported">): OfferingHold | null {
   if (!isEngineKind(state.key)) return null;
-  const own = engineHostLabel(host.deploymentLabel)?.toLowerCase();
-  const holder = own === undefined ? undefined : listActiveHosts(db).find(
-    (other) => other.id !== host.id && [other.deploymentLabel, ...other.extraLabels].some((label) => label.toLowerCase() === own)
-  );
-  if (holder) return { code: "label_collision", detail: `${holder.name} carries ${engineHostLabel(host.deploymentLabel)}` };
+  // A host paired before these labels were reserved may still carry one. Its ordinary container runners are
+  // registered with it, so a job that asks for an engine runner by that label could be given a plain container.
+  // While any host does, no engine runner is started anywhere: the label must mean one thing in the whole fleet.
+  for (const other of listActiveHosts(db)) {
+    const label = [other.deploymentLabel, ...other.extraLabels].find((carried) => isReservedLabel(carried) || hasEngineSuffix(carried));
+    if (label !== undefined) return { code: "label_collision", detail: `${other.name} carries ${label}` };
+  }
   return holdOf(state.reported.measured, archOfOffering(state.key));
 }
 /** How many runners one offering is asked to keep, given its share of the host's maximum. */

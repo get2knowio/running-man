@@ -6,7 +6,8 @@ import { decide, type RunnerRecordView } from "../../shared/reconcile";
 import { listCovers, listUsable, type ContainerItem, type ReconcileCause, type ReconcileRequest, type ReconcileResponse, type ReconcileResult } from "../../shared/protocol";
 import type { ContactEpisode, InterruptionCause } from "../../shared/snapshot";
 import { supportsReconcile } from "../../shared/version";
-import { LINUX_ARM64, methodOf, usesEngine, type OfferingArch } from "../../shared/offerings";
+import { ENGINE_CHECK_EVERY_MS } from "../../shared/recovery";
+import { isEngineKind, LINUX_ARM64, methodOf, usesEngine, type OfferingArch } from "../../shared/offerings";
 import { evaluateEngine, evaluateHost, type Verdict } from "../../shared/verification";
 import { appendRunnerEvent, listRunnerEvents } from "../db/events";
 import { appendHostEvent, listHostEvents } from "../db/host-events";
@@ -142,6 +143,10 @@ export function offeringToCheck(core: Core, host: Host): string {
   if (unchecked) return unchecked.key;
   const wanted = checks.find((entry) => core.sent.has(wantedKey(host.id, entry.key)));
   if (wanted) return wanted.key;
+  // A kind whose separation is measured is measured again every few minutes, passing or held: the one longest ago first.
+  const now = core.clock.now();
+  const due = checks.filter((entry) => isEngineKind(entry.key) && now - entry.at >= ENGINE_CHECK_EVERY_MS).sort((a, b) => a.at - b.at)[0];
+  if (due) return due.key;
   const failed = checks.filter((entry) => !entry.check!.verdict.pass).sort((a, b) => a.at - b.at)[0];
   return failed?.key ?? primaryOffering(core.db, host.id);
 }

@@ -20,8 +20,9 @@ import { networkInterfaces } from "os";
 import { LINUX_ARM64_SBX, parseOffering, SBX_METHOD } from "../../shared/offerings";
 import { RUNNER_ID_PATTERN } from "../../shared/labels";
 import { engineHoldText } from "../../shared/reasons";
-import { holdOf, orderedMeasured, type Measured, type OfferingHold } from "../../shared/separation";
+import { holdOf, orderedMeasured, type Measured } from "../../shared/separation";
 import { evaluateEngineKind, parseFacts, type Facts } from "../../shared/verification";
+import { createDocker } from "../docker";
 import {
   allowList,
   blockedSummary,
@@ -34,22 +35,25 @@ import {
 } from "../engine-config";
 import type { Instance, LaunchMethod, Measurement, MethodContext, MethodFactory, Offered } from "../method";
 import { listen as realListen, type Listen } from "./probe-listener";
-import { parseSandboxes, staticCheck, type CheckLine, type StaticCheck } from "./sbx-check";
-import { createSbx, said, type Sbx } from "./sbx-env";
+import { held, parseSandboxes, staticCheck, type CheckLine, type Held, type StaticCheck } from "./sbx-check";
+import { answer, createSbx, said, SCRIPTS, tokens, type Sbx } from "./sbx-env";
 import { listWorkspaces, removeWorkspace } from "./sbx-folder";
-import { DOWNLOAD_SCRIPT, ELF_SCRIPT, makeSandbox, probe, RUNNER_HOME } from "./sbx-probe";
+import { DOWNLOAD_RULES, elfOf, makeSandbox, probe } from "./sbx-probe";
 
-/**
- * The same bytes for every job; it holds no secret. The configuration is read from standard input into the
- * runner's own environment and is in no argument, no file and no log.
- */
-export const LAUNCHER = `unset GH_TOKEN GITHUB_TOKEN SSH_AUTH_SOCK; export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1; IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG && export ACTIONS_RUNNER_INPUT_JITCONFIG && exec ${RUNNER_HOME}/run.sh`;
+/** The same bytes for every job; it holds no secret (worker/methods/sbx-env.ts `SCRIPTS.launcher`). */
+export const LAUNCHER = SCRIPTS.launcher.script;
 
 /** A probe is not made more often than this by the server's asking. `running-man-worker check` always makes one. */
 export const PROBE_EVERY_MS = 5 * 60_000;
-/** What is read without making a sandbox is read again this often. */
+/**
+ * The oldest a probe may be for a job to be started on what it found: fifteen minutes. The server asks for a
+ * check of this kind every five, so three in a row must have been missed before a host is held for this — and
+ * then it is: what a test found last week says nothing about the installation as it is now.
+ */
+export const PROBE_MAX_AGE_MS = 15 * 60_000;
+/** What is read without making a sandbox is read again this often for a report; at a launch, always. */
 const STATIC_EVERY_MS = 60_000;
-/** A test sandbox older than this was cut short, and is removed. */
+/** A test sandbox or its folder older than this was cut short, and is removed. Younger, it may be a check's that somebody is running by hand. */
 const PROBE_STALE_MS = 5 * 60_000;
 const FAILURES_HOLD = 3;
 
@@ -67,7 +71,7 @@ export function lanAddress(): string | null {
 
 export interface SbxMeasurement extends Measurement {
   lines: CheckLine[];
-  hold: OfferingHold | null;
+  hold: Held | null;
 }
 
 export interface SbxOptions {
@@ -79,6 +83,13 @@ export interface SbxOptions {
   probeAlways?: boolean;
 }
 
+interface Probed {
+  at: number;
+  measured: Measured;
+  hold: Held | null;
+  key: string;
+}
+
 export function createSbxMethod(context: MethodContext, options: SbxOptions = {}): LaunchMethod {
   const home = context.home;
   const mark = markOf(context.hostId ?? "");
@@ -87,9 +98,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
   const onMac = context.platform.name === "darwin" && context.processArch === "arm64";
 
   let lastStatic: { at: number; result: StaticCheck; path: string } | null = null;
-  let lastProbe: { at: number; measured: Measured; hold: OfferingHold | null; key: string } | null = null;
-  /** The policy's own answer, from the last time all of §3 was read. */
-  let policyEgress: StaticCheck["egress"] = "not_measured";
+  let lastProbe: Probed | null = null;
   let knownElf: { sha: string; elf: string } | null = null;
   let failures = 0;
   /** Sandboxes this process is making now: their folders are not leftovers. */
@@ -101,59 +110,84 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
     const stored = await readSbxConfig(home);
     return stored.state === "absent" ? null : stored.state === "unreadable" ? { problem: stored.problem } : stored.config;
   };
-  const tool = (set: SbxConfig): Sbx => createSbx(context.runner, set.sbxPath, context.signal);
+  const tool = (set: SbxConfig): Sbx => createSbx(context.runner, { path: set.sbxPath, mark, root, template: set.template, ending: context.signal, log: context.log });
   const keyOf = (set: SbxConfig) => JSON.stringify([set.sbxPath, set.template, set.runner, set.folder, set.cpus, set.memoryMb]);
+  /** The last probe of these settings, if it is young enough to start a job on. A clock that went backwards makes it old. */
+  const usable = (set: SbxConfig): Probed | "too_old" | null => {
+    if (lastProbe === null || lastProbe.key !== keyOf(set)) return null;
+    const age = context.now() - lastProbe.at;
+    return age >= 0 && age < PROBE_MAX_AGE_MS ? lastProbe : "too_old";
+  };
 
   /** Everything known of the offering now, as the server is told it. */
-  async function measuredNow(set: SbxConfig, fixed: StaticCheck, found: typeof lastProbe): Promise<{ measured: Measured; hold: OfferingHold | null }> {
+  async function measuredNow(set: SbxConfig, fixed: StaticCheck, probed: Probed | "too_old" | null): Promise<{ measured: Measured; hold: Held | null }> {
+    const found = probed === "too_old" ? null : probed;
     const measured: Measured = { kind: "engine", ...(found?.measured ?? {}) };
     if (fixed.tool) measured.tool = fixed.tool;
     measured.cpus = String(set.cpus);
     measured.memory_mb = String(set.memoryMb);
     measured.egress_names = String(allowList(set).length);
-    const probed = found?.measured.egress;
-    measured.egress = policyEgress === "limited" && probed === "limited" ? "limited" : policyEgress === "not_limited" || probed === "not_limited" ? "not_limited" : "not_measured";
+    // Limited only when the policy read just now denies by default AND a name on no list was seen blocked in the test.
+    const seen = found?.measured.egress;
+    measured.egress = fixed.egress === "limited" && seen === "limited" ? "limited" : fixed.egress === "not_limited" || seen === "not_limited" ? "not_limited" : "not_measured";
     const blocked = blockedSummary(await readBlocked(home!).catch(() => []));
     if (blocked) measured.egress_blocked = blocked;
     // Nothing here has seen a job outlive a restart of the worker on this machine.
     measured.survives_worker = "not_measured";
     if (found) measured.probed_at = String(found.at);
-    const hold: OfferingHold | null =
+    // Whatever is still missing holds as well: the same rule the server applies to what it is sent.
+    const missing = () => {
+      const rule = holdOf({ ...orderedMeasured(measured) }, "arm64");
+      return rule === null ? null : { ...rule, note: null, local: null };
+    };
+    const hold: Held | null =
       fixed.hold ??
       found?.hold ??
-      (failures >= FAILURES_HOLD ? { code: "launches_failing", detail: `${failures} launches in a row failed` } : null) ??
-      (found ? null : { code: "separation_not_measured", detail: "No test has been made yet on this host." }) ??
-      // Whatever is still missing holds as well: the same rule the server applies to what it is sent.
-      holdOf({ ...orderedMeasured(measured) }, "arm64");
+      (failures >= FAILURES_HOLD ? held("launches_failing", "launches_failing", `${failures} launches in a row failed`) : null) ??
+      (found ? null : held("separation_not_measured", probed === "too_old" ? "probe_too_old" : "no_probe_yet")) ??
+      missing();
     if (hold) {
       measured.hold = hold.code;
-      if (hold.detail) measured.hold_detail = hold.detail;
+      // The name of a fixed sentence, and nothing else: what was seen stays in this machine's log.
+      if (hold.note) measured.hold_detail = hold.note;
     }
     return { measured, hold };
   }
 
   async function readStatic(set: SbxConfig, scope: "full" | "light"): Promise<StaticCheck> {
     const result = await staticCheck(tool(set), set, scope);
-    if (scope === "full") policyEgress = result.egress;
     lastStatic = { at: context.now(), result, path: set.sbxPath };
     return result;
   }
 
-  const sayHold = (hold: OfferingHold | null) => {
-    const said = hold?.code ?? "";
-    if (said === heldSaid) return;
-    heldSaid = said;
+  const sayHold = (hold: Held | null) => {
+    const now = hold === null ? "" : `${hold.code}:${hold.note ?? ""}`;
+    if (now === heldSaid) return;
+    heldSaid = now;
     if (hold === null) return context.log("Engine runners (sbx-sandbox): every gate was measured true.");
     const { sentence, fix } = engineHoldText(hold.code);
-    context.log(`Engine runners (sbx-sandbox) are held (${hold.code}): ${sentence} ${fix}${hold.detail ? ` Observed: ${hold.detail}` : ""}`);
+    const observed = [hold.detail, hold.local].filter((part) => part).join(" ");
+    context.log(`Engine runners (sbx-sandbox) are held (${hold.code}): ${sentence} ${fix}${observed ? ` Observed: ${observed}` : ""}`);
   };
 
-  /** The sandboxes of this pairing that the tool lists. Null when it cannot be asked. */
-  async function ours(set: SbxConfig): Promise<Array<{ name: string; rest: string; running: boolean }> | null> {
+  /** The sandboxes of this pairing that the tool lists. Null when it cannot be asked, or what it printed cannot be read. */
+  async function ours(set: SbxConfig): Promise<Array<{ name: string; rest: string; running: boolean | null }> | null> {
     const listed = await tool(set).run(["ls", "--json"]);
     const all = listed.exitCode === 0 ? parseSandboxes(listed.stdout) : null;
     return all === null ? null : all.filter((entry) => entry.name.startsWith(prefix)).map((entry) => ({ ...entry, rest: entry.name.slice(prefix.length) }));
   }
+
+  /** The id the host's own engine gives itself, for telling it from the one inside a sandbox. */
+  const hostEngineId = async (): Promise<string | null> => {
+    const info = await createDocker(context.runner).info().catch(() => null);
+    if (!info || info.exitCode !== 0) return null;
+    try {
+      const id = (JSON.parse(info.stdout) as { ID?: unknown }).ID;
+      return typeof id === "string" && id !== "" ? id : null;
+    } catch {
+      return null;
+    }
+  };
 
   const facts = async (imageRef: string, set: SbxConfig | null, measured: Measured, errors: Facts["errors"]): Promise<Facts> => {
     const host = await context.platform.measureHost(context.runner, context.processArch, errors);
@@ -168,6 +202,17 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
     };
   };
 
+  const sleep = () =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        context.signal.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, context.delayMs * 5);
+      context.signal.addEventListener("abort", done);
+    });
+
   const method: LaunchMethod = {
     method: SBX_METHOD,
 
@@ -178,10 +223,14 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       const set = await config();
       if (set === null) return [];
       const base = { os: "linux", arch: "arm64", method: SBX_METHOD, max: 0 } as const;
-      if ("problem" in set) return [{ ...base, evidence: { kind: "engine", hold: "engine_tool_missing", hold_detail: set.problem.slice(0, 300) } }];
-      const fresh = lastStatic !== null && lastStatic.path === set.sbxPath && context.now() - lastStatic.at < STATIC_EVERY_MS;
+      if ("problem" in set) {
+        const unreadable = held("engine_tool_missing", "config_unreadable", set.problem);
+        sayHold(unreadable);
+        return [{ ...base, evidence: { kind: "engine", hold: unreadable.code, hold_detail: unreadable.note! } }];
+      }
+      const fresh = lastStatic !== null && lastStatic.path === set.sbxPath && context.now() - lastStatic.at < STATIC_EVERY_MS && context.now() >= lastStatic.at;
       const fixed = fresh ? lastStatic!.result : await readStatic(set, "light");
-      const { measured, hold } = await measuredNow(set, fixed, lastProbe?.key === keyOf(set) ? lastProbe : null);
+      const { measured, hold } = await measuredNow(set, fixed, usable(set));
       sayHold(hold);
       return [{ ...base, evidence: orderedMeasured(measured) }];
     },
@@ -191,18 +240,20 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       const errors: Facts["errors"] = [];
       const set = await config();
       if (set === null || "problem" in set) {
-        const hold = { code: "engine_tool_missing", detail: set === null ? "Engine runners are not turned on on this host." : set.problem };
-        const measured: Measured = { kind: "engine", hold: hold.code, hold_detail: hold.detail.slice(0, 300) };
+        const hold = set === null ? held("engine_tool_missing", "not_enabled") : held("engine_tool_missing", "config_unreadable", set.problem);
+        const measured: Measured = { kind: "engine", hold: hold.code, hold_detail: hold.note! };
         const measuredFacts = await facts(imageRef, null, measured, errors);
         return { offering: key, facts: measuredFacts, verdict: evaluateEngineKind("arm64", measuredFacts), lines: [], hold };
       }
       const lines: CheckLine[] = [];
+      // Read from the tool now, at a check and at every launch: nothing of it is carried over from an earlier look.
       const fixed = await readStatic(set, purpose === "check" ? "full" : "light");
       lines.push(...fixed.lines);
-      let found = lastProbe?.key === keyOf(set) ? lastProbe : null;
+      let found = usable(set);
       // A probe is made at a check only, and only when nothing read from the tool already holds the offering:
       // no sandbox is made while, say, the owner's SSH agent would be forwarded into it.
-      if (purpose === "check" && fixed.hold === null && root !== null && (options.probeAlways || found === null || context.now() - found.at >= PROBE_EVERY_MS)) {
+      const due = found === null || found === "too_old" || context.now() - found.at >= PROBE_EVERY_MS;
+      if (purpose === "check" && fixed.hold === null && root !== null && (options.probeAlways || due)) {
         const stamp = context.now();
         making.add(`probe-${stamp}-a`).add(`probe-${stamp}-b`);
         try {
@@ -210,10 +261,10 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
             sbx: tool(set),
             config: set,
             root,
-            mark,
             stamp,
             listen: options.listen ?? realListen,
             lanAddress: options.lanAddress ?? lanAddress,
+            hostEngineId,
             uid: options.uid,
             knownElf: knownElf !== null && knownElf.sha === (set.runner?.sha256 ?? set.template ?? "") ? knownElf.elf : null,
           });
@@ -241,15 +292,22 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       if (set === null || "problem" in set || root === null) return;
       const here = await ours(set);
       if (here === null) return;
+      /** A test's sandbox or folder that is young may be one a `check` run by hand is making right now, in another process. */
+      const young = (rest: string) => {
+        const stamp = /^probe-(\d{1,16})-[ab]$/.exec(rest)?.[1];
+        return stamp !== undefined && Math.abs(context.now() - Number(stamp)) < PROBE_STALE_MS;
+      };
       for (const sandbox of here) {
-        const stamp = /^probe-(\d{1,16})-[ab]$/.exec(sandbox.rest)?.[1];
-        if (stamp === undefined || making.has(sandbox.rest) || context.now() - Number(stamp) < PROBE_STALE_MS) continue;
+        if (!/^probe-\d{1,16}-[ab]$/.test(sandbox.rest) || making.has(sandbox.rest) || young(sandbox.rest)) continue;
         context.log(`Removing a test sandbox that was cut short: ${sandbox.name}.`);
         await tool(set).run(["rm", "--force", sandbox.name]);
       }
-      const left = new Set((await ours(set))?.map((sandbox) => sandbox.rest) ?? here.map((sandbox) => sandbox.rest));
+      // Folders go only against a list read after that: one whose sandbox cannot be seen to be gone is left.
+      const after = await ours(set);
+      if (after === null) return;
+      const left = new Set(after.map((sandbox) => sandbox.rest));
       for (const id of await listWorkspaces(root)) {
-        if (left.has(id) || making.has(id)) continue;
+        if (left.has(id) || making.has(id) || young(id)) continue;
         const gone = await removeWorkspace(root, id);
         context.log(gone.removed ? `Removed the folder of a sandbox that is gone: ${id}.` : `${id}: ${gone.detail}`);
       }
@@ -270,7 +328,11 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       return { placement };
     },
 
-    /** Before the claim: the folder, the sandbox, its allow list, and the runner in it. Nothing is registered for a sandbox that cannot be made. */
+    /**
+     * Before the claim: the folder, the sandbox, the runner in it, and only then its allow list. Nothing is
+     * registered for a sandbox that cannot be made. What it answers is sent to the server, so it is fixed words;
+     * what a tool printed goes to this machine's log.
+     */
     async ready({ runner, measurement, stopped }) {
       const set = await config();
       if (set === null || "problem" in set || root === null) return "engine runners are not turned on on this host";
@@ -278,27 +340,36 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       const sbx = tool(set);
       const name = sandboxName(mark, runner.id);
       making.add(runner.id);
-      const fail = (why: string) => {
+      const fail = (why: string, seen?: string) => {
         failures += 1;
+        context.log(`${runner.name}: ${why}${seen ? ` (${seen})` : ""}`);
         return why;
+      };
+      const allow = async (names: readonly string[]): Promise<string | null> => {
+        for (const allowed of names) {
+          if (stopped.aborted) return "stopped before it was ready";
+          const rule = await sbx.run(["policy", "allow", "network", "--sandbox", name, allowed]);
+          if (rule.exitCode !== 0) return fail("a name of the allow list could not be allowed for the sandbox", `${allowed}: ${said(rule)}`);
+        }
+        return null;
       };
       try {
         const made = await makeSandbox({ sbx, config: set, root, uid: options.uid }, name, runner.id);
-        if ("failed" in made) return fail(made.failed);
-        for (const allowed of allowList(set)) {
-          if (stopped.aborted) return "stopped before it was ready";
-          const rule = await sbx.run(["policy", "allow", "network", "--sandbox", name, allowed]);
-          if (rule.exitCode !== 0) return fail(`${allowed} could not be allowed for the sandbox: ${said(rule)}`);
-        }
+        if ("failed" in made) return fail("the sandbox or its empty folder could not be made", made.failed);
         if (set.template === null) {
           if (set.runner === null) return fail("no runner version and SHA-256 are recorded");
-          const fetched = await sbx.run(["exec", "--no-progress", name, "/bin/bash", "-c", DOWNLOAD_SCRIPT, "bash", set.runner.version, set.runner.sha256], { timeoutMs: 15 * 60_000, signal: stopped });
-          if (fetched.exitCode !== 0) return fail(`the runner could not be downloaded and verified: ${said(fetched)}`);
+          // The runner is fetched while the sandbox may reach only the two names it is fetched through — both
+          // on a job's list anyway — and before anything else is allowed.
+          const first = await allow(DOWNLOAD_RULES);
+          if (first !== null) return first;
+          const fetched = await sbx.exec(name, "download", { args: [set.runner.version, set.runner.sha256], timeoutMs: 15 * 60_000, signal: stopped });
+          if (fetched.exitCode !== 0 || tokens(fetched.stdout).get("download") !== "verified") return fail("the runner could not be downloaded, or its SHA-256 was not the one recorded", said(fetched));
         }
         // The program that will run, read where it will run: never taken from the name of an image or a template.
-        const elf = await sbx.run(["exec", "--no-progress", name, "/bin/sh", "-c", ELF_SCRIPT]);
-        if (elf.exitCode !== 0 || elf.stdout.trim() !== "b7 00") return fail(`the runner program in the sandbox is not ARM64 (${elf.exitCode === 0 ? elf.stdout.trim().slice(0, 20) : said(elf)})`);
-        return null;
+        const read = await sbx.exec(name, "elf");
+        const elf = elfOf(read.stdout, read.exitCode);
+        if (elf !== "b7 00") return fail("the runner program in the sandbox was not found, or is not ARM64", elf ?? said(read));
+        return await allow(allowList(set).filter((allowed) => set.template !== null || !DOWNLOAD_RULES.includes(allowed)));
       } finally {
         making.delete(runner.id);
       }
@@ -312,13 +383,12 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       const sbx = tool(set);
       const name = sandboxName(mark, runner.id);
       // The one place the configuration goes: the child's standard input, then closed. No time limit: a job's length.
-      const session = await sbx.run(["exec", "-i", "--no-progress", name, "/bin/bash", "-c", LAUNCHER], { stdin: `${jitConfig}\n`, timeoutMs: null });
+      const session = await sbx.exec(name, "launcher", { stdin: `${jitConfig}\n`, timeoutMs: null });
       if (session.exitCode === 125 || session.exitCode === 127) {
         failures += 1;
-        const clean = (text: string) => text.split(jitConfig).join("[removed]");
-        // What the tool printed may repeat what it was given: the configuration is taken out here, before the
-        // loop's own guard sees the text at all, and before it is cut to length (a cut could leave a part of it).
-        const why = `the runner could not be started in its sandbox: ${said({ ...session, stdout: clean(session.stdout), stderr: clean(session.stderr) })}`;
+        // The exit status and these words, and nothing the tool printed: it was given the configuration, and
+        // may have repeated any part of it. No cut or search of its text is trusted to take all of it out.
+        const why = `the runner could not be started in its sandbox (exit ${session.exitCode})`;
         context.log(`${runner.name}: ${why}`);
         return { exitCode: session.exitCode, neverStarted: why };
       }
@@ -338,7 +408,8 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       if (here === null) return null;
       return here
         .filter((sandbox) => RUNNER_ID_PATTERN.test(sandbox.rest) && (runnerId === undefined || sandbox.rest === runnerId))
-        .map((sandbox): Instance => ({ runnerId: sandbox.rest, containerId: sandbox.name, state: sandbox.running ? "running" : "exited", exitCode: null, hostLabel: null }));
+        // A state the tool named in a word this release does not know counts as running: it holds its place.
+        .map((sandbox): Instance => ({ runnerId: sandbox.rest, containerId: sandbox.name, state: sandbox.running === false ? "exited" : "running", exitCode: null, hostLabel: null }));
     },
 
     async remove(runnerId) {
@@ -352,7 +423,11 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         // By its exact name, and only that one. Its rules go with it.
         const gone = await tool(set).run(["rm", "--force", name]);
         const after = await ours(set);
-        if (after === null || after.some((sandbox) => sandbox.name === name)) return { removed: false, detail: `the sandbox could not be removed: ${said(gone)}` };
+        if (after === null || after.some((sandbox) => sandbox.name === name)) {
+          context.log(`${name} could not be removed: ${said(gone)}`);
+          // Its folder stays: a sandbox that may be alive can change it under a delete.
+          return { removed: false, detail: "the sandbox could not be removed, so its folder was left as well" };
+        }
       }
       return removeWorkspace(root, runnerId);
     },
@@ -363,36 +438,34 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       await tool(set).run(["rm", "--force", instanceId]);
     },
 
-    /** Until no runner program is left in it, or it is gone. There is no exit code to be had afterwards: 0 says only "ended". */
+    /**
+     * Until the runner's program is seen not to be running in it, or the sandbox is seen to be gone or stopped.
+     * "Seen" means the script's own line: `alive=1` printed by a command that itself succeeded. A failing
+     * command, another number, no output, a list that cannot be read — none of them is an answer, and all of
+     * them mean: ask again. A runner is never taken for ended because a question about it failed.
+     * There is no exit code to be had afterwards: 0 says only "ended".
+     */
     async wait(instanceId) {
       const set = await config();
       if (set === null || "problem" in set || !instanceId.startsWith(prefix)) return null;
       for (;;) {
         if (context.signal.aborted) return null;
-        const here = await ours(set);
-        if (here === null) return null;
-        if (!here.some((sandbox) => sandbox.name === instanceId && sandbox.running)) return 0;
-        const alive = await tool(set).run(["exec", "--no-progress", instanceId, "/bin/sh", "-c", "pgrep -f Runner.Listener"]);
-        // `pgrep` says 1 for "none". Anything else is not an answer, and is asked again.
-        if (alive.exitCode === 1 && alive.stdout.trim() === "") return 0;
-        await new Promise<void>((resolve) => {
-          const done = () => {
-            clearTimeout(timer);
-            context.signal.removeEventListener("abort", done);
-            resolve();
-          };
-          const timer = setTimeout(done, context.delayMs * 5);
-          context.signal.addEventListener("abort", done);
-        });
+        const here = await ours(set).catch(() => null);
+        if (here !== null) {
+          const found = here.find((sandbox) => sandbox.name === instanceId);
+          if (found === undefined || found.running === false) return 0;
+          const alive = await tool(set).exec(instanceId, "alive").then((result) => answer(result, "alive"), () => null);
+          if (alive === false) return 0;
+        }
+        await sleep();
       }
     },
 
     async job(instanceId) {
       const set = await config();
       if (set === null || "problem" in set || !instanceId.startsWith(prefix)) return "unknown";
-      const listed = await tool(set).run(["exec", "--no-progress", instanceId, "/bin/sh", "-c", "ps -eo args"]);
-      if (listed.exitCode !== 0 || !listed.stdout.trim()) return "unknown";
-      return listed.stdout.includes("Runner.Worker") ? "running" : "none";
+      const running = await tool(set).exec(instanceId, "job").then((result) => answer(result, "job"), () => null);
+      return running === null ? "unknown" : running ? "running" : "none";
     },
   };
 
@@ -401,7 +474,10 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
     if (home === undefined) return;
     const log = await tool(set).run(["policy", "log", name, "--type", "network", "--json"]).catch(() => null);
     const names = log && log.exitCode === 0 ? parseBlockedLog(log.stdout) : null;
-    if (names === null) return;
+    if (names === null) {
+      context.log(`sbx: what ${name} was not allowed to reach could not be read; nothing is recorded for it`);
+      return;
+    }
     await noteBlocked(home, { runnerId, at: context.now(), names }).catch(() => {});
   }
 

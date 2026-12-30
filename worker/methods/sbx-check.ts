@@ -5,22 +5,41 @@
  * the offering — an answer that could not be understood is never taken for the safe one.
  */
 import { constants } from "fs";
-import { access, lstat } from "fs/promises";
-import type { OfferingHold } from "../../shared/separation";
+import { access, lstat, realpath, stat } from "fs/promises";
+import { HOLD_NOTES, type HoldNote, type OfferingHold } from "../../shared/separation";
 import { MIN_SBX_VERSION, type SbxConfig } from "../engine-config";
 import { said, type Sbx } from "./sbx-env";
+import { looseAbove } from "./sbx-folder";
 
 export interface CheckLine {
   what: string;
   ok: boolean;
+  /** For this machine's own terminal: may hold what a tool printed. Never sent to the server. */
   observed: string;
 }
 
+/**
+ * A hold as the worker knows it. `detail` is a fixed sentence (or nothing) and `note` its name: the name is
+ * all the server is sent beside the code. `local` is what was actually seen — a tool's words, a path — and
+ * stays in this machine's log and terminal.
+ */
+export interface Held extends OfferingHold {
+  note: HoldNote | null;
+  local: string | null;
+}
+export const held = (code: string, note: HoldNote | null, local: string | null = null): Held => ({
+  code,
+  note,
+  detail: note === null ? null : HOLD_NOTES[note],
+  local: local === null ? null : local.replace(/\s+/g, " ").slice(0, 300),
+});
+
 export interface StaticCheck {
   /** The first thing that holds the offering; null when nothing read here does. */
-  hold: OfferingHold | null;
+  hold: Held | null;
   /** `sbx <version>`, once the tool has said it. */
   tool: string | null;
+  /** What the policy itself says: deny by default, something else, or not read. */
   egress: "limited" | "not_limited" | "not_measured";
   lines: CheckLine[];
 }
@@ -38,144 +57,160 @@ const json = (text: string): unknown => {
     return undefined;
   }
 };
-/** A list, whether the tool prints one bare or under a key. */
-const listOf = (value: unknown, ...keys: string[]): unknown[] | null => {
+/**
+ * A list the tool printed, bare or under one of these keys. Null for anything else — also for no output at all:
+ * a tool that printed nothing has not said "none", and is never read as if it had.
+ */
+export const listOf = (stdout: string, ...keys: string[]): unknown[] | null => {
+  const value = json(stdout.trim());
   if (Array.isArray(value)) return value;
-  if (value === null) return [];
-  if (typeof value !== "object" || value === undefined) return null;
+  if (typeof value !== "object" || value === null) return null;
   for (const key of keys) if (Array.isArray((value as Record<string, unknown>)[key])) return (value as Record<string, unknown[]>)[key]!;
   return null;
 };
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
+const record = (value: unknown): Record<string, unknown> | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 
-/** The sandboxes the tool lists, by name and whether each is running. Null: it could not be read. */
-export function parseSandboxes(stdout: string): Array<{ name: string; running: boolean }> | null {
-  const list = listOf(json(stdout.trim() || "[]"), "sandboxes", "items");
+const RUNNING = ["running", "up", "active"];
+const NOT_RUNNING = ["stopped", "exited", "created", "paused", "dead", "terminated", "removing"];
+
+/**
+ * The sandboxes the tool lists, by name and whether each is running: true, false, or null where the tool used a
+ * word this release does not know — which is never read as "stopped". Null for the whole: it could not be read.
+ */
+export function parseSandboxes(stdout: string): Array<{ name: string; running: boolean | null }> | null {
+  const list = listOf(stdout, "sandboxes", "items");
   if (list === null) return null;
-  const out: Array<{ name: string; running: boolean }> = [];
+  const out: Array<{ name: string; running: boolean | null }> = [];
   for (const entry of list) {
-    if (typeof entry !== "object" || entry === null) return null;
-    const record = entry as Record<string, unknown>;
-    const name = text(record.name) || text(record.Name);
-    if (!name) return null;
-    const state = (text(record.status) || text(record.state) || text(record.Status) || text(record.State)).toLowerCase();
-    out.push({ name, running: state === "running" || state === "up" || state === "active" });
+    const fields = record(entry);
+    const name = fields ? text(fields.name) || text(fields.Name) : "";
+    if (!fields || !name) return null;
+    const state = (text(fields.status) || text(fields.state) || text(fields.Status) || text(fields.State)).toLowerCase();
+    out.push({ name, running: RUNNING.includes(state) ? true : NOT_RUNNING.includes(state) ? false : null });
   }
   return out;
 }
 
 /**
- * `light`: only what can turn unsafe between a check and a launch — the tool itself, the two SSH-agent settings
- * and the stored credentials. Otherwise everything of §3.
+ * The program at the recorded path, as it is now. The path is the one the owner's shell resolved — it may be a
+ * link a package manager keeps pointing at its newest version — so what it leads to is looked at again at every
+ * check: a regular file, runnable, the worker's or the system's, that nobody else can write, under no folder
+ * that anybody at all may write.
+ */
+export async function toolProblem(path: string, uid: number = process.getuid?.() ?? -1): Promise<HoldNote | null> {
+  const link = await lstat(path).catch(() => null);
+  if (!link) return "tool_not_there";
+  const real = await realpath(path).catch(() => null);
+  const file = real === null ? null : await stat(real).catch(() => null);
+  if (real === null || !file) return "tool_not_there";
+  if (!file.isFile()) return "tool_not_regular";
+  for (const owner of [link.uid, file.uid]) if (owner !== 0 && owner !== uid) return "tool_other_account";
+  if ((file.mode & 0o022) !== 0) return "tool_writable";
+  for (const at of new Set([path, real])) if ((await looseAbove(at, uid)) !== null) return "tool_writable";
+  return (await access(real, constants.X_OK).then(() => true, () => false)) ? null : "tool_not_runnable";
+}
+
+/**
+ * `light`: what can turn unsafe between a check and a launch, read without making anything — the tool itself,
+ * the network policy, the two SSH-agent settings and the stored credentials. Otherwise everything of §3.
  */
 export async function staticCheck(sbx: Sbx, config: SbxConfig, scope: "full" | "light"): Promise<StaticCheck> {
   const lines: CheckLine[] = [];
-  let hold: OfferingHold | null = null;
+  let hold: Held | null = null;
   let tool: string | null = null;
   let egress: StaticCheck["egress"] = "not_measured";
-  const note = (what: string, problem: OfferingHold | null, observed: string) => {
+  const note = (what: string, problem: Held | null, observed: string) => {
     lines.push({ what, ok: problem === null, observed });
     hold ??= problem;
     return problem === null;
   };
   const done = (): StaticCheck => ({ hold, tool, egress, lines });
 
-  // The program: the file that was recorded, a regular file only its owner can change.
-  const file = await lstat(sbx.path).catch(() => null);
-  const runnable = file ? await access(sbx.path, constants.X_OK).then(() => true, () => false) : false;
-  const fileProblem = !file
-    ? "nothing is there"
-    : file.isSymbolicLink() || !file.isFile()
-      ? "it is not a regular file"
-      : (file.mode & 0o022) !== 0
-        ? "others can write it"
-        : file.uid !== 0 && file.uid !== (process.getuid?.() ?? file.uid)
-          ? "it belongs to another account"
-          : !runnable
-            ? "it cannot be run"
-            : null;
-  if (!note("the `sbx` program", fileProblem ? { code: "engine_tool_missing", detail: `${sbx.path}: ${fileProblem}` } : null, sbx.path)) return done();
+  const fileProblem = await toolProblem(sbx.path);
+  if (!note("the `sbx` program", fileProblem ? held("engine_tool_missing", fileProblem, sbx.path) : null, fileProblem ? `${sbx.path}: ${HOLD_NOTES[fileProblem]}` : sbx.path)) return done();
 
   const version = await sbx.run(["version"]);
-  const found = /(\d+\.\d+\.\d+)/.exec(version.stdout)?.[1] ?? null;
-  if (version.exitCode !== 0 || found === null) {
-    note("its version", { code: "engine_tool_missing", detail: `\`${sbx.path} version\` did not answer: ${said(version)}` }, said(version));
+  const found = version.exitCode === 0 ? (/(\d+\.\d+\.\d+)/.exec(version.stdout)?.[1] ?? null) : null;
+  if (found === null) {
+    note("its version", held("engine_tool_missing", "tool_no_version", said(version)), said(version));
     return done();
   }
   tool = `sbx ${found}`;
-  if (!note("its version", newer(found, MIN_SBX_VERSION) < 0 ? { code: "engine_tool_too_old", detail: `${found}; at least ${MIN_SBX_VERSION} is needed` } : null, found)) return done();
+  if (!note("its version", newer(found, MIN_SBX_VERSION) < 0 ? held("engine_tool_too_old", "tool_too_old", `${found}; at least ${MIN_SBX_VERSION} is needed`) : null, found)) return done();
 
   if (scope === "full") {
-    let daemon = await sbx.run(["daemon", "status"]);
-    if (daemon.exitCode !== 0) {
-      // Started once where it is stopped; never restarted, never configured.
-      await sbx.run(["daemon", "start"]);
-      daemon = await sbx.run(["daemon", "status"]);
-    }
-    if (!note("its daemon answers this account", daemon.exitCode === 0 ? null : { code: "engine_tool_not_usable", detail: said(daemon) }, daemon.exitCode === 0 ? "running" : said(daemon))) return done();
+    // Asked, and never started: a daemon this worker started would carry the worker's own environment.
+    const daemon = await sbx.run(["daemon", "status"]);
+    const up = daemon.exitCode === 0 && !/not running|stopped|inactive/i.test(daemon.stdout);
+    if (!note("its daemon is running for this account", up ? null : held("engine_daemon_down", null, said(daemon)), up ? "running" : said(daemon))) return done();
 
     const diagnose = await sbx.run(["diagnose", "--format", "json"]);
-    const checks = listOf(json(diagnose.stdout), "checks", "results");
-    const virtual = checks?.find((entry) => typeof entry === "object" && entry !== null && /virtuali[sz]ation/i.test(text((entry as Record<string, unknown>).id)));
-    const verdict = virtual ? Object.values(virtual as Record<string, unknown>).filter((value) => typeof value === "string").join(" ").toLowerCase() : "";
+    const checks = diagnose.exitCode === 0 || diagnose.stdout.trim() !== "" ? listOf(diagnose.stdout, "checks", "results") : null;
+    const virtual = checks?.map(record).find((entry) => entry !== null && /virtuali[sz]ation/i.test(text(entry.id) || text(entry.name)));
+    const verdict = virtual ? Object.values(virtual).filter((value) => typeof value === "string").join(" ").toLowerCase() : "";
     const supported = /\bsupported\b|\bok\b|\bpass(ed)?\b/.test(verdict) && !/unsupported|not supported|fail|unavailable/.test(verdict);
-    if (checks === null || !virtual) {
-      if (!note("hardware virtualisation", { code: "engine_tool_not_usable", detail: `\`sbx diagnose\` could not be read: ${said(diagnose)}` }, "not read")) return done();
-    } else if (!note("hardware virtualisation", supported ? null : { code: "virtualisation_unavailable", detail: verdict.slice(0, 200) }, supported ? "supported" : verdict.slice(0, 80))) return done();
+    if (!virtual) {
+      if (!note("hardware virtualisation", held("engine_tool_not_usable", "cannot_read_diagnose", said(diagnose)), "not read")) return done();
+    } else if (!note("hardware virtualisation", supported ? null : held("virtualisation_unavailable", null, verdict.slice(0, 200)), supported ? "supported" : verdict.slice(0, 80))) return done();
 
     const listed = await sbx.run(["ls", "--json"]);
     if (listed.exitCode !== 0 || parseSandboxes(listed.stdout) === null) {
-      const signIn = /log ?in|sign ?in|unauthori[sz]ed|not authenticated|401/i.test(`${listed.stderr} ${listed.stdout}`);
-      note("signed in", { code: signIn ? "engine_sign_in_needed" : "engine_tool_not_usable", detail: said(listed) }, said(listed));
+      const signIn = listed.exitCode !== 0 && /log ?in|sign ?in|unauthori[sz]ed|not authenticated|401/i.test(`${listed.stderr} ${listed.stdout}`);
+      note("signed in", signIn ? held("engine_sign_in_needed", null, said(listed)) : held("engine_tool_not_usable", "cannot_read_sandboxes", said(listed)), signIn ? "not signed in" : "the list of sandboxes could not be read");
       return done();
     }
     note("signed in", null, "sandboxes can be listed");
+  }
 
-    const policy = await sbx.run(["policy", "ls", "--format", "json"]);
-    const rules = policy.exitCode === 0 ? listOf(json(policy.stdout.trim() || "[]"), "rules", "policies") : null;
-    if (rules === null || rules.length === 0) {
-      if (!note("a network policy is set", { code: "engine_policy_not_set", detail: rules === null ? said(policy) : "no rule is set" }, "none")) return done();
-    } else {
-      const names = rules.map((rule) => (typeof rule === "object" && rule !== null ? text((rule as Record<string, unknown>).name) || text((rule as Record<string, unknown>).id) : ""));
-      egress = names.includes("default-deny-all") ? "limited" : "not_limited";
-      note("a network policy is set", null, egress === "limited" ? "deny by default" : "set, and not deny by default: nothing limits what a sandbox connects to");
-    }
+  // The policy: read at every launch as well, because it is what makes the allow list mean anything.
+  const policy = await sbx.run(["policy", "ls", "--format", "json"]);
+  const rules = policy.exitCode === 0 ? listOf(policy.stdout, "rules", "policies") : null;
+  const names = rules?.map((rule) => text(record(rule)?.name) || text(record(rule)?.id)) ?? null;
+  if (names === null || names.some((name) => name === "")) {
+    if (!note("a network policy is set", held("engine_policy_not_set", "cannot_read_policy", said(policy)), "not read")) return done();
+  } else if (names.length === 0) {
+    if (!note("a network policy is set", held("engine_policy_not_set", "no_rule"), "none")) return done();
+  } else {
+    egress = names.includes("default-deny-all") ? "limited" : "not_limited";
+    if (!note("outgoing connections are denied by default", egress === "limited" ? null : held("engine_egress_not_limited", "egress_policy"), egress === "limited" ? "deny by default" : "a policy is set, and it does not deny by default")) return done();
   }
 
   // The owner's SSH agent. On by default; a setting of the whole installation, which the worker never changes.
+  // Only the tool's own explicit words count: no output is not "off" and not "unset".
   const forwarding = await sbx.run(["settings", "get", "ssh.agentForwardingEnabled"]);
-  const value = forwarding.stdout.trim().toLowerCase();
+  const value = forwarding.exitCode === 0 ? forwarding.stdout.trim().toLowerCase() : null;
   note(
     "SSH agent forwarding is off",
-    forwarding.exitCode === 0 && value === "false" ? null : { code: "host_agent_forwarded", detail: forwarding.exitCode === 0 ? `ssh.agentForwardingEnabled = ${value.slice(0, 40) || "(nothing)"}` : `the setting could not be read: ${said(forwarding)}` },
-    forwarding.exitCode === 0 ? value.slice(0, 40) || "(nothing)" : "not read"
+    value === "false" ? null : held("host_agent_forwarded", value === "true" ? "forwarding_on" : "cannot_read_setting", value === null ? said(forwarding) : `ssh.agentForwardingEnabled printed ${value.length} characters`),
+    value === "false" || value === "true" ? value : "not read"
   );
   const socket = await sbx.run(["settings", "get", "ssh.agentSocketPath"]);
-  const path = socket.stdout.trim();
-  const unset = socket.exitCode === 0 && (path === "" || path === '""' || path === "null");
+  const path = socket.exitCode === 0 ? socket.stdout.trim() : null;
+  const unset = path === '""' || path === "''" || path === "null" || path === "<unset>" || path === "(unset)";
   note(
     "no SSH agent socket is set to be forwarded",
-    unset ? null : { code: "host_agent_forwarded", detail: socket.exitCode === 0 ? "ssh.agentSocketPath is set" : `the setting could not be read: ${said(socket)}` },
-    unset ? "unset" : socket.exitCode === 0 ? "set" : "not read"
+    unset ? null : held("host_agent_forwarded", path === null || path === "" ? "cannot_read_setting" : "socket_set", path === null ? said(socket) : null),
+    unset ? "unset" : path === null || path === "" ? "not read" : "set"
   );
 
   // Credentials stored for all sandboxes: the tool's proxy would add them to a job's requests. Names only.
   const secrets = await sbx.run(["secret", "ls", "--global", "--json"]);
-  const stored = secrets.exitCode === 0 ? listOf(json(secrets.stdout.trim() || "[]"), "secrets", "items") : null;
+  const stored = secrets.exitCode === 0 ? listOf(secrets.stdout, "secrets", "items") : null;
   note(
     "no credential is stored for all sandboxes",
-    stored !== null && stored.length === 0 ? null : { code: "host_credential_injectable", detail: stored === null ? `the list could not be read: ${said(secrets)}` : `${stored.length} stored for all sandboxes` },
+    stored !== null && stored.length === 0 ? null : held("host_credential_injectable", stored === null ? "cannot_read_secrets" : "secrets_stored", stored === null ? said(secrets) : `${stored.length} stored for all sandboxes`),
     stored === null ? "not read" : `${stored.length} stored`
   );
 
   if (scope === "full") {
     if (config.template !== null) {
       const templates = await sbx.run(["template", "ls", "--format", "json"]);
-      const list = templates.exitCode === 0 ? listOf(json(templates.stdout.trim() || "[]"), "templates", "items") : null;
-      const there = (list ?? []).some((entry) => typeof entry === "object" && entry !== null && [text((entry as Record<string, unknown>).name), text((entry as Record<string, unknown>).tag), text((entry as Record<string, unknown>).reference)].includes(config.template!));
-      note("the runner's template is there", there ? null : { code: "template_missing", detail: `no template named ${config.template}` }, there ? config.template : "missing");
+      const list = templates.exitCode === 0 ? listOf(templates.stdout, "templates", "items") : null;
+      const there = (list ?? []).some((entry) => [text(record(entry)?.name), text(record(entry)?.tag), text(record(entry)?.reference)].includes(config.template!));
+      note("the runner's template is there", there ? null : held("template_missing", list === null ? "cannot_read_templates" : "template_not_listed", config.template), there ? config.template : list === null ? "not read" : "missing");
     } else {
-      note("the runner to download is named", config.runner ? null : { code: "template_missing", detail: "no runner version and SHA-256 are recorded" }, config.runner ? `${config.runner.version}, verified by SHA-256` : "missing");
+      note("the runner to download is named", config.runner ? null : held("template_missing", "no_runner_recorded"), config.runner ? `${config.runner.version}, verified by SHA-256` : "missing");
     }
   }
   return done();

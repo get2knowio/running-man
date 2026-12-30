@@ -7,12 +7,14 @@ import { describe, expect, test } from "bun:test";
 import { engineHostLabel, hostOnlyLabels, isReservedLabel, labelsOf, LINUX_ARM64, LINUX_ARM64_SBX, kindOf } from "../../shared/offerings";
 import { extraLabelProblem, isValidDeploymentLabel } from "../../shared/labels";
 import { ENGINE_HOLDS, engineHoldText } from "../../shared/reasons";
-import { blockedSentence, engineView, holdOf, judgeProbe, MEASURED_KEYS, orderedMeasured, parseBlocked, type Arrivals } from "../../shared/separation";
+import { blockedSentence, engineView, HOLD_NOTES, holdNoteText, holdOf, judgeProbe, MEASURED_KEYS, orderedMeasured, parseBlocked, type Arrivals } from "../../shared/separation";
 import type { Snapshot } from "../../shared/snapshot";
 import { evaluateEngineKind, evaluateNative, parseFacts } from "../../shared/verification";
 import { nativeFacts } from "../../shared/verification.fixtures";
+import { ENGINE_CHECK_EVERY_MS } from "../../shared/recovery";
 import { parseOfferingReport } from "../../shared/protocol";
 import { launchGate } from "../../src/core/reconcile";
+import { recordCheck } from "../../src/core/preflight";
 import { getHost } from "../../src/db/hosts";
 import { listSlotRunners } from "../../src/db/runners";
 import { claim, createHarness, pairHost, pollMac, selectRepo, setCapacity, standInOf, type Harness, type StandIn } from "../support";
@@ -33,24 +35,25 @@ const MEASURED: Record<string, string> = {
   "sep.peer": "not_reached",
   "sep.lan": "not_measured",
   egress: "limited",
-  egress_names: "31",
+  egress_names: "30",
   cpus: "2",
   memory_mb: "4096",
   own_kernel: "by_method",
   survives_worker: "not_measured",
-  "sep.observed": "The control arrived; nothing else did (5 tests).",
+  "sep.observed": "The control arrived before and after; nothing else did (3 tests).",
 };
-const HELD = { kind: "engine", tool: "sbx 0.57.0", hold: "host_agent_forwarded", hold_detail: "ssh.agentForwardingEnabled = true" };
+/** Beside the code a host sends the name of a fixed sentence, never words of its own. */
+const HELD = { kind: "engine", tool: "sbx 0.57.0", hold: "host_agent_forwarded", hold_detail: "forwarding_on" };
 
 /** A Mac that offers containers and engine runners, with what it measured of the engine kind. */
-async function mac(evidence: Record<string, string>, max: number | undefined = 1, options: { deploymentLabel?: string; world?: Harness } = {}) {
+async function mac(evidence: Record<string, string>, max: number | undefined = 1, options: { deploymentLabel?: string; world?: Harness; name?: string; index?: number } = {}) {
   const h = options.world ?? createHarness();
   if (!options.world) await selectRepo(h);
   const engine: Record<string, unknown> = { os: "linux", arch: "arm64", method: "sbx-sandbox", measuredAgoMs: 0, evidence, ...(max === undefined ? {} : { max }) };
   const offerings = [{ os: "linux", arch: "arm64", method: "docker-container", measuredAgoMs: 0, evidence: {} }, engine];
   const measured = { current: evidence };
-  const stand: StandIn = { ...standInOf("mac", 0), offerings, facts: (imageRef) => ({ ...nativeFacts(imageRef), measured: measured.current }) };
-  const { hostId, token } = await pairHost(h, { standIn: stand, name: "studio", deploymentLabel: options.deploymentLabel ?? "rm-studio" });
+  const stand: StandIn = { ...standInOf("mac", options.index ?? 0), offerings, facts: (imageRef) => ({ ...nativeFacts(imageRef), measured: measured.current }) };
+  const { hostId, token } = await pairHost(h, { standIn: stand, name: options.name ?? "studio", deploymentLabel: options.deploymentLabel ?? "rm-studio" });
   const set = (next: Record<string, string>) => {
     engine.evidence = next;
     measured.current = next;
@@ -109,32 +112,41 @@ describe("the engine kind's labels (FR-005, FR-006)", () => {
 });
 
 describe("what was measured, and what holds (shared/separation.ts)", () => {
-  const clean: Arrivals = { control: true, hostLan: false, hostLoopback: false, hostDirect: false, peerRule: false, peerDirect: false };
+  const clean: Arrivals = { control: true, controlAfter: true, hostLan: false, hostLoopback: false, hostDirect: false, peerRule: false, peerDirect: false };
 
-  test("kept apart is said only when the control arrived and nothing else did; the local network is never said to be", () => {
+  test("kept apart is said only when the control arrived before and after and every deciding test is a known no; the local network is never said to be", () => {
     expect(judgeProbe(clean)).toMatchObject({ host: "not_reached", peer: "not_reached", lan: "not_measured", control: "reached", how: "by_data", hold: null });
     for (const key of ["hostLan", "hostLoopback", "hostDirect", "peerRule", "peerDirect"] as const) {
       const judged = judgeProbe({ ...clean, [key]: true });
       expect([key, judged.hold, judged.lan]).toEqual([key, "separation_failed", "not_measured"]);
       expect(judged[key.startsWith("host") ? "host" : "peer"]).toBe("reached");
-      // Something that arrived is a failure even if the control did not.
+      // Something that arrived is a failure even if a control did not.
       expect(judgeProbe({ ...clean, control: false, [key]: true }).hold).toBe("separation_failed");
-      // A test that was not run is not a test that passed.
-      expect(judgeProbe({ ...clean, [key]: null }).hold).toBe("separation_not_measured");
+      expect(judgeProbe({ ...clean, controlAfter: null, [key]: true }).hold).toBe("separation_failed");
     }
-    for (const control of [false, null]) {
-      expect(judgeProbe({ ...clean, control })).toMatchObject({ host: "not_measured", peer: "not_measured", lan: "not_measured", control: "not_reached", hold: "separation_not_measured" });
+    // A test that was not run, or whose listener could not have received it, is not a test that passed.
+    for (const key of ["hostLoopback", "peerRule", "peerDirect"] as const) {
+      const judged = judgeProbe({ ...clean, [key]: null });
+      expect([key, judged.hold, judged[key.startsWith("host") ? "host" : "peer"]]).toEqual([key, "separation_not_measured", "not_measured"]);
     }
-    // Without a LAN address to listen on: judged by the loopback, and said.
-    expect(judgeProbe({ ...clean, hostLan: null, hostDirect: null }, false)).toMatchObject({ host: "not_reached", hold: null });
-    expect(judgeProbe({ ...clean, hostLan: null, hostDirect: null }, false).observed).toContain("was not tried");
+    // Either control missing: nothing was proved, whatever did not arrive.
+    for (const missing of [{ control: false }, { control: null }, { controlAfter: false }, { controlAfter: null }, { control: false, controlAfter: false }] as Array<Partial<Arrivals>>) {
+      expect([missing, judgeProbe({ ...clean, ...missing })]).toEqual([missing, expect.objectContaining({ host: "not_measured", peer: "not_measured", lan: "not_measured", control: "not_reached", hold: "separation_not_measured" })]);
+    }
+    expect(judgeProbe({ ...clean, controlAfter: false }).observed).toContain("before the tests and not after them");
+    // The host's own LAN address has no control: nothing arriving there is never a finding, tried or not, readable or not.
+    for (const lan of [false, null]) {
+      const judged = judgeProbe({ ...clean, hostLan: lan, hostDirect: lan });
+      expect([lan, judged.hold, judged.host, judged.lan]).toEqual([lan, null, "not_reached", "not_measured"]);
+      expect(judged.observed.includes("not counted as proof")).toBe(lan === false);
+    }
   });
 
   test("every gate must have been measured true: a key that is missing, or anything but the one value, holds", () => {
     expect(holdOf(MEASURED, "arm64")).toBeNull();
     expect(holdOf(undefined, "arm64")?.code).toBe("separation_not_measured");
     expect(holdOf({}, "arm64")?.code).toBe("separation_not_measured");
-    const required = ["kind", "uname", "runner_elf", "inner_engine", "engine_is_hosts", "host_mounts", "host_agent", "secret_channel", "sep.how", "sep.control", "sep.host", "sep.peer"];
+    const required = ["kind", "uname", "runner_elf", "inner_engine", "engine_is_hosts", "host_mounts", "host_agent", "secret_channel", "sep.how", "sep.control", "sep.host", "sep.peer", "egress"];
     for (const key of required) {
       const { [key]: _gone, ...without } = MEASURED;
       expect([key, holdOf(without, "arm64") !== null]).toEqual([key, true]);
@@ -148,8 +160,27 @@ describe("what was measured, and what holds (shared/separation.ts)", () => {
     expect(holdOf({ ...MEASURED, "sep.peer": "reached" }, "arm64")?.code).toBe("separation_failed");
     expect(holdOf({ ...MEASURED, uname: "x86_64" }, "arm64")).not.toBeNull();
     expect(holdOf({ ...MEASURED, runner_elf: "3e 00" }, "arm64")).not.toBeNull();
+    // An allow list restricts nothing unless connections are denied by default: not limited, or not measured, holds.
+    expect(holdOf({ ...MEASURED, egress: "not_limited" }, "arm64")?.code).toBe("engine_egress_not_limited");
+    expect(holdOf({ ...MEASURED, egress: "not_measured" }, "arm64")?.code).toBe("engine_egress_not_limited");
+    expect(engineHoldText("engine_egress_not_limited").fix).toContain("sbx policy init deny-all");
     // What the host says holds it, holds it, whatever else it measured.
     expect(holdOf({ ...MEASURED, hold: "host_credential_injectable" }, "arm64")).toEqual({ code: "host_credential_injectable", detail: null });
+  });
+
+  test("beside a hold a host can say the name of a fixed sentence and nothing else: no path and nothing a tool printed reaches the dashboard", () => {
+    expect(holdOf({ ...MEASURED, hold: "host_credential_injectable", hold_detail: "secrets_stored" }, "arm64")).toEqual({ code: "host_credential_injectable", detail: HOLD_NOTES.secrets_stored });
+    for (const said of ["/Users/alice/.config/running-man/engine-sbx.json could not be read (EACCES)", "error: token ghp_abc123 rejected", "ssh.agentForwardingEnabled = true", "", "toString", "__proto__", "constructor"]) {
+      expect([said, holdOf({ ...MEASURED, hold: "engine_tool_missing", hold_detail: said }, "arm64")]).toEqual([said, { code: "engine_tool_missing", detail: null }]);
+      expect(holdNoteText(said)).toBeNull();
+    }
+    // A code that is not a code is not repeated either.
+    expect(holdOf({ ...MEASURED, hold: "see /Users/alice/secret" }, "arm64")).toEqual({ code: "separation_not_measured", detail: null });
+    // Nor a measured value that is not a plain word, where a missing gate is said.
+    const odd = holdOf({ ...MEASURED, uname: "/Users/alice; rm -rf" }, "arm64")!;
+    expect(odd.detail).toContain("uname = something else (needed: aarch64)");
+    expect(odd.detail).not.toContain("alice");
+    for (const sentence of Object.values(HOLD_NOTES)) expect(sentence).not.toMatch(/\/Users|\/home|\/tmp|\$\{/);
   });
 
   test("the verdict of a check or a claim is that same rule, and never the container's", () => {
@@ -162,7 +193,7 @@ describe("what was measured, and what holds (shared/separation.ts)", () => {
     expect(evaluateEngineKind("arm64", noEngine).pass).toBe(true);
     const held = evaluateEngineKind("arm64", { ...passing, measured: HELD });
     expect(held.pass).toBe(false);
-    expect(held.reasons[0]).toMatchObject({ code: "offering_held", check: "offering", observed: "hold=host_agent_forwarded: ssh.agentForwardingEnabled = true" });
+    expect(held.reasons[0]).toMatchObject({ code: "offering_held", check: "offering", observed: `hold=host_agent_forwarded: ${HOLD_NOTES.forwarding_on}` });
     expect(held.reasons[0]!.message).toContain("sbx settings set ssh.agentForwardingEnabled false");
     expect(evaluateEngineKind("arm64", { ...passing, measured: undefined }).pass).toBe(false);
     expect(evaluateEngineKind("arm64", { ...passing, errors: [{ check: "offering", message: "could not run" }] }).reasons[0]!.code).toBe("check_incomplete");
@@ -197,7 +228,7 @@ describe("what was measured, and what holds (shared/separation.ts)", () => {
 
   test("what is shown: findings in three values, and blocked connections by kind and count with what it costs", () => {
     const shown = engineView({ ...MEASURED, egress_blocked: "log_storage:1,other:3", probed_at: "1800000000000" }, null);
-    expect(shown).toMatchObject({ tool: "sbx 0.57.0", ownKernel: "by_method", separation: { host: "not_reached", lan: "not_measured", peer: "not_reached" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 31, egressBlocked: { logStorage: 1, actionsService: 0, other: 3 }, machine: { cpus: 2, memoryMb: 4096 }, survivesWorker: null, measuredAt: 1_800_000_000_000, hold: null });
+    expect(shown).toMatchObject({ tool: "sbx 0.57.0", ownKernel: "by_method", separation: { host: "not_reached", lan: "not_measured", peer: "not_reached" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 30, egressBlocked: { logStorage: 1, actionsService: 0, other: 3 }, machine: { cpus: 2, memoryMb: 4096 }, survivesWorker: null, measuredAt: 1_800_000_000_000, hold: null });
     expect(engineView({}, null)).toMatchObject({ separation: { host: "not_measured", lan: "not_measured", peer: "not_measured" }, hostAgent: "not_measured", innerEngine: "not_measured", egress: "not_measured", egressBlocked: null });
     expect(blockedSentence({ logStorage: 1, actionsService: 0, other: 0 })).toBe("Outgoing: 1 connection to GitHub's log storage was blocked in the last jobs. A job's log may be missing. On the host: `running-man-worker engine blocked`.");
     expect(blockedSentence({ logStorage: 0, actionsService: 2, other: 1 })).toBe("Outgoing: 2 connections to GitHub's Actions service, 1 connection to other names were blocked in the last jobs. On the host: `running-man-worker engine blocked`.");
@@ -215,7 +246,7 @@ describe("a host that offers the engine kind", () => {
     expect(m.gate()).toBe("offering_held");
     const offering = await m.engineOffering();
     expect(offering).toMatchObject({ known: true, offeringMax: 1, labels: ["self-hosted", "linux-engine", "ARM64", "sbx-sandbox", "rm-studio-engine"] });
-    expect(offering.engine!.hold).toMatchObject({ code: "host_agent_forwarded", detail: "ssh.agentForwardingEnabled = true" });
+    expect(offering.engine!.hold).toMatchObject({ code: "host_agent_forwarded", detail: HOLD_NOTES.forwarding_on });
     expect(offering.engine!.hold!.fix).toContain("sbx settings set ssh.agentForwardingEnabled false");
     expect(offering.engine!.separation).toEqual({ host: "not_measured", lan: "not_measured", peer: "not_measured" });
     // The container offering of the same host has no such block, and is not held by it.
@@ -292,16 +323,92 @@ describe("a host that offers the engine kind", () => {
     expect(await m.h.json(refused)).toMatchObject({ error: "over_offering_maximum", max: 0 });
   });
 
-  test("another host that already carries `<this host's label>-engine` holds it, with what to do", async () => {
+  test("a host that already carries a label kept for engine runners holds the engine kind on every host, named with what to do; taken out, it opens again", async () => {
+    for (const [column, stored, label] of [
+      ["deployment_label", "rm-studio-engine", "rm-studio-engine"],
+      ["deployment_label", "Proxmox-VM", "Proxmox-VM"],
+      ["extra_labels", JSON.stringify(["gpu", "linux-engine"]), "linux-engine"],
+      ["extra_labels", JSON.stringify(["sbx-sandbox"]), "sbx-sandbox"],
+      ["extra_labels", JSON.stringify(["other-mac-engine"]), "other-mac-engine"],
+    ] as const) {
+      const h = createHarness();
+      await selectRepo(h);
+      // A host paired before 013 could have such a label: written as an older release would have stored it.
+      const other = await pairHost(h, { standIn: standInOf("linux-arm64", 1), name: "older", deploymentLabel: "placeholder-label" });
+      h.db.run(`UPDATE hosts SET ${column} = ? WHERE id = ?`, [stored, other.hostId]);
+      // Its ordinary container runners would be registered with the label an engine job names.
+      const m = await mac(MEASURED, 1, { world: h });
+      await m.poll();
+      expect([label, m.gate()]).toEqual([label, "offering_held"]);
+      const hold = (await m.engineOffering()).engine!.hold!;
+      expect(hold).toMatchObject({ code: "label_collision", detail: `older carries ${label}` });
+      expect(hold.fix).toContain("take the label out of its extra labels, or give the host another label of its own");
+      // And a second host that offers the kind is held by the same label: it must mean one thing in the whole fleet.
+      const second = await mac(MEASURED, 1, { world: h, name: "second", deploymentLabel: "rm-second", index: 1 });
+      await second.poll();
+      expect(second.gate()).toBe("offering_held");
+      expect((await second.engineOffering()).engine!.hold).toMatchObject({ code: "label_collision", detail: `older carries ${label}` });
+
+      // The label can be taken out by an ordinary edit, and then nothing holds the kind.
+      const fixed = column === "extra_labels" ? { extraLabels: (JSON.parse(stored) as string[]).filter((entry) => entry !== label) } : { deploymentLabel: "older-host" };
+      const edited = await h.operator("PUT", `/api/hosts/${other.hostId}`, fixed);
+      expect([label, edited.status]).toEqual([label, 200]);
+      expect(m.gate()).toBeNull();
+      expect(second.gate()).toBeNull();
+      expect((await m.engineOffering()).engine!.hold).toBeNull();
+    }
+  });
+
+  test("an edit that keeps such a label is refused in words that say which one to take out; other edits of that host go on working", async () => {
     const h = createHarness();
     await selectRepo(h);
-    // A host paired before 013 could have such a label: written as an older release would have stored it.
-    const other = await pairHost(h, { standIn: standInOf("linux-arm64", 1), name: "older", deploymentLabel: "placeholder-label" });
-    h.db.run("UPDATE hosts SET deployment_label = 'rm-studio-engine' WHERE id = ?", [other.hostId]);
-    const m = await mac(MEASURED, 1, { world: h });
+    const other = await pairHost(h, { standIn: standInOf("linux-arm64", 1), name: "older", deploymentLabel: "older-host" });
+    h.db.run("UPDATE hosts SET extra_labels = ? WHERE id = ?", [JSON.stringify(["gpu", "linux-engine"]), other.hostId]);
+    const kept = await h.operator("PUT", `/api/hosts/${other.hostId}`, { extraLabels: ["gpu", "fast", "linux-engine"] });
+    expect(kept.status).toBe(400);
+    expect((await h.json(kept)).message).toBe("linux-engine is now kept for engine runners, and this host still carries it. Take it out of the extra labels in this change; every other label can stay.");
+    // A label like it that the host never carried is refused as for any host.
+    const added = await h.operator("PUT", `/api/hosts/${other.hostId}`, { extraLabels: ["gpu", "proxmox-vm"] });
+    expect((await h.json(added)).message).toContain("cannot be an extra label");
+    // Renaming it, and giving it another label of its own, do not trip over the label it still carries.
+    expect((await h.operator("PUT", `/api/hosts/${other.hostId}`, { name: "older two" })).status).toBe(200);
+    expect((await h.operator("PUT", `/api/hosts/${other.hostId}`, { deploymentLabel: "older-two" })).status).toBe(200);
+    expect(getHost(h.db, other.hostId)!.extraLabels).toEqual(["gpu", "linux-engine"]);
+    expect((await h.operator("PUT", `/api/hosts/${other.hostId}`, { extraLabels: ["gpu", "fast"] })).status).toBe(200);
+    expect(getHost(h.db, other.hostId)!.extraLabels).toEqual(["gpu", "fast"]);
+  });
+
+  test("a kind that passes is checked again by itself every five minutes, and a check of the host's containers in between does not put that off", async () => {
+    const m = await mac(MEASURED);
     await m.poll();
-    expect(m.gate()).toBe("offering_held");
-    expect((await m.engineOffering()).engine!.hold).toMatchObject({ code: "label_collision", detail: "older carries rm-studio-engine" });
-    expect((await m.engineOffering()).engine!.hold!.fix).toContain("Rename one of them");
+    expect(m.gate()).toBeNull();
+    /** When the engine kind's own check was last stored. */
+    const checkedAt = () => {
+      const host = getHost(m.h.db, m.hostId)!;
+      return host.lastCheck!.offering === LINUX_ARM64_SBX ? host.lastCheckAt! : host.lastCheck!.also![LINUX_ARM64_SBX]!.at;
+    };
+    expect(ENGINE_CHECK_EVERY_MS).toBe(5 * 60_000);
+    const first = checkedAt();
+    const again: number[] = [];
+    for (let minute = 1; minute <= 12; minute++) {
+      m.h.clock.advance(60_000);
+      await m.poll();
+      await m.poll();
+      if (checkedAt() !== (again.at(-1) ?? first)) again.push(checkedAt());
+      // Half-way, the host's containers are checked for a reason of their own: a passing check that asks for nothing more.
+      if (minute === 3) {
+        const host = getHost(m.h.db, m.hostId)!;
+        recordCheck(m.h.core, host, { imageRef: host.lastCheck!.imageRef, trigger: "requested", offering: LINUX_ARM64, verification: nativeFacts(host.lastCheck!.imageRef) });
+        expect(getHost(m.h.db, m.hostId)!.lastCheck!.offering).toBe(LINUX_ARM64);
+        expect(getHost(m.h.db, m.hostId)!.checkRequestedAt).toBe(first + ENGINE_CHECK_EVERY_MS);
+      }
+    }
+    // Measured again about every five minutes — never left for longer, and not at every poll.
+    expect(again).toHaveLength(2);
+    expect(again[0]! - first).toBeGreaterThanOrEqual(ENGINE_CHECK_EVERY_MS);
+    expect(again[0]! - first).toBeLessThan(ENGINE_CHECK_EVERY_MS + 2 * 60_000);
+    expect(again[1]! - again[0]!).toBeGreaterThanOrEqual(ENGINE_CHECK_EVERY_MS);
+    expect(again[1]! - again[0]!).toBeLessThan(ENGINE_CHECK_EVERY_MS + 2 * 60_000);
+    expect(m.gate()).toBeNull();
   });
 });

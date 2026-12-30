@@ -1,34 +1,50 @@
 /**
  * The listener of the test by data (contracts/launch-method.md §5.2): the only thing this worker ever listens
- * on. It exists for the seconds of a check, accepts a few connections, reads a little, answers nothing, and
- * notes which of the check's own one-time values arrived. A method that answers connections itself cannot make
- * a value appear here: only data that really crossed can.
+ * on. It exists for the length of one check, reads a little from each connection, answers nothing, and notes
+ * which of the check's own one-time values arrived. A method that answers connections itself cannot make a
+ * value appear here: only data that really crossed can.
+ *
+ * "Did not arrive" is a finding only while the listener could have received it. Once it is closed, was told to
+ * stop, or had to turn a connection away, it says `null` — it cannot tell — and a test that cannot tell proves
+ * nothing. A listener that somebody keeps busy therefore holds the offering; it never passes it.
  */
 import { timingSafeEqual } from "crypto";
 
-export const LISTEN_MS = 20_000;
-const MAX_CONNECTIONS = 16;
+/** More than a check opens by an order of magnitude. One connection turned away makes every later "no" a "cannot tell". */
+export const MAX_CONNECTIONS = 64;
 const MAX_BYTES = 256;
 
 export interface ProbeListener {
   readonly port: number;
-  /** Whether the value named so has arrived. */
-  arrived(label: string): boolean;
+  /**
+   * Whether the value named so has arrived: true once it has; false only while this listener is open and has
+   * turned nothing away; otherwise null — it could not have been received, so nothing is known.
+   */
+  read(label: string): boolean | null;
+  /** Whether it is open and has turned nothing away: whether a "no" from it means anything now. */
+  readonly able: boolean;
   /** How many connections were accepted at all: said in the detail, never judged. */
   readonly connections: number;
   close(): void;
 }
 
-export type Listen = (address: string, expected: ReadonlyMap<string, string>) => Promise<ProbeListener>;
+export interface ListenOptions {
+  /** The longest the whole test may take: every request at its own limit, and a margin. Closed after it, whatever happens. */
+  windowMs: number;
+}
+
+export type Listen = (address: string, expected: ReadonlyMap<string, string>, options: ListenOptions) => Promise<ProbeListener>;
 
 const HEX = /[0-9a-f]{32}/g;
 
-/** Which of the expected values this text holds. Compared in constant time, value by value. */
+/** Which of the expected values this text holds. Each candidate is compared with each value in constant time. */
 export function arrivedIn(text: string, expected: ReadonlyMap<string, string>): string[] {
   const found: string[] = [];
   for (const candidate of text.match(HEX) ?? []) {
+    const bytes = Buffer.from(candidate);
     for (const [label, nonce] of expected) {
-      if (nonce.length === candidate.length && timingSafeEqual(Buffer.from(nonce), Buffer.from(candidate))) found.push(label);
+      const own = Buffer.from(nonce);
+      if (own.length === bytes.length && timingSafeEqual(own, bytes)) found.push(label);
     }
   }
   return found;
@@ -38,10 +54,11 @@ export function arrivedIn(text: string, expected: ReadonlyMap<string, string>): 
  * Listens on one address, on a port the system chooses. Each connection is read up to 256 bytes and then closed
  * without a byte written, so whoever sent to it returns only after what it sent was noted here.
  */
-export const listen: Listen = async (address, expected) => {
+export const listen: Listen = async (address, expected, options) => {
   const seen = new Set<string>();
   let connections = 0;
   let closed = false;
+  let turnedAway = false;
   type State = { text: string };
   const server = Bun.listen<State>({
     hostname: address,
@@ -49,7 +66,11 @@ export const listen: Listen = async (address, expected) => {
     socket: {
       open(socket) {
         connections += 1;
-        if (closed || connections > MAX_CONNECTIONS) return void socket.end();
+        if (closed || connections > MAX_CONNECTIONS) {
+          // Not read: from here on this listener cannot say that something did not arrive.
+          turnedAway = true;
+          return void socket.end();
+        }
         socket.data = { text: "" };
       },
       data(socket, chunk) {
@@ -69,13 +90,33 @@ export const listen: Listen = async (address, expected) => {
     clearTimeout(timer);
     server.stop(true);
   };
-  const timer = setTimeout(close, LISTEN_MS);
+  const timer = setTimeout(close, options.windowMs);
+  const able = () => !closed && !turnedAway;
   return {
     port: server.port,
-    arrived: (label) => seen.has(label),
+    read: (label) => (seen.has(label) ? true : able() ? false : null),
+    get able() {
+      return able();
+    },
     get connections() {
       return connections;
     },
     close,
   };
 };
+
+/** One value sent to a listener from this process itself: that the listener is open and reading, now. */
+export async function sendTo(address: string, port: number, nonce: string, timeoutMs = 3000): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, timeoutMs);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    void Bun.connect({
+      hostname: address,
+      port,
+      socket: { open: (socket) => void socket.write(`GET /${nonce} HTTP/1.1\r\n\r\n`), data() {}, close: done, error: done, connectError: done },
+    }).catch(done);
+  });
+}

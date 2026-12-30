@@ -34,7 +34,7 @@ describe('an engine kind on a host (013)', () => {
     // Never shown as kept apart.
     expect(within(measured).getByText('Your local network').nextElementSibling).toHaveTextContent(/^Not measured: this method answers connections itself/)
     expect(within(measured).getByText('Your SSH agent').nextElementSibling).toHaveTextContent('not reachable from inside')
-    expect(within(measured).getByText('Outgoing').nextElementSibling).toHaveTextContent('limited to 31 allowed names')
+    expect(within(measured).getByText('Outgoing').nextElementSibling).toHaveTextContent('limited to 30 allowed names')
     expect(within(measured).getByText('Survives a worker restart').nextElementSibling).toHaveTextContent('not measured')
     const reach = within(row).getByLabelText('How a workflow reaches Linux ARM64 engine runner (Docker Sandboxes) on studio')
     expect(within(reach).getByText('This kind, any host').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, linux-engine, ARM64]')

@@ -7,7 +7,9 @@ import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { labelsOf, LINUX_ARM64, LINUX_ARM64_SBX } from "../../shared/offerings";
 import { ENGINE_HOLDS } from "../../shared/reasons";
-import { LICENCE_CONSTRAINT } from "../../worker/engine-config";
+import { LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
+import { PROBE_MAX_AGE_MS } from "../../worker/methods/sbx";
+import { SCRIPTS } from "../../worker/methods/sbx-env";
 import { ENGINE_USAGE } from "../../worker/engine-cli";
 
 const ROOT = join(import.meta.dir, "..", "..");
@@ -214,6 +216,83 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect(rows.length).toBeGreaterThanOrEqual(30);
     for (const row of rows) expect([row.slice(0, 8), row.trimEnd().endsWith("| **LIVE VALIDATION PENDING** |")]).toEqual([row.slice(0, 8), true]);
     expect(report).toMatch(/^> \*\*Summary: NOT YET ACCEPTED/m);
+  });
+
+  test("the checklist begins with every shape of `sbx` the build assumes, each with the command that shows it and each pending", () => {
+    const report = read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md");
+    const first = report.indexOf("\n## ");
+    expect(report.slice(first, first + 40)).toContain("## 0. Shapes the build assumes");
+    const section = report.slice(first, report.indexOf("\n## 1. "));
+    const rows = section.split("\n").filter((line) => /^\| S-\d+ \|/.test(line));
+    expect(rows.length).toBeGreaterThanOrEqual(22);
+    for (const row of rows) {
+      const cells = row.split(/(?<!\\) \| /);
+      // An id, what is assumed, a command in code, what the worker does otherwise, and the status.
+      expect([cells[0], cells.length >= 5, /`[^`]+`/.test(cells[2] ?? ""), row.trimEnd().endsWith("| **LIVE VALIDATION PENDING** |")]).toEqual([cells[0], true, true, true]);
+    }
+    // Every assumption the review named has its row.
+    for (const named of [
+      "sbx ls --json",
+      "settings get ssh.agentForwardingEnabled",
+      "settings get ssh.agentSocketPath",
+      "running daemon",
+      "environment variable",
+      "secret ls --global --json",
+      "policy ls --format json",
+      "default-deny-all",
+      "diagnose --format json",
+      "policy allow network --sandbox",
+      "applies to that sandbox alone",
+      "host.docker.internal",
+      "localhost:<port>",
+      "125",
+      "127",
+      "`-i`",
+      "--no-progress",
+      "--no-input",
+      "--page-size",
+      "--skills=off",
+      "--pull never",
+      "/proc/mounts",
+      "virtiofs",
+      "--max-time 5",
+      "/bin/sh",
+      "pgrep -x",
+      "policy log",
+      "ACTIONS_RUNNER_INPUT_JITCONFIG",
+      "`--`",
+    ]) {
+      expect([named, section.includes(named)]).toEqual([named, true]);
+    }
+    expect(section).toContain("an output it cannot read is never taken for the safe answer");
+  });
+
+  test("the documents say what the review corrected, in the words that are true of the code", () => {
+    const security = read("SECURITY.md");
+    // The configuration IS in the runner's environment inside the sandbox; it is the host where it is in none.
+    expect(security).not.toContain("not an environment variable");
+    expect(security).toContain("exports it into the runner's environment as `ACTIONS_RUNNER_INPUT_JITCONFIG`");
+    expect(security).toContain("through an allow list");
+    expect(security).not.toContain("runs only a fixed list");
+    expect(security).toContain("(it does not start it)");
+    expect(text).toContain("exports it to the runner's own process");
+    expect(text).toContain("never starts it itself");
+    // The evidence limit was 20 before this feature, and the listener no longer closes at a fixed 20 seconds.
+    const seam = read("specs/013-engine-runners/contracts/launch-method.md");
+    expect(seam).toContain("rose from 20 to 32");
+    expect(seam).not.toContain("from 16 to 32");
+    expect(seam).not.toMatch(/in every case after \*\*20 s\*\*/);
+    const method = read("specs/013-engine-runners/contracts/sbx-method.md");
+    expect(method).not.toContain("otherwise ready with `egress = not_limited`");
+    expect(method).not.toContain("`daemon start` once");
+    expect(method).toContain("pgrep -x Runner.Listener");
+    expect(method).not.toContain("pgrep -f Runner.Listener'` finding nothing");
+    // What the documents say of the code is what the code has.
+    expect(SCRIPTS.alive.script).toContain("pgrep -x Runner.Listener");
+    expect(SCRIPTS.launcher.script).toContain("export ACTIONS_RUNNER_INPUT_JITCONFIG");
+    expect(PROBE_MAX_AGE_MS).toBe(15 * 60_000);
+    expect(text).toContain("less than fifteen minutes");
+    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(30);
   });
 });
 

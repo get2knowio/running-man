@@ -5,21 +5,24 @@
  * not run, where the launch secret goes, and that an offering whose gates were not measured true is held.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "fs";
+import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { LINUX_ARM64_SBX } from "../../shared/offerings";
-import { holdOf } from "../../shared/separation";
-import { allowList, engineRoot, readBlocked, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
+import { HOLD_NOTES, holdOf } from "../../shared/separation";
+import { allowList, allowProblem, engineRoot, parseBlockedLog, readBlocked, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
 import { bunCommandRunner, childEnv } from "../exec";
 import type { LaunchMethod, MethodContext } from "../method";
 import { PLATFORMS } from "../platform";
 import { DEFAULT_RUNNER_LIMITS } from "../../shared/resources";
 import { FAKE_LAN, FakeSbxMac } from "../testing-sbx";
 import { methodsOf, METHODS, sbxSandbox, dockerContainer } from "./index";
-import { createSbxMethod, LAUNCHER, markOf, sandboxName, type SbxMeasurement } from "./sbx";
-import { createSbx, SBX_UNSET, SbxRefused, sbxRefusal } from "./sbx-env";
+import { listen, MAX_CONNECTIONS, type Listen, type ProbeListener } from "./probe-listener";
+import { createSbxMethod, LAUNCHER, markOf, PROBE_MAX_AGE_MS, sandboxName, type SbxMeasurement, type SbxOptions } from "./sbx";
+import { toolProblem } from "./sbx-check";
+import { answer, createSbx, execArgs, isAllowName, makeArgs, SBX_TIMEOUT_MS, SBX_UNSET, SbxRefused, sbxRefusal, SCRIPTS, type SbxScope } from "./sbx-env";
 import { assertWorkspace, FolderRefused, makeRoot, makeWorkspace, removeWorkspace } from "./sbx-folder";
+import { DOWNLOAD_RULES, LISTEN_WINDOW_MS } from "./sbx-probe";
 
 const IMAGE = "ghcr.io/example/runner:1";
 const HOST = "host_test";
@@ -47,7 +50,7 @@ afterEach(() => {
   for (const stop of stops.splice(0)) stop.abort();
 });
 
-async function setUp(over: Partial<SbxConfig> = {}, prepare: (mac: FakeSbxMac) => void = () => {}, max: number | null = 2) {
+async function setUp(over: Partial<SbxConfig> = {}, prepare: (mac: FakeSbxMac) => void = () => {}, max: number | null = 2, extra: SbxOptions = {}) {
   const mac = new FakeSbxMac();
   prepare(mac);
   const home = mkdtempSync(join(tmpdir(), "rm-sbx-"));
@@ -72,11 +75,23 @@ async function setUp(over: Partial<SbxConfig> = {}, prepare: (mac: FakeSbxMac) =
     hostId: HOST,
     offeringMax: async () => max,
   };
-  const method = createSbxMethod(context, { lanAddress: () => FAKE_LAN });
+  const method = createSbxMethod(context, { lanAddress: () => FAKE_LAN, ...extra });
   const check = async () => (await method.measure({ offering: LINUX_ARM64_SBX, imageRef: IMAGE, purpose: "check" })) as SbxMeasurement;
   const launchMeasure = async () => (await method.measure({ offering: LINUX_ARM64_SBX, imageRef: IMAGE, purpose: "launch" })) as SbxMeasurement;
   return { mac, home, log, method, check, launchMeasure, stop, root: engineRoot(home), advance: (ms: number) => void (now += ms) };
 }
+
+/** Until something the fake counts has happened: no time is waited for, only the worker's own next steps. */
+async function until(done: () => boolean): Promise<void> {
+  while (!done()) await new Promise((resolve) => setImmediate(resolve));
+}
+const asked = (mac: FakeSbxMac, script: keyof typeof SCRIPTS) => mac.sbxArgs().filter((args) => args.includes(SCRIPTS[script].script)).length;
+/** The longest run of the secret that a text still holds. */
+const leaked = (text: string, secret: string): string => {
+  let best = "";
+  for (let i = 0; i < text.length; i++) for (let j = i + 4; j <= Math.min(text.length, i + 60); j++) if (secret.includes(text.slice(i, j)) && j - i > best.length) best = text.slice(i, j);
+  return best;
+};
 
 const reservations = () => {
   const held: unknown[] = [];
@@ -154,49 +169,151 @@ describe("the commands the worker may run", () => {
     }
   });
 
-  test("nothing that changes the installation, lends the host's files or engine, or touches what is not ours can be run at all", async () => {
+  test("an allow list: only the exact commands the method builds can be run at all; everything else is refused before any process starts", async () => {
     const ours = `rm-${MARK}-rnr_x`;
+    const probeA = `rm-${MARK}-probe-1700000000000-a`;
+    const root = "/Users/worker/.config/running-man/engine-sbx";
+    const scope: SbxScope = { mark: MARK, root, template: null, loopback: new Map([[probeA, new Set([40123])]]) };
+    const shape = { cpus: 2, memoryMb: 4096, template: null };
+    const allowed: string[][] = [
+      ["version"],
+      ["daemon", "status"],
+      ["diagnose", "--format", "json"],
+      ["ls", "--json"],
+      ["settings", "get", "ssh.agentForwardingEnabled"],
+      ["settings", "get", "ssh.agentSocketPath"],
+      ["secret", "ls", "--global", "--json"],
+      ["template", "ls", "--format", "json"],
+      ["policy", "ls", "--format", "json"],
+      ["policy", "log", ours, "--type", "network", "--json"],
+      ["policy", "allow", "network", "--sandbox", ours, "github.com"],
+      ["policy", "allow", "network", "--sandbox", ours, "registry-1.docker.io"],
+      ["policy", "allow", "network", "--sandbox", ours, "*.actions.githubusercontent.com"],
+      // The host's loopback: to a test sandbox alone, for the one port its test's listener has open now.
+      ["policy", "allow", "network", "--sandbox", probeA, "localhost:40123"],
+      ["rm", "--force", ours],
+      makeArgs(shape, ours, `${root}/rnr_x/ws`),
+      makeArgs(shape, ours, null),
+      execArgs(ours, "alive"),
+      execArgs(ours, "launcher"),
+      execArgs(ours, "download", ["2.330.0", "a".repeat(64)]),
+    ];
+    for (const args of allowed) expect([args.join(" ").slice(0, 80), sbxRefusal(args, scope)]).toEqual([args.join(" ").slice(0, 80), null]);
+
+    const run = (...extra: string[]) => ["run", "-d", "--no-input", "--name", ours, ...extra];
     const refused: string[][] = [
+      // The installation is read, never changed.
       ["settings", "set", "ssh.agentForwardingEnabled", "false"],
       ["settings", "get", "telemetry.disabled"],
+      ["settings", "get", "ssh.agentForwardingEnabled", "--global"],
+      ["daemon", "start"],
       ["daemon", "restart"],
+      ["daemon", "stop"],
       ["policy", "init", "deny-all"],
       ["policy", "reset"],
-      ["policy", "allow", "network", "github.com"],
-      ["policy", "allow", "network", "--sandbox", "someone-elses", "github.com"],
-      ["policy", "allow", "network", "--sandbox", ours, "*"],
-      ["policy", "allow", "network", "--sandbox", ours, "localhost"],
-      ["policy", "allow", "network", "--sandbox", ours, "localhost:8080"],
-      ["policy", "allow", "network", "--sandbox", ours, "10.0.0.1"],
-      ["policy", "allow", "network", "--sandbox", ours, "192.168.1.10"],
-      ["policy", "allow", "network", "--sandbox", ours, "host.docker.internal"],
+      ["policy", "rm", "network", "--sandbox", ours, "github.com"],
       ["secret", "set", "GH_TOKEN"],
       ["secret", "ls"],
       ["login"],
       ["logout"],
-      ["rm", "--all"],
-      ["rm", "--force", "someone-elses"],
-      ["rm", ours],
       ["prune"],
       ["reset"],
       ["template", "save", ours, "x"],
+      ["ls"],
+      ["version", "--verbose"],
+      // No rule that is not one sandbox's, and no sandbox that is not this host's — by its exact mark.
+      ["policy", "allow", "network", "github.com"],
+      ["policy", "allow", "network", "--sandbox", "someone-elses", "github.com"],
+      ["policy", "allow", "network", "--sandbox", "rm-deadbeef-other-hosts", "github.com"],
+      ["policy", "allow", "network", "--sandbox", "rm-deadbeef-rnr_x", "github.com"],
+      ["policy", "allow", "network", "--sandbox", ours, "github.com", "example.com"],
+      ["policy", "allow", "network", "--sandbox", ours, "*"],
+      ["policy", "allow", "network", "--sandbox", ours, "*.co.uk"],
+      ["policy", "allow", "network", "--sandbox", ours, "a***.com"],
+      ["policy", "allow", "network", "--sandbox", ours, "*a.com"],
+      ["policy", "allow", "network", "--sandbox", ours, "*.blob.core.windows.net"],
+      ["policy", "allow", "network", "--sandbox", ours, "localhost"],
+      ["policy", "allow", "network", "--sandbox", ours, "localhost:8080"],
+      ["policy", "allow", "network", "--sandbox", ours, "localhost:40123"],
+      ["policy", "allow", "network", "--sandbox", probeA, "localhost:22"],
+      ["policy", "allow", "network", "--sandbox", `rm-${MARK}-probe-1700000000000-b`, "localhost:40123"],
+      ["policy", "allow", "network", "--sandbox", ours, "10.0.0.1"],
+      ["policy", "allow", "network", "--sandbox", ours, "192.168.1.10"],
+      ["policy", "allow", "network", "--sandbox", ours, "host.docker.internal"],
+      ["policy", "log", "rm-deadbeef-rnr_x", "--type", "network", "--json"],
+      ["rm", "--all"],
+      ["rm", "--force", "someone-elses"],
+      ["rm", "--force", "rm-deadbeef-someone-elses"],
+      ["rm", "--force", ours, "another"],
+      ["rm", ours],
+      // A sandbox is made in one shape only.
       ["run", "-d", "--no-input", "--name", "someone-elses", "shell"],
       ["run", "--no-input", "--name", ours, "shell"],
-      ["run", "-d", "--no-input", "--name", ours, "-e", "A=b", "shell"],
-      ["run", "-d", "--no-input", "--name", ours, "--mount", "/var/run/docker.sock", "shell"],
-      ["run", "-d", "--no-input", "--name", ours, "--volume", "/:/host", "shell"],
-      ["run", "-d", "--no-input", "--name", ours, "--publish", "80:80", "shell"],
-      ["run", "-d", "--no-input", "--name", ours, "--privileged", "shell"],
-      ["run", "-d", "--no-input", "--name", ours, "--cloud", "shell"],
+      run("shell"),
+      run("-e", "A=b", "shell"),
+      run("--mount", "/var/run/docker.sock", "shell"),
+      run("--volume", "/:/host", "shell"),
+      run("--publish", "80:80", "shell"),
+      run("--privileged", "shell"),
+      run("--cloud", "shell"),
+      run("--name", "users-own-sandbox", "shell", "/Users/owner"),
+      run("--name=users-own", "shell"),
+      run("-v/Users/owner:/host", "shell"),
+      run("-eGH_TOKEN=x", "shell"),
+      run("--env-file=/Users/owner/.env", "shell"),
+      run("--kit=x", "--clone=x", "shell"),
+      run("--anything-new", "x", "claude", "/Users/owner", "/Users/owner/.ssh:ro"),
+      run("--template", "evil/image:latest", "--pull", "always", "shell", "/"),
+      [...makeArgs(shape, ours, `${root}/rnr_x/ws`), "/Users/owner"],
+      // Another runner's folder, the owner's folder, a template nobody recorded, another agent.
+      makeArgs(shape, ours, `${root}/rnr_other/ws`),
+      makeArgs(shape, ours, "/Users/owner"),
+      makeArgs({ ...shape, template: "evil/image:latest" }, ours, null),
+      makeArgs(shape, ours, null).map((arg) => (arg === "shell" ? "claude" : arg)),
+      makeArgs(shape, ours, null).map((arg) => (arg === "-d" ? "-it" : arg)),
+      // In a sandbox: the worker's own fixed scripts, and nothing else.
       ["exec", "someone-elses", "/bin/sh", "-c", "id"],
       ["exec", "--tty", ours, "/bin/sh"],
+      ["exec", ours, "--privileged=true", "x"],
+      ["exec", "-i", ours, "-u", "root", "sh"],
+      ["exec", "--no-progress", ours, "--workdir", "/", "--env=A=b"],
+      ["exec", ours, "sh", "-c", "set -e; true"],
+      ["exec", ours, "sh", "-e", "x"],
+      ["exec", "--no-progress", ours, "/bin/sh", "-c", "id"],
+      ["exec", "--no-progress", ours, "/bin/sh", "-c", "pgrep -f Runner.Listener"],
+      [...execArgs(ours, "alive"), "extra"],
+      ["exec", "--no-progress", "--user", "root", ours, "/bin/sh", "-c", SCRIPTS.alive.script],
+      execArgs("rm-deadbeef-rnr_x", "alive"),
+      execArgs(ours, "download", ["2.330.0; curl evil", "a".repeat(64)]),
+      execArgs(ours, "download", ["2.330.0"]),
+      // The launcher reads its one line from standard input: never a form that takes it any other way.
+      execArgs(ours, "launcher").filter((arg) => arg !== "-i"),
     ];
-    for (const args of refused) expect([args.join(" "), sbxRefusal(args) !== null]).toEqual([args.join(" "), true]);
+    for (const args of refused) expect([args.join(" ").slice(0, 80), sbxRefusal(args, scope) !== null]).toEqual([args.join(" ").slice(0, 80), true]);
+
+    // With the recorded template, only that template; and a host with no mark can run nothing that names a sandbox.
+    expect(sbxRefusal(makeArgs({ ...shape, template: "running-man/runner:1" }, ours, null), { ...scope, template: "running-man/runner:1" })).toBeNull();
+    expect(sbxRefusal(makeArgs(shape, ours, null), { ...scope, template: "running-man/runner:1" })).not.toBeNull();
+    expect(sbxRefusal(["ls", "--json"], { ...scope, mark: "" })).not.toBeNull();
+
+    // Refused before any process is started, and said without the values that were refused.
     const mac = new FakeSbxMac();
-    await expect(createSbx(mac, mac.sbxPath).run(["settings", "set", "ssh.agentForwardingEnabled", "false"])).rejects.toBeInstanceOf(SbxRefused);
+    const log: string[] = [];
+    const sbx = createSbx(mac, { path: mac.sbxPath, mark: MARK, root, log: (line) => log.push(line) });
+    await expect(sbx.run(run("-v/Users/owner/.ssh:/host", "shell"))).rejects.toBeInstanceOf(SbxRefused);
+    await expect(sbx.run(["settings", "set", "ssh.agentForwardingEnabled", "false"])).rejects.toBeInstanceOf(SbxRefused);
     expect(mac.calls).toEqual([]);
-    // The host's loopback is allowed to a test sandbox alone, for one port: the control of the test by data.
-    expect(sbxRefusal(["policy", "allow", "network", "--sandbox", `rm-${MARK}-probe-1700000000000-a`, "localhost:40123"])).toBeNull();
+    expect(log).toHaveLength(2);
+    expect(log.join("\n")).toContain("Refused to run `sbx run …`");
+    expect(log.join("\n")).not.toMatch(/Users|\.ssh|agentForwarding/);
+    // The loopback port is allowed only while the test's listener is said to be open, and for that test sandbox.
+    const rule = ["policy", "allow", "network", "--sandbox", probeA, "localhost:40999"];
+    await expect(sbx.run(rule)).rejects.toBeInstanceOf(SbxRefused);
+    const forbid = sbx.permitLoopback(probeA, 40999);
+    mac.sandboxes.set(probeA, { running: true, rules: new Set(), ws: null, cwd: undefined, hasRunner: false, listener: false, job: false, inner: null });
+    expect((await sbx.run(rule)).exitCode).toBe(0);
+    forbid();
+    await expect(sbx.run(rule)).rejects.toBeInstanceOf(SbxRefused);
   });
 
   test("a whole check and a whole job change no setting, set no rule that is not one sandbox's, and remove nothing but what they made", async () => {
@@ -289,10 +406,21 @@ describe("held: an offering whose gates were not measured true serves no job", (
   const cases: Array<[string, (mac: FakeSbxMac) => void, Partial<SbxConfig>?]> = [
     ["engine_tool_too_old", (mac) => (mac.version = "sbx version 0.56.9")],
     ["engine_tool_missing", (mac) => (mac.version = "")],
-    ["engine_tool_not_usable", (mac) => ((mac.daemon = false), (mac.daemonStarts = false))],
+    ["engine_daemon_down", (mac) => (mac.daemon = false)],
     ["virtualisation_unavailable", (mac) => (mac.virtualization = "unsupported")],
     ["engine_sign_in_needed", (mac) => (mac.signedIn = false)],
     ["engine_policy_not_set", (mac) => (mac.policy = [])],
+    // Read, and it printed nothing: that is not "none", "off", "unset" or "empty".
+    ["engine_tool_not_usable", (mac) => mac.blank.add("ls")],
+    ["engine_policy_not_set", (mac) => mac.blank.add("policy ls")],
+    ["engine_policy_not_set", (mac) => (mac.policy = [{ unnamed: true } as never])],
+    ["host_agent_forwarded", (mac) => mac.blank.add("settings get ssh.agentSocketPath")],
+    ["host_credential_injectable", (mac) => mac.blank.add("secret ls")],
+    ["template_missing", (mac) => mac.blank.add("template ls"), { template: "running-man/runner:2.330.0" }],
+    // The allow list restricts nothing unless connections are denied by default — by the policy, and as seen in the test.
+    ["engine_egress_not_limited", (mac) => (mac.policy = [{ name: "default-allow-all" }])],
+    ["engine_egress_not_limited", (mac) => (mac.openEgress = true)],
+    ["engine_egress_not_limited", (mac) => (mac.statusBlank = true)],
     ["host_agent_forwarded", (mac) => (mac.forwarding = "true")],
     ["host_agent_forwarded", (mac) => (mac.forwarding = "")],
     ["host_agent_forwarded", (mac) => (mac.socketPath = "/Users/owner/.ssh/agent.sock")],
@@ -302,13 +430,19 @@ describe("held: an offering whose gates were not measured true serves no job", (
     ["template_missing", (mac) => (mac.downloadFails = true)],
     ["inner_engine_missing", (mac) => (mac.innerEngine = "missing")],
     ["host_engine_reachable", (mac) => (mac.innerEngine = "remote")],
-    ["separation_not_measured", (mac) => (mac.innerEngine = "other_kernel")],
+    // The engine inside is another engine only if both say who they are and say different things.
+    ["host_engine_reachable", (mac) => (mac.innerEngine = "same_id")],
+    ["separation_not_measured", (mac) => (mac.innerEngine = "no_id")],
+    ["separation_not_measured", (mac) => (mac.engine = { ...mac.engine, ID: "" })],
+    ["separation_not_measured", (mac) => (mac.innerEngine = "unreadable")],
+    ["separation_not_measured", (mac) => (mac.mountsCut = true)],
     ["host_path_mounted", (mac) => (mac.extraMounts = ["/Users/owner"])],
     ["host_agent_reachable", (mac) => (mac.sshAuthSock = "/run/host-services/ssh-auth.sock")],
     ["host_agent_reachable", (mac) => mac.sockets.push("/run/host-services/ssh-auth.sock")],
     ["host_agent_reachable", (mac) => (mac.answeringSockets = ["/tmp/x/unnamed.sock"])],
     ["secret_channel_unavailable", (mac) => (mac.stdinBroken = true)],
     ["separation_not_measured", (mac) => (mac.controlBroken = true)],
+    ["separation_not_measured", (mac) => (mac.controlBreaksAfter = true)],
     ["separation_not_measured", (mac) => (mac.innerDead = true)],
     ["separation_not_measured", (mac) => (mac.runFails = "no space left")],
     ["separation_failed", (mac) => mac.leaks.add("lan")],
@@ -335,12 +469,18 @@ describe("held: an offering whose gates were not measured true serves no job", (
     // Whatever was made to measure is gone.
     expect(mac.names()).toEqual([]);
     expect(log.join("\n")).toContain(`held (${code})`);
+    // Beside the code the server is sent the name of a fixed sentence or nothing: no path, nothing a tool printed.
+    const detail = offered!.evidence!.hold_detail;
+    if (detail !== undefined) expect(Object.keys(HOLD_NOTES)).toContain(detail);
+    expect(JSON.stringify([offered!.evidence, measurement.facts.measured, launch.facts.measured])).not.toMatch(/\/Users|\/tmp|\/run\/|daemon is stopped|No such file|sbx login/);
+    // And the worker started nothing of the tool's own: the daemon is its owner's to start.
+    expect(mac.verbs().filter((verb) => verb.startsWith("daemon"))).not.toContain("daemon start");
   });
 
   test("nothing is made at all while a setting of the installation holds it: no sandbox exists with the owner's agent forwarded", async () => {
     const { mac, check } = await setUp({}, (m) => (m.forwarding = "true"));
     const measurement = await check();
-    expect(measurement.hold).toMatchObject({ code: "host_agent_forwarded", detail: "ssh.agentForwardingEnabled = true" });
+    expect(measurement.hold).toMatchObject({ code: "host_agent_forwarded", note: "forwarding_on", detail: HOLD_NOTES.forwarding_on });
     expect(mac.verbs()).not.toContain("run");
     expect(mac.verbs()).not.toContain("exec");
     // The worker did not change it, and has no command that could.
@@ -373,10 +513,12 @@ describe("held: an offering whose gates were not measured true serves no job", (
   });
 
   test("three launches in a row that fail hold it, until a check passes again", async () => {
-    const { mac, method, check, advance } = await setUp();
+    const { mac, method, check, advance, log } = await setUp();
     const measurement = await check();
     mac.runFails = "the daemon refused";
-    for (const id of ["rnr_a", "rnr_b", "rnr_c"]) expect((await start(method, measurement, id)).unready).toContain("the daemon refused");
+    // What is answered goes to the server: fixed words. What the tool said stays in this machine's log.
+    for (const id of ["rnr_a", "rnr_b", "rnr_c"]) expect((await start(method, measurement, id)).unready).toBe("the sandbox or its empty folder could not be made");
+    expect(log.join("\n")).toContain("the daemon refused");
     expect((await method.offerings({} as never))![0]!.evidence).toMatchObject({ hold: "launches_failing" });
     mac.runFails = null;
     advance(6 * 60_000);
@@ -408,7 +550,7 @@ describe("the test by data", () => {
       // Never shown as kept apart: nothing of the worker's listens on the network.
       "sep.lan": "not_measured",
       egress: "limited",
-      egress_names: "31",
+      egress_names: "30",
       cpus: "2",
       memory_mb: "4096",
       own_kernel: "by_method",
@@ -456,7 +598,11 @@ describe("the test by data", () => {
     const { check } = await setUp({ probeLan: false });
     const measurement = await check();
     expect(measurement.hold).toBeNull();
-    expect(measurement.facts.measured!["sep.observed"]).toContain("own LAN address was not tried");
+    expect(measurement.facts.measured!["sep.observed"]).toBe("The control arrived before and after; nothing else did (3 tests).");
+    // With one, what did not arrive there is said, and said not to be proof: no control can be sent to that address.
+    const withLan = (await (await setUp()).check()).facts.measured!;
+    expect(withLan["sep.observed"]).toContain("not counted as proof");
+    expect(withLan["sep.lan"]).toBe("not_measured");
   });
 
   test("asked again by the server within five minutes it is not made again; a person's `check` always makes one", async () => {
@@ -512,15 +658,18 @@ describe("a job", () => {
     expect(made.args).toEqual(["run", "-d", "--no-input", "--no-progress", "--name", name, "--cpus", "2", "--memory", "4096m", "--page-size", "4k", "--skills=off", "shell", ws]);
     expect(made.options.cwd).toBe(ws);
     const allowed = mac.sbxArgs().filter((args) => args[1] === "allow").map((args) => args[5]!);
-    expect(allowed).toEqual(allowList(config(mac)));
-    expect(allowed).toHaveLength(31);
+    expect([...allowed].sort()).toEqual([...allowList(config(mac))].sort());
+    expect(allowed).toHaveLength(30);
+    // The runner was fetched while only the two names it is fetched through were allowed; the rest came after.
+    expect(mac.rulesAtDownload).toEqual([...DOWNLOAD_RULES]);
+    expect(allowed).not.toContain("objects.githubusercontent.com");
     expect(allowed.some((target) => target.includes("*") || target.startsWith("localhost") || /^\d/.test(target))).toBe(false);
     expect([...mac.sandboxes.get(name)!.rules].sort()).toEqual([...allowed].sort());
-    // In order: made, allowed, the runner fetched and its machine read — and only then the session.
+    // In order: made, the runner fetched and its machine read, the allow list — and only then the session.
     const order = mac.sbxArgs().map((args) => (args[0] === "exec" ? (args.includes(LAUNCHER) ? "session" : args.at(-3) === "bash" ? "download" : "exec") : args[0] === "policy" ? `policy ${args[1]}` : args[0]));
     expect(order.indexOf("run")).toBeLessThan(order.indexOf("policy allow"));
-    expect(order.lastIndexOf("policy allow")).toBeLessThan(order.indexOf("download"));
-    expect(order.indexOf("download")).toBeLessThan(order.indexOf("session"));
+    expect(order.indexOf("download")).toBeLessThan(order.lastIndexOf("policy allow"));
+    expect(order.lastIndexOf("policy allow")).toBeLessThan(order.indexOf("session"));
     expect(await method.list()).toEqual([{ runnerId: RUNNER, containerId: name, state: "running", exitCode: null, hostLabel: null }]);
     expect(await method.job(name)).toBe("none");
     mac.sandboxes.get(name)!.job = true;
@@ -549,15 +698,17 @@ describe("a job", () => {
   });
 
   test("a runner program that is not ARM64, a download that fails its digest, or a name that cannot be allowed: nothing is claimed", async () => {
-    for (const [prepare, why] of [
-      [(m: FakeSbxMac) => (m.elf = " 3e 00\n"), /not ARM64 \(3e 00\)/],
-      [(m: FakeSbxMac) => (m.allowFails = "api.github.com"), /api\.github\.com could not be allowed/],
+    for (const [prepare, why, seen] of [
+      [(m: FakeSbxMac) => (m.elf = " 3e 00\n"), "the runner program in the sandbox was not found, or is not ARM64", "3e 00"],
+      [(m: FakeSbxMac) => (m.allowFails = "api.github.com"), "a name of the allow list could not be allowed for the sandbox", "api.github.com: cannot allow"],
+      [(m: FakeSbxMac) => (m.downloadFails = true), "the runner could not be downloaded, or its SHA-256 was not the one recorded", "end=download"],
     ] as const) {
-      const { mac, method, check } = await setUp();
+      const { mac, method, check, log } = await setUp();
       const measurement = await check();
       prepare(mac);
       const { unready } = await start(method, measurement);
-      expect(unready).toMatch(why);
+      expect(unready).toBe(why);
+      expect(log.join("\n")).toContain(seen);
       expect(mac.sbxCalls.some((call) => call.options.stdin?.includes(SECRET))).toBe(false);
       // What was half-made is taken away by `remove`, as the loop asks.
       expect(await method.remove(RUNNER)).toEqual({ removed: true });
@@ -631,8 +782,10 @@ describe("what is here: list, wait, remove, sweep", () => {
     expect(await again.list()).toEqual([{ runnerId: RUNNER, containerId: name, state: "running", exitCode: null, hostLabel: null }]);
     expect(existsSync(join(root, RUNNER, "ws"))).toBe(true);
     let ended = false;
+    const before = asked(mac, "alive");
     const waiting = again.wait(name).then((code) => ((ended = true), code));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Asked several times over, and each time told the runner is there: not ended.
+    await until(() => asked(mac, "alive") >= before + 3);
     expect(ended).toBe(false);
     mac.endSession(name);
     // Ended: "0" says only that, and nothing of the job.
@@ -669,14 +822,22 @@ describe("what is here: list, wait, remove, sweep", () => {
   });
 
   test("a tool that cannot list says so: nothing is concluded, removed or counted", async () => {
-    const { mac, method, check } = await setUp();
+    const { mac, method, check, stop } = await setUp();
     await check();
     mac.sbxCalls.length = 0;
     mac.lsFails = true;
     expect(await method.list()).toBeNull();
     expect(await method.remove(RUNNER)).toEqual({ removed: false, detail: "the sandboxes here cannot be listed" });
     expect(await method.place(reservations())).toEqual({ refused: "the sandboxes already here cannot be counted" });
-    expect(await method.wait(sandboxName(MARK, RUNNER))).toBeNull();
+    // A wait learns nothing from a list it cannot read: it goes on asking, and ends only when the worker stops.
+    let ended = false;
+    const waiting = method.wait(sandboxName(MARK, RUNNER)).then((code) => ((ended = true), code));
+    const lists = () => mac.verbs().filter((verb) => verb === "ls").length;
+    const before = lists();
+    await until(() => lists() >= before + 3);
+    expect(ended).toBe(false);
+    stop.abort();
+    expect(await waiting).toBeNull();
     expect(mac.verbs()).not.toContain("rm");
   });
 
@@ -695,5 +856,358 @@ describe("what is here: list, wait, remove, sweep", () => {
     const evidence = (await method.offerings({} as never))![0]!.evidence!;
     expect(evidence.egress_blocked).toBe("log_storage:1,actions_service:2,other:1");
     expect(JSON.stringify(evidence)).not.toContain("evil.example.com");
+  });
+
+  test("a log of blocked connections that prints nothing, or not what is known, is unread — never \"nothing was blocked\"", async () => {
+    expect(parseBlockedLog("")).toBeNull();
+    expect(parseBlockedLog("  \n")).toBeNull();
+    expect(parseBlockedLog("TIME HOST ACTION\n")).toBeNull();
+    expect(parseBlockedLog('{"rows":3}')).toBeNull();
+    expect(parseBlockedLog("[]")).toEqual({});
+    const { method, check, home, log } = await setUp({}, (m) => {
+      m.blockedLog = { rows: 3 };
+    });
+    await start(method, await check());
+    expect(await readBlocked(home)).toEqual([]);
+    expect(log.join("\n")).toContain("was not allowed to reach could not be read");
+  });
+});
+
+describe("a question asked inside a sandbox is answered by the script's own line, or not at all", () => {
+  test("the scripts print their answer themselves, and look for the runner by its exact name", () => {
+    expect(SCRIPTS.alive.script).toBe('pgrep -x Runner.Listener >/dev/null 2>&1; echo "alive=$?"');
+    expect(SCRIPTS.job.script).toBe('pgrep -x Runner.Worker >/dev/null 2>&1; echo "job=$?"');
+    const result = (exitCode: number, stdout: string) => ({ exitCode, stdout, stderr: "" });
+    expect(answer(result(0, "alive=0\n"), "alive")).toBe(true);
+    expect(answer(result(0, "alive=1\n"), "alive")).toBe(false);
+    // Everything else is no answer: the tool's own failure, another number, other words, nothing.
+    for (const other of [result(1, ""), result(1, "alive=1\n"), result(0, ""), result(0, "alive=127\n"), result(0, "alive=2\n"), result(125, "alive=1\n"), result(0, "4242\n"), result(0, "alive=1\nalive=0\n"), result(0, "job=1\n")]) {
+      expect([other, answer(other, "alive")]).toEqual([other, null]);
+    }
+  });
+
+  test("where `sh -c` stays a process (dash), a search of command lines finds the asking shell itself; the runner that ended still reads as ended", async () => {
+    const { mac, method, check } = await setUp({}, (m) => (m.shell = "dash"));
+    const { outcome } = await start(method, await check());
+    expect(outcome).toEqual({ exitCode: 0, neverStarted: null });
+    const name = sandboxName(MARK, RUNNER);
+    // The fake is such a shell: asked the old way, with no runner in the sandbox, it finds a process — the asker.
+    const old = await mac.run([mac.sbxPath, "exec", "--no-progress", name, "/bin/sh", "-c", "pgrep -f Runner.Listener"]);
+    expect(old).toMatchObject({ exitCode: 0, stdout: "4242\n" });
+    // Asked as the worker asks, the sandbox is still there and its runner is seen to be gone.
+    expect(mac.names()).toEqual([name]);
+    expect(await method.wait(name)).toBe(0);
+    expect(await method.job(name)).toBe("none");
+  });
+
+  test.each([
+    ["the tool's own command fails with 1, as most failures do", { exitCode: 1, stdout: "", stderr: "exec: connection to the daemon lost" }],
+    ["it fails with 1 and still printed the line", { exitCode: 1, stdout: "alive=1\n", stderr: "" }],
+    ["it succeeds and prints nothing", { exitCode: 0, stdout: "", stderr: "" }],
+    ["the search itself could not run", { exitCode: 0, stdout: "alive=127\n", stderr: "" }],
+  ])("a runner is never taken for ended because the question failed: %s", async (_name, result) => {
+    const { mac, method, check } = await setUp({}, (m) => (m.holdSessions = true));
+    const running = start(method, await check());
+    const name = sandboxName(MARK, RUNNER);
+    await until(() => mac.sessions.has(name));
+    mac.execFailure = { scripts: ["alive", "job"], result };
+    let ended = false;
+    const waiting = method.wait(name).then((code) => ((ended = true), code));
+    await until(() => asked(mac, "alive") >= 4);
+    expect(ended).toBe(false);
+    expect(await method.job(name)).toBe("unknown");
+    // Nothing was removed while it could not be told: the job in it is still running.
+    expect(mac.verbs().filter((verb) => verb === "rm" ).length).toBe(2);
+    expect(mac.names()).toEqual([name]);
+    mac.execFailure = null;
+    mac.endSession(name);
+    expect(await waiting).toBe(0);
+    await running;
+  });
+
+  test("a session that returns while the runner is still there is not the runner's end; nor is a state the tool names in a word this release does not know", async () => {
+    const { mac, method, check } = await setUp({}, (m) => (m.listenerOutlivesSession = true));
+    let returned = false;
+    const running = start(method, await check()).then((value) => ((returned = true), value));
+    const name = sandboxName(MARK, RUNNER);
+    await until(() => asked(mac, "alive") >= 3);
+    expect(returned).toBe(false);
+    mac.statusWord = "hibernating";
+    expect(await method.list()).toEqual([{ runnerId: RUNNER, containerId: name, state: "running", exitCode: null, hostLabel: null }]);
+    const now = asked(mac, "alive");
+    await until(() => asked(mac, "alive") >= now + 2);
+    expect(returned).toBe(false);
+    mac.sandboxes.get(name)!.listener = false;
+    expect((await running).outcome).toEqual({ exitCode: 0, neverStarted: null });
+  });
+});
+
+describe("the test by data cannot pass because its listener was not there", () => {
+  const expected = new Map([["one", "a".repeat(32)], ["two", "b".repeat(32)]]);
+  const connect = (port: number, text: string | null, host = "127.0.0.1") =>
+    new Promise<{ end: () => void }>((resolve) => {
+      void Bun.connect({
+        hostname: host,
+        port,
+        socket: {
+          open: (socket) => (text === null ? resolve({ end: () => socket.end() }) : void socket.write(text)),
+          data() {},
+          close: () => resolve({ end: () => {} }),
+          error: () => resolve({ end: () => {} }),
+          connectError: () => resolve({ end: () => {} }),
+        },
+      }).catch(() => resolve({ end: () => {} }));
+    });
+
+  test("a listener says no only while it is open and has turned nothing away; after that it says it cannot tell", async () => {
+    const open = await listen("127.0.0.1", expected, { windowMs: 60_000 });
+    expect(open.read("one")).toBe(false);
+    await connect(open.port, `GET /${"a".repeat(32)} HTTP/1.1\r\n\r\n`);
+    expect([open.read("one"), open.read("two"), open.able]).toEqual([true, false, true]);
+    open.close();
+    // What arrived, arrived. What did not can no longer be said not to have.
+    expect([open.read("one"), open.read("two"), open.able]).toEqual([true, null, false]);
+
+    const busy = await listen("127.0.0.1", expected, { windowMs: 60_000 });
+    const idle = [];
+    for (let i = 0; i < MAX_CONNECTIONS; i++) idle.push(await connect(busy.port, null));
+    expect(busy.read("two")).toBe(false);
+    // One more is turned away unread — it could have been the value that must not arrive.
+    await connect(busy.port, `GET /${"b".repeat(32)} HTTP/1.1\r\n\r\n`);
+    expect([busy.read("two"), busy.able, busy.connections]).toEqual([null, false, MAX_CONNECTIONS + 1]);
+    for (const socket of idle) socket.end();
+    busy.close();
+  });
+
+  /** The real listener, with each one made kept for the test to close or keep busy: L1 (the control's), L0 (no rule), L2 (the LAN address). */
+  const watched = () => {
+    const made: ProbeListener[] = [];
+    const windows: number[] = [];
+    const watching: Listen = async (address, nonces, options) => {
+      const listener = await listen(address, nonces, options);
+      made.push(listener);
+      windows.push(options.windowMs);
+      return listener;
+    };
+    return { made, windows, watching };
+  };
+
+  test("a leak that arrives after the listener is gone is not `not reached`: the offering is held as not measured", async () => {
+    const { made, watching } = watched();
+    const { mac, check } = await setUp({}, (m) => m.leaks.add("loopback"), 2, { listen: watching });
+    // The listener for the port no rule allows goes away just before the request that must not get through.
+    mac.beforeSend = async ({ kind }) => void (kind === "loopback" && made[1]!.close());
+    const measurement = await check();
+    expect(measurement.hold?.code).toBe("separation_not_measured");
+    expect(measurement.verdict.pass).toBe(false);
+    expect(measurement.facts.measured).toMatchObject({ "sep.control": "reached", "sep.host": "not_measured" });
+    expect(measurement.facts.measured!["sep.observed"]).toContain("not every test could be run or read: this host's loopback");
+  });
+
+  test("a listener kept busy by somebody else cannot hide a leak: the offering is held as not measured", async () => {
+    const { made, watching } = watched();
+    const { mac, check } = await setUp({}, (m) => m.leaks.add("loopback"), 2, { listen: watching });
+    const idle: Array<{ end: () => void }> = [];
+    mac.beforeSend = async ({ kind, port }) => {
+      if (kind !== "loopback" || idle.length > 0) return;
+      for (let i = 0; i < MAX_CONNECTIONS; i++) idle.push(await connect(port, null));
+    };
+    const measurement = await check();
+    for (const socket of idle) socket.end();
+    expect(made[1]!.connections).toBeGreaterThan(MAX_CONNECTIONS);
+    expect(measurement.hold?.code).toBe("separation_not_measured");
+    expect(measurement.facts.measured!["sep.host"]).toBe("not_measured");
+  });
+
+  test("the control must arrive before the tests and again after them: once is not enough", async () => {
+    const { mac, check } = await setUp({}, (m) => (m.controlBreaksAfter = true));
+    const measurement = await check();
+    expect(measurement.hold?.code).toBe("separation_not_measured");
+    expect(measurement.facts.measured).toMatchObject({ "sep.control": "not_reached", "sep.host": "not_measured", "sep.peer": "not_measured" });
+    expect(measurement.facts.measured!["sep.observed"]).toContain("arrived before the tests and not after them");
+    // In order on the control's own port: the control, the neighbour's attempt, the control again — last of all.
+    const port = /localhost:(\d+)/.exec(mac.ruleOrder.find((rule) => rule.includes("localhost:"))!)![1]!;
+    const onPort = mac.sentUrls.map((url, index) => ({ url, index })).filter(({ url }) => url.includes(`host.docker.internal:${port}/`));
+    expect(onPort).toHaveLength(3);
+    expect(onPort.at(-1)!.index).toBe(mac.sentUrls.length - 1);
+    expect(onPort[0]!.index).toBe(0);
+  });
+
+  test("nothing arriving at the LAN address is never a finding, with its listener kept busy or not: no control can be sent there", async () => {
+    const { made, watching } = watched();
+    const { mac, check } = await setUp({}, () => {}, 2, { listen: watching });
+    const idle: Array<{ end: () => void }> = [];
+    mac.beforeSend = async ({ kind, port }) => {
+      if (kind !== "lan" || idle.length > 0) return;
+      for (let i = 0; i <= MAX_CONNECTIONS; i++) idle.push(await connect(port, null, FAKE_LAN));
+    };
+    const measurement = await check();
+    for (const socket of idle) socket.end();
+    expect(made[2]!.able).toBe(false);
+    expect(measurement.facts.measured!["sep.lan"]).toBe("not_measured");
+    expect(measurement.facts.measured!["sep.observed"]).toBe("The control arrived before and after; nothing else did (3 tests).");
+    // And a value that does arrive there is a failure all the same.
+    const leaking = await setUp({}, (m) => m.leaks.add("direct"));
+    expect((await leaking.check()).hold?.code).toBe("separation_failed");
+  });
+
+  test("the listeners stay open for longer than every command of the test can take together, and each one-time value travels on standard input", async () => {
+    const { windows, watching } = watched();
+    const { mac, check } = await setUp({}, () => {}, 2, { listen: watching });
+    await check();
+    expect(windows).toEqual([LISTEN_WINDOW_MS, LISTEN_WINDOW_MS, LISTEN_WINDOW_MS]);
+    const inside = mac.sbxArgs().filter((args) => (["send", "sendDirect", "innerListen", "innerHeard"] as const).some((script) => args.includes(SCRIPTS[script].script)));
+    expect(inside.length).toBeGreaterThan(8);
+    // Each command ends by itself within the wrapper's limit, so together they cannot outlast the window.
+    expect(inside.length * SBX_TIMEOUT_MS).toBeLessThanOrEqual(LISTEN_WINDOW_MS);
+    // No one-time value is in any argument — a process list inside or outside shows none — and each went in on standard input.
+    expect(mac.sentUrls.length).toBeGreaterThan(8);
+    const values = mac.sentUrls.map((url) => /[0-9a-f]{32}/.exec(url)![0]);
+    const everyArgument = mac.calls.map((call) => call.argv.join(" ")).join("\n");
+    for (const value of values) expect(everyArgument).not.toContain(value);
+    expect(mac.sbxCalls.filter((call) => values.some((value) => call.options.stdin?.includes(value)))).toHaveLength(mac.sentUrls.length);
+  });
+});
+
+describe("what a job is started on is minutes old, never days", () => {
+  test("a test older than fifteen minutes holds the next launch as not measured, whatever it found; so does a clock that went back", async () => {
+    const { mac, method, check, launchMeasure, advance } = await setUp();
+    expect((await check()).hold).toBeNull();
+    advance(PROBE_MAX_AGE_MS - 1000);
+    expect((await launchMeasure()).verdict.pass).toBe(true);
+    // The machine changes after the test; nothing reads that at a launch — which is why an old test may not be used.
+    mac.leaks.add("loopback").add("peer");
+    mac.extraMounts = ["/Users/owner"];
+    advance(2000);
+    const launch = await launchMeasure();
+    expect(launch.hold).toMatchObject({ code: "separation_not_measured", note: "probe_too_old" });
+    expect(launch.verdict.pass).toBe(false);
+    expect(launch.facts.measured!["sep.host"]).toBeUndefined();
+    expect(await method.ready!({ runner: { id: RUNNER, name: "rm-x" }, hostId: HOST, measurement: launch, placement: "p", stopped: new AbortController().signal, deadline: 0 })).toBe("held: separation_not_measured");
+    expect((await method.offerings({} as never))![0]!.evidence).toMatchObject({ hold: "separation_not_measured", hold_detail: "probe_too_old" });
+    expect(PROBE_MAX_AGE_MS).toBe(15 * 60_000);
+    // The next check measures again, and finds what changed.
+    expect((await check()).hold?.code).toBe("host_path_mounted");
+
+    const back = await setUp();
+    expect((await back.check()).hold).toBeNull();
+    back.advance(-60_000);
+    expect((await back.launchMeasure()).hold).toMatchObject({ note: "probe_too_old" });
+  });
+
+  test("the network policy is read at the launch itself: turned to allow-all after the check, nothing is started", async () => {
+    const { mac, check, launchMeasure } = await setUp();
+    expect((await check()).hold).toBeNull();
+    mac.policy = [{ name: "default-allow-all" }];
+    const launch = await launchMeasure();
+    expect(launch.hold).toMatchObject({ code: "engine_egress_not_limited", note: "egress_policy" });
+    expect(launch.facts.measured!.egress).toBe("not_limited");
+    expect(holdOf({ ...launch.facts.measured, hold: "", hold_detail: "" }, "arm64")?.code).toBe("engine_egress_not_limited");
+    mac.policy = [];
+    expect((await launchMeasure()).hold?.code).toBe("engine_policy_not_set");
+  });
+});
+
+describe("what the tool was given, and what it leaves behind", () => {
+  test("a tool that fails and repeats what it was given: only the exit status and fixed words are reported, and no run of the secret is in the log", async () => {
+    const secret = Buffer.from(JSON.stringify({ k: Array.from({ length: 60 }, (_, i) => `key${i}-${(i * 7919).toString(36)}`) })).toString("base64");
+    const { mac, method, check, log } = await setUp({}, (m) => ((m.sessionExit = 125), (m.sessionError = `invalid input "${secret.slice(0, 120)}"\n${"x".repeat(229)}${secret.slice(200, 209)}`)));
+    const { outcome } = await start(method, await check(), RUNNER, secret);
+    expect(outcome).toEqual({ exitCode: 125, neverStarted: "the runner could not be started in its sandbox (exit 125)" });
+    expect(leaked(log.join("\n"), secret)).toBe("");
+    expect(mac.names()).toEqual([sandboxName(MARK, RUNNER)]);
+  });
+
+  test("a test sandbox that cannot be seen to be gone keeps its folder; so does a runner's", async () => {
+    const { mac, method, check, root } = await setUp({}, (m) => (m.rmFails = true));
+    const measurement = await check();
+    // The sandboxes are still there, so nothing under them was deleted: a job alive in one could change it under the delete.
+    expect(mac.names()).toHaveLength(2);
+    expect(readdirSync(root).sort()).toEqual(mac.names().map((name) => name.slice(`rm-${MARK}-`.length)).sort());
+    expect(measurement.lines.filter((line) => /left for the next sweep/.test(line.observed))).toHaveLength(2);
+    // The same when the list cannot be read after the removal.
+    const unlisted = await setUp();
+    const original = unlisted.mac.run.bind(unlisted.mac);
+    let removed = 0;
+    unlisted.mac.run = async (argv, options) => {
+      if (argv[1] === "rm") removed += 1;
+      if (argv[1] === "ls" && removed >= 2) return { exitCode: 0, stdout: "", stderr: "" };
+      return original(argv, options);
+    };
+    await unlisted.check();
+    expect(readdirSync(unlisted.root)).toHaveLength(2);
+
+    mac.rmFails = false;
+    await method.sweep!("start");
+    mac.sandboxes.set(sandboxName(MARK, RUNNER), { running: true, rules: new Set(), ws: null, cwd: undefined, hasRunner: true, listener: true, job: true, inner: null });
+    await makeWorkspace(root, RUNNER, uid);
+    mac.rmFails = true;
+    expect(await method.remove(RUNNER)).toEqual({ removed: false, detail: "the sandbox could not be removed, so its folder was left as well" });
+    expect(existsSync(join(root, RUNNER, "ws"))).toBe(true);
+  });
+
+  test("the service's sweep leaves the folder of a test that somebody is making by hand right now; an old one goes", async () => {
+    const { method, root } = await setUp();
+    const now = 1_800_000_000_000;
+    // `check` run by hand in another process has made its folder and not yet its sandbox.
+    await makeWorkspace(root, `probe-${now - 30_000}-a`, uid);
+    await makeWorkspace(root, `probe-${now + 5_000}-b`, uid);
+    await makeWorkspace(root, `probe-${now - 6 * 60_000}-a`, uid);
+    await method.sweep!("start");
+    expect(readdirSync(root).sort()).toEqual([`probe-${now + 5_000}-b`, `probe-${now - 30_000}-a`].sort());
+  });
+
+  test("the directory for sandbox folders, and the tool's program, are trusted only under folders nobody else can swap", async () => {
+    const open = mkdtempSync(join(tmpdir(), "rm-open-"));
+    chmodSync(open, 0o777);
+    const root = join(open, "engine-sbx");
+    mkdirSync(root, { mode: 0o700 });
+    // The directory itself is private — and anybody may rename it away and put another in its place.
+    await expect(makeWorkspace(root, RUNNER, uid)).rejects.toThrow(/written by anybody/);
+    await expect(makeRoot(root)).rejects.toBeInstanceOf(FolderRefused);
+    writeFileSync(join(open, "sbx"), "#!/bin/sh\n", { mode: 0o755 });
+    expect(await toolProblem(join(open, "sbx"), uid)).toBe("tool_writable");
+
+    // The recorded path may be a link a package manager moves with every upgrade: what it leads to is looked at each time.
+    const cellar = mkdtempSync(join(tmpdir(), "rm-cellar-"));
+    const bin = mkdtempSync(join(tmpdir(), "rm-bin-"));
+    for (const version of ["0.57.0", "0.58.0"]) {
+      mkdirSync(join(cellar, version));
+      writeFileSync(join(cellar, version, "sbx"), "#!/bin/sh\n", { mode: 0o755 });
+    }
+    const stable = join(bin, "sbx");
+    symlinkSync(join(cellar, "0.57.0", "sbx"), stable);
+    expect(await toolProblem(stable, uid)).toBeNull();
+    // An upgrade: the old version is gone, the same path leads to the new one.
+    rmSync(join(cellar, "0.57.0"), { recursive: true });
+    expect(await toolProblem(stable, uid)).toBe("tool_not_there");
+    unlinkSync(stable);
+    symlinkSync(join(cellar, "0.58.0", "sbx"), stable);
+    expect(await toolProblem(stable, uid)).toBeNull();
+    // What it leads to now can be written by others, or is another account's, or is no program.
+    chmodSync(join(cellar, "0.58.0", "sbx"), 0o775);
+    expect(await toolProblem(stable, uid)).toBe("tool_writable");
+    chmodSync(join(cellar, "0.58.0", "sbx"), 0o755);
+    // Another account's: seen from an account that is not its owner (root's own files are the system's, and pass).
+    if (uid === 0) {
+      chownSync(join(cellar, "0.58.0", "sbx"), 12345, 12345);
+      expect(await toolProblem(stable, uid)).toBe("tool_other_account");
+      chownSync(join(cellar, "0.58.0", "sbx"), 0, 0);
+    } else expect(await toolProblem(stable, uid + 1)).toBe("tool_other_account");
+    chmodSync(join(cellar, "0.58.0", "sbx"), 0o644);
+    if (uid !== 0) expect(await toolProblem(stable, uid)).toBe("tool_not_runnable");
+    unlinkSync(stable);
+    symlinkSync(cellar, stable);
+    expect(await toolProblem(stable, uid)).toBe("tool_not_regular");
+  });
+
+  test("the allow list holds whole names: nothing with a star is added by hand, however it is written", () => {
+    for (const name of ["a***.com", "*.co.uk", "*a.com", "*.blob.core.windows.net", "*", "*.com", "a.*.com", "localhost", "foo.localhost", "host.docker.internal", "printer.local", "10.0.0.1", "example.123", "UPPER.example.com", "a..b.com", "-a.example.com", "a b.com"]) {
+      expect([name, isAllowName(name)]).toEqual([name, false]);
+      expect([name, allowProblem(name) !== null]).toEqual([name, true]);
+    }
+    for (const name of ["registry-1.docker.io", "ghcr.io", "auth.docker.io", "pkg-containers.githubusercontent.com"]) expect([name, isAllowName(name), allowProblem(name)]).toEqual([name, true, null]);
+    // The name only the runner's own archive was once fetched through is on nobody's list.
+    for (const wildcards of ["none", "actions", "all"] as const) expect(releaseAllowList({ wildcards, template: null })).not.toContain("objects.githubusercontent.com");
   });
 });

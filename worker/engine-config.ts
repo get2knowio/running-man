@@ -27,7 +27,11 @@ export const blockedPath = (home: string) => join(directory(home), "engine-sbx-b
 export type Wildcards = "none" | "actions" | "all";
 
 export interface SbxConfig {
-  /** Absolute and real: resolved once in the owner's own shell. The worker never searches `PATH` for it. */
+  /**
+   * Absolute, as the owner's own shell resolved it once — the stable path, which may be a link a package manager
+   * keeps pointing at its newest version. The worker never searches `PATH` for it, and looks at what it leads to
+   * again at every check (worker/methods/sbx-check.ts `toolProblem`).
+   */
   sbxPath: string;
   enabledAt: number;
   cpus: number;
@@ -99,8 +103,6 @@ const STORAGE = Array.from({ length: 20 }, (_, n) => `productionresultssa${n}.bl
 /** The names of GitHub's Actions service that a job was reported to use. A region GitHub adds is not among them. */
 const ACTIONS = ["broker", "run", "token", "results-receiver", "pipelinesghubeus24", "run-actions-2-azure-eastus"].map((name) => `${name}.actions.githubusercontent.com`);
 const ALWAYS = ["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com"];
-/** Only for fetching the runner itself: on a sandbox's list while the runner is downloaded per sandbox. */
-export const DOWNLOAD_NAMES = ["objects.githubusercontent.com"];
 
 /** The part of the list that comes with this release, for these settings. */
 export function releaseAllowList(config: Pick<SbxConfig, "wildcards" | "template">): string[] {
@@ -108,7 +110,6 @@ export function releaseAllowList(config: Pick<SbxConfig, "wildcards" | "template
     ...ALWAYS,
     ...(config.wildcards === "none" ? ACTIONS : ["*.actions.githubusercontent.com"]),
     ...(config.wildcards === "all" ? ["productionresultssa*.blob.core.windows.net"] : STORAGE),
-    ...(config.template === null ? DOWNLOAD_NAMES : []),
   ];
 }
 
@@ -118,7 +119,7 @@ export const allowList = (config: Pick<SbxConfig, "wildcards" | "template" | "al
 /** Why a name cannot be added by `engine allow`, or null. */
 export function allowProblem(name: string): string | null {
   if (name === "*" || name === "localhost" || /^[\d.:[\]]+$/.test(name)) return "The worker never allows `*`, `localhost` or an address: only names.";
-  if (!isAllowName(name)) return "That is not a host name the allow list can hold (lower case; one leading `*.` at most).";
+  if (!isAllowName(name)) return "That is not a host name the allow list can hold: a whole name in lower case, such as registry-1.docker.io. Patterns are not added by hand.";
   return null;
 }
 
@@ -160,9 +161,11 @@ export function blockedSummary(jobs: readonly BlockedJob[]): string {
 
 /** The names of a sandbox's blocked connections, from what `policy log --json` printed; null when it cannot be read. */
 export function parseBlockedLog(text: string): Record<string, number> | null {
+  // No output is not "nothing was blocked": it is a log that could not be read.
+  if (text.trim() === "") return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text.trim() || "[]");
+    parsed = JSON.parse(text);
   } catch {
     // One JSON object per line is the other form such a log takes.
     try {

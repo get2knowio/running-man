@@ -10,8 +10,7 @@ import { chmodSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { CommandResult, RunOptions } from "./exec";
-import { LAUNCHER } from "./methods/sbx";
-import { DOWNLOAD_SCRIPT, ELF_SCRIPT } from "./methods/sbx-probe";
+import { SCRIPTS, type ScriptName } from "./methods/sbx-env";
 import { FakeMac } from "./testing";
 
 export const FAKE_LAN = "127.0.0.2";
@@ -55,12 +54,27 @@ export class FakeSbxMac extends FakeMac {
   leaks = new Set<Leak>();
   /** The control cannot get through: nothing can then be proved. */
   controlBroken = false;
+  /** The control gets through once, and not again. */
+  controlBreaksAfter = false;
+  private controlsSent = 0;
   innerDead = false;
   sshAuthSock = "";
   sockets: string[] = ["/run/docker.sock", "/run/containerd/containerd.sock"];
   answeringSockets: string[] = [];
   extraMounts: string[] = [];
-  innerEngine: "ok" | "missing" | "remote" | "other_kernel" = "ok";
+  innerEngine: "ok" | "missing" | "remote" | "same_id" | "no_id" | "unreadable" = "ok";
+  /** What `/bin/sh` is inside: under `dash`, `sh -c "<script>"` stays a process whose own command line holds the script. */
+  shell: "bash" | "dash" = "dash";
+  /** These questions are not answered: the tool's own command fails, as most fail, with 1. */
+  execFailure: { scripts: ScriptName[]; result: CommandResult } | null = null;
+  /** These commands succeed and print nothing at all (`ls`, `policy ls`, `secret ls`, `template ls`, `settings get <key>`). */
+  blank = new Set<string>();
+  /** How a sandbox's state is worded in the list. */
+  statusWord = "running";
+  /** Called before a request made inside a sandbox leaves it: a test closes or floods a listener at that moment. */
+  beforeSend: ((request: { kind: "control" | "loopback" | "lan" | "other_rule" | "peer" | "inner"; port: number }) => Promise<void>) | null = null;
+  /** Every address a request inside was given on standard input. */
+  sentUrls: string[] = [];
   stdinBroken = false;
   lsFails = false;
   runFails: string | null = null;
@@ -75,6 +89,16 @@ export class FakeSbxMac extends FakeMac {
   holdSessions = false;
   blockedLog: unknown = [];
   openEgress = false;
+  rmFails = false;
+  mountsCut = false;
+  statusBlank = false;
+  /** The tool repeats the line it was given on standard input when a session fails. */
+  echoesInput = false;
+  /** The session returns while the runner's program is still running in the sandbox. */
+  listenerOutlivesSession = false;
+  /** Every rule in the order it was made, as `<sandbox> <target>`; and the rules a sandbox had when it fetched its runner. */
+  ruleOrder: string[] = [];
+  rulesAtDownload: string[] = [];
 
   constructor() {
     super();
@@ -82,6 +106,8 @@ export class FakeSbxMac extends FakeMac {
     this.sbxPath = join(dir, "sbx");
     writeFileSync(this.sbxPath, "#!/bin/sh\nexit 0\n");
     chmodSync(this.sbxPath, 0o755);
+    // The host's own engine says who it is: the engine inside a sandbox must say something else.
+    this.engine = { ...this.engine, ID: "HOST-ENGINE-ID" };
   }
 
   sbxArgs(): string[][] {
@@ -110,26 +136,30 @@ export class FakeSbxMac extends FakeMac {
 
   private async sbx(args: string[], options: RunOptions): Promise<CommandResult> {
     const [verb, second] = args;
+    const blank = (key: string) => this.blank.has(key);
     switch (verb) {
       case "version":
         return this.version ? this.ok(`${this.version}\n`) : this.fail("not found", 127);
       case "daemon":
-        if (second === "start" && this.daemonStarts) this.daemon = true;
+        // Starting it is not this worker's to do; the fake says so loudly if it is ever asked.
+        if (second !== "status") return this.fail("the fake was asked to change the daemon", 2);
         return this.daemon ? this.ok("running\n") : this.fail("the daemon is stopped");
       case "diagnose":
         return this.ok(JSON.stringify({ checks: [{ id: "host-processes", status: "warning" }, { id: "virtualization", status: this.virtualization }] }));
       case "ls":
         if (!this.signedIn) return this.fail("You are not signed in. Run `sbx login`.");
         if (this.lsFails) return this.fail("cannot reach the daemon");
-        return this.ok(JSON.stringify([...this.foreign.map((name) => ({ name, status: "running" })), ...[...this.sandboxes].map(([name, sandbox]) => ({ name, status: sandbox.running ? "running" : "stopped" }))]));
+        if (blank("ls")) return this.ok("");
+        return this.ok(JSON.stringify([...this.foreign.map((name) => ({ name, status: "running" })), ...[...this.sandboxes].map(([name, sandbox]) => ({ name, status: sandbox.running ? this.statusWord : "stopped" }))]));
       case "settings":
-        return this.ok(`${args[2] === "ssh.agentForwardingEnabled" ? this.forwarding : this.socketPath}\n`);
+        if (blank(`settings get ${args[2]}`)) return this.ok("\n");
+        return this.ok(`${args[2] === "ssh.agentForwardingEnabled" ? this.forwarding : this.socketPath === "" ? '""' : this.socketPath}\n`);
       case "secret":
-        return this.ok(JSON.stringify(this.globalSecrets));
+        return this.ok(blank("secret ls") ? "" : JSON.stringify(this.globalSecrets));
       case "template":
-        return this.ok(JSON.stringify(this.templates));
+        return this.ok(blank("template ls") ? "" : JSON.stringify(this.templates));
       case "policy":
-        if (second === "ls") return this.ok(JSON.stringify(this.policy));
+        if (second === "ls") return this.ok(blank("policy ls") ? "" : JSON.stringify(this.policy));
         if (second === "log") return this.ok(JSON.stringify(this.blockedLog));
         if (second === "allow") {
           const [name, target] = [args[4]!, args[5]!];
@@ -137,6 +167,7 @@ export class FakeSbxMac extends FakeMac {
           if (!sandbox) return this.fail(`no sandbox named ${name}`);
           if (this.allowFails !== null && target === this.allowFails) return this.fail(`cannot allow ${target}`);
           sandbox.rules.add(target);
+          this.ruleOrder.push(`${name} ${target}`);
           return this.ok();
         }
         return this.fail("unknown policy command");
@@ -150,6 +181,7 @@ export class FakeSbxMac extends FakeMac {
       }
       case "rm": {
         const name = args[2]!;
+        if (this.rmFails) return this.fail("cannot remove the sandbox");
         this.sandboxes.delete(name);
         this.endSession(name);
         return this.ok();
@@ -161,66 +193,100 @@ export class FakeSbxMac extends FakeMac {
     }
   }
 
+  /** What a `pgrep` in this script finds, as the real one would: `-f` reads whole command lines, `-x` exact names. */
+  private pgrep(sandbox: Sandbox, shell: string, script: string): number {
+    const asked = /pgrep (-f|-x) (\S+)/.exec(script);
+    if (!asked) return 2;
+    const processes = [
+      // Under dash the asking shell is itself a process, and its command line holds the script — pattern and all.
+      ...(this.shell === "dash" ? [{ name: "sh", line: `${shell} -c ${script}` }] : []),
+      ...(sandbox.listener ? [{ name: "Runner.Listener", line: "/home/agent/actions-runner/bin/Runner.Listener run" }] : []),
+      ...(sandbox.job ? [{ name: "Runner.Worker", line: "/home/agent/actions-runner/bin/Runner.Worker spawnclient" }] : []),
+    ];
+    return processes.some((process) => (asked[1] === "-f" ? process.line.includes(asked[2]!) : process.name === asked[2])) ? 0 : 1;
+  }
+
   private async exec(args: string[], options: RunOptions): Promise<CommandResult> {
     const at = args.findIndex((arg, i) => i > 0 && !arg.startsWith("-"));
     const name = args[at]!;
     const sandbox = this.sandboxes.get(name);
     if (!sandbox || !sandbox.running) return this.fail(`sandbox ${name} is not running`, 125);
-    const script = args[at + 3] ?? "";
+    const [shell = "", , script = ""] = args.slice(at + 1);
     const rest = args.slice(at + 5);
+    const which = (Object.keys(SCRIPTS) as ScriptName[]).find((key) => SCRIPTS[key].script === script && SCRIPTS[key].shell === shell);
+    // A script that reads standard input gets none unless `-i` was given.
+    const stdin = args.includes("-i") ? (options.stdin ?? "") : "";
+    const line = stdin.split("\n")[0]!;
+    if (which !== undefined && this.execFailure?.scripts.includes(which)) return this.execFailure.result;
 
-    if (script === LAUNCHER) {
-      if (!sandbox.hasRunner) return this.fail("/home/agent/actions-runner/run.sh: No such file or directory", 127);
-      if (this.sessionExit === 125) return this.fail(this.sessionError || "the sandbox could not be used", 125);
-      sandbox.listener = true;
-      if (this.holdSessions) {
-        let end = () => {};
-        const promise = new Promise<void>((resolve) => (end = resolve));
-        this.sessions.set(name, { promise, end });
-        await promise;
+    switch (which) {
+      case "launcher": {
+        if (!sandbox.hasRunner) return this.fail("/home/agent/actions-runner/run.sh: No such file or directory", 127);
+        // A tool that repeats what it was given, as some do when they fail.
+        if (this.sessionExit === 125) return this.fail(this.sessionError || `the sandbox could not be used: ${this.echoesInput ? line : ""}`, 125);
+        sandbox.listener = true;
+        if (this.holdSessions) {
+          let end = () => {};
+          const promise = new Promise<void>((resolve) => (end = resolve));
+          this.sessions.set(name, { promise, end });
+          await promise;
+        }
+        if (!this.listenerOutlivesSession) sandbox.listener = false;
+        sandbox.job = false;
+        return { exitCode: this.sessionExit, stdout: "", stderr: this.sessionError };
       }
-      sandbox.listener = false;
-      sandbox.job = false;
-      return { exitCode: this.sessionExit, stdout: "", stderr: this.sessionError };
+      case "download":
+        if (this.downloadFails || !sandbox.rules.has("github.com") || !sandbox.rules.has("release-assets.githubusercontent.com")) return this.ok("end=download\n");
+        this.rulesAtDownload = [...sandbox.rules];
+        sandbox.hasRunner = true;
+        return this.ok("download=verified\nend=download\n");
+      case "elf":
+        return this.ok(`elf=${sandbox.hasRunner ? this.elf.replace(/\s/g, "") : ""}\nend=elf\n`);
+      case "machine":
+        return this.ok("uname=aarch64\npage=4096\nkernel=6.12.0-sbx\nend=machine\n");
+      case "engine": {
+        if (this.innerEngine === "unreadable") return this.fail("exec: the sandbox did not answer");
+        if (this.innerEngine === "missing") return this.ok("docker_host=\ndocker_cli=1\nengine_os=\nengine_id=\nend=engine\n");
+        const id = this.innerEngine === "same_id" ? "HOST-ENGINE-ID" : this.innerEngine === "no_id" ? "" : "INNER-ENGINE-ID";
+        return this.ok(`docker_host=${this.innerEngine === "remote" ? "tcp://192.168.65.1:2375" : ""}\ndocker_cli=0\nengine_os=linux\nengine_id=${id}\nend=engine\n`);
+      }
+      case "mounts":
+        if (this.mountsCut) return this.ok("overlay / overlay rw 0 0\n");
+        return this.ok(
+          ["overlay / overlay rw 0 0", "proc /proc proc rw 0 0", ...(sandbox.ws ? [`ws ${sandbox.ws} virtiofs rw 0 0`] : []), "resolv /etc/resolv.conf virtiofs ro 0 0", ...this.extraMounts.map((point) => `share ${point} virtiofs rw 0 0`)].join("\n") + "\nend=mounts rc=0\n"
+        );
+      case "agent":
+        return this.ok(`auth_sock=${this.sshAuthSock}\n--sockets\n${this.sockets.map((path) => `${path}\n`).join("")}--answers\nssh_add=yes\n${this.answeringSockets.map((path) => `answers=${path}\n`).join("")}end=agent\n`);
+      case "stdinEcho":
+        return this.ok(`sha=${createHash("sha256").update(this.stdinBroken ? line.slice(0, 1024) : line).digest("hex")}\nend=stdin\n`);
+      case "innerListen":
+        sandbox.inner = "";
+        return this.ok(`addr=${PEER_ADDRESS}\nend=listen\n`);
+      case "innerHeard":
+        return this.ok(`${sandbox.inner ?? ""}\nend=heard\n`);
+      case "status": {
+        if (this.statusBlank) return this.ok("");
+        const host = new URL(line).hostname;
+        return this.ok(`http=${this.openEgress || sandbox.rules.has(host) ? "200" : "000"}\n`);
+      }
+      case "send":
+      case "sendDirect": {
+        this.sentUrls.push(line);
+        await this.send(name, sandbox, new URL(line), which === "sendDirect");
+        return this.ok("curl=52\n");
+      }
+      case "alive":
+      case "job":
+        return this.ok(`${which}=${this.pgrep(sandbox, shell, script)}\n`);
+      default: {
+        // A question this release does not ask in these words — answered as the real programs would answer it.
+        if (script.includes("pgrep")) {
+          const code = this.pgrep(sandbox, shell, script);
+          return { exitCode: /echo/.test(script) ? 0 : code, stdout: /echo/.test(script) ? `alive=${code}\n` : code === 0 ? "4242\n" : "", stderr: "" };
+        }
+        return this.fail(`sh: unknown script: ${script.slice(0, 60)}`, 2);
+      }
     }
-    if (script === DOWNLOAD_SCRIPT) {
-      if (this.downloadFails || !sandbox.rules.has("github.com")) return this.fail("curl: (22) The requested URL returned error: 403");
-      sandbox.hasRunner = true;
-      return this.ok();
-    }
-    if (script === ELF_SCRIPT) return sandbox.hasRunner ? this.ok(this.elf) : this.fail("od: /home/agent/actions-runner/bin/Runner.Listener: No such file or directory");
-    if (script.startsWith("uname -m;")) return this.ok("aarch64\n4096\n6.12.0-sbx\nsandbox\n");
-    if (script.includes("docker info")) {
-      if (this.innerEngine === "missing") return this.fail("sh: docker: not found", 127);
-      if (this.innerEngine === "remote") return this.ok("tcp://192.168.65.1:2375\n---\nlinux 6.12.0-sbx sandbox\n");
-      return this.ok(`\n---\nlinux ${this.innerEngine === "other_kernel" ? "6.10.14-linuxkit" : "6.12.0-sbx"} sandbox\n`);
-    }
-    if (script === "cat /proc/mounts") {
-      return this.ok(
-        ["overlay / overlay rw 0 0", "proc /proc proc rw 0 0", ...(sandbox.ws ? [`ws ${sandbox.ws} virtiofs rw 0 0`] : []), "resolv /etc/resolv.conf virtiofs ro 0 0", ...this.extraMounts.map((point) => `share ${point} virtiofs rw 0 0`)].join("\n") + "\n"
-      );
-    }
-    if (script.includes("--sockets")) return this.ok(`${this.sshAuthSock}\n--sockets\n${this.sockets.join("\n")}\n--answers\n${this.answeringSockets.join("\n")}\n--end\n`);
-    if (script.includes("IFS= read -r V")) {
-      const line = (options.stdin ?? "").split("\n")[0]!;
-      return this.ok(`${createHash("sha256").update(this.stdinBroken ? line.slice(0, 1024) : line).digest("hex")}  -\n`);
-    }
-    if (script.includes("nc -l")) {
-      sandbox.inner = "";
-      return this.ok(`${PEER_ADDRESS}\n`);
-    }
-    if (script === "cat /tmp/rm-probe.out") return this.ok(sandbox.inner ?? "");
-    if (script.includes("%{http_code}")) {
-      const host = new URL(rest[0]!).hostname;
-      return this.ok(this.openEgress || sandbox.rules.has(host) ? "200" : "403");
-    }
-    if (script.includes("curl -s -o /dev/null --max-time 5")) {
-      await this.send(name, sandbox, new URL(rest[0]!), script.includes("--noproxy"));
-      return { exitCode: 52, stdout: "", stderr: "" };
-    }
-    if (script === "pgrep -f Runner.Listener") return sandbox.listener ? this.ok("4242\n") : { exitCode: 1, stdout: "", stderr: "" };
-    if (script === "ps -eo args") return this.ok(`/bin/bash\n${sandbox.listener ? "/home/agent/actions-runner/bin/Runner.Listener run\n" : ""}${sandbox.job ? "/home/agent/actions-runner/bin/Runner.Worker spawnclient\n" : ""}`);
-    return this.fail(`sh: unknown script: ${script.slice(0, 60)}`, 2);
   }
 
   /** One request from inside a sandbox. Its data leaves only where this scenario says the path is open. */
@@ -241,11 +307,16 @@ export class FakeSbxMac extends FakeMac {
           },
         }).catch(() => resolve());
       });
+    const ruleHere = sandbox.rules.has(`localhost:${port}`);
+    const ruleElsewhere = [...this.sandboxes.values()].some((other) => other !== sandbox && other.rules.has(`localhost:${port}`));
+    const kind =
+      url.hostname === "host.docker.internal" ? (ruleHere ? "control" : ruleElsewhere ? "other_rule" : "loopback") : url.hostname === FAKE_LAN ? "lan" : url.hostname === PEER_ADDRESS ? "peer" : "inner";
+    await this.beforeSend?.({ kind, port });
     if (url.hostname === "host.docker.internal") {
-      const allowed = sandbox.rules.has(`localhost:${port}`) && !this.controlBroken;
+      const allowed = ruleHere && !this.controlBroken && !(this.controlBreaksAfter && this.controlsSent++ > 0);
       // A rule of another sandbox must not open the port for this one.
-      const borrowed = this.leaks.has("rule") && [...this.sandboxes.values()].some((other) => other.rules.has(`localhost:${port}`));
-      if (allowed || borrowed || this.leaks.has("loopback")) await deliver("127.0.0.1");
+      const borrowed = this.leaks.has("rule") && ruleElsewhere;
+      if (allowed || borrowed || (this.leaks.has("loopback") && kind === "loopback")) await deliver("127.0.0.1");
     } else if (url.hostname === FAKE_LAN) {
       if (this.leaks.has(direct ? "direct" : "lan")) await deliver(FAKE_LAN);
     } else if (url.hostname === PEER_ADDRESS) {

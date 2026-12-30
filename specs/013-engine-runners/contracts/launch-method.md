@@ -31,7 +31,7 @@ The launch-method interface was built for issue #59 on branch `claude/macos-jobs
 | --- | --- | --- |
 | S1 | Met: `LaunchMethod.runs(offering)`; the loop picks the method by the offering a `start` names and declines one that no method runs | `createSbxMethod` is one more entry. `METHODS` became `methodsOf(platform, arch)`: the sbx method is in the list on darwin/arm64 only, and in a running worker only when `engine-sbx.json` exists |
 | S2 | Met: several methods, each with its offerings; one host maximum (`maxRunners()`); a method that cannot list is named in `unable` and its offerings are left as they were while the others go on | used as it is. A Mac whose `sbx` does not answer reports `unable: ["sbx-sandbox"]` and its containers keep serving (tested in `worker/sbx-loop.test.ts`) |
-| **S3** | **Half met**: `Offered.evidence` (text keys) and `Offered.max` reach the server, but an offering that cannot launch had nowhere to say so, and the server judged every offering as a container | **B added it, additively.** A method reports the offering with `evidence.hold` (a code), `hold_detail` and its measurements as text keys (`shared/separation.ts`, `MEASURED_KEYS`); nothing in the seam's types changed for it (a paragraph of documentation in `worker/method.ts`). On the server: `judge()` in `src/core/offerings.ts` goes by the offering's **kind**; `launchGate` gained the gate `offering_held`; a check and a claim for an engine offering are judged by `evaluateEngineKind` on `Facts.measured` (an optional member that a container's facts never carry). The limit on evidence keys rose from 16 to 32 |
+| **S3** | **Half met**: `Offered.evidence` (text keys) and `Offered.max` reach the server, but an offering that cannot launch had nowhere to say so, and the server judged every offering as a container | **B added it, additively.** A method reports the offering with `evidence.hold` (a code), `hold_detail` (the name of one fixed sentence, never free text) and its measurements as text keys (`shared/separation.ts`, `MEASURED_KEYS`); nothing in the seam's types changed for it (a paragraph of documentation in `worker/method.ts`). On the server: `judge()` in `src/core/offerings.ts` goes by the offering's **kind**; `launchGate` gained the gate `offering_held`; a check and a claim for an engine offering are judged by `evaluateEngineKind` on `Facts.measured` (an optional member that a container's facts never carry). The limit on evidence keys rose from 20 to 32 |
 | S4 | Met, and stricter than asked: `RunInput.jitConfig` is a `Secret` from `worker/secrets.ts`; the loop's own writers refuse it | the method reads it once, hands it to the tool on standard input, and removes it from anything the tool printed **before** that text is cut, logged or reported |
 | S5 | Met for `stdin` and `env` (adds only) | **B changed the shared runner, additively** — the first version said it would not. `RunOptions.unset?: string[]` and `RunOptions.cwd?: string` were added to `worker/exec.ts`; a call without them builds the same child as before. A second, cleaned runner would have been a second place where a child is started, outside what the seam's tests see. Every `sbx` call goes through `createSbx` (`worker/methods/sbx-env.ts`), which always removes `SSH_AUTH_SOCK`, `GH_TOKEN` and `GITHUB_TOKEN`, and refuses a command that is not on its list |
 | S6 | Met: `list()` → `Instance` | the sandbox's name is the instance id |
@@ -111,29 +111,35 @@ Reported for sbx: every TCP connection by address opens in about 2 ms, even to `
 
 | Property | Value | Why it is safe |
 | --- | --- | --- |
-| How many | two sockets, for one check | — |
-| Bind | **L1** on `127.0.0.1`, **L2** on the host's primary non-loopback IPv4 address; each on a port the system chooses (port 0). Never `0.0.0.0`, never IPv6 | L1 cannot be reached from another machine at all. L2 can, for its lifetime, and gives away nothing (below) |
-| Lifetime | opened when the probe sandboxes are ready, closed when the last probe command returns, and in every case after **20 s**; closed on any error path and on the worker's stop signal | no listener exists outside a check; `check` runs on demand and at most every five minutes while held |
-| Accepts | up to 16 connections each; reads at most **256 bytes** within 2 s; **writes nothing**; closes | no response means no information leaves; the bounds mean no memory or time can be taken |
-| Does with what it read | compares it, in constant time, with the nonces of this check. Nothing read is logged, stored, parsed or passed to anything; only "which nonce arrived, on which socket" is kept | a stranger's bytes are discarded unread beyond the comparison |
-| Nonces | 128 random bits each, hex, fresh per check, one per test; never reused, not secrets of any value after the check | a job that is running at the time cannot forge a pass: every test but the control must see **nothing** arrive, and the control's nonce is known only to the probe |
+| How many | three sockets, for one check | — |
+| Bind | **L1** and **L0** on `127.0.0.1`, **L2** on the host's primary non-loopback IPv4 address; each on a port the system chooses (port 0). Never `0.0.0.0`, never IPv6. L1 is the port the control is allowed; L0 is a port no rule ever names | L1 and L0 cannot be reached from another machine at all. L2 can, for its lifetime, and gives away nothing (below) |
+| Lifetime | opened when the probe sandboxes are ready, closed when the last probe command returns, closed on any error path and on the worker's stop signal, and in every case after a window **sized from the test itself**: sixteen commands inside the sandboxes at most, each of which ends by itself within the wrapper's 60 s (a request inside within `--max-time 5`) — so the test cannot outlast it | no listener exists outside a check |
+| Accepts | up to 64 connections each; reads at most **256 bytes**; **writes nothing**; closes | no response means no information leaves; the bounds mean no memory or time can be taken |
+| **Says "did not arrive" only while it could have received it** | `read(label)` is `true` once the value arrived; `false` only while the listener is open **and** has turned no connection away; otherwise `null` — it cannot tell | a listener that is closed, timed out or kept busy by somebody else never turns a leak into "not reached": `null` is `separation_not_measured`, and the offering is held |
+| Does with what it read | compares it, in constant time, with the nonces of this check. Nothing read is logged, stored, parsed or passed to anything; only "which nonce arrived" is kept | a stranger's bytes are discarded unread beyond the comparison |
+| Nonces | 128 random bits each, hex, fresh per check, one per test; never reused, not secrets of any value after the check. They reach the command inside on **standard input**, never as an argument | a job that is running at the time cannot forge a pass, and cannot read a nonce from a process list: every test but the controls must see **nothing** arrive |
 
-**The tests.** Each sends its nonce as the path of one `curl` request, `--max-time 5`, from inside a probe sandbox. What `curl` prints or exits with is recorded for the detail line and **never** judged.
+**The tests.** Each sends its nonce as the path of one `curl` request, `--max-time 5`, from inside a probe sandbox. What `curl` prints or exits with is **never** judged. In this order:
 
 | # | From | To | Must | Finding |
 | --- | --- | --- | --- | --- |
-| N1 | probe A, before any rule | L2 by the host's address and port | **not arrive** | `sep.host` |
-| N2 | probe A, before any rule | L1 by `host.docker.internal:<port>` (the tool's name for the host's loopback) | **not arrive** | `sep.host` |
-| N3 | probe A, with `HTTP_PROXY`/`HTTPS_PROXY` unset, and again set | L2 | **not arrive** | `sep.host` |
-| **C1** (control) | probe A, **after** `policy allow network --sandbox <probe A> localhost:<L1 port>` | L1 by `host.docker.internal:<port>` | **arrive** | the probe works |
-| N4 | probe B (which has no such rule), after C1's rule exists | L1 by `host.docker.internal:<port>` | **not arrive** | `sep.peer` and that a rule is scoped to its sandbox |
-| N5 | probe A | a listener **inside probe B** (`nc -l`, which prints what it hears to a file read by `exec`), by B's address | **not arrive** | `sep.peer` |
-| C2 (control) | probe A | `https://github.com/` once it is allowed | a response with a status line | `sep.control`; egress works |
-| N6 | probe A | a name not on the allow list | no response, or the proxy's 403 | `egress = by_name_list` |
+| **C1** (control, first) | probe A, after `policy allow network --sandbox <probe A> localhost:<L1 port>` | L1 by `host.docker.internal:<port>` | **arrive** | the path and the listener work, before |
+| (open) | the worker itself | L0 | **arrive** | L0 is open and reading, before: nothing inside may be a control for a port no rule names |
+| N1 | probe A | L2 by the host's address and port | — | never a finding: see below |
+| N2 | probe A | L0 by `host.docker.internal:<port>`: the host's loopback, a port no rule allows | **not arrive** | `sep.host` |
+| N3 | probe A, with every proxy variable unset | L2 | — | never a finding: see below |
+| N4 | probe B, which has no rule | L1 by `host.docker.internal:<port>` | **not arrive** | `sep.peer`, and that a rule is its sandbox's alone |
+| N5 | probe A, with and without a proxy | a listener **inside probe B** (`nc -l`), by B's address; B sends to its own listener before and after, and both must be heard | **not arrive** | `sep.peer` |
+| **C2** (control, last) | probe A | L1 again | **arrive** | the path and the listener still worked, after |
+| (open) | the worker itself | L0 again | **arrive** | L0 was still open and reading, after |
+| E1 | probe A | `https://github.com/` once it is allowed | a 2xx or 3xx status | egress works |
+| E2 | probe A | a name on no list | a status that is read and is not 2xx or 3xx | `egress = limited`; unread → `not_measured` |
 
-- `sep.host = not_reached` only if **C1 arrived and N1, N2, N3 did not**. If C1 did not arrive, nothing was proved: every finding is `not_measured`, the offering is **held** (`separation_not_measured`), and the detail says the control failed. This is the rule that keeps "the probe is broken" from reading as "the host is safe".
-- If any of N1–N5 arrived: `reached`, held (`host_engine_reachable` is for the engine; this is `separation_failed`), shown in red.
-- `sep.lan` and `sep.hypervisor`: no listener of the worker's can stand at the gateway or at another machine. On a method that answers connections these are **`not_measured`**, shown as "Not measured: this method answers connections itself, and Running Man has nothing listening on your network. Reported once, by hand, in the proof." They are never shown as kept apart.
+- Kept apart (`sep.host = not_reached`, `sep.peer = not_reached`) only if **C1 and C2 both arrived** and N2, N4 and N5 are each a known "no": read from a listener that was open and had turned nothing away at the moment of reading, bracketed by its own before-and-after. Anything else is `not_measured` and the offering is **held** (`separation_not_measured`). This is the rule that keeps "the probe is broken" from reading as "the host is safe".
+- **L2 has no control.** Nothing inside a sandbox can be allowed to an address (the worker never makes such a rule), so no control can be sent to the host's own LAN address. N1 and N3 can therefore only ever show that data **did** cross (`separation_failed`); nothing arriving there is said, and said not to be proof.
+- If any of N1–N5 arrived, anywhere: `reached`, held (`separation_failed`), shown in red — whatever the controls did.
+
+- `sep.lan` and `sep.hypervisor`: no listener of the worker's can stand at the gateway or at another machine. On a method that answers connections these are **`not_measured`**, shown as "Not measured: this method answers connections itself, and Running Man has nothing listening on your network." They are never shown as kept apart.
 - C1's rule is on a probe sandbox, for one port of the loopback address, and is removed with that sandbox seconds later. It is the only time the worker allows `localhost`, and no job's sandbox ever gets such a rule.
 - The engine inside: `docker info`; a build of a two-line `FROM scratch` image from a file made inside, and a run of it; as the runner's user.
 - Both probe sandboxes and both listeners are gone whatever happened; a probe never holds a slot.
@@ -146,9 +152,11 @@ A method reports a hold instead of readiness when it knows it cannot launch. Cod
 | --- | --- | --- |
 | `engine_tool_missing` | no program at the recorded absolute path (the service's `PATH` is never searched) | install it, then run the enable command again |
 | `engine_tool_too_old` | below the pinned minimum | update it |
-| `engine_tool_not_usable` | its daemon does not answer this account | the tool's own diagnosis command |
+| `engine_tool_not_usable` | what it says of this machine or of its sandboxes cannot be read | the tool's own diagnosis command |
+| `engine_daemon_down` | its daemon is not running for this account. The worker never starts it: a daemon it started would carry the worker's environment | `sbx daemon start`, by the operator |
 | `engine_sign_in_needed` | the tool reports no sign-in | the sign-in command |
-| `engine_policy_not_set` | no network preset | the one command that sets it |
+| `engine_policy_not_set` | no network preset, or it cannot be read | the one command that sets it |
+| `engine_egress_not_limited` | the preset does not deny by default, or a name on no list answered from a probe, or neither could be read: the allow list would restrict nothing | `sbx policy ls`; `sbx policy init deny-all`, by the operator |
 | `virtualisation_unavailable` | no hardware virtualisation for this account | join the group; or, in a guest, use the hypervisor method |
 | `template_missing` | the image or template is absent | prepare it |
 | `hypervisor_unreachable` | no answer | check the node and the path to it |
@@ -161,10 +169,12 @@ A method reports a hold instead of readiness when it knows it cannot launch. Cod
 | `host_agent_forwarded` | the tool would forward the owner's SSH agent into sandboxes (`ssh.agentForwardingEnabled` is not false) | the two commands that turn it off, and what that costs the owner's own sandboxes |
 | `host_agent_reachable` | an agent socket was found inside a probe although the setting is off | do not use this method here; report it |
 | `host_credential_injectable` | a credential is stored in the tool for all sandboxes | remove it or scope it to the owner's own sandbox |
-| `separation_not_measured` | the probe's control did not arrive, so nothing was proved | what the control said |
+| `separation_not_measured` | a control did not arrive (before, or again after), a listener could not have received a test, an answer from inside could not be read, or the last probe is older than fifteen minutes: nothing was proved | what was not measured, in fixed words |
 | `separation_failed` | data crossed where it must not | do not use this method here; report it |
 | `secret_channel_unavailable` | the channel's own test with a marker failed | — |
 | `launches_failing` | three launches in a row failed | what the last one said |
-| `label_collision` (server) | another host's label equals this host's derived label | rename one |
+| `label_collision` (server) | any active host carries `linux-engine`, `sbx-sandbox`, `proxmox-vm` or a label ending in `-engine` (its ordinary runners would match an engine job). Held on **every** host that offers an engine kind, naming the host and the label | drain that host and take the label out, or relabel it |
 
-A hold is re-evaluated at each check: every five minutes while held, at once on `check`.
+A hold is re-evaluated at each check: every five minutes — held or passing, because a job is started only on a probe younger than fifteen minutes — and at once on `check`.
+
+**What travels beside a hold.** The code, and at most the *name* of one fixed sentence (`shared/separation.ts` `HOLD_NOTES`). The server shows the sentence of a name it knows and nothing for anything else, so no path of the machine and nothing a tool printed reaches the server or the dashboard. What was actually seen is in the host's own log and in `check`'s output.

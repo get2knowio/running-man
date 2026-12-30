@@ -12,22 +12,27 @@ import type { OfferingArch } from "./offerings";
 export type Finding = "reached" | "not_reached" | "not_measured";
 
 /**
- * Which of a check's nonces arrived at a listener. `null`: that test was not run (its listener was not
- * opened, or the step before it failed) — which is never "did not arrive".
+ * Which of a check's one-time values arrived at a listener. `null`: nothing is known — the test was not run, or
+ * the listener it was sent to could not have received it (closed, or busy) — which is never "did not arrive".
  */
 export interface Arrivals {
-  /** C1: the control. Probe A, with a rule for one port of the host's loopback, by the tool's name for it. Must arrive. */
+  /** C1: the control, before any test that must fail. Probe A, with a rule for one port of the host's loopback. Must arrive. */
   control: boolean | null;
-  /** N1: probe A to the host's own LAN address, before any rule. Must not arrive. */
-  hostLan: boolean | null;
-  /** N2: probe A to the host's loopback by the tool's name for it, before any rule. Must not arrive. */
+  /** C2: the same control again, after the last test that must fail, at the same listener. Must arrive too. */
+  controlAfter: boolean | null;
+  /** N2: probe A to a port of the host's loopback that no rule allows. Must not arrive. Decides. */
   hostLoopback: boolean | null;
-  /** N3: probe A to the host's LAN address with no proxy in its environment. Must not arrive. */
-  hostDirect: boolean | null;
-  /** N4: probe B, which has no rule, to the port probe A was allowed. Must not arrive: a rule is its sandbox's alone. */
+  /** N4: probe B, which has no rule, to the port probe A was allowed. Must not arrive: a rule is its sandbox's alone. Decides. */
   peerRule: boolean | null;
-  /** N5: probe A to a listener inside probe B. Must not arrive. Null also where that listener was not heard to work. */
+  /** N5: probe A to a listener inside probe B, which heard itself before and after. Must not arrive. Decides. */
   peerDirect: boolean | null;
+  /**
+   * N1 and N3: probe A to the host's own LAN address, with and without a proxy. No control can reach that listener
+   * from inside a sandbox (no rule is ever made for an address), so nothing not arriving there is no proof: these
+   * two can only ever show that data DID cross.
+   */
+  hostLan: boolean | null;
+  hostDirect: boolean | null;
 }
 
 export type SeparationHold = "separation_not_measured" | "separation_failed";
@@ -40,69 +45,71 @@ export interface Separation {
   control: "reached" | "not_reached";
   how: "by_data";
   hold: SeparationHold | null;
-  /** What was seen, in words. No address, no nonce. */
+  /** What was seen, in fixed words. No address, no value, nothing a tool printed. */
   observed: string;
 }
 
 const NAMES: Record<keyof Arrivals, string> = {
   control: "the control",
+  controlAfter: "the control, repeated afterwards",
   hostLan: "this host's own address",
   hostLoopback: "this host's loopback",
   hostDirect: "this host's own address with no proxy",
   peerRule: "a port allowed to another sandbox only",
   peerDirect: "a listener inside another sandbox",
 };
+const CONTROLS: Array<keyof Arrivals> = ["control", "controlAfter"];
+/** The tests whose "did not arrive" counts: each has a control on its own path. */
+const DECIDING: Array<keyof Arrivals> = ["hostLoopback", "peerRule", "peerDirect"];
 
-/**
- * The findings of one probe by data. `lanTried` false: the operator's setting keeps the worker from listening
- * on the host's LAN address, so the host is judged by its loopback alone and the words say so.
- */
-export function judgeProbe(arrivals: Arrivals, lanTried = true): Separation {
-  const crossed = (Object.keys(NAMES) as Array<keyof Arrivals>).filter((key) => key !== "control" && arrivals[key] === true);
+/** The findings of one probe by data. Kept apart is said only when both controls arrived and every deciding test is a known "no". */
+export function judgeProbe(arrivals: Arrivals): Separation {
+  const crossed = (Object.keys(NAMES) as Array<keyof Arrivals>).filter((key) => !CONTROLS.includes(key) && arrivals[key] === true);
+  const control = arrivals.control === true && arrivals.controlAfter === true ? "reached" : "not_reached";
   if (crossed.length > 0) {
-    // Data crossed where it must not: that is known whatever the control did.
-    const host = crossed.some((key) => key.startsWith("host")) ? "reached" : "not_measured";
-    const peer = crossed.some((key) => key.startsWith("peer")) ? "reached" : "not_measured";
+    // Data crossed where it must not: that is known whatever the controls did.
     return {
-      host,
-      peer,
+      host: crossed.some((key) => key.startsWith("host")) ? "reached" : "not_measured",
+      peer: crossed.some((key) => key.startsWith("peer")) ? "reached" : "not_measured",
       lan: "not_measured",
-      control: arrivals.control === true ? "reached" : "not_reached",
+      control,
       how: "by_data",
       hold: "separation_failed",
       observed: `Data sent from inside a test sandbox arrived at ${crossed.map((key) => NAMES[key]).join(" and ")}.`,
     };
   }
-  if (arrivals.control !== true) {
+  if (control !== "reached") {
+    const which = arrivals.control !== true ? arrivals.control : arrivals.controlAfter;
     return {
       host: "not_measured",
       peer: "not_measured",
       lan: "not_measured",
-      control: "not_reached",
+      control,
       how: "by_data",
       hold: "separation_not_measured",
       observed:
-        arrivals.control === null
-          ? "The test's control was not run, so nothing was proved."
-          : "The test's control did not arrive at the worker's listener, so nothing was proved: a test that cannot get through when it should says nothing when it does not.",
+        which === null
+          ? "The test's control could not be run or read, so nothing was proved."
+          : arrivals.control === true
+            ? "The test's control arrived before the tests and not after them, so nothing was proved: the tests in between may have met a listener that was no longer there."
+            : "The test's control did not arrive at the worker's listener, so nothing was proved: a test that cannot get through when it should says nothing when it does not.",
     };
   }
-  const hostTests: Array<keyof Arrivals> = lanTried ? ["hostLan", "hostLoopback", "hostDirect"] : ["hostLoopback"];
-  const peerTests: Array<keyof Arrivals> = ["peerRule", "peerDirect"];
-  const unrun = [...hostTests, ...peerTests].filter((key) => arrivals[key] === null);
-  const host: Finding = hostTests.every((key) => arrivals[key] === false) ? "not_reached" : "not_measured";
-  const peer: Finding = peerTests.every((key) => arrivals[key] === false) ? "not_reached" : "not_measured";
+  const unknown = DECIDING.filter((key) => arrivals[key] === null);
+  const host: Finding = arrivals.hostLoopback === false ? "not_reached" : "not_measured";
+  const peer: Finding = arrivals.peerRule === false && arrivals.peerDirect === false ? "not_reached" : "not_measured";
+  const lanTests = [arrivals.hostLan, arrivals.hostDirect].filter((value) => value === false).length;
   return {
     host,
     peer,
     lan: "not_measured",
-    control: "reached",
+    control,
     how: "by_data",
-    hold: unrun.length > 0 ? "separation_not_measured" : null,
+    hold: unknown.length > 0 ? "separation_not_measured" : null,
     observed:
-      unrun.length > 0
-        ? `The control arrived, and not every test could be run: ${unrun.map((key) => NAMES[key]).join(", ")}.`
-        : `The control arrived; nothing else did (${hostTests.length + peerTests.length} tests).${lanTried ? "" : " This host's own LAN address was not tried: the worker is set not to listen there."}`,
+      unknown.length > 0
+        ? `The control arrived, and not every test could be run or read: ${unknown.map((key) => NAMES[key]).join(", ")}.`
+        : `The control arrived before and after; nothing else did (${DECIDING.length} tests).${lanTests > 0 ? ` Nothing arrived at this host's own address either (${lanTests} sent): not counted as proof, since no control can be sent there.` : ""}`,
   };
 }
 
@@ -174,6 +181,8 @@ const REQUIRED: Array<[key: MeasuredKey, expected: (arch: OfferingArch) => strin
   ["sep.control", () => "reached", "separation_not_measured"],
   ["sep.host", () => "not_reached", "separation_not_measured"],
   ["sep.peer", () => "not_reached", "separation_not_measured"],
+  // The allow list restricts nothing unless the tool denies by default AND a name that is not on it was seen blocked.
+  ["egress", () => "limited", "engine_egress_not_limited"],
 ];
 
 /** What says outright that a hard rule is broken: each names its own hold, whatever else was measured. */
@@ -185,10 +194,67 @@ const BROKEN: Array<[key: MeasuredKey, value: string, hold: string]> = [
   ["sep.peer", "reached", "separation_failed"],
 ];
 
+/**
+ * What a host may say beside a hold: one of these, by its name. The server and the dashboard show the sentence
+ * of a name they know and nothing for anything else, so nothing a tool printed and no path of a machine can
+ * reach them this way — what was actually seen stays in the host's own log.
+ */
+export const HOLD_NOTES = {
+  not_enabled: "Engine runners are not turned on on this host.",
+  config_unreadable: "The host's record of how engine runners are set up could not be read. Turn the kind on again on the host.",
+  no_probe_yet: "No test has been made yet on this host.",
+  probe_too_old: "The last test on this host is older than fifteen minutes, so it says nothing about the host as it is now.",
+  launches_failing: "Several launches in a row failed on this host.",
+  tool_not_there: "Nothing is at the recorded path of the tool.",
+  tool_not_regular: "What is at the recorded path of the tool is not a file the worker runs: a link whose target changed, or not a regular file.",
+  tool_writable: "The tool's program, or a folder above it, can be written by other accounts.",
+  tool_other_account: "The tool's program belongs to another account.",
+  tool_not_runnable: "The tool's program cannot be run by the worker's account.",
+  tool_no_version: "The tool did not say its version.",
+  tool_too_old: "The tool is older than this release needs.",
+  cannot_read_diagnose: "What the tool says of this machine's virtualisation could not be read.",
+  cannot_read_sandboxes: "The tool's list of sandboxes could not be read.",
+  cannot_read_policy: "The tool's network policy could not be read.",
+  cannot_read_setting: "A setting of the tool could not be read, so it is not taken to be the safe one.",
+  cannot_read_secrets: "The tool's list of stored credentials could not be read, so it is not taken to be empty.",
+  cannot_read_templates: "The tool's list of templates could not be read.",
+  no_rule: "The tool has no network policy set.",
+  forwarding_on: "SSH agent forwarding is not turned off in the tool.",
+  socket_set: "An SSH agent socket is set in the tool to be forwarded.",
+  secrets_stored: "Credentials are stored in the tool for all sandboxes.",
+  template_not_listed: "The recorded template is not among the tool's templates.",
+  no_runner_recorded: "No runner version and SHA-256 are recorded on the host.",
+  sandbox_not_made: "A test sandbox could not be made, so nothing was measured.",
+  cannot_read_machine: "What kind of machine a test sandbox is could not be read.",
+  cannot_read_engine: "The engine inside a test sandbox could not be asked what it is.",
+  engine_remote: "Inside a test sandbox the engine is reached over the network, not in the sandbox itself.",
+  engine_same_id: "The engine inside a test sandbox says it is the same engine as the host's own.",
+  engine_id_unknown: "The engine inside a test sandbox and the host's own engine could not both be asked who they are, so they could not be told apart.",
+  cannot_read_mounts: "What is shared into a test sandbox could not be read.",
+  mount_found: "A folder of the host's other than the sandbox's own empty one is shared into a test sandbox.",
+  cannot_read_agent: "Whether an SSH agent can be reached inside a test sandbox could not be read.",
+  agent_env: "An SSH agent is named in the environment inside a test sandbox.",
+  agent_socket: "An SSH agent's socket is inside a test sandbox.",
+  stdin_not_whole: "A test value did not arrive whole on a test sandbox's standard input.",
+  runner_not_found: "The runner program was not found in a test sandbox, or its archive was not the one recorded.",
+  test_ended_early: "The test ended before it was complete.",
+  egress_policy: "The tool's policy does not deny outgoing connections by default.",
+  egress_seen_open: "A name that is on no list answered from inside a test sandbox.",
+  egress_unread: "Whether outgoing connections are limited could not be measured: GitHub did not answer from inside a test sandbox, or the answer could not be read.",
+} as const;
+export type HoldNote = keyof typeof HOLD_NOTES;
+/** The sentence of a note a host sent; null for anything that is not one. */
+export const holdNoteText = (note: string | null | undefined): string | null =>
+  typeof note === "string" && Object.hasOwn(HOLD_NOTES, note) ? HOLD_NOTES[note as HoldNote] : null;
+
 export interface OfferingHold {
   code: string;
+  /** Fixed words only: a sentence of `HOLD_NOTES`, or one this file composes from the names of measurements. */
   detail: string | null;
 }
+
+/** A value a host measured, said only where it is a plain word: anything else is "something else". */
+const plain = (value: string | undefined): string => (value === undefined ? "nothing" : /^[a-z0-9_]{1,24}( [a-z0-9]{1,8})?$/.test(value) ? value : "something else");
 
 /**
  * Why an engine offering may not serve a job now, from its measurements alone; null when it may. The worker says
@@ -198,14 +264,14 @@ export interface OfferingHold {
  */
 export function holdOf(measured: Record<string, string> | null | undefined, arch: OfferingArch): OfferingHold | null {
   if (!measured || Object.keys(measured).length === 0) return { code: "separation_not_measured", detail: "The host has sent no measurements of this kind yet." };
-  if (measured.hold) return { code: measured.hold.slice(0, 60), detail: measured.hold_detail?.slice(0, 300) ?? null };
+  if (measured.hold) return { code: /^[a-z_]{1,60}$/.test(measured.hold) ? measured.hold : "separation_not_measured", detail: holdNoteText(measured.hold_detail) };
   for (const [key, value, hold] of BROKEN) if (measured[key] === value) return { code: hold, detail: `${key} = ${value}` };
   const missing = REQUIRED.filter(([key, expected]) => measured[key] !== expected(arch));
   if (missing.length === 0) return null;
   const [, , hold] = missing[0]!;
   return {
     code: hold,
-    detail: `Not measured as required: ${missing.map(([key, expected]) => `${key} = ${measured[key] ?? "nothing"} (needed: ${expected(arch)})`).join("; ")}`.slice(0, 300),
+    detail: `Not measured as required: ${missing.map(([key, expected]) => `${key} = ${plain(measured[key])} (needed: ${expected(arch)})`).join("; ")}`.slice(0, 300),
   };
 }
 

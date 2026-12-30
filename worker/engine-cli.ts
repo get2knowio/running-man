@@ -5,6 +5,7 @@
  * changes a setting of Docker Sandboxes: where one holds the kind, the command to run is printed for its owner.
  */
 import { realpath } from "fs/promises";
+import { isAbsolute, normalize } from "path";
 import { DEFAULT_SLOTS, MAX_SLOTS } from "../shared/capacity";
 import { parseOffering } from "../shared/offerings";
 import { engineHoldText } from "../shared/reasons";
@@ -35,7 +36,7 @@ import { readLimit, writeOfferingLimit } from "./limits";
 import type { Io } from "./main";
 import type { MethodContext } from "./method";
 import { createSbxMethod, markOf, type SbxMeasurement, type SbxOptions } from "./methods/sbx";
-import { staticCheck, type CheckLine } from "./methods/sbx-check";
+import { parseSandboxes, staticCheck, type CheckLine, type Held } from "./methods/sbx-check";
 import { createSbx } from "./methods/sbx-env";
 import { makeRoot } from "./methods/sbx-folder";
 import type { Platform } from "./platform";
@@ -71,7 +72,8 @@ const isAppleSilicon = (io: Io, platform: Platform) => platform.name === "darwin
 
 const holdLines = (hold: OfferingHold): string[] => {
   const { sentence, fix } = engineHoldText(hold.code);
-  return [`Held (${hold.code}): ${sentence}`, ...(hold.detail ? [`  Observed: ${hold.detail}`] : []), `  To put it right: ${fix}`];
+  const observed = [hold.detail, "local" in hold ? (hold as Held).local : null].filter((part) => part).join(" ");
+  return [`Held (${hold.code}): ${sentence}`, ...(observed ? [`  Observed: ${observed}`] : []), `  To put it right: ${fix}`];
 };
 const lineOf = (line: CheckLine) => `${line.ok ? "PASS" : "FAIL"}  ${line.what}: ${line.observed}`;
 
@@ -98,7 +100,9 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
     io.err("`sbx` was not found in this shell. Install Docker Sandboxes for this account (`brew install docker/tap/sbx`), or name it with --sbx-path <file>. Nothing was changed.");
     return REFUSED;
   }
-  const sbxPath = await realpath(asked).catch(() => null);
+  // The path as the shell resolved it, not where its links lead today: a package manager moves the target with
+  // every upgrade and keeps this path. It must lead to a program now; what it leads to is looked at at every check.
+  const sbxPath = isAbsolute(asked) && (await realpath(asked).catch(() => null)) !== null ? normalize(asked) : null;
   if (sbxPath === null || /[\s"'`$\\]/.test(sbxPath)) {
     io.err(`${asked} is not a file whose path the worker can record. Nothing was changed.`);
     return REFUSED;
@@ -146,7 +150,8 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
   io.out(config.template !== null ? `Sandboxes are made from the template ${config.template}.` : config.runner ? `Each sandbox downloads the Actions runner ${config.runner.version} and uses it only if its SHA-256 is the one recorded.` : "No Actions runner is named yet: give --runner-version and --runner-sha256.");
   if (config.folder === "none") io.out("Sandboxes are made without a folder (--no-folder). That a sandbox made so stays up has not been observed by Running Man.");
   if (config.wildcards !== "none") io.out(`The allow list uses patterns (--wildcards ${config.wildcards}). That the tool accepts and matches them has not been observed by Running Man.`);
-  const fixed = await staticCheck(createSbx(io.runner, sbxPath), config, "full");
+  const mark = markOf((await loadState(io.home).catch(() => null))?.hostId ?? "");
+  const fixed = await staticCheck(createSbx(io.runner, { path: sbxPath, mark }), config, "full");
   for (const line of fixed.lines) io.out(lineOf(line));
   if (fixed.hold) for (const line of holdLines(fixed.hold)) io.out(line);
   else io.out("Nothing read from the tool holds it. `running-man-worker check` makes the test with two sandboxes; until that has passed, nothing is started.");
@@ -166,9 +171,15 @@ async function disable(io: Io): Promise<number> {
   if (stored.state === "set") {
     // Sandboxes of this pairing still there are a runner's: they are ended from the dashboard (Drain), not here.
     const state = await loadState(io.home).catch(() => null);
-    const listed = await createSbx(io.runner, stored.config.sbxPath).run(["ls", "--json"]).catch(() => null);
-    const prefix = `rm-${markOf(state?.hostId ?? "")}-`;
-    if (listed && listed.exitCode === 0 && listed.stdout.includes(`"${prefix}`)) {
+    const mark = markOf(state?.hostId ?? "");
+    const listed = await createSbx(io.runner, { path: stored.config.sbxPath, mark }).run(["ls", "--json"]).catch(() => null);
+    const here = listed && listed.exitCode === 0 ? parseSandboxes(listed.stdout) : null;
+    // Turned off only when the tool was seen to hold nothing of this host's: a list that cannot be read is not an empty one.
+    if (here === null) {
+      io.err("The sandboxes here could not be listed, so it cannot be seen that none of this host's is left. Nothing was changed. Once `sbx ls` answers for this account, run this again.");
+      return REFUSED;
+    }
+    if (here.some((sandbox) => sandbox.name.startsWith(`rm-${mark}-`))) {
       io.err("Sandboxes of this host are still there. Drain this kind on the dashboard and wait until none is left, then run this again. Nothing was changed.");
       return REFUSED;
     }

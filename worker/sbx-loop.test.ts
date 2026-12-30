@@ -4,7 +4,8 @@
  * Nothing here is a real sandbox; what a Mac does is specs/013-engine-runners/evidence/acceptance-sbx-mac.md.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LINUX_ARM64, LINUX_ARM64_SBX } from "../shared/offerings";
 import { HELD_CHECK_RESEND_MS } from "../shared/recovery";
@@ -103,7 +104,7 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     await until(() => w.gate() === null);
     const offering = await w.engineOffering();
     expect(offering.labels).toEqual(["self-hosted", "linux-engine", "ARM64", "sbx-sandbox", "running-man-mac-engine"]);
-    expect(offering.engine).toMatchObject({ tool: "sbx 0.57.0", hold: null, separation: { host: "not_reached", peer: "not_reached", lan: "not_measured" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 31, survivesWorker: null });
+    expect(offering.engine).toMatchObject({ tool: "sbx 0.57.0", hold: null, separation: { host: "not_reached", peer: "not_reached", lan: "not_measured" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 30, survivesWorker: null });
     expect(offering.offeringMax).toBe(1);
 
     expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
@@ -149,7 +150,7 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     await w.report();
     expect(w.gate()).toBe("offering_held");
     const held = await w.engineOffering();
-    expect(held.engine!.hold).toMatchObject({ code: "host_agent_forwarded", detail: "ssh.agentForwardingEnabled = true" });
+    expect(held.engine!.hold).toMatchObject({ code: "host_agent_forwarded", detail: "SSH agent forwarding is not turned off in the tool." });
     expect(held.engine!.hold!.fix).toContain("sbx settings set ssh.agentForwardingEnabled false");
     expect(held.engine!.hold!.fix).toContain("Running Man does not change this setting for you");
     // The operator may ask for it; nothing starts, and the reason is the sentence they read.
@@ -383,12 +384,72 @@ describe("the owner's commands", () => {
     expect(await main(["engine", "allow", "Registry.Example.org"], c.io)).toBe(EXIT.ok);
     c.out.length = 0;
     expect(await main(["engine", "allow", "--list"], c.io)).toBe(EXIT.ok);
-    expect(c.output()).toContain("may connect to these 32 names");
+    expect(c.output()).toContain("may connect to these 31 names");
     expect(c.output()).toContain("  registry.example.org");
     expect(await main(["engine", "blocked"], c.io)).toBe(EXIT.ok);
     expect(c.output()).toContain("No connection of the last 0 job(s) here was blocked.");
     expect(await main(["engine", "disable", "sbx"], c.io)).toBe(EXIT.ok);
     expect(existsSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"))).toBe(false);
+  });
+
+  test("`engine sbx enable` records the path the shell resolved, not where its link leads today; an upgrade that moves the target does not break it", async () => {
+    const { mac, c } = await paired();
+    const bin = mkdtempSync(join(tmpdir(), "rm-brew-bin-"));
+    const stable = join(bin, "sbx");
+    symlinkSync(mac.sbxPath, stable);
+    // The fake answers for the stable path as the tool would.
+    const original = mac.run.bind(mac);
+    mac.run = (argv, options) => original(argv[0] === stable ? [mac.sbxPath, ...argv.slice(1)] : argv, options);
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", stable, "--runner-version", "2.330.0", "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
+    expect(JSON.parse(readFileSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"), "utf8")).sbxPath).toBe(stable);
+    expect(c.output()).toContain(`PASS  the \`sbx\` program: ${stable}`);
+    // Never a path that is not absolute, and never one that leads nowhere.
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", "sbx"], c.io)).toBe(EXIT.refused);
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", join(bin, "missing")], c.io)).toBe(EXIT.refused);
+    expect(JSON.parse(readFileSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"), "utf8")).sbxPath).toBe(stable);
+  });
+
+  test("a stopped daemon is said with the command to start it, and is never started by the worker", async () => {
+    const { mac, c } = await paired((m) => (m.daemon = false));
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-version", "2.330.0", "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
+    c.out.length = 0;
+    await main(["check"], c.io);
+    expect(c.output()).toContain("Held (engine_daemon_down): The Docker Sandboxes daemon is not running for the account the worker runs as.");
+    expect(c.output()).toContain("`sbx daemon start`");
+    expect(c.output()).toContain("Running Man does not start it for you");
+    expect(mac.verbs().filter((verb) => verb.startsWith("daemon"))).toEqual(expect.arrayContaining(["daemon status"]));
+    expect(mac.verbs()).not.toContain("daemon start");
+    expect(mac.daemon).toBe(false);
+  });
+
+  test("`engine disable sbx` turns nothing off while it cannot see that no sandbox of this host is left", async () => {
+    const { mac, c } = await paired();
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-version", "2.330.0", "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
+    const file = join(c.io.home, ".config", "running-man", "engine-sbx.json");
+    // The list fails; or it succeeds and prints nothing; or it prints what cannot be read.
+    for (const broken of [() => (mac.lsFails = true), () => mac.blank.add("ls")]) {
+      mac.lsFails = false;
+      mac.blank.clear();
+      broken();
+      c.out.length = 0;
+      expect(await main(["engine", "disable", "sbx"], c.io)).toBe(EXIT.refused);
+      expect(c.output()).toContain("could not be listed");
+      expect(existsSync(file)).toBe(true);
+    }
+    mac.lsFails = false;
+    mac.blank.clear();
+    // A sandbox of this host is still there: drained first.
+    const state = JSON.parse(readFileSync(join(c.io.home, ".config", "running-man", "worker.json"), "utf8")) as { hostId: string };
+    const name = `rm-${markOf(state.hostId)}-rnr_left`;
+    mac.sandboxes.set(name, { running: true, rules: new Set(), ws: null, cwd: undefined, hasRunner: true, listener: true, job: true, inner: null });
+    // Another host's, and the owner's own, do not count.
+    mac.foreign = ["my-own-sandbox", "rm-deadbeef-rnr_x"];
+    expect(await main(["engine", "disable", "sbx"], c.io)).toBe(EXIT.refused);
+    expect(existsSync(file)).toBe(true);
+    mac.sandboxes.delete(name);
+    expect(await main(["engine", "disable", "sbx"], c.io)).toBe(EXIT.ok);
+    expect(existsSync(file)).toBe(false);
+    expect(mac.verbs()).not.toContain("rm");
   });
 
   test("on a Linux host the commands refuse, and its worker has no such method", async () => {

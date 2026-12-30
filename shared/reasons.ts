@@ -63,6 +63,8 @@ export type EngineHoldCode =
   | "host_path_mounted"
   | "secret_channel_unavailable"
   | "launches_failing"
+  | "engine_egress_not_limited"
+  | "engine_daemon_down"
   | "label_collision";
 
 const CHECK_AGAIN = "Then `running-man-worker check` on the host measures it again at once; otherwise it is looked at again within a few minutes.";
@@ -132,13 +134,21 @@ export const ENGINE_HOLDS: Record<EngineHoldCode, { sentence: string; fix: strin
     sentence: "A test value handed to a sandbox on standard input did not arrive intact, so a one-job configuration could not be handed over that way.",
     fix: "On the host: `running-man-worker check` says what arrived. Nothing is started until it passes.",
   },
+  engine_egress_not_limited: {
+    sentence: "Nothing was seen to limit what a sandbox here may connect to, so the list of allowed names would restrict nothing. No engine runner is started until outgoing connections are denied by default.",
+    fix: `On the host, as the account the worker runs as: \`sbx policy ls\` shows the preset in force; it must be the one \`sbx policy init deny-all\` sets. Running Man does not change it for you. ${CHECK_AGAIN}`,
+  },
+  engine_daemon_down: {
+    sentence: "The Docker Sandboxes daemon is not running for the account the worker runs as.",
+    fix: `On the host, as that account: \`sbx daemon start\`. Running Man does not start it for you: a daemon it started would carry the worker's own environment. ${CHECK_AGAIN}`,
+  },
   launches_failing: {
     sentence: "Three launches of an engine runner in a row failed on the host.",
     fix: "On the host: `running-man-worker service logs` says what the last one met. Once it is put right, `running-man-worker check`.",
   },
   label_collision: {
-    sentence: "Another host carries the label this host's engine runners would be registered with.",
-    fix: "Rename one of them (Rename or relabel, while it is drained): a host's engine runners carry its own label followed by `-engine`.",
+    sentence: "A host carries a label that is kept for engine runners. Its ordinary runners are registered with that label, so a job asking for an engine runner by it could be given a plain container. No engine runner is started on any host while one does.",
+    fix: "On the dashboard, drain the host named below, then edit it: take the label out of its extra labels, or give the host another label of its own. `linux-engine`, `sbx-sandbox`, `proxmox-vm` and anything ending in `-engine` are kept for engine runners.",
   },
 };
 
