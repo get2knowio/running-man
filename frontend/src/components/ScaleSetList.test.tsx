@@ -1,0 +1,149 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ScaleSetView, Snapshot, TargetView } from '../../../shared/snapshot'
+import { targetText } from '../../../shared/targets'
+import type { apiFetch } from '../api/client'
+import { hostView, snapshot } from '../test/fixtures'
+import { WithState } from '../test/WithState'
+import ScaleSetList from './ScaleSetList'
+
+afterEach(cleanup)
+
+const NAME = 'running-man-linux-arm64'
+
+function acme(overrides: Partial<TargetView> = {}): TargetView {
+  const text = targetText('serving', 'organization')
+  return {
+    id: 'tgt_2', kind: 'organization', account: 'acme', accountType: 'Organization', through: null, appRef: 'app_2', primary: false,
+    repositories: [{ id: 21, fullName: 'acme/api', primary: false }],
+    group: { id: 5, name: 'running-man-ab12' }, fallback: null, state: 'serving', label: text.label, line: text.line, detail: null,
+    attention: false, restorable: false, paused: false, min: 1, max: 1, runners: { idle: 1, busy: 0, starting: 0 }, waiting: 0, rate: null, delayedUntil: null,
+    mode: 'beside',
+    ...overrides,
+  }
+}
+
+function scaleSet(overrides: Partial<ScaleSetView> = {}): ScaleSetView {
+  return {
+    id: 'ss_1', targetId: 'tgt_2', account: 'acme', kind: 'linux/arm64/docker-container', runsOn: NAME, mode: 'beside',
+    state: 'listening', sentence: 'Listening.', action: null, holdCode: null, experimental: true,
+    session: { since: Date.UTC(2026, 11, 30, 9, 0), lostAt: null, lastMessageAt: Date.UTC(2026, 11, 30, 9, 30), failures: 0, lastError: null },
+    totals: { assigned: 2, running: 1, at: Date.UTC(2026, 11, 30, 9, 30) },
+    jobs: { waiting: 1, running: 1, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 29), takenBack: 0, waitingBecause: 'no_free_slot' },
+    capacity: { reported: 1, offered: 0 },
+    runners: { starting: 0, idle: 0, busy: 1 },
+    canRecreate: false, canClear: false,
+    ...overrides,
+  }
+}
+
+function server(answers: Record<string, unknown> = {}) {
+  const calls: Array<{ path: string; method: string; body: unknown }> = []
+  const request = ((path: string, init?: RequestInit) => {
+    calls.push({ path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined })
+    const answer = answers[`${init?.method ?? 'GET'} ${path}`]
+    return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer)
+  }) as typeof apiFetch
+  return { calls, request }
+}
+
+const show = (initial: Snapshot, request?: typeof apiFetch) => render(<WithState initial={initial}><ScaleSetList request={request} /></WithState>)
+
+describe('ScaleSetList', () => {
+  it('shows nothing at all while the server has scale sets switched off', () => {
+    const { container } = show(snapshot({ targets: [acme({ mode: undefined })] }))
+    expect(container.textContent).toBe('')
+  })
+
+  it('marks the whole section as experimental and not validated live', () => {
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet()] }))
+    const section = screen.getByRole('region', { name: /Scale sets/ })
+    expect(within(section).getByText('experimental · not validated live')).toBeTruthy()
+    expect(section.textContent).toContain('not yet validated against GitHub itself')
+  })
+
+  it('one line: the account, the name a workflow writes, what GitHub counts, its runners, the last message and its state', () => {
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet()] }))
+    const row = screen.getByLabelText(`Scale set ${NAME} of acme, listening`)
+    expect(row.textContent).toContain('acme')
+    expect(row.textContent).toContain(NAME)
+    expect(row.textContent).toContain('2 assigned · 1 running')
+    expect(row.textContent).toContain('0 idle · 1 busy')
+    expect(row.textContent).toContain('listening')
+    expect(row.textContent).toContain('1 waiting')
+    expect(row.textContent).not.toContain('no message yet')
+  })
+
+  it('opened: the workflow line with a way to copy it, the session, why a job waits, and what is not visible', () => {
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet()] }))
+    const body = screen.getByLabelText(`Scale set ${NAME} of acme, listening`).parentElement!
+    expect(body.textContent).toContain(`runs-on: ${NAME}`)
+    expect(within(body).getByRole('button', { name: 'Copy' })).toBeTruthy()
+    expect(body.textContent).toContain('open since')
+    expect(body.textContent).toContain('beside standing runners')
+    expect(body.textContent).toContain('1 running, 1 waiting for a runner (no slot of its kind is free)')
+    expect(body.textContent).toContain('2 assigned, 1 running, as of')
+    expect(body.textContent).toContain('Not shown here: jobs GitHub has queued for the scale set and not yet assigned')
+    expect(body.textContent).toContain('does not move to a GitHub-hosted runner by itself')
+  })
+
+  it('a held scale set is open, says why and what to do, and offers what the server allows', () => {
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ state: 'held', holdCode: 'name_in_use', sentence: 'A scale set of this name exists in the runner group, and Running Man did not create it.', action: 'Remove the other one at GitHub, then create this one again.', canRecreate: true, session: { since: null, lostAt: null, lastMessageAt: null, failures: 0, lastError: null }, totals: null })] }))
+    const row = screen.getByLabelText(`Scale set ${NAME} of acme, held`)
+    expect((row.parentElement as HTMLDetailsElement).open).toBe(true)
+    expect(row.textContent).toContain('needs a look')
+    expect(row.textContent).toContain('not told yet')
+    expect(row.textContent).toContain('no message yet')
+    expect(screen.getByRole('alert').textContent).toContain('Running Man did not create it. What to do: Remove the other one at GitHub')
+    expect(screen.getByRole('button', { name: 'Create again' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Clear the hold' })).toBeNull()
+  })
+
+  it('going back to standing runners only is shown with what it does, and done on a second press', async () => {
+    const after = snapshot({ targets: [acme({ mode: 'registration' })], scaleSets: [scaleSet({ mode: 'registration', state: 'not_listening', sentence: 'Not listening.' })] })
+    const { calls, request } = server({
+      'GET /api/targets/tgt_2/mode': { mode: 'beside', change: { registration: ['The scale set is given no new jobs and its session is closed; a job that is running finishes.'] } },
+      'POST /api/targets/tgt_2/mode': { mode: 'registration', changed: true, snapshot: after },
+    })
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet()] }), request)
+    fireEvent.click(screen.getByRole('button', { name: 'Go back to standing runners only' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog.textContent).toContain('a job that is running finishes')
+    expect(calls.filter((call) => call.method === 'POST')).toEqual([])
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Go back now' }))
+    await waitFor(() => expect(screen.getByLabelText(`Scale set ${NAME} of acme, not listening`)).toBeTruthy())
+    expect(calls.at(-1)).toEqual({ path: '/api/targets/tgt_2/mode', method: 'POST', body: { mode: 'registration', confirm: true } })
+    expect(screen.getByRole('button', { name: 'Start listening, beside standing runners' })).toBeTruthy()
+  })
+
+  it('removing asks first, and asks again when GitHub counts jobs as assigned to it', async () => {
+    const { calls, request } = server({ 'DELETE /api/scale-sets/ss_1': new Error('jobs_assigned: 2 jobs are assigned to it.') })
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet()] }), request)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(calls).toEqual([])
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove now' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove anyway' })).toBeTruthy())
+    expect(calls.at(-1)).toEqual({ path: '/api/scale-sets/ss_1', method: 'DELETE', body: { force: false } })
+    expect(screen.getByRole('alertdialog').textContent).toContain('a running job finishes')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove anyway' }))
+    await waitFor(() => expect(calls.at(-1)).toEqual({ path: '/api/scale-sets/ss_1', method: 'DELETE', body: { force: true } }))
+  })
+
+  it('an organization without one can be given one: the kind is chosen from what hosts offer, and no name is asked for', async () => {
+    const created = snapshot({ targets: [acme({ mode: 'registration' })], scaleSets: [scaleSet({ mode: 'registration', state: 'not_listening' })] })
+    const { calls, request } = server({ 'POST /api/targets/tgt_2/scale-sets': { scaleSet: created.scaleSets![0], snapshot: created } })
+    show(snapshot({ hosts: [hostView()], targets: [acme({ mode: 'registration' })], scaleSets: [] }), request)
+    const form = screen.getByRole('form', { name: 'Create a scale set' })
+    expect(within(form).queryByLabelText(/name/i)).toBeNull()
+    expect((within(form).getByLabelText('Kind of runner') as HTMLSelectElement).value).toBe('linux/arm64/docker-container')
+    fireEvent.click(within(form).getByRole('button', { name: 'Create a scale set' }))
+    await waitFor(() => expect(screen.getByLabelText(`Scale set ${NAME} of acme, not listening`)).toBeTruthy())
+    expect(calls).toEqual([{ path: '/api/targets/tgt_2/scale-sets', method: 'POST', body: { kind: 'linux/arm64/docker-container' } }])
+  })
+
+  it('a repository served on its own cannot be given one, and that is said', () => {
+    show(snapshot({ targets: [acme({ kind: 'repository', group: null, mode: 'registration' })], scaleSets: [] }))
+    expect(screen.queryByRole('form', { name: 'Create a scale set' })).toBeNull()
+    expect(screen.getByText(/A scale set is for an organization that is served from a runner group/)).toBeTruthy()
+  })
+})

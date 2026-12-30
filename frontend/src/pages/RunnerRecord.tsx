@@ -87,7 +87,7 @@ export default function RunnerRecord() {
                   <div><dt>Image id</dt><dd>{runner.imageId ?? 'not measured'}</dd></div>
                   <div><dt>GitHub runner id</dt><dd>{record.githubRunnerId ?? 'none'}</dd></div>
                   <div><dt>Last state change</dt><dd>{formatTime(runner.stateChangedAt)}</dd></div>
-                  <div><dt>Started by</dt><dd>{runner.startCause}</dd></div>
+                  <div><dt>Started by</dt><dd>{runner.startCause === 'job' ? 'a job assigned to its scale set' : runner.startCause}</dd></div>
                   {runner.retireReason && <div><dt>Retiring because</dt><dd>{runner.retireReason.replaceAll('_', ' ')}</dd></div>}
                   <div><dt>Runner outcome</dt><dd>{runner.outcome ? OUTCOMES[runner.outcome] : 'not ended'}</dd></div>
                   <div><dt>Runner exit code</dt><dd>{runner.processExitCode ?? 'unknown'}</dd></div>

@@ -5,6 +5,7 @@ import ConnectionCard from '../components/ConnectionCard'
 import HostList from '../components/HostList'
 import RecoveryCard from '../components/RecoveryCard'
 import RunnerList from '../components/RunnerList'
+import ScaleSetList from '../components/ScaleSetList'
 import TargetList from '../components/TargetList'
 import Topbar from '../components/Topbar'
 import { useAppState } from '../context/appStateStore'
@@ -38,6 +39,7 @@ export default function Dashboard() {
             <div className="stack">
               <HostList />
               <TargetList />
+              <ScaleSetList />
               <RunnerList title="Runners" runners={snapshot.runners} empty="No runner is occupying a slot." />
               {snapshot.recentRunners.length > 0 && <RunnerList title="Recent runners" runners={snapshot.recentRunners} recent />}
             </div>
