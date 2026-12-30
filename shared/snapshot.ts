@@ -353,7 +353,8 @@ export interface Snapshot {
   heartbeat: HeartbeatView;
   repo: { id: number; fullName: string } | null;
   /** `defaultDeploymentLabel` is only what is offered for the first host; each host has its own label. */
-  settings: { runnerImage: string; defaultDeploymentLabel: string };
+  /** `defaultRunnerImage`: what `runnerImage` is while the operator has named none (this release's runner image). */
+  settings: { runnerImage: string; defaultRunnerImage: string; defaultDeploymentLabel: string };
   /** Every host that is not revoked, in the order they were paired. Empty: nothing has registered. */
   hosts: HostView[];
   /** Totals only. Nothing is decided from them. */

@@ -2,7 +2,6 @@
 import { hasEngineSuffix, isReservedLabel } from "./offerings";
 
 export const DEFAULT_DEPLOYMENT_LABEL = "running-man-mac";
-export const DEFAULT_RUNNER_IMAGE = "ghcr.io/actions/actions-runner:latest";
 
 export const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // Starts with an alphanumeric so it can never be read as a command-line flag.

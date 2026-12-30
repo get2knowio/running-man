@@ -89,7 +89,8 @@ Each line shows one check and what was measured. After them come the user the
 image runs as, what each runner is given, and what this Mac offers
 (`Offers: linux/arm64/docker-container`), which is what it reports to the
 server; the last line is the verdict. It pulls the default runner
-image if it is absent, so the first run takes a while. Do this before your first
+image (Running Man's [runner image](./runner-image.md) of the worker's own
+version) if it is absent, so the first run takes a while. Do this before your first
 start: a start must be claimed within 2 minutes, including any pull. If you set a
 different runner image in the dashboard, check it with `--image <ref>`.
 
@@ -188,8 +189,9 @@ From 0.5.1 every runner container is started with:
   usual ones.
 - `--pids-limit 4096`: at most that many processes and threads.
 
-**This changes what jobs can do.** The default image,
-`ghcr.io/actions/actions-runner`, runs as the ordinary user `runner` and ships
+**This changes what jobs can do.** The default image, Running Man's
+[runner image](./runner-image.md), is GitHub's `ghcr.io/actions/actions-runner`
+with a few packages added: it runs as the ordinary user `runner` and ships
 `sudo` with no password. With hardening on, `sudo` does not work. So a step
 fails if it
 
@@ -204,7 +206,8 @@ running tests, and installing tools into the home directory or the tool cache
 (the `setup-*` actions do that).
 
 If your jobs need `sudo`, the better fix is an image that already contains what
-they install. Otherwise turn hardening off for this Mac:
+they install: [build one on top of the runner image](./runner-image.md#adding-to-it).
+Otherwise turn hardening off for this Mac:
 
 ```sh
 running-man-worker hardening          # show it
@@ -412,9 +415,10 @@ others, is picked up.
   (an environment variable, for instance) has to come from the image or the
   workflow instead.
 - The setup actions' caches are compressed with `zstd` when the runner has it.
-  GitHub's own runner image does not install `zstd` (read from its Dockerfile,
-  not run), so caches saved elsewhere may not be found. With hardening on a job
-  cannot install it either: use an image that includes it.
+  GitHub's own runner image does not have `zstd` (looked for in the image of
+  2.339.1, and not there), so caches saved elsewhere may not be found, and with
+  hardening on a job cannot install it. Running Man's
+  [runner image](./runner-image.md), the default, includes it.
 
 ## Run as a login service
 

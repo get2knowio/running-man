@@ -2,6 +2,8 @@
 
 A release is a tag `vMAJOR.MINOR.PATCH` on `main`, a GitHub release, the image
 `ghcr.io/get2knowio/running-man:<version>` for `linux/amd64` and `linux/arm64`,
+the [runner image](./runner-image.md)
+`ghcr.io/get2knowio/running-man-runner:<version>` for the same two platforms,
 and the files attached to the release:
 
 | Asset | For |
@@ -52,16 +54,37 @@ The workflow, in this order (from 0.8.0):
 3. builds the four workers, adds `install.sh`, writes `SHA256SUMS`, attests the five files;
 4. uploads the six files to the draft, checks that the draft holds exactly those six, and reads
    them back: the draft's `SHA256SUMS` is the one that was built, and every file matches it;
-5. builds and pushes the image, with that `SHA256SUMS` in it, and (from 0.8.1) attests the image at
-   the digest that was pushed;
-6. **only then publishes** the release, which creates the tag.
+5. builds the runner image for each platform, runs each as a hardened runner is run
+   (`runner-image/test.sh`), and only then pushes it under `<version>` and
+   `<version>-runner<the Actions runner's version>` and attests its digest;
+6. builds and pushes the image, with that `SHA256SUMS` in it and, in `release/RUNNER_IMAGE`, the
+   runner image just pushed, by digest; and (from 0.8.1) attests the image at the digest that was
+   pushed;
+7. **only then publishes** the release, which creates the tag.
 
 Nothing is ever uploaded to a release that is already published, and the image is not pushed
-before the draft is complete. Between 5 and 6 — one request — the image of the new version is out
+before the draft is complete. The runner image is pushed before the server's image, which is what
+names it: until then nothing does. Between 6 and 7 — one request — the image of the new version is out
 and its release is not yet: a server started from it in that moment shows a setup line whose
 download answers "there is no release". Publishing ends that.
 
 It only runs on `main`.
+
+### The runner image's package, once
+
+The first release that pushes `ghcr.io/get2knowio/running-man-runner` creates that package, and a
+new package of an organization is private unless the organization's settings say otherwise. A host
+pulls it without signing in, so **make it public before any server is upgraded to that release**:
+on GitHub, the organization's **Packages → running-man-runner → Package settings → Change
+visibility → Public**. On the same page, under **Manage Actions access**, this repository must
+have **Write** (it has, when the workflow created the package) so that later releases can push.
+It is needed once. Until it is done, a host asked to check the image is held, and its card says
+that the registry refused the pull (`denied`).
+
+To change which Actions runner the image holds, change the `FROM` line of
+`runner-image/Dockerfile`, version and digest together, in a pull request; the digest is that of
+the image index (`docker buildx imagetools inspect ghcr.io/actions/actions-runner:<x.y.z>`). The
+checks build that image and run it before anything is merged.
 
 ### If a run fails
 
@@ -72,6 +95,7 @@ release to be made or changed by hand.
 | --- | --- | --- |
 | The tests, or reading the version | nothing | Fix, merge, **Run workflow** again |
 | After the draft was made: building, attesting, uploading, checking | a draft, without a tag, perhaps with some files | **Re-run failed jobs** if nothing in the repository has to change. If it has: fix, merge, **Run workflow** again — it finds the draft, **takes it over for the new commit**, and every file is uploaded again over the old one |
+| Building, testing or pushing the runner image | a complete draft, and perhaps the runner image under this version's two tags, which nothing names yet | the same: built again it has another digest, and the server's image, built after it, names that one |
 | Pushing the image | a complete draft | the same |
 | Attesting the image (from 0.8.1) | a complete draft and the image, under the version's tags (and `latest`), without an attestation | **Re-run failed jobs**, soon: the image is built again from the same commit and files, pushed, and attested. If it fails the same way again the fault is in the workflow, not in GitHub's signing service: fix, merge, **Run workflow** again, as for any step after the draft |
 | Publishing | a complete draft and the image | **Re-run failed jobs**: it is the one request that was missing |

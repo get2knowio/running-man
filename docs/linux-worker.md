@@ -332,7 +332,8 @@ running-man-worker resources --clear                  # no CPU or memory limit, 
 
 **With hardening on, `sudo` does not work in a job.** A Linux host's first
 worker is 0.6.0, so this is how it starts. Use an image that already contains
-what your jobs install, or turn hardening off on this host.
+what your jobs install ([the runner image, and adding to it](./runner-image.md)),
+or turn hardening off on this host.
 
 The runner's home directory, `/home/runner`, is closed to group and others
 before the runner starts, exactly as on a Mac: GitHub's image leaves it `0777`,

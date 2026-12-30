@@ -16,7 +16,11 @@ export async function darwinTranscript(root: string, codeAsArgument = false): Pr
   const { main } = await import(`${root}/worker/main`);
   const { FakeMac } = await import(`${root}/worker/testing`);
 
-  const IMAGE = "ghcr.io/actions/actions-runner:latest";
+  // The image `check` measures when none is named: this tree's default, or GitHub's own in a release before it had one.
+  const IMAGE: string = await import(`${root}/shared/runner-image`).then(
+    (module) => module.DEFAULT_RUNNER_IMAGE,
+    () => "ghcr.io/actions/actions-runner:latest"
+  );
   const variants: Array<[string, (mac: any) => void]> = [
     ["native", () => {}],
     ["intel", (mac) => (mac.host = { hwOptionalArm64: null, unameM: "x86_64", procTranslated: null, chip: "Intel(R) Core(TM) i7" })],

@@ -1,4 +1,5 @@
 /** A fake Mac, and a fake Linux machine, each with a fake Docker engine, for worker tests. */
+import { DEFAULT_RUNNER_IMAGE } from "../shared/runner-image";
 import type { JournalEntry } from "../shared/protocol";
 import type { CommandResult, CommandRunner, RunOptions } from "./exec";
 import type { Journal } from "./journal";
@@ -37,7 +38,11 @@ export class FakeMac implements CommandRunner {
   engine: Record<string, unknown> = { OSType: "linux", Architecture: "aarch64", ServerVersion: "29.1.0", NCPU: 10, MemTotal: 16 * 1024 ** 3 };
   /** `Config.User` of every image; undefined for an image built with no USER. */
   imageUser: string | undefined = "runner";
-  images: Record<string, FakeImage> = { "ghcr.io/actions/actions-runner:latest": { local: "arm64", remote: ["amd64", "arm64"] } };
+  /** GitHub's runner image, and this build's default: Running Man's own, which has the same two builds. */
+  images: Record<string, FakeImage> = {
+    "ghcr.io/actions/actions-runner:latest": { local: "arm64", remote: ["amd64", "arm64"] },
+    [DEFAULT_RUNNER_IMAGE]: { local: "arm64", remote: ["amd64", "arm64"] },
+  };
   binary = { uname: "aarch64", elf: " b7 00" };
   /** What a runner's container wrote on standard error by the time it ended. */
   runnerStderr = "";
@@ -369,7 +374,10 @@ export class FakeLinux extends FakeMac {
     this.endpoint = "unix:///var/run/docker.sock";
     this.engine = { OSType: "linux", Architecture: machine.unameM, ServerVersion: "29.1.0", NCPU: 10, MemTotal: 16 * 1024 ** 3 };
     const image = arch === "x64" ? "amd64" : "arm64";
-    this.images = { "ghcr.io/actions/actions-runner:latest": { local: image, remote: ["amd64", "arm64"] } };
+    this.images = {
+      "ghcr.io/actions/actions-runner:latest": { local: image, remote: ["amd64", "arm64"] },
+      [DEFAULT_RUNNER_IMAGE]: { local: image, remote: ["amd64", "arm64"] },
+    };
     this.binary = arch === "x64" ? { uname: "x86_64", elf: " 3e 00" } : { uname: "aarch64", elf: " b7 00" };
     this.imageId = "sha256:" + (arch === "x64" ? "c" : "a").repeat(64);
   }
