@@ -15,7 +15,10 @@ and the files attached to the release:
 | `install.sh` | the setup script, byte for byte `scripts/install.sh` at the released commit (from 0.8.0) |
 | `SHA256SUMS` | the five checksums — the four workers and `install.sh` — as `sha256sum` writes them |
 
-All four workers are built from the same source by `bun run build:worker`; verify a
+All four workers are built from the same source by `bun run build:worker`. Only
+the Apple Silicon one holds the macOS-guest method: `worker/build.test.ts`
+bundles the worker for each of the four targets and fails if a Linux or Intel
+build contains it, or the Apple Silicon build lacks it. Verify a
 download with `sha256sum -c SHA256SUMS --ignore-missing` (`shasum -a 256 -c` on
 macOS). From 0.8.0 each of the five files also has a build attestation:
 

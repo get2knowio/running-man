@@ -233,6 +233,8 @@ details[open] > .host-row { background: var(--surface-2); border-bottom: 1px sol
 .host-state-kind { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 4px; white-space: nowrap; }
 .host-state-name { color: var(--ink-2); }
 .offering-note { margin: 0; color: var(--ink-2); max-width: 88ch; }
+.measured { margin: 0; padding: 0; list-style: none; columns: 340px auto; column-gap: 24px; font-size: 12px; color: var(--ink); }
+.measured li { break-inside: avoid; padding: 1px 0; overflow-wrap: anywhere; }
 .host-attention { color: var(--warning); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .host-attention-danger { color: var(--danger); }
 .host-contact { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--ink-2); }

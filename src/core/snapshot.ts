@@ -10,10 +10,11 @@ import { landscapeView } from "./landscape";
 import { installationsSummary } from "./installations";
 import { heldBack, holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
-import { isEngineKind, isReservedLabel, labelsOf, methodOf, usesEngine } from "../../shared/offerings";
+import { hasOwnGates, isReservedLabel, labelsOf, methodOf, usesEngine } from "../../shared/offerings";
 import { listCovers } from "../../shared/protocol";
 import { isPullRefused, PULL_REFUSED_FIX } from "../../shared/runner-image";
-import { engineHoldText, guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
+import { guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
+import { macosLines } from "../../shared/macos";
 import { engineView, type EngineView, type OfferingHold } from "../../shared/separation";
 import { ownsRegistration, looksLikeOurs } from "../../shared/reconcile";
 import { OFFLINE_WITHDRAW_MS } from "../../shared/recovery";
@@ -59,7 +60,7 @@ import { listActiveRunners } from "../db/runners";
 import { groupMoveOf, isPrimaryTarget, isSingle, placeOfTarget, targetStatus } from "./targets";
 import { placeOf, repoName } from "./lifecycle";
 import { placeKey, type ListedRunner, type Where } from "../github/client";
-import { engineHold, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
+import { engineHold, holdTextOf, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { checkOf, checkOffering, GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
 
 const RECENT_LIMIT = 20;
@@ -159,7 +160,7 @@ function lastCheck(core: Core, host: Host): HostView["lastCheck"] {
   // of another thing altogether, is shown with that kind, and is made again by itself while the kind is held —
   // it must not stand here as "the host's last check failed". Only where the host has no other check is it shown.
   const latest = checkOffering(core, host);
-  const others = isEngineKind(latest) ? Object.entries(host.lastCheck.also ?? {}).filter(([key]) => !isEngineKind(key)) : [];
+  const others = hasOwnGates(latest) ? Object.entries(host.lastCheck.also ?? {}).filter(([key]) => !hasOwnGates(key)) : [];
   const offering = others.sort((a, b) => b[1].at - a[1].at)[0]?.[0] ?? latest;
   const check = preflight(core, host, offering);
   const stored = checkOf(core, host, offering);
@@ -271,14 +272,15 @@ function offeringView(core: Core, host: Host, state: OfferingState, share: numbe
     offeringMax: reported.offeringMax,
     source: reported.source,
     capacity: state.known === null ? null : capacityView(core, host, state, share),
-    ...(state.known?.kind === "engine" ? { engine: engineView(reported.measured, heldView(engineHold(core.db, host, state))) } : {}),
+    ...(state.known?.kind === "engine" ? { engine: engineView(reported.measured, heldView(state.key, engineHold(core.db, host, state))) } : {}),
+    ...(state.known?.kind === "guest" ? { guest: { hold: heldView(state.key, engineHold(core.db, host, state)), lines: macosLines(reported.measured) } } : {}),
   };
 }
 
 /** A hold of an engine offering, in words: what it is, and the command that puts it right. */
-function heldView(hold: OfferingHold | null): EngineView["hold"] {
+function heldView(offering: string, hold: OfferingHold | null): EngineView["hold"] {
   if (hold === null) return null;
-  const { sentence, fix } = engineHoldText(hold.code);
+  const { sentence, fix } = holdTextOf(offering, hold.code);
   return { code: hold.code, sentence, fix, detail: hold.detail };
 }
 
@@ -378,7 +380,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
   const gate = launchGate(core, host, key);
   const outdated = gate === "worker_update_required";
   // An engine kind the host holds: said with its own reason and the command that puts it right, never as "reconciling".
-  const held = gate === "offering_held" ? heldView(engineHold(core.db, host, state)) : null;
+  const held = gate === "offering_held" ? heldView(key, engineHold(core.db, host, state)) : null;
   const remedy = refusal ? remedyOf(core, refusal) : null;
   const action = refusal
     ? needsAction(refusal, slots, remedy!)

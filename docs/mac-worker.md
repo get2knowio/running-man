@@ -4,8 +4,10 @@ The worker is one program on the Mac. Run it in a terminal, or install it as a
 login service. It only makes outbound HTTPS calls to your Running Man server;
 nothing needs to reach the Mac.
 
-A paired Mac is a runner host for **Linux ARM64 jobs in Docker**. It does not
-run macOS jobs: a workflow that asks for `macos-*` will not be picked up.
+A paired Mac is a runner host for **Linux ARM64 jobs in Docker**. It runs no
+macOS job unless you turn that on ([macOS jobs on the same Mac](#macos-jobs-on-the-same-mac)),
+and a workflow that asks for GitHub's own `macos-*` labels is never picked up:
+a macOS job here asks for `[self-hosted, macOS, ARM64]`.
 
 A Mac is one kind of host. You can pair several Macs, and Linux machines beside
 them ([runner hosts](./hosts.md), [Linux worker](./linux-worker.md)): one worker
@@ -545,6 +547,16 @@ What to expect, and what to do:
 This is the one permission the worker needs for this, for itself alone. Leave
 macOS's protections as they are otherwise: nothing has to be turned off, and no
 other program needs the permission on the worker's behalf.
+
+## macOS jobs on the same Mac
+
+An Apple Silicon Mac can also run macOS jobs, each in a virtual machine of its
+own, beside its Linux containers. It is off until you turn it on, needs Tart
+and Softnet installed by you, and is for your own development and testing
+only: read [macos-jobs.md](./macos-jobs.md) first. In short:
+`running-man-worker macos enable`, then `macos enable --acknowledge-own-use`,
+`limit --offering macos/arm64/tart-vm 1`, restart the worker, and
+`macos status --probe`. Not yet run on a real Mac.
 
 ## What it does with Docker
 

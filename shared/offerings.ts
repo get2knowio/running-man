@@ -5,7 +5,7 @@
  */
 
 export type OfferingArch = "arm64" | "x64";
-export type OfferingKind = "container" | "engine";
+export type OfferingKind = "container" | "engine" | "guest";
 
 /** One of a host's `<os>/<arch>/<method>` triples. */
 export interface Offering {
@@ -24,6 +24,8 @@ export interface KnownOffering extends Offering {
   /**
    * What a runner of it is: a `container` of the host's own engine, or an `engine` runner, whose job has a
    * machine of its own with a container engine inside (013). The two carry different labels, on purpose.
+   * A `guest` is a virtual machine of another operating system made for one job (005): it carries the host's
+   * labels as a container does, and the labels of what it was measured to be.
    */
   kind: OfferingKind;
   /**
@@ -51,6 +53,9 @@ export const LINUX_X64 = "linux/x64/docker-container";
 /** An engine runner in a Docker Sandboxes sandbox, on an Apple Silicon Mac (013, increment B). */
 export const LINUX_ARM64_SBX = "linux/arm64/sbx-sandbox";
 export const SBX_METHOD = "sbx-sandbox";
+/** A macOS job in a virtual machine made for it and destroyed after it, on an Apple Silicon Mac (005). */
+export const MACOS_ARM64_TART = "macos/arm64/tart-vm";
+export const TART_METHOD = "tart-vm";
 /** The label every engine runner carries in place of `linux`: an ordinary job names `linux`, and so is never given one. */
 export const ENGINE_KIND_LABEL = "linux-engine";
 /** What follows a host's own label on its engine runners. */
@@ -68,6 +73,8 @@ const known = (
 const KNOWN = new Map<string, KnownOffering>([
   [LINUX_ARM64, known(LINUX_ARM64, "arm64", ["linux", "ARM64", "docker-container"], "linux/arm64")],
   [LINUX_X64, known(LINUX_X64, "x64", ["linux", "X64", "docker-container"], "linux/amd64")],
+  // The ordinary two-minute launch ticket: a guest was reported to answer in about half a minute (005 research R9).
+  [MACOS_ARM64_TART, known(MACOS_ARM64_TART, "arm64", ["macOS", "ARM64", TART_METHOD], null, "guest")],
   [LINUX_ARM64_SBX, known(LINUX_ARM64_SBX, "arm64", [ENGINE_KIND_LABEL, "ARM64", SBX_METHOD], null, "engine")],
 ]);
 
@@ -78,6 +85,24 @@ export const isKnown = (key: string): boolean => knownOffering(key) !== null;
 /** The kind of a known offering; a container for anything else, which is what every offering was before 013. */
 export const kindOf = (key: string): OfferingKind => knownOffering(key)?.kind ?? "container";
 export const isEngineKind = (key: string): boolean => kindOf(key) === "engine";
+/**
+ * Whether a kind is held by measurements of its own, which its method makes and reports with the offering:
+ * every kind but a container of the host's engine. Such a kind has a check of its own, made again by itself
+ * while it is held, and said with the kind rather than as the host's.
+ */
+export const hasOwnGates = (key: string): boolean => kindOf(key) !== "container";
+/**
+ * Whether a runner of this kind ends with no exit status to read: a guest that shuts itself down, or is gone,
+ * says nothing by a number. What became of its job is then GitHub's record alone (005 FR-030).
+ */
+/**
+ * The most runners one host may ever hold of a kind, where the kind itself has such a number: a constant of the
+ * kind, the same for the worker that reports a maximum and for the server that reads one. Null: the kind has none.
+ */
+export const MACOS_GUEST_CEILING = 2;
+export const ceilingOf = (key: string): number | null => (kindOf(key) === "guest" ? MACOS_GUEST_CEILING : null);
+
+export const endsWithoutStatus = (key: string): boolean => kindOf(key) === "guest";
 
 /**
  * The label an engine runner carries for its host: the host's own label and `-engine`. Null where that would

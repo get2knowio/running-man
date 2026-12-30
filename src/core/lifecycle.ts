@@ -6,7 +6,7 @@ import { appendRunnerEvent, listRunnerEvents, scrubText } from "../db/events";
 import { ACTIVE_STATES, getRunner, isTerminal, transition, updateRunner, type Runner, type RunnerPatch } from "../db/runners";
 import { getSettings } from "../db/settings";
 import { getHost } from "../db/hosts";
-import { normalizeArch } from "../../shared/offerings";
+import { endsWithoutStatus, normalizeArch } from "../../shared/offerings";
 import { evaluateEngine } from "../../shared/verification";
 import { noteRunnerAvailable, noteRunnerEnded } from "./backoff";
 import type { Core } from "./context";
@@ -231,7 +231,10 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
     }
   }
   runner = getRunner(core.db, runnerId)!;
-  const tookJob = runner.state === "busy" || runner.jobId !== null || (removedByGitHub && exitCode === 0);
+  // A kind whose end carries no exit status (a guest that shut itself down, or is gone): nothing is read from
+  // the missing number. GitHub's record of the job says what became of it (005 FR-030).
+  const silent = exitCode === null && endsWithoutStatus(runner.offering);
+  const tookJob = runner.state === "busy" || runner.jobId !== null || (removedByGitHub && (exitCode === 0 || silent));
   const stopped = runner.stopRequestedAt !== null;
   const retiring = runner.retireRequestedAt !== null;
 
@@ -244,6 +247,13 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
       return endRunner(core, runnerId, "failed", "stopped_while_busy: Stopped by the operator while a job was running.");
     }
     // The runner itself exits 0 after its job; anything else means it was killed.
+    if (silent && runner.jobConclusion === null) {
+      // GitHub can take a moment to show how the job ended; the reconciler asks again before it is called lost.
+      const exited = listRunnerEvents(core.db, runnerId).find((event) => event.type === "container_exited");
+      if (exited && core.clock.now() - exited.at < EXIT_SETTLE_MS) return;
+    }
+    // A job GitHub records as failed or cancelled ended by itself: it was not interrupted by the guest's end.
+    if (silent && runner.jobConclusion !== null) return endRunner(core, runnerId, "finished", null);
     if (exitCode !== 0 && runner.jobConclusion !== "success") {
       await markInterrupted(core, runnerId, cause ?? lossCause(core, runner));
       if (getRunner(core.db, runnerId)!.jobConclusion === null) {

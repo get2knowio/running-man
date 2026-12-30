@@ -38,10 +38,11 @@ import { createJournal } from "./journal";
 import { createKeychain } from "./keychain";
 import { archOf, collectFacts, measureEngine } from "./facts";
 import { measureIsolation } from "./isolation";
-import { limitPath, readLimit, writeLimit } from "./limits";
+import { limitPath, readLimit, writeLimit, type Limit } from "./limits";
 import { ENGINE_USAGE, engineCheck, engineCommand, engineStatus, limitOffering } from "./engine-cli";
 import { readSbxConfig } from "./engine-config";
-import { dockerContainer, methodsOf, sbxSandbox } from "./methods";
+import type { OwnerKind } from "./kinds";
+import { dockerContainer, methodsOf, OWNER_KINDS, sbxSandbox } from "./methods";
 import { CredentialRefused, runLoop } from "./loop";
 import type { MethodFactory } from "./method";
 import { createSbxMethod, type SbxOptions } from "./methods/sbx";
@@ -116,6 +117,8 @@ export interface Io {
   sleep?: (ms: number) => Promise<unknown>;
   /** The launch methods `run` uses (worker/method.ts). The worker's own where nothing is said; a test adds a stand-in. */
   methods?: readonly MethodFactory[];
+  /** The kinds of runner an owner can turn on by a command of their own (worker/kinds.ts). This build's own where nothing is said; a test names them. */
+  kinds?: readonly OwnerKind[];
   /** For the test by data of engine runners: where a test listens and what it takes for this machine's address. */
   sbx?: SbxOptions;
   /** How the machine's own activity is read (012). Left out: `run` measures and reports none, as a worker before 0.9.0. */
@@ -126,6 +129,27 @@ export const EXIT = { ok: 0, error: 1, refused: 2, checkFailed: 3 } as const;
 
 /** Commands that read or change the pairing: on a managed Linux host they are the service account's. */
 const AS_THE_ACCOUNT = new Set(["pair", "check", "run", "status", "unpair", "limit", "resources", "hardening", "cleanup", "update", "engine"]);
+
+const kindsOf = (io: Io): readonly OwnerKind[] => io.kinds ?? OWNER_KINDS;
+/** The usage, with the commands of the kinds this build has. */
+const usageOf = (io: Io): string => [USAGE, ...kindsOf(io).map((kind) => kind.usage)].join("\n");
+
+/** A kind's own maximum is never more than the kind may ever have, whatever the file says. */
+function withinCeilings(io: Io, limit: Limit): Limit {
+  if (!limit.offerings) return limit;
+  const offerings = { ...limit.offerings };
+  for (const kind of kindsOf(io)) if (offerings[kind.offering] !== undefined) offerings[kind.offering] = Math.min(offerings[kind.offering]!, kind.ceiling);
+  return { ...limit, offerings };
+}
+
+/** The launch methods of a run: the one every machine has, and each kind its owner turned on. Undefined: the loop's own. */
+async function methodsFor(io: Io, platform: Platform): Promise<readonly MethodFactory[] | undefined> {
+  if (io.methods) return io.methods;
+  const on: MethodFactory[] = [];
+  if (methodsOf(platform.name, io.processArch).includes(sbxSandbox) && (await readSbxConfig(io.home)).state !== "absent") on.push((context) => createSbxMethod(context, io.sbx));
+  for (const kind of kindsOf(io)) if (await kind.enabled(io.home)) on.push(kind.method(io));
+  return on.length ? [dockerContainer, ...on] : undefined;
+}
 
 const USAGE = `Usage:
   running-man-worker setup [--account <name>] [--max <1-8>] [--cpus <n>] [--memory <size>] [--ca-cert <file>] [--json]
@@ -468,11 +492,11 @@ async function run(io: Io, platform: Platform): Promise<number> {
       delayMs: io.delayMs,
       clocks: io.clocks,
       wakeEveryMs: io.wakeEveryMs,
-      limit: () => readLimit(io.home),
+      limit: async () => withinCeilings(io, await readLimit(io.home)),
       resources: () => readResources(io.home),
       install,
       // A kind its owner turned on is started with; one that was never turned on is not part of the run at all.
-      methods: io.methods ?? (methodsOf(platform.name, io.processArch).includes(sbxSandbox) && (await readSbxConfig(io.home)).state !== "absent" ? [dockerContainer, (context) => createSbxMethod(context, io.sbx)] : undefined),
+      methods: await methodsFor(io, platform),
       home: io.home,
       held: {
         read: async () => (await readJson<Record<string, string[]>>(heldPath(io.home))) ?? undefined,
@@ -823,6 +847,7 @@ async function localState(io: Io, noun: MachineNoun): Promise<void> {
   io.out(`Local maximum: ${(await readLimit(io.home)).maxRunners}`);
   const engineRunners = await engineStatus(io);
   if (engineRunners) io.out(engineRunners);
+  for (const kind of kindsOf(io)) for (const line of await kind.status(io)) io.out(line);
   const stored = await readResources(io.home);
   io.out(stored.problem ? `Per runner: unknown (${stored.problem})` : describeRunnerLimits(stored.limits));
   const hints = stored.problem ? null : cpuHintsText(withCpuHints(stored.limits));
@@ -956,10 +981,16 @@ export async function main(argv: string[], io: Io): Promise<number> {
         "no-lan-probe": { type: "boolean" },
         list: { type: "boolean" },
         offering: { type: "string" },
+        // A kind of runner its owner turns on by a command of its own (worker/kinds.ts).
+        tart: { type: "string" },
+        softnet: { type: "string" },
+        "acknowledge-own-use": { type: "boolean" },
+        "own-session": { type: "string" },
+        probe: { type: "boolean" },
       },
     });
   } catch (error) {
-    io.err(`${message(error)}\n${USAGE}`);
+    io.err(`${message(error)}\n${usageOf(io)}`);
     return EXIT.refused;
   }
   const { values, positionals } = parsed;
@@ -969,7 +1000,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
   }
   const [command, argument] = positionals;
   if (values.help) {
-    io.out(USAGE);
+    io.out(usageOf(io));
     return EXIT.ok;
   }
   // Before anything is read, measured or sent: the refusal needs nothing, and the word is never used.
@@ -1087,7 +1118,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         return await status(io, await measured());
       case "limit":
         if (positionals.length > 2) break;
-        if (values.offering !== undefined) return await limitOffering(io, values.offering, argument, values.clear ?? false);
+        if (values.offering !== undefined) return await limitOffering(io, values.offering, argument, values.clear ?? false, kindsOf(io));
         return await limit(io, await measured(), argument);
       case "engine": {
         const code = await engineCommand(io, await measured(), positionals, values);
@@ -1104,6 +1135,12 @@ export async function main(argv: string[], io: Io): Promise<number> {
       case "hardening":
         if (positionals.length > 2) break;
         return await hardening(io, argument);
+      default: {
+        // A kind of runner its owner turns on by a command of its own (worker/kinds.ts).
+        const kind = kindsOf(io).find((candidate) => candidate.command === command);
+        const code = kind ? await kind.run(io, await measured(), positionals, values) : null;
+        if (code !== null) return code;
+      }
     }
   } catch (error) {
     // Not macOS and not Linux, or not the operating system this program was built for: it does nothing.
@@ -1111,7 +1148,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
     io.err(error.message);
     return EXIT.refused;
   }
-  io.err(USAGE);
+  io.err(usageOf(io));
   return EXIT.refused;
 }
 

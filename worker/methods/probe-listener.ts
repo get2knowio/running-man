@@ -31,6 +31,8 @@ export interface ProbeListener {
 export interface ListenOptions {
   /** The longest the whole test may take: every request at its own limit, and a margin. Closed after it, whatever happens. */
   windowMs: number;
+  /** The port to listen on, for a second address of the same test; one the system chooses where none is given. */
+  port?: number;
 }
 
 export type Listen = (address: string, expected: ReadonlyMap<string, string>, options: ListenOptions) => Promise<ProbeListener>;
@@ -62,7 +64,7 @@ export const listen: Listen = async (address, expected, options) => {
   type State = { text: string };
   const server = Bun.listen<State>({
     hostname: address,
-    port: 0,
+    port: options.port ?? 0,
     socket: {
       open(socket) {
         connections += 1;
