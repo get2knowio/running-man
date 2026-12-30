@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ActivityView } from "../../shared/activity";
 import { parseActivity, TIERS } from "../../shared/activity";
-import { recordActivityReport, recordFleetState, waitingJobs } from "../../src/core/activity";
+import { placeSample, recordActivityReport, recordFleetState, waitingJobs } from "../../src/core/activity";
 import { addFleetState, addHostState } from "../../src/db/activity";
 import { upsertJob, type ListedJob } from "../../src/db/jobs";
 import { ACME, ALICE, JOB_LABELS, serve, severalAccounts } from "../targets-support";
@@ -74,6 +74,60 @@ describe("what a host measured of itself", () => {
     const older = host(view, mac.hostId);
     expect(older).toMatchObject({ reporting: "not_reported", facts: null, inContact: true, workerVersion: "0.6.0" });
     for (const name of ["cpu", "cpuPeak", "mem", "memPeak", "disk"] as const) expect(recorded(older.series[name])).toEqual([]);
+  });
+
+  test("one sample a point is one measurement in every point, however long each poll was on the wire: none doubled, none left empty", async () => {
+    const { h, hosts } = await fleet(["linux-x64"]);
+    const { token, hostId } = hosts[0]!;
+    const edge = h.clock.time;
+    // The host samples every 15 s, ten milliseconds before a point's edge by the server's clock. Each sample leaves a
+    // second later with its age, and the server places it at arrival less that age: so by as much later as the poll
+    // took to arrive, which is never twice the same and now and then seconds.
+    const wire = [4, 180, 35, 2_600, 12, 90, 6, 3_900, 25, 400, 8, 60, 1_700, 5, 220, 15, 7, 3_100, 45, 9];
+    for (const [k, took] of wire.entries()) {
+      h.clock.time = edge + k * STEP + (STEP - 10) + 1_000 + took;
+      await pollMac(h, token, 1, [], { activity: block([{ agoMs: 1_000, cpu: (k + 1) / 100, ...mem(0.5) }]) });
+    }
+    h.clock.time = edge + wire.length * STEP + 5_000;
+    const series = host(await activity(h), hostId).series;
+    // Twenty samples, twenty points in a row, each with its own value: not the average of two beside an empty one.
+    const first = series.cpu.findIndex((value) => value !== null);
+    expect(series.cpu.slice(first, first + wire.length)).toEqual(wire.map((_, k) => (k + 1) / 100));
+    expect(recorded(series.cpu)).toHaveLength(wire.length);
+    expect(recorded(series.mem)).toHaveLength(wire.length);
+    expect(h.db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM activity_points WHERE tier = 0 AND host_id = ? AND cpu_n > 1").get(hostId)!.n).toBe(0);
+    // The coarser points hold the same twenty.
+    expect(h.db.query<{ n: number }, [string]>("SELECT SUM(cpu_n) AS n FROM activity_points WHERE tier = 1 AND host_id = ?").get(hostId)!.n).toBe(wire.length);
+  });
+
+  test("a sample is never placed more than half a point from when it was taken, nor in a point that has not begun, and a missed sample leaves its point empty", () => {
+    const edge = 1_700_000_010_000 - (1_700_000_010_000 % STEP);
+    const inside = (at: number, point: number) => at >= point - STEP / 2 && at < point + STEP * 1.5;
+    // A worker whose interval is a little long, then one whose interval is a little short: the record follows the time.
+    for (const every of [15_300, 14_700]) {
+      let before: { at: number; point: number } | null = null;
+      const points: number[] = [];
+      for (let k = 0; k < 400; k++) {
+        const at = edge + 20 + k * every;
+        const point = placeSample(at, before, at + 2_000);
+        expect(point % STEP).toBe(0);
+        expect(inside(at, point)).toBe(true);
+        if (before) expect(point).toBeGreaterThanOrEqual(before.point);
+        points.push(point);
+        before = { at, point };
+      }
+      // 400 samples over 400 × `every`: as many points apart as that time is, to within one.
+      expect(Math.abs((points.at(-1)! - points[0]!) / STEP - (399 * every) / STEP)).toBeLessThanOrEqual(1);
+    }
+    // Two intervals after the last one: the point between is left empty, not filled by moving this one back.
+    expect(placeSample(edge + 2 * STEP + 3, { at: edge + 5, point: edge }, edge + 3 * STEP)).toBe(edge + 2 * STEP);
+    // Taken just before an edge, an interval after one placed just after an edge: it follows it, though the edge is not yet passed.
+    expect(placeSample(edge + 2 * STEP - 40, { at: edge + STEP + 30, point: edge + STEP }, edge + 2 * STEP + 500)).toBe(edge + 2 * STEP);
+    // But never into a point that has not begun by the server's clock: such a point is pruned as written ahead of now.
+    expect(placeSample(edge + 2 * STEP - 40, { at: edge + STEP + 30, point: edge + STEP }, edge + 2 * STEP - 1)).toBe(edge + STEP);
+    // What is known of the last sample is not believed when it does not hold together (rows pruned, a clock set back).
+    expect(placeSample(edge + 10 * STEP + 14_000, { at: edge + 9 * STEP + 14_000, point: edge + 3 * STEP }, edge + 11 * STEP)).toBe(edge + 10 * STEP);
+    expect(placeSample(edge + 7, null, edge + STEP)).toBe(edge);
   });
 
   test("a report sent twice counts once, and nothing is written at or before what is already recorded", async () => {

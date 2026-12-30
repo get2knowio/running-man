@@ -130,6 +130,8 @@ With 240–336 points per series and at most a few dozen series, SVG paths are w
 
 **Chosen: the page asks `GET /api/activity` when it opens and when the window is switched, then every 15 s asks for the tail only (`after=<start of its last point>`), while the tab is visible.** The newest point is replaced and new ones appended; the chart is not redrawn from nothing and the crosshair stays where it is.
 
+**Corrected after the first real data (0.9.0):** `after=<start of its last point>` contradicted the lag stated under R2. A host's samples arrive with its next poll, up to about 40 s after they were taken (and up to 15 minutes after an outage), and are placed back at the moment they were taken: in points the page had already fetched as empty and never asked for again. A page left open lost most of every host's measurements. The tail is now asked from `MAX_SAMPLE_AGE_MS` (15 minutes) before the page's last point — the oldest a sample can be when it is taken — so about 62 points of the hour, a few kilobytes for a few hosts.
+
 - The activity record is **not** put in the dashboard's snapshot, and recording a sample does **not** publish on the event stream: a fleet of ten hosts would otherwise push a full snapshot to every open dashboard forty times a minute.
 - The answers are small. Measured through the real route with two hosts and every point filled: 1 h 24.9 kB (2.7 kB gzip), 24 h 29.6 kB (4.6 kB), 7 d 34.1 kB (4.4 kB); the 15-second tail 1.2 kB (0.4 kB). About 12 kB more per host before compression.
 

@@ -38,7 +38,13 @@ in every served repository of every account.
   for CPU and memory; a stretch out of contact is hatched. Neither is ever
   drawn as zero.
 - It refreshes every 15 seconds while the page is in front, and asks only for
-  the points it does not have.
+  the last fifteen minutes and what is new: a host's measurements arrive with
+  its next poll and are put back at the moment they were taken, so a point the
+  page already has can still fill in, and nothing older than that can.
+- With all hosts shown, a host whose measurements for a point have not arrived
+  yet is counted with its last ones — for a minute at most, only while it is in
+  contact, and only where another host has reported. The mean and the range do
+  not leap to one machine's level while another's poll is on its way.
 
 ## The numbers
 
@@ -74,6 +80,11 @@ two minutes of thirty at 100 % shows a low average and a peak of 100 %.
 - **A host's newest point can be up to about 40 seconds old.** Samples travel
   with the poll, which the server holds for up to 25 seconds. Runner counts are
   the server's own and are current.
+- **One sample, one point.** A sample is placed by the server's clock at the
+  poll's arrival less the age the worker gave it, so its moment moves with the
+  time each poll spent on the way. A sample that follows the host's last one by
+  a whole number of intervals goes that many points after it, as long as it was
+  taken no more than half a point (7.5 s) outside the point it is put in.
 - **Empty is not zero.** Where nothing was recorded — the server was stopped,
   the host was out of contact, a sample spanned a sleep — the record holds
   nothing, and the API returns `null`.
