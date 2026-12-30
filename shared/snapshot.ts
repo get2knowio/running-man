@@ -382,8 +382,11 @@ export interface LandscapeRepository {
   oldestWaitingSince: number | null;
   /** Jobs running on own runners now, by the runner that has each. */
   running: Array<{ runnerId: string; runnerName: string; hostId: string; hostName: string; since: number; url: string | null }>;
-  /** Jobs that ended today (UTC) on own runners, and their minutes, each job rounded up as savings are. */
-  servedToday: { jobs: number; minutes: number };
+  /**
+   * Jobs that ended on own runners in the last 25 hours and their minutes (each job rounded up as savings are), by the
+   * quarter of an hour they ended in, oldest first. The page sums those since its own midnight: "served today".
+   */
+  servedLately: Array<{ at: number; jobs: number; minutes: number }>;
   /** A waiting job asks for labels no host's kind carries: the labels, once per distinct set. */
   noHostOffers: string[][];
   /** Figures before this time are not complete; null when never looked at. */

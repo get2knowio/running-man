@@ -95,7 +95,11 @@ describe("two accounts, three repositories, two hosts", () => {
     expect(view.nothingServed).toEqual([{ account: "alice", app: "running-man-alice" }]);
 
     const api = repository(view, "acme/api");
-    expect([api.waiting, api.noHostOffers, api.running, api.servedToday.jobs]).toEqual([1, [X64], [], 1]);
+    expect([api.waiting, api.noHostOffers, api.running]).toEqual([1, [X64], []]);
+    // What was served lately is given by the quarter of an hour, so that the page can sum its own day whatever its time zone.
+    expect(api.servedLately.map((entry) => [entry.at % (15 * MIN), entry.jobs, entry.minutes > 0])).toEqual([[0, 1, true]]);
+    expect(api.servedLately[0]!.at).toBeLessThanOrEqual(h.clock.now());
+    expect(repository(view, "octo/private-repo").servedLately).toEqual([]);
     const web = repository(view, "acme/web");
     expect([web.waiting, web.running.length, web.noHostOffers]).toEqual([0, 1, []]);
     const busy = (await state(h)).runners.find((runner) => runner.state === "busy")!;

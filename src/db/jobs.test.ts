@@ -6,7 +6,7 @@ import {
   minutesAskedFor,
   minutesByWorkflow,
   notRoutedJobs,
-  ownRunnerSince,
+  ownRunnerQuarters,
   ownRunnerTotals,
   pruneJobs,
   queuedJobs,
@@ -104,19 +104,22 @@ describe("observed jobs", () => {
     expect(getJob(db, 2)!.ownRunner).toBeNull();
   });
 
-  test("served since a moment: jobs ended on own runners from then on, of this repository only", () => {
+  test("served lately: jobs ended on own runners since a moment, by the quarter of an hour they ended in, of this repository only", () => {
     const db = openDatabase(":memory:");
     const ended = (at: number) => ({ status: "completed" as const, conclusion: "success", runnerId: 9, runnerName: "rm-a", startedAt: at - 5 * MIN, completedAt: at });
     upsertJob(db, REPO, job(1, ended(T0 - MIN)), T0, own, "rnr_1");
     upsertJob(db, REPO, job(2, ended(T0)), T0, own, "rnr_1");
     upsertJob(db, REPO, job(3, ended(T0 + MIN)), T0 + MIN, own, "rnr_2");
+    upsertJob(db, REPO, job(7, ended(T0 + 16 * MIN)), T0 + 16 * MIN, own, "rnr_2");
     // Not on a runner of ours, still running, and another repository's: none of them is counted.
     upsertJob(db, REPO, job(4, ended(T0 + MIN)), T0 + MIN, own, null);
     upsertJob(db, REPO, job(5, { status: "in_progress", runnerId: 9, startedAt: T0 }), T0, own, "rnr_1");
     upsertJob(db, 2, job(6, ended(T0 + MIN)), T0 + MIN, own, "rnr_1");
-    expect(ownRunnerSince(db, REPO, T0)).toEqual({ jobs: 2, minutes: 10 });
-    expect(ownRunnerSince(db, REPO, T0 + 2 * MIN)).toEqual({ jobs: 0, minutes: 0 });
-    expect(ownRunnerSince(db, 2, T0)).toEqual({ jobs: 1, minutes: 5 });
+    // T0 is on the hour: two jobs in its quarter, one in the next.
+    expect(ownRunnerQuarters(db, REPO, T0)).toEqual([{ at: T0, jobs: 2, minutes: 10 }, { at: T0 + 15 * MIN, jobs: 1, minutes: 5 }]);
+    expect(ownRunnerQuarters(db, REPO, T0 - MIN).map((entry) => [entry.at, entry.jobs])).toEqual([[T0 - 15 * MIN, 1], [T0, 2], [T0 + 15 * MIN, 1]]);
+    expect(ownRunnerQuarters(db, REPO, T0 + 17 * MIN)).toEqual([]);
+    expect(ownRunnerQuarters(db, 2, T0)).toEqual([{ at: T0, jobs: 1, minutes: 5 }]);
   });
 
   test("queued jobs are those with no runner, oldest first, of this repository only", () => {

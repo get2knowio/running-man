@@ -11,7 +11,7 @@ import { containsLabels, UNSERVED_AFTER_MS } from "../../shared/cloud";
 import type { CloudSummary, NotLookedAt } from "../../shared/cloud-view";
 import { SELF_HOSTED } from "../../shared/offerings";
 import type { AttentionEntry, HostView, LandscapeRepository, LandscapeSender, LandscapeView, RevocationView, RunnerView, TargetView } from "../../shared/snapshot";
-import { ownRunnerSince, queuedJobs } from "../db/jobs";
+import { ownRunnerQuarters, queuedJobs } from "../db/jobs";
 import { getSettings } from "../db/settings";
 import { listTargets, sameAccount } from "../db/targets";
 import { ownSetsOf } from "./cloud-switch";
@@ -28,7 +28,6 @@ export interface LandscapeFacts {
   wanted: number;
 }
 
-const DAY_MS = 24 * 60 * 60_000;
 const minutesOf = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -42,7 +41,8 @@ export const NOT_LOOKED_AT_TEXT: Record<NotLookedAt, string> = {
 
 export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView {
   const now = core.clock.now();
-  const midnight = now - (now % DAY_MS);
+  // Far enough back for the longest day a clock can have (25 hours, when clocks go back).
+  const lately = now - 25 * 60 * 60_000;
   const watched = new Map(servedRepositories(core).map((entry) => [entry.repoId, entry]));
   const ownSets = ownSetsOf(core);
   const stored = new Map(listTargets(core.db).map((target) => [target.id, target]));
@@ -65,7 +65,7 @@ export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView 
       running: active
         .filter((runner) => runner.state === "busy" && runner.target?.id === target.id && runner.jobFrom?.repository === repo.fullName)
         .map((runner) => ({ runnerId: runner.id, runnerName: runner.name, hostId: runner.hostId, hostName: runner.hostName, since: runner.stateChangedAt, url: runner.jobFrom?.url ?? null })),
-      servedToday: ownRunnerSince(core.db, repo.id, midnight),
+      servedLately: ownRunnerQuarters(core.db, repo.id, lately),
       noHostOffers: [...sets.values()],
       completeSince: entry?.completeSince ?? null,
       behind: (entry?.behindSince ?? null) !== null,

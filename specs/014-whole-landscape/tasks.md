@@ -19,7 +19,7 @@
 ## Phase 2: The server says what the page needs (US1, US2)
 
 - [x] T004 [P] `src/db/jobs.ts`: running now on own runners, and served today, per repository; tests beside
-  - Built: `ownRunnerSince` (jobs ended since midnight UTC on own runners) with a test in `src/db/jobs.test.ts`. "Running now" is read from the busy runners the snapshot already carries (`jobFrom`), not from a second query.
+  - Built: `ownRunnerQuarters` (jobs ended on own runners, by quarter of an hour, for the last 25 hours) with a test in `src/db/jobs.test.ts`; the page sums the quarters since midnight of the browser's own clock, so "served today" is the operator's local day and the server needs no time zone. "Running now" is read from the busy runners the snapshot already carries (`jobFrom`), not from a second query.
 - [x] T005 [P] `shared/snapshot.ts`: `landscape` and the runner additions of contracts/snapshot.md
   - Built: `landscape` in `shared/snapshot.ts`. The runner additions were not needed: `offering` and `jobFrom` (0.9.0) already carry the kind and the job's repository. Differs from contracts/snapshot.md: per-target state is not repeated (the page reads `targets[]`), `waiting` is null for a repository not looked at, and `at`, `nothingServed`, `actsOn`, `totals.other`/`wanted` were added.
 - [x] T006 `src/core/landscape.ts`: senders (accounts, how each reaches the pool, App, targets, hosts), repository activity, "no host offers it", totals; unit tests for an organization group, an organization served one by one, a personal account, a row that is removing
@@ -42,13 +42,13 @@
 - [x] T013 `PoolList`: host rows with the existing expandable body, runner lines beneath, grouped by kind when a host has several; filtered by scope with "N other runners not shown"; tests
   - Built as `RunnerLines` under each host in `HostList` (not a new `PoolList`); tests there.
 - [x] T014 `SenderList`: account blocks, the group's runners once, a line per repository, trouble and fallback lines; the row actions of `TargetList` (pause, minimum and maximum, put the group back, move to a group, choose repositories) kept; tests
-  - Built in place in `TargetList` (not renamed `SenderList`); an organization served one by one is a block per repository under the same account name, not one block. Row actions kept. Tests in `TargetList.test.tsx` and `Landscape.test.tsx`.
+  - Built in place in `TargetList` (not renamed `SenderList`); one block per account: an organization served one by one is one block with its repositories in one table and a row per place beneath for the actions. Row actions kept. Tests in `TargetList.test.tsx` and `Landscape.test.tsx`.
 - [x] T015 Pointing and focus mark the counterpart in the other list (FR-007); keyboard reachable; tests
   - Built; tested.
 - [x] T016 `RollupTiles`: spend, cloud minutes, own-runner minutes, where new jobs go, from what the snapshot has in A; the tile for the switch names the one repository it acts on and says the others are not covered yet (FR-017), and opens today's Cloud and Availability cards in place
   - Built; tested.
 - [x] T017 `Dashboard.tsx`: header without a repository, metric rail with jobs waiting, strip, Activity panel's place, the two lists, tiles, recent runners; the right-hand column and `ConnectionCard` removed
-  - Built. `ConnectionCard` is no longer on the page; its file and test were left in the tree.
+  - Built. `ConnectionCard` and its test are deleted: nothing used them.
 - [x] T018 One repository: no selector, no breakdowns, no "of 1" (US5); tests
   - Built; tested.
 - [x] T019 390 pixels: every figure without sideways scrolling; a screenshot check for the three cases
@@ -186,12 +186,9 @@
 ## Notes
 21. From the build of increment A: stop sending the deprecated `primary` fields (`/api/state` targets and repositories, `/api/github/repos`, `/api/github/apps`) once the page reads `landscape.actsOn` everywhere (`ServeDialog`, `InstallationsSection`, `Settings` still read them); rename the error code `primary_repository`.
 22. From A: remove the Settings control "Where the cloud switch is kept" (T020) when increments C to E make it unnecessary.
-23. From A: delete `ConnectionCard` and its test, which no page uses any more.
-24. From A: one block per account for an organization served repository by repository (today: one block per repository under the same account name).
-25. From A: "Served today" counts jobs ended since midnight UTC; the spec says started, and the operator's own time zone may be wanted.
-26. From A: the Recent runners table at 390 pixels scrolls inside itself, as before; a stacked form like the repositories table's would read better.
-27. From A: the Activity panel's "0 slots" label overlaps "Jobs waiting" when no slot exists (seen in the screenshot of a host paired with nothing served; the panel was not changed in A).
-28. From A: walk quickstart.md A-1 to A-13 item by item, and the live checks L-A1 and L-A2 (T024, T025): nothing in A was run against GitHub.
+23. From A: walk quickstart.md A-1 to A-13 item by item, and the live checks L-A1 and L-A2 (T024, T025): nothing in A was run against GitHub.
+24. From A: on a phone, opening an account that has jobs waiting also opens its settings (pause, minimum, maximum); the repositories alone would do.
+25. From A: the opened host row still warns in a yellow box when worker and server are on different patches of one release.
 
 - 010's tasks T050 to T055 and its deferred item 17 are replaced by increments B to F here.
 - Issues that this feature answers in part: #47 (organization-wide cloud switch) by C; #48 by A and B; #54 (GitHub's own budgets) is not touched.

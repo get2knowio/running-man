@@ -188,7 +188,9 @@ switch is kept in …"), and **Settings → Primary repository** is now
 link to its old address still opens it. A first repository is added with
 **Add repositories** like any other. The cloud switch and Availability cards
 are under **Cost and cloud** on the same page, opened when something there
-needs a decision. See [several repositories](./several-repositories.md#the-dashboard-is-the-whole-landscape).
+needs a decision. A host's row no longer says "version differs" for a worker
+on another patch of the same release; it still says when a worker is too old
+to be given runners, or too old to measure its machine. See [several repositories](./several-repositories.md#the-dashboard-is-the-whole-landscape).
 
 Coming to 0.9.1 from 0.9.0: no migration, and going back is starting 0.9.0 again
 on the same data. Reload the dashboard afterwards. Three things change. The

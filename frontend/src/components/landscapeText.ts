@@ -1,4 +1,4 @@
-import type { LandscapeSender, LandscapeView, TargetView } from '../../../shared/snapshot'
+import type { LandscapeRepository, LandscapeSender, LandscapeView, TargetView } from '../../../shared/snapshot'
 
 /** "1 host", "3 hosts". */
 export const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
@@ -41,3 +41,20 @@ export function howReached(target: Pick<TargetView, 'kind' | 'accountType' | 'gr
   const app = sender?.app.slug && !target.through ? `App ${sender.app.slug}` : null
   return [who, how, app].filter(Boolean).join(' · ')
 }
+
+/**
+ * What a repository was served today, in the day of the clock this page is read on: the quarters of an hour that
+ * began at or after its midnight. Every time zone's midnight falls on a quarter, so none is cut in two.
+ */
+export function servedToday(lately: LandscapeRepository['servedLately'], now: number): { jobs: number; minutes: number } {
+  const midnight = new Date(now)
+  midnight.setHours(0, 0, 0, 0)
+  const today = lately.filter((entry) => entry.at >= midnight.getTime())
+  return { jobs: today.reduce((sum, entry) => sum + entry.jobs, 0), minutes: today.reduce((sum, entry) => sum + entry.minutes, 0) }
+}
+
+/** How one place of an account reaches the pool, in a few words, for an account that has several. */
+export const wayIn = (target: Pick<TargetView, 'kind' | 'group'>): string => (target.kind === 'organization' ? `runner group ${target.group?.name || '(not created yet)'}` : 'on its own')
+
+/** A repository that should be seen without being asked for: jobs waiting, or something said about it. */
+export const wantsALook = (repo: LandscapeRepository): boolean => Boolean(repo.waiting) || repo.notLookedAt !== null || repo.noHostOffers.length > 0 || repo.behind

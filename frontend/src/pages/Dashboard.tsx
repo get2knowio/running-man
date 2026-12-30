@@ -10,6 +10,7 @@ import { parseScope, SCOPE_KEY, scopeValue, targetsIn, type Scope } from '../com
 import ScopeSelect from '../components/ScopeSelect'
 import TargetList from '../components/TargetList'
 import Topbar from '../components/Topbar'
+import { useNarrow } from '../components/useNarrow'
 import { useAppState } from '../context/appStateStore'
 
 const remembered = (): string | null => {
@@ -27,6 +28,7 @@ const remembered = (): string | null => {
 export default function Dashboard() {
   const { snapshot, connectionError } = useAppState()
   const [params, setParams] = useSearchParams()
+  const narrow = useNarrow()
   // Which target is pointed at, in either list: its counterpart in the other is marked.
   const [marked, setMarked] = useState<string | null>(null)
   const landscape = snapshot?.landscape
@@ -89,7 +91,13 @@ export default function Dashboard() {
               <TargetList {...linking} />
             </div>
             <RollupTiles />
-            {snapshot.recentRunners.length > 0 && <RunnerList title="Recent runners" runners={snapshot.recentRunners} />}
+            {snapshot.recentRunners.length > 0 && (narrow ? (
+              // On a phone what has ended is one line until it is asked for.
+              <details className="tiles-more recent-fold">
+                <summary><span>Recent runners · {snapshot.recentRunners.length}</span></summary>
+                <RunnerList title="Recent runners" runners={snapshot.recentRunners} />
+              </details>
+            ) : <RunnerList title="Recent runners" runners={snapshot.recentRunners} />)}
           </>
         )}
       </main>

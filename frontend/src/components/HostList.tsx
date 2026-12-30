@@ -9,6 +9,7 @@ import More from './More'
 import PairDialog from './PairDialog'
 import RunnerLines from './RunnerLines'
 import type { Linking } from './TargetList'
+import { useNarrow } from './useNarrow'
 
 /**
  * Every host that has registered, in the order they were paired: one row each, and beneath it every runner that
@@ -19,6 +20,7 @@ export default function HostList({ marked, onMark, only }: Linking = {}) {
   const [pairing, setPairing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<RunnerView | null>(null)
+  const narrow = useNarrow()
   if (!snapshot) return null
   const { hosts, pool, runners } = snapshot
   const inScope = (runner: RunnerView) => !only || (runner.target != null && only.has(runner.target.id))
@@ -106,11 +108,24 @@ export default function HostList({ marked, onMark, only }: Linking = {}) {
               <div key={host.id} id={`host-${host.id}-row`} className="pool-host">
                 {/* A lone host that has never been started is opened: Start is the next thing to press. Otherwise its row and its runners say enough. */}
                 <HostCard host={host} defaultOpen={hosts.length === 1 && !host.offerings.some((offering) => offering.capacity?.everEnabled)} />
-                <RunnerLines
-                  host={host} runners={shown} hidden={mine.length - shown.length} now={snapshot.landscape?.at ?? Date.now()} marked={marked} onMark={onMark}
-                  onStop={(runner) => (runner.state === 'busy' ? setConfirming(runner) : void stop(runner, false))}
-                  onCleanup={(runner) => void act(() => apiFetch(`/api/runners/${runner.id}/cleanup`, { method: 'POST' }))}
-                />
+                {(() => {
+                  const lines = (
+                    <RunnerLines
+                      host={host} runners={shown} hidden={mine.length - shown.length} now={snapshot.landscape?.at ?? Date.now()} marked={marked} onMark={onMark}
+                      onStop={(runner) => (runner.state === 'busy' ? setConfirming(runner) : void stop(runner, false))}
+                      onCleanup={(runner) => void act(() => apiFetch(`/api/runners/${runner.id}/cleanup`, { method: 'POST' }))}
+                    />
+                  )
+                  if (!narrow || mine.length === 0) return lines
+                  // On a phone a host is its one row until its runners are asked for; a host that needs a look shows them.
+                  const look = !host.inContact || host.offerings.some((offering) => offering.capacity?.hold?.kind) || !host.worker.supported || shown.some((runner) => runner.interruption || runner.whatToDo)
+                  return (
+                    <details className="runner-fold" open={look || undefined}>
+                      <summary>{count(mine.length, 'runner')}</summary>
+                      {lines}
+                    </details>
+                  )
+                })()}
               </div>
             )
           })}

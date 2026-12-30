@@ -39,15 +39,19 @@ header:
 - **Runners, by host.** Under each host, one line per runner: its state, and
   which repository its job comes from, or what it is ready for. A host that
   offers several kinds names the kind above its runners.
-- **Accounts and repositories.** One block per account and way of reaching the
-  pool (an organization's runner group, or one repository), saying which App
-  it is reached through; beneath it each repository with jobs waiting, jobs
-  running and where, what was served today (jobs ended since midnight UTC on
-  your own runners) and the runners that serve it. The waiting figures are the
+- **Accounts and repositories.** One block per account, saying how it reaches
+  the pool (an organization's runner group, or each repository on its own) and
+  which App it is reached through; beneath it each repository with jobs
+  waiting, jobs running and where, what was served today (jobs ended on your
+  own runners since midnight by the clock of the browser you read it in) and
+  the runners that serve it. The waiting figures are the
   same count as the Availability card's and the header's. Pointing at a block,
   or at a runner, marks its counterpart in the other list.
 - **Cost and cloud**: spend against budget, minutes still on cloud runners,
   minutes run on your own, where new jobs go.
+
+On a phone each host and each account is one line until you open it; one that
+needs a look, or has jobs waiting, is opened for you.
 
 With more than one repository served, **Show** narrows the page to one account
 or repository; the choice is in the address and remembered in the browser.

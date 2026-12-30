@@ -5,7 +5,9 @@ import { targetText } from '../../../shared/targets'
 import { apiFetch } from '../api/client'
 import AttentionStrip from '../components/AttentionStrip'
 import HostList from '../components/HostList'
-import { landscapeLede } from '../components/landscapeText'
+import { landscapeLede, servedToday } from '../components/landscapeText'
+import RunnerList from '../components/RunnerList'
+import { NARROW } from '../components/useNarrow'
 import RollupTiles from '../components/RollupTiles'
 import { parseScope, SCOPE_KEY, scopeValue, targetsIn } from '../components/scope'
 import { emptyActivity } from '../test/activity'
@@ -20,7 +22,10 @@ beforeEach(() => {
   vi.mocked(apiFetch).mockImplementation(async (path: string) => (path.startsWith('/api/activity') ? emptyActivity() : cloudView()))
   window.localStorage.clear()
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 function target(overrides: Partial<TargetView> = {}): TargetView {
   const state = overrides.state ?? 'serving'
@@ -137,7 +142,11 @@ describe('one way of counting: the header against the sections, over generated l
     expect(rows.reduce((sum, row) => sum + number(within(row).getAllByRole('cell')[0]!.textContent), 0)).toBe(totals.waiting)
     // A busy runner is shown once under its host and once under the repository of its job.
     expect(rows.reduce((sum, row) => sum + (within(row).getAllByRole('cell')[1]!.textContent === 'none' ? 0 : within(row).getAllByRole('cell')[1]!.textContent!.split(', ').length), 0)).toBe(totals.busy)
-    expect(new Set(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent).filter((name) => /^acct\d$/.test(name ?? ''))).size).toBe(totals.accounts)
+    // One block per account, however many places it has: no account is named twice.
+    const named = screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent).filter((name) => /^acct\d$/.test(name ?? ''))
+    expect(named).toHaveLength(totals.accounts)
+    expect(new Set(named).size).toBe(totals.accounts)
+    expect(screen.getAllByRole('table', { name: /^Repositories of / })).toHaveLength(totals.accounts)
     expect(screen.getAllByRole('heading', { level: 2 }).filter((heading) => /^host-\d$/.test(heading.textContent ?? ''))).toHaveLength(totals.hosts)
     expect(screen.getByText(landscapeLede(made.landscape!))).toBeInTheDocument()
   })
@@ -319,6 +328,145 @@ describe('accounts and repositories', () => {
     expect(screen.getByRole('link', { name: 'Set up GitHub' })).toHaveAttribute('href', '/settings')
     expect(rail()).toEqual(['0runners', '0busy', '0idle', '0jobs waiting'])
     expect(screen.getByText('Nothing needs a look.')).toBeInTheDocument()
+  })
+})
+
+describe('one block per account', () => {
+  const labs = (id: string, repo: string, overrides: Partial<TargetView> = {}) =>
+    target({ id, account: 'labs', primary: false, fallback: 'permission_missing', repositories: [{ id: Number(id.slice(4)) + 40, fullName: `labs/${repo}`, primary: false }], runners: { idle: 0, busy: 0, starting: 0 }, ...overrides })
+
+  it('an organization served repository by repository is one block with its repositories in one table, and each place beneath it', async () => {
+    await show(several({ targets: [target(), labs('tgt_5', 'firmware'), labs('tgt_6', 'tools', { waiting: 1 })] }))
+    expect(screen.getByRole('heading', { name: '3 repositories of 2 accounts send jobs here' })).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent).filter((name) => name === 'labs')).toHaveLength(1)
+    const block = screen.getByRole('heading', { name: 'labs', level: 3 }).closest('details')!
+    expect(block.querySelector('summary')).toHaveTextContent('labsorganization · each repository on its own · App running-man-test')
+    const table = within(block).getByRole('table', { name: 'Repositories of labs' })
+    expect(within(table).getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['firmware', 'tools'])
+    // Each place keeps its own row, with what may be done to it, and the links from the strip still meet it.
+    expect([...block.querySelectorAll('details.host-card > summary')].map((summary) => summary.getAttribute('aria-label'))).toEqual(['labs, firmware, Serving', 'labs, tools, Serving'])
+    expect(document.getElementById('target-tgt_6')).not.toBeNull()
+    expect(within(document.getElementById('target-tgt_6')!).getByRole('button', { name: 'Pause', hidden: true })).toBeInTheDocument()
+  })
+
+  it('where the ways in differ within an account, each repository names its own', async () => {
+    const group = acme({ account: 'labs', id: 'tgt_7', repositories: [{ id: 51, fullName: 'labs/api', primary: false }] })
+    await show(several({ targets: [target(), group, labs('tgt_5', 'firmware')] }))
+    const table = screen.getByRole('table', { name: 'Repositories of labs' })
+    expect(within(table).getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['api runner group running-man-ab12', 'firmware on its own'])
+    expect(screen.getByRole('heading', { name: 'labs', level: 3 }).closest('summary')).toHaveTextContent('organization · in 2 ways')
+  })
+})
+
+describe('served today is the day of the clock the page is read on', () => {
+  it('sums the quarters of an hour from local midnight on, and nothing before it', () => {
+    const midnight = new Date(NOW)
+    midnight.setHours(0, 0, 0, 0)
+    const at = midnight.getTime()
+    const quarter = 15 * 60_000
+    const lately = [{ at: at - quarter, jobs: 4, minutes: 40 }, { at, jobs: 1, minutes: 3 }, { at: at + 5 * quarter, jobs: 2, minutes: 9 }]
+    expect(servedToday(lately, at + 6 * quarter)).toEqual({ jobs: 3, minutes: 12 })
+    // A minute before midnight it is still yesterday: the same quarters are another day's.
+    expect(servedToday(lately, at - 60_000)).toEqual({ jobs: 7, minutes: 52 })
+    expect(servedToday([], at)).toEqual({ jobs: 0, minutes: 0 })
+  })
+
+  it('is what the repository row shows', async () => {
+    const made = several()
+    const view = landscapeFor(made)
+    const midnight = new Date(NOW)
+    midnight.setHours(0, 0, 0, 0)
+    view.senders[0]!.targets[0]!.repositories[0]!.servedLately = [{ at: midnight.getTime() - 15 * 60_000, jobs: 9, minutes: 90 }, { at: midnight.getTime(), jobs: 2, minutes: 7 }]
+    made.landscape = view
+    await show(made)
+    expect(within(screen.getByRole('table', { name: 'Repositories of octo' })).getAllByRole('cell')[2]).toHaveTextContent('2 jobs · 7 min')
+  })
+})
+
+describe('a host says its worker\'s version on its row only when that costs something', () => {
+  const marks = () => [...document.querySelectorAll('.host-attention')].map((mark) => mark.getAttribute('title'))
+  const listed = (worker: { version: string; match: boolean; supported: boolean }, server: string) =>
+    render(<WithState initial={snapshot({ hosts: [hostView({ worker })], versions: { server } })}><HostList /></WithState>)
+
+  it('another patch of the same release says nothing on the row; the opened row still states both versions', () => {
+    listed({ version: '0.9.0', match: false, supported: true }, '0.9.1')
+    expect(marks()).toEqual([''])
+    expect(document.body).toHaveTextContent('0.9.0 · server 0.9.1')
+  })
+
+  it('a worker older than the first that measures its machine says what is lost', () => {
+    listed({ version: '0.6.0', match: false, supported: true }, '0.9.1')
+    expect(marks()).toEqual(['no measurements: worker 0.6.0, needs 0.9.0'])
+  })
+
+  it('a worker too old to be given runners is still marked as that', () => {
+    listed({ version: '0.3.0', match: false, supported: false }, '0.9.1')
+    expect(marks()).toEqual(['worker too old'])
+  })
+})
+
+describe('on a phone the lists are folded to one line each', () => {
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === NARROW, media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+  })
+
+  it('a host is its row until its runners are asked for; a host out of contact shows them', async () => {
+    const away = linuxHost({ inContact: false })
+    await show(several({ hosts: [hostView(), away] }))
+    const fold = (host: string) => screen.getByRole('list', { name: `Runners on ${host}`, hidden: true }).closest('details.runner-fold') as HTMLDetailsElement
+    expect(fold('Build Mac').open).toBe(false)
+    expect(fold('Build Mac').querySelector('summary')).toHaveTextContent('2 runners')
+    expect(fold('rack-01').open).toBe(true)
+  })
+
+  it('an account is one line with its counts; folded, it still shows the repositories with jobs waiting or a finding, and only those', async () => {
+    await show(several())
+    const [octo, acmeRow] = [document.getElementById('target-tgt_1')!, document.getElementById('target-tgt_2')!]
+    expect(octo.querySelector('summary')).toHaveTextContent('octo1 repositoryServing')
+    expect((octo.querySelector('details') as HTMLDetailsElement).open).toBe(false)
+    expect(within(octo).queryByRole('table')).toBeNull()
+    // acme has two jobs waiting and one running: said on its line; the repository with the waiting jobs is shown, the other counted.
+    expect(acmeRow.querySelector('summary')).toHaveTextContent('acme2 repositories · 2 waiting · 1 runningServing')
+    expect((acmeRow.querySelector('details') as HTMLDetailsElement).open).toBe(false)
+    expect(within(within(acmeRow).getByRole('table', { name: 'Repositories of acme' })).getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['api'])
+    expect(acmeRow).toHaveTextContent('1 other repository with nothing waiting: open acme to see it.')
+    // Opened, it lists them all.
+    const details = acmeRow.querySelector('details') as HTMLDetailsElement
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+    await waitFor(() => expect(within(within(acmeRow).getByRole('table', { name: 'Repositories of acme' })).getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['api', 'web']))
+    // The header still counts everything.
+    expect(rail()).toEqual(['3runners', '1busy', '2idle', '2jobs waiting'])
+  })
+
+  it('the cloud cards stay closed on a phone for a warning alone, and their line counts the warnings', () => {
+    render(<WithState initial={several({ cloud: cloudSummary({ warnings: [{ code: 'over_budget', name: null, threshold: 100 }] as never }) })}><RollupTiles api={fakeCloudApi().api} /></WithState>)
+    const cards = screen.getByText(/^Cloud switch and availability/).closest('details') as HTMLDetailsElement
+    expect(cards.open).toBe(false)
+    expect(cards.querySelector('summary')).toHaveTextContent('Cloud switch and availability of octo/private-repo · 1 warning')
+  })
+
+  it('recent runners are one line until asked for', async () => {
+    await show(several({ recentRunners: [runnerView({ id: 'rnr_8', name: 'rm-old', endedAt: NOW, target: forOcto })] }))
+    const fold = screen.getByText('Recent runners · 1').closest('details') as HTMLDetailsElement
+    expect(fold.open).toBe(false)
+    expect(within(fold).getByRole('link', { name: 'rm-old', hidden: true })).toBeInTheDocument()
+  })
+
+  it('at full width nothing is folded', async () => {
+    vi.unstubAllGlobals()
+    await show(several())
+    expect(document.querySelector('details.runner-fold')).toBeNull()
+    expect(screen.getAllByRole('table', { name: /^Repositories of / })).toHaveLength(2)
+  })
+})
+
+describe('recent runners', () => {
+  it('is a table whose cells carry their column\'s name, which a narrow page shows as a list', () => {
+    render(<WithState initial={several()}><RunnerList title="Recent runners" runners={[runnerView({ target: forOcto })]} /></WithState>)
+    expect(screen.getAllByRole('columnheader')).toHaveLength(9)
+    const cells = within(screen.getAllByRole('row')[1]!).getAllByRole('cell')
+    expect(cells.map((cell) => cell.getAttribute('data-label'))).toEqual(['Name', 'Host', 'For', 'State', 'Since', 'Outcome', 'Job', 'Details', 'Actions'])
   })
 })
 

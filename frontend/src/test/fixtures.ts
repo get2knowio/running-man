@@ -193,7 +193,7 @@ export function landscapeFor(made: Snapshot, overrides: Partial<LandscapeView> =
         id: repo.id, fullName: repo.fullName, waiting: index === 0 ? target.waiting : 0, oldestWaitingSince: null,
         running: mine.filter((runner) => runner.state === 'busy' && runner.jobFrom?.repository === repo.fullName)
           .map((runner) => ({ runnerId: runner.id, runnerName: runner.name, hostId: runner.hostId, hostName: runner.hostName, since: runner.stateChangedAt, url: runner.jobFrom?.url ?? null })),
-        servedToday: { jobs: 0, minutes: 0 }, noHostOffers: [], completeSince: null, behind: false, notLookedAt: null,
+        servedLately: [], noHostOffers: [], completeSince: null, behind: false, notLookedAt: null,
       })),
     }
     const sender = senders.find((entry) => entry.account.toLowerCase() === target.account.toLowerCase())

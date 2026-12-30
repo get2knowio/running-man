@@ -371,7 +371,10 @@ describe('the primary repository and the runner group of its organization', () =
     show([octo({ groupMove: move }), second({ groupMove: move })], {}, fake.request)
     // Two repositories of one organization are one account.
     expect(screen.getByRole('heading', { name: '2 repositories send jobs here' })).toBeInTheDocument()
-    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['octo', 'octo'])
+    // One block for the account, with both repositories in its table and each place beneath it.
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['octo'])
+    expect(lines('octo').map((line) => line[0])).toEqual(['private-repo', 'second'])
+    expect(rows().map((row) => row.querySelector('summary')!.getAttribute('aria-label'))).toEqual(['octo, private-repo, Serving', 'octo, second, Serving'])
     // Both rows say it, the primary repository's too, though the reason was written on the other.
     for (const each of rows()) {
       expect(each).not.toHaveTextContent('lacks the organization permission')
@@ -432,7 +435,9 @@ describe('the primary repository and the runner group of its organization', () =
       acme({ account: 'octo' }),
     ])
     const row = rows()[0]!
-    expect(row.querySelector('summary')).toHaveTextContent('octoorganization · this repository on its own · was octo/private-repo')
+    // It stands inside its account's block, which names octo once.
+    expect(row.querySelector('summary')).toHaveTextContent('private-repoon its own · was octo/private-repo')
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['octo'])
     expect(row).toHaveTextContent('Its repository is served from the organization\'s runner group now.')
     expect(within(row).queryByRole('link', { name: 'Keep the switch elsewhere' })).toBeNull()
     // Nothing about a row on its way out can be changed, so nothing is offered on it.

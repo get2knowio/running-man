@@ -1,13 +1,14 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { LandscapeSender, LandscapeTarget, Snapshot, TargetView } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
 import { NOT_LOOKED_AT } from './cloudText'
 import { formatTime } from './format'
-import { ago, count, howReached, runnersText } from './landscapeText'
+import { ago, count, howReached, runnersText, servedToday, wantsALook, wayIn } from './landscapeText'
 import More from './More'
 import ServeDialog from './ServeDialog'
+import { useNarrow } from './useNarrow'
 
 const TONE: Partial<Record<TargetView['state'], string>> = {
   serving: 'status-success',
@@ -97,53 +98,88 @@ export interface Linking {
   only?: ReadonlySet<string> | null
 }
 
-/** The repositories of one target, each with what is waiting, running and served, as a table. */
-function Repositories({ target, sent, full, now }: { target: TargetView; sent: LandscapeTarget; full: boolean; now: number }) {
-  const group = target.kind === 'organization'
-  const runners = runnersText(sent.runners)
-  const where = sent.hosts.length > 0 ? ` on ${sent.hosts.map((host) => host.name).join(', ')}` : ''
+/** One place of an account with what the landscape says of it. */
+interface Place { target: TargetView; sent: LandscapeTarget }
+
+/**
+ * The repositories of one account, each with what is waiting, running and served, as a table. A runner group's
+ * runners are said once, above; where the account's places differ, each repository names its own way in.
+ */
+function Repositories({ account, places, full, now, notable = false }: {
+  account: string; places: Place[]; full: boolean; now: number
+  /** A folded block on a phone: only the repositories that want a look, and how many others there are. */
+  notable?: boolean
+}) {
+  const quiet = notable ? places.reduce((sum, { sent }) => sum + sent.repositories.filter((repo) => !wantsALook(repo)).length, 0) : 0
+  const ways = new Set(places.map(({ target }) => wayIn(target))).size > 1
   return (
     <>
-      {group && (
-        <p className="src-group">
-          The group’s runners, shared by its {count(sent.repositories.length, 'repository', 'repositories')}: <strong>{runners}</strong>{where}
+      {!notable && places.filter(({ target }) => target.kind === 'organization').map(({ target, sent }) => (
+        <p key={target.id} className="src-group">
+          The group’s runners, shared by its {count(sent.repositories.length, 'repository', 'repositories')}: <strong>{runnersText(sent.runners)}</strong>
+          {sent.hosts.length > 0 ? ` on ${sent.hosts.map((host) => host.name).join(', ')}` : ''}
         </p>
-      )}
-      <table className="src-table" aria-label={`Repositories of ${target.account}`}>
+      ))}
+      <table className="src-table" aria-label={`Repositories of ${account}`}>
         <thead className="sr-only">
           <tr><th scope="col">Repository</th><th scope="col">Waiting</th><th scope="col">Running</th><th scope="col">Served today</th><th scope="col">Runners now</th></tr>
         </thead>
         <tbody>
-          {sent.repositories.map((repo, index) => {
-            const notes = [
-              ...(repo.notLookedAt !== null ? [`Its jobs are not being looked at: ${NOT_LOOKED_AT[repo.notLookedAt]}. What is waiting there is not known.`] : []),
-              ...repo.noHostOffers.map((labels) => `A job waits for labels no host offers: ${labels.join(', ')}.`),
-              // A repository that is not looked at at all has said the stronger thing already.
-              ...(repo.behind && repo.notLookedAt === null ? ['Its jobs have not all been looked at lately: these figures may be short.'] : []),
-            ]
-            return (
-              <tr key={repo.id} className={repo.notLookedAt !== null ? 'src-row src-row-quiet' : 'src-row'}>
-                <th scope="row" className="mono" title={repo.fullName}>{full ? repo.fullName : repo.fullName.split('/')[1]}</th>
-                <td data-label="Waiting" className={repo.waiting ? 'src-waiting' : 'src-none'}>
-                  {repo.waiting === null ? 'not looked at' : repo.waiting === 0 ? 'none' : `${repo.waiting}${repo.oldestWaitingSince !== null ? ` · oldest ${ago(repo.oldestWaitingSince, now)}` : ''}`}
-                </td>
-                <td data-label="Running" className={repo.running.length ? undefined : 'src-none'}>
-                  {repo.running.length === 0 ? 'none' : repo.running.map((job) => `${ago(job.since, now)} on ${job.hostName}`).join(', ')}
-                </td>
-                <td data-label="Today" className={repo.servedToday.jobs ? undefined : 'src-none'}>
-                  {repo.servedToday.jobs === 0 ? 'none yet' : `${count(repo.servedToday.jobs, 'job')} · ${repo.servedToday.minutes} min`}
-                </td>
-                <td data-label="Runners" className={group ? 'src-none' : undefined}>{group ? 'the group’s' : `${runners}${where}`}</td>
-                {notes.length > 0 && (
-                  // The same reason for the next repository of a group is said once: "as above".
-                  <td className="src-note">{index > 0 && sent.repositories[index - 1]!.notLookedAt !== null && sent.repositories[index - 1]!.notLookedAt === repo.notLookedAt && notes.length === 1 ? 'Not looked at either, for the same reason.' : notes.join(' ')}</td>
-                )}
-              </tr>
-            )
+          {places.flatMap(({ target, sent }) => {
+            const group = target.kind === 'organization'
+            const where = sent.hosts.length > 0 ? ` on ${sent.hosts.map((host) => host.name).join(', ')}` : ''
+            return sent.repositories.map((repo, index) => {
+              if (notable && !wantsALook(repo)) return null
+              const notes = [
+                ...(repo.notLookedAt !== null ? [`Its jobs are not being looked at: ${NOT_LOOKED_AT[repo.notLookedAt]}. What is waiting there is not known.`] : []),
+                ...repo.noHostOffers.map((labels) => `A job waits for labels no host offers: ${labels.join(', ')}.`),
+                // A repository that is not looked at at all has said the stronger thing already.
+                ...(repo.behind && repo.notLookedAt === null ? ['Its jobs have not all been looked at lately: these figures may be short.'] : []),
+              ]
+              const served = servedToday(repo.servedLately, now)
+              const before = sent.repositories[index - 1]
+              return (
+                <tr key={repo.id} className={repo.notLookedAt !== null ? 'src-row src-row-quiet' : 'src-row'}>
+                  <th scope="row" title={repo.fullName}>
+                    <span className="mono">{full ? repo.fullName : repo.fullName.split('/')[1]}</span>
+                    {ways && <span className="src-way"> {wayIn(target)}</span>}
+                  </th>
+                  <td data-label="Waiting" className={repo.waiting ? 'src-waiting' : 'src-none'}>
+                    {repo.waiting === null ? 'not looked at' : repo.waiting === 0 ? 'none' : `${repo.waiting}${repo.oldestWaitingSince !== null ? ` · oldest ${ago(repo.oldestWaitingSince, now)}` : ''}`}
+                  </td>
+                  <td data-label="Running" className={repo.running.length ? undefined : 'src-none'}>
+                    {repo.running.length === 0 ? 'none' : repo.running.map((job) => `${ago(job.since, now)} on ${job.hostName}`).join(', ')}
+                  </td>
+                  <td data-label="Today" className={served.jobs ? undefined : 'src-none'}>
+                    {served.jobs === 0 ? 'none yet' : `${count(served.jobs, 'job')} · ${served.minutes} min`}
+                  </td>
+                  <td data-label="Runners" className={group ? 'src-none' : undefined}>{group ? 'the group’s' : `${runnersText(sent.runners)}${where}`}</td>
+                  {notes.length > 0 && (
+                    // The same reason for the next repository of a group is said once.
+                    <td className="src-note">{before && before.notLookedAt !== null && before.notLookedAt === repo.notLookedAt && notes.length === 1 ? 'Not looked at either, for the same reason.' : notes.join(' ')}</td>
+                  )}
+                </tr>
+              )
+            })
           })}
         </tbody>
       </table>
+      {quiet > 0 && <p className="src-group src-quiet">{count(quiet, 'other repository', 'other repositories')} with nothing waiting: open {account} to see {quiet === 1 ? 'it' : 'them'}.</p>}
     </>
+  )
+}
+
+/** What a folded line says of its repositories: how many, and what is waiting and running in them. */
+function Counts({ places }: { places: Place[] }) {
+  const repositories = places.flatMap(({ sent }) => sent.repositories)
+  const waiting = repositories.reduce((sum, repo) => sum + (repo.waiting ?? 0), 0)
+  const running = repositories.reduce((sum, repo) => sum + repo.running.length, 0)
+  return (
+    <span className="src-how src-counts">
+      {count(repositories.length, 'repository', 'repositories')}
+      {waiting > 0 && <> · <strong className="src-waiting">{waiting} waiting</strong></>}
+      {running > 0 && <> · {running} running</>}
+    </span>
   )
 }
 
@@ -151,10 +187,16 @@ function Repositories({ target, sent, full, now }: { target: TargetView; sent: L
  * One place runners are registered for an account — its runner group, or one repository: a row that says whose it
  * is, how it reaches the pool and whether it needs a look; beneath it, its repositories; opened, what may be done.
  */
-function TargetRow({ target, sender, sent, full, granted, onChoose, request, linking }: {
+function TargetRow({ target, sender, sent, full, granted, onChoose, request, linking, inside }: {
   target: TargetView; sender: LandscapeSender | null; sent: LandscapeTarget | null; full: boolean; granted: boolean; onChoose: () => void; request: typeof apiFetch; linking: Linking
+  /** It is one of several places of its account: the account's block has the heading and the table, and this row names the place. */
+  inside: boolean
 }) {
   const { apply, snapshot } = useAppState()
+  const narrow = useNarrow()
+  // On a phone a block is one line until it is opened; before that, only its repositories that want a look are shown.
+  const [open, setOpen] = useState(target.attention)
+  const wants = sent?.repositories.some(wantsALook) ?? false
   const [min, setMin] = useState(String(target.min))
   const [max, setMax] = useState(target.max === null ? '' : String(target.max))
   const [error, setError] = useState<string | null>(null)
@@ -189,21 +231,23 @@ function TargetRow({ target, sender, sent, full, granted, onChoose, request, lin
   const repository = target.repositories[0]?.fullName ?? 'it'
   const leaving = target.state === 'removing'
   const mark = (on: boolean) => linking.onMark?.(on ? target.id : null)
+  // What this place is called inside its account's block: its repository, or its runner group.
+  const place = target.kind === 'organization' ? 'runner group' : (target.repositories[0]?.fullName ?? target.was?.repository ?? 'repository').split('/')[1] ?? 'repository'
   return (
     <div
       id={`target-${target.id}`}
       className={`src-block ${linking.marked === target.id ? 'is-marked' : ''}`}
       onMouseEnter={() => mark(true)} onMouseLeave={() => mark(false)} onFocus={() => mark(true)} onBlur={() => mark(false)}
     >
-    <details className="host-card" open={target.attention || undefined}>
-      <summary className="src-head" aria-label={`${target.account}, ${target.label}`}>
+    <details className="host-card" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className={`src-head ${inside ? 'src-head-inside' : ''}`} aria-label={inside ? `${target.account}, ${place}, ${target.label}` : `${target.account}, ${target.label}`}>
         <span className="host-caret" aria-hidden="true" />
-        <h3 className="host-name">{target.account}</h3>
-        <span className="src-how">
-          {howReached(target, sender)}
+        {inside ? <span className="host-name mono">{place}</span> : <h3 className="host-name">{target.account}</h3>}
+        {narrow && !inside && sent ? <Counts places={[{ target, sent }]} /> : <span className="src-how">
+          {inside ? wayIn(target) : howReached(target, sender)}
           {target.through && <span className="tag tag-plain target-through" title={target.through.line}>App on {target.through.account}</span>}
           {target.repositories.length === 0 && target.was && <> · was <span className="mono">{target.was.repository}</span></>}
-        </span>
+        </span>}
         <span className="src-state">
           <span className={`status ${TONE[target.state] ?? 'status-danger'}`}>{target.label}</span>
           {target.attention && <span className="host-attention host-attention-danger">needs a look</span>}
@@ -272,7 +316,42 @@ function TargetRow({ target, sender, sent, full, granted, onChoose, request, lin
         </More>
       </div>
     </details>
-    {sent && sent.repositories.length > 0 && <Repositories target={target} sent={sent} full={full} now={snapshot?.landscape?.at ?? Date.now()} />}
+    {!inside && sent && sent.repositories.length > 0 && (!narrow || open || wants) && <Repositories account={target.account} places={[{ target, sent }]} full={full} now={snapshot?.landscape?.at ?? Date.now()} notable={narrow && !open} />}
+    </div>
+  )
+}
+
+/**
+ * An account that reaches the pool in several places — repositories each on their own, or a runner group and a
+ * repository beside it: one block, named once, with all its repositories in one table and each place beneath.
+ */
+function AccountBlock({ targets, sender, now, marked, children }: { targets: TargetView[]; sender: LandscapeSender | null; now: number; marked: string | null; children: ReactNode }) {
+  const narrow = useNarrow()
+  const places: Place[] = targets.flatMap((target) => {
+    const sent = sender?.targets.find((entry) => entry.id === target.id)
+    return sent && sent.repositories.length > 0 ? [{ target, sent }] : []
+  })
+  const attention = targets.some((target) => target.attention)
+  const [open, setOpen] = useState(!narrow || attention)
+  const wants = places.some(({ sent }) => sent.repositories.some(wantsALook))
+  const first = targets[0]!
+  const who = first.accountType === 'Organization' || targets.some((target) => target.kind === 'organization') ? 'organization' : first.accountType === 'User' ? 'personal account' : null
+  const ways = [...new Set(targets.filter((target) => target.repositories.length > 0).map((target) => (target.kind === 'organization' ? wayIn(target) : 'on their own')))]
+  const how = [who, ways.length === 1 && ways[0] === 'on their own' ? 'each repository on its own' : ways.length > 0 ? `in ${count(ways.length, 'way')}` : null, sender?.app.slug ? `App ${sender.app.slug}` : null].filter(Boolean).join(' · ')
+  return (
+    <div className={`src-block src-account ${targets.some((target) => target.id === marked) ? 'is-marked' : ''}`}>
+      <details open={open} onToggle={(event) => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open) }}>
+        <summary className="src-head" aria-label={`${first.account}, ${count(places.length, 'place')}`}>
+          <span className="host-caret" aria-hidden="true" />
+          <h3 className="host-name">{first.account}</h3>
+          {narrow ? <Counts places={places} /> : <span className="src-how">{how}</span>}
+          <span className="src-state">{attention && <span className="host-attention host-attention-danger">needs a look</span>}</span>
+        </summary>
+        {places.length > 0 && <Repositories account={first.account} places={places} full={false} now={now} />}
+        <div className="src-places">{children}</div>
+      </details>
+      {/* Folded on a phone: what wants a look is still shown. */}
+      {!open && wants && <Repositories account={first.account} places={places} full={false} now={now} notable />}
     </div>
   )
 }
@@ -292,6 +371,13 @@ export default function TargetList({ request = apiFetch, ...linking }: { request
   const granted = (target: TargetView) => targets.some((other) => same(other.account, target.account) && other.fallback === 'permission_missing')
   const senderOf = (target: TargetView) => senders.find((sender) => sender.targets.some((entry) => entry.id === target.id)) ?? null
   const shown = targets.filter((target) => !linking.only || linking.only.has(target.id))
+  // One block per account, in the order its first place was added: an organization served repository by repository is one block.
+  const accountsShown: TargetView[][] = []
+  for (const target of shown) {
+    const mine = accountsShown.find((group) => same(group[0]!.account, target.account))
+    if (mine) mine.push(target)
+    else accountsShown.push([target])
+  }
   const idle = snapshot.landscape?.nothingServed ?? []
   const add = <button type="button" className={`button ${repositories === 0 ? 'button-primary' : 'button-secondary'}`} onClick={() => setChoosing(true)}>Add repositories</button>
 
@@ -333,14 +419,19 @@ export default function TargetList({ request = apiFetch, ...linking }: { request
             <span>Served today</span>
             <span>Runners now</span>
           </div>
-          {shown.map((target) => {
-            const sender = senderOf(target)
-            return (
-              <TargetRow
-                key={`${target.id}:${target.min}:${target.max}`} target={target} sender={sender} sent={sender?.targets.find((entry) => entry.id === target.id) ?? null}
-                full={repositories === 1} granted={granted(target)} request={request} onChoose={() => setChoosing(true)} linking={linking}
-              />
-            )
+          {accountsShown.map((mine) => {
+            const row = (target: TargetView, inside: boolean) => {
+              const sender = senderOf(target)
+              return (
+                <TargetRow
+                  key={`${target.id}:${target.min}:${target.max}`} target={target} sender={sender} sent={sender?.targets.find((entry) => entry.id === target.id) ?? null}
+                  full={repositories === 1} granted={granted(target)} request={request} onChoose={() => setChoosing(true)} linking={linking} inside={inside}
+                />
+              )
+            }
+            // One place: the row is the account's block, as it always was.
+            if (mine.length === 1) return row(mine[0]!, false)
+            return <AccountBlock key={mine[0]!.account.toLowerCase()} targets={mine} sender={senderOf(mine.find((target) => target.repositories.length > 0) ?? mine[0]!)} now={snapshot.landscape?.at ?? Date.now()} marked={linking.marked ?? null}>{mine.map((target) => row(target, true))}</AccountBlock>
           })}
         </div>
       )}
