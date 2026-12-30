@@ -138,7 +138,7 @@ describe("the switch-back time", () => {
     expect(h.github.variable()).not.toBeNull();
   });
 
-  test("with no switch-back time, a warning appears once the state has lasted 24 hours, also for a value set outside", async () => {
+  test("with no switch-back time, a warning appears once the state has lasted 24 hours", async () => {
     const { h } = await on(null);
     await run(h, 23 * HOUR, MIN);
     expect(await codes(h)).not.toContain("on_without_switch_back");
@@ -147,7 +147,10 @@ describe("the switch-back time", () => {
     // Setting a time takes the warning away.
     expect((await h.operator("PUT", "/api/cloud/switch-back", { afterMinutes: 10 })).status).toBe(200);
     expect(await codes(h)).not.toContain("on_without_switch_back");
+  });
 
+  // A day of ticks of its own, so a test of its own.
+  test("the same warning appears for a value set outside", async () => {
     const other = await cloudHarness();
     other.github.changeOutside(VARIABLE, '["set","outside"]');
     await run(other, 25 * HOUR, MIN);
