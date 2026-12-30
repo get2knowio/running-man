@@ -1,6 +1,6 @@
 # Contract: Operator API (`/api/*`, `/auth/*`, `/github-app/*`)
 
-All routes here require an authenticated operator ([env.md](./env.md): forward-auth identity, optional shared secret). Unauthenticated: `401 {"error":"Unauthorized"}` for `/api/*`, redirect to `/login` otherwise. State-changing routes are `POST`/`PUT`/`DELETE` with JSON bodies and require `Content-Type: application/json` (cross-site form posts are rejected). Errors: `{ "error": "<code>", "message": "<human text>" }`.
+All routes here require an authenticated operator ([env.md](./env.md): forward-auth identity, optional shared secret). Unauthenticated: `401 {"error":"Unauthorized","code":"signed_out"}` for `/api/*` (never a redirect), redirect to `/login` otherwise. State-changing routes are `POST`/`PUT`/`DELETE` with JSON bodies and require `Content-Type: application/json` (cross-site form posts are rejected). Errors: `{ "error": "<code>", "message": "<human text>" }`.
 
 | Method & path | Purpose | Success | Notable errors |
 | --- | --- | --- | --- |

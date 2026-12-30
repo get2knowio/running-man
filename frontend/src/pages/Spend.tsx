@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { SpendView } from '../../../shared/cloud-view'
 import { countedText, incompleteLines } from '../components/cloudText'
-import { errorText } from '../api/client'
+import { errorText, isConnectionProblem } from '../api/client'
+import { usePolling } from '../api/poll'
 import { cloudApi, isSpendView, type CloudApi } from '../api/cloud'
 import { formatTime } from '../components/format'
 import { BASIS, formatMoney } from '../components/money'
@@ -25,21 +26,21 @@ export default function Spend({ api = cloudApi }: { api?: CloudApi }) {
   // A new reading or a crossed threshold moves the summary on the snapshot: load again then.
   const stamp = JSON.stringify(snapshot?.cloud?.spend ?? null)
 
-  useEffect(() => {
-    let current = true
-    api
-      .getSpend(period)
-      .then((loaded) => {
-        if (current && isSpendView(loaded)) {
+  usePolling(
+    ({ signal }) =>
+      api.getSpend(period).then(
+        (loaded) => {
+          if (signal.aborted || !isSpendView(loaded)) return
           setView(loaded)
           setError(null)
+        },
+        (e) => {
+          if (!signal.aborted && !isConnectionProblem(e)) setError(errorText(e))
+          throw e
         }
-      })
-      .catch((e) => current && setError(errorText(e)))
-    return () => {
-      current = false
-    }
-  }, [api, period, stamp])
+      ),
+    [api, period, stamp]
+  )
 
   async function readNow() {
     setBusy(true)

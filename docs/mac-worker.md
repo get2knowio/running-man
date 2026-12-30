@@ -39,6 +39,19 @@ work as on Linux ([Linux guide](./linux-worker.md#update)), without `sudo`.
 
 The numbered sections below are the same thing by hand.
 
+**By hand, nothing limits a runner's CPUs or memory until you say so.** Without
+`resources`, a job sees every CPU of the engine, and a tool that sizes itself
+from the CPU count starts that many workers — ten on an engine with ten CPUs,
+in every runner at once. Set it once on this Mac, after pairing:
+
+```sh
+running-man-worker resources --cpus 4 --memory 8g     # for each runner
+running-man-worker resources                          # show what is set: "no CPU limit" means none
+```
+
+The one command above proposes and sets both for you. More:
+[CPU, memory and processes](#cpu-memory-and-processes).
+
 ## Prerequisites
 
 - An Apple Silicon Mac, awake and logged in while it should take work.
@@ -225,9 +238,42 @@ anyway, from the same `docker image inspect`: no extra container, no extra
 command. A worker before 0.6.1 does not send it, and the card says "not
 reported".
 
+### The runner's home directory
+
+GitHub's runner image leaves the runner's home, `/home/runner`, writable by
+everyone (its Dockerfile runs `chmod 777 /home/runner`). The Actions work and
+temp folders are below it, and so is `~/.cache`. Some tools refuse to keep a
+cache below a directory that others may write to — jsii, used by the AWS CDK's
+Python bindings, stops with "other users may be able to modify it … has a parent
+directory /home/runner that is writable by group or others (mode 0777)" — so a
+job that passes on a hosted runner failed here.
+
+The worker starts every runner container with a small fixed script that, before
+the runner program, takes that write permission away from group and others
+(`chmod go-w`: `0777` becomes `0755`) and then starts `/home/runner/run.sh` in
+its own place. Reading and entering the directory stay as they were. The image
+does not say why it sets `777`; the likely reason is an orchestrator that runs
+the container as a user id of its own choosing. Running Man runs the image as
+the image's own user, who owns that directory, so it is not needed. It needs no
+capability and no privilege, so it is the same with hardening on or off, with or
+without limits, on a Mac and on Linux. A job step that wants the old mode can
+still run `chmod 777 "$HOME"`.
+
+An image whose user does not own its home cannot change it. Its runner is
+started all the same, as before; the container writes one line on its standard
+error, and when the runner has ended the worker's log says
+`Note: in the container of <name>, /home/runner was writable by group or others
+and could not be changed`. A home that is already closed is left alone.
+
+This was run on a real engine (Docker 29 on Linux x64, GitHub's image with
+runner 2.339.1) with a stand-in for the runner program: `777` before, `755`
+after under `--cap-drop ALL --security-opt no-new-privileges`, and `sudo` still
+working with hardening off. It has not been run with a real job.
+
 ### CPU, memory and processes
 
-Nothing is limited until you say so:
+Nothing is limited until you say so — and until then a job sees every CPU of
+the engine:
 
 ```sh
 running-man-worker resources                          # show them
@@ -360,7 +406,9 @@ others, is picked up.
 - A locally built runner image that is not published anywhere works: the worker
   pulls an image only when it is absent, or present for another platform.
 - The image must hold the Actions runner at `/home/runner`, as GitHub's own
-  image does. The worker starts `/home/runner/run.sh` as the entrypoint and
+  image does, and a `/bin/sh`. The worker starts `/bin/sh` as the entrypoint
+  with a fixed script that ends in `exec /home/runner/run.sh`
+  ([the runner's home directory](#the-runners-home-directory)), and
   passes the one-job configuration in the container's environment, so an
   entrypoint the image defines for itself is not run, and whatever it set up
   (an environment variable, for instance) has to come from the image or the
@@ -493,9 +541,23 @@ docker run --rm --name <name> --platform linux/arm64
   --security-opt no-new-privileges --cap-drop ALL
   --cpus 4 --cpuset-cpus 0-3
   --memory 8589934592 --memory-swap 8589934592
-  --entrypoint /home/runner/run.sh
+  --entrypoint /bin/sh
   -e ACTIONS_RUNNER_INPUT_JITCONFIG <image id>
+  -c '<fixed script>' /home/runner
 ```
+
+The fixed script is the same bytes for every runner and holds nothing of the
+server or the job; the home is its one argument:
+
+```sh
+case $(ls -ld "$0/." 2>/dev/null) in ?????w*|????????w*) chmod go-w "$0" 2>/dev/null; case $(ls -ld "$0/." 2>/dev/null) in ?????w*|????????w*) echo "running-man: home-writable: $0 is writable by group or others and could not be changed" >&2;; esac;; esac; exec "$0/run.sh"
+```
+
+It closes [the runner's home directory](#the-runners-home-directory) to group
+and others if it is open, and then becomes the runner's own script (`exec`), so
+that script is the container's first process, as when it was the entrypoint
+itself. The image already had to have a `/bin/sh`: the check of the runner
+program runs there.
 
 No host paths or sockets are mounted and nothing is privileged. The runner's
 one-job configuration is passed to the container in its

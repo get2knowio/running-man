@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { endsWithoutStatus, isEngineKind } from '../../../shared/offerings'
 import { useParams } from 'react-router-dom'
 import type { RunnerRecord as Record_ } from '../../../shared/snapshot'
 import { titleOfCheck } from '../../../shared/verification'
-import { apiFetch, errorText } from '../api/client'
+import { apiFetch, errorText, isConnectionProblem } from '../api/client'
+import { usePolling } from '../api/poll'
 import { formatTime } from '../components/format'
 import Interruption from '../components/Interruption'
 import JobResult from '../components/JobResult'
@@ -26,13 +27,17 @@ export default function RunnerRecord() {
   const live = [...(snapshot?.runners ?? []), ...(snapshot?.recentRunners ?? [])].find((runner) => runner.id === id)
   const version = live?.updatedAt
 
-  useEffect(() => {
-    let cancelled = false
-    apiFetch<Record_>(`/api/runners/${id}`)
-      .then((value) => { if (!cancelled) setRecord(value) })
-      .catch((e) => { if (!cancelled) setError(errorText(e)) })
-    return () => { cancelled = true }
-  }, [id, version, retries])
+  usePolling(
+    ({ signal }) =>
+      apiFetch<Record_>(`/api/runners/${id}`).then(
+        (value) => { if (!signal.aborted) setRecord(value) },
+        (e) => {
+          if (!signal.aborted && !isConnectionProblem(e)) setError(errorText(e))
+          throw e
+        }
+      ),
+    [id, version, retries]
+  )
 
   const runner = record?.runner
   const left = runner ? cleanupLeft(runner) : []
