@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import type { LandscapeSender, LandscapeTarget, Snapshot, TargetView } from '../../../shared/snapshot'
+import type { LandscapeSender, LandscapeTarget, ScaleSetView, Snapshot, TargetView } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
 import { NOT_LOOKED_AT } from './cloudText'
@@ -101,6 +101,18 @@ export interface Linking {
 /** One place of an account with what the landscape says of it. */
 interface Place { target: TargetView; sent: LandscapeTarget }
 
+/** A scale-set place in one phrase: how it stands to the free slots, its runners, and jobs given to it with no runner. */
+function scaleSetText(set: ScaleSetView): string {
+  const state = set.state === 'listening' ? (set.offer.line ?? 'listening') : set.state.replaceAll('_', ' ')
+  const runners = set.runners.busy + set.runners.idle + set.runners.starting
+  return [
+    state,
+    runners > 0 ? `${set.runners.busy} busy${set.runners.starting > 0 ? ` · ${set.runners.starting} starting` : ''}${set.runners.idle > 0 ? ` · ${set.runners.idle} idle` : ''}` : null,
+    // One job that waits is what the state already says; more than one is said.
+    set.jobs.waiting > (set.offer.state === 'owed' ? 1 : 0) ? `${count(set.jobs.waiting, 'job')} given to it without a runner` : null,
+  ].filter(Boolean).join(' · ')
+}
+
 /**
  * The repositories of one account, each with what is waiting, running and served, as a table. A runner group's
  * runners are said once, above; where the account's places differ, each repository names its own way in.
@@ -110,6 +122,7 @@ function Repositories({ account, places, full, now, notable = false }: {
   /** A folded block on a phone: only the repositories that want a look, and how many others there are. */
   notable?: boolean
 }) {
+  const sets = useAppState().snapshot?.scaleSets ?? []
   const quiet = notable ? places.reduce((sum, { sent }) => sum + sent.repositories.filter((repo) => !wantsALook(repo)).length, 0) : 0
   const ways = new Set(places.map(({ target }) => wayIn(target))).size > 1
   return (
@@ -118,6 +131,12 @@ function Repositories({ account, places, full, now, notable = false }: {
         <p key={target.id} className="src-group">
           The group’s runners, shared by its {count(sent.repositories.length, 'repository', 'repositories')}: <strong>{runnersText(sent.runners)}</strong>
           {sent.hosts.length > 0 ? ` on ${sent.hosts.map((host) => host.name).join(', ')}` : ''}
+        </p>
+      ))}
+      {/* A scale set is another way in for the same repositories: said like the group's runners, one line each. */}
+      {!notable && places.flatMap(({ target }) => sets.filter((set) => set.targetId === target.id)).map((set) => (
+        <p key={set.id} className="src-group">
+          Scale set <a className="mono" href={`#scale-set-${set.id}`}>{set.runsOn}</a>, for jobs that name it: <strong>{scaleSetText(set)}</strong>
         </p>
       ))}
       <table className="src-table" aria-label={`Repositories of ${account}`}>

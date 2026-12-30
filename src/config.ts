@@ -64,6 +64,21 @@ export interface ScaleSetConfig {
    * seconds and, after its third assignment, leaves it assigned (as reported on 2026-12-30; not verified by us).
    */
   assignedNoticeMs: number;
+  /**
+   * How a free slot is offered when several organizations' scale sets of one kind could use it (slice B2).
+   * `one_at_a_time`, the default, is the owner's decision of 2026-12-30: a free slot is never promised to two
+   * organizations at once. The other three are the rules weighed before it, kept for a measurement that changes the picture.
+   */
+  offer: "one_at_a_time" | "all" | "turns" | "all_then_turns";
+  /** How long one organization holds a free slot nobody uses before it passes to the next, in milliseconds. */
+  offerTurnMs: number;
+  /**
+   * Whether a job GitHub gave on the slot its scale set's last job ended on gives way, once, to an organization that
+   * has not been served since. `never`, the default: an assigned job is always started first, and a busy organization
+   * keeps its slots while it has jobs queued. `in_turn`: no organization is starved, at the price of a job sitting
+   * assigned without a runner. Not measured: whether a job taken back meanwhile is held by a capacity of 0.
+   */
+  yieldInTurn: boolean;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -101,7 +116,16 @@ function scaleSetConfig(env: Env): ScaleSetConfig {
   }
   const claim = env.SCALE_SET_CLAIM_AFTER_TAKE_BACK?.trim() || "refuse";
   if (claim !== "refuse" && claim !== "register") throw new ConfigError("SCALE_SET_CLAIM_AFTER_TAKE_BACK must be refuse or register.");
+  const offer = env.SCALE_SET_OFFER?.trim() || "one_at_a_time";
+  if (offer !== "one_at_a_time" && offer !== "all" && offer !== "turns" && offer !== "all_then_turns") throw new ConfigError("SCALE_SET_OFFER must be one_at_a_time, all, turns or all_then_turns.");
+  const giveWay = env.SCALE_SET_YIELD?.trim() || "never";
+  if (giveWay !== "never" && giveWay !== "in_turn") throw new ConfigError("SCALE_SET_YIELD must be never or in_turn.");
+  const offerTurnMs = seconds(env, "SCALE_SET_OFFER_TURN_SECONDS", 10, 600);
+  if (offerTurnMs < 1000) throw new ConfigError("SCALE_SET_OFFER_TURN_SECONDS must be a whole number of seconds from 1 to 600.");
   return {
+    offer,
+    offerTurnMs,
+    yieldInTurn: giveWay === "in_turn",
     enabled: env.SCALE_SETS === "true",
     namePrefix,
     idleWithdrawMs: seconds(env, "SCALE_SET_IDLE_WITHDRAW_SECONDS", 120, 3600),

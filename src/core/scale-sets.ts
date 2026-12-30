@@ -226,11 +226,6 @@ async function groupIdOf(core: Core, place: ScaleSetPlace, target: Target): Prom
 export interface CreateOptions {
   /** A kind no paired host has ever offered. */
   confirm?: boolean;
-  /**
-   * Slice B1 refuses a scale set of a kind another organization already has one of, because how a free slot is
-   * offered to several accounts is not decided. Tests of what several would do pass `true`; no route does.
-   */
-  allowSecondOfKind?: boolean;
 }
 
 /**
@@ -248,13 +243,6 @@ export async function createScaleSet(core: Core, targetId: string, kind: unknown
   const all = listScaleSets(core.db);
   if (all.some((set) => set.targetId === target.id && set.offering === key)) throw new AppError(409, "exists", `${target.account} already has a scale set for ${key}.`);
   if (all.length >= SCALE_SET_CEILING) throw new AppError(409, "ceiling", `This release holds at most ${SCALE_SET_CEILING} scale sets.`);
-  if (!options.allowSecondOfKind && all.some((set) => set.offering === key)) {
-    throw new AppError(
-      409,
-      "second_of_kind",
-      `Another organization already has a scale set for ${key}. This release serves one organization per kind through a scale set: how a free slot is offered to several is not decided yet.`
-    );
-  }
   const hosts = listActiveHosts(core.db);
   const label = hosts.find((host) => [host.deploymentLabel, ...host.extraLabels].some((own) => own.toLowerCase() === name.toLowerCase()));
   if (label) throw new AppError(409, "name_is_host_label", `${name} is a label of the host ${label.name}. A job naming it could not be told from a job for that host.`);
@@ -331,7 +319,7 @@ export async function settleRemoval(core: Core, set: ScaleSet): Promise<boolean>
   const now = core.clock.now();
   updateScaleSet(core.db, set.id, { removedAt: now, sessionId: null, sessionSince: null });
   appendScaleSetEvent(core.db, set.id, "removed", now);
-  for (const kept of [core.scaleSets.held, core.scaleSets.capacity, core.scaleSets.offered, core.scaleSets.waitingBecause, core.scaleSets.guards, core.scaleSets.startTrouble]) kept.delete(set.id);
+  for (const kept of [core.scaleSets.held, core.scaleSets.capacity, core.scaleSets.offered, core.scaleSets.waitingBecause, core.scaleSets.offerState, core.scaleSets.sharedWith, core.scaleSets.guards, core.scaleSets.startTrouble]) kept.delete(set.id);
   core.log.info("scale_set_removed", { scaleSetId: set.id });
   core.bus.publish();
   return true;

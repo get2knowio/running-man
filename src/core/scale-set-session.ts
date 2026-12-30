@@ -11,6 +11,7 @@
  *
  * EXPERIMENTAL: built against a stand-in, not validated live.
  */
+import { OFFER_HANDOVER_MS } from "./scale-set-promise";
 import type { JobMessage, ScaleSetMessage, ScaleSetStatistics } from "../../shared/scale-set-wire";
 import { getRunner, updateRunner } from "../db/runners";
 import {
@@ -419,8 +420,16 @@ async function turn(core: Core, set: ScaleSet, held: ScaleSetHeld): Promise<Step
   const current = getScaleSet(core.db, set.id)!;
   const capacity = capacityToReport(core, current);
   if (current.capacityReported !== capacity) {
+    const lowered = current.capacityReported !== null && capacity < current.capacityReported;
+    // A lower number: what it replaces counts as standing a moment longer (`standingCapacity`), and the pool is
+    // planned again, because a slot this scale set no longer has on offer may now be another's.
+    if (lowered) {
+      held.loweredFrom = Math.max(current.capacityReported!, held.loweredFrom != null && held.loweredAt !== undefined && core.clock.now() - held.loweredAt < OFFER_HANDOVER_MS ? held.loweredFrom : 0);
+      held.loweredAt = core.clock.now();
+    }
     updateScaleSet(core.db, set.id, { capacityReported: capacity, capacityReportedAt: core.clock.now() });
     core.bus.publish();
+    if (lowered) core.kick();
   }
   const poll = new AbortController();
   held.poll = poll;

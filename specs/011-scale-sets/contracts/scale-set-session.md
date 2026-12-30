@@ -83,7 +83,7 @@ Words, per scale set: **assigned** = GitHub's last `totalAssignedJobs` (jobs wai
 
 **An announced job** (`JobAvailable`; not seen on github.com in either live run): its request id is taken with `acquireJobs` at once, as GitHub's own listener does, provided its repository is served. From then on it is an assigned job: it shows in the totals, and nothing else in this contract treats it differently. No acquire call is ever made for a job that arrived assigned.
 
-**How free slots are offered to several scale sets of one kind** is the `offer` input of `planScaleSets`: `"all"`, `"turns"` or `"all_then_turns"` (research.md R23.3). It is a server setting, not a constant, and **its default is the owner's decision** (plan.md decision 3; the numbers are reported and the recommendation is in research.md R25.7 — a rule none of the three is). With one scale set of a kind the three are the same, and a second of a kind is refused until then.
+**How free slots are offered to several scale sets of one kind** is the `offer` input of `planScaleSets`: `"one_at_a_time"` (the default; the owner's decision of 2026-12-30: never one free slot to two organizations), or `"all"`, `"turns"`, `"all_then_turns"` (research.md R23.3, kept as tested alternatives). It is the server setting `SCALE_SET_OFFER`. The rule works on what GitHub was last sent (`reported`), not on what was planned: Σ max(0, reported − live) over the scale sets of a kind never exceeds the free slots; a handover lowers one number before it raises another; an organization with a job assigned and no runner is started for before anything is offered (research.md R26). With one scale set of a kind the four are the same.
 
 ## 5. `record(message)` — idempotent by the message's job id and the message's type
 

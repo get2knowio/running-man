@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { openDatabase } from "./schema";
 import {
+  accountMaximum,
   appendScaleSetEvent,
+  lastTakenBackAt,
+  setAccountMaximum,
   closeAsGone,
   getScaleSet,
   getScaleSetJob,
@@ -221,5 +224,35 @@ describe("the job record", () => {
     const indexes = db.query<{ sql: string | null }, []>("SELECT sql FROM sqlite_master WHERE tbl_name = 'scale_set_jobs'").all().map((row) => row.sql ?? "");
     expect(indexes.filter((sql) => /INDEX/.test(sql) && /request_id/.test(sql))).toEqual([]);
     expect(indexes.join("\n")).toContain("PRIMARY KEY (scale_set_id, message_job_id)");
+  });
+});
+
+describe("sharing slots (slice B2)", () => {
+  test("whose turn it was is kept: since when it holds the offer, and when its last turn began", () => {
+    const { db, make } = fresh();
+    const set = make("tgt_a");
+    expect(getScaleSet(db, set.id)).toMatchObject({ offeredSince: null, lastOfferedAt: null });
+    updateScaleSet(db, set.id, { offeredSince: T0 + 5, lastOfferedAt: T0 + 5 });
+    updateScaleSet(db, set.id, { offeredSince: null });
+    expect(getScaleSet(db, set.id)).toMatchObject({ offeredSince: null, lastOfferedAt: T0 + 5 });
+  });
+
+  test("an account's maximum is on its installation: none until set, and false for an installation nobody accepted", () => {
+    const { db } = fresh();
+    db.run("INSERT INTO github_installations (id, account_login, account_type, accepted_at, accepted_by) VALUES (20, 'acme', 'Organization', 0, 't')");
+    expect(accountMaximum(db, 20)).toBeNull();
+    expect(setAccountMaximum(db, 20, 3)).toBe(true);
+    expect(accountMaximum(db, 20)).toBe(3);
+    expect(setAccountMaximum(db, 20, null)).toBe(true);
+    expect(accountMaximum(db, 20)).toBeNull();
+    expect(setAccountMaximum(db, 99, 3)).toBe(false);
+    // The schema itself refuses what the route refuses.
+    for (const bad of [0, 65]) expect(() => setAccountMaximum(db, 20, bad)).toThrow();
+  });
+
+  test("when a job was last taken back and not given again: none while every job is assigned, running or ended", () => {
+    const { db, make } = fresh();
+    const set = make("tgt_a");
+    expect(lastTakenBackAt(db, set.id)).toBeNull();
   });
 });

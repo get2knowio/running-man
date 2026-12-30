@@ -1,5 +1,6 @@
 /** Everything the use-cases need, injected. */
 import type { Database } from "bun:sqlite";
+import type { OfferState } from "../../shared/scale-plan";
 import type { HeartbeatReason } from "../../shared/heartbeat";
 import type { CountingMemory } from "../../shared/spend";
 import type { Clock } from "../clock";
@@ -55,6 +56,9 @@ export interface ScaleSetHeld {
   renewedAt: number;
   /** A step is under way: a loop is never concurrent with itself. */
   stepping: boolean;
+  /** The capacity the last poll replaced with a lower one, and when: it counts as still standing for a short while. */
+  loweredFrom?: number | null;
+  loweredAt?: number;
 }
 
 /** What one host offering could still start, as its capacity step last found it. */
@@ -80,6 +84,11 @@ export interface ScaleSetRuntime {
   capacity: Map<string, number>;
   offered: Map<string, number>;
   waitingBecause: Map<string, string | null>;
+  /** Per scale set: what it is to the free slots now, and how many other organizations share them with it. */
+  offerState: Map<string, OfferState | null>;
+  sharedWith: Map<string, number>;
+  /** Scale sets whose assigned job is giving way to another's turn (`SCALE_SET_YIELD=in_turn`). */
+  yielding: Set<string>;
   /**
    * Per scale set: the id of the session this process last opened. A remembered id that is another one was written
    * by another process using the same data after this one opened its own: it is not this process's to close.
@@ -99,6 +108,9 @@ export const freshScaleSets = (): ScaleSetRuntime => ({
   capacity: new Map(),
   offered: new Map(),
   waitingBecause: new Map(),
+  offerState: new Map(),
+  sharedWith: new Map(),
+  yielding: new Set(),
   opened: new Map(),
   contendedSince: new Map(),
   guards: new Map(),

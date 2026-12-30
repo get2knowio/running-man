@@ -611,7 +611,7 @@ Unchanged in substance, now with the names as reported. `JobStarted` names the r
 
 ### R25.7 Sharing slots between organizations: decision 3, with numbers (replaces the "provisional" of R23.3)
 
-**Nothing of slice B2 is built.** The rules below exist in `planScaleSets` as tested policies (`all`, `turns`, `all_then_turns`); the server uses none of them yet, because a second organization's scale set of a kind is refused.
+**Decided by the owner on 2026-12-30: (c), and built in slice B2 — R26 says how.** The text below is the case as it was put to the owner, kept as written.
 
 The numbers: the gate is immediate (0 s); a job assigned with no runner has 300 seconds; it gets three assignments; after the third, nothing. With *k* organizations sharing the slots of one kind:
 
@@ -632,7 +632,7 @@ What is still not measured and bears on this: whether a job that was taken back 
 
 ### R25.8 "By demand, with a small standing minimum" (R23.6)
 
-The owner's earlier preference was for a small number of runners kept ready. For scale sets R23.6 proposed none, and named what would overturn that: GitHub taking a job back sooner than a runner can be up. **REPORTED: 300 seconds to the take-back, and 10 seconds from assignment to a started job for a container** (started by a script on the operator's machine; through Running Man's own worker it is the same start plus the host's next poll, a few seconds — not timed live). So a container has thirty times the time it needs, and **no standing minimum is needed for the take-back's sake**. What a standing runner would buy is the ten seconds, and what it costs is a slot tied to one organization while it idles — the thing this feature is for. The proposal stands: **by demand only for scale-set targets; registration targets keep their standing minimum as today.** It remains the owner's decision. For a kind that starts slowly (a cloned machine) the question is whether its start fits into 300 seconds with room to spare; none is offered through a scale set yet, and R19 item 13 stands.
+The owner's earlier preference was for a small number of runners kept ready. For scale sets R23.6 proposed none, and named what would overturn that: GitHub taking a job back sooner than a runner can be up. **REPORTED: 300 seconds to the take-back, and 10 seconds from assignment to a started job for a container** (started by a script on the operator's machine; through Running Man's own worker it is the same start plus the host's next poll, a few seconds — not timed live). So a container has thirty times the time it needs, and **no standing minimum is needed for the take-back's sake**. What a standing runner would buy is the ten seconds, and what it costs is a slot tied to one organization while it idles — the thing this feature is for. The proposal stands: **by demand only for scale-set targets; registration targets keep their standing minimum as today.** **Decided by the owner on 2026-12-30: yes, by demand only; to be looked at again for kinds that boot a machine.** For a kind that starts slowly (a cloned machine) the question is whether its start fits into 300 seconds with room to spare; none is offered through a scale set yet, and R19 item 13 stands.
 
 ### R25.9 The name (replaces the scheme of R24.1; settles R19 item 19)
 
@@ -671,9 +671,63 @@ A name cannot be changed once workflows use it, so none is made up from what a h
 19. ~~The short form of a method in a scale set's name~~ Settled by the owner on 2026-12-30 and built as a fixed table (R25.9); no issue needed.
 20. **Reconcile stored-data changes 11 and 12** (R24.3) when the branches that own them and this one meet on `main`; nothing is released from this branch before that.
 21. **The scale-set guard reads the scale set once a minute** (R24.5): 60 of the 185 hourly requests to the Actions service. Whether that is too many is decided with L-14; reading it only before a start would be the cheaper form.
-22. **A second organization's scale set of the same kind** is refused in slice B1 (`second_of_kind`); it is slice B2 (T064 and the offer rule, decision 3).
+22. *(Done in slice B2: a second organization's scale set of the same kind is created like the first, and they share the slots; R26.)*
 23. **Whether a runner that registers after a job's third assignment is given the job** (R25.3, R25.7). Not measured in the full run; "in the repeat". Until it is, the third assignment is treated as the last chance, and said so on the dashboard. The stand-in plays it both ways (`lateRunnerGetsStuckJob`).
 24. **Which labels REST shows for a scale set's runner** (L-20, second half). Not measured; "in the repeat". Nothing built depends on it: the dashboard shows the scale set's name as the runner's label from its own record.
 25. **L-10 (label matching) and L-11 (a personal account's repository)**: not run in any of the three runs. Item 2 and FR-level support for personal accounts wait on them.
 26. **Whether a job that was taken back is held by a reported capacity of 0**, as a new job is (R25.3). The capacity was 1 throughout the take-backs of the full run. An addition to the spike, with item 17.
-27. **The offer rule "never offer one slot twice"** (R25.7) is a fourth policy for `planScaleSets`, or a change to `all_then_turns`; part of slice B2 once decision 3 is taken. With it: giving the turn first to an organization the job observer has seen a queued job for.
+27. *(Done in slice B2 as the policy `one_at_a_time`; R26.)* Still open from it: giving the turn first to an organization the job observer has seen a queued job for (only an organization whose job was taken back gets its turn first).
+
+## R26 Slice B2 as built: several organizations on the same slots (2026-12-30)
+
+Built against the stand-in only. Nothing here was run against GitHub.
+
+### R26.1 The rule
+
+The owner's decision (R25.7 (c)): a free slot is never promised to two organizations at once. In `planScaleSets` it is the policy `one_at_a_time`, the default of `SCALE_SET_OFFER`; `all`, `turns` and `all_then_turns` remain as tested alternatives (the scale-plan tests compare all four, and with one scale set all four give the same).
+
+- **What "promised" means.** GitHub acts on the number it was last sent, not on the one planned. For each scale set the planner is given `reported`: the capacity standing at GitHub. `exposure = max(0, reported − live)` is what GitHub may still give that scale set a job for. The rule is on that: **Σ exposure ≤ free slots**, at every instant.
+- **Enough for all** (free slots, less those kept for jobs already assigned, ≥ organizations that could use one): each has one on offer, all the time, and what is left over goes round too. Nothing turns.
+- **Fewer**: the scale set holding an offer keeps it for one turn (`SCALE_SET_OFFER_TURN_SECONDS`, 10) and then the next has it: an organization with a job taken back since its last turn first (it is known to have one waiting), then the one whose last turn or start is longest ago.
+- **A handover is two steps.** The plan lowers the loser's number; the next organization's is raised only out of what is not promised any more, which is the case once the lower number has been sent. A lower number counts as not yet standing for 2 seconds (`OFFER_HANDOVER_MS`), so that a job GitHub gave against the higher number in the same moment is read first. A scale set whose session is lost keeps its promise for 60 seconds (`OFFER_STALE_MS`) and is then taken to stand for nothing; so is one whose held session has had no answer for 120 seconds (`OFFER_UNHEARD_MS`), so that a scale set in trouble does not hold a slot from everybody for ever. *All three numbers are ours, not measured; in those two cases GitHub may still hold the old number, and the rule can be broken until the session is back.*
+- **An organization with a job already assigned and no runner is started for first**, oldest first, before anything is offered; a slot it needs is kept from the offers.
+- **Standing runners**: given their slots first, as before; none is withdrawn or moved for a scale set. New: a standing runner due a slot that is promised to a scale set is started one pass later, after the lower number has gone out (`capacity.ts`, `withheld`). Without this Running Man itself broke the rule each time a standing runner was replaced late.
+
+### R26.2 The bound
+
+*N* organizations, *F* free slots, *F* < *N*, nobody using them: each organization has a slot on offer again within ⌈(*N* − *F*) / *F*⌉ × (turn + one pass) = that many × 15 s with the defaults. Tested: the longest time without the offer never exceeded that plus one pass (the pass on which the lower number goes out), and a job queued at any moment of the round was running within the bound plus two passes, with no assignment taken back (2, 3 and 4 organizations with one slot; 4 with two).
+
+### R26.3 What building it showed: no turn at a busy slot
+
+The capacity reported for a scale set is never below its live runners (R25.3). So at the instant a job ends, GitHub sees capacity 1 and nothing running, and gives the same scale set its next queued job — before any message has reached the server. That job is then assigned, and the rule starts assigned jobs first. **Under sustained demand the organization holding a slot keeps it, and one without a runner waits for that queue to empty.** Tested and stated, not hidden: two organizations, one slot, six jobs each run as six and six. Nothing is lost and no assignment is spent.
+
+`SCALE_SET_YIELD=in_turn` (built, off): a job given on a slot its own scale set's last job ended on, and not on an offer, gives way once to each organization that has not been served since that scale set's last start. The other organization is offered the slot (two steps, as ever), runs one job, and the job that gave way is started next. Tested: equal shares, never more than two starts of others between two of one's own (one with a single slot). Its cost is the reason it is off: the job that gives way sits assigned with no runner. Past 300 s it is taken back (one of three assignments), and then it matters whether a taken-back job is held by a capacity of 0 and what a late runner gets — R19 items 23 and 26, not measured. It remains the owner's decision (spec.md, open decision 12).
+
+### R26.4 What can still break the promise
+
+A host lost, or an operator lowering what a host may hold, between GitHub's assignment and the start. The job is assigned with no slot; it is first for the next free slot; the dashboard says "job assigned, waiting for a slot", and after `SCALE_SET_ASSIGNED_NOTICE_SECONDS` what B1 already says. An account's maximum lowered in that same moment keeps the job waiting too, by the operator's own doing.
+
+### R26.5 Not measured, and played both ways by the stand-in
+
+| Question | Stand-in setting | Default (assumed) | Tested both ways |
+| --- | --- | --- | --- |
+| Is a job that was taken back held by a capacity of 0, like a new one? | `capacityHoldsTakenBackJobs` | yes | yes: held, it waits unassigned and its organization has the next turn; not held, it is assigned again, is started first when a slot frees, and reaches its third assignment after 600 s |
+| What becomes of an assigned job when a lower capacity is reported under it? | `capacityLoweredUnderAssigned` | it stays assigned | yes: stays, or is taken back at once |
+| Does a runner that starts after the third assignment get the job? | `lateRunnerGetsStuckJob` | yes | yes |
+| Are jobs queued through a gap of more than ten minutes assigned when sessions open again? | `assignAfterGap` | yes | yes, with two organizations and two jobs each |
+| Two scale sets, one slot, a job each | — | the second stays queued, unassigned | one way only: it follows from the capacity being an immediate gate (reported) |
+
+The live checks that settle them are S-01 to S-08 in docs/scale-sets.md, rows of the same names in evidence/README.md.
+
+### R26.6 Requests (SIMULATED)
+
+One hour, a poll held 50 s and renewed only on a change. With room for all: 72 polls per scale set, as alone. A turn that ends costs two polls. Two organizations, one free slot, idle: 362 polls (360 of them renewals) against 145 with room. Four, one slot, idle: 648 (431 renewals). Four, three slots, idle: 1,442 — every scale set is renewed every ten seconds. Under load (a one-minute job of each every five minutes, one slot): 302 polls for two (24 jobs), 387 for four (48 jobs); no assignment taken back in any. What the Actions service allows is not measured (L-15); the turn length trades these numbers against the bound of R26.2.
+
+### R26.7 Deferred from slice B2
+
+1. Mode `scale_set` (no standing runner for an organization): T064, not built.
+2. Pausing an account (the `paused` member of `PATCH /api/accounts`): not built; the columns exist.
+3. The account maximum applied to standing runners.
+4. The spike script's additions (T062): the checks are written as operator steps S-01 to S-08 instead, made with Running Man itself; no script.
+5. Free slots shared over hosts and both ways with drains and holds (T030) is covered for one host in the integration tests; two hosts are covered by the pure planner's tests only.
+6. The turn going first to an organization the job observer has seen a queued job for.

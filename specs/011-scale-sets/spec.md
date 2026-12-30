@@ -466,18 +466,26 @@ Not changed by this: FR-002, FR-003, FR-005 to FR-015, FR-020, FR-023, FR-025, F
 
 **Not in increment B as re-planned**: personal accounts (L-11); several labels (L-10); turning the job observer off for a scale-set place; anything kept warm.
 
+## Decided by the owner
+
+**2026-12-30, both as recommended ("Yes" to each).**
+
+- **How a free slot is offered to several organizations (was open decision 3): never promise one free slot to two organizations at once.** While there are at least as many free slots as organizations with a scale set of that kind, each has one on offer all the time. When there are fewer, the free slots go round in turns of about ten seconds (a setting), and an organization that already has an assigned job is served first. Built in slice B2 as the policy `one_at_a_time`, the default (`SCALE_SET_OFFER`, `SCALE_SET_OFFER_TURN_SECONDS`); research.md R26.
+- **No standing minimum for scale-set places (was open decision 4): by demand only.** Registration targets keep their minimum. To be looked at again for a kind that boots a machine. Nothing is built for it: no runner is kept for a scale set.
+
 ## Open decisions for the owner
 
-Ranked, most important first. Each has its cost in plan.md "Decisions for the owner". Decisions 2, 3, 4 and 8 of 2026-12-29 stand as recommended and are restated; 1, 5 and 6 are replaced; four are new.
+Ranked, most important first. Each has its cost in plan.md "Decisions for the owner". Decisions 2, 3, 4 and 8 of 2026-12-29 stand as recommended and are restated; 1, 5 and 6 are replaced; four are new. Numbers 3 and 4 of this list were decided on 2026-12-30 and are above; one question that building slice B2 raised is added as 12.
 
 1. **Commit the report files, and make "the repeat"** for what the full run of 2026-12-30 left open: a late runner after the third assignment, the runner's labels in REST, L-10, L-11. (Recommended: yes, before a scale set carries work that matters and before several accounts share slots. The full run itself was made and reported.)
 2. **Build the first slice now, behind a switch, before that run.** One scale set, one organization, one kind, beside today's registration, off by default. (Recommended: yes.)
-3. **How a free slot is offered to several accounts**: to all at once, in turns, or **never one slot to two** — each has a slot on offer while there are enough free ones, turns of about ten seconds when there are fewer. (Recommended, with the reported numbers: the last; research.md R25.7. Nothing of it is built. Replaces decision 5 of 2026-12-29.)
-4. **No standing minimum for scale-set places**: by demand only. This departs from "By demand, with a small standing minimum" for these places. (Recommended, and the reported numbers support it: 300 seconds to a take-back against a 10-second start for a container. Revisit for a kind that boots a machine. Replaces decision 6, "no warm runners".)
+3. *(Decided — see "Decided by the owner" below.)*
+4. *(Decided — see "Decided by the owner" below.)*
 5. **The switch is per served place with three positions**, registration the default, "beside" allowed for as long as wanted, back in one action. (Recommended. Refines decision 2.)
 6. **The job observer keeps running** for a place served by a scale set. (Recommended for increment B.)
 7. **Organizations first; personal accounts after L-11.** (Recommended.)
 8. **One scale set per runner group and kind.** (Recommended; decision 3, restated.)
 9. **The name as the only label**; `runs-on` is one word, the same in every organization, from a fixed table: `running-man-linux-arm64`, `running-man-macos-arm64`, `running-man-linux-arm64-sbx` (agreed by the owner, 2026-12-30), `-vm` for a Proxmox machine (ours, open to change until such a kind exists). (Label lists wait for L-10; decision 4.)
 10. **Routing 01 after increment C; no heartbeat for a scale-set place.** (Recommended; decision 7. Its signal is "listening and a slot free"; the backlog is not exact.)
-11. **An account maximum from 1 to 64, none by default.** (Recommended; decision 8.)
+11. **An account maximum from 1 to 64, none by default.** (Recommended; decision 8. Built in slice B2 as recommended; it holds back the account's scale sets and counts its standing runners, and does not stop standing runners.)
+12. **A turn at a busy pool** *(new, raised by building slice B2; research.md R26.3)*. The rule decided above shares slots that are **free**. When a job ends, GitHub gives the same scale set its next queued job in the same instant, because the capacity reported is never below the runners a scale set has; that job is then "already assigned" and is started first. So an organization that always has a job queued keeps its slot, and one without a runner waits until that queue is empty. Three ways: (a) accept it — built, the default, no job ever sits assigned without a slot; (b) `SCALE_SET_YIELD=in_turn` — built, off: such a job gives way once to each organization not served since; nobody is starved, but the job that gives way sits assigned, and past five minutes that costs one of its three assignments and leans on two behaviours not measured; (c) report a capacity below the live runners shortly before a turn should end — not built, and against the rule that the capacity is never below what lives. (Recommended: (a) until checks S-05, S-06 and S-08 of docs/scale-sets.md have been made against GitHub; then (b) if they come out well.)

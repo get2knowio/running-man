@@ -42,7 +42,10 @@ export interface ScaleSet {
   lastHeardAt: number | null;
   capacityReported: number | null;
   capacityReportedAt: number | null;
+  /** Since when it holds the offer of a free slot (several organizations on the same slots); null while it holds none. */
   offeredSince: number | null;
+  /** When its last turn at a free slot began. */
+  lastOfferedAt: number | null;
   lastStartedAt: number | null;
   /** Since when GitHub counts more jobs for it than it has runners; null while it is owed none. */
   owedSince: number | null;
@@ -77,6 +80,7 @@ const toScaleSet = (row: any): ScaleSet => ({
   capacityReported: row.capacity_reported,
   capacityReportedAt: row.capacity_reported_at,
   offeredSince: row.offered_since,
+  lastOfferedAt: row.last_offered_at,
   lastStartedAt: row.last_started_at,
   owedSince: row.owed_since,
   holdCode: row.hold_code,
@@ -132,6 +136,7 @@ const COLUMNS = {
   capacityReported: "capacity_reported",
   capacityReportedAt: "capacity_reported_at",
   offeredSince: "offered_since",
+  lastOfferedAt: "last_offered_at",
   lastStartedAt: "last_started_at",
   owedSince: "owed_since",
   holdCode: "hold_code",
@@ -541,3 +546,26 @@ export const liveRunners = (db: Database, scaleSetId: string): number =>
 /** Those of them that are registered or about to be: claimed and not ended. */
 export const registeredRunners = (db: Database, scaleSetId: string): number =>
   db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM runners WHERE scale_set_id = ? AND state IN ('starting','waiting','busy')").get(scaleSetId)!.n;
+
+// ── An account's maximum (decision 11): the most live runners it may have, whichever way they were started ──
+
+export const ACCOUNT_MAX_LIMIT = 64;
+
+/** The account's maximum of live runners over all hosts and kinds; null: none. */
+export const accountMaximum = (db: Database, installationId: number): number | null =>
+  db.query<{ max_runners: number | null }, [number]>("SELECT max_runners FROM github_installations WHERE id = ?").get(installationId)?.max_runners ?? null;
+
+/** False when no such installation was accepted. */
+export function setAccountMaximum(db: Database, installationId: number, max: number | null): boolean {
+  return db.run("UPDATE github_installations SET max_runners = ? WHERE id = ?", [max, installationId]).changes > 0;
+}
+
+/** The account's runners that have not ended, standing ones and scale-set ones alike. */
+export const accountLiveRunners = (db: Database, installationId: number): number =>
+  db
+    .query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM runners r JOIN targets t ON t.id = r.target_id WHERE t.installation_id = ? AND r.state NOT IN ('finished','failed')")
+    .get(installationId)!.n;
+
+/** When a job of the scale set was last taken back and has not been given again: it waits at GitHub, unseen. */
+export const lastTakenBackAt = (db: Database, scaleSetId: string): number | null =>
+  db.query<{ at: number | null }, [string]>("SELECT MAX(last_seen_at) AS at FROM scale_set_jobs WHERE scale_set_id = ? AND state = 'taken_back'").get(scaleSetId)?.at ?? null;

@@ -56,6 +56,7 @@ One row per place and kind. In increment B a place is an organization's target (
 | `statistics`, `statistics_at` | `TEXT`, `INTEGER` | GitHub's last totals and when read. **`assigned` from here is what starts runners.** |
 | `capacity_reported`, `capacity_reported_at` | `INTEGER`, `INTEGER` | The number last sent with a poll, for the dashboard and for "poll again when it changes". |
 | `offered_since` | `INTEGER` null | Under the "in turns" offer: since when this scale set holds the offer of a free slot. |
+| `last_offered_at` | `INTEGER` null | When its last turn at a free slot began (slice B2): whose turn is next, kept across a restart. |
 | `last_started_at` | `INTEGER` null | When a runner was last started for it: the tie-break of turns. |
 | `hold_code`, `hold_detail`, `hold_since` | | A failed guard ([contracts/scale-set-session.md](./contracts/scale-set-session.md) §3). |
 | `last_error_code`, `failures`, `next_attempt_at` | | Backoff of the loop. |
@@ -160,12 +161,18 @@ interface PlanSet {
   owedSince: number | null;      // assignment time of the oldest job assigned and not started; else when the totals first showed it
   lastStartedAt: number | null;
   offeredSince: number | null;   // "in turns": since when it holds the offer
+  // slice B2, all optional (absent: as before):
+  reported?: number | null;      // the capacity standing at GitHub for it; null: none stands
+  lastOfferedAt?: number | null; // when its last turn began
+  offered?: number;              // free slots it was offered by the last plan
+  knownWaiting?: boolean;        // a job of it was taken back since its last turn
 }
 interface PlanAccount { id: number; max: number | null; live: number }
 interface PlanInput {
   hosts: PlanHost[]; sets: PlanSet[]; accounts: PlanAccount[]; now: number;
-  offer: "all" | "turns" | "all_then_turns";
-  dwellMs: number;               // "in turns": how long one scale set holds an offer nobody uses
+  offer: "one_at_a_time" | "all" | "turns" | "all_then_turns";  // the first is the default (owner, 2026-12-30)
+  dwellMs: number;               // how long one scale set holds an offer nobody uses: the turn
+  yieldInTurn?: boolean;         // SCALE_SET_YIELD=in_turn
   contendedSince: number | null; // when the pool was last full or a set was owed with no slot
 }
 interface Start { setId: string; hostId: string }
@@ -175,6 +182,11 @@ interface Plan {
   offeredTo: Record<string, number>;            // per set: free slots offered (capacity − max(live, assigned)), for the dashboard and the next call
   contendedSince: number | null;                // carried into the next call
   waitingBecause: Record<string, "no_free_slot" | "account_max" | "no_host" | "paused" | "held" | null>;
+  // slice B2:
+  lastOfferedAt: Record<string, number | null>;
+  offerState: Record<string, "on_offer" | "waiting_turn" | "owed" | "no_free_slot" | "account_max" | null>;
+  sharedWith: Record<string, number>;           // other accounts with a serving scale set in this call
+  yielded: string[];                            // sets whose assigned job is giving way (yieldInTurn)
 }
 function planScaleSets(input: PlanInput): Plan;
 ```
@@ -183,6 +195,7 @@ function planScaleSets(input: PlanInput): Plan;
 
 **Offer**, over the slots left free after the starts:
 
+- `"one_at_a_time"` (default): on what GitHub was last sent. `exposure = max(0, reported − live)`. Slots owed to assigned jobs are kept back. If what is left is at least the number of sets that could use one, each is offered one and the rest goes round; otherwise a set holding an offer keeps it for `dwellMs`, then the next has it: a set known to wait first, then the one served longest ago. An offer is raised only out of `free − Σ max(exposure, kept)`, so a slot another set still stands promised is not given a second time. Σ exposure after the plan's numbers are sent ≤ free.
 - `"all"`: every serving set is offered all of them.
 - `"turns"`: each free slot is offered to one set: the set holding an offer keeps it until `dwellMs` has passed since `offeredSince` with nothing assigned, then the next set in the order least recent `lastStartedAt`, then `order`. No slot is offered to two sets.
 - `"all_then_turns"`: `"all"` while `contendedSince` is null; `"turns"` from the moment no slot was free or a set was owed with none, until every serving set has held an offer once without using it.

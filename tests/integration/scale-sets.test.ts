@@ -8,7 +8,7 @@ import { LINUX_ARM64, registerOfferingForTest } from "../../shared/offerings";
 import type { ScaleSetPlace } from "../../src/github/scale-sets";
 import { getScaleSet, getScaleSetJob, listScaleSetEvents, listScaleSetJobs, listScaleSets } from "../../src/db/scale-sets";
 import { getTarget } from "../../src/db/targets";
-import { createScaleSet, scaleSetNameOf } from "../../src/core/scale-sets";
+import { scaleSetNameOf } from "../../src/core/scale-sets";
 import { TAKE_OVER_RETRY_MS } from "../../src/core/scale-set-session";
 import { ACME, serve, severalAccounts, standing, targetOf } from "../targets-support";
 import { create, exited, finish, mode, NAME, ON, runnersOf, snapshotOf, theSet, turn, viewOf, withScaleSet, type S } from "../scale-set-support";
@@ -330,19 +330,23 @@ describe("the name (SIMULATED)", () => {
     const bolt = targetOf(s.h, "bolt");
     // One standing runner for it too, so that a slot stays free.
     expect((await s.h.operator("PUT", `/api/targets/${bolt.id}`, { max: 1 })).status).toBe(200);
-    await turn(s, 3);
+    // Its standing runner is due a slot that is on offer to acme's scale set at GitHub: the lower number goes out
+    // first, and the runner is started on the pass after (slice B2).
+    await turn(s);
+    expect(standing(s.h)).toEqual({ acme: 1, octo: 1 });
+    for (let i = 0; i < 2; i++) {
+      s.h.clock.advance(5_000);
+      await turn(s);
+    }
     expect(standing(s.h)).toEqual({ acme: 1, bolt: 1, octo: 1 });
 
-    // Through the operator's route this release refuses a second organization's scale set of the same kind, and says why.
-    const refused = await s.h.operator("POST", `/api/targets/${bolt.id}/scale-sets`, { kind: LINUX_ARM64 });
-    expect(refused.status).toBe(409);
-    expect(((await refused.json()) as { error: string }).error).toBe("second_of_kind");
-    expect(listScaleSets(s.h.db)).toHaveLength(1);
-
-    // What the records and GitHub do with two of the same name, which the next slice allows.
+    // A second organization's scale set of the same kind is created like the first (slice B2): they share the slots.
     const first = theSet(s.h);
     s.h.clock.advance(1_000);
-    const second = await createScaleSet(s.h.core, bolt.id, LINUX_ARM64, "alice", { allowSecondOfKind: true });
+    const made = await s.h.operator("POST", `/api/targets/${bolt.id}/scale-sets`, { kind: LINUX_ARM64 });
+    expect(made.status).toBe(201);
+    expect(listScaleSets(s.h.db)).toHaveLength(2);
+    const second = listScaleSets(s.h.db)[1]!;
     expect(second.name).toBe(first.name);
     expect(second.id).not.toBe(first.id);
     expect(second.githubId).not.toBe(first.githubId);
@@ -360,9 +364,9 @@ describe("the name (SIMULATED)", () => {
     await turn(s);
     const job = s.h.github.actions.queueJob("bolt/core", NAME);
     // One slot is free and two scale sets could use it: it is offered to one at a time, so the other's turn may
-    // have to come first. (How that offer is best made is the next slice's question; here only where the job lands.)
+    // have to come first (tests/integration/scale-set-sharing.test.ts). Here only where the job lands.
     for (let i = 0; i < 12 && getScaleSetJob(s.h.db, second.id, job.jobId) === null; i++) {
-      s.h.clock.advance(30_000);
+      s.h.clock.advance(5_000);
       await turn(s);
     }
     await turn(s, 2);

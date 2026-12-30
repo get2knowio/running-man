@@ -7,22 +7,20 @@
  * already answers for. The count is read again at the claim. Nothing here asks GitHub anything except to remove
  * the registration of a runner no job is left for.
  */
-import { planScaleSets, type OfferRule, type PlanHost, type PlanSet } from "../../shared/scale-plan";
+import { planScaleSets, type PlanHost, type PlanSet } from "../../shared/scale-plan";
 import { getActiveHost } from "../db/hosts";
 import { getRunner, listSlotRunners, type Runner } from "../db/runners";
-import { appendScaleSetEvent, getScaleSet, LAST_ASSIGNMENT, listScaleSets, liveRunners, noticeNoRunner, updateScaleSet, type ScaleSet } from "../db/scale-sets";
+import { accountLiveRunners, accountMaximum, appendScaleSetEvent, getScaleSet, LAST_ASSIGNMENT, lastTakenBackAt, listScaleSets, liveRunners, noticeNoRunner, updateScaleSet, type ScaleSet } from "../db/scale-sets";
 import { getTarget } from "../db/targets";
 import { retire } from "./capacity";
 import type { Core } from "./context";
 import { offeringState } from "./offerings";
 import { assignedNow } from "./scale-set-runners";
+import { standingCapacity } from "./scale-set-promise";
 import { renewPoll } from "./scale-set-session";
 import { scaleSetStatus } from "./scale-sets";
 import { launchRunner } from "./start";
 
-/** How free slots are offered to several scale sets of a kind. With one, as in this release, every rule gives the same. */
-export const OFFER_RULE: OfferRule = "all_then_turns";
-export const OFFER_DWELL_MS = 60_000;
 /** What a capacity step found is used for this long; an older finding says nothing. */
 export const ROOM_FRESH_MS = 30_000;
 /** A host whose launch for a scale set was not claimed is passed over for this long, while another host has room. */
@@ -131,6 +129,7 @@ export async function runScaleSetStep(core: Core): Promise<void> {
       if (owedSince !== set.owedSince) updateScaleSet(core.db, set.id, { owedSince });
       const target = getTarget(core.db, set.targetId)!;
       const last = core.db.query<{ at: number | null }, [string]>("SELECT MAX(created_at) AS at FROM runners WHERE scale_set_id = ?").get(set.id)?.at ?? null;
+      const takenBack = lastTakenBackAt(core.db, set.id);
       return {
         id: set.id,
         accountId: target.installationId,
@@ -143,16 +142,23 @@ export async function runScaleSetStep(core: Core): Promise<void> {
         owedSince,
         lastStartedAt: last,
         offeredSince: set.offeredSince,
+        reported: standingCapacity(core, set, now),
+        lastOfferedAt: set.lastOfferedAt,
+        offered: core.scaleSets.offered.get(set.id) ?? 0,
+        // A job of it was taken back and has not come again since its last turn: it waits at GitHub, and its turn is next.
+        knownWaiting: takenBack !== null && takenBack > (set.lastOfferedAt ?? -Infinity),
       };
     });
     const plan = planScaleSets({
       hosts: usable,
       sets: planSets,
-      accounts: [...new Set(planSets.map((set) => set.accountId))].map((id) => ({ id, max: null, live: 0 })),
+      // The account's maximum counts every live runner it has, standing ones and scale-set ones of every kind.
+      accounts: [...new Set(planSets.map((set) => set.accountId))].map((id) => ({ id, max: accountMaximum(core.db, id), live: accountLiveRunners(core.db, id) })),
       now,
-      offer: OFFER_RULE,
-      dwellMs: OFFER_DWELL_MS,
+      offer: core.config.scaleSets.offer,
+      dwellMs: core.config.scaleSets.offerTurnMs,
       contendedSince: core.scaleSets.contendedSince.get(kind) ?? null,
+      yieldInTurn: core.config.scaleSets.yieldInTurn,
     });
     core.scaleSets.contendedSince.set(kind, plan.contendedSince);
 
@@ -166,14 +172,24 @@ export async function runScaleSetStep(core: Core): Promise<void> {
       changed = true;
     }
     for (const set of ofKind) {
-      const before = `${core.scaleSets.capacity.get(set.id)}/${core.scaleSets.offered.get(set.id)}/${core.scaleSets.waitingBecause.get(set.id)}`;
+      const said = () => `${core.scaleSets.capacity.get(set.id)}/${core.scaleSets.offered.get(set.id)}/${core.scaleSets.waitingBecause.get(set.id)}/${core.scaleSets.offerState.get(set.id)}/${core.scaleSets.sharedWith.get(set.id)}`;
+      const before = said();
       // What was just started is live now: the capacity never says less than what the scale set holds.
       core.scaleSets.capacity.set(set.id, Math.max(plan.capacity[set.id] ?? 0, liveRunners(core.db, set.id)));
       core.scaleSets.offered.set(set.id, plan.offeredTo[set.id] ?? 0);
       core.scaleSets.waitingBecause.set(set.id, plan.waitingBecause[set.id] ?? null);
+      core.scaleSets.offerState.set(set.id, plan.offerState[set.id] ?? null);
+      core.scaleSets.sharedWith.set(set.id, plan.sharedWith[set.id] ?? 0);
       const offeredSince = plan.offeredSince[set.id] ?? null;
-      if (offeredSince !== set.offeredSince) updateScaleSet(core.db, set.id, { offeredSince });
-      if (before !== `${core.scaleSets.capacity.get(set.id)}/${core.scaleSets.offered.get(set.id)}/${core.scaleSets.waitingBecause.get(set.id)}`) changed = true;
+      const lastOfferedAt = plan.lastOfferedAt[set.id] ?? null;
+      if (offeredSince !== set.offeredSince || lastOfferedAt !== set.lastOfferedAt) updateScaleSet(core.db, set.id, { offeredSince, lastOfferedAt });
+      if (plan.yielded.includes(set.id) && !core.scaleSets.yielding.has(set.id)) {
+        appendScaleSetEvent(core.db, set.id, "gave_way", now, null, {});
+        core.log.info("scale_set_gave_way", { scaleSetId: set.id });
+      }
+      if (plan.yielded.includes(set.id)) core.scaleSets.yielding.add(set.id);
+      else core.scaleSets.yielding.delete(set.id);
+      if (before !== said()) changed = true;
       renewPoll(core, set.id);
     }
   }

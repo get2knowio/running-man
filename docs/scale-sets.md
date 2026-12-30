@@ -1,8 +1,9 @@
 # Scale sets (experimental)
 
-From the release that carries spec 011's first slice, Running Man can serve one
-organization through a **runner scale set** beside the standing runners it keeps
-today. It is off unless you switch it on.
+From the release that carries spec 011's first two slices, Running Man can serve
+organizations through **runner scale sets** beside the standing runners it keeps
+today, and several organizations' scale sets of one kind share the hosts' free
+slots. It is off unless you switch it on.
 
 > **Experimental. Not validated live.** Every test of this passes against a
 > stand-in for GitHub's Actions service that we wrote ourselves. What is known
@@ -25,10 +26,12 @@ scale set, GitHub assigns it and tells Running Man; only then is one runner
 registered, for that one job, on a free slot. When the job ends the slot is
 free for anyone.
 
-This first slice is deliberately small:
+What is built is deliberately small:
 
-- **one** scale set, for **one organization** that is served from a runner
-  group, and **one** kind of runner;
+- **one** scale set of a kind for each **organization** that is served from a
+  runner group; several organizations may each have one of the same kind, and
+  then they share the free slots ([Several organizations on the same
+  slots](#several-organizations-on-the-same-slots));
 - **beside** the organization's standing runners, which stay exactly as they
   are;
 - nothing new on a host: the worker and its protocol are unchanged, and no
@@ -100,6 +103,188 @@ What you should see: the row's *GitHub counts* go to "1 assigned", a runner
 appears in *Runners* with the repository and workflow under *For*, the job
 runs, and the runner is gone when it ends.
 
+## Several organizations on the same slots
+
+Each organization gets its own scale set of the kind, under the same name, in
+its own runner group. They share whatever slots of that kind the standing
+runners leave free. The rule was decided by the owner on 2026-12-30:
+
+> **A free slot is never promised to two organizations at once.**
+
+In full:
+
+- **While there are at least as many free slots as organizations with a scale
+  set of the kind**, each has one on offer all the time. A job that names the
+  scale set is given by GitHub at once and its runner started. Nothing turns,
+  and nothing more is asked of GitHub than for one scale set alone.
+- **When there are fewer**, the free slots go round in turns of about ten
+  seconds (`SCALE_SET_OFFER_TURN_SECONDS`). The organization whose turn it is
+  has the slot on offer; a job of another organization stays queued at GitHub,
+  untouched, until its turn. The slot passes on only if nobody used it.
+- **An organization that already has a job assigned and no runner for it is
+  started for first**, before anything is offered to anybody. That job has
+  three assignments and five minutes each (*reported*), so it is not kept
+  waiting behind an offer.
+- **A handover takes two steps.** The organization that gives the slot up is
+  sent its lower number first; only when GitHub has that is the next
+  organization's number raised. What GitHub has been told over all scale sets
+  never exceeds the free slots.
+- **Nothing stands ready.** No runner is kept for a scale set (the owner's
+  decision of 2026-12-30: by demand only); a job waits the time a runner takes
+  to start, about ten seconds for a container (*reported*). Standing runners
+  of accounts served the old way keep their minimum.
+
+**How long a job can wait for its turn.** With *N* organizations and *F* free
+slots, *F* smaller than *N*, a slot nobody uses is on offer to each
+organization again within ⌈(*N* − *F*) / *F*⌉ turns, a turn being the ten
+seconds plus one pass of the planner (five seconds): 15 seconds for two
+organizations and one slot, 45 for four and one, 15 for four and two. A job
+queued at any moment is given and its runner started within that time plus two
+passes (10 seconds) in every test against the stand-in. This is the bound for
+slots that are **free**. A slot that is busy is busy until its job ends;
+nothing is ever stopped to make room.
+
+**What it does not give you, as built: a turn at a busy pool.** When a job
+ends, GitHub gives its scale set the next job it has queued **in the same
+instant** — the number reported for a scale set is never lower than the runners
+it has, so GitHub sees room the moment the job is over, before Running Man can
+say anything. That job is then "already assigned", and is started first. So
+**an organization that always has another job queued keeps its slot, and an
+organization without a runner waits until the first one's queue is empty.**
+With two organizations and one free slot, six jobs each queued at the same
+moment run as six of one and then six of the other. No job is lost and none
+spends an assignment; the waiting jobs sit queued at GitHub.
+
+`SCALE_SET_YIELD=in_turn` changes that: a job GitHub gave on the slot its scale
+set's last job ended on gives way, once, to each organization that has not been
+served since, and is started after them. Against the stand-in the
+organizations then alternate (never more than two starts for others between two
+of one's own; one with a single slot). The price: the job that gives way sits
+assigned with no runner while the others run. If that takes longer than five
+minutes GitHub takes it back, which spends one of its three assignments, and
+what happens next rests on two things **not measured** (below). It is off by
+default for that reason. Do not switch it on before the live checks.
+
+**Standing runners come first, and are never moved.** A standing runner of an
+account served the old way is given its slot before any scale set is offered
+one, and an idle standing runner is never withdrawn or moved to make room for a
+scale set's job. When standing runners fill the hosts, every scale set of the
+kind reports no room, its jobs wait queued at GitHub (they are not assigned, so
+they spend nothing), and its line says **no free slot**. The remedy is the one
+of step 2 below: lower the *Maximum* of the accounts that hold the slots. One
+thing is new: a standing runner that is due a slot which is at that moment
+promised to a scale set waits until the lower number has reached GitHub — one
+pass, a few seconds — so that the promise is never broken by Running Man's own
+doing.
+
+**What breaks the promise, and what happens then.** A host that drops out, or
+an operator lowering what a host may hold, in the moment between GitHub giving
+a job and its runner starting. The job is then assigned with no slot. The line
+says **job assigned, waiting for a slot**; the job has the next free slot of
+the kind before anybody else; and after a minute the row and the top of the
+home page say so.
+
+**What each line says.** While a scale set listens, its state is one of:
+
+| The line says | It means |
+| --- | --- |
+| on offer | GitHub has been told a slot is free for it: its next job is given and started at once |
+| waiting its turn · 2 other organizations | a slot is free and is another organization's for now |
+| job assigned, waiting for a slot | GitHub gave it a job that has no runner yet; it is first for the next free slot |
+| no free slot · 2 other organizations | every slot of the kind is taken |
+| organization at its maximum | its organization has as many runners as its maximum allows |
+
+On the home page, an organization's block shows its scale set as one more way
+in, beneath its runner group: the name, the same words, and its runners.
+
+**A maximum for an organization.** Open the scale set's row: *Maximum for
+(organization)* takes a number from 1 to 64, or nothing for none (the
+default). It is the most live runners the organization may have over all
+hosts and kinds, **standing runners counted**. At or above it, nothing is
+offered to the organization's scale sets and no runner is started for them; a
+running job is never stopped. It does not stop the organization's standing
+runners, which have the *Maximum* of their own row. So an organization with
+one standing runner and a maximum of 1 gets nothing through its scale set.
+(`PATCH /api/accounts/{installationId}` with `{"maxRunners": 3}` or `null`.)
+
+**What it asks of GitHub.** Against the stand-in, in one hour: with room for
+everybody, 72 polls for each scale set, as for one alone. A turn that ends
+costs two polls (the lower number, then the higher one). Two organizations
+and one free slot nobody uses: 362 polls in the hour instead of 145. Four
+organizations and one free slot: 648 instead of about 290. Four organizations
+and three free slots: 1,442, because three offers end every ten seconds. With
+a one-minute job of each organization every five minutes on one free slot: 302
+polls for two organizations, 387 for four. A longer turn
+(`SCALE_SET_OFFER_TURN_SECONDS`) lowers these in proportion and lengthens the
+wait above. *Not measured:* what the Actions service allows.
+
+### Before two organizations share slots for real
+
+Everything above is tested against a stand-in we wrote. **None of it has been
+run against GitHub.** Before a second organization's scale set carries work
+that matters, make these checks, in this order, on two organizations you own,
+each with a scratch repository and a workflow of one job that sleeps (the
+length is given with each step) and says `runs-on: running-man-linux-arm64`.
+Use one host and set it so that **exactly one slot is free** once the standing
+runners stand (its capacity, and each account's *Maximum*). Write down what you
+see, with times, in `specs/011-scale-sets/evidence/` as the runbook there says,
+and scan it before committing. Each step names the row it fills in
+[the evidence](../specs/011-scale-sets/evidence/README.md).
+
+1. **S-01, one slot, two organizations, nothing queued.** Create a scale set
+   for each organization and set both *beside*. Watch the two lines for two
+   minutes. Expected: one says *on offer*, the other *waiting its turn · 1
+   other organization*, and they change places about every 15 to 20 seconds.
+   Never both *on offer*. Note the request ids of any refused poll in the
+   server's log; expected: none.
+2. **S-02, a job for the one that is waiting.** At a moment when organization
+   B's line says *waiting its turn*, start B's workflow (sleep 30). Expected:
+   at GitHub the job shows queued; within about 25 seconds B's line says *on
+   offer*, the job is assigned, a runner appears and the job runs. B's row
+   must **not** show "taken back".
+3. **S-03, a job for each at the same moment (the race for one slot).** Start
+   both workflows within a second of each other (sleep 420, seven minutes).
+   Expected: one runs. The other shows queued at GitHub for all seven minutes,
+   its scale set's row shows **nothing assigned**, and its line says *no free
+   slot · 1 other organization*. When the first ends the other starts.
+   Neither row shows "taken back". **If the waiting one's row shows a job
+   assigned while the first still runs, stop: GitHub does not hold a job back
+   on a capacity of 0 as reported, and slots must not be shared.**
+4. **S-04, a queue behind a busy slot.** Start A's workflow three times and
+   B's once, all within a few seconds (sleep 60). Expected, as built: A's
+   three run one after the other and B's after them (see "What it does not
+   give you" above). Write down the order. This is the behaviour the owner is
+   asked to accept or change; it is not a fault if it is as described.
+5. **S-05, the capacity lowered under an assigned job.** With nothing running
+   and A *on offer*: drain the host on the dashboard, and in the same moment
+   start A's workflow (sleep 30). If the job was assigned before the drain
+   took effect, A's line says *job assigned, waiting for a slot*. Leave it for
+   six minutes. Write down what A's row says at 5 minutes: "taken back and
+   given again once" with a job still assigned (GitHub gave it again although
+   0 was reported), or nothing assigned (GitHub holds a taken-back job like a
+   new one). Then resume the host. Expected either way: the job runs, and
+   A is started for before B is offered anything. If the job was not assigned
+   before the drain, repeat.
+6. **S-06, a late runner after the third assignment.** Only if S-05 showed
+   the job given again at 5 minutes: repeat S-05 and leave the host drained
+   for sixteen minutes. Expected at GitHub: still queued. A's row says the
+   job is on its third assignment. Resume the host. Write down whether the
+   runner that starts gets the job. If it does not, cancel the run at GitHub.
+7. **S-07, a stop of more than ten minutes with jobs of both.** Stop the
+   server. Start each organization's workflow twice (sleep 30). Wait eleven
+   minutes. Start the server. Expected: the four jobs run one at a time, none
+   "taken back". If none is assigned within two minutes, start one more
+   workflow of each and write down whether that brings the others.
+8. **S-08, only with `SCALE_SET_YIELD=in_turn`, and only if you mean to use
+   it.** Set it, restart, and repeat S-04 with sleep 60. Expected: A, B, A, A
+   or A, B, A, A in some order with B second. Then repeat with sleep 420: the
+   job that gives way sits assigned for seven minutes. Write down whether it
+   was taken back, and what its row said afterwards.
+
+Until S-01 to S-03 are written down as seen, treat two organizations on the
+same slots as an experiment. S-05 and S-06 decide how bad the one breach is;
+S-08 decides whether `in_turn` may be used.
+
 ## Going back
 
 - **One workflow:** change its `runs-on` back. Nothing else is needed.
@@ -157,7 +342,10 @@ on 2026-12-30, whose report we have not read. It is not something we verified.
   *Not measured:* whether a runner that starts after the third assignment is
   still given the job. Until that is known, treat the third assignment as the
   last chance. *Not measured:* whether GitHub also holds back a job it has
-  *taken back* while no room is reported, as it holds a new one.
+  *taken back* while no room is reported, as it holds a new one; and what it
+  does with an assigned job when a lower number is reported under it. The
+  stand-in plays each both ways and the tests pass both; steps S-05 and S-06
+  above are how to find out.
 - **A host that asks for its runner late** usually finds the job given again
   and gets its runner. Only if GitHub shows no job for it at that moment is it
   refused (`SCALE_SET_CLAIM_AFTER_TAKE_BACK=refuse`, the default): the launch
@@ -201,8 +389,9 @@ on 2026-12-30, whose report we have not read. It is not something we verified.
   set's runner. Running Man shows the scale set's name.
 - **Personal accounts and repositories served on their own** cannot have a
   scale set in this release (*Not measured:* whether GitHub allows one for a
-  personal account at all). Neither can a second organization have one of the
-  same kind: sharing free slots between two is the next slice.
+  personal account at all).
+- **An organization is always served beside its standing runners.** Serving it
+  through its scale set alone, with no standing runner, is not built.
 
 ## When it says "held"
 
@@ -231,3 +420,6 @@ All on the server; see [the environment contract](../specs/002-first-arm64-job/c
 | `SCALE_SET_RENEW_POLL` | `true` | — (reported: the number is acted on at once, so a change is sent at once) |
 | `SCALE_SET_ASSIGNED_NOTICE_SECONDS` | `60` (`0`: never) | how long a job may be assigned with no runner started before the dashboard says so |
 | `SCALE_SET_GAP_NOTICE_SECONDS` | `60` | what GitHub does with jobs queued while nobody listens |
+| `SCALE_SET_OFFER` | `one_at_a_time` | — (the owner's decision: a free slot is never promised to two organizations at once). `all`, `turns` and `all_then_turns` are the rules weighed before it, kept as tested alternatives; with one organization all four are the same |
+| `SCALE_SET_OFFER_TURN_SECONDS` | `10` (1 to 600) | how long ending a held poll and one answer take at GitHub (reported: at once) |
+| `SCALE_SET_YIELD` | `never` | `in_turn`: a job given on the slot its scale set's last job ended on gives way once to organizations not served since. Rests on what GitHub does with a job taken back while no room is reported, which is not measured |

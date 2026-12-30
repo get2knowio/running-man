@@ -62,7 +62,7 @@ import { clearReadings, getCloudSettings, listDestinations } from "../db/cloud";
 import { registerCloudRoutes } from "./cloud";
 import { errorHandler } from "./errors";
 import { changeTargetMode, clearScaleSetHold, createScaleSet, modeView, portOf, recreateScaleSet, removeScaleSet } from "../core/scale-sets";
-import { scaleSetJobsView, scaleSetsView, scaleSetView } from "../core/scale-set-view";
+import { scaleSetJobsView, scaleSetsView, scaleSetView, setAccountLimit } from "../core/scale-set-view";
 
 const isActivityWindow = (value: string): value is ActivityWindow => (ACTIVITY_WINDOWS as readonly string[]).includes(value);
 
@@ -483,6 +483,15 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
       const operator = c.get("session").userId;
       clearScaleSetHold(core, c.req.param("id"), operator);
       return c.json(snapshot(operator));
+    });
+    // An account's maximum of live runners over all hosts, kinds and both ways of serving it: 1 to 64, or null.
+    api.patch("/accounts/:installationId", async (c) => {
+      portOf(core);
+      const operator = c.get("session").userId;
+      const body = await jsonBody(c.req.raw);
+      if (!("maxRunners" in body)) throw new AppError(400, "invalid_request", "maxRunners is a whole number from 1 to 64, or null for none.");
+      const account = setAccountLimit(core, Number(c.req.param("installationId")), body.maxRunners, operator);
+      return c.json({ account, snapshot: snapshot(operator) });
     });
   }
 

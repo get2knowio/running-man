@@ -22,6 +22,9 @@ Nothing here is specific to any hosting platform.
 | `SCALE_SET_RENEW_POLL` | No | `true` | `false`: a held poll is left to run out when the capacity to report changes, instead of being ended and sent again. Stands in for a behaviour not measured live (L-06). |
 | `SCALE_SET_ASSIGNED_NOTICE_SECONDS` | No | `60` | A job assigned to a scale set for longer than this with no runner started is a finding: written to the scale set's record, logged, and shown on its line and at the top of the home page; said louder on a job's third assignment. `0`: never. Whole seconds, up to 3600. |
 | `SCALE_SET_GAP_NOTICE_SECONDS` | No | `60` | A time longer than this with no session is written to the scale set's record. Stands in for a behaviour not measured live (L-16). |
+| `SCALE_SET_OFFER` | No | `one_at_a_time` | How a free slot is offered when several organizations have a scale set of one kind (spec 011, slice B2). `one_at_a_time`: never to two at once — each has one on offer while there are as many free slots as organizations, turns when there are fewer, an organization with a job already assigned first (the owner's decision, 2026-12-30). `all`, `turns`, `all_then_turns`: the rules weighed before it. With one organization all are the same. |
+| `SCALE_SET_OFFER_TURN_SECONDS` | No | `10` | How long one organization holds a free slot nobody uses before it passes to the next. Whole seconds, 1 to 600. A longer turn asks less of GitHub and lengthens the wait for a turn. |
+| `SCALE_SET_YIELD` | No | `never` | `in_turn`: a job GitHub gave on the slot its scale set's last job ended on gives way, once, to organizations not served since. `never`: an assigned job is always started first, and an organization that always has a job queued keeps its slot. `in_turn` stands on behaviour not measured live; see `docs/scale-sets.md`. |
 
 Removed: `DOCKER_SOCKET` (the server has no container-engine access).
 

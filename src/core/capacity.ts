@@ -44,6 +44,7 @@ import { getTarget, listTargets } from "../db/targets";
 import { waitingFor } from "./demand";
 import { isPrimaryTarget, isSingle, targetStatus, UNREACHABLE_AFTER_MS } from "./targets";
 import { ofScaleSet, removeScaleSetRegistration } from "./scale-set-runners";
+import { promisedOfKind } from "./scale-set-promise";
 /** How long a host's own cleanup report may take before the server asks for it. */
 export const CLEANUP_OVERDUE_MS = 60_000;
 /** The least time between two attempts at a withdrawal that GitHub, having revoked access, may go on refusing. */
@@ -495,6 +496,7 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
     const plan = planCapacity(planInput);
     let shared: Allocation | null = null;
     let mayMove = false;
+    let withheld = 0;
     if (single) {
       for (let i = 0; i < plan.launch; i++) {
         launchRunner(core, current, state.known!, startCause(listHostRunners(core.db, host.id, key), capacity));
@@ -541,7 +543,17 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
         recentMoves,
         now,
       });
-      for (const targetId of shared.add) {
+      // A slot GitHub has been promised for a scale set is not taken for a standing runner before the lower number
+      // has gone out (011, slice B2): the runner waits one pass, and the room below already counts the slot as its.
+      if (core.scaleSetPort && shared.add.length > 0) {
+        const promised = promisedOfKind(core, key, now);
+        if (promised > 0) {
+          let elsewhere = 0;
+          for (const room of core.scaleSets.room.values()) if (room.offering === key && room.hostId !== host.id && room.available) elsewhere += room.free;
+          withheld = Math.min(shared.add.length, Math.max(0, promised - elsewhere - (plan.launch - shared.add.length)));
+        }
+      }
+      for (const targetId of shared.add.slice(0, shared.add.length - withheld)) {
         launchRunner(core, current, state.known!, startCause(listHostRunners(core.db, host.id, key), capacity), targets.find((target) => target.id === targetId));
       }
     }

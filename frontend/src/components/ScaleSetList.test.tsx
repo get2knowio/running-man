@@ -31,6 +31,8 @@ function scaleSet(overrides: Partial<ScaleSetView> = {}): ScaleSetView {
     totals: { assigned: 2, running: 1, at: Date.UTC(2026, 11, 30, 9, 30) },
     jobs: { waiting: 1, running: 1, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 29), takenBack: 0, waitingBecause: 'no_free_slot', noRunner: { count: 0, since: null, lastOffer: 0, line: null } },
     capacity: { reported: 1, offered: 0 },
+    offer: { state: null, sharedWith: 0, line: null, givingWay: false },
+    accountLimit: { id: 7002, max: null, live: 2 },
     runners: { starting: 0, idle: 0, busy: 1 },
     canRecreate: false, canClear: false,
     ...overrides,
@@ -181,5 +183,56 @@ describe('ScaleSetList', () => {
     show(snapshot({ targets: [acme({ kind: 'repository', group: null, mode: 'registration' })], scaleSets: [] }))
     expect(screen.queryByRole('form', { name: 'Create a scale set' })).toBeNull()
     expect(screen.getByText(/A scale set is for an organization that is served from a runner group/)).toBeTruthy()
+  })
+
+  describe('several organizations on the same slots (slice B2)', () => {
+    const cell = (label: string) => screen.getByLabelText(label).querySelector('.status')!
+
+    it('says on the line whether a free slot is on offer to it, in so many words', () => {
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ offer: { state: 'on_offer', sharedWith: 2, line: 'on offer', givingWay: false }, capacity: { reported: 2, offered: 1 } })] }))
+      expect(cell(`Scale set ${NAME} of acme, listening`).textContent).toBe('on offer')
+      expect(cell(`Scale set ${NAME} of acme, listening`).className).toContain('status-success')
+    })
+
+    it('says that it waits its turn and how many other organizations share the slots', () => {
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ offer: { state: 'waiting_turn', sharedWith: 2, line: 'waiting its turn · 2 other organizations', givingWay: false } })] }))
+      const row = screen.getByLabelText(`Scale set ${NAME} of acme, listening`)
+      expect(row.querySelector('.status')!.textContent).toBe('waiting its turn · 2 other organizations')
+      const body = row.parentElement!.textContent!
+      expect(body).toContain('A slot is free and is another organization’s for now')
+      expect(body).toContain('A free slot is promised to one organization at a time: 2 other organizations share the slots of this kind.')
+    })
+
+    it('says that a job is assigned and waits for a slot, as a warning', () => {
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ offer: { state: 'owed', sharedWith: 1, line: 'job assigned, waiting for a slot', givingWay: false } })] }))
+      const status = cell(`Scale set ${NAME} of acme, listening`)
+      expect(status.textContent).toBe('job assigned, waiting for a slot')
+      expect(status.className).toContain('status-warning')
+    })
+
+    it('a scale set that does not listen says that, never an offer', () => {
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ state: 'held', offer: { state: 'on_offer', sharedWith: 1, line: 'on offer', givingWay: false } })] }))
+      expect(cell(`Scale set ${NAME} of acme, held`).textContent).toBe('held')
+    })
+
+    it('shows the maximum for its organization with what lives now, and saves a new one', async () => {
+      const { calls, request } = server({ 'PATCH /api/accounts/7002': { account: { id: 7002, max: 3, live: 2 } } })
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet()] }), request)
+      const form = screen.getByRole('form', { name: 'Maximum of runners for acme' })
+      expect(form.textContent).toContain('2 live now, of every kind, standing runners included')
+      fireEvent.change(within(form).getByRole('textbox'), { target: { value: '3' } })
+      fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(calls).toEqual([{ path: '/api/accounts/7002', method: 'PATCH', body: { maxRunners: 3 } }]))
+    })
+
+    it('an empty maximum is sent as none', async () => {
+      const { calls, request } = server({ 'PATCH /api/accounts/7002': { account: { id: 7002, max: null, live: 2 } } })
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ accountLimit: { id: 7002, max: 4, live: 2 } })] }), request)
+      const form = screen.getByRole('form', { name: 'Maximum of runners for acme' })
+      expect((within(form).getByRole('textbox') as HTMLInputElement).value).toBe('4')
+      fireEvent.change(within(form).getByRole('textbox'), { target: { value: '' } })
+      fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(calls[0]!.body).toEqual({ maxRunners: null }))
+    })
   })
 })

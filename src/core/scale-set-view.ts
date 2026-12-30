@@ -2,7 +2,7 @@
 import type { ScaleSetView } from "../../shared/snapshot";
 import { githubPage } from "../../shared/github-url";
 import { getRunner } from "../db/runners";
-import { getScaleSet, jobCounts, jobIdsOf, listScaleSetJobs, listScaleSets, type ScaleSet, type ScaleSetJobState } from "../db/scale-sets";
+import { ACCOUNT_MAX_LIMIT, accountLiveRunners, accountMaximum, appendScaleSetEvent, getScaleSet, jobCounts, setAccountMaximum, jobIdsOf, listScaleSetJobs, listScaleSets, type ScaleSet, type ScaleSetJobState } from "../db/scale-sets";
 import { getTarget } from "../db/targets";
 import { AppError, type Core } from "./context";
 import { portOf, scaleSetStatus } from "./scale-sets";
@@ -37,6 +37,33 @@ export function noRunnerOf(core: Core, set: ScaleSet, counts = jobCounts(core.db
   return { count: late, since, lastOffer: counts.lastOffer, line };
 }
 
+/** How a scale set stands to the free slots of its kind, in the words the dashboard shows. */
+export function offerOf(core: Core, set: ScaleSet): ScaleSetView["offer"] {
+  const state = core.scaleSets.offerState.get(set.id) ?? null;
+  const sharedWith = core.scaleSets.sharedWith.get(set.id) ?? 0;
+  const givingWay = core.scaleSets.yielding.has(set.id);
+  const others = `${sharedWith} other organization${sharedWith === 1 ? "" : "s"}`;
+  const line =
+    state === "on_offer"
+      ? "on offer"
+      : state === "waiting_turn"
+        ? sharedWith > 0
+          ? `waiting its turn · ${others}`
+          : "waiting its turn"
+        : state === "owed"
+          ? givingWay
+            ? "job assigned, giving way to another organization's turn"
+            : "job assigned, waiting for a slot"
+          : state === "no_free_slot"
+            ? sharedWith > 0
+              ? `no free slot · ${others}`
+              : "no free slot"
+            : state === "account_max"
+              ? "organization at its maximum"
+              : null;
+  return { state, sharedWith, line, givingWay };
+}
+
 export function scaleSetView(core: Core, set: ScaleSet): ScaleSetView {
   const target = getTarget(core.db, set.targetId);
   const status = scaleSetStatus(core, set);
@@ -69,6 +96,8 @@ export function scaleSetView(core: Core, set: ScaleSet): ScaleSetView {
       noRunner: noRunnerOf(core, set, counts),
     },
     capacity: { reported: set.capacityReported, offered: core.scaleSets.offered.get(set.id) ?? 0 },
+    offer: status.serving ? offerOf(core, set) : { state: null, sharedWith: 0, line: null, givingWay: false },
+    accountLimit: { id: target?.installationId ?? 0, max: target ? accountMaximum(core.db, target.installationId) : null, live: target ? accountLiveRunners(core.db, target.installationId) : 0 },
     runners: { starting: of("requested", "verifying", "starting"), idle: of("waiting"), busy: of("busy") },
     canRecreate: set.removeRequestedAt === null && set.holdCode !== null && RECREATABLE.includes(set.holdCode),
     canClear: set.holdCode !== null && CLEARABLE.includes(set.holdCode),
@@ -111,4 +140,25 @@ export function scaleSetJobsView(core: Core, id: string, state: string | undefin
         url: githubPage(job.restJobUrl),
       };
     });
+}
+
+/**
+ * The most live runners an account may have over all hosts, kinds and both ways of serving it (decision 11):
+ * 1 to 64, or none. Below what lives it stops starts and offers and never a running job.
+ */
+export function setAccountLimit(core: Core, installationId: number, max: unknown, by: string): { id: number; max: number | null; live: number } {
+  portOf(core);
+  if (max !== null && (!Number.isInteger(max) || (max as number) < 1 || (max as number) > ACCOUNT_MAX_LIMIT)) {
+    throw new AppError(400, "invalid_request", `maxRunners is a whole number from 1 to ${ACCOUNT_MAX_LIMIT}, or null for none.`);
+  }
+  const before = accountMaximum(core.db, installationId);
+  if (!setAccountMaximum(core.db, installationId, max as number | null)) throw new AppError(404, "account_not_found", "No such account.");
+  if (before !== max) {
+    const now = core.clock.now();
+    for (const set of listScaleSets(core.db)) if (getTarget(core.db, set.targetId)?.installationId === installationId) appendScaleSetEvent(core.db, set.id, "account_maximum", now, by, { from: before, to: max as number | null });
+    core.log.info("account_maximum_changed", { installationId, from: before, to: max as number | null });
+    core.bus.publish();
+    core.kick();
+  }
+  return { id: installationId, max: max as number | null, live: accountLiveRunners(core.db, installationId) };
 }

@@ -43,6 +43,23 @@ const WAITING: Record<string, string> = {
   turn: 'the free slot is offered to another scale set first',
 }
 
+const OFFER_TONE: Record<string, string> = {
+  on_offer: 'status-success',
+  waiting_turn: 'status-muted',
+  owed: 'status-warning',
+  no_free_slot: 'status-muted',
+  account_max: 'status-muted',
+}
+
+/** What each of those means, in one sentence. */
+const OFFER_MEANS: Record<string, string> = {
+  on_offer: 'GitHub has been told a slot is free for it: a job that names it is given and started at once.',
+  waiting_turn: 'A slot is free and is another organization’s for now; a job that names this scale set stays queued at GitHub, unseen here, until its turn (about ten seconds each).',
+  owed: 'GitHub has given it a job that has no runner yet: it has the next free slot, before anything is offered to anybody.',
+  no_free_slot: 'Every slot of its kind is taken; a job that names it stays queued at GitHub, unseen here, until one frees.',
+  account_max: 'Its organization has as many runners as its maximum allows; a job that names it stays queued at GitHub.',
+}
+
 /** What changing how an organization is served would do, as the server says it. */
 interface ModeAnswer { mode: string; change: Partial<Record<'beside' | 'registration' | 'scale_set', string[]>>; snapshot?: Snapshot }
 
@@ -98,11 +115,13 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
   }
 
   const late = set.jobs.noRunner
+  const offerLine = set.state === 'listening' ? set.offer.line : null
+  const [max, setMax] = useState(set.accountLimit.max === null ? '' : String(set.accountLimit.max))
   const attention = set.state === 'held' || set.state === 'taking_over' || set.state === 'no_host' || set.state === 'unreachable' || late.count > 0
   const totals = set.totals
   return (
     <details className="host-card" id={`scale-set-${set.id}`} open={attention || undefined}>
-      <summary className="target-row ss-row" aria-label={`Scale set ${set.runsOn} of ${set.account}, ${LABEL[set.state]}`}>
+      <summary className={`target-row ss-row ${offerLine && offerLine.length > 12 ? 'ss-row-long' : ''}`} aria-label={`Scale set ${set.runsOn} of ${set.account}, ${LABEL[set.state]}`}>
         <span className="host-caret" aria-hidden="true" />
         <h3 className="host-name">{set.account}</h3>
         <span className="target-cell mono" title={set.kind}>{set.runsOn}</span>
@@ -113,7 +132,8 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
           {set.runners.idle} idle · {set.runners.busy} busy{set.runners.starting > 0 ? ` · ${set.runners.starting} starting` : ''}
         </span>
         <span className="target-cell" title="When GitHub last sent a message about a job">{set.session.lastMessageAt === null ? 'no message yet' : formatTime(set.session.lastMessageAt)}</span>
-        <span><span className={`status ${TONE[set.state] ?? 'status-danger'}`}>{LABEL[set.state]}</span></span>
+        {/* While it listens, the state says how it stands to the free slots: on offer, waiting its turn, or a job assigned and waiting. */}
+        <span><span className={`status ${offerLine ? OFFER_TONE[set.offer.state ?? ''] ?? 'status-muted' : TONE[set.state] ?? 'status-danger'}`} title={offerLine ? `Listening: ${OFFER_MEANS[set.offer.state ?? ''] ?? ''}` : undefined}>{offerLine ?? LABEL[set.state]}</span></span>
         <span className={`host-attention ${attention ? 'host-attention-danger' : ''}`}>
           {late.lastOffer > 0 ? 'job stuck' : late.count > 0 ? `${late.count} without a runner` : attention ? 'needs a look' : set.jobs.waiting > 0 ? `${set.jobs.waiting} waiting` : ''}
         </span>
@@ -145,6 +165,25 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
             </dd>
           </div>
           <div><dt>Capacity reported</dt><dd>{set.capacity.reported ?? 'none yet'}{` (${set.capacity.offered} free ${set.capacity.offered === 1 ? 'slot' : 'slots'} offered to it)`}</dd></div>
+          {set.offer.line && (
+            <div>
+              <dt>Free slots</dt>
+              <dd>
+                {set.offer.line.charAt(0).toUpperCase() + set.offer.line.slice(1)}. {OFFER_MEANS[set.offer.state ?? '']}
+                {set.offer.sharedWith > 0 ? ` A free slot is promised to one organization at a time: ${set.offer.sharedWith === 1 ? 'one other organization shares' : `${set.offer.sharedWith} other organizations share`} the slots of this kind.` : ''}
+              </dd>
+            </div>
+          )}
+          <div>
+            <dt>Maximum for {set.account}</dt>
+            <dd>
+              <form className="target-limits" aria-label={`Maximum of runners for ${set.account}`} onSubmit={(event) => { event.preventDefault(); void send(`/api/accounts/${set.accountLimit.id}`, { method: 'PATCH', body: JSON.stringify({ maxRunners: max.trim() === '' ? null : Number(max) }) }) }}>
+                <label className="field field-inline"><span className="sr-only">Maximum</span><input className="input input-number" inputMode="numeric" placeholder="none" value={max} onChange={(event) => setMax(event.target.value)} /></label>
+                <button type="submit" className="button button-secondary" disabled={sending}>Save</button>
+                <span className="note">{set.accountLimit.live} live now, of every kind, standing runners included. 1 to 64, or empty for none. It never stops a running job.</span>
+              </form>
+            </dd>
+          </div>
         </dl>
         {asking === null && (
           <div className="row-actions">
@@ -190,6 +229,7 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
         )}
         <More label="More">
           <p>GitHub assigns a job that names this scale set, and Running Man starts one runner for it on a free slot of its kind. No runner is kept waiting for it, and no standing runner is moved or withdrawn to make room.</p>
+          <p>Where several organizations have a scale set of the same kind they share the free slots: a free slot is never promised to two of them at once. While there are at least as many free slots as organizations, each has one on offer all the time; when there are fewer, the free slots go round in turns of about ten seconds, and an organization that already has a job assigned is started for first. A slot a job has just ended on is given by GitHub to the same organization again while it has jobs queued.</p>
           <p>Not shown here: jobs GitHub has queued for the scale set and not yet assigned. Running Man is told only of jobs once they are assigned, so a job that waits because nothing is free may not appear above.</p>
           <p>A job that names a scale set does not move to a GitHub-hosted runner by itself, and the cloud switch does not act on it.</p>
         </More>
@@ -273,7 +313,7 @@ export default function ScaleSetList({ request = apiFetch }: { request?: typeof 
             <span>State</span>
             <span>Attention</span>
           </div>
-          {sets.map((set) => <ScaleSetRow key={set.id} set={set} request={request} />)}
+          {sets.map((set) => <ScaleSetRow key={`${set.id}:${set.accountLimit.max}`} set={set} request={request} />)}
         </div>
       )}
       <Create key={`${eligible.map((target) => target.id).join(',')}:${kinds.join(',')}`} targets={eligible} kinds={kinds} some={sets.length > 0} request={request} />

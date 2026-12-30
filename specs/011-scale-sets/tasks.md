@@ -109,20 +109,20 @@ Built and tested against the stand-in, whose default play is now the operator's 
 
 **Checkpoint B1**: with the switch on, one workflow of one organization runs through a scale set against the stand-in, and every other thing is exactly as before. With the switch off nothing of it runs. Not yet for real work.
 
-## Slice B2 — several accounts on the same slots (waits for the owner's decision 3; nothing of it is built)
+## Slice B2 — several accounts on the same slots (decision 3 taken by the owner on 2026-12-30; built against the stand-in, not validated live)
 
 ### Phase 8: The remaining measurements, and what they decide
 
 - [ ] T060 **LIVE (owner)**: the whole spike script without `--deciding-only` — **made on 2026-12-30 and reported; open until a report file is committed.** Then "the repeat" for what the full run left open (plan.md "What the remaining live run must answer": a late runner after the third assignment, the runner's labels in REST, L-10 with `--labels`, L-11 with `--personal-repo`), per [evidence/spike-runbook.md](./evidence/spike-runbook.md); the report scanned and committed; the report of the run of 2026-12-30 committed too if it still exists; the two workflow files removed from the scratch repositories afterwards
 - [ ] T061 Write-back: **done from the operator's report as REPORTED** (T066, T067; research.md R25, with decision 3 laid out with the numbers in R25.7). **Open**: evidence/README.md rows from a *committed* report (only then OBSERVED); FR-038's sentence in spec.md
-- [ ] T062 `scripts/scale-set-spike.ts`, additions (research.md R19, items 11, 17, 23, 24 and 26), tested against the stand-in: a runner started after a job's third assignment; the labels REST shows for the runner; a job taken back while the capacity is 0; two scale sets of one kind in two runner groups and one job each while the capacity allows one; the capacity lowered under an assigned job; several jobs through a gap of ten minutes; the runner's REST id beside the id from the one-job configuration call
-- [ ] T063 **LIVE (owner)**: the additions of T062, before two accounts share slots for real
+- [ ] T062 **(replaced for B2 by operator steps S-01 to S-08, docs/scale-sets.md "Before two organizations share slots for real", each also a test against the stand-in in `tests/integration/scale-set-sharing.test.ts`; the script itself is not extended)** `scripts/scale-set-spike.ts`, additions (research.md R19, items 11, 17, 23, 24 and 26), tested against the stand-in: a runner started after a job's third assignment; the labels REST shows for the runner; a job taken back while the capacity is 0; two scale sets of one kind in two runner groups and one job each while the capacity allows one; the capacity lowered under an assigned job; several jobs through a gap of ten minutes; the runner's REST id beside the id from the one-job configuration call
+- [ ] T063 **LIVE (owner)**: steps S-01 to S-08 of docs/scale-sets.md, before two accounts share slots for real; rows S-01 to S-08 of evidence/README.md
 
 ### Phase 9: One pool, fair turns (story 3)
 
-- [ ] T030 Lift the refusal of T024; `src/core/capacity.ts`: free slots for scale sets over hosts and both ways; drain, holds and maxima apply to scale-set runners as to any (FR-023, FR-028)
-- [ ] T031 Account maximum and pause; `waitingBecause` per scale set; the setting `scaleSetOffer` and its dwell (FR-024, FR-025, FR-029); if the owner takes the recommendation of decision 3, the rule "never offer one slot twice" as a policy of `planScaleSets` (research.md R25.7, R19 item 27)
-- [ ] T033 Integration tests: story 3's scenarios on two accounts and two hosts with a controllable clock, under each offer rule; the race for the last slot; story 4's scenarios — each guard changed outside, jobs cancelled at each stage; the count of runners ever registered never exceeds assigned jobs (SC-003 simulated, SC-005, SC-007)
+- [x] T030 *(done for one host; two hosts in the pure planner's tests only — research.md R26.7)* Lift the refusal of T024; `src/core/capacity.ts`: free slots for scale sets over hosts and both ways; drain, holds and maxima apply to scale-set runners as to any (FR-023, FR-028)
+- [x] T031 *(done: the account maximum, `offer` per scale set, the rule `one_at_a_time` as the default of `SCALE_SET_OFFER` with `SCALE_SET_OFFER_TURN_SECONDS`, both environment settings and not members of `PUT /api/settings`. Not done: pause — R26.7)* Account maximum and pause; `waitingBecause` per scale set; the setting `scaleSetOffer` and its dwell (FR-024, FR-025, FR-029); if the owner takes the recommendation of decision 3, the rule "never offer one slot twice" as a policy of `planScaleSets` (research.md R25.7, R19 item 27)
+- [x] T033 *(done for several organizations on one host under the owner's rule: `tests/integration/scale-set-sharing.test.ts`, `scale-set-sharing-hour.test.ts`, `shared/scale-plan-sharing.test.ts`; the other rules are compared in `shared/scale-plan.test.ts`)* Integration tests: story 3's scenarios on two accounts and two hosts with a controllable clock, under each offer rule; the race for the last slot; story 4's scenarios — each guard changed outside, jobs cancelled at each stage; the count of runners ever registered never exceeds assigned jobs (SC-003 simulated, SC-005, SC-007)
 - [ ] T036 A job assigned that waits: listed with its age, the take-back count and the sentence as T061 worded it; nothing is cancelled (FR-038)
 - [ ] T064 Mode `scale_set`: no standing runner registered for the target, idle ones withdrawn, busy ones finish; back in one action; what changes in workflows shown before confirmation (FR-046 to FR-048)
 
@@ -194,7 +194,7 @@ Built and tested against the stand-in, whose default play is now the operator's 
 - T004–T007 before T008–T010; T008–T011 before T012–T014; T016 needs T012–T015 and the owner.
 - **Slice B1 starts with T054 and needs nothing live.** T019–T022 and T055 are independent of one another. T023–T028 in order; T032, T056, T057, T058 after T028; T029 last in phase 6. Phase 7 needs phase 6.
 - **Nothing of B1 is switched on for work that matters before a report of T060 is committed and the slice has had its own live trial (quickstart.md part C).**
-- **Slice B2 needs the owner's decision 3** (the numbers it waited for are reported). T063 before two accounts share slots for real.
+- **Slice B2 is built on the owner's decision 3 of 2026-12-30.** T063 before two accounts share slots for real. T036 and T064 are open.
 - Slice B3 needs B2; T040 to T043 last.
 - Increment C needs B released. Increment D is planned with Routing 01.
 

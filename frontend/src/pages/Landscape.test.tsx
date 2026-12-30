@@ -197,7 +197,8 @@ describe('scale sets on the page (011)', () => {
     session: { since: NOW - 3_600_000, lostAt: null, lastMessageAt: NOW - 60_000, failures: 0, lastError: null },
     totals: { assigned: 1, running: 0, at: NOW - 60_000 },
     jobs: { waiting: 1, running: 0, oldestWaitingAt: NOW - 700_000, takenBack: 2, waitingBecause: 'no_free_slot', noRunner: { count: 0, since: null, lastOffer: 0, line: null }, ...jobs },
-    capacity: { reported: 0, offered: 0 }, runners: { starting: 0, idle: 0, busy: 0 }, canRecreate: false, canClear: false,
+    capacity: { reported: 0, offered: 0 }, offer: { state: 'owed', sharedWith: 1, line: 'job assigned, waiting for a slot', givingWay: false }, accountLimit: { id: 7002, max: null, live: 0 },
+    runners: { starting: 0, idle: 0, busy: 0 }, canRecreate: false, canClear: false,
   })
 
   it('switched off: the page has no such section, and nothing else moves', async () => {
@@ -212,6 +213,22 @@ describe('scale sets on the page (011)', () => {
     expect(follows(document.getElementById('target-tgt_2')!, section)).toBe(true)
     expect(follows(section, document.getElementById('cloud-tiles')!)).toBe(true)
     expect(follows(screen.getByRole('heading', { name: 'Activity' }), section)).toBe(true)
+  })
+
+  it('the accounts section shows a scale set as one more way in for its organization: its name, how it stands to the free slots, its runners', async () => {
+    await show(several({ scaleSets: [set()] }))
+    const line = [...document.querySelectorAll('.src-group')].find((entry) => entry.textContent?.startsWith('Scale set'))!
+    expect(line.textContent).toBe('Scale set running-man-linux-arm64, for jobs that name it: job assigned, waiting for a slot')
+    expect(within(line as HTMLElement).getByRole('link').getAttribute('href')).toBe('#scale-set-ss_1')
+    // Beneath its own organization, not another account.
+    expect(document.getElementById('target-tgt_2')!.closest('.src-block')!.contains(line) || document.getElementById('target-tgt_2')!.contains(line)).toBe(true)
+  })
+
+  it('that line names its runners when it has some, and more than one job that waits', async () => {
+    const busy = { ...set({ waiting: 2 }), runners: { starting: 1, idle: 0, busy: 2 } }
+    await show(several({ scaleSets: [busy] }))
+    const line = [...document.querySelectorAll('.src-group')].find((entry) => entry.textContent?.startsWith('Scale set'))!
+    expect(line.textContent).toBe('Scale set running-man-linux-arm64, for jobs that name it: job assigned, waiting for a slot · 2 busy · 1 starting · 2 jobs given to it without a runner')
   })
 
   it('a job stuck with no runner is in the strip at the top, and its link meets the scale set, opened, saying it', async () => {

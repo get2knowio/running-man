@@ -412,6 +412,16 @@ export interface ScaleSetView {
     noRunner: { count: number; since: number | null; lastOffer: number; line: string | null };
   };
   capacity: { reported: number | null; offered: number };
+  /**
+   * What it is to the free slots of its kind now, where several organizations' scale sets share them (slice B2).
+   * `state`: `on_offer` (GitHub has been told of a free slot for it), `waiting_turn` (a slot is free and is another
+   * organization's for now), `owed` (a job is assigned to it and has no runner), `no_free_slot`, `account_max`;
+   * null while it is not being served. `sharedWith`: how many other organizations share the slots. `line`: the
+   * words to show. `givingWay`: its assigned job is waiting through another organization's turn (`SCALE_SET_YIELD=in_turn`).
+   */
+  offer: { state: "on_offer" | "waiting_turn" | "owed" | "no_free_slot" | "account_max" | null; sharedWith: number; line: string | null; givingWay: boolean };
+  /** The account the maximum is set on (its App installation), the maximum (1 to 64, null: none) and its live runners of every kind and way. */
+  accountLimit: { id: number; max: number | null; live: number };
   runners: { starting: number; idle: number; busy: number };
   canRecreate: boolean;
   canClear: boolean;

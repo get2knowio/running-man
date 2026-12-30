@@ -417,19 +417,23 @@ details[open] > .target-row { background: var(--surface-2); border-bottom: 1px s
   .target-row > :nth-child(5) { grid-column: 3; grid-row: 2; justify-self: end; }
 }
 /* Scale sets (011): an account's columns, with what GitHub counts and when it last spoke in place of repositories and limits. */
-.ss-cols, .ss-row { --cols: 12px minmax(90px, .7fr) minmax(170px, 1.3fr) minmax(150px, 1fr) minmax(110px, .8fr) minmax(130px, 1fr) 150px minmax(84px, .6fr); }
+/* The state says how the scale set stands to the free slots ("waiting its turn · 2 other organizations"): room for that. */
+.ss-cols, .ss-row { --cols: 12px minmax(90px, .7fr) minmax(170px, 1.2fr) minmax(150px, 1fr) minmax(110px, .7fr) minmax(110px, .8fr) 270px minmax(84px, .6fr); }
 .ss-experimental { color: var(--warning); background: var(--warning-bg); box-shadow: none; vertical-align: 1px; }
 .ss-runs-on { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 form.ss-create { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .ss-copy { min-height: 20px; padding: 0 6px; font-size: 11px; }
 @container hosts (max-width: 819px) {
-  .ss-cols, .ss-row { --cols: 12px minmax(80px, .8fr) minmax(150px, 1.4fr) minmax(130px, 1fr) 140px; }
+  .ss-cols, .ss-row { --cols: 12px minmax(70px, .7fr) minmax(150px, 1.2fr) minmax(130px, 1fr) minmax(140px, 250px); }
   .ss-cols > :nth-child(5), .ss-row > :nth-child(5), .ss-cols > :nth-child(6), .ss-row > :nth-child(6), .ss-cols > :nth-child(8), .ss-row > :nth-child(8) { display: none; }
   /* The account rule hides its third and sixth columns; here the third is the name a workflow writes. */
   .ss-cols > :nth-child(3), .ss-row > :nth-child(3) { display: block; }
 }
 @container hosts (max-width: 560px) {
   .ss-row { grid-template-columns: 12px minmax(0, 1fr) auto; }
+  /* A long state takes a line of its own, so that the name a workflow writes is never cut short for it. */
+  .ss-row-long > :nth-child(7) { grid-column: 2 / -1; grid-row: 3; justify-self: start; }
+  .ss-row-long > :nth-child(7) .status { white-space: normal; }
   .ss-row > :nth-child(3) { grid-column: 2; grid-row: 2; }
   .ss-row > :nth-child(4) { grid-column: 3; grid-row: 2; justify-self: end; }
   .ss-row > :nth-child(5) { display: none; }

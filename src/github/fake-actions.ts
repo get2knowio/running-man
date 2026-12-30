@@ -214,6 +214,19 @@ export class FakeActionsService {
    * once, whatever was reported.
    */
   capacityHoldsJobs = true;
+  /**
+   * Whether a job whose assignment was taken back is held by the capacity like a new one. NOT MEASURED: the capacity
+   * was 1 throughout the take-backs of the run of 2026-12-30. True is ASSUMED, the default: it waits until the
+   * capacity has room. False: it is assigned again at once whatever was reported, and so spends its three
+   * assignments with no runner if no slot frees in time.
+   */
+  capacityHoldsTakenBackJobs = true;
+  /**
+   * What happens to a job that is assigned and has no runner when a poll reports a capacity below the jobs assigned.
+   * NOT MEASURED. `stays`, ASSUMED, the default: nothing; it stays assigned and its take-back time runs on.
+   * `taken_back`: it is taken back at once, which counts as one of its assignments.
+   */
+  capacityLoweredUnderAssigned: "stays" | "taken_back" = "stays";
   /** Whether the totals count a job that the capacity holds back, as `totalAvailableJobs` (L-06). Not, the default, is REPORTED 2026-12-30 ("totals all 0"). */
   totalsCountHeldJobs = false;
   /** How long after a poll raised the capacity the higher number begins to count (L-06). 0, the default, is REPORTED 2026-12-30 ("assigned at once with capacity 1"). */
@@ -353,7 +366,8 @@ export class FakeActionsService {
     const assigned: Array<Record<string, unknown>> = [];
     const limit = this.capacityHoldsJobs ? this.effectiveCapacity(set) : Infinity;
     for (const job of mine) {
-      if (held >= limit) break;
+      const free = !this.capacityHoldsTakenBackJobs && job.requeues > 0;
+      if (held >= limit && !free) continue;
       if (job.state !== "waiting" || job.stalled || now < job.notBefore) continue;
       job.state = "assigned";
       job.assignedAt = now;
@@ -416,6 +430,24 @@ export class FakeActionsService {
       this.host.scaleSetJobStarted?.(job, { id: runner.id + this.restRunnerIdOffset, name: runner.name });
       this.emit(set, [this.message("JobStarted", job)]);
     }
+  }
+
+  /** `README.md:114-118`: JobCompleted with `canceled`, and the job is queued again. */
+  private takeBack(set: FakeScaleSet, job: FakeScaleSetJob) {
+    const now = this.now();
+    job.requeues++;
+    job.result = "canceled";
+    job.finishedAt = now;
+    const completed = this.message("JobCompleted", job);
+    if (!this.stableJobIdAcrossTakeBack) job.jobId = randomUUID();
+    job.state = job.direct ? "waiting" : "available";
+    job.result = null;
+    job.finishedAt = null;
+    job.assignedAt = null;
+    job.queuedAt = now;
+    job.notBefore = now + this.reassignDelayMs * job.requeues;
+    // Announced again where jobs are announced; where they are assigned directly, assigned again by the caller.
+    this.emit(set, job.direct ? [completed] : [completed, this.message("JobAvailable", job)]);
   }
 
   /** On its third assignment, which is not taken back, and past the time a take-back would have come. */
@@ -533,20 +565,7 @@ export class FakeActionsService {
         this.emit(set, [this.message("JobCompleted", job)]);
         this.host.scaleSetJobEnded?.(job, null, "failed");
       } else if (job.state === "assigned" && this.unassignAfterMs !== null && (job.requeues < 2 || this.afterThirdAssignment === "assigned-again") && now - (job.assignedAt ?? now) >= this.unassignAfterMs) {
-        // `README.md:114-118`: JobCompleted with `canceled`, and the job is queued again.
-        job.requeues++;
-        job.result = "canceled";
-        job.finishedAt = now;
-        const completed = this.message("JobCompleted", job);
-        if (!this.stableJobIdAcrossTakeBack) job.jobId = randomUUID();
-        job.state = job.direct ? "waiting" : "available";
-        job.result = null;
-        job.finishedAt = null;
-        job.assignedAt = null;
-        job.queuedAt = now;
-        job.notBefore = now + this.reassignDelayMs * job.requeues;
-        // Announced again where jobs are announced; where they are assigned directly, assigned again below.
-        this.emit(set, job.direct ? [completed] : [completed, this.message("JobAvailable", job)]);
+        this.takeBack(set, job);
       } else if (job.state === "available" && this.reannounceAfterMs !== null && now - job.queuedAt >= this.reannounceAfterMs) {
         job.queuedAt = now;
         this.emit(set, [this.message("JobAvailable", job)]);
@@ -991,6 +1010,16 @@ export class FakeActionsService {
       set.capacityActsAt = this.now() + this.capacityRaiseDelayMs;
     }
     set.capacity = reported;
+    if (this.capacityLoweredUnderAssigned === "taken_back") {
+      // The other play of what nobody has measured: a number below the jobs assigned takes the newest of them back at once.
+      const mine = [...this.jobs.values()].filter((job) => job.scaleSetId === set.id);
+      let over = mine.filter((job) => job.state === "assigned" || job.state === "running").length - reported;
+      for (const job of mine.filter((candidate) => candidate.state === "assigned" && candidate.direct).reverse()) {
+        if (over <= 0) break;
+        this.takeBack(set, job);
+        over--;
+      }
+    }
 
     const next = () => {
       this.tick(set);

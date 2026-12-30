@@ -221,7 +221,7 @@ function check(given: PlanInput, label: string) {
     if (freeLeft > 0) fail(`account ${owner.id} is owed a runner, a slot is free, and nothing was started for it`);
     if ([...startsByAccount.values()].some((count) => count > 1)) fail(`account ${owner.id} had no start while another had two`);
   }
-  if (given.offer === "turns") {
+  if (given.offer === "turns" || given.offer === "one_at_a_time") {
     const offered = Object.values(plan.offeredTo).reduce((sum, count) => sum + count, 0);
     if (offered > Math.max(0, freeLeft)) fail(`"turns" offered ${offered} slots of ${freeLeft} free`);
   }
@@ -232,7 +232,7 @@ function check(given: PlanInput, label: string) {
 }
 
 describe("10,000 fuzzed sequences for each offer rule", () => {
-  test.each([["all"], ["turns"], ["all_then_turns"]] as Array<[OfferRule]>)("%s", (offer) => {
+  test.each([["one_at_a_time"], ["all"], ["turns"], ["all_then_turns"]] as Array<[OfferRule]>)("%s", (offer) => {
     for (let seed = 1; seed <= 10_000; seed++) {
       const random = generator(seed * 7919);
       const accounts: PlanAccount[] = Array.from({ length: 1 + random.int(2) }, (_, index) => ({ id: index + 1, max: random.chance(0.3) ? 1 + random.int(3) : null, live: 0 }));
@@ -252,7 +252,8 @@ describe("10,000 fuzzed sequences for each offer rule", () => {
         contendedSince = plan.contendedSince;
         sets = sets.map((one) => {
           const started = plan.starts.filter((start) => start.setId === one.id).length;
-          return { ...one, live: one.live + started, lastStartedAt: started ? now : one.lastStartedAt, offeredSince: plan.offeredSince[one.id] ?? null };
+          // What GitHub was last sent is left out here: the two-step handover and a late poll are scale-plan-sharing.test.ts.
+          return { ...one, live: one.live + started, lastStartedAt: started ? now : one.lastStartedAt, offeredSince: plan.offeredSince[one.id] ?? null, lastOfferedAt: plan.lastOfferedAt[one.id] ?? null };
         });
         for (const candidate of hosts) {
           const used = plan.starts.filter((start) => start.hostId === candidate.hostId).length;

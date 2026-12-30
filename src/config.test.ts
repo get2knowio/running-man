@@ -70,7 +70,23 @@ describe("scale sets", () => {
       renewPollOnCapacityChange: true,
       gapNoticeMs: 60_000,
       assignedNoticeMs: 60_000,
+      // The owner's decision of 2026-12-30: a free slot is never promised to two organizations at once, in turns of about ten seconds.
+      offer: "one_at_a_time",
+      offerTurnMs: 10_000,
+      // An assigned job is always started first: nothing gives way unless it is asked for.
+      yieldInTurn: false,
     });
+  });
+
+  test("how free slots are shared between organizations: the rule, the length of a turn, and whether a job gives way", () => {
+    for (const rule of ["one_at_a_time", "all", "turns", "all_then_turns"]) expect(loadConfig({ ...base, SCALE_SET_OFFER: rule }).scaleSets.offer).toBe(rule as never);
+    expect(() => loadConfig({ ...base, SCALE_SET_OFFER: "everyone" })).toThrow("SCALE_SET_OFFER");
+    expect(loadConfig({ ...base, SCALE_SET_OFFER_TURN_SECONDS: "30" }).scaleSets.offerTurnMs).toBe(30_000);
+    expect(loadConfig({ ...base, SCALE_SET_OFFER_TURN_SECONDS: "1" }).scaleSets.offerTurnMs).toBe(1_000);
+    for (const bad of ["0", "601", "2.5", "soon"]) expect(() => loadConfig({ ...base, SCALE_SET_OFFER_TURN_SECONDS: bad })).toThrow("SCALE_SET_OFFER_TURN_SECONDS");
+    expect(loadConfig({ ...base, SCALE_SET_YIELD: "in_turn" }).scaleSets.yieldInTurn).toBe(true);
+    expect(loadConfig({ ...base, SCALE_SET_YIELD: "never" }).scaleSets.yieldInTurn).toBe(false);
+    expect(() => loadConfig({ ...base, SCALE_SET_YIELD: "always" })).toThrow("SCALE_SET_YIELD");
   });
 
   test("the time after which a job with no runner is a finding: whole seconds from 0 (never) to an hour", () => {

@@ -1,6 +1,6 @@
 # Validation Evidence
 
-**Nothing is accepted.** Increment A — the calls in TypeScript, the port, a stand-in, and the spike script — is built and passes against the stand-in; slice B1 of increment B is built against the same stand-in. **Three live runs were made, and all three are known to us only as the operator REPORTED them.** The first, on 2026-12-29 ([spike-run-2026-12-29.md](./spike-run-2026-12-29.md)), ended NOT DETERMINED at step 9. The second, on 2026-12-30 with `--deciding-only` ([spike-run-2026-12-30.md](./spike-run-2026-12-30.md)), was reported as VERDICT GO on the four deciding checks. **The third, the full run of 2026-12-30 ([spike-run-2026-12-30-full.md](./spike-run-2026-12-30-full.md)), was reported as VERDICT GO: 17 of 20 passed, 0 failed, 0 not determined, 1 not applicable (L-07), 2 not run (L-10, L-11).** No run's report file is in this repository, so **every row below stays LIVE VALIDATION PENDING**; the rows say what was reported. What the full run changes in the design and in the code is [research.md](../research.md) R25. The stand-in's default play is now that report; that makes the tests say what the server does *if GitHub behaves as reported*, and nothing more.
+**Nothing is accepted.** Increment A — the calls in TypeScript, the port, a stand-in, and the spike script — is built and passes against the stand-in; slices B1 and B2 of increment B are built against the same stand-in (B2: several organizations on the same slots; its live checks S-01 to S-08 below are all pending). **Three live runs were made, and all three are known to us only as the operator REPORTED them.** The first, on 2026-12-29 ([spike-run-2026-12-29.md](./spike-run-2026-12-29.md)), ended NOT DETERMINED at step 9. The second, on 2026-12-30 with `--deciding-only` ([spike-run-2026-12-30.md](./spike-run-2026-12-30.md)), was reported as VERDICT GO on the four deciding checks. **The third, the full run of 2026-12-30 ([spike-run-2026-12-30-full.md](./spike-run-2026-12-30-full.md)), was reported as VERDICT GO: 17 of 20 passed, 0 failed, 0 not determined, 1 not applicable (L-07), 2 not run (L-10, L-11).** No run's report file is in this repository, so **every row below stays LIVE VALIDATION PENDING**; the rows say what was reported. What the full run changes in the design and in the code is [research.md](../research.md) R25. The stand-in's default play is now that report; that makes the tests say what the server does *if GitHub behaves as reported*, and nothing more.
 
 **In one line each:**
 
@@ -69,6 +69,21 @@ The script works in a runner group and under names of its own and removes what i
 ## The live checks of increments B and C
 
 Written as rows B-01 to B-26 and C-01 to C-04 in `acceptance-report-b.md` and `-c.md` (tasks.md T042); increment B was planned in detail on 2026-12-30 (research.md R23). Their subjects are in [quickstart.md](../quickstart.md) part C. All **LIVE VALIDATION PENDING**.
+
+## The live checks before two organizations share slots (slice B2)
+
+Slice B2 — several organizations' scale sets of one kind on the same slots, under the owner's rule of 2026-12-30 — is built and tested against the stand-in only. These rows are made with Running Man itself on two organizations and one host with exactly one free slot; the exact steps are in [docs/scale-sets.md](../../../docs/scale-sets.md), "Before two organizations share slots for real". None has been run.
+
+| Id | What is to be observed | Step there | Status |
+| --- | --- | --- | --- |
+| S-01 | One free slot, two organizations, nothing queued: one line "on offer", the other "waiting its turn", changing places about every 15 to 20 seconds; never both; no poll refused | 1 | **LIVE VALIDATION PENDING** — not run |
+| S-02 | A job for the organization that is waiting its turn is given and started within about 25 seconds, and never taken back | 2 | **LIVE VALIDATION PENDING** — not run |
+| S-03 | **Two scale sets competing for one slot**: a job of each at the same moment; one runs; the other stays queued at GitHub and **unassigned** for seven minutes, then runs; neither is taken back | 3 | **LIVE VALIDATION PENDING** — not run. If the second is assigned while the first runs, slots must not be shared |
+| S-04 | A queue behind a busy slot: three jobs of one organization and one of another; the order they run in (as built: the three first) | 4 | **LIVE VALIDATION PENDING** — not run |
+| S-05 | **The capacity lowered under an assigned job**, and **whether a job that was taken back is held by a capacity of 0** like a new one: what the row says five minutes after a job was assigned and the host drained | 5 | **LIVE VALIDATION PENDING** — not run; the stand-in plays both ways (`capacityLoweredUnderAssigned`, `capacityHoldsTakenBackJobs`) |
+| S-06 | **A late runner after the third assignment**: whether a runner started after sixteen minutes is given the job | 6 | **LIVE VALIDATION PENDING** — not run; the stand-in plays both ways (`lateRunnerGetsStuckJob`) |
+| S-07 | **A stop of more than ten minutes with several jobs** of two organizations: whether they are assigned when the sessions open again, one at a time, none taken back | 7 | **LIVE VALIDATION PENDING** — not run; the stand-in plays both ways (`assignAfterGap`) |
+| S-08 | With `SCALE_SET_YIELD=in_turn` only: the organizations alternate; what becomes of a job that gives way for seven minutes | 8 | **LIVE VALIDATION PENDING** — not run; needed only before that setting is used |
 
 ## What the simulated suite will and will not show
 
