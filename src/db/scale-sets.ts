@@ -182,8 +182,18 @@ export type ScaleSetJobState = "announced" | "assigned" | "running" | "completed
 
 export interface ScaleSetJob {
   scaleSetId: string;
-  /** The job id its messages carry: 36 characters, not the REST job id. */
+  /**
+   * The job id its first messages carried: 36 characters, not the REST job id. The row's key, and NOT the job's
+   * identity: GitHub gives a job a new id each time it assigns it again (REPORTED 2026-12-30). A job is the same job
+   * by its repository, its run and its name.
+   */
   messageJobId: string;
+  /** The id the messages of its latest assignment carry. A message under an earlier one is an old message come again. */
+  currentJobId: string;
+  /** When this server recorded the latest assignment, by its own clock: what "assigned for N seconds with no runner" counts from. */
+  assignmentSeenAt: number | null;
+  /** When it was written down that this assignment had waited too long for a runner; null until then, and again after a new assignment. */
+  noRunnerNoticedAt: number | null;
   /** As received, as digits. 0 for a job that was assigned directly. Identifies nothing; used only to take an announced job. */
   requestId: string | null;
   arrived: "assigned" | "announced";
@@ -229,6 +239,9 @@ const toJob = (row: any): ScaleSetJob => ({
   finishedAt: row.finished_at,
   result: row.result,
   takeBacks: row.take_backs,
+  currentJobId: row.current_job_id ?? row.message_job_id,
+  assignmentSeenAt: row.assignment_seen_at,
+  noRunnerNoticedAt: row.no_runner_noticed_at,
   runnerId: row.runner_id,
   githubRunnerId: row.github_runner_id,
   githubRunnerName: row.github_runner_name,
@@ -240,9 +253,45 @@ const toJob = (row: any): ScaleSetJob => ({
   lastSeenAt: row.last_seen_at,
 });
 
+/** The job a message's job id belongs to: by the id itself, or by any later id the job was assigned again under. */
 export function getScaleSetJob(db: Database, scaleSetId: string, messageJobId: string): ScaleSetJob | null {
-  const row = db.query("SELECT * FROM scale_set_jobs WHERE scale_set_id = ? AND message_job_id = ?").get(scaleSetId, messageJobId);
+  const row =
+    db.query("SELECT * FROM scale_set_jobs WHERE scale_set_id = ? AND message_job_id = ?").get(scaleSetId, messageJobId) ??
+    db
+      .query("SELECT j.* FROM scale_set_job_ids a JOIN scale_set_jobs j ON j.scale_set_id = a.scale_set_id AND j.message_job_id = a.message_job_id WHERE a.scale_set_id = ? AND a.alias = ?")
+      .get(scaleSetId, messageJobId);
   return row ? toJob(row) : null;
+}
+
+/** Every id a job's messages have carried, the first first. */
+export const jobIdsOf = (db: Database, scaleSetId: string, messageJobId: string): string[] => [
+  messageJobId,
+  ...db.query<{ alias: string }, [string, string]>("SELECT alias FROM scale_set_job_ids WHERE scale_set_id = ? AND message_job_id = ? ORDER BY seq").all(scaleSetId, messageJobId).map((row) => row.alias),
+];
+
+/**
+ * A job that was taken back and is the one these facts speak of: the same repository, the same run and the same
+ * name. GitHub assigns a job again under a new id (REPORTED 2026-12-30: "each re-assignment had a NEW job id"), so
+ * the id cannot say it. Without a run id nothing is joined. Of several (two legs of a matrix that show one name),
+ * the one taken back first.
+ */
+function takenBackTwin(db: Database, scaleSetId: string, facts: JobFacts): ScaleSetJob | null {
+  if (!facts.runId || facts.runId === "0") return null;
+  const row = db
+    .query(
+      `SELECT * FROM scale_set_jobs WHERE scale_set_id = ? AND state = 'taken_back' AND run_id = ? AND display_name = ? AND lower(repo_full_name) = lower(?)
+       ORDER BY finished_at, first_seen_at, message_job_id LIMIT 1`
+    )
+    .get(scaleSetId, facts.runId, facts.displayName, facts.repoFullName);
+  return row ? toJob(row) : null;
+}
+
+/** The job goes on under a new id: the row keeps its key, and the new id leads to it. */
+function adopt(db: Database, job: ScaleSetJob, messageJobId: string): void {
+  db.run(
+    "INSERT OR IGNORE INTO scale_set_job_ids (scale_set_id, alias, message_job_id, seq) VALUES (?1, ?2, ?3, (SELECT COUNT(*) FROM scale_set_job_ids WHERE scale_set_id = ?1 AND message_job_id = ?3))",
+    [job.scaleSetId, messageJobId, job.messageJobId]
+  );
 }
 
 export const listScaleSetJobs = (db: Database, scaleSetId: string, state?: ScaleSetJobState): ScaleSetJob[] =>
@@ -288,10 +337,10 @@ export type JobChange = "created" | "changed" | "unchanged" | "refused";
 const insertJob = (db: Database, scaleSetId: string, facts: JobFacts, arrived: "assigned" | "announced", state: ScaleSetJobState, now: number): void => {
   db.run(
     `INSERT INTO scale_set_jobs (scale_set_id, message_job_id, request_id, arrived, state, repo_id, repo_full_name, run_id, workflow_ref, display_name, event_name,
-       queued_at, assigned_at, runner_assigned_at, finished_at, first_seen_at, last_seen_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       queued_at, assigned_at, runner_assigned_at, finished_at, first_seen_at, last_seen_at, current_job_id, assignment_seen_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [scaleSetId, facts.messageJobId, facts.requestId, arrived, state, facts.repoId, facts.repoFullName, facts.runId, facts.workflowRef, facts.displayName, facts.eventName,
-      facts.queuedAt, facts.assignedAt, facts.runnerAssignedAt, facts.finishedAt, now, now]
+      facts.queuedAt, facts.assignedAt, facts.runnerAssignedAt, facts.finishedAt, now, now, facts.messageJobId, state === "assigned" ? now : null]
   );
 };
 
@@ -316,7 +365,7 @@ export function recordAnnounced(db: Database, scaleSetId: string, facts: JobFact
   }
   // Announced again after an assignment was taken back: it is to be taken again, and counts as waiting until it is.
   if (existing.state === "taken_back" || existing.state === "announced") {
-    if (existing.requestId !== facts.requestId) setJob(db, scaleSetId, facts.messageJobId, "request_id = ?", [facts.requestId], now);
+    if (existing.requestId !== facts.requestId) setJob(db, scaleSetId, existing.messageJobId, "request_id = ?", [facts.requestId], now);
     return "unchanged";
   }
   return existing.state === "outside" ? "refused" : "unchanged";
@@ -329,9 +378,25 @@ export function recordAnnounced(db: Database, scaleSetId: string, facts: JobFact
 export function recordAssigned(db: Database, scaleSetId: string, facts: JobFacts, now: number): JobChange {
   const existing = getScaleSetJob(db, scaleSetId, facts.messageJobId);
   if (!existing) {
-    insertJob(db, scaleSetId, facts, "assigned", "assigned", now);
-    return "created";
+    // An id never seen. The job it names may be one that was taken back: then it is that job, assigned again.
+    const twin = takenBackTwin(db, scaleSetId, facts);
+    if (!twin) {
+      insertJob(db, scaleSetId, facts, "assigned", "assigned", now);
+      return "created";
+    }
+    adopt(db, twin, facts.messageJobId);
+    setJob(
+      db,
+      scaleSetId,
+      twin.messageJobId,
+      "state = 'assigned', current_job_id = ?, request_id = ?, assigned_at = ?, assignment_seen_at = ?, no_runner_noticed_at = NULL, finished_at = NULL, result = NULL, take_backs = take_backs + 1",
+      [facts.messageJobId, facts.requestId, facts.assignedAt ?? twin.assignedAt, now],
+      now
+    );
+    return "changed";
   }
+  // Under an id of an earlier assignment: that message has been here before.
+  if (facts.messageJobId !== existing.currentJobId) return "unchanged";
   if (existing.state === "assigned") return "unchanged";
   if (!mayMove(existing.state, "assigned")) return "refused";
   const again = existing.state === "taken_back";
@@ -340,9 +405,9 @@ export function recordAssigned(db: Database, scaleSetId: string, facts: JobFacts
   setJob(
     db,
     scaleSetId,
-    facts.messageJobId,
-    "state = 'assigned', assigned_at = ?, finished_at = NULL, result = NULL, take_backs = take_backs + ?",
-    [facts.assignedAt ?? existing.assignedAt, again ? 1 : 0],
+    existing.messageJobId,
+    "state = 'assigned', assigned_at = ?, assignment_seen_at = ?, no_runner_noticed_at = NULL, finished_at = NULL, result = NULL, take_backs = take_backs + ?",
+    [facts.assignedAt ?? existing.assignedAt, now, again ? 1 : 0],
     now
   );
   return "changed";
@@ -356,16 +421,23 @@ export function recordStarted(
   runner: { runnerId: string | null; githubRunnerId: number; githubRunnerName: string },
   now: number
 ): JobChange {
-  const existing = getScaleSetJob(db, scaleSetId, facts.messageJobId);
-  if (!existing) insertJob(db, scaleSetId, facts, "assigned", "assigned", now);
-  else if (existing.state === "running") return "unchanged";
+  let existing = getScaleSetJob(db, scaleSetId, facts.messageJobId);
+  if (!existing) {
+    // Its assignment was never seen (a session lost in between). If it is a job that was taken back, it is that job.
+    const twin = takenBackTwin(db, scaleSetId, facts);
+    if (twin) {
+      adopt(db, twin, facts.messageJobId);
+      setJob(db, scaleSetId, twin.messageJobId, "take_backs = take_backs + 1, assigned_at = ?, assignment_seen_at = ?", [facts.assignedAt ?? twin.assignedAt, now], now);
+      existing = twin;
+    } else insertJob(db, scaleSetId, facts, "assigned", "assigned", now);
+  } else if (existing.state === "running") return "unchanged";
   else if (!mayMove(existing.state, "running")) return "refused";
   setJob(
     db,
     scaleSetId,
-    facts.messageJobId,
-    "state = 'running', runner_assigned_at = ?, runner_id = ?, github_runner_id = ?, github_runner_name = ?, finished_at = NULL, result = NULL",
-    [facts.runnerAssignedAt ?? now, runner.runnerId, runner.githubRunnerId, runner.githubRunnerName],
+    existing?.messageJobId ?? facts.messageJobId,
+    "state = 'running', current_job_id = ?, runner_assigned_at = ?, runner_id = ?, github_runner_id = ?, github_runner_name = ?, finished_at = NULL, result = NULL",
+    [facts.messageJobId, facts.runnerAssignedAt ?? now, runner.runnerId, runner.githubRunnerId, runner.githubRunnerName],
     now
   );
   return existing ? "changed" : "created";
@@ -382,6 +454,8 @@ const periodOf = (at: number): string => new Date(at).toISOString().slice(0, 7);
 export function recordCompleted(db: Database, scaleSetId: string, facts: JobFacts, result: string, ranOnRunner: boolean, now: number): JobChange {
   const existing = getScaleSetJob(db, scaleSetId, facts.messageJobId);
   const to: ScaleSetJobState = result === "canceled" && !ranOnRunner && existing?.state !== "running" ? "taken_back" : "completed";
+  // The end of an earlier assignment, told again after the job was assigned anew: it says nothing about the job now.
+  if (existing && !ranOnRunner && facts.messageJobId !== existing.currentJobId) return "unchanged";
   if (!existing) {
     insertJob(db, scaleSetId, facts, "assigned", to, now);
   } else if (existing.state === to) return "unchanged";
@@ -389,7 +463,7 @@ export function recordCompleted(db: Database, scaleSetId: string, facts: JobFact
   const finishedAt = facts.finishedAt ?? now;
   const started = facts.runnerAssignedAt ?? existing?.runnerAssignedAt ?? null;
   const minutes = to === "completed" ? minutesOf(started, finishedAt) : null;
-  setJob(db, scaleSetId, facts.messageJobId, "state = ?, finished_at = ?, result = ?, minutes = ?, period = ?", [to, finishedAt, result, minutes, to === "completed" ? periodOf(finishedAt) : null], now);
+  setJob(db, scaleSetId, existing?.messageJobId ?? facts.messageJobId, "state = ?, finished_at = ?, result = ?, minutes = ?, period = ?", [to, finishedAt, result, minutes, to === "completed" ? periodOf(finishedAt) : null], now);
   return existing ? "changed" : "created";
 }
 
@@ -412,24 +486,51 @@ export interface JobCounts {
   /** Assigned with no runner yet. */
   waiting: number;
   running: number;
+  /** Since when the job that has waited longest has waited: for one that was taken back and assigned again, since it was first seen. */
   oldestWaitingAt: number | null;
   /** Take-backs over the jobs now waiting or taken back. */
   takenBack: number;
   outside: number;
+  /** Since when the job longest assigned with no runner has been so, by this server's clock; null when none waits. */
+  longestAssignedSince: number | null;
+  /**
+   * Waiting jobs on their third assignment or a later one. By the run REPORTED on 2026-12-30 GitHub does not take
+   * such a job back again: it stays assigned, and shows as queued at GitHub, until a runner comes or its run is cancelled.
+   */
+  lastOffer: number;
 }
+
+/** The assignment after which, as reported, GitHub does not take a job back again. */
+export const LAST_ASSIGNMENT = 3;
 
 export function jobCounts(db: Database, scaleSetId: string): JobCounts {
   const row = db
-    .query<{ waiting: number | null; running: number | null; oldest: number | null; taken: number | null; outside: number | null }, [string]>(
+    .query<{ waiting: number | null; running: number | null; oldest: number | null; taken: number | null; outside: number | null; since: number | null; last: number | null }, [string]>(
       `SELECT SUM(state = 'assigned') AS waiting, SUM(state = 'running') AS running,
-              MIN(CASE WHEN state = 'assigned' THEN COALESCE(assigned_at, first_seen_at) END) AS oldest,
+              MIN(CASE WHEN state = 'assigned' THEN CASE WHEN take_backs > 0 THEN first_seen_at ELSE COALESCE(assigned_at, first_seen_at) END END) AS oldest,
               SUM(CASE WHEN state IN ('assigned','taken_back','announced') THEN take_backs ELSE 0 END) AS taken,
-              SUM(state = 'outside') AS outside
+              SUM(state = 'outside') AS outside,
+              MIN(CASE WHEN state = 'assigned' THEN COALESCE(assignment_seen_at, first_seen_at) END) AS since,
+              SUM(state = 'assigned' AND take_backs >= ${LAST_ASSIGNMENT - 1}) AS last
        FROM scale_set_jobs WHERE scale_set_id = ?`
     )
     .get(scaleSetId)!;
-  return { waiting: row.waiting ?? 0, running: row.running ?? 0, oldestWaitingAt: row.oldest, takenBack: row.taken ?? 0, outside: row.outside ?? 0 };
+  return { waiting: row.waiting ?? 0, running: row.running ?? 0, oldestWaitingAt: row.oldest, takenBack: row.taken ?? 0, outside: row.outside ?? 0, longestAssignedSince: row.since, lastOffer: row.last ?? 0 };
 }
+
+/** Jobs assigned since before `before` with no runner started, that have not been written down as such yet. Marks them, and returns them. */
+export function noticeNoRunner(db: Database, scaleSetId: string, before: number, now: number): ScaleSetJob[] {
+  const rows = db
+    .query("SELECT * FROM scale_set_jobs WHERE scale_set_id = ? AND state = 'assigned' AND no_runner_noticed_at IS NULL AND COALESCE(assignment_seen_at, first_seen_at) <= ? ORDER BY first_seen_at, message_job_id")
+    .all(scaleSetId, before)
+    .map(toJob);
+  for (const job of rows) db.run("UPDATE scale_set_jobs SET no_runner_noticed_at = ? WHERE scale_set_id = ? AND message_job_id = ?", [now, scaleSetId, job.messageJobId]);
+  return rows;
+}
+
+/** How many of the scale set's jobs were taken back at or after `since` and have not been assigned again. */
+export const takenBackSince = (db: Database, scaleSetId: string, since: number): number =>
+  db.query<{ n: number }, [string, number]>("SELECT COUNT(*) AS n FROM scale_set_jobs WHERE scale_set_id = ? AND state = 'taken_back' AND last_seen_at >= ?").get(scaleSetId, since)!.n;
 
 // ── Runners of a scale set ────────────────────────────────────────────────────
 

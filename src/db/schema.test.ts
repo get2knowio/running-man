@@ -25,7 +25,7 @@ const version = (db: Database) => db.query<{ user_version: number }, []>("PRAGMA
 
 const EXPECTED = [
   "activity_fleet", "activity_points", "budget_marks", "capacity", "capacity_events", "cloud_destinations", "cloud_events", "cloud_settings", "github_app", "github_apps", "github_installations",
-  "host_activity", "host_events", "host_offerings", "hosts", "job_observations", "pairing_codes", "reconciliations", "runner_events", "runners", "scale_set_events", "scale_set_jobs", "scale_sets",
+  "host_activity", "host_events", "host_offerings", "hosts", "job_observations", "pairing_codes", "reconciliations", "runner_events", "runners", "scale_set_events", "scale_set_job_ids", "scale_set_jobs", "scale_sets",
   "security_events", "sessions", "settings", "target_events", "target_repositories", "targets", "usage_readings",
 ];
 
@@ -612,10 +612,10 @@ describe("migration 13 (scale sets, 011)", () => {
     expect(db.query("SELECT max_runners, paused_at, paused_by FROM github_installations").all()).toEqual([{ max_runners: null, paused_at: null, paused_by: null }]);
     // The target's own maximum and pause are the columns they were: the account's are new ones beside them.
     expect(db.query("SELECT max_runners, paused_at, paused_by FROM targets WHERE id = 'tgt_org'").get()).toEqual({ max_runners: 3, paused_at: 5, paused_by: "op" });
-    for (const table of ["scale_sets", "scale_set_jobs", "scale_set_events"]) expect(db.query(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
+    for (const table of ["scale_sets", "scale_set_jobs", "scale_set_job_ids", "scale_set_events"]) expect(db.query(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
   });
 
-  test("what it adds beyond those columns: three tables of its own, their indexes, and one index on runners", () => {
+  test("what it adds beyond those columns: four tables of its own, their indexes, and one index on runners", () => {
     const db = v091();
     const names = () => db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all().map((row) => row.name);
     const before = names();
@@ -624,6 +624,7 @@ describe("migration 13 (scale sets, 011)", () => {
       "runners_by_scale_set_active",
       "scale_set_events",
       "scale_set_events_by_set",
+      "scale_set_job_ids",
       "scale_set_jobs",
       "scale_set_jobs_by_period",
       "scale_set_jobs_by_rest_job",
@@ -641,7 +642,7 @@ describe("migration 13 (scale sets, 011)", () => {
     db.run("INSERT INTO scale_sets (id, target_id, offering, name, github_id, runner_group_id, written, created_at, created_by) VALUES ('ss', 'tgt_org', 'linux/arm64/docker-container', 'running-man-linux-arm64', 5, 7, '{}', 1, 'op')");
     expect(() => db.run("INSERT INTO scale_set_jobs (scale_set_id, message_job_id, arrived, state, first_seen_at, last_seen_at) VALUES ('ss', 'j', 'assigned', 'granting', 1, 1)")).toThrow();
     // Nothing a token, a queue address or a one-job configuration could be written to.
-    const all = ["scale_sets", "scale_set_jobs", "scale_set_events"].flatMap((table) => columns(db, table));
+    const all = ["scale_sets", "scale_set_jobs", "scale_set_job_ids", "scale_set_events"].flatMap((table) => columns(db, table));
     expect(all.filter((name) => /token|jit|config|queue_|url$|secret|authorization/i.test(name) && name !== "rest_job_url")).toEqual([]);
   });
 });

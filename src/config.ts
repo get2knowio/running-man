@@ -58,6 +58,12 @@ export interface ScaleSetConfig {
    * queued while nobody listened are assigned when a session opens again.
    */
   gapNoticeMs: number;
+  /**
+   * A job that has been assigned to a scale set for longer than this with no runner started is written down and shown,
+   * in milliseconds; 0: never. A job should not sit assigned without a runner: GitHub takes it back after about 300
+   * seconds and, after its third assignment, leaves it assigned (as reported on 2026-12-30; not verified by us).
+   */
+  assignedNoticeMs: number;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -102,6 +108,7 @@ function scaleSetConfig(env: Env): ScaleSetConfig {
     claimAfterTakeBack: claim,
     renewPollOnCapacityChange: env.SCALE_SET_RENEW_POLL !== "false",
     gapNoticeMs: seconds(env, "SCALE_SET_GAP_NOTICE_SECONDS", 60, 86_400),
+    assignedNoticeMs: seconds(env, "SCALE_SET_ASSIGNED_NOTICE_SECONDS", 60, 3600),
   };
 }
 

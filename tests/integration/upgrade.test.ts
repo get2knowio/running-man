@@ -24,7 +24,7 @@ const SINCE_0_9_0 = new Set(["activity_fleet", "activity_points", "activity_poin
  * tables older releases have, each of them null or with a default. So "unchanged in everything those releases
  * have" reads, for those three tables: every column they had, with the value it had.
  */
-const SINCE_011 = new Set(["scale_sets", "scale_set_jobs", "scale_set_events"]);
+const SINCE_011 = new Set(["scale_sets", "scale_set_jobs", "scale_set_job_ids", "scale_set_events"]);
 const COLUMNS_SINCE_011: Record<string, { columns: string[]; sql: string }> = {
   targets: {
     columns: ["mode", "mode_changed_at", "mode_changed_by"],

@@ -32,12 +32,12 @@ const acquireCalls = (w: World) => w.github.actions.requests.filter((request) =>
 /** The ways a job may reach the scale set, each with what the run must then say. */
 const FLOWS = [
   {
-    title: "assigned directly, request id 0 (what the first live run was reported to show)",
+    title: "assigned directly, request id 0 (the stand-in's default play: what the live runs were reported to show)",
     set: (w: World) => void Object.assign(w.github.actions, { flow: "assigned-directly", directRequestIds: "zero" }),
     flow: "assigned-directly" as const,
     l07: "not applicable" as const,
     acquires: 0,
-    counts: "16 of 20 passed, 0 failed, 1 not determined, 1 not applicable in this flow, 2 not run.",
+    counts: "17 of 20 passed, 0 failed, 0 not determined, 1 not applicable in this flow, 2 not run.",
     requestId: "1 digit(s), the value 0, below 2^53",
   },
   {
@@ -47,7 +47,7 @@ const FLOWS = [
     l07: "not applicable" as const,
     // One, on purpose and for the second job only: what an acquire call answers for a job that is already assigned.
     acquires: 1,
-    counts: "16 of 20 passed, 0 failed, 1 not determined, 1 not applicable in this flow, 2 not run.",
+    counts: "17 of 20 passed, 0 failed, 0 not determined, 1 not applicable in this flow, 2 not run.",
     requestId: "16 digit(s), ABOVE 2^53",
   },
   {
@@ -57,7 +57,7 @@ const FLOWS = [
     l07: "pass" as const,
     // The first job at once; the second late.
     acquires: 2,
-    counts: "17 of 20 passed, 0 failed, 1 not determined, 0 not applicable in this flow, 2 not run.",
+    counts: "18 of 20 passed, 0 failed, 0 not determined, 0 not applicable in this flow, 2 not run.",
     requestId: "16 digit(s), ABOVE 2^53",
   },
 ];
@@ -85,7 +85,7 @@ describe("the whole run", () => {
     expect(CHECKS.filter((check) => check.decides).map((check) => check.id)).toEqual(["L-01", "L-05", "L-13", "L-18"]);
     for (const check of CHECKS) expect(outcome.results[check.id]!.observed.length).toBeGreaterThan(0);
     expect(Object.fromEntries(CHECKS.map((check) => [check.id, status(outcome, check.id)]))).toEqual({
-      "L-01": "pass", "L-02": "pass", "L-03": "pass", "L-04": "pass", "L-05": "pass", "L-06": "pass", "L-07": flow.l07, "L-08": "not determined", "L-09": "pass", "L-10": "not run",
+      "L-01": "pass", "L-02": "pass", "L-03": "pass", "L-04": "pass", "L-05": "pass", "L-06": "pass", "L-07": flow.l07, "L-08": "pass", "L-09": "pass", "L-10": "not run",
       "L-11": "not run", "L-12": "pass", "L-13": "pass", "L-14": "pass", "L-15": "pass", "L-16": "pass", "L-17": "pass", "L-18": "pass", "L-19": "pass", "L-20": "pass",
     });
     expect(observed(outcome, "L-02")).toContain("ends 60 minutes after");
@@ -97,8 +97,13 @@ describe("the whole run", () => {
     expect(observed(outcome, "L-18")).toContain("result succeeded, 45 s from runner assignment to finish");
     expect(observed(outcome, "L-19")).toContain("NONE has that id");
     expect(observed(outcome, "L-20")).toContain("IN it");
-    // The second job, with no runner and no take-back in the stand-in's default: nothing more arrives.
-    expect(observed(outcome, "L-08")).toContain("nothing was taken back");
+    // The second job, with no runner, in the stand-in's default play (as the run of 2026-12-30 was reported): taken back
+    // after 300 seconds, twice, each time given again at once, and the third assignment left standing.
+    expect(observed(outcome, "L-08")).toContain(
+      flow.flow === "assigned-directly"
+        ? "with no runner: JobAssigned at 0 s, JobCompleted(canceled) at 300 s, JobAssigned at 300 s, JobCompleted(canceled) at 600 s, JobAssigned at 600 s; assignment taken back 2 time(s)"
+        : "JobCompleted(canceled) at 300 s"
+    );
 
     if (flow.flow === "assigned-directly") {
       expect(observed(outcome, "L-07")).toContain("The first job was ASSIGNED DIRECTLY (JobAssigned with no JobAvailable before it)");
@@ -133,7 +138,8 @@ describe("the whole run", () => {
     // Every message that was delivered has its line, in the report and on the terminal as it came.
     const delivered = w.observations.filter((entry) => entry.call === "get-message" && entry.status === 200).length;
     const messageLines = outcome.messages.filter((line) => !line.includes("acquire call"));
-    expect(messageLines).toHaveLength(delivered);
+    // One line for each job entry: where jobs are announced, a take-back and the new announcement come in one message.
+    expect(messageLines).toHaveLength(delivered + (flow.flow === "assigned-directly" ? 0 : 1));
     expect(outcome.messages.filter((line) => line.includes("acquire call"))).toHaveLength(flow.acquires);
     for (const line of outcome.messages) {
       expect(outcome.report).toContain(`- ${line}`);
@@ -145,12 +151,14 @@ describe("the whole run", () => {
     const types = messageLines.map((line) => /\| (Job[A-Za-z]+(?:\([a-z]+\))?),/.exec(line)![1]);
     expect(types).toEqual(
       flow.flow === "assigned-directly"
-        ? ["JobAssigned", "JobStarted", "JobCompleted(succeeded)", "JobAssigned", "JobCompleted(canceled)", "JobAssigned", "JobCompleted(canceled)"]
-        : ["JobAvailable", "JobAssigned", "JobStarted", "JobCompleted(succeeded)", "JobAvailable", "JobAssigned", "JobCompleted(canceled)", "JobAvailable", "JobCompleted(canceled)"]
+        ? // As the full live run of 2026-12-30 was reported, message for message: the second job is given three times, the third assignment ends when its run is cancelled.
+          ["JobAssigned", "JobStarted", "JobCompleted(succeeded)", "JobAssigned", "JobCompleted(canceled)", "JobAssigned", "JobCompleted(canceled)", "JobAssigned", "JobCompleted(canceled)", "JobAssigned", "JobCompleted(canceled)"]
+        : ["JobAvailable", "JobAssigned", "JobStarted", "JobCompleted(succeeded)", "JobAvailable", "JobAssigned", "JobCompleted(canceled)", "JobAvailable", "JobCompleted(canceled)", "JobAvailable", "JobCompleted(canceled)"]
     );
-    // Which job each line is about, by the order their job ids first appeared: the first, the second, the one nobody listened for.
-    expect(messageLines.map((line) => Number(/, job #(\d+),/.exec(line)![1]))).toEqual(flow.flow === "assigned-directly" ? [1, 1, 1, 2, 2, 3, 3] : [1, 1, 1, 1, 2, 2, 2, 3, 3]);
-    expect(outcome.report).toContain("; 3 different job id(s) among them.");
+    // Which job id each line carries, by the order the ids first appeared. The script numbers ids, not jobs: the second
+    // job comes under a new id with each assignment (#2, #3, #4, as reported), and the one nobody listened for is the last.
+    expect(messageLines.map((line) => Number(/, job #(\d+),/.exec(line)![1]))).toEqual(flow.flow === "assigned-directly" ? [1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5] : [1, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4]);
+    expect(outcome.report).toContain(`; ${flow.flow === "assigned-directly" ? 5 : 4} different job id(s) among them.`);
     expect(messageLines.find((line) => line.includes("JobStarted"))).toContain("runner: the spike's");
     expect(messageLines.find((line) => line.includes("JobCompleted(canceled)"))).toContain("runner: none");
     expect(outcome.report).toContain(`- Messages: ${messageLines.length} job message(s) delivered (`);
@@ -300,7 +308,8 @@ describe("what GitHub may answer otherwise", () => {
   test("WHAT THE FIRST LIVE RUN WAS REPORTED TO SHOW: assigned directly, request id 0, taken back while no runner is there — the runner is started at once and the job still runs", async () => {
     const w = world();
     const fake = w.github.actions;
-    Object.assign(fake, { flow: "assigned-directly", directRequestIds: "zero", unassignAfterMs: 3 * 60_000, reassignDelayMs: 2 * 60_000, jobRunsMs: 45_000 });
+    // Another play than the default: a growing delay before each new assignment, the job under one id throughout, and no end to it.
+    Object.assign(fake, { flow: "assigned-directly", directRequestIds: "zero", unassignAfterMs: 3 * 60_000, reassignDelayMs: 2 * 60_000, jobRunsMs: 45_000, stableJobIdAcrossTakeBack: true, afterThirdAssignment: "assigned-again" });
     // Whoever starts the runner needs four minutes (an image to pull): by then GitHub has taken the assignment back.
     w.deps.deliver = async (jitConfig) => {
       w.delivered.push(jitConfig);

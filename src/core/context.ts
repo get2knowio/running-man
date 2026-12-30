@@ -40,6 +40,8 @@ export interface ScaleSetHeld {
   session: ScaleSetSession | null;
   lastMessageId: number;
   phase: "connecting" | "taking_over" | "listening";
+  /** Taking over from another process that uses the same data, and not from an unknown holder. */
+  superseded?: boolean;
   /** Since when it has been in that phase. */
   since: number;
   /** Failures in a row, and when the next attempt may be made. */
@@ -78,6 +80,11 @@ export interface ScaleSetRuntime {
   capacity: Map<string, number>;
   offered: Map<string, number>;
   waitingBecause: Map<string, string | null>;
+  /**
+   * Per scale set: the id of the session this process last opened. A remembered id that is another one was written
+   * by another process using the same data after this one opened its own: it is not this process's to close.
+   */
+  opened: Map<string, string>;
   /** Per kind: carried from one plan to the next. */
   contendedSince: Map<string, number | null>;
   /** When each scale set's guards were last read, and what they said. */
@@ -92,6 +99,7 @@ export const freshScaleSets = (): ScaleSetRuntime => ({
   capacity: new Map(),
   offered: new Map(),
   waitingBecause: new Map(),
+  opened: new Map(),
   contendedSince: new Map(),
   guards: new Map(),
   startTrouble: new Map(),

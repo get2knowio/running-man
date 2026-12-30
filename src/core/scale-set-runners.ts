@@ -7,7 +7,7 @@
  * would remove a registration asks `ofScaleSet` first and comes here.
  */
 import type { Runner } from "../db/runners";
-import { getScaleSet, getScaleSetJob, listScaleSetJobs } from "../db/scale-sets";
+import { getScaleSet, getScaleSetJob, takenBackSince } from "../db/scale-sets";
 import type { ScaleSetPort } from "../github/scale-sets";
 import type { JitRegistration } from "../github/client";
 import type { Core } from "./context";
@@ -102,6 +102,9 @@ const claimedOthers = (core: Core, setId: string, runnerId: string): number =>
     .query<{ n: number }, [string, string]>("SELECT COUNT(*) AS n FROM runners WHERE scale_set_id = ? AND id <> ? AND state NOT IN ('finished', 'failed') AND launch_claimed_at IS NOT NULL")
     .get(setId, runnerId)!.n;
 
+/** With `SCALE_SET_CLAIM_AFTER_TAKE_BACK=register`: how long after a take-back a runner may still register for the job's return. */
+export const REGISTER_FOR_TAKEN_BACK_MS = 15 * 60_000;
+
 export type ClaimRefusal = { code: string; reason: string; retry: boolean };
 
 /**
@@ -123,9 +126,15 @@ export async function scaleSetClaimRefusal(core: Core, runner: Runner): Promise<
   if (assigned === null) return { code: "not_listening", reason: "not_listening: No session is held for the scale set, so nobody knows whether a job still waits. No runner was registered.", retry: true };
   const others = claimedOthers(core, set.id, runner.id);
   if (assigned - others >= 1) return null;
-  // Its job was taken back for want of a runner. Whether one registered now is given the job when it is assigned
-  // again has not been measured (L-08): the setting decides, and by default nothing is registered for it.
-  const takenBack = listScaleSetJobs(core.db, set.id, "taken_back").length;
+  // GitHub counts no job for this runner at this moment: its job was cancelled, or taken back and not assigned again.
+  // By the run reported on 2026-12-30 a job taken back is assigned again within 0 to 2 seconds while the capacity
+  // allows, and this runner's slot is in the capacity: so a runner that is late for an assignment finds its job
+  // assigned again and passes the count above, whatever this setting says. What is left for the setting is the
+  // moment between the two messages, and a job that was cancelled. There a registration would be a guess — a
+  // cancelled job and a take-back look the same — and the cost of refusing is one more launch for the job when it
+  // is assigned again. So by default nothing is registered. `register` is for a GitHub that assigns again only
+  // after a delay (the stand-in can play it): then a runner may wait, for a job taken back in the last quarter of an hour.
+  const takenBack = takenBackSince(core.db, set.id, core.clock.now() - REGISTER_FOR_TAKEN_BACK_MS);
   if (core.config.scaleSets.claimAfterTakeBack === "register" && assigned + takenBack - others >= 1) return null;
   return { code: "no_job_assigned", reason: "no_job_assigned: The job this runner was started for is no longer assigned to the scale set, so no runner was registered.", retry: false };
 }

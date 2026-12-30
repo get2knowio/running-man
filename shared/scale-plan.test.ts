@@ -70,6 +70,20 @@ describe("starts", () => {
     expect(plan.offeredTo.a).toBe(0);
   });
 
+  test("the capacity is the scale set's own runners and the free slots, never the jobs GitHub has already assigned", () => {
+    // Three assigned, one runner, the pool full: 1, not 3.
+    const full = planScaleSets(input({ hosts: [host("h1", 0, 1)], accounts: [account(1)], sets: [set("a", 1, { assigned: 3, live: 1, owedSince: 1 })] }));
+    expect(full.starts).toEqual([]);
+    expect(full.capacity.a).toBe(1);
+    expect(full.waitingBecause.a).toBe("no_free_slot");
+    // One slot frees: a runner is started on it, and the capacity is the two runners. The third job still adds nothing.
+    const freed = planScaleSets(input({ hosts: [host("h1", 1, 1)], accounts: [account(1)], sets: [set("a", 1, { assigned: 3, live: 1, owedSince: 1 })] }));
+    expect(freed.starts).toHaveLength(1);
+    expect(freed.capacity.a).toBe(2);
+    // Nothing assigned, nothing live, no slot: 0, which holds every job at GitHub (reported 2026-12-30).
+    expect(planScaleSets(input({ hosts: [host("h1", 0, 2)], accounts: [account(1)], sets: [set("a", 1)] })).capacity.a).toBe(0);
+  });
+
   test("a set that is not serving gets no start and no offer, reports what lives, and says why its jobs wait", () => {
     const plan = planScaleSets(input({ hosts: [host("h1", 3)], accounts: [account(1, 1)], sets: [set("a", 1, { serving: false, notServing: "held", assigned: 2, live: 1 })] }));
     expect(plan.starts).toEqual([]);
@@ -131,7 +145,9 @@ describe("offers", () => {
     const sets = [set("a", 1, { order: 1, assigned: 2, live: 1, owedSince: 5 }), set("b", 2, { order: 2 })];
     const none = planScaleSets(input({ hosts: [host("h1", 0, 1)], sets, accounts: [account(1, 1), account(2)], offer: "all" }));
     expect(none.offeredTo).toEqual({ a: 0, b: 0 });
-    expect(none.capacity).toEqual({ a: 2, b: 0 });
+    // The hard rule (2026-12-30): its one runner and no free slot is a capacity of 1, although GitHub counts 2 as assigned.
+    // The job with no slot keeps no place open for itself: taken back, it is not assigned again until a slot is free.
+    expect(none.capacity).toEqual({ a: 1, b: 0 });
     const one = planScaleSets(input({ hosts: [host("h1", 1, 1)], sets, accounts: [account(1, 1), account(2)], offer: "all" }));
     expect(one.starts).toEqual([{ setId: "a", hostId: "h1" }]);
     expect(one.offeredTo).toEqual({ a: 0, b: 0 });
@@ -166,6 +182,7 @@ function generator(seed: number) {
 
 function check(given: PlanInput, label: string) {
   const plan = planScaleSets(given);
+  const accountOf = (one: PlanSet) => given.accounts.find((owner) => owner.id === one.accountId)!;
   const fail = (what: string): never => {
     throw new Error(`${label}: ${what}\n${JSON.stringify(given)}\n${JSON.stringify(plan)}`);
   };
@@ -182,6 +199,10 @@ function check(given: PlanInput, label: string) {
     if (!one.serving && (started > 0 || plan.offeredTo[one.id] !== 0)) fail(`set ${one.id} is not serving and was started for or offered a slot`);
     if (!one.serving && plan.capacity[one.id] !== one.live) fail(`set ${one.id} is not serving and reports ${plan.capacity[one.id]}, not its live ${one.live}`);
     if (plan.capacity[one.id]! < one.live + started) fail(`set ${one.id} reports less than what lives`);
+    // The hard rule: never more than its own runners and the slots that are free right now, whatever GitHub counts as assigned.
+    const free = given.hosts.reduce((sum, candidate) => sum + candidate.free, 0) - plan.starts.length;
+    if (plan.capacity[one.id]! > one.live + started + free) fail(`set ${one.id} reports ${plan.capacity[one.id]}: more than its ${one.live + started} runners and the ${free} free slots`);
+    if (plan.capacity[one.id] !== one.live + started + (one.serving ? plan.offeredTo[one.id]! : 0) && accountOf(one).max === null) fail(`set ${one.id} reports ${plan.capacity[one.id]}, not its runners plus the slots offered to it`);
   }
   for (const owner of given.accounts) {
     const started = given.sets.filter((one) => one.accountId === owner.id).reduce((sum, one) => sum + startsOf(one.id), 0);

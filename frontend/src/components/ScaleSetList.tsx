@@ -97,10 +97,11 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
     }
   }
 
-  const attention = set.state === 'held' || set.state === 'taking_over' || set.state === 'no_host' || set.state === 'unreachable'
+  const late = set.jobs.noRunner
+  const attention = set.state === 'held' || set.state === 'taking_over' || set.state === 'no_host' || set.state === 'unreachable' || late.count > 0
   const totals = set.totals
   return (
-    <details className="host-card" open={attention || undefined}>
+    <details className="host-card" id={`scale-set-${set.id}`} open={attention || undefined}>
       <summary className="target-row ss-row" aria-label={`Scale set ${set.runsOn} of ${set.account}, ${LABEL[set.state]}`}>
         <span className="host-caret" aria-hidden="true" />
         <h3 className="host-name">{set.account}</h3>
@@ -114,12 +115,17 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
         <span className="target-cell" title="When GitHub last sent a message about a job">{set.session.lastMessageAt === null ? 'no message yet' : formatTime(set.session.lastMessageAt)}</span>
         <span><span className={`status ${TONE[set.state] ?? 'status-danger'}`}>{LABEL[set.state]}</span></span>
         <span className={`host-attention ${attention ? 'host-attention-danger' : ''}`}>
-          {attention ? 'needs a look' : set.jobs.waiting > 0 ? `${set.jobs.waiting} waiting` : ''}
+          {late.lastOffer > 0 ? 'job stuck' : late.count > 0 ? `${late.count} without a runner` : attention ? 'needs a look' : set.jobs.waiting > 0 ? `${set.jobs.waiting} waiting` : ''}
         </span>
       </summary>
       <div className="host-body">
         {error && <p className="message message-error message-flush" role="alert">{error}</p>}
-        <p className={attention ? 'message message-warning message-flush' : undefined} role={attention ? 'alert' : undefined}>
+        {late.line && (
+          <p className={`message ${late.lastOffer > 0 ? 'message-error' : 'message-warning'} message-flush`} role="alert">
+            {late.line}{set.jobs.waitingBecause ? ` Why no runner: ${WAITING[set.jobs.waitingBecause] ?? set.jobs.waitingBecause.replaceAll('_', ' ')}.` : ''}
+          </p>
+        )}
+        <p className={attention && !late.line ? 'message message-warning message-flush' : undefined} role={attention && !late.line ? 'alert' : undefined}>
           {set.sentence}{set.action ? ` What to do: ${set.action}` : ''}
         </p>
         <dl className="facts">
@@ -135,7 +141,7 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
               {set.jobs.running} running, {set.jobs.waiting} waiting for a runner
               {set.jobs.waiting > 0 && set.jobs.waitingBecause ? ` (${WAITING[set.jobs.waitingBecause] ?? set.jobs.waitingBecause.replaceAll('_', ' ')})` : ''}
               {set.jobs.waiting > 0 && set.jobs.oldestWaitingAt !== null ? `, the oldest since ${formatTime(set.jobs.oldestWaitingAt)}` : ''}
-              {set.jobs.takenBack > 0 ? `, ${set.jobs.takenBack} taken back by GitHub` : ''}
+              {set.jobs.takenBack > 0 ? `, taken back by GitHub and given again ${set.jobs.takenBack === 1 ? 'once' : `${set.jobs.takenBack} times`}` : ''}
             </dd>
           </div>
           <div><dt>Capacity reported</dt><dd>{set.capacity.reported ?? 'none yet'}{` (${set.capacity.offered} free ${set.capacity.offered === 1 ? 'slot' : 'slots'} offered to it)`}</dd></div>

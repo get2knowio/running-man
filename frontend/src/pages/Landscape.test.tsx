@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { LandscapeView, RunnerView, Snapshot, TargetView } from '../../../shared/snapshot'
+import type { LandscapeView, RunnerView, ScaleSetView, Snapshot, TargetView } from '../../../shared/snapshot'
 import { targetText } from '../../../shared/targets'
 import { apiFetch } from '../api/client'
 import AttentionStrip from '../components/AttentionStrip'
@@ -187,6 +187,46 @@ describe('what needs a look', () => {
     const row = document.getElementById('target-tgt_2')!
     expect(row.querySelector('summary')).toHaveTextContent(targetText('suspended', 'organization').label)
     expect((row.querySelector('details') as HTMLDetailsElement).open).toBe(true)
+  })
+})
+
+describe('scale sets on the page (011)', () => {
+  const set = (jobs: Partial<ScaleSetView['jobs']> = {}): ScaleSetView => ({
+    id: 'ss_1', targetId: 'tgt_2', account: 'acme', kind: 'linux/arm64/docker-container', runsOn: 'running-man-linux-arm64', mode: 'beside',
+    state: 'listening', sentence: 'Listening.', action: null, holdCode: null, experimental: true,
+    session: { since: NOW - 3_600_000, lostAt: null, lastMessageAt: NOW - 60_000, failures: 0, lastError: null },
+    totals: { assigned: 1, running: 0, at: NOW - 60_000 },
+    jobs: { waiting: 1, running: 0, oldestWaitingAt: NOW - 700_000, takenBack: 2, waitingBecause: 'no_free_slot', noRunner: { count: 0, since: null, lastOffer: 0, line: null }, ...jobs },
+    capacity: { reported: 0, offered: 0 }, runners: { starting: 0, idle: 0, busy: 0 }, canRecreate: false, canClear: false,
+  })
+
+  it('switched off: the page has no such section, and nothing else moves', async () => {
+    await show(several())
+    expect(screen.queryByRole('region', { name: /Scale sets/ })).toBeNull()
+  })
+
+  it('switched on: the section stands beneath the hosts and accounts and above cost', async () => {
+    await show(several({ scaleSets: [set()] }))
+    const section = screen.getByRole('region', { name: /Scale sets/ })
+    const follows = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(follows(document.getElementById('target-tgt_2')!, section)).toBe(true)
+    expect(follows(section, document.getElementById('cloud-tiles')!)).toBe(true)
+    expect(follows(screen.getByRole('heading', { name: 'Activity' }), section)).toBe(true)
+  })
+
+  it('a job stuck with no runner is in the strip at the top, and its link meets the scale set, opened, saying it', async () => {
+    const line = '1 job is on the third assignment with no runner. GitHub will not offer such a job again: it stays assigned here and shows as queued at GitHub. Free a slot of this kind, or cancel the run.'
+    const made = several({ scaleSets: [set({ noRunner: { count: 1, since: NOW - 120_000, lastOffer: 1, line } })] })
+    made.landscape = landscapeFor(made, { attention: [{ kind: 'scale_set', ref: 'ss_1', name: 'acme · running-man-linux-arm64', line: '1 job on the third assignment with no runner: GitHub will not offer it again; free a slot or cancel the run' }] })
+    await show(made)
+    const strip = screen.getByRole('status', { name: 'What needs a look' })
+    expect(strip).toHaveTextContent('1 thing needs a look')
+    const link = within(strip).getByRole('link')
+    expect(link.getAttribute('href')).toBe('#scale-set-ss_1')
+    const row = document.getElementById('scale-set-ss_1') as HTMLDetailsElement
+    expect(row).not.toBeNull()
+    expect(row.open).toBe(true)
+    expect(row).toHaveTextContent(line)
   })
 })
 

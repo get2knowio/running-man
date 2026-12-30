@@ -18,6 +18,7 @@ import {
   closeAsGone,
   getScaleSet,
   getScaleSetJob,
+  LAST_ASSIGNMENT,
   listScaleSetJobs,
   listScaleSets,
   liveRunners,
@@ -127,7 +128,9 @@ export function recordMessage(core: Core, setId: string, message: Pick<ScaleSetM
   const events: Array<{ type: string; detail: Record<string, unknown> }> = [];
 
   core.db.transaction(() => {
-    for (const job of message.jobs) {
+    for (const told of message.jobs) {
+      // A message with no job id is still about some job: it is known by its run and its name, which is what a job is known by anyway.
+      const job = told.jobId ? told : { ...told, jobId: `run:${told.runId}:${told.displayName}` };
       const fullName = `${job.ownerName}/${job.repositoryName}`;
       const repo = served.get(fullName.toLowerCase());
       const facts: JobFacts = {
@@ -178,7 +181,16 @@ function apply(core: Core, set: ScaleSet, job: JobMessage, facts: JobFacts, now:
     case "assigned": {
       const before = getScaleSetJob(core.db, set.id, job.jobId);
       const change = recordAssigned(core.db, set.id, facts, now);
-      if (change === "changed" && before?.state === "taken_back") events.push({ type: "assigned_again", detail: { takeBacks: before.takeBacks + 1 } });
+      const after = getScaleSetJob(core.db, set.id, job.jobId);
+      // The same job, assigned again: under the id it had, or under a new one, as the run reported on 2026-12-30 showed.
+      if (change === "changed" && after && (before === null || before.state === "taken_back")) {
+        events.push({ type: "assigned_again", detail: { takeBacks: after.takeBacks, newId: before === null} });
+        if (after.takeBacks + 1 >= LAST_ASSIGNMENT) {
+          // Louder: by that run GitHub does not take the job back again, and its run shows "queued" at GitHub all the while.
+          events.push({ type: "last_assignment", detail: { assignment: after.takeBacks + 1 } });
+          core.log.warn("scale_set_last_assignment", { scaleSetId: set.id, assignment: after.takeBacks + 1 });
+        }
+      }
       return change;
     }
     case "started": {
@@ -273,7 +285,9 @@ async function closeSession(core: Core, set: ScaleSet, held: ScaleSetHeld | unde
     held.renewing = true;
     held.poll.abort(new Error("closing"));
   }
-  if (!port || !found || set.githubId === null || set.sessionId === null) {
+  const mine = core.scaleSets.opened.get(set.id);
+  // A remembered id that replaced this process's own is another process's session: never closed from here (see `open`).
+  if (!port || !found || set.githubId === null || set.sessionId === null || (mine !== undefined && mine !== set.sessionId)) {
     core.scaleSets.held.delete(set.id);
     return true;
   }
@@ -291,8 +305,19 @@ async function open(core: Core, set: ScaleSet, held: ScaleSetHeld): Promise<Step
   const port = core.scaleSetPort!;
   const { place } = placeOfScaleSet(core, set)!;
   const githubId = set.githubId!;
-  // A session left by a crash is closed first, by its remembered id. Gone counts as done.
-  if (set.sessionId !== null) {
+  // A session left by a crash is closed first, by its remembered id. Gone counts as done. REPORTED 2026-12-30: an
+  // abandoned session still blocks a new one after a minute, and closing it by its id frees the scale set at once.
+  // The id is this process's own, or — when this process has opened none yet — its predecessor's. An id that
+  // replaced this process's own was written by ANOTHER process using the same data: closing that would end a live
+  // listener, which would close ours in turn, for ever. It is left alone; GitHub answers `conflict` below.
+  const mine = core.scaleSets.opened.get(set.id);
+  const anothers = set.sessionId !== null && mine !== undefined && mine !== set.sessionId;
+  if (anothers && !held.superseded) {
+    held.superseded = true;
+    appendScaleSetEvent(core.db, set.id, "superseded", core.clock.now());
+    core.log.warn("scale_set_superseded", { scaleSetId: set.id });
+  }
+  if (set.sessionId !== null && !anothers) {
     const closed = await port.closeSession(place, githubId, set.sessionId);
     if (!closed.ok) return fail(core, set, held, closed, "close session");
     // Nobody has listened since the dead process last heard from GitHub.
@@ -315,6 +340,8 @@ async function open(core: Core, set: ScaleSet, held: ScaleSetHeld): Promise<Step
   }
   const before = getScaleSet(core.db, set.id)!;
   held.session = opened.value;
+  held.superseded = false;
+  core.scaleSets.opened.set(set.id, opened.value.sessionId);
   held.phase = "listening";
   held.since = now;
   held.failures = 0;

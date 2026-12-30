@@ -174,18 +174,23 @@ describe("a job from announcement to completion", () => {
     const { session } = await withSession(s);
     expect(value(await poll(s, session))).toBeNull();
     const job = s.fake.queueJob("octo/private-repo", "arm");
+    const first = job.jobId;
     const assigned = value(await poll(s, session))!;
+    expect(assigned.jobs[0]).toMatchObject({ type: "assigned", jobId: first });
     value(await s.port.acknowledge(session, assigned.messageId));
     s.clock.advance(5 * 60_000);
     const back = value(await poll(s, session, assigned.messageId))!;
     expect(back.jobs).toHaveLength(1);
-    expect(back.jobs[0]).toMatchObject({ type: "completed", result: "canceled", runnerId: 0, runnerName: "", requestId: "0", jobId: job.jobId });
+    // The take-back is told under the id of the assignment it ends.
+    expect(back.jobs[0]).toMatchObject({ type: "completed", result: "canceled", runnerId: 0, runnerName: "", requestId: "0", jobId: first });
     // In that moment the totals say nothing is assigned: a listener that scales to the totals wants no runner.
     expect(back.statistics).toMatchObject({ assigned: 0, running: 0 });
     value(await s.port.acknowledge(session, back.messageId));
     s.clock.advance(60_000);
     const again = value(await poll(s, session, back.messageId))!;
-    expect(again.jobs[0]).toMatchObject({ type: "assigned", jobId: job.jobId });
+    // The new assignment comes under a new id (the stand-in's default, as reported 2026-12-30), of the same run.
+    expect(again.jobs[0]).toMatchObject({ type: "assigned", jobId: job.jobId, runId: job.runId });
+    expect(job.jobId).not.toBe(first);
     expect(again.statistics).toMatchObject({ assigned: 1 });
     expect(s.count("POST", /acquirejobs$/)).toBe(0);
   });

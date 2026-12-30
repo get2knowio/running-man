@@ -680,7 +680,8 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
     )`,
     `CREATE UNIQUE INDEX scale_sets_one_per_kind ON scale_sets (target_id, offering) WHERE removed_at IS NULL`,
     `CREATE UNIQUE INDEX scale_sets_one_per_name ON scale_sets (target_id, name) WHERE removed_at IS NULL`,
-    // One per job GitHub gave to a scale set, by the job id its messages carry: not the REST job id.
+    // One per job GitHub gave to a scale set, by the job id its first messages carried: not the REST job id, and not
+    // the job's identity either (see scale_set_job_ids). `current_job_id` is the id of its latest assignment.
     `CREATE TABLE scale_set_jobs (
       scale_set_id TEXT NOT NULL REFERENCES scale_sets(id),
       message_job_id TEXT NOT NULL,
@@ -699,6 +700,9 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
       finished_at INTEGER,
       result TEXT,
       take_backs INTEGER NOT NULL DEFAULT 0,
+      current_job_id TEXT,
+      assignment_seen_at INTEGER,
+      no_runner_noticed_at INTEGER,
       runner_id TEXT,
       github_runner_id INTEGER,
       github_runner_name TEXT,
@@ -711,6 +715,15 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
       PRIMARY KEY (scale_set_id, message_job_id)
     ) WITHOUT ROWID`,
     `CREATE INDEX scale_set_jobs_by_state ON scale_set_jobs (scale_set_id, state)`,
+    // GitHub gives a job a new id in its messages each time it assigns it again (reported 2026-12-30). Every id a job
+    // has ever been told under, and the row it belongs to: the row keeps the first.
+    `CREATE TABLE scale_set_job_ids (
+      scale_set_id TEXT NOT NULL,
+      alias TEXT NOT NULL,
+      message_job_id TEXT NOT NULL,
+      seq INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (scale_set_id, alias)
+    ) WITHOUT ROWID`,
     `CREATE INDEX scale_set_jobs_by_period ON scale_set_jobs (period, repo_id)`,
     `CREATE INDEX scale_set_jobs_by_rest_job ON scale_set_jobs (rest_job_id) WHERE rest_job_id IS NOT NULL`,
     `CREATE TABLE scale_set_events (

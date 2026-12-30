@@ -5,7 +5,10 @@
  * GitHub assigns jobs to a scale set; nothing is taken. So the two things decided here are:
  *   - starts: as many runners as GitHub counts as assigned less those the scale set already has, never more,
  *     one per account per round, the account longest owed first, on the host with the most free slots;
- *   - capacity: what the scale set already holds, plus the free slots it is offered. Never below its live runners.
+ *   - capacity: the slots the scale set's own runners hold, plus the free slots it is offered — and nothing else.
+ *     Never below its live runners, and never above them by more than what is free right now: a job GitHub is
+ *     allowed to assign is a job a runner can be started for at once. Jobs GitHub has already assigned beyond
+ *     that add nothing to the number.
  *
  * How free slots are offered when several scale sets could use them is the `offer` rule. With one scale set of a
  * kind the three rules give the same answer.
@@ -190,7 +193,10 @@ export function planScaleSets(input: PlanInput): Plan {
     // Room under the account's maximum: what it may hold in all, less what its other sets hold.
     const max = accountMax.get(set.accountId) ?? null;
     const room = max === null ? Infinity : max - ((accountLive.get(set.accountId) ?? 0) - mine);
-    capacity[set.id] = Math.max(mine, Math.min(Math.max(mine, set.assigned) + offeredTo[set.id]!, room));
+    // The hard rule: its own runners and the free slots offered to it. Not `assigned`: a job that was given and has
+    // no slot must not keep a place open for itself at GitHub, or it would be assigned again the moment it is taken
+    // back, with still no runner, and use up its three assignments (reported 2026-12-30) waiting for a slot.
+    capacity[set.id] = Math.max(mine, Math.min(mine + offeredTo[set.id]!, room));
   }
 
   return { starts, capacity, offeredTo, offeredSince, contendedSince, waitingBecause };

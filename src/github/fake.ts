@@ -840,23 +840,32 @@ export class FakeGitHub implements GitHubPort, ScaleSetPort {
   actions = new FakeActionsService(this);
   /** Whether REST shows a scale set's jobs at all. Off: only the messages speak of them. */
   scaleSetJobsInRest = true;
-  /** The REST job of each scale-set job, by the run it is in. */
+  /** The REST job of each scale-set job: a run may hold several, so by the job, not by its run. */
   private restJobOf = new Map<string, number>();
-  scaleSetJobQueued(job: { runId: string; repoFullName: string; labels: string[] }): void {
+  scaleSetJobQueued(job: { requestId: string; runId: string; repoFullName: string; labels: string[] }): void {
     if (!this.scaleSetJobsInRest) return;
     const runId = Number(job.runId);
-    this.workflowRuns.set(runId, { id: runId, runAttempt: 1, status: "queued", createdAt: this.now(), repoFullName: job.repoFullName });
-    this.restJobOf.set(job.runId, this.queueJob(job.labels, { repoFullName: job.repoFullName, runId }));
+    if (!this.workflowRuns.has(runId)) this.workflowRuns.set(runId, { id: runId, runAttempt: 1, status: "queued", createdAt: this.now(), repoFullName: job.repoFullName });
+    this.restJobOf.set(job.requestId, this.queueJob(job.labels, { repoFullName: job.repoFullName, runId }));
   }
-  scaleSetJobStarted(job: { runId: string; repoFullName: string }, runner: { id: number; name: string }): void {
-    const restJobId = this.restJobOf.get(job.runId);
+  /**
+   * What REST shows of the scale-set jobs of a repository, oldest first. REPORTED 2026-12-30: a job whose assignment
+   * is taken back and given again shows as "queued" at GitHub throughout — a take-back is told in a message and
+   * changes nothing here.
+   */
+  scaleSetRestJobs(repoFullName: string): FakeJob[] {
+    const mine = new Set(this.restJobOf.values());
+    return [...this.workflowJobs.values()].filter((job) => mine.has(job.id) && job.repoFullName === repoFullName).sort((a, b) => a.id - b.id);
+  }
+  scaleSetJobStarted(job: { requestId: string; runId: string; repoFullName: string }, runner: { id: number; name: string }): void {
+    const restJobId = this.restJobOf.get(job.requestId);
     if (restJobId === undefined) return;
     this.assign(restJobId, runner);
     this.jobs.set(runner.name, { runId: Number(job.runId), jobId: restJobId, url: this.workflowJobs.get(restJobId)!.htmlUrl ?? "", conclusion: null });
     this.jobRepo.set(runner.name, job.repoFullName);
   }
-  scaleSetJobEnded(job: { runId: string }, runnerName: string | null, result: string): void {
-    const restJobId = this.restJobOf.get(job.runId);
+  scaleSetJobEnded(job: { requestId: string; runId: string }, runnerName: string | null, result: string): void {
+    const restJobId = this.restJobOf.get(job.requestId);
     if (restJobId === undefined) return;
     const conclusion = result === "succeeded" ? "success" : result === "canceled" ? "cancelled" : "failure";
     this.complete(restJobId, conclusion);

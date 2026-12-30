@@ -10,7 +10,7 @@
 import { planScaleSets, type OfferRule, type PlanHost, type PlanSet } from "../../shared/scale-plan";
 import { getActiveHost } from "../db/hosts";
 import { getRunner, listSlotRunners, type Runner } from "../db/runners";
-import { getScaleSet, listScaleSets, liveRunners, updateScaleSet, type ScaleSet } from "../db/scale-sets";
+import { appendScaleSetEvent, getScaleSet, LAST_ASSIGNMENT, listScaleSets, liveRunners, noticeNoRunner, updateScaleSet, type ScaleSet } from "../db/scale-sets";
 import { getTarget } from "../db/targets";
 import { retire } from "./capacity";
 import type { Core } from "./context";
@@ -87,6 +87,23 @@ function roomNow(core: Core, kind: string, now: number): PlanHost[] {
   return hosts;
 }
 
+/**
+ * A job that sits assigned with no runner started is not a normal state: GitHub takes it back after about 300
+ * seconds, assigns it again, and after the third assignment leaves it — while its run shows "queued" at GitHub
+ * (reported 2026-12-30). Each assignment that has waited longer than the setting is written down once, and logged.
+ */
+function noteWaiting(core: Core, set: ScaleSet, now: number): boolean {
+  const after = core.config.scaleSets.assignedNoticeMs;
+  if (after <= 0) return false;
+  const late = noticeNoRunner(core.db, set.id, now - after, now);
+  for (const job of late) {
+    const assignment = job.takeBacks + 1;
+    appendScaleSetEvent(core.db, set.id, "no_runner", now, null, { assignment, seconds: Math.round((now - (job.assignmentSeenAt ?? job.firstSeenAt)) / 1000), last: assignment >= LAST_ASSIGNMENT, because: core.scaleSets.waitingBecause.get(set.id) ?? null });
+    core.log.warn("scale_set_job_without_runner", { scaleSetId: set.id, assignment, last: assignment >= LAST_ASSIGNMENT });
+  }
+  return late.length > 0;
+}
+
 const excessSince = new WeakMap<object, Map<string, number>>();
 
 export async function runScaleSetStep(core: Core): Promise<void> {
@@ -160,6 +177,7 @@ export async function runScaleSetStep(core: Core): Promise<void> {
       renewPoll(core, set.id);
     }
   }
+  for (const set of sets) if (noteWaiting(core, set, now)) changed = true;
   if (changed) core.bus.publish();
 
   for (const set of sets) await withdrawUnneeded(core, set.id);

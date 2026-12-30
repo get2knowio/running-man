@@ -4,7 +4,7 @@
  * nothing live.
  */
 import { describe, expect, test } from "bun:test";
-import { LINUX_ARM64 } from "../../shared/offerings";
+import { LINUX_ARM64, registerOfferingForTest } from "../../shared/offerings";
 import type { ScaleSetPlace } from "../../src/github/scale-sets";
 import { getScaleSet, getScaleSetJob, listScaleSetEvents, listScaleSetJobs, listScaleSets } from "../../src/db/scale-sets";
 import { getTarget } from "../../src/db/targets";
@@ -257,11 +257,52 @@ describe("the name (SIMULATED)", () => {
   test("it follows from the kind alone: the same word in every organization, with the installation's prefix when one is set", () => {
     expect(scaleSetNameOf(LINUX_ARM64)).toBe("running-man-linux-arm64");
     expect(scaleSetNameOf("linux/x64/docker-container")).toBe("running-man-linux-x64");
-    expect(scaleSetNameOf("linux/arm64/docker-sandbox")).toBe("running-man-linux-arm64-docker-sandbox");
-    expect(scaleSetNameOf("darwin/arm64/tart-vm")).toBe("running-man-macos-arm64-tart-vm");
+    // The three names the owner agreed (2026-12-30), and the fourth row of the table.
+    expect(scaleSetNameOf("darwin/arm64/tart-vm")).toBe("running-man-macos-arm64");
+    expect(scaleSetNameOf("linux/arm64/docker-sandbox")).toBe("running-man-linux-arm64-sbx");
+    expect(scaleSetNameOf("linux/x64/docker-sandbox")).toBe("running-man-linux-x64-sbx");
+    expect(scaleSetNameOf("linux/x64/proxmox-vm")).toBe("running-man-linux-x64-vm");
+    expect(scaleSetNameOf("LINUX/ARM64/Docker-Container")).toBe("running-man-linux-arm64");
     expect(scaleSetNameOf(LINUX_ARM64, "lab-")).toBe("lab-running-man-linux-arm64");
+    expect(scaleSetNameOf("linux/arm64/docker-sandbox", "lab-")).toBe("lab-running-man-linux-arm64-sbx");
     expect(scaleSetNameOf("nonsense")).toBeNull();
-    expect(scaleSetNameOf(`linux/arm64/${"m".repeat(60)}`)).toBeNull();
+  });
+
+  test("a way of running the table does not hold has no name: nothing is invented from what a host reports", () => {
+    // The full method name is never appended, as the first build did.
+    for (const kind of ["linux/arm64/test-sandbox", "linux/arm64/sbx", "linux/arm64/docker", "linux/arm64/kvm-vm", `linux/arm64/${"m".repeat(60)}`, "linux/arm64/docker-container-2"]) {
+      expect(scaleSetNameOf(kind)).toBeNull();
+    }
+    // A Tart machine is unsuffixed because it is the only macOS kind: on another system it has no name at all.
+    expect(scaleSetNameOf("linux/arm64/tart-vm")).toBeNull();
+    // And nothing else is: a container is a Linux container, so macOS has one unsuffixed name and one kind behind it.
+    for (const kind of ["darwin/arm64/docker-container", "darwin/arm64/docker-sandbox", "windows/x64/docker-container"]) expect(scaleSetNameOf(kind)).toBeNull();
+    // No two ways of running share a name on one system and architecture.
+    for (const system of ["linux/arm64", "linux/x64", "darwin/arm64"]) {
+      const names = ["docker-container", "tart-vm", "docker-sandbox", "proxmox-vm"].flatMap((method) => scaleSetNameOf(`${system}/${method}`) ?? []);
+      expect(new Set(names).size).toBe(names.length);
+      expect(names.length).toBe(system.startsWith("darwin") ? 1 : 3);
+    }
+  });
+
+  test("a kind this release could start but that has no name in the table is refused at creation: nothing is created at GitHub, nothing is recorded", async () => {
+    const s = await withScaleSet({ beside: false });
+    const kind = "linux/arm64/kvm-vm";
+    const remove = registerOfferingForTest({ key: kind, os: "linux", arch: "arm64", method: "kvm-vm", labels: ["linux", "ARM64", "kvm-vm"], platform: "linux/arm64" });
+    try {
+      const before = s.h.github.actions.requests.length;
+      const refused = await s.h.operator("POST", `/api/targets/${s.acme.id}/scale-sets`, { kind });
+      expect(refused.status).toBe(422);
+      const body = JSON.stringify(await refused.json());
+      expect(body).toContain("no_name_for_kind");
+      expect(body).toContain("none is made up");
+      expect(listScaleSets(s.h.db)).toEqual([]);
+      expect(s.h.db.query("SELECT COUNT(*) AS n FROM scale_sets").get()).toEqual({ n: 0 });
+      expect(s.h.github.actions.scaleSets.size).toBe(0);
+      expect(s.h.github.actions.requests.length).toBe(before);
+    } finally {
+      remove();
+    }
   });
 
   test("the prefix setting is one for the whole installation, and is refused when it is not a plain word", async () => {

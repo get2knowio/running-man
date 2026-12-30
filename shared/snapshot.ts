@@ -397,7 +397,20 @@ export interface ScaleSetView {
   /** GitHub's own counts, and when they were read. null: never told. */
   totals: { assigned: number; running: number; at: number } | null;
   /** From the job records: assigned with no runner yet, and running. */
-  jobs: { waiting: number; running: number; oldestWaitingAt: number | null; takenBack: number; waitingBecause: string | null };
+  jobs: {
+    waiting: number;
+    running: number;
+    oldestWaitingAt: number | null;
+    takenBack: number;
+    waitingBecause: string | null;
+    /**
+     * Jobs that have been assigned for longer than the server's setting (60 seconds unless changed) with no runner
+     * started: not a normal state. `since`: the longest of them, by the server's clock. `lastOffer`: those of them on
+     * their third assignment or later, which by the run reported on 2026-12-30 GitHub does not take back again.
+     * `line`: the sentence to show; null while nothing waits that long.
+     */
+    noRunner: { count: number; since: number | null; lastOffer: number; line: string | null };
+  };
   capacity: { reported: number | null; offered: number };
   runners: { starting: number; idle: number; busy: number };
   canRecreate: boolean;
@@ -454,8 +467,8 @@ export interface LandscapeSender {
 }
 
 export interface AttentionEntry {
-  kind: "host" | "account" | "repository" | "job" | "budget" | "switch" | "revocation";
-  /** A host id, a target id, "<owner>/<name>", or "cloud". */
+  kind: "host" | "account" | "repository" | "job" | "budget" | "switch" | "revocation" | "scale_set";
+  /** A host id, a target id, "<owner>/<name>", a scale set's id, or "cloud". */
   ref: string;
   /** What to show: the host's name, the account, the repository. */
   name: string;

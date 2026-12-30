@@ -78,6 +78,8 @@ export interface FakeScaleSetJob {
   repoFullName: string;
   jobId: string;
   runId: string;
+  /** `jobDisplayName`. */
+  displayName: string;
   labels: string[];
   state: FakeJobState;
   /** Queued while the stand-in assigned directly: it is never announced as available, and there is nothing to take. */
@@ -172,36 +174,61 @@ export class FakeActionsService {
    * reported 0); `own`: the job's id. Code that keys on the request id must survive `zero`.
    */
   directRequestIds: "zero" | "own" = "zero";
-  /** An assigned job that got no runner for this long is taken back: `JobCompleted` with `canceled`, then the job comes again, up to three times (`README.md:114-118`; L-08). The time is ASSUMED. null: never. */
-  unassignAfterMs: number | null = null;
-  /** ASSUMED: the direct flow assigns a job again this long after its n-th assignment was taken back, times n (`README.md:116`: "incremental delays"). */
+  /**
+   * An assigned job that got no runner for this long is taken back: `JobCompleted` with `canceled` and no runner
+   * named, then the job comes again (`README.md:114-118`; L-08). 300 seconds, the default, is REPORTED by the
+   * operator for the full run of 2026-12-30 (canceled at 300 s and at 600 s); not verified by us. null: never.
+   */
+  unassignAfterMs: number | null = 300_000;
+  /**
+   * The direct flow assigns a job again this long after its n-th assignment was taken back, times n. 0, the default,
+   * is REPORTED 2026-12-30 (assigned again 0 to 2 seconds after each take-back, while the capacity allowed). The
+   * source's "incremental delays" (`README.md:116`) were not seen in that run; another value plays them.
+   */
   reassignDelayMs = 0;
   // ── Settings for what nobody has measured (011 T055). Each default is named as REPORTED or ASSUMED. ──
   /**
-   * What follows the third take-back (L-08, not measured). `waits`: the job stays assigned and is not taken back
-   * again (ASSUMED, the default: the source says "up to 3 times" and no more). `assigned-again`: it goes on being
-   * taken back and assigned for as long as no runner comes. `fails`: it ends, failed, when a fourth wait runs out
-   * (a third party reports jobs failing with "not acquired … even after multiple attempts").
+   * What follows the third assignment of a job that still has no runner (L-08). `stays`, the default: it stays
+   * assigned and is not taken back again — REPORTED 2026-12-30: assigned at 0 s, 302 s and 600 s, then nothing for
+   * the 15 minutes that were watched, the run showing "queued" at GitHub throughout. `assigned-again`: it goes on
+   * being taken back and assigned for as long as no runner comes. `fails`: it ends, failed, when the third wait runs
+   * out (a third party reports jobs failing with "not acquired … even after multiple attempts").
    */
-  afterThirdTakeBack: "waits" | "assigned-again" | "fails" = "waits";
+  afterThirdAssignment: "stays" | "assigned-again" | "fails" = "stays";
   /**
-   * Whether the capacity last reported holds jobs back (L-06, not measured). True (ASSUMED, the default, from the
-   * header's stated intent and third-party reports): a job is assigned only while the capacity is not used up, and
-   * a capacity of 0 shows nothing. False: every waiting job is assigned at once, whatever was reported.
+   * Whether a runner that comes online after the third assignment is given the job that stayed assigned. NOT
+   * MEASURED: the run of 2026-12-30 ended that job by cancelling its run. True is ASSUMED, the default. False: the
+   * job stays assigned whatever comes online, until its run is cancelled.
+   */
+  lateRunnerGetsStuckJob = true;
+  /**
+   * What the totals of a session say when it is opened while a job is assigned and has no runner. True, the default,
+   * is REPORTED 2026-12-30: "assigned 1 AND busy 1, with no runner" — `totalBusyRunners` counts the assigned job
+   * although no runner exists. False: only runners that run a job are counted. Nothing may be started or withheld
+   * on `totalBusyRunners` or `totalRunningJobs`.
+   */
+  openingTotalsCountAssignedAsBusy = true;
+  /**
+   * Whether the capacity last reported holds jobs back (L-06). True, the default, is REPORTED 2026-12-30: with a
+   * capacity of 0 for five minutes no message came and every total was 0. False: every waiting job is assigned at
+   * once, whatever was reported.
    */
   capacityHoldsJobs = true;
-  /** Whether the totals count a job that the capacity holds back, as `totalAvailableJobs` (L-06, not measured). ASSUMED not, the default. */
+  /** Whether the totals count a job that the capacity holds back, as `totalAvailableJobs` (L-06). Not, the default, is REPORTED 2026-12-30 ("totals all 0"). */
   totalsCountHeldJobs = false;
-  /** How long after a poll raised the capacity the higher number begins to count (L-06, not measured). 0, the default, is ASSUMED. */
+  /** How long after a poll raised the capacity the higher number begins to count (L-06). 0, the default, is REPORTED 2026-12-30 ("assigned at once with capacity 1"). */
   capacityRaiseDelayMs = 0;
   /**
-   * Whether jobs queued while nobody listened are assigned when a session opens again (L-16, not measured). True
-   * (ASSUMED, the default). False: they stay unassigned until another job is queued for the scale set, as one
-   * third party reports.
+   * Whether jobs queued while nobody listened are assigned when a session opens again (L-16). True, the default, is
+   * REPORTED 2026-12-30 for one job and three minutes without a listener. False: they stay unassigned until
+   * another job is queued for the scale set, as one third party reports for longer gaps (not measured).
    */
   assignAfterGap = true;
-  /** Whether a job keeps the id its messages carry when its assignment is taken back (L-08, not measured). True is ASSUMED, the default. */
-  stableJobIdAcrossTakeBack = true;
+  /**
+   * Whether a job keeps the id its messages carry when its assignment is taken back (L-08). False, the default, is
+   * REPORTED 2026-12-30: each new assignment came under a NEW job id. True plays the other way.
+   */
+  stableJobIdAcrossTakeBack = false;
   /**
    * How far a runner's id in the REST list is from the id the one-job configuration call gave (not reported).
    * 0 (ASSUMED, the default): they agree.
@@ -268,12 +295,12 @@ export class FakeActionsService {
    * name whose runner group lets the repository in, and to none otherwise: announced as available,
    * or assigned directly as far as the reported capacity allows, as `flow` says.
    */
-  queueJob(repoFullName: string, runsOn: string | string[]): FakeScaleSetJob {
-    return this.queueJobs(repoFullName, runsOn, 1)[0]!;
+  queueJob(repoFullName: string, runsOn: string | string[], of: { runId?: string; displayName?: string } = {}): FakeScaleSetJob {
+    return this.queueJobs(repoFullName, runsOn, 1, of)[0]!;
   }
 
-  /** Several such jobs at once, as a matrix queues them: announced together. */
-  queueJobs(repoFullName: string, runsOn: string | string[], count: number): FakeScaleSetJob[] {
+  /** Several such jobs at once, as a matrix queues them: announced together. `of.runId`: jobs of one run. */
+  queueJobs(repoFullName: string, runsOn: string | string[], count: number, of: { runId?: string; displayName?: string } = {}): FakeScaleSetJob[] {
     const labels = Array.isArray(runsOn) ? runsOn : [runsOn];
     const set = [...this.scaleSets.values()].find((candidate) => this.matches(candidate, labels) && (this.boundaryLeaks || this.reaches(candidate, repoFullName)));
     const direct = this.flow === "assigned-directly";
@@ -282,7 +309,8 @@ export class FakeActionsService {
       scaleSetId: set?.id ?? null,
       repoFullName,
       jobId: randomUUID(),
-      runId: String(this.nextRunId++),
+      runId: of.runId ?? String(this.nextRunId++),
+      displayName: of.displayName ?? "spike",
       labels,
       state: set ? (direct ? "waiting" : "available") : "unrouted",
       direct,
@@ -379,7 +407,7 @@ export class FakeActionsService {
     if (!set) return;
     for (const runner of this.runners.values()) {
       if (runner.scaleSetId !== scaleSetId || !runner.online || runner.job) continue;
-      const job = [...this.jobs.values()].find((candidate) => candidate.scaleSetId === scaleSetId && candidate.state === "assigned");
+      const job = [...this.jobs.values()].find((candidate) => candidate.scaleSetId === scaleSetId && candidate.state === "assigned" && (this.lateRunnerGetsStuckJob || !this.stuck(candidate)));
       if (!job) return;
       job.state = "running";
       job.startedAt = this.now();
@@ -388,6 +416,11 @@ export class FakeActionsService {
       this.host.scaleSetJobStarted?.(job, { id: runner.id + this.restRunnerIdOffset, name: runner.name });
       this.emit(set, [this.message("JobStarted", job)]);
     }
+  }
+
+  /** On its third assignment, which is not taken back, and past the time a take-back would have come. */
+  private stuck(job: FakeScaleSetJob): boolean {
+    return this.afterThirdAssignment === "stays" && this.unassignAfterMs !== null && job.requeues >= 2 && this.now() - (job.assignedAt ?? this.now()) >= this.unassignAfterMs;
   }
 
   /** A running job ends. Its runner was for one job and is gone with it. */
@@ -439,6 +472,13 @@ export class FakeActionsService {
     };
   }
 
+  /** The totals in the answer that opens or refreshes a session: see `openingTotalsCountAssignedAsBusy`. */
+  private openingStatistics(scaleSetId: number) {
+    const totals = this.statistics(scaleSetId);
+    if (!this.openingTotalsCountAssignedAsBusy) return totals;
+    return { ...totals, totalBusyRunners: totals.totalBusyRunners + (totals.totalAssignedJobs - totals.totalRunningJobs) };
+  }
+
   /** What the spike must leave behind: nothing. */
   leftovers(): { scaleSets: number; sessions: number; runners: number } {
     return { scaleSets: this.scaleSets.size, sessions: this.sessions.size, runners: this.runners.size };
@@ -461,7 +501,7 @@ export class FakeActionsService {
       ownerName,
       jobId: job.jobId,
       jobWorkflowRef: `${job.repoFullName}/.github/workflows/spike.yml@refs/heads/main`,
-      jobDisplayName: "spike",
+      jobDisplayName: job.displayName,
       workflowRunId: `#${job.runId}#`,
       eventName: "workflow_dispatch",
       requestLabels: job.labels,
@@ -485,14 +525,14 @@ export class FakeActionsService {
       if (job.scaleSetId !== set.id) continue;
       if (job.state === "running" && this.jobRunsMs !== null && now - (job.startedAt ?? now) >= this.jobRunsMs) {
         this.finishJob(job.requestId);
-      } else if (job.state === "assigned" && this.unassignAfterMs !== null && job.requeues >= 3 && this.afterThirdTakeBack === "fails" && now - (job.assignedAt ?? now) >= this.unassignAfterMs) {
-        // After the third take-back the job ends for want of a runner. What GitHub says then is ASSUMED.
+      } else if (job.state === "assigned" && this.unassignAfterMs !== null && job.requeues >= 2 && this.afterThirdAssignment === "fails" && now - (job.assignedAt ?? now) >= this.unassignAfterMs) {
+        // The third assignment ends the job for want of a runner. What GitHub says then is ASSUMED.
         job.state = "completed";
         job.result = "failed";
         job.finishedAt = now;
         this.emit(set, [this.message("JobCompleted", job)]);
         this.host.scaleSetJobEnded?.(job, null, "failed");
-      } else if (job.state === "assigned" && this.unassignAfterMs !== null && (job.requeues < 3 || this.afterThirdTakeBack === "assigned-again") && now - (job.assignedAt ?? now) >= this.unassignAfterMs) {
+      } else if (job.state === "assigned" && this.unassignAfterMs !== null && (job.requeues < 2 || this.afterThirdAssignment === "assigned-again") && now - (job.assignedAt ?? now) >= this.unassignAfterMs) {
         // `README.md:114-118`: JobCompleted with `canceled`, and the job is queued again.
         job.requeues++;
         job.result = "canceled";
@@ -752,7 +792,7 @@ export class FakeActionsService {
       runnerScaleSet: this.setBody(set),
       messageQueueUrl: `${this.origin}/q/${session.id}?scope=${set.tenant}`,
       messageQueueAccessToken: session.queueToken,
-      statistics: this.statistics(set.id),
+      statistics: this.openingStatistics(set.id),
     };
   }
 

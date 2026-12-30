@@ -20,6 +20,7 @@ Nothing here is specific to any hosting platform.
 | `SCALE_SET_IDLE_WITHDRAW_SECONDS` | No | `120` | How long a scale set's runner may stand registered with no job before it is withdrawn. `0`: never. |
 | `SCALE_SET_CLAIM_AFTER_TAKE_BACK` | No | `refuse` | `refuse`: a host that claims a launch after GitHub took the job's assignment back gets no runner. `register`: it is registered and waits. Stands in for a behaviour not measured live (L-08). |
 | `SCALE_SET_RENEW_POLL` | No | `true` | `false`: a held poll is left to run out when the capacity to report changes, instead of being ended and sent again. Stands in for a behaviour not measured live (L-06). |
+| `SCALE_SET_ASSIGNED_NOTICE_SECONDS` | No | `60` | A job assigned to a scale set for longer than this with no runner started is a finding: written to the scale set's record, logged, and shown on its line and at the top of the home page; said louder on a job's third assignment. `0`: never. Whole seconds, up to 3600. |
 | `SCALE_SET_GAP_NOTICE_SECONDS` | No | `60` | A time longer than this with no session is written to the scale set's record. Stands in for a behaviour not measured live (L-16). |
 
 Removed: `DOCKER_SOCKET` (the server has no container-engine access).

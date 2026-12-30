@@ -480,10 +480,21 @@ export function decodeSession(body: string): SessionInfo {
 
 const MESSAGE_TYPES: Record<string, JobMessage["type"]> = { JobAvailable: "available", JobAssigned: "assigned", JobStarted: "started", JobCompleted: "completed" };
 
+/**
+ * The field names are those the operator REPORTED from the full live run of 2026-12-30 (not verified by us), and
+ * they are the Go client's (`types.go`): `messageType`, `repositoryName`, `ownerName`, `jobWorkflowRef`,
+ * `requestLabels`, `scaleSetAssignTime`, `jobId`, `runnerAssignTime`, `finishTime`, `jobDisplayName`,
+ * `workflowRunId`, `eventName`, `queueTime`, `runnerRequestId` in every job message, and `runnerId` with
+ * `runnerName` in `JobStarted` and `JobCompleted`. **Every one may be absent**: text is then empty, a time null, an
+ * id 0. Two things are refused: a request id that is present and cannot be kept exactly, since it would name
+ * another job, and a `JobAvailable` with none at all, since the request id is the only thing such a job is taken by.
+ */
 function jobMessage(entry: Json, type: JobMessage["type"]): JobMessage {
-  if (!isBigId(entry.runnerRequestId)) throw new WireError("A job message has no request id that can be kept exactly.");
+  const absent = entry.runnerRequestId === undefined || entry.runnerRequestId === null;
+  if (absent ? type === "available" : !isBigId(entry.runnerRequestId)) throw new WireError("A job message has no request id that can be kept exactly.");
   const base: JobMessageBase = {
-    requestId: entry.runnerRequestId,
+    // REPORTED: 0 in all three messages of a directly assigned job. Absent is read as that.
+    requestId: absent ? "0" : (entry.runnerRequestId as string),
     ownerName: optionalText(entry.ownerName),
     repositoryName: optionalText(entry.repositoryName),
     jobId: optionalText(entry.jobId),

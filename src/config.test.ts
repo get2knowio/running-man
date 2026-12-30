@@ -56,3 +56,34 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...base, LOG_LEVEL: "loud" })).toThrow("LOG_LEVEL");
   });
 });
+
+describe("scale sets", () => {
+  test("off unless SCALE_SETS is exactly true; the defaults of each setting", () => {
+    expect(loadConfig(base).scaleSets.enabled).toBe(false);
+    expect(loadConfig({ ...base, SCALE_SETS: "TRUE" }).scaleSets.enabled).toBe(false);
+    expect(loadConfig({ ...base, SCALE_SETS: "true" }).scaleSets).toMatchObject({
+      enabled: true,
+      namePrefix: "",
+      // A late runner is refused when its job was taken back and not given again: the default, kept after the run of 2026-12-30.
+      claimAfterTakeBack: "refuse",
+      // The capacity was reported to be an immediate gate, so a freed slot is sent at once.
+      renewPollOnCapacityChange: true,
+      gapNoticeMs: 60_000,
+      assignedNoticeMs: 60_000,
+    });
+  });
+
+  test("the time after which a job with no runner is a finding: whole seconds from 0 (never) to an hour", () => {
+    expect(loadConfig({ ...base, SCALE_SET_ASSIGNED_NOTICE_SECONDS: "0" }).scaleSets.assignedNoticeMs).toBe(0);
+    expect(loadConfig({ ...base, SCALE_SET_ASSIGNED_NOTICE_SECONDS: " 240 " }).scaleSets.assignedNoticeMs).toBe(240_000);
+    expect(loadConfig({ ...base, SCALE_SET_ASSIGNED_NOTICE_SECONDS: "3600" }).scaleSets.assignedNoticeMs).toBe(3_600_000);
+    for (const bad of ["-1", "3601", "1.5", "soon"]) expect(() => loadConfig({ ...base, SCALE_SET_ASSIGNED_NOTICE_SECONDS: bad })).toThrow("SCALE_SET_ASSIGNED_NOTICE_SECONDS");
+  });
+
+  test("the other settings are refused when they are not what they may be", () => {
+    expect(() => loadConfig({ ...base, SCALE_SET_CLAIM_AFTER_TAKE_BACK: "maybe" })).toThrow(ConfigError);
+    expect(loadConfig({ ...base, SCALE_SET_CLAIM_AFTER_TAKE_BACK: "register" }).scaleSets.claimAfterTakeBack).toBe("register");
+    expect(loadConfig({ ...base, SCALE_SET_RENEW_POLL: "false" }).scaleSets.renewPollOnCapacityChange).toBe(false);
+    expect(() => loadConfig({ ...base, SCALE_SET_NAME_PREFIX: "has space" })).toThrow("SCALE_SET_NAME_PREFIX");
+  });
+});

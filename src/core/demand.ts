@@ -32,7 +32,15 @@ export interface AskContext {
   destinations: readonly KnownDestination[];
 }
 
-export const askContext = (core: Pick<Core, "db">): AskContext => ({ own: ownSetsOf(core), destinations: listDestinations(core.db) });
+/**
+ * A job that names a scale set of ours asked for our runners, although no host carries that label (011): the job
+ * observer writes it down so, and every count of waiting jobs — the home page, Availability, Activity — reads it so.
+ * With scale sets off, or none created, nothing is added.
+ */
+export const askContext = (core: Pick<Core, "db"> & Partial<Pick<Core, "scaleSetPort">>): AskContext => ({
+  own: [...ownSetsOf(core), ...(core.scaleSetPort ? scaleSetLabelSets({ db: core.db, scaleSetPort: core.scaleSetPort }) : [])],
+  destinations: listDestinations(core.db),
+});
 
 /** Whom a job with these labels waits for. The one classification behind every list and count of waiting jobs. */
 export const askFor = (labels: readonly string[], context: AskContext): Ask =>
@@ -44,7 +52,7 @@ export const askFor = (labels: readonly string[], context: AskContext): Ask =>
  * count behind the "waiting" of a row of the accounts table, of the Availability card and of Activity, so they
  * cannot disagree.
  */
-export const waitingSelfHosted = (core: Pick<Core, "db">, repoId: number, context: AskContext = askContext(core)): number =>
+export const waitingSelfHosted = (core: Pick<Core, "db"> & Partial<Pick<Core, "scaleSetPort">>, repoId: number, context: AskContext = askContext(core)): number =>
   queuedJobs(core.db, repoId).filter((job) => asksForOwn(askFor(job.labels, context))).length;
 
 export interface Waiting {

@@ -91,14 +91,14 @@ describe("the in-memory Actions service, jobs announced first (JobAvailable, the
     expect(s.fake.statistics(session.scaleSetId)).toMatchObject({ totalAvailableJobs: 1, totalAcquiredJobs: 2, totalAssignedJobs: 2, totalRunningJobs: 0 });
   });
 
-  test("a job taken and given no runner is taken back and announced again, three times at most", async () => {
+  test("a job taken and given no runner is taken back and announced again; the third assignment is not taken back", async () => {
     const s = await setup("available-first");
     s.fake.unassignAfterMs = 10 * 60_000;
     const { session } = await open(s);
     const job = s.fake.queueJob("octo/private-repo", "arm");
     let last = value(await poll(s, session))!.messageId;
     value(await s.github.acknowledge(session, last));
-    for (let round = 1; round <= 3; round++) {
+    for (let round = 1; round <= 2; round++) {
       value(await s.github.acquireJobs(session, [job.requestId]));
       s.advance(10 * 60_000);
       const types: string[] = [];
@@ -247,7 +247,7 @@ describe("the in-memory Actions service, jobs assigned directly (JobAssigned fir
     expect(s.fake.statistics(session.scaleSetId)).toMatchObject({ totalAcquiredJobs: 0, totalAssignedJobs: 1 });
   });
 
-  test("an assigned job that gets no runner is taken back with a canceled completion that names no runner, and assigned again, three times at most", async () => {
+  test("an assigned job that gets no runner is taken back with a canceled completion that names no runner, and assigned again: three assignments, and the third stays", async () => {
     const s = await setup();
     Object.assign(s.fake, { unassignAfterMs: 5 * 60_000, reassignDelayMs: 60_000 });
     const { session } = await open(s);
@@ -255,7 +255,7 @@ describe("the in-memory Actions service, jobs assigned directly (JobAssigned fir
     const job = s.fake.queueJob("octo/private-repo", "arm");
     let seen = await drain(s, session, 0, 1);
     expect(seen.entries).toEqual(["assigned"]);
-    for (let round = 1; round <= 3; round++) {
+    for (let round = 1; round <= 2; round++) {
       s.advance(5 * 60_000);
       // Taken back at once; assigned again only after the delay, which grows with each round.
       const back = value(await poll(s, session, seen.last, 1))!;
@@ -410,38 +410,44 @@ describe("the stand-in's settings for what has not been measured", () => {
     s.fake.wait = async () => {};
     return s;
   }
-  async function takenBackThrice(after: "waits" | "assigned-again" | "fails") {
+  /** Assigned three times, with no runner: two take-backs, as the run of 2026-12-30 was reported. */
+  async function assignedThrice(after: "stays" | "assigned-again" | "fails") {
     const s = await quiet();
-    Object.assign(s.fake, { unassignAfterMs: 60_000, reassignDelayMs: 0, afterThirdTakeBack: after });
+    Object.assign(s.fake, { unassignAfterMs: 60_000, reassignDelayMs: 0, afterThirdAssignment: after });
     const { session } = await open(s);
     value(await poll(s, session, 0, 1));
     const job = s.fake.queueJob("octo/private-repo", "arm");
     let last = (await drain(s, session, 0, 1)).last;
-    for (let round = 1; round <= 3; round++) {
+    for (let round = 1; round <= 2; round++) {
       s.advance(60_000);
       const seen = await drain(s, session, last, 1);
       expect(seen.entries).toEqual(["completed:canceled:0:", "assigned"]);
       last = seen.last;
     }
-    expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "assigned", requeues: 3 });
+    expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "assigned", requeues: 2 });
     s.advance(60_000);
     return { s, session, job, after: await drain(s, session, last, 1) };
   }
 
-  test("after the third take-back, by default the job stays assigned and is not taken back again", async () => {
-    const { s, job, after } = await takenBackThrice("waits");
+  test("after the third assignment, by default (as reported) the job stays assigned and is not taken back again", async () => {
+    const { s, session, job, after } = await assignedThrice("stays");
+    expect(s.fake.afterThirdAssignment).toBe("stays");
     expect(after.entries).toEqual([]);
+    expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "assigned", requeues: 2 });
+    // And a long while later still: nothing more is said about it.
+    s.advance(60 * 60_000);
+    expect((await drain(s, session, after.last, 1)).entries).toEqual([]);
+    expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "assigned", requeues: 2 });
+  });
+
+  test("after the third assignment, the other way: it goes on being taken back and assigned", async () => {
+    const { s, job, after } = await assignedThrice("assigned-again");
+    expect(after.entries).toEqual(["completed:canceled:0:", "assigned"]);
     expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "assigned", requeues: 3 });
   });
 
-  test("after the third take-back, the other way: it goes on being taken back and assigned", async () => {
-    const { s, job, after } = await takenBackThrice("assigned-again");
-    expect(after.entries).toEqual(["completed:canceled:0:", "assigned"]);
-    expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "assigned", requeues: 4 });
-  });
-
-  test("after the third take-back, the third way: the job ends, failed, and nothing is assigned", async () => {
-    const { s, job, after } = await takenBackThrice("fails");
+  test("after the third assignment, the third way: the job ends, failed, and nothing is assigned", async () => {
+    const { s, job, after } = await assignedThrice("fails");
     expect(after.entries).toEqual(["completed:failed:0:"]);
     expect(after.statistics).toMatchObject({ assigned: 0 });
     expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "completed", result: "failed" });
@@ -514,7 +520,8 @@ describe("the stand-in's settings for what has not been measured", () => {
     expect((await drain(s, again, seen.last, 5)).entries).toEqual(["assigned", "assigned", "assigned"]);
   });
 
-  test("a job keeps the id its messages carry across a take-back by default; the other way it comes back under a new one", async () => {
+  test("a job comes back under a new id after a take-back by default (as reported); the other way it keeps the id its messages carry", async () => {
+    expect((await quiet()).fake.stableJobIdAcrossTakeBack).toBe(false);
     for (const stable of [true, false]) {
       const s = await quiet();
       Object.assign(s.fake, { unassignAfterMs: 60_000, reassignDelayMs: 0, stableJobIdAcrossTakeBack: stable });
@@ -567,5 +574,175 @@ describe("the stand-in's settings for what has not been measured", () => {
     expect(registration.runnerId).toBeGreaterThan(0);
     s.fake.finishJob(job.requestId);
     expect(await s.github.findJobForRunner({ kind: "repository", installationId: 7, repoFullName: "octo/private-repo" }, "rm-a")).toMatchObject({ conclusion: "success" });
+  });
+});
+
+// The stand-in's DEFAULT play is what the operator REPORTED from the full live run of 2026-12-30
+// (specs/011-scale-sets/evidence/spike-run-2026-12-30-full.md). Reported, not verified by us: this shows that the
+// stand-in plays it, and nothing about GitHub. Every other behaviour stays a setting away.
+describe("the default play: what the full live run of 2026-12-30 was REPORTED to show", () => {
+  async function quiet() {
+    const s = await setup();
+    s.fake.wait = async () => {};
+    return s;
+  }
+  const SEC = 1000;
+
+  test("the settings, untouched, are the reported ones", async () => {
+    const { fake } = await quiet();
+    expect({
+      flow: fake.flow,
+      directRequestIds: fake.directRequestIds,
+      unassignAfterMs: fake.unassignAfterMs,
+      reassignDelayMs: fake.reassignDelayMs,
+      afterThirdAssignment: fake.afterThirdAssignment,
+      stableJobIdAcrossTakeBack: fake.stableJobIdAcrossTakeBack,
+      capacityHoldsJobs: fake.capacityHoldsJobs,
+      totalsCountHeldJobs: fake.totalsCountHeldJobs,
+      capacityRaiseDelayMs: fake.capacityRaiseDelayMs,
+      assignAfterGap: fake.assignAfterGap,
+      sessionIdleMs: fake.sessionIdleMs,
+      runnersInRestList: fake.runnersInRestList,
+      openingTotalsCountAssignedAsBusy: fake.openingTotalsCountAssignedAsBusy,
+    }).toEqual({
+      flow: "assigned-directly",
+      directRequestIds: "zero",
+      unassignAfterMs: 300 * SEC,
+      reassignDelayMs: 0,
+      afterThirdAssignment: "stays",
+      stableJobIdAcrossTakeBack: false,
+      capacityHoldsJobs: true,
+      totalsCountHeldJobs: false,
+      capacityRaiseDelayMs: 0,
+      assignAfterGap: true,
+      sessionIdleMs: null,
+      runnersInRestList: true,
+      openingTotalsCountAssignedAsBusy: true,
+    });
+  });
+
+  test("L-06: capacity 0 for five minutes brings no message and totals of 0; with capacity 1 the job is assigned at once", async () => {
+    const s = await quiet();
+    const { id, session } = await open(s);
+    value(await poll(s, session, 0, 0));
+    s.fake.queueJob("octo/private-repo", "arm");
+    for (let waited = 0; waited < 300 * SEC; waited += 50 * SEC) {
+      s.advance(50 * SEC);
+      expect(value(await poll(s, session, 0, 0))).toBeNull();
+      expect(s.fake.statistics(id)).toEqual({ totalAvailableJobs: 0, totalAcquiredJobs: 0, totalAssignedJobs: 0, totalRunningJobs: 0, totalRegisteredRunners: 0, totalBusyRunners: 0, totalIdleRunners: 0 });
+    }
+    const at = s.fake.now();
+    const message = value(await poll(s, session, 0, 1))!;
+    expect(message.jobs.map((job) => [job.type, job.requestId, job.assignedAt])).toEqual([["assigned", "0", at]]);
+    expect(message.statistics).toMatchObject({ assigned: 1, available: 0, acquired: 0, running: 0 });
+    expect(s.fake.requests.some((request) => request.path.endsWith("/acquirejobs"))).toBe(false);
+  });
+
+  test("L-08: assigned at 0 s, canceled at 300, assigned again at once, canceled at 600, assigned again, then nothing for 15 minutes — each time under a new job id, request id 0, and REST shows the job queued throughout", async () => {
+    const s = await quiet();
+    const { session } = await open(s);
+    value(await poll(s, session, 0, 1));
+    const job = s.fake.queueJob("octo/private-repo", "arm");
+    const t0 = s.fake.now();
+    const lines: string[] = [];
+    const ids = new Set<string>();
+    let last = 0;
+    const read = async () => {
+      for (let message = value(await poll(s, session, last, 1)); message; message = value(await poll(s, session, last, 1))) {
+        for (const entry of message.jobs) {
+          lines.push(`${entry.type}${entry.type === "completed" ? `(${entry.result})` : ""}@${(s.fake.now() - t0) / SEC}`);
+          if (entry.type === "assigned") ids.add(entry.jobId);
+          expect(entry.requestId).toBe("0");
+          expect(entry.runId).toBe(job.runId);
+          if (entry.type === "completed") expect([entry.runnerId, entry.runnerName]).toEqual([0, ""]);
+        }
+        last = message.messageId;
+        value(await s.github.acknowledge(session, last));
+      }
+    };
+    await read();
+    for (let elapsed = 0; elapsed < 600 * SEC + 15 * 60 * SEC; elapsed += 100 * SEC) {
+      s.advance(100 * SEC);
+      await read();
+      // What REST says of it all the while: a job of its repository, never started and never ended.
+      expect(s.github.scaleSetRestJobs("octo/private-repo").map((entry) => entry.status)).toEqual(["queued"]);
+    }
+    expect(lines).toEqual(["assigned@0", "completed(canceled)@300", "assigned@300", "completed(canceled)@600", "assigned@600"]);
+    expect(ids.size).toBe(3);
+    expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "assigned", requeues: 2 });
+    // The operator cancelled the run: that is told as a canceled completion, like a take-back, and nothing follows it.
+    s.fake.cancelJob(job.requestId);
+    await read();
+    expect(lines.at(-1)).toBe(`completed(canceled)@${(s.fake.now() - t0) / SEC}`);
+    s.advance(10 * 60 * SEC);
+    await read();
+    expect(lines).toHaveLength(6);
+  });
+
+  test("L-08, not measured: whether a runner that comes after the third assignment gets the job — played both ways", async () => {
+    for (const gets of [true, false]) {
+      const s = await quiet();
+      s.fake.lateRunnerGetsStuckJob = gets;
+      const { id, session } = await open(s);
+      value(await poll(s, session, 0, 1));
+      const job = s.fake.queueJob("octo/private-repo", "arm");
+      let last = (await drain(s, session, 0, 1)).last;
+      for (let round = 0; round < 4; round++) {
+        s.advance(300 * SEC);
+        last = (await drain(s, session, last, 1)).last;
+      }
+      expect(job).toMatchObject({ state: "assigned", requeues: 2 });
+      const registration = value(await s.github.generateScaleSetJitConfig(s.place, id, { name: "rm-late" }));
+      const runner = s.fake.runnerOnline(registration.jitConfig);
+      expect(runner.job === job.requestId).toBe(gets);
+      expect(job.state).toBe(gets ? "running" : "assigned");
+    }
+  });
+
+  test("L-16 and the first totals of a reopened session: a job queued with nobody listening is assigned at once on reopening; an assigned job with no runner is counted as a busy runner", async () => {
+    const s = await quiet();
+    const { id, session } = await open(s);
+    value(await poll(s, session, 0, 1));
+    value(await s.github.closeSession(s.place, id, session.sessionId));
+    const job = s.fake.queueJob("octo/private-repo", "arm");
+    s.advance(180 * SEC);
+    expect(job.state).toBe("waiting");
+    const second = value(await s.github.openSession(s.place, id, "test"));
+    expect((await drain(s, second, 0, 1)).entries).toEqual(["assigned"]);
+    expect(s.fake.now() - job.assignedAt!).toBe(0);
+    // That session is lost with the job assigned and no runner anywhere; the next one's first totals say so oddly.
+    value(await s.github.closeSession(s.place, id, second.sessionId));
+    const third = value(await s.github.openSession(s.place, id, "test"));
+    expect(s.fake.runners.size).toBe(0);
+    expect(third.statistics).toEqual({ available: 0, acquired: 0, assigned: 1, running: 0, registered: 0, busy: 1, idle: 0 });
+    // The other way: only a runner that runs a job is busy.
+    value(await s.github.closeSession(s.place, id, third.sessionId));
+    s.fake.openingTotalsCountAssignedAsBusy = false;
+    expect(value(await s.github.openSession(s.place, id, "test")).statistics).toMatchObject({ assigned: 1, busy: 0 });
+  });
+
+  test("L-14: an abandoned session still blocks a new one after a minute, and for as long as it is not closed; closing it by its id frees the scale set at once", async () => {
+    const s = await quiet();
+    const { id, session } = await open(s);
+    s.github.abandonSession(session);
+    for (const after of [60 * SEC, 5 * 60 * SEC, 60 * 60 * SEC]) {
+      s.advance(after);
+      const refused = await s.github.openSession(s.place, id, "next");
+      expect(refused).toMatchObject({ ok: false, failure: "conflict" });
+    }
+    value(await s.github.closeSession(s.place, id, session.sessionId));
+    const next = value(await s.github.openSession(s.place, id, "next"));
+    expect(next.sessionId).not.toBe(session.sessionId);
+  });
+
+  test("L-17: a job that names a scale set that was deleted is given to nobody: it stays queued", async () => {
+    const s = await quiet();
+    const { id, session } = await open(s);
+    value(await poll(s, session, 0, 1));
+    value(await s.github.deleteScaleSet(s.place, id));
+    const job = s.fake.queueJob("octo/private-repo", "arm");
+    s.advance(10 * 60 * SEC);
+    expect(job).toMatchObject({ state: "unrouted", scaleSetId: null });
+    expect(s.fake.unrouted()).toHaveLength(1);
   });
 });

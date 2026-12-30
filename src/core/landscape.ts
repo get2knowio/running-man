@@ -9,6 +9,7 @@
  */
 import { UNSERVED_AFTER_MS } from "../../shared/cloud";
 import type { CloudSummary, NotLookedAt } from "../../shared/cloud-view";
+import type { ScaleSetView } from "../../shared/snapshot";
 import type { AttentionEntry, HostView, LandscapeRepository, LandscapeSender, LandscapeView, RevocationView, RunnerView, TargetView } from "../../shared/snapshot";
 import { ownRunnerQuarters, queuedJobs } from "../db/jobs";
 import { getSettings } from "../db/settings";
@@ -26,6 +27,8 @@ export interface LandscapeFacts {
   cloud: CloudSummary;
   lastRevocation: RevocationView | null;
   wanted: number;
+  /** Runner scale sets (011), only while `SCALE_SETS` is on. */
+  scaleSets?: ScaleSetView[];
 }
 
 const minutesOf = (ms: number) => Math.max(1, Math.round(ms / 60_000));
@@ -177,6 +180,18 @@ function attention(facts: LandscapeFacts, senders: LandscapeSender[], now: numbe
         }
       }
     }
+  }
+  // A job that sits given to a scale set with no runner: GitHub shows it as queued, so nothing else on the page says it.
+  for (const set of facts.scaleSets ?? []) {
+    const late = set.jobs.noRunner;
+    if (late.count === 0 || late.since === null) continue;
+    const waited = `${minutesOf(now - late.since)} min`;
+    entries.push({
+      kind: "scale_set",
+      ref: set.id,
+      name: `${set.account} · ${set.runsOn}`,
+      line: late.lastOffer > 0 ? `${count(late.lastOffer, "job")} on the third assignment with no runner: GitHub will not offer ${late.lastOffer === 1 ? "it" : "them"} again; free a slot or cancel the run` : `${count(late.count, "job")} given to it ${waited} ago with no runner started`,
+    });
   }
   if (facts.lastRevocation?.outstanding.length) {
     entries.push({

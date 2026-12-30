@@ -200,7 +200,7 @@ describe("the job record", () => {
     setRestJob(db, "rnr_2", 70001, "https://github.com/acme/api/actions/runs/900/job/70001");
     expect(getScaleSetJob(db, set.id, "job-2")).toMatchObject({ restJobId: 70001 });
     expect(getScaleSetJob(db, set.id, "job-1")!.restJobId).toBeNull();
-    expect(jobCounts(db, set.id)).toEqual({ waiting: 1, running: 1, oldestWaitingAt: T0 + 1_000, takenBack: 0, outside: 0 });
+    expect(jobCounts(db, set.id)).toEqual({ waiting: 1, running: 1, oldestWaitingAt: T0 + 1_000, takenBack: 0, outside: 0, longestAssignedSince: T0, lastOffer: 0 });
   });
 
   test("rows that wait for nothing are closed, the longest unheard-of first and no more than asked", () => {

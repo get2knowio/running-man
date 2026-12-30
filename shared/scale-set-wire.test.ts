@@ -295,6 +295,36 @@ describe("answers", () => {
     expect(() => decodeMessage(JSON.stringify({ messageId: 1, messageType: "RunnerScaleSetJobMessages", body: '[{"messageType":"JobAvailable"}]' }))).toThrow(WireError);
   });
 
+  test("the field names REPORTED from the full live run of 2026-12-30 are the ones read, and any of them may be absent", () => {
+    // As reported: these fourteen in all three messages; runnerId and runnerName in JobStarted and JobCompleted as well.
+    const reported = {
+      repositoryName: "tools", ownerName: "octo", jobWorkflowRef: "octo/tools/.github/workflows/ci.yml@refs/heads/main", requestLabels: ["running-man-linux-arm64"],
+      scaleSetAssignTime: "2026-12-30T02:52:34Z", jobId: "0d9f7a52-6c1e-4b8a-9f0e-5a2b7c3d4e6f", runnerAssignTime: "2026-12-30T02:52:44Z", finishTime: "2026-12-30T02:52:44Z",
+      jobDisplayName: "build", workflowRunId: 21000000001, eventName: "workflow_dispatch", queueTime: "2026-12-30T02:52:30Z", runnerRequestId: 0,
+    };
+    const full = decodeMessage(envelope([{ messageType: "JobAssigned", ...reported }, { messageType: "JobStarted", ...reported, runnerId: 9001, runnerName: "rm-1" }, { messageType: "JobCompleted", ...reported, runnerId: 9001, runnerName: "rm-1", result: "succeeded" }]));
+    expect(full.jobs.map((job) => job.type)).toEqual(["assigned", "started", "completed"]);
+    for (const job of full.jobs) {
+      expect(job).toMatchObject({ requestId: "0", ownerName: "octo", repositoryName: "tools", jobId: reported.jobId, workflowRef: reported.jobWorkflowRef, displayName: "build", runId: "21000000001", eventName: "workflow_dispatch", requestLabels: ["running-man-linux-arm64"] });
+      expect([job.queuedAt, job.assignedAt, job.runnerAssignedAt, job.finishedAt]).toEqual([Date.parse(reported.queueTime), Date.parse(reported.scaleSetAssignTime), Date.parse(reported.runnerAssignTime), Date.parse(reported.finishTime)]);
+    }
+    expect(full.jobs[1]).toMatchObject({ runnerId: 9001, runnerName: "rm-1" });
+    expect(full.jobs[2]).toMatchObject({ runnerId: 9001, runnerName: "rm-1", result: "succeeded" });
+
+    // Each name left out in turn, and all of them at once: nothing is refused, and what is missing reads as empty, null or 0.
+    for (const type of ["JobAssigned", "JobStarted", "JobCompleted"]) {
+      for (const name of Object.keys(reported)) {
+        const { [name as keyof typeof reported]: _left, ...rest } = reported;
+        expect(decodeMessage(envelope([{ messageType: type, ...rest }])).jobs).toHaveLength(1);
+      }
+      const [bare] = decodeMessage(envelope([{ messageType: type }])).jobs;
+      expect(bare).toMatchObject({ requestId: "0", ownerName: "", repositoryName: "", jobId: "", workflowRef: "", displayName: "", runId: "0", eventName: "", requestLabels: [], queuedAt: null, assignedAt: null, runnerAssignedAt: null, finishedAt: null });
+      if (type !== "JobAssigned") expect(bare).toMatchObject({ runnerId: 0, runnerName: "" });
+    }
+    // A name the report did not give is ignored, not refused.
+    expect(decodeMessage(envelope([{ messageType: "JobAssigned", ...reported, somethingNew: { a: 1 } }])).jobs).toHaveLength(1);
+  });
+
   test("a byte order mark before any body is skipped (client.go:1128-1130)", () => {
     expect(decodeMessage(`\uFEFF${envelope([{ messageType: "JobAvailable", ...JOB }])}`).jobs[0]!.requestId).toBe(ABOVE);
     expect(decodeScaleSet('\uFEFF{"id":1,"name":"a","runnerGroupId":1}')!.id).toBe(1);

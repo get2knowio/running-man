@@ -249,11 +249,12 @@ describe("an assignment GitHub takes back (SIMULATED)", () => {
     await s.service.stepAll();
     await s.h.reconciler.tick();
     expect(runnersOf(s.h)[0]).toMatchObject({ state: "requested" });
-    return { s, job, set: theSet(s.h) };
+    // `id`: the id the job's first messages carry, which is the key of its record whatever id GitHub gives it later.
+    return { s, job, set: theSet(s.h), id: job.jobId };
   }
 
   test("taken back and assigned again: one row, one take-back counted, and the runner started for the second assignment runs it", async () => {
-    const { s, job, set } = await takenBack();
+    const { s, job, set, id } = await takenBack();
     // Nobody claims for five minutes: the launch expires, and GitHub takes the assignment back.
     for (let elapsed = 0; elapsed < 5 * MIN; elapsed += 30_000) {
       s.h.clock.advance(30_000);
@@ -262,17 +263,20 @@ describe("an assignment GitHub takes back (SIMULATED)", () => {
       await askOnly(s);
     }
     await s.service.stepAll();
-    expect(getScaleSetJob(s.h.db, set.id, job.jobId)).toMatchObject({ state: "taken_back", takeBacks: 0 });
+    expect(getScaleSetJob(s.h.db, set.id, id)).toMatchObject({ state: "taken_back", takeBacks: 0 });
     expect(events(s)).toContain("taken_back");
     await s.h.reconciler.tick();
     // Nothing is assigned now, so nothing is being started.
     expect((await viewOf(s.h)).totals).toMatchObject({ assigned: 0 });
     s.h.clock.advance(3 * MIN);
     await turn(s, 3);
-    expect(getScaleSetJob(s.h.db, set.id, job.jobId)).toMatchObject({ state: "running", takeBacks: 1 });
+    // The second assignment came under a new id (the stand-in's default, as reported): it is the same job and the same row.
+    expect(job.jobId).not.toBe(id);
+    expect(getScaleSetJob(s.h.db, set.id, job.jobId)).toMatchObject({ messageJobId: id, currentJobId: job.jobId, state: "running", takeBacks: 1 });
     expect(listScaleSetJobs(s.h.db, set.id)).toHaveLength(1);
     await finish(s, job.requestId);
-    expect(getScaleSetJob(s.h.db, set.id, job.jobId)).toMatchObject({ state: "completed", takeBacks: 1 });
+    expect(getScaleSetJob(s.h.db, set.id, id)).toMatchObject({ state: "completed", takeBacks: 1 });
+    expect(listScaleSetJobs(s.h.db, set.id)).toHaveLength(1);
   });
 
   /** The host is told to start the runner; before it claims, GitHub takes the assignment back. */
@@ -284,7 +288,7 @@ describe("an assignment GitHub takes back (SIMULATED)", () => {
     expect(command.command).toBe("start");
     s.h.clock.advance(20_000);
     await s.service.stepAll();
-    expect(getScaleSetJob(s.h.db, made.set.id, made.job.jobId)).toMatchObject({ state: "taken_back" });
+    expect(getScaleSetJob(s.h.db, made.set.id, made.id)).toMatchObject({ state: "taken_back" });
     return { ...made, host, command, answer: await claim(s.h, host.token, command.runner) };
   }
 
@@ -316,11 +320,12 @@ describe("an assignment GitHub takes back (SIMULATED)", () => {
     expect(configurations(s)).toBe(1);
     await finish(s, job.requestId);
     expect(getScaleSetJob(s.h.db, set.id, job.jobId)).toMatchObject({ state: "completed", takeBacks: 1 });
+    expect(listScaleSetJobs(s.h.db, set.id)).toHaveLength(1);
   });
 
-  for (const after of ["waits", "assigned-again", "fails"] as const) {
-    test(`after the third take-back, should the job ${after === "waits" ? "stay assigned" : after === "assigned-again" ? "go on being taken back and assigned" : "end as failed"}: never more than one runner for it, and the record says what happened`, async () => {
-      const { s, job, set } = await takenBack({}, { unassignAfterMs: 2 * MIN, reassignDelayMs: 0, afterThirdTakeBack: after });
+  for (const after of ["stays", "assigned-again", "fails"] as const) {
+    test(`after the third assignment, should the job ${after === "stays" ? "stay assigned (as reported)" : after === "assigned-again" ? "go on being taken back and assigned" : "end as failed"}: never more than one runner for it, and the record says what happened`, async () => {
+      const { s, job, set, id } = await takenBack({}, { unassignAfterMs: 2 * MIN, reassignDelayMs: 0, afterThirdAssignment: after });
       let most = 0;
       // The host stays in contact and starts nothing it is told to, for a long time.
       for (let elapsed = 0; elapsed < 16 * MIN; elapsed += 30_000) {
@@ -333,8 +338,11 @@ describe("an assignment GitHub takes back (SIMULATED)", () => {
       expect(most).toBeLessThanOrEqual(1);
       expect(configurations(s)).toBe(0);
       const row = getScaleSetJob(s.h.db, set.id, job.jobId)!;
+      // One job, one record, under its first id, whatever ids its assignments came under.
+      expect(row.messageJobId).toBe(id);
+      expect(listScaleSetJobs(s.h.db, set.id)).toHaveLength(1);
       if (after === "fails") {
-        expect(row).toMatchObject({ state: "completed", result: "failed", takeBacks: 3 });
+        expect(row).toMatchObject({ state: "completed", result: "failed", takeBacks: 2 });
         await s.h.reconciler.tick();
         for (let i = 0; i < 6; i++) {
           s.h.clock.advance(30_000);
@@ -344,7 +352,9 @@ describe("an assignment GitHub takes back (SIMULATED)", () => {
         }
         expect(runnersOf(s.h)).toEqual([]);
       } else {
-        expect(row.takeBacks).toBeGreaterThanOrEqual(3);
+        // Three assignments are two take-backs; where GitHub goes on, more.
+        if (after === "stays") expect(row).toMatchObject({ state: "assigned", takeBacks: 2 });
+        else expect(row.takeBacks).toBeGreaterThanOrEqual(3);
         expect(["assigned", "taken_back"]).toContain(row.state);
         // The host does as it is told again: the job gets its one runner and runs.
         const most2 = await toTheEnd(s, job.requestId);

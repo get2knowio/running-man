@@ -244,7 +244,7 @@ describe("the scale-set guide says what is and is not validated, how to turn it 
   test("every behaviour that was not measured is marked as such, with the setting that stands in for it", () => {
     expect(guide.match(/Not measured:/g)!.length).toBeGreaterThanOrEqual(6);
     const env = read("specs/002-first-arm64-job/contracts/env.md");
-    for (const setting of ["SCALE_SETS", "SCALE_SET_NAME_PREFIX", "SCALE_SET_IDLE_WITHDRAW_SECONDS", "SCALE_SET_CLAIM_AFTER_TAKE_BACK", "SCALE_SET_RENEW_POLL", "SCALE_SET_GAP_NOTICE_SECONDS"]) {
+    for (const setting of ["SCALE_SETS", "SCALE_SET_NAME_PREFIX", "SCALE_SET_IDLE_WITHDRAW_SECONDS", "SCALE_SET_CLAIM_AFTER_TAKE_BACK", "SCALE_SET_RENEW_POLL", "SCALE_SET_GAP_NOTICE_SECONDS", "SCALE_SET_ASSIGNED_NOTICE_SECONDS"]) {
       expect([setting, guide.includes(`\`${setting}`)]).toEqual([setting, true]);
       expect([setting, env.includes(`| \`${setting}\` |`)]).toEqual([setting, true]);
     }
@@ -257,5 +257,24 @@ describe("the scale-set guide says what is and is not validated, how to turn it 
     expect(scaleSetNameOf("linux/x64/docker-container")).toBe("running-man-linux-x64");
     expect(scaleSetNameOf("linux/arm64/docker-container", "lab-")).toBe("lab-running-man-linux-arm64");
     expect(guide).toContain("lab-running-man-linux-arm64");
+    // Every name in the guide's table is one the code gives, and the code gives no other for those ways of running.
+    for (const kind of ["darwin/arm64/tart-vm", "linux/arm64/docker-sandbox", "linux/x64/docker-sandbox", "linux/arm64/proxmox-vm", "linux/x64/proxmox-vm"]) {
+      const name = scaleSetNameOf(kind);
+      expect(name).not.toBeNull();
+      expect(guide).toContain(`\`${name}\``);
+    }
+    expect(scaleSetNameOf("linux/arm64/some-other-way")).toBeNull();
+    expect(guide).toMatch(/no name is made up: creating a scale set is refused/);
+  });
+
+  test("what the full run was reported to show is said as reported, with what to do about a job that has no runner", () => {
+    expect(guide).toMatch(/three assignments in all, and after the\s+third nothing more was seen to happen/);
+    expect(guide).toMatch(/GitHub will\s+not offer the job again; free a slot of that kind, or cancel the run/);
+    expect(guide).toMatch(/Run one server\./);
+    expect(guide.match(/Reported:/g)!.length).toBeGreaterThanOrEqual(5);
+    // Nothing in the guide claims the feature was validated.
+    expect(guide).toMatch(/Experimental\. Not validated live\./);
+    expect(guide).not.toMatch(/(?<!not )validated live/i);
+    expect(guide).not.toMatch(/(?<!not )verified by us/i);
   });
 });

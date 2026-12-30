@@ -4,7 +4,7 @@ VERDICT (AGAINST A LOCAL STAND-IN — NOT AN OBSERVATION OF GITHUB): GO — the 
 
 **Produced against a local stand-in, which is written from the same reading of GitHub's client as the code under test. It shows that the script and the calls hold together. It observes nothing about GitHub.**
 
-- Started: 2026-12-29T23:02:45.167Z; lasted 0 minutes.
+- Started: 2026-12-30T04:45:55.243Z; lasted 0 minutes.
 - What was tested: one organization (`<org>`), one private repository in the spike's own runner group (`<repo-in-group>`), one private repository outside it (`<repo-outside>`).
 - Client: `actions/scaleset` read at commit `8acc0ce`; requests built by `shared/scale-set-wire.ts`.
 - How the first job reached the scale set: it was ASSIGNED DIRECTLY (JobAssigned with no JobAvailable before it); no acquire call was made for it.
@@ -203,7 +203,7 @@ Every kind of request made, with what came back: statuses, header names, and the
 ### registration-token
 
 - `POST /orgs/{org}/actions/runners/registration-token` on the REST API; 4 request(s), 0 of them repeats.
-- Statuses: 201 × 4. Time: 0–1 ms.
+- Statuses: 201 × 4. Time: 0–2 ms.
 - Header names: content-length, content-type, date.
 - Body at 201: {"token":"string (36)","expires_at":"string (24)"}
 
@@ -224,7 +224,7 @@ Every kind of request made, with what came back: statuses, header names, and the
 ### create-scale-set
 
 - `POST _apis/runtime/runnerscalesets` on the Actions service; 2 request(s), 0 of them repeats.
-- Statuses: 200 × 2. Time: 0–1 ms.
+- Statuses: 200 × 2. Time: 1–1 ms.
 - Header names: activityid, content-length, content-type, date, x-github-request-id.
 - Body at 200: {"id":"integer (3 digits)","name":"string","runnerGroupId":"integer (1 digits)","runnerGroupName":"string","labels":["1 × ",{"type":"string (6)","name":"string"}],"RunnerSetting":{"disableUpdate":"boolean"},"createdOn":"string (24)","runnerJitConfigUrl":"string","statistics":{"totalAvailableJobs":"integer (1 digits)","totalAcquiredJobs":"integer (1 digits)","totalAssignedJobs":"integer (1 digits)","totalRunningJobs":"integer (1 digits)","totalRegisteredRunners":"integer (1 digits)","totalBusyRunners":"integer (1 digits)","totalIdleRunners":"integer (1 digits)"}}
 
@@ -246,7 +246,7 @@ Every kind of request made, with what came back: statuses, header names, and the
 ### create-session
 
 - `POST _apis/runtime/runnerscalesets/{id}/sessions` on the Actions service; 6 request(s), 0 of them repeats.
-- Statuses: 200 × 4, 409 × 2. Time: 0–1 ms.
+- Statuses: 200 × 4, 409 × 2. Time: 1–1 ms.
 - Header names: activityid, content-length, content-type, date, x-github-request-id.
 - Body at 200: {"sessionId":"string (36)","ownerName":"string","runnerScaleSet":{"id":"integer (3 digits)","name":"string","runnerGroupId":"integer (1 digits)","runnerGroupName":"string","labels":["1 × ",{"type":"string (6)","name":"string"}],"RunnerSetting":{"disableUpdate":"boolean"},"createdOn":"string (24)","runnerJitConfigUrl":"string","statistics":{"totalAvailableJobs":"integer (1 digits)","totalAcquiredJobs":"integer (1 digits)","totalAssignedJobs":"integer (1 digits)","totalRunningJobs":"integer (1 digits)","totalRegisteredRunners":"integer (1 digits)","totalBusyRunners":"integer (1 digits)","totalIdleRunners":"integer (1 digits)"}},"messageQueueUrl":"string","messageQueueAccessToken":"string (43)","statistics":{"totalAvailableJobs":"integer (1 digits)","totalAcquiredJobs":"integer (1 digits)","totalAssignedJobs":"integer (1 digits)","totalRunningJobs":"integer (1 digits)","totalRegisteredRunners":"integer (1 digits)","totalBusyRunners":"integer (1 digits)","totalIdleRunners":"integer (1 digits)"}}
 - Body at 409: {"typeName":"string (33)","message":"string"}
@@ -278,7 +278,7 @@ Every kind of request made, with what came back: statuses, header names, and the
 ### acknowledge
 
 - `DELETE {messageQueueUrl}/{messageId}` on the Actions service; 7 request(s), 0 of them repeats.
-- Statuses: 204 × 7. Time: 0–3 ms.
+- Statuses: 204 × 7. Time: 0–1 ms.
 - Header names: activityid, date, x-github-request-id.
 - Body at 204: "empty"
 
@@ -292,7 +292,7 @@ Every kind of request made, with what came back: statuses, header names, and the
 ### runner
 
 - `GET _apis/distributedtask/pools/0/agents/{id}` on the Actions service; 2 request(s), 0 of them repeats.
-- Statuses: 200 × 1, 404 × 1. Time: 0–0 ms.
+- Statuses: 200 × 1, 404 × 1. Time: 0–1 ms.
 - Header names: activityid, content-length, content-type, date, x-github-request-id.
 - Body at 200: {"id":"integer (4 digits)","name":"string","runnerScaleSetId":"integer (3 digits)"}
 - Body at 404: {"typeName":"string (52)","message":"string"}

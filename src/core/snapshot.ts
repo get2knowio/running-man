@@ -3,7 +3,7 @@
  * counts and its own account of what happened (008 data-model.md "Dashboard snapshot").
  * Nothing here is decided for one host from another's state. No field carries a credential.
  */
-import { githubPage } from "../../shared/github-url";
+import { GITHUB_WEB_HOST, githubPage } from "../../shared/github-url";
 import { cloudSummary, type PoolFacts } from "./cloud-view";
 import { heartbeatView } from "./heartbeat";
 import { landscapeView } from "./landscape";
@@ -703,6 +703,7 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
   const runners = hosts.flatMap((host) => listSlotRunners(core.db, host.id).map((runner) => runnerView(core, runner)));
   const targets = targetsView(core);
   const revocation = lastRevocation(core);
+  const scaleSets = core.scaleSetPort ? scaleSetsView(core) : null;
   return {
     operator,
     versions: { server: VERSION },
@@ -728,9 +729,9 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
     recentRunners: listEndedRunners(core.db, RECENT_LIMIT).map((runner) => runnerView(core, runner)),
     targets,
     notServed: notServedView(core),
-    ...(core.scaleSetPort ? { scaleSets: scaleSetsView(core) } : {}),
+    ...(scaleSets ? { scaleSets } : {}),
     // The whole landscape, from the very hosts, runners and targets above: the header and the lists cannot disagree.
-    landscape: landscapeView(core, { hosts, runners, targets, cloud, lastRevocation: revocation, wanted: sum((c) => c.effective) }),
+    landscape: landscapeView(core, { hosts, runners, targets, cloud, lastRevocation: revocation, wanted: sum((c) => c.effective), ...(scaleSets ? { scaleSets } : {}) }),
   };
 }
 
@@ -753,7 +754,10 @@ function jobFromOf(core: Core, runner: Runner): RunnerView["jobFrom"] {
   const seen = runner.jobId === null ? null : jobSeen(core.db, runner.jobId);
   const repository = runner.repoId === 0 ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
   // The address is what GitHub answered; it is passed on as a link only when it is an https page of GitHub's own host.
-  return { repository: repository || null, workflow: seen?.workflowName ?? runner.jobWorkflow ?? null, url: githubPage(runner.jobUrl) ?? githubPage(seen?.htmlUrl) };
+  // A scale set's runner: the message that said it started named the repository and the run (`workflowRunId`), so the
+  // run's page is linked before, and without, the job being looked up. The job's own page replaces it once found.
+  const run = runner.scaleSetId !== null && runner.jobRunId !== null && /^[\w.-]+\/[\w.-]+$/.test(repository ?? "") ? `https://${GITHUB_WEB_HOST}/${repository}/actions/runs/${runner.jobRunId}` : null;
+  return { repository: repository || null, workflow: seen?.workflowName ?? runner.jobWorkflow ?? null, url: githubPage(runner.jobUrl) ?? githubPage(seen?.htmlUrl) ?? githubPage(run) };
 }
 
 const MOVED_LINE = "Its repository is served from the organization's runner group now. This row goes when the last runner registered for the repository alone has ended; a job in progress finishes first.";

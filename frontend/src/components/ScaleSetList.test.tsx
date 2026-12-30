@@ -29,7 +29,7 @@ function scaleSet(overrides: Partial<ScaleSetView> = {}): ScaleSetView {
     state: 'listening', sentence: 'Listening.', action: null, holdCode: null, experimental: true,
     session: { since: Date.UTC(2026, 11, 30, 9, 0), lostAt: null, lastMessageAt: Date.UTC(2026, 11, 30, 9, 30), failures: 0, lastError: null },
     totals: { assigned: 2, running: 1, at: Date.UTC(2026, 11, 30, 9, 30) },
-    jobs: { waiting: 1, running: 1, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 29), takenBack: 0, waitingBecause: 'no_free_slot' },
+    jobs: { waiting: 1, running: 1, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 29), takenBack: 0, waitingBecause: 'no_free_slot', noRunner: { count: 0, since: null, lastOffer: 0, line: null } },
     capacity: { reported: 1, offered: 0 },
     runners: { starting: 0, idle: 0, busy: 1 },
     canRecreate: false, canClear: false,
@@ -97,6 +97,42 @@ describe('ScaleSetList', () => {
     expect(screen.getByRole('alert').textContent).toContain('Running Man did not create it. What to do: Remove the other one at GitHub')
     expect(screen.getByRole('button', { name: 'Create again' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Clear the hold' })).toBeNull()
+  })
+
+  it('a job given to it for a while with no runner started: the line opens by itself, says so and why, and the attention column counts it', () => {
+    const line = '1 job has been given to this scale set for 2 min with no runner started. GitHub takes such a job back after about 5 minutes and gives it again.'
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ jobs: { waiting: 1, running: 0, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 29), takenBack: 1, waitingBecause: 'no_free_slot', noRunner: { count: 1, since: Date.UTC(2026, 11, 30, 9, 29), lastOffer: 0, line } } })] }))
+    const row = document.getElementById('scale-set-ss_1') as HTMLDetailsElement
+    expect(row.open).toBe(true)
+    expect(within(row.querySelector('summary')!).getByText('1 without a runner')).toBeTruthy()
+    const alert = within(row).getAllByRole('alert')[0]!
+    expect(alert.textContent).toContain(line)
+    expect(alert.textContent).toContain('Why no runner: no slot of its kind is free.')
+    expect(alert.className).toContain('message-warning')
+    // One job, taken back once: not two jobs, and not a cancelled one.
+    expect(row.textContent).toContain('0 running, 1 waiting for a runner')
+    expect(row.textContent).toContain('taken back by GitHub and given again once')
+    expect(row.textContent).not.toMatch(/cancel+ed/)
+  })
+
+  it('a job on its third assignment with no runner is said louder: GitHub will not offer it again', () => {
+    const line = '1 job is on the third assignment with no runner. GitHub will not offer such a job again: it stays assigned here and shows as queued at GitHub. Free a slot of this kind, or cancel the run.'
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ jobs: { waiting: 1, running: 0, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 0), takenBack: 2, waitingBecause: null, noRunner: { count: 1, since: Date.UTC(2026, 11, 30, 9, 10), lastOffer: 1, line } } })] }))
+    const row = document.getElementById('scale-set-ss_1') as HTMLDetailsElement
+    expect(row.open).toBe(true)
+    expect(within(row.querySelector('summary')!).getByText('job stuck')).toBeTruthy()
+    const alert = within(row).getAllByRole('alert')[0]!
+    expect(alert.textContent).toBe(line)
+    expect(alert.className).toContain('message-error')
+    expect(row.textContent).toContain('given again 2 times')
+  })
+
+  it('with nothing late, a listening scale set stays closed and says only how many wait', () => {
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet()] }))
+    const row = document.getElementById('scale-set-ss_1') as HTMLDetailsElement
+    expect(row.open).toBe(false)
+    expect(within(row.querySelector('summary')!).getByText('1 waiting')).toBeTruthy()
+    expect(within(row).queryByText(/without a runner|job stuck/)).toBeNull()
   })
 
   it('going back to standing runners only is shown with what it does, and done on a second press', async () => {

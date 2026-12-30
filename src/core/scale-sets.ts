@@ -33,20 +33,37 @@ import { targetStatus } from "./targets";
 
 /** What every scale set's name begins with, after the installation's optional prefix. */
 export const SCALE_SET_BASE = "running-man";
-/** The launch method whose scale sets are named by operating system and architecture alone. */
-const PLAIN_METHOD = "docker-container";
+/**
+ * What a way of running adds to a scale set's name, on which operating systems. A fixed table, agreed with the
+ * owner on 2026-12-30 (`running-man-linux-arm64`, `running-man-macos-arm64`, `running-man-linux-arm64-sbx`): a
+ * name cannot be changed once workflows use it, so none is ever made up from what a host reports. A way of running
+ * that is not in the table has no name, and no scale set is created for it until a row is added here.
+ */
+const METHOD_SUFFIX: ReadonlyArray<{ method: string; os: readonly string[]; suffix: string }> = [
+  // A Linux container of the host's engine: the plain name.
+  { method: "docker-container", os: ["linux"], suffix: "" },
+  // A Tart virtual machine is the only way macOS jobs run, so macOS needs no suffix. On any other system it has no name.
+  { method: "tart-vm", os: ["darwin"], suffix: "" },
+  // A Docker sandbox (`sbx`).
+  { method: "docker-sandbox", os: ["linux"], suffix: "-sbx" },
+  // A Proxmox virtual machine.
+  { method: "proxmox-vm", os: ["linux"], suffix: "-vm" },
+];
 
 /**
  * The name of the scale set of a kind: the one word a workflow writes after `runs-on`. It follows from the kind
  * and nothing else — not the account, the host, the runner group or anything random — so the same line is right
- * in every organization. `running-man-<os>-<arch>` for runners in containers; any other launch method is
- * appended as hosts report it. `darwin` is written `macos`, as GitHub's own labels write it.
+ * in every organization: `running-man-<os>-<arch>` and the short suffix of `METHOD_SUFFIX`. `darwin` is written
+ * `macos`, as GitHub's own labels write it. Null for what is not a kind, and for a way of running the table does
+ * not hold: creating is then refused rather than a name invented.
  */
 export function scaleSetNameOf(kind: string, prefix = ""): string | null {
   const parts = parseOffering(kind.toLowerCase());
-  if (!parts) return null;
+  if (!parts || !/^[a-z0-9]+$/.test(parts.os) || !/^[a-z0-9]+$/.test(parts.arch)) return null;
+  const row = METHOD_SUFFIX.find((entry) => entry.method === parts.method && entry.os.includes(parts.os));
+  if (!row) return null;
   const os = parts.os === "darwin" ? "macos" : parts.os;
-  const name = `${prefix}${SCALE_SET_BASE}-${os}-${parts.arch}${parts.method === PLAIN_METHOD ? "" : `-${parts.method}`}`;
+  const name = `${prefix}${SCALE_SET_BASE}-${os}-${parts.arch}${row.suffix}`;
   return name.length <= 64 ? name : null;
 }
 
@@ -137,7 +154,16 @@ export function scaleSetStatus(core: Core, set: ScaleSet): ScaleSetStatus {
     return status("held", `The organization may not be served right now (${of.state.replace(/_/g, " ")})${of.detail ? `: ${of.detail}` : "."}`, "See the organization's row.", of.state);
   }
   const held = core.scaleSets.held.get(set.id);
-  if (held?.phase === "taking_over") return status("taking_over", "Another session holds this scale set at GitHub. Trying again every 30 seconds.");
+  if (held?.phase === "taking_over" && held.superseded) {
+    return status(
+      "taking_over",
+      "Another Running Man process that uses this server's data opened a session for this scale set after this one did. This one starts nothing for it and does not close the other's session; it asks again every 30 seconds.",
+      "Run one server only. If the other is gone for good, restart this one."
+    );
+  }
+  if (held?.phase === "taking_over") {
+    return status("taking_over", "Another session holds this scale set at GitHub: another installation of Running Man, or a listener of somebody else. Trying again every 30 seconds.", "Stop the other listener, or remove this scale set here.");
+  }
   if (!held || held.phase === "connecting" || held.session === null) return status("connecting", "Connecting to GitHub.");
   if (!hostAvailable(core, set.offering)) return status("no_host", "Listening, and no host that offers this kind can start a runner now.");
   return status("listening", "Listening.");
@@ -218,7 +244,7 @@ export async function createScaleSet(core: Core, targetId: string, kind: unknown
   const key = typeof kind === "string" ? kind.toLowerCase() : "";
   if (!parseOffering(key) || !isKnown(key)) throw new AppError(422, "kind_unsupported", "This release cannot start runners of that kind.");
   const name = scaleSetNameOf(key, core.config.scaleSets.namePrefix);
-  if (!name) throw new AppError(422, "name_invalid", "The name of that kind's scale set would be longer than 64 characters.");
+  if (!name) throw new AppError(422, "no_name_for_kind", "No scale set name is defined for that way of running, and none is made up: a name cannot be changed once workflows use it.");
   const all = listScaleSets(core.db);
   if (all.some((set) => set.targetId === target.id && set.offering === key)) throw new AppError(409, "exists", `${target.account} already has a scale set for ${key}.`);
   if (all.length >= SCALE_SET_CEILING) throw new AppError(409, "ceiling", `This release holds at most ${SCALE_SET_CEILING} scale sets.`);
