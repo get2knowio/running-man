@@ -39,10 +39,20 @@ for (const flow of ["assigned-directly", "available-first"] as const) {
       expect(actionsCalls(s, "generatejitconfig")).toBe(0);
 
       const job = s.h.github.actions.queueJob("acme/api", NAME);
+      // While it starts, "For" says what it was started for: the organization and the scale set's name.
+      await s.service.stepAll();
+      if (flow === "available-first") await s.service.stepAll();
+      await s.h.reconciler.tick();
+      const starting = (await snapshotOf(s.h)).runners.find((entry) => entry.target?.scaleSet !== undefined)!;
+      expect(starting.target).toMatchObject({ account: "acme", kind: "organization", scaleSet: NAME });
+      expect(starting.jobFrom).toBeNull();
+      const lookups = s.h.github.count("findJobForRunner", "findJobsForRunners");
       await turn(s, 2);
       const [runner] = runnersOf(s.h);
       expect(runnersOf(s.h)).toHaveLength(1);
       expect(runner).toMatchObject({ state: "busy" });
+      // Its REST job is found with one request: in the run the message named, by the runner's name.
+      expect(s.h.github.count("findJobForRunner", "findJobsForRunners") - lookups).toBe(1);
       expect(actionsCalls(s, "generatejitconfig")).toBe(1);
       // An announced job is taken; one that arrives assigned never is.
       expect(actionsCalls(s, "acquirejobs")).toBe(flow === "available-first" ? 1 : 0);
@@ -55,7 +65,10 @@ for (const flow of ["assigned-directly", "available-first"] as const) {
 
       // "For": the repository and workflow of the job, from the message.
       const shown = (await snapshotOf(s.h)).runners.find((entry) => entry.id === runner!.id)!;
-      expect(shown.jobFrom).toMatchObject({ repository: "acme/api" });
+      expect(shown.jobFrom).toMatchObject({ repository: "acme/api", workflow: expect.any(String) });
+      expect(shown.jobFrom!.url).toStartWith("https://github.com/acme/api/actions/runs/");
+      // A standing runner's row carries no such mark.
+      expect((await snapshotOf(s.h)).runners.filter((entry) => entry.target?.scaleSet !== undefined)).toHaveLength(1);
       expect(shown.startCause).toBe("job");
       expect(shown.labels).toEqual([NAME]);
 

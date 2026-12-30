@@ -86,6 +86,16 @@ describe('where a runner’s work comes from, in the runners table', () => {
     expect(lines(old!).map((line) => [line[0], line[1]])).toEqual([['runner-for-quiet', 'octo/private-repo']])
   })
 
+  it('a scale set’s runner: before its job, the organization and the name a workflow wrote to get it; with its job, the repository and workflow', () => {
+    const scaleSetTarget = { ...groupTarget, scaleSet: 'running-man-linux-arm64' }
+    const [starting, running] = show([
+      runnerView({ id: 'rnr_s', name: 'rm-s', state: 'starting', display: 'starting', target: scaleSetTarget, jobFrom: null }),
+      busy({ id: 'rnr_b', name: 'rm-b', target: { ...scaleSetTarget, repository: 'acme/api' }, jobFrom: { repository: 'acme/api', workflow: 'ci.yml', url: null } }),
+    ])
+    expect(lines(starting!)).toEqual([['runner-for-quiet', 'acme · running-man-linux-arm64', 'Registered for acme · running-man-linux-arm64; it has taken no job']])
+    expect(lines(running!).map((line) => line.slice(0, 2))).toEqual([['runner-for-repo', 'acme/api'], ['runner-for-work', 'ci.yml']])
+  })
+
   it('a long name is cut short on one line and given whole in its title', () => {
     const long = 'an-organization-with-a-long-name/a-repository-with-an-even-longer-name-than-that'
     const [cell] = show([busy({ target: { ...repoTarget, repository: long }, jobFrom: { repository: long, workflow: 'A workflow with a name that goes on and on and on', url: null } })])

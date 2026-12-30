@@ -39,7 +39,7 @@ export interface RunnerView {
   retireRequestedAt: number | null;
   retireReason: RetireReason | null;
   /** Which target it was registered for (0.7.0); null for history from before. `repository` is null for an organization's runner until its job is known. */
-  target?: { id: string; account: string; kind: "organization" | "repository"; repository: string | null } | null;
+  target?: { id: string; account: string; kind: "organization" | "repository"; repository: string | null; /** The scale set it was started for (011): only on such a runner. */ scaleSet?: string } | null;
   /**
    * Where the job it is running, or ran, comes from (0.9.0); null when it has taken none. `repository` is null while
    * that is not known yet: a runner of an organization's group is busy before its job has been found in one of the

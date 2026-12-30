@@ -197,3 +197,65 @@ describe("deferred work of the host lifecycle (009) is an issue, never a note in
     expect(files.filter((file) => marks.test(readFileSync(join(root, file), "utf8")))).toEqual([]);
   });
 });
+
+describe("the scale-set guide says what is and is not validated, how to turn it on and how to go back (011, T059)", () => {
+  // A quotation's marker at the start of a line is not part of its sentence.
+  const guide = flat(read("docs/scale-sets.md").replace(/^> ?/gm, ""));
+
+  test("it is marked experimental and not validated live, and says whose reports the rest rests on", () => {
+    expect(guide).toContain("Experimental. Not validated live.");
+    expect(guide).toMatch(/reported by the operator, not verified by us/);
+    expect(guide).toMatch(/Do not put work that matters on a scale set yet/);
+    // Nowhere does it say that anything was validated live: every mention of it is a denial.
+    const mentions = guide.match(/.{0,12}validated (live|against GitHub)/gi) ?? [];
+    expect(mentions.length).toBeGreaterThan(0);
+    for (const mention of mentions) expect([mention, /not (yet )?validated/i.test(mention)]).toEqual([mention, true]);
+  });
+
+  test("the workflow line is one word, the same in every organization, and follows from the kind alone", () => {
+    expect(read("docs/scale-sets.md")).toContain("runs-on: running-man-linux-arm64\n");
+    expect(guide).toMatch(/It is the same word in every organization/);
+    expect(guide).toMatch(/not from the account, a host, the runner group, or anything random/);
+    expect(guide).toContain("SCALE_SET_NAME_PREFIX");
+    expect(guide).toMatch(/Running Man did not create is never adopted, changed or deleted/);
+  });
+
+  test("turning it on for one organization, in order: the switch, room, create, listen, one workflow", () => {
+    const steps = ["SCALE_SETS=true", "Leave room.", "Create the scale set.", "Start listening.", "Move one workflow."];
+    const at = steps.map((step) => guide.indexOf(step));
+    expect(at.every((index) => index > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+
+  test("the way back: one workflow, the organization, removing it, and the order for switching the feature off", () => {
+    const back = guide.slice(guide.indexOf("## Going back"), guide.indexOf("## What to know"));
+    expect(back).toMatch(/change its `runs-on` back/);
+    expect(back).toMatch(/Go back to standing runners only/);
+    expect(back).toMatch(/a job that is running finishes/);
+    expect(back).toMatch(/wait until the scale set has no runner left, remove it, and only then set `SCALE_SETS` back/);
+  });
+
+  test("what a job does not do by itself, and what is not visible", () => {
+    expect(guide).toMatch(/A job does not move to a GitHub-hosted runner by itself/);
+    expect(guide).toMatch(/A job GitHub has queued for the scale set and not assigned is not shown/);
+    expect(guide).toMatch(/A job waits when no slot is free/);
+  });
+
+  test("every behaviour that was not measured is marked as such, with the setting that stands in for it", () => {
+    expect(guide.match(/Not measured:/g)!.length).toBeGreaterThanOrEqual(6);
+    const env = read("specs/002-first-arm64-job/contracts/env.md");
+    for (const setting of ["SCALE_SETS", "SCALE_SET_NAME_PREFIX", "SCALE_SET_IDLE_WITHDRAW_SECONDS", "SCALE_SET_CLAIM_AFTER_TAKE_BACK", "SCALE_SET_RENEW_POLL", "SCALE_SET_GAP_NOTICE_SECONDS"]) {
+      expect([setting, guide.includes(`\`${setting}`)]).toEqual([setting, true]);
+      expect([setting, env.includes(`| \`${setting}\` |`)]).toEqual([setting, true]);
+    }
+  });
+
+  test("the name the guide gives is the name the code derives", async () => {
+    const { scaleSetNameOf } = await import("../../src/core/scale-sets");
+    expect(scaleSetNameOf("linux/arm64/docker-container")).toBe("running-man-linux-arm64");
+    expect(guide).toContain("`running-man-linux-x64`");
+    expect(scaleSetNameOf("linux/x64/docker-container")).toBe("running-man-linux-x64");
+    expect(scaleSetNameOf("linux/arm64/docker-container", "lab-")).toBe("lab-running-man-linux-arm64");
+    expect(guide).toContain("lab-running-man-linux-arm64");
+  });
+});

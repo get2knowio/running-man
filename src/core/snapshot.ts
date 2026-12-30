@@ -59,6 +59,7 @@ import { placeKey, type ListedRunner, type Where } from "../github/client";
 import { hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
 import { scaleSetsView } from "./scale-set-view";
+import { getScaleSet } from "../db/scale-sets";
 
 const RECENT_LIMIT = 20;
 const RECENT_CHANGES = 10;
@@ -730,7 +731,9 @@ function targetOfRunner(core: Core, runner: Runner): RunnerView["target"] {
   const target = runner.targetId === null ? null : getTarget(core.db, runner.targetId);
   if (!target) return null;
   const repository = target.kind === "organization" ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
-  return { id: target.id, account: target.account, kind: target.kind, repository: repository || null };
+  // A scale set's runner (011) is registered for the scale set, by its name: what a workflow wrote to get it.
+  const scaleSet = runner.scaleSetId === null ? null : getScaleSet(core.db, runner.scaleSetId);
+  return { id: target.id, account: target.account, kind: target.kind, repository: repository || null, ...(scaleSet ? { scaleSet: scaleSet.name } : {}) };
 }
 
 /**

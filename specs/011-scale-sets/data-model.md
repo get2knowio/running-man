@@ -4,9 +4,13 @@
 
 **Re-planned on 2026-12-30** (research.md R23) against the second live run as reported: a job is assigned directly, its request id is 0, its job id in a message is not the REST job id, and its runner is in the REST runner list. What changed from the first version of this file: the job table's key, no `runners.request_id`, no `granting` state, `planScaleSets` in place of `planGrants`, and a target's `mode` with a position "beside".
 
-## The migration — the next free number when increment B starts
+## The migration — number 13
 
-**Not "migration 10":** `main` has used stored-data change 10 (and releases 0.9.0, 0.9.1) for other features since this branch was cut. Increment B merges `main` first and takes the next free change number and the next minor release; this file calls it **migration N**.
+**Not "migration 10":** `main` has used stored-data change 10 (and releases 0.9.0, 0.9.1) for other features since this branch was cut. Increment B merged `main` first (T054, 2026-12-30).
+
+**Number 13, taken on 2026-12-30.** Numbers 11 and 12 are spoken for by other branches that are not merged yet (the worker update has 11). So that the numbers stay in order, `src/db/schema.ts` on this branch carries **11 and 12 as empty placeholders**: they change nothing. **Whichever branch merges later must reconcile them**: the real 11 and 12 take the placeholders' places, and a database that already ran the empty ones must still get their changes. Nothing may be released from this branch before that is settled, because a released database at version 13 that skipped the real 11 and 12 could not be brought forward by number alone. Where this file says **migration N**, N is 13.
+
+The release number is not taken yet: slice B1 is not a release (it is behind a switch and not validated live), and the number is taken when B3 is cut.
 
 Append-only, in `src/db/schema.ts`. It adds tables and columns and rewrites no existing row: every target gets `mode = 'registration'`, every runner `scale_set_id = NULL`. Nothing is written to GitHub by the upgrade.
 
@@ -40,12 +44,15 @@ One row per place and kind. In increment B a place is an organization's target (
 | `target_id` | `TEXT NOT NULL REFERENCES targets(id)` | The place: gives the App, installation, account and, for an organization, the runner group. |
 | `repo_id` | `INTEGER` null | For a repository place: that repository. |
 | `offering` | `TEXT NOT NULL` | The kind: an offering key such as `linux/arm64/docker-container`. |
-| `name` | `TEXT NOT NULL` | Chosen by the operator; the `runs-on` value. |
-| `github_id` | `INTEGER` | The scale set's id at GitHub; null until created. |
+| `name` | `TEXT NOT NULL` | The `runs-on` value. **Derived from the kind, never chosen** (owner's decision 2026-12-30, plan.md decision 9): `<prefix>running-man-<os>-<arch>`, with `-<method>` appended for any method but a container; `darwin` is written `macos`. The same in every organization. |
+| `github_id` | `INTEGER` | The scale set's id at GitHub; null until created, and null while it is held because a scale set of its name exists that Running Man did not create (`name_in_use`). **A scale set is known by this id and by `(target, name)`, never by its name alone.** |
 | `runner_group_id` | `INTEGER NOT NULL` | As written at creation. |
 | `written` | `TEXT NOT NULL` | JSON of what was created: name, group id, labels. What "as Running Man left it" is compared with. |
 | `session_id` | `TEXT` null | The remembered session, so that it can be closed after a crash. An identifier, not a credential. |
 | `session_since` | `INTEGER` null | |
+| `session_lost_at` | `INTEGER` null | Since when nobody listens: set when a session is closed or lost, and after a crash from `last_heard_at`. Cleared when one opens; the difference is the gap that is written down. |
+| `last_message_at` | `INTEGER` null | When GitHub last sent a message about a job. |
+| `last_heard_at` | `INTEGER` null | When GitHub last answered a poll, with or without a message. |
 | `statistics`, `statistics_at` | `TEXT`, `INTEGER` | GitHub's last totals and when read. **`assigned` from here is what starts runners.** |
 | `capacity_reported`, `capacity_reported_at` | `INTEGER`, `INTEGER` | The number last sent with a poll, for the dashboard and for "poll again when it changes". |
 | `offered_since` | `INTEGER` null | Under the "in turns" offer: since when this scale set holds the offer of a free slot. |
@@ -68,7 +75,7 @@ One row per job GitHub gave to a scale set. **Keyed by the job id its messages c
 | `message_job_id` | `TEXT NOT NULL` | `jobId` of the messages: a string of 36 characters, **not** the REST job id (reported 2026-12-30). Primary key with `scale_set_id`. *Assumed stable through a take-back; seen or refuted by the L-08 part of the remaining run.* |
 | `request_id` | `TEXT` null | `runnerRequestId` as received, as digits. **0 for an assigned job; identifies nothing; no index, no rule.** Kept because an announced job has a real one and it is needed to take it. |
 | `arrived` | `TEXT NOT NULL` — `assigned`, `announced` | How the job first reached the scale set. |
-| `state` | `TEXT NOT NULL` — `assigned`, `running`, `completed`, `taken_back`, `gone`, `outside` | Below. |
+| `state` | `TEXT NOT NULL` — `announced`, `assigned`, `running`, `completed`, `taken_back`, `gone`, `outside` | Below. `announced` (added while building B1): a job that was announced and has not yet been taken; it becomes `assigned` when GitHub says so. |
 | `repo_id`, `repo_full_name` | | Resolved from `ownerName/repositoryName` among the served repositories of the place only. |
 | `run_id` | `TEXT` | `workflowRunId`, as digits (11 digits reported; kept as text regardless). |
 | `workflow_ref`, `display_name`, `event_name` | `TEXT` | `display_name` is the job's name as GitHub shows it: for display, never a key. |

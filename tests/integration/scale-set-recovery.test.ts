@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { getScaleSet, getScaleSetJob, listScaleSetEvents, listScaleSetJobs } from "../../src/db/scale-sets";
 import { FAILURES_BEFORE_REOPEN } from "../../src/core/scale-set-session";
 import { claim, pollMac, report } from "../support";
+import { ACME } from "../targets-support";
 import { finish, NAME, restart, runnersOf, theSet, turn, viewOf, withScaleSet, type S } from "../scale-set-support";
 
 const MIN = 60_000;
@@ -350,6 +351,50 @@ describe("an assignment GitHub takes back (SIMULATED)", () => {
         expect(most2).toBe(1);
         expect(getScaleSetJob(s.h.db, set.id, job.jobId)).toMatchObject({ state: "completed", result: "succeeded" });
       }
+    });
+  }
+});
+
+describe("trouble with one installation stays with it (SIMULATED)", () => {
+  for (const [what, key] of [
+    ["GitHub does not answer for the organization", "unreachableFor"],
+    ["GitHub limits the organization's requests", "rateLimitedFor"],
+  ] as const) {
+    test(`${what}: its scale set says so and registers nothing; the other account's standing runner takes its job as ever; afterwards the scale set goes on by itself`, async () => {
+      const s = await withScaleSet();
+      s.h.github.actions.jobRunsMs = null;
+      s.h.github[key].add(ACME);
+      const waiting = s.h.github.actions.queueJob("acme/api", NAME);
+      for (let i = 0; i < 8; i++) {
+        s.h.clock.advance(30_000);
+        await turn(s);
+      }
+      const view = await viewOf(s.h);
+      expect(["unreachable", "connecting"]).toContain(view.state);
+      expect(view.holdCode).toBeNull();
+      // Nothing was registered. At most one launch was begun on the guards as last read, and refused at its claim.
+      const begun = runnersOf(s.h, false);
+      expect(begun.length).toBeLessThanOrEqual(1);
+      for (const runner of begun) {
+        expect(runner).toMatchObject({ state: "failed", github_runner_id: null });
+        expect(runner.state_reason).toStartWith("github_unavailable:");
+      }
+      expect(s.h.github.actions.requests.filter((request) => request.path.includes("generatejitconfig"))).toEqual([]);
+      // The other account, through another App installation, is served as ever.
+      const theirs = s.h.github.queueJob(["self-hosted", "linux", "ARM64"], { repoFullName: "octo/private-repo" });
+      s.h.github.matchJobs();
+      await turn(s);
+      expect(s.h.github.workflowJobs.get(theirs)!.status).toBe("in_progress");
+      expect(s.h.db.query("SELECT COUNT(*) AS n FROM runners WHERE scale_set_id IS NULL AND state = 'busy'").get()).toEqual({ n: 1 });
+
+      s.h.github[key].delete(ACME);
+      for (let i = 0; i < 12 && s.h.github.actions.jobs.get(waiting.requestId)!.state !== "running"; i++) {
+        s.h.clock.advance(60_000);
+        await turn(s);
+      }
+      expect((await viewOf(s.h)).state).toBe("listening");
+      expect(s.h.github.actions.jobs.get(waiting.requestId)!.state).toBe("running");
+      expect(runnersOf(s.h)).toHaveLength(1);
     });
   }
 });

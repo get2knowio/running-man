@@ -16,7 +16,7 @@ The earlier registration stays, per account. The worker protocol does not change
 
 **Language/Version**: TypeScript on Bun (as today). No new language, no new process.
 **Primary Dependencies**: none added. `fetch`, the existing `CredentialStore`, Hono, `bun:sqlite`.
-**Storage**: SQLite; increment B adds one migration, the next free number when it starts (`main` has used 10 since; increment A: none).
+**Storage**: SQLite; increment B adds one migration, **number 13** (`main` is at 10; 11 and 12 are spoken for by unmerged branches and are empty placeholders here: data-model.md; increment A: none).
 **Testing**: `bun test`; injected `ScaleSetPort`, `FakeGitHub` extended, controllable clock, stand-in workers; no `mock.module`, no sleeps. Live checks are rows in evidence, LIVE VALIDATION PENDING.
 **Target Platform**: the server's container; hosts unchanged.
 **Project Type**: web service with a worker binary (unchanged).
@@ -221,7 +221,7 @@ Ranked, most important first, in plain words. Each is taken by the design in the
 | 6 | **Keep the job observer running** for a place served by a scale set. *(New.)* | **Yes, in increment B.** It is what shows which jobs went to paid runners. | About 130 REST requests an hour per account. Turning it off saves those and loses sight of jobs that ran elsewhere until the cloud view reads something else. |
 | 7 | **Organizations first; personal accounts when L-11 has been run.** *(New.)* | **Yes.** | Personal accounts stay on registration, with a standing runner per repository. |
 | 8 | One scale set per runner group and kind. *(Restated.)* | **Yes.** | Per label set: host labels return to `runs-on`; more sessions. |
-| 9 | The name as the only label; `runs-on: <name>`. *(Restated.)* | **Yes** until L-10. | Each workflow changes one line when it moves; where the cloud switch's variable is used, one variable. |
+| 9 | The name as the only label; `runs-on: <name>`. **The same name in every organization** *(decided by the owner, 2026-12-30: "use the same scale set name in every org")*. The name is derived from the kind of runner and from nothing else — not the account, a host, the runner group or anything random: `running-man-<os>-<arch>` for a container (`running-man-linux-arm64`), with the method appended for any other way of running (`running-man-linux-arm64-<method>`), and `darwin` written `macos`. One optional prefix for the whole installation, `SCALE_SET_NAME_PREFIX`, none by default. An operator does not choose the name. A scale set of that name that Running Man did not create (ours is the one whose id GitHub gave at creation) is neither adopted nor deleted: ours is **held** with a plain message. Inside, a scale set is known by (target, name) and by GitHub's id, never by the name alone. | **Yes** until L-10. | One `runs-on` line is valid in every organization; each workflow changes one line when it moves. The short form for a method (the owner's example `…-sbx`) against the method's full name as built is an open detail: see the B1 report. |
 | 10 | Routing 01 after this; no heartbeat for a scale-set place. *(Restated.)* | **Yes.** Its signal becomes "listening and a slot free"; the backlog is not exact, because jobs GitHub has not given are not seen. | Building Routing 01 first builds its signal twice. |
 | 11 | An account maximum from 1 to 64, none by default. *(Restated.)* | **Yes**, in B2. | — |
 
