@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { SpendView } from '../../../shared/cloud-view'
 import { cloudApi, isSpendView, type CloudApi } from '../api/cloud'
+import { usePolling } from '../api/poll'
 import { useAppState } from '../context/appStateStore'
 import AvailabilityCard from './AvailabilityCard'
 import CloudCard from './CloudCard'
@@ -15,13 +16,10 @@ import { useNarrow } from './useNarrow'
 /** The month's spend figures, read once and again when the snapshot's total moves. Asks GitHub nothing. */
 function useSpend(api: CloudApi, stamp: string): SpendView | null {
   const [spend, setSpend] = useState<SpendView | null>(null)
-  useEffect(() => {
-    let current = true
-    api.getSpend().then((loaded) => current && isSpendView(loaded) && setSpend(loaded)).catch(() => undefined)
-    return () => {
-      current = false
-    }
-  }, [api, stamp])
+  usePolling(
+    ({ signal }) => api.getSpend().then((loaded) => { if (!signal.aborted && isSpendView(loaded)) setSpend(loaded) }),
+    [api, stamp]
+  )
   return spend
 }
 

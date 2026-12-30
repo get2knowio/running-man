@@ -89,8 +89,11 @@ export function createOperatorAuth({ config, db, clock = systemClock }: { config
       return next();
     }
     deleteCookie(c, SESSION_COOKIE, { path: "/" });
-    if (c.req.path.startsWith("/api/")) {
-      return c.json({ error: "Unauthorized", loginUrl: "/login" }, 401);
+    // The API never redirects: a redirect cannot be read by the request that gets it, and a dashboard left open
+    // would go on asking. `code` is what the dashboard reads; `error` is the name of before it.
+    if (c.req.path === "/api" || c.req.path.startsWith("/api/")) {
+      c.header("Cache-Control", "no-store");
+      return c.json({ error: "Unauthorized", code: "signed_out", message: "Not signed in.", loginUrl: "/login" }, 401);
     }
     return c.redirect("/login");
   };

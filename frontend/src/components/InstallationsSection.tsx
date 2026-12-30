@@ -1,7 +1,8 @@
 import { isOrganizationName, newAppPath } from '../../../shared/organization'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { PermissionComparison, PermissionGroup } from '../../../shared/cloud'
-import { errorText } from '../api/client'
+import { errorText, isConnectionProblem } from '../api/client'
+import { usePolling } from '../api/poll'
 import { cloudApi, isInstallationsView, type CloudApi, type InstallationsView, type InstallationView } from '../api/cloud'
 import ConfirmDialog from './ConfirmDialog'
 import { formatTime } from './format'
@@ -105,17 +106,18 @@ export default function InstallationsSection({
   /** The App the operator asked to remove, until they confirm: its key cannot be had again. */
   const [removing, setRemoving] = useState<{ ref: string; slug: string } | null>(null)
 
-  useEffect(() => {
-    if (!appCreated) return
-    let current = true
-    api
-      .getInstallations()
-      .then((loaded) => current && isInstallationsView(loaded) && setView(loaded))
-      .catch((e) => current && setError(errorText(e)))
-    return () => {
-      current = false
-    }
-  }, [api, appCreated])
+  usePolling(
+    ({ signal }) =>
+      api.getInstallations().then(
+        (loaded) => { if (!signal.aborted && isInstallationsView(loaded)) setView(loaded) },
+        (e) => {
+          if (!signal.aborted && !isConnectionProblem(e)) setError(errorText(e))
+          throw e
+        }
+      ),
+    [api],
+    { enabled: appCreated }
+  )
 
   async function accept(id: number) {
     setError(null)

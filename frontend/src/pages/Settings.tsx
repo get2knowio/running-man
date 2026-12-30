@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation } from 'react-router-dom'
 import type { Snapshot } from '../../../shared/snapshot'
-import { ApiError, apiFetch, errorText } from '../api/client'
+import { ApiError, apiFetch, errorText, isConnectionProblem } from '../api/client'
+import { usePolling } from '../api/poll'
 import CloudSettings from '../components/CloudSettings'
 import HeartbeatSettings from '../components/HeartbeatSettings'
 import InstallationsSection from '../components/InstallationsSection'
@@ -35,9 +36,17 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
   const [saved, setSaved] = useState<string | null>(null)
   const [leave, setLeave] = useState<string | null>(null)
 
-  useEffect(() => {
-    apiFetch<Repo[]>('/api/github/repos').then(setRepos).catch((e) => setError(errorText(e)))
-  }, [])
+  usePolling(
+    ({ signal }) =>
+      apiFetch<Repo[]>('/api/github/repos').then(
+        (found) => { if (!signal.aborted) { setRepos(found); setError(null) } },
+        (e) => {
+          if (!signal.aborted && !isConnectionProblem(e)) setError(errorText(e))
+          throw e
+        }
+      ),
+    []
+  )
 
   // The dashboard's "Keep the switch elsewhere" leads here: the section is brought into view and takes the focus.
   // The address of before 014 still does.
