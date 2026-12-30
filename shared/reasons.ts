@@ -72,15 +72,15 @@ const CHECK_AGAIN = "Then `running-man-worker check` on the host measures it aga
 export const ENGINE_HOLDS: Record<EngineHoldCode, { sentence: string; fix: string }> = {
   host_agent_forwarded: {
     sentence: "Docker Sandboxes would forward this account's SSH agent into sandboxes, so a job could have it sign as you. No engine runner is started while it would.",
-    fix: `On the host, as the account the worker runs as: \`sbx settings set ssh.agentForwardingEnabled false\`, then \`sbx daemon restart\`, and leave \`ssh.agentSocketPath\` unset. What it costs: no sandbox of that account, your own included, can use your SSH agent for Git or commit signing until it is set back. Running Man does not change this setting for you. ${CHECK_AGAIN}`,
+    fix: `On the host, as the account the worker runs as: \`sbx settings set ssh.agentForwardingEnabled false\`, then \`sbx daemon restart\` (the setting takes effect only then), leave \`ssh.agentSocketPath\` unset, and keep \`SBX_SSH_AGENT_SOCK\` out of the environment the worker is started with. What it costs: no sandbox of that account, your own included, can use your SSH agent for Git or commit signing until it is set back. Running Man does not change this setting for you. ${CHECK_AGAIN}`,
   },
   host_agent_reachable: {
     sentence: "An SSH agent could be reached from inside a test sandbox although forwarding is set off.",
     fix: "Do not use this kind on this host. `running-man-worker check` there says what was found; report it.",
   },
   host_credential_injectable: {
-    sentence: "A credential is stored in Docker Sandboxes for all sandboxes, and its proxy would add it to a job's requests. No engine runner is started while one is, or while the list cannot be read.",
-    fix: `On the host, as the account the worker runs as: \`sbx secret ls --global\` lists them. Remove each, or store it for your own sandbox alone (\`--sandbox <name>\`). ${CHECK_AGAIN}`,
+    sentence: "A credential is stored in Docker Sandboxes, and its proxy could add it to a job's requests. No engine runner is started while one is, or while the list cannot be read.",
+    fix: `On the host, as the account the worker runs as: \`sbx secret ls --global\` and \`sbx secret ls\` list them. Remove each. A credential stored for one sandbox only holds this kind as well for now: the tool's list was only ever seen empty, so this release cannot yet tell the two apart. ${CHECK_AGAIN}`,
   },
   separation_not_measured: {
     sentence: "It has not been measured that a job here is kept apart from the host: the test did not get as far as proving anything. Not measured is not the same as safe, so no engine runner is started.",

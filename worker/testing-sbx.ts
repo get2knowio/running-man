@@ -48,7 +48,20 @@ export class FakeSbxMac extends FakeMac {
   forwarding = "false";
   socketPath = "";
   globalSecrets: Array<{ name: string }> = [];
+  /** Stored for one sandbox, custom ones, and those only in the environment: the other parts of the tool's list. */
+  scopedSecrets: Array<{ name: string }> = [];
+  customSecrets: Array<{ name: string }> = [];
+  envOnlySecrets = 0;
   templates: Array<{ name: string }> = [];
+  /** The second image the tool keeps of a saved template. */
+  kits: string[] = [];
+  /** A rule is kept although it was removed with `--force`. */
+  ruleStays = false;
+  /** `/etc/resolv.conf` is shared read-write. */
+  resolvWritable = false;
+  createFails: string | null = null;
+  saveFails = false;
+  stopFails = false;
 
   /** Paths that carry data although they must not. */
   leaks = new Set<Leak>();
@@ -100,6 +113,9 @@ export class FakeSbxMac extends FakeMac {
   ruleOrder: string[] = [];
   rulesAtDownload: string[] = [];
 
+  /** Whether a saved template holds the runner. */
+  private saved = new Map<string, boolean>();
+
   constructor() {
     super();
     const dir = mkdtempSync(join(tmpdir(), "rm-sbx-bin-"));
@@ -114,7 +130,7 @@ export class FakeSbxMac extends FakeMac {
     return this.sbxCalls.map((call) => call.args);
   }
   verbs(): string[] {
-    return this.sbxCalls.map((call) => call.args.slice(0, call.args[0] === "policy" || call.args[0] === "settings" || call.args[0] === "secret" || call.args[0] === "daemon" ? 2 : 1).join(" "));
+    return this.sbxCalls.map((call) => call.args.slice(0, ["policy", "settings", "secret", "daemon", "template"].includes(call.args[0]!) ? 2 : 1).join(" "));
   }
   /** Ends a runner's session, as the runner does when its job is over. */
   endSession(name: string): void {
@@ -151,16 +167,60 @@ export class FakeSbxMac extends FakeMac {
         if (this.lsFails) return this.fail("cannot reach the daemon");
         if (blank("ls")) return this.ok("");
         return this.ok(JSON.stringify([...this.foreign.map((name) => ({ name, status: "running" })), ...[...this.sandboxes].map(([name, sandbox]) => ({ name, status: sandbox.running ? this.statusWord : "stopped" }))]));
-      case "settings":
+      case "settings": {
         if (blank(`settings get ${args[2]}`)) return this.ok("\n");
-        return this.ok(`${args[2] === "ssh.agentForwardingEnabled" ? this.forwarding : this.socketPath === "" ? '""' : this.socketPath}\n`);
+        // As reported: without `--json` the bare value (an empty line for an unset path); with it, this object.
+        const forwarding = args[2] === "ssh.agentForwardingEnabled";
+        const value = forwarding ? (this.forwarding === "true" ? true : this.forwarding === "false" ? false : this.forwarding) : this.socketPath;
+        if (!args.includes("--json")) return this.ok(`${String(value)}\n`);
+        return this.ok(JSON.stringify({ default: forwarding ? true : "", key: args[2], requires_restart: true, source: forwarding ? "override" : this.socketPath === "" ? "default" : "override", type: forwarding ? "bool" : "string", value }) + "\n");
+      }
       case "secret":
-        return this.ok(blank("secret ls") ? "" : JSON.stringify(this.globalSecrets));
-      case "template":
-        return this.ok(blank("template ls") ? "" : JSON.stringify(this.templates));
+        if (blank("secret ls")) return this.ok("");
+        return this.ok(JSON.stringify({ secrets: args.includes("--global") ? this.globalSecrets : [...this.globalSecrets, ...this.scopedSecrets], custom_secrets: this.customSecrets, shadowed_services: [], env_only_count: this.envOnlySecrets }));
+      case "template": {
+        if (second === "ls") return this.ok(blank("template ls") ? "" : JSON.stringify(this.templates));
+        if (second === "save") {
+          const from = this.sandboxes.get(args[2]!);
+          if (!from) return this.fail(`no sandbox named ${args[2]}`);
+          // Reported: a sandbox must be stopped before it is saved.
+          if (from.running) return this.fail("the sandbox must be stopped before it is saved");
+          if (this.saveFails) return this.fail("cannot save the template");
+          this.templates.push({ name: args[3]! });
+          this.kits.push(`sandbox-kit-assembled:${args[3]!.split(":")[1]}`);
+          this.saved.set(args[3]!, from.hasRunner);
+          return this.ok();
+        }
+        if (second === "rm") {
+          this.templates = this.templates.filter((template) => template.name !== args[2]);
+          this.kits = this.kits.filter((kit) => kit !== args[2]);
+          return this.ok();
+        }
+        return this.fail("unknown template command");
+      }
+      case "stop": {
+        const sandbox = this.sandboxes.get(args[1]!);
+        if (!sandbox) return this.fail(`no sandbox named ${args[1]}`);
+        // A tool that says it stopped the sandbox and did not.
+        if (!this.stopFails) sandbox.running = false;
+        return this.ok();
+      }
       case "policy":
         if (second === "ls") return this.ok(blank("policy ls") ? "" : JSON.stringify(this.policy));
-        if (second === "log") return this.ok(JSON.stringify(this.blockedLog));
+        // As reported: an object whose `blocked` lists what was refused.
+        if (second === "log") return this.ok(JSON.stringify(Array.isArray(this.blockedLog) ? { blocked: this.blockedLog } : this.blockedLog));
+        if (second === "check") {
+          if (blank("policy check")) return this.ok("");
+          const allowed = this.sandboxes.get(args[4]!)?.rules.has(args[5]!) ?? false;
+          // Exit 0 either way (reported): the answer is the field.
+          return this.ok(JSON.stringify(allowed ? { allowed: true, rule: args[5] } : { allowed: false, deny_kind: "default", reason: "no rule allows it" }));
+        }
+        if (second === "rm") {
+          // Without `--force`, and with no terminal, the tool keeps the rule (reported).
+          if (args.includes("--force") && !this.ruleStays) this.sandboxes.get(args[4]!)?.rules.delete(args[5]!);
+          this.ruleOrder.push(`${args[4]} -${args[5]}`);
+          return this.ok();
+        }
         if (second === "allow") {
           const [name, target] = [args[4]!, args[5]!];
           const sandbox = this.sandboxes.get(name);
@@ -171,12 +231,23 @@ export class FakeSbxMac extends FakeMac {
           return this.ok();
         }
         return this.fail("unknown policy command");
+      case "create":
       case "run": {
-        if (this.runFails !== null) return this.fail(this.runFails);
         const name = args[args.indexOf("--name") + 1]!;
+        // `run -d --name <name>`: starts what `create` made.
+        if (verb === "run" && args.length === 4) {
+          const made = this.sandboxes.get(name);
+          if (!made) return this.fail(`no sandbox named ${name}`);
+          if (this.runFails !== null) return this.fail(this.runFails);
+          made.running = true;
+          return this.ok(`${name}\n`);
+        }
+        if (verb === "create" ? this.createFails !== null : this.runFails !== null) return this.fail((verb === "create" ? this.createFails : this.runFails)!);
         if (this.sandboxes.has(name)) return this.fail(`a sandbox named ${name} already exists`);
+        const template = args.includes("--template") ? args[args.indexOf("--template") + 1]! : null;
         const last = args.at(-1)!;
-        this.sandboxes.set(name, { running: true, rules: new Set(), ws: last === "shell" ? null : last, cwd: options.cwd, hasRunner: args.includes("--template"), listener: false, job: false, inner: null });
+        // `create` with no path shares no folder (reported); `run` with a path shares that folder.
+        this.sandboxes.set(name, { running: verb === "run", rules: new Set(), ws: last === "shell" ? null : last, cwd: options.cwd, hasRunner: template !== null && (this.saved.get(template) ?? true), listener: false, job: false, inner: null });
         return this.ok(`${name}\n`);
       }
       case "rm": {
@@ -253,7 +324,7 @@ export class FakeSbxMac extends FakeMac {
       case "mounts":
         if (this.mountsCut) return this.ok("overlay / overlay rw 0 0\n");
         return this.ok(
-          ["overlay / overlay rw 0 0", "proc /proc proc rw 0 0", ...(sandbox.ws ? [`ws ${sandbox.ws} virtiofs rw 0 0`] : []), "resolv /etc/resolv.conf virtiofs ro 0 0", ...this.extraMounts.map((point) => `share ${point} virtiofs rw 0 0`)].join("\n") + "\nend=mounts rc=0\n"
+          ["overlay / overlay rw 0 0", "proc /proc proc rw 0 0", ...(sandbox.ws ? [`ws ${sandbox.ws} virtiofs rw 0 0`] : []), `resolv /etc/resolv.conf virtiofs ${this.resolvWritable ? "rw" : "ro"},relatime 0 0`, ...this.extraMounts.map((point) => `share ${point} virtiofs rw 0 0`)].join("\n") + "\nend=mounts rc=0\n"
         );
       case "agent":
         return this.ok(`auth_sock=${this.sshAuthSock}\n--sockets\n${this.sockets.map((path) => `${path}\n`).join("")}--answers\nssh_add=yes\n${this.answeringSockets.map((path) => `answers=${path}\n`).join("")}end=agent\n`);
@@ -267,7 +338,8 @@ export class FakeSbxMac extends FakeMac {
       case "status": {
         if (this.statusBlank) return this.ok("");
         const host = new URL(line).hostname;
-        return this.ok(`http=${this.openEgress || sandbox.rules.has(host) ? "200" : "000"}\n`);
+        // A blocked request is answered by the tool itself: 403 "Approval required" (reported).
+        return this.ok(`http=${this.openEgress || sandbox.rules.has(host) ? "200" : "403"}\n`);
       }
       case "send":
       case "sendDirect": {

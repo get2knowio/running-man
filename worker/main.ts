@@ -916,6 +916,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
         "runner-sha256": { type: "string" },
         template: { type: "string" },
         "no-folder": { type: "boolean" },
+        "empty-folder": { type: "boolean" },
+        remove: { type: "boolean" },
         wildcards: { type: "string" },
         "no-lan-probe": { type: "boolean" },
         list: { type: "boolean" },

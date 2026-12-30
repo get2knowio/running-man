@@ -3,12 +3,16 @@
  * in the worker's state directory, written by `running-man-worker engine sbx enable` and by nothing else.
  * Absent: the kind is not offered, and the worker runs no `sbx` command at all.
  *
- * Three settings exist because a row of the proof has not been run (specs/013-engine-runners/evidence/
- * proof-sbx-mac.md). Each defaults to the variant that assumes nothing:
- *   - `folder`    "empty": every sandbox is given a folder that holds nothing (P-SBX-20 would allow "none");
- *   - `wildcards` "none":  every name on the allow list is written out (P-SBX-21 would allow a pattern);
- *   - `template`  null:    the stock image, and the runner downloaded and verified per sandbox (P-SBX-22
- *                          would allow a saved template).
+ * Three settings follow rows of the proof that the operator reported on this Mac's kind of installation
+ * (specs/013-engine-runners/evidence/proof-sbx-mac.md; reported, not observed by this project). Each keeps
+ * the earlier variant as a switch:
+ *   - `folder`    "none":  a sandbox is made with no folder of the host's at all (P-SBX-20); "empty" gives it
+ *                          one that holds nothing;
+ *   - `wildcards` "all":   the two patterns of the allow list (P-SBX-21); "none" writes every name out;
+ *   - `template`  null:    the stock image, and the runner downloaded and verified per sandbox; a name: the
+ *                          template `engine sbx template` saved, and no download at all (P-SBX-22).
+ * Whichever is set, every check measures what the sandbox really has: a shared mount that should not be there,
+ * or a name that answers although it is on no list, holds the offering.
  */
 import { join } from "path";
 import { LINUX_ARM64_SBX } from "../shared/offerings";
@@ -17,6 +21,8 @@ import { directory, readJson, writePrivate } from "./state";
 
 export const SBX_OFFERING = LINUX_ARM64_SBX;
 export const MIN_SBX_VERSION = "0.57.0";
+/** The Actions runner reported to work in a sandbox (P-SBX-22). Its digest is not known to this release: the owner gives it. */
+export const DEFAULT_RUNNER_VERSION = "2.339.1";
 /** The licence constraint, said wherever the kind is turned on or shown as on (FR-046). */
 export const LICENCE_CONSTRAINT = "Docker's terms accepted for now; not for commercial or multi-tenant use until re-read";
 
@@ -87,8 +93,8 @@ export async function readSbxConfig(home: string): Promise<StoredConfig> {
       memoryMb: stored.memoryMb,
       runner: runner === null ? null : { version: runner.version, sha256: runner.sha256 },
       template,
-      folder: stored.folder === "none" ? "none" : "empty",
-      wildcards: stored.wildcards === "actions" || stored.wildcards === "all" ? stored.wildcards : "none",
+      folder: stored.folder === "empty" ? "empty" : "none",
+      wildcards: stored.wildcards === "actions" || stored.wildcards === "none" ? stored.wildcards : "all",
       allow,
       probeLan: stored.probeLan !== false,
     },
@@ -102,9 +108,21 @@ export const writeSbxConfig = (home: string, config: SbxConfig) => writePrivate(
 const STORAGE = Array.from({ length: 20 }, (_, n) => `productionresultssa${n}.blob.core.windows.net`);
 /** The names of GitHub's Actions service that a job was reported to use. A region GitHub adds is not among them. */
 const ACTIONS = ["broker", "run", "token", "results-receiver", "pipelinesghubeus24", "run-actions-2-azure-eastus"].map((name) => `${name}.actions.githubusercontent.com`);
-const ALWAYS = ["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com"];
+const ALWAYS = ["github.com", "api.github.com", "codeload.github.com"];
+/**
+ * Where the runner's archive is fetched from, beside `github.com`. It is allowed to a sandbox only while that
+ * sandbox downloads the runner, and taken away again before the runner starts; a sandbox made from a template
+ * never has it. Actions that fetch tools from GitHub's releases need it: the owner adds it (`engine allow`).
+ */
+export const DOWNLOAD_ONLY = "release-assets.githubusercontent.com";
 
-/** The part of the list that comes with this release, for these settings. */
+/**
+ * The part of the list that comes with this release, for these settings. By default five entries: three names
+ * and two patterns. A `*` covers one label and never a dot (reported, P-SBX-21: `a.b.actions…` is refused), and
+ * every name of GitHub's Actions service that a job was reported to use is one label under
+ * `actions.githubusercontent.com`, every storage name one label under `blob.core.windows.net` — so no name of
+ * the reported list needs writing out beside the patterns.
+ */
 export function releaseAllowList(config: Pick<SbxConfig, "wildcards" | "template">): string[] {
   return [
     ...ALWAYS,
@@ -159,32 +177,27 @@ export function blockedSummary(jobs: readonly BlockedJob[]): string {
   return (Object.keys(counts) as BlockedKind[]).filter((kind) => counts[kind] > 0).map((kind) => `${kind}:${Math.min(counts[kind], 999_999)}`).join(",");
 }
 
-/** The names of a sandbox's blocked connections, from what `policy log --json` printed; null when it cannot be read. */
+/**
+ * The names of a sandbox's blocked connections, from what `policy log <name> --json` printed: an object whose
+ * `blocked` is a list of entries with `host` (with its port) and `count` (reported, P-SBX-21). Null when it is
+ * not that — also for no output: a log that could not be read is not "nothing was blocked".
+ */
 export function parseBlockedLog(text: string): Record<string, number> | null {
-  // No output is not "nothing was blocked": it is a log that could not be read.
-  if (text.trim() === "") return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    // One JSON object per line is the other form such a log takes.
-    try {
-      parsed = text.split("\n").filter((line) => line.trim()).map((line) => JSON.parse(line));
-    } catch {
-      return null;
-    }
+    return null;
   }
-  const entries = Array.isArray(parsed) ? parsed : Array.isArray((parsed as { entries?: unknown })?.entries) ? (parsed as { entries: unknown[] }).entries : null;
-  if (entries === null) return null;
+  const entries = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as { blocked?: unknown }).blocked : undefined;
+  if (!Array.isArray(entries)) return null;
   const names: Record<string, number> = {};
   for (const entry of entries) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const record = entry as Record<string, unknown>;
-    const verdict = [record.action, record.decision, record.verdict, record.result, record.status].find((value) => typeof value === "string") as string | undefined;
-    if (verdict === undefined || !/den|block|reject/i.test(verdict)) continue;
-    const target = [record.host, record.hostname, record.domain, record.destination, record.target].find((value) => typeof value === "string") as string | undefined;
-    const name = target?.toLowerCase().replace(/:\d+$/, "");
-    if (name && /^[a-z0-9.-]{1,253}$/.test(name)) names[name] = (names[name] ?? 0) + (typeof record.count === "number" && record.count > 0 ? Math.floor(record.count) : 1);
+    const host = typeof entry === "object" && entry !== null ? (entry as { host?: unknown }).host : undefined;
+    if (typeof host !== "string") return null;
+    const count = (entry as { count?: unknown }).count;
+    const name = host.toLowerCase().replace(/:\d+$/, "");
+    if (/^[a-z0-9.-]{1,253}$/.test(name)) names[name] = (names[name] ?? 0) + (typeof count === "number" && count > 0 ? Math.floor(count) : 1);
   }
   return names;
 }

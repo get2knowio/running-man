@@ -6,7 +6,8 @@
  *
  * What it must keep:
  *   - the one-job configuration goes to the sandbox on standard input and nowhere else;
- *   - every sandbox is new, is given an empty folder of its own, and is removed with that folder;
+ *   - every sandbox is new, is given no folder of the host's (or, by a switch, an empty one of its own), is
+ *     seen from inside to share nothing else, and is removed;
  *   - no setting of the installation is ever changed: where one is unsafe the offering is HELD, with the
  *     command its owner can run, and nothing is started;
  *   - nothing is concluded from an exit code, and nothing about separation from a connection that opened.
@@ -26,6 +27,7 @@ import { createDocker } from "../docker";
 import {
   allowList,
   blockedSummary,
+  DOWNLOAD_ONLY,
   engineRoot,
   noteBlocked,
   parseBlockedLog,
@@ -36,9 +38,9 @@ import {
 import type { Instance, LaunchMethod, Measurement, MethodContext, MethodFactory, Offered } from "../method";
 import { listen as realListen, type Listen } from "./probe-listener";
 import { held, parseSandboxes, staticCheck, type CheckLine, type Held, type StaticCheck } from "./sbx-check";
-import { answer, createSbx, said, SCRIPTS, tokens, type Sbx } from "./sbx-env";
+import { answer, createSbx, removeRule, said, SCRIPTS, tokens, type Sbx } from "./sbx-env";
 import { listWorkspaces, removeWorkspace } from "./sbx-folder";
-import { DOWNLOAD_RULES, elfOf, makeSandbox, probe } from "./sbx-probe";
+import { DOWNLOAD_RULES, elfOf, makeSandbox, probe, sharedMounts } from "./sbx-probe";
 
 /** The same bytes for every job; it holds no secret (worker/methods/sbx-env.ts `SCRIPTS.launcher`). */
 export const LAUNCHER = SCRIPTS.launcher.script;
@@ -55,6 +57,10 @@ export const PROBE_MAX_AGE_MS = 15 * 60_000;
 const STATIC_EVERY_MS = 60_000;
 /** A test sandbox or its folder older than this was cut short, and is removed. Younger, it may be a check's that somebody is running by hand. */
 const PROBE_STALE_MS = 5 * 60_000;
+/** The same for the sandbox a template is made in, which downloads the runner first. */
+const TEMPLATE_STALE_MS = 30 * 60_000;
+/** A sandbox of this host's that is not a runner's: a test's, or the one a template is made in. */
+const OWN_REST = /^(probe-(\d{1,16})-[ab]|template-(\d{1,16}))$/;
 const FAILURES_HOLD = 3;
 
 /** The mark on everything this pairing makes: eight characters from the host's id, plain enough for any name. */
@@ -155,7 +161,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
   }
 
   async function readStatic(set: SbxConfig, scope: "full" | "light"): Promise<StaticCheck> {
-    const result = await staticCheck(tool(set), set, scope);
+    const result = await staticCheck(tool(set), set, scope, context.env);
     lastStatic = { at: context.now(), result, path: set.sbxPath };
     return result;
   }
@@ -200,6 +206,13 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       errors,
       measured: orderedMeasured(measured),
     };
+  };
+
+  /** A test's or a template's sandbox or folder that is young may be one a command run by hand is making right now, in another process. */
+  const young = (rest: string): boolean => {
+    const own = OWN_REST.exec(rest);
+    if (!own) return false;
+    return Math.abs(context.now() - Number(own[2] ?? own[3])) < (own[2] !== undefined ? PROBE_STALE_MS : TEMPLATE_STALE_MS);
   };
 
   const sleep = () =>
@@ -255,6 +268,20 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       const due = found === null || found === "too_old" || context.now() - found.at >= PROBE_EVERY_MS;
       if (purpose === "check" && fixed.hold === null && root !== null && (options.probeAlways || due)) {
         const stamp = context.now();
+        // A test sandbox of an earlier check that is still there may still be allowed a port of this host
+        // (the control's rule goes with its sandbox). It is removed first, and seen to be gone, or nothing
+        // is measured and the offering is held until it is.
+        const stale = (list: Awaited<ReturnType<typeof ours>>) => list?.filter((sandbox) => OWN_REST.test(sandbox.rest) && !making.has(sandbox.rest) && !young(sandbox.rest)) ?? null;
+        const before = stale(await ours(set));
+        for (const sandbox of before ?? []) await tool(set).run(["rm", "--force", sandbox.name]).catch(() => null);
+        const still = before === null ? null : before.length === 0 ? [] : stale(await ours(set));
+        if (still === null || still.length > 0) {
+          const left = held("separation_not_measured", still === null ? "cannot_read_sandboxes" : "test_sandbox_left", still?.map((sandbox) => sandbox.name).join(", ") ?? null);
+          found = lastProbe = { at: stamp, measured: {}, hold: left, key: keyOf(set) };
+          const now = await measuredNow(set, fixed, found);
+          const leftFacts = await facts(imageRef, set, now.measured, errors);
+          return { offering: key, facts: leftFacts, verdict: evaluateEngineKind("arm64", leftFacts), lines, hold: now.hold };
+        }
         making.add(`probe-${stamp}-a`).add(`probe-${stamp}-b`);
         try {
           const result = await probe({
@@ -292,14 +319,9 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       if (set === null || "problem" in set || root === null) return;
       const here = await ours(set);
       if (here === null) return;
-      /** A test's sandbox or folder that is young may be one a `check` run by hand is making right now, in another process. */
-      const young = (rest: string) => {
-        const stamp = /^probe-(\d{1,16})-[ab]$/.exec(rest)?.[1];
-        return stamp !== undefined && Math.abs(context.now() - Number(stamp)) < PROBE_STALE_MS;
-      };
       for (const sandbox of here) {
-        if (!/^probe-\d{1,16}-[ab]$/.test(sandbox.rest) || making.has(sandbox.rest) || young(sandbox.rest)) continue;
-        context.log(`Removing a test sandbox that was cut short: ${sandbox.name}.`);
+        if (!OWN_REST.test(sandbox.rest) || making.has(sandbox.rest) || young(sandbox.rest)) continue;
+        context.log(`Removing a sandbox of this host's that was cut short: ${sandbox.name}.`);
         await tool(set).run(["rm", "--force", sandbox.name]);
       }
       // Folders go only against a list read after that: one whose sandbox cannot be seen to be gone is left.
@@ -355,21 +377,29 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       };
       try {
         const made = await makeSandbox({ sbx, config: set, root, uid: options.uid }, name, runner.id);
-        if ("failed" in made) return fail("the sandbox or its empty folder could not be made", made.failed);
+        if ("failed" in made) return fail("the sandbox could not be made", made.failed);
+        // What is shared into THIS sandbox, read where the job will run: nothing of the host's but what is
+        // meant. Not taken from the check's test sandboxes, and not from how the sandbox was asked for.
+        const shared = sharedMounts(await sbx.exec(name, "mounts"), made.ws);
+        if (shared === null) return fail("what is shared into the sandbox could not be read");
+        if (shared.shared.length > 0 || shared.resolvWritable) return fail("something of the host's is shared into the sandbox that must not be", shared.shared.slice(0, 3).join(", "));
+        const list = allowList(set);
         if (set.template === null) {
           if (set.runner === null) return fail("no runner version and SHA-256 are recorded");
-          // The runner is fetched while the sandbox may reach only the two names it is fetched through — both
-          // on a job's list anyway — and before anything else is allowed.
+          // The runner is fetched while the sandbox may reach only the two names it is fetched through, and
+          // before anything else is allowed. The second of them is no part of a job's list: it is taken away
+          // again, and seen to be gone, before the runner is started — or this sandbox is not used.
           const first = await allow(DOWNLOAD_RULES);
           if (first !== null) return first;
           const fetched = await sbx.exec(name, "download", { args: [set.runner.version, set.runner.sha256], timeoutMs: 15 * 60_000, signal: stopped });
           if (fetched.exitCode !== 0 || tokens(fetched.stdout).get("download") !== "verified") return fail("the runner could not be downloaded, or its SHA-256 was not the one recorded", said(fetched));
+          if (!list.includes(DOWNLOAD_ONLY) && !(await removeRule(sbx, name, DOWNLOAD_ONLY))) return fail("the rule for the runner's download could not be seen to be taken away again");
         }
         // The program that will run, read where it will run: never taken from the name of an image or a template.
         const read = await sbx.exec(name, "elf");
         const elf = elfOf(read.stdout, read.exitCode);
         if (elf !== "b7 00") return fail("the runner program in the sandbox was not found, or is not ARM64", elf ?? said(read));
-        return await allow(allowList(set).filter((allowed) => set.template !== null || !DOWNLOAD_RULES.includes(allowed)));
+        return await allow(list.filter((allowed) => set.template !== null || !DOWNLOAD_RULES.includes(allowed)));
       } finally {
         making.delete(runner.id);
       }
@@ -472,7 +502,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
   /** What this job's sandbox was not allowed to reach, kept on this machine before the sandbox goes. */
   async function keepBlocked(set: SbxConfig, name: string, runnerId: string): Promise<void> {
     if (home === undefined) return;
-    const log = await tool(set).run(["policy", "log", name, "--type", "network", "--json"]).catch(() => null);
+    const log = await tool(set).run(["policy", "log", name, "--json"]).catch(() => null);
     const names = log && log.exitCode === 0 ? parseBlockedLog(log.stdout) : null;
     if (names === null) {
       context.log(`sbx: what ${name} was not allowed to reach could not be read; nothing is recorded for it`);

@@ -71,6 +71,19 @@ export const listOf = (stdout: string, ...keys: string[]): unknown[] | null => {
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 const record = (value: unknown): Record<string, unknown> | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 
+/**
+ * How many credentials `secret ls --json` lists, of every sort it names: `secrets`, `custom_secrets`,
+ * `shadowed_services`, and `env_only_count`. Null unless all four are there as reported — also for no output.
+ */
+export function storedCount(stdout: string): number | null {
+  const read = record(json(stdout.trim()));
+  if (read === null) return null;
+  const lists = [read.secrets, read.custom_secrets, read.shadowed_services];
+  const count = read.env_only_count;
+  if (!lists.every((list) => Array.isArray(list)) || typeof count !== "number" || !Number.isInteger(count) || count < 0) return null;
+  return lists.reduce((sum: number, list) => sum + (list as unknown[]).length, 0) + count;
+}
+
 const RUNNING = ["running", "up", "active"];
 const NOT_RUNNING = ["stopped", "exited", "created", "paused", "dead", "terminated", "removing"];
 
@@ -115,7 +128,7 @@ export async function toolProblem(path: string, uid: number = process.getuid?.()
  * `light`: what can turn unsafe between a check and a launch, read without making anything — the tool itself,
  * the network policy, the two SSH-agent settings and the stored credentials. Otherwise everything of §3.
  */
-export async function staticCheck(sbx: Sbx, config: SbxConfig, scope: "full" | "light"): Promise<StaticCheck> {
+export async function staticCheck(sbx: Sbx, config: SbxConfig, scope: "full" | "light", env: Record<string, string | undefined> = {}): Promise<StaticCheck> {
   const lines: CheckLine[] = [];
   let hold: Held | null = null;
   let tool: string | null = null;
@@ -177,30 +190,49 @@ export async function staticCheck(sbx: Sbx, config: SbxConfig, scope: "full" | "
   }
 
   // The owner's SSH agent. On by default; a setting of the whole installation, which the worker never changes.
-  // Only the tool's own explicit words count: no output is not "off" and not "unset".
-  const forwarding = await sbx.run(["settings", "get", "ssh.agentForwardingEnabled"]);
-  const value = forwarding.exitCode === 0 ? forwarding.stdout.trim().toLowerCase() : null;
+  // Read as the tool's own JSON (reported, P-SBX-18: `default`, `key`, `requires_restart`, `source`, `type`,
+  // `value`), and only its explicit value counts: no output, or another shape, is not "off" and not "unset".
+  // The setting takes effect at a restart of the daemon, so `false` here does not show that the RUNNING daemon
+  // has it: it is necessary, and the test inside a sandbox (sbx-probe.ts, `host_agent`) is the proof.
+  const setting = async (key: string): Promise<{ value: unknown; restart: boolean } | null> => {
+    const asked = await sbx.run(["settings", "get", key, "--json"]);
+    const read = asked.exitCode === 0 ? record(json(asked.stdout.trim())) : null;
+    return read !== null && Object.hasOwn(read, "value") && (read.key === undefined || read.key === key) ? { value: read.value, restart: read.requires_restart === true } : null;
+  };
+  // A name the program contains and no document explains (reported). It is taken out of every child's
+  // environment; that the worker's own environment has it at all means somebody set it for this account.
+  const override = (env.SBX_SSH_AGENT_SOCK ?? "") !== "";
+  note("no SSH agent socket is named in the worker's own environment", override ? held("host_agent_forwarded", "agent_env_override") : null, override ? "SBX_SSH_AGENT_SOCK is set" : "SBX_SSH_AGENT_SOCK is not set");
+  const forwarding = await setting("ssh.agentForwardingEnabled");
+  const off = forwarding !== null && (forwarding.value === false || forwarding.value === "false");
+  const on = forwarding !== null && (forwarding.value === true || forwarding.value === "true");
   note(
-    "SSH agent forwarding is off",
-    value === "false" ? null : held("host_agent_forwarded", value === "true" ? "forwarding_on" : "cannot_read_setting", value === null ? said(forwarding) : `ssh.agentForwardingEnabled printed ${value.length} characters`),
-    value === "false" || value === "true" ? value : "not read"
+    "SSH agent forwarding is set off",
+    off ? null : held("host_agent_forwarded", on ? "forwarding_on" : "cannot_read_setting", forwarding === null ? "ssh.agentForwardingEnabled: not the shape the tool was reported to print" : null),
+    off ? `false${forwarding!.restart ? " (the running daemon has it only since its last restart: the test inside a sandbox is what shows it)" : ""}` : on ? "true" : "not read"
   );
-  const socket = await sbx.run(["settings", "get", "ssh.agentSocketPath"]);
-  const path = socket.exitCode === 0 ? socket.stdout.trim() : null;
-  const unset = path === '""' || path === "''" || path === "null" || path === "<unset>" || path === "(unset)";
+  const socket = await setting("ssh.agentSocketPath");
+  const unset = socket !== null && socket.value === "";
   note(
     "no SSH agent socket is set to be forwarded",
-    unset ? null : held("host_agent_forwarded", path === null || path === "" ? "cannot_read_setting" : "socket_set", path === null ? said(socket) : null),
-    unset ? "unset" : path === null || path === "" ? "not read" : "set"
+    unset ? null : held("host_agent_forwarded", socket === null || typeof socket.value !== "string" ? "cannot_read_setting" : "socket_set"),
+    unset ? "unset" : socket === null || typeof socket.value !== "string" ? "not read" : "set"
   );
 
-  // Credentials stored for all sandboxes: the tool's proxy would add them to a job's requests. Names only.
-  const secrets = await sbx.run(["secret", "ls", "--global", "--json"]);
-  const stored = secrets.exitCode === 0 ? listOf(secrets.stdout, "secrets", "items") : null;
+  // Stored credentials: the tool's proxy would add them to a job's requests. Names and counts only, never a
+  // value. The reported shape (P-SBX-19) is an object of three lists and a count, and was only ever seen empty —
+  // so how a credential for all sandboxes differs in it from one scoped to a single sandbox is NOT known. Until
+  // it is, anything stored at all holds the offering; and anything that is not that shape is "could not be read".
+  let stored: number | null = 0;
+  for (const listing of [["secret", "ls", "--global", "--json"], ["secret", "ls", "--json"]]) {
+    const asked = await sbx.run(listing);
+    const count = asked.exitCode === 0 ? storedCount(asked.stdout) : null;
+    stored = stored === null || count === null ? null : stored + count;
+  }
   note(
-    "no credential is stored for all sandboxes",
-    stored !== null && stored.length === 0 ? null : held("host_credential_injectable", stored === null ? "cannot_read_secrets" : "secrets_stored", stored === null ? said(secrets) : `${stored.length} stored for all sandboxes`),
-    stored === null ? "not read" : `${stored.length} stored`
+    "no credential is stored in the tool",
+    stored === 0 ? null : held("host_credential_injectable", stored === null ? "cannot_read_secrets" : "secrets_stored", stored === null ? "not the shape the tool was reported to print" : `${stored} stored`),
+    stored === null ? "not read" : `${stored} stored`
   );
 
   if (scope === "full") {

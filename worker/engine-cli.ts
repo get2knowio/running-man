@@ -17,6 +17,8 @@ import {
   blockedSummary,
   DEFAULT_CPUS,
   DEFAULT_MEMORY_MB,
+  DEFAULT_RUNNER_VERSION,
+  DOWNLOAD_ONLY,
   engineConfigPath,
   engineRoot,
   isRunnerVersion,
@@ -36,8 +38,9 @@ import { readLimit, writeOfferingLimit } from "./limits";
 import type { Io } from "./main";
 import type { MethodContext } from "./method";
 import { createSbxMethod, markOf, type SbxMeasurement, type SbxOptions } from "./methods/sbx";
-import { parseSandboxes, staticCheck, type CheckLine, type Held } from "./methods/sbx-check";
-import { createSbx } from "./methods/sbx-env";
+import { listOf, parseSandboxes, staticCheck, type CheckLine, type Held } from "./methods/sbx-check";
+import { createArgs, createSbx, removeRule, said, startArgs, templateKit, templateName, tokens } from "./methods/sbx-env";
+import { DOWNLOAD_RULES, elfOf, sharedMounts } from "./methods/sbx-probe";
 import { makeRoot } from "./methods/sbx-folder";
 import type { Platform } from "./platform";
 import { readResources } from "./resources";
@@ -55,6 +58,8 @@ export interface EngineValues {
   "runner-sha256"?: string;
   template?: string;
   "no-folder"?: boolean;
+  "empty-folder"?: boolean;
+  remove?: boolean;
   wildcards?: string;
   "no-lan-probe"?: boolean;
   list?: boolean;
@@ -62,7 +67,8 @@ export interface EngineValues {
   clear?: boolean;
 }
 
-export const ENGINE_USAGE = `  running-man-worker engine sbx enable [--sbx-path <file>] [--cpus <n>] [--memory-mb <n>] [--runner-version <x.y.z> --runner-sha256 <hex>]
+export const ENGINE_USAGE = `  running-man-worker engine sbx enable [--sbx-path <file>] [--cpus <n>] [--memory-mb <n>] [--runner-version <x.y.z>] [--runner-sha256 <hex>]
+  running-man-worker engine sbx template [--remove]
   running-man-worker engine disable sbx
   running-man-worker engine allow <name> | --list
   running-man-worker engine blocked
@@ -115,16 +121,18 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
     io.err("--cpus is a whole number from 1 to 64, and --memory-mb a whole number of megabytes, at least 1024. Nothing was changed.");
     return REFUSED;
   }
-  const [version, sha] = [values["runner-version"], values["runner-sha256"]?.toLowerCase()];
+  // The digest is always the owner's to give: this release pins none. The version defaults to the one reported to work.
+  const sha = values["runner-sha256"]?.toLowerCase();
+  const version = values["runner-version"] ?? (sha === undefined ? undefined : DEFAULT_RUNNER_VERSION);
   if ((version === undefined) !== (sha === undefined) || (version !== undefined && !(isRunnerVersion(version) && isSha256(sha)))) {
-    io.err("Give both --runner-version <x.y.z> and --runner-sha256 <64 hex characters>: the SHA-256 of actions-runner-linux-arm64-<x.y.z>.tar.gz as its release page states it. Nothing was changed.");
+    io.err(`Give --runner-sha256 <64 hex characters>: the SHA-256 of actions-runner-linux-arm64-<x.y.z>.tar.gz as its release page states it, and --runner-version <x.y.z> if it is not ${DEFAULT_RUNNER_VERSION}. Nothing was changed.`);
     return REFUSED;
   }
   if (values.template !== undefined && !isTemplateName(values.template)) {
     io.err("That is not a template name. Nothing was changed.");
     return REFUSED;
   }
-  const wildcards = values.wildcards ?? kept?.wildcards ?? "none";
+  const wildcards = values.wildcards ?? kept?.wildcards ?? "all";
   if (wildcards !== "none" && wildcards !== "actions" && wildcards !== "all") {
     io.err("--wildcards is none, actions or all. Nothing was changed.");
     return REFUSED;
@@ -136,7 +144,7 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
     memoryMb,
     runner: version !== undefined ? { version, sha256: sha! } : (kept?.runner ?? null),
     template: values.template ?? kept?.template ?? null,
-    folder: values["no-folder"] ? "none" : (kept?.folder ?? "empty"),
+    folder: values["empty-folder"] ? "empty" : values["no-folder"] ? "none" : (kept?.folder ?? "none"),
     wildcards: wildcards as Wildcards,
     allow: kept?.allow ?? [],
     probeLan: values["no-lan-probe"] ? false : (kept?.probeLan ?? true),
@@ -147,11 +155,21 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
   io.out(`Engine runners in Docker Sandboxes are turned on for this Mac (${SBX_OFFERING}).`);
   io.out(`${LICENCE_CONSTRAINT}.`);
   io.out(`Recorded in ${engineConfigPath(io.home)}: sbx at ${sbxPath}; ${cpus} CPUs and ${memoryMb} MB per sandbox.`);
-  io.out(config.template !== null ? `Sandboxes are made from the template ${config.template}.` : config.runner ? `Each sandbox downloads the Actions runner ${config.runner.version} and uses it only if its SHA-256 is the one recorded.` : "No Actions runner is named yet: give --runner-version and --runner-sha256.");
-  if (config.folder === "none") io.out("Sandboxes are made without a folder (--no-folder). That a sandbox made so stays up has not been observed by Running Man.");
-  if (config.wildcards !== "none") io.out(`The allow list uses patterns (--wildcards ${config.wildcards}). That the tool accepts and matches them has not been observed by Running Man.`);
+  io.out(
+    config.template !== null
+      ? `Sandboxes are made from the template ${config.template}.`
+      : config.runner
+        ? `Each sandbox downloads the Actions runner ${config.runner.version} and uses it only if its SHA-256 is the one recorded. \`running-man-worker engine sbx template\` saves a template with it inside, so that no sandbox downloads anything.`
+        : "No Actions runner is named yet: give --runner-sha256."
+  );
+  io.out(
+    config.folder === "none"
+      ? "Sandboxes are made with no folder of this Mac's. Every check, and every sandbox before its runner starts, reads from inside that nothing is shared but /etc/resolv.conf, read-only."
+      : "Sandboxes are each given an empty folder of their own (--empty-folder)."
+  );
+  io.out(config.wildcards === "all" ? "The allow list uses two patterns, for GitHub's Actions service and its log storage." : `The allow list is written out by name (--wildcards ${config.wildcards}): a name GitHub adds is not on it.`);
   const mark = markOf((await loadState(io.home).catch(() => null))?.hostId ?? "");
-  const fixed = await staticCheck(createSbx(io.runner, { path: sbxPath, mark }), config, "full");
+  const fixed = await staticCheck(createSbx(io.runner, { path: sbxPath, mark }), config, "full", io.env);
   for (const line of fixed.lines) io.out(lineOf(line));
   if (fixed.hold) for (const line of holdLines(fixed.hold)) io.out(line);
   else io.out("Nothing read from the tool holds it. `running-man-worker check` makes the test with two sandboxes; until that has passed, nothing is started.");
@@ -160,6 +178,97 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
   io.out("Running Man changes no setting of Docker Sandboxes. Restart the worker for the kind to be offered: `running-man-worker service stop`, then `running-man-worker service start`.");
   io.out(`Workflows ask for it with: runs-on: [self-hosted, linux-engine, ARM64]`);
   return OK;
+}
+
+/**
+ * `engine sbx template`: saves a template that holds the verified Actions runner, so that a job's sandbox is
+ * made from it in about two seconds and downloads nothing (reported, P-SBX-22). Run by the owner, when they
+ * choose. It makes one sandbox of this host's own, and removes it whatever happens.
+ */
+async function template(io: Io, platform: Platform, values: EngineValues): Promise<number> {
+  const stored = await readSbxConfig(io.home);
+  if (!isAppleSilicon(io, platform) || stored.state !== "set") {
+    io.err(stored.state === "unreadable" ? stored.problem : "Engine runners are not turned on on this host: `running-man-worker engine sbx enable`. Nothing was changed.");
+    return REFUSED;
+  }
+  const { config } = stored;
+  const mark = markOf((await loadState(io.home).catch(() => null))?.hostId ?? "");
+  const root = engineRoot(io.home);
+  const sbx = createSbx(io.runner, { path: config.sbxPath, mark, root, template: null, ...(io.signal ? { ending: io.signal } : {}) });
+  const listed = async (): Promise<string[] | null> => {
+    const asked = await sbx.run(["template", "ls", "--format", "json"]);
+    const list = asked.exitCode === 0 ? listOf(asked.stdout, "templates", "items") : null;
+    return list === null ? null : list.flatMap((entry) => (typeof entry === "object" && entry !== null ? [(entry as Record<string, unknown>).name, (entry as Record<string, unknown>).tag, (entry as Record<string, unknown>).reference].filter((name): name is string => typeof name === "string") : []));
+  };
+
+  if (values.remove) {
+    const own = config.template !== null && /^running-man-runner:/.test(config.template) ? config.template : null;
+    if (own === null) {
+      io.err("No template saved by this command is recorded on this host. Nothing was changed.");
+      return REFUSED;
+    }
+    const version = own.split(":")[1]!;
+    // Two images: the template, and the second one the tool keeps of it (reported).
+    for (const image of [templateName(version), templateKit(version)]) await sbx.run(["template", "rm", image]);
+    const left = await listed();
+    await writeSbxConfig(io.home, { ...config, template: null });
+    io.out(`${own} is no longer what sandboxes are made from: each downloads and verifies the runner again.`);
+    io.out(left === null ? "Whether the tool still holds the template could not be read: `sbx template ls`." : left.includes(own) ? `The tool still lists ${own}: \`sbx template rm ${own}\`.` : `Removed from the tool: ${templateName(version)} and ${templateKit(version)}.`);
+    return OK;
+  }
+
+  if (config.runner === null) {
+    io.err("No Actions runner is recorded: `running-man-worker engine sbx enable --runner-sha256 <64 hex characters>` first. Nothing was changed.");
+    return REFUSED;
+  }
+  // No sandbox is made while something read from the tool holds the kind — the owner's SSH agent, a stored credential.
+  const fixed = await staticCheck(sbx, { ...config, template: null }, "full", io.env);
+  if (fixed.hold) {
+    for (const line of holdLines(fixed.hold)) io.err(line);
+    io.err("No sandbox was made. Nothing was changed.");
+    return REFUSED;
+  }
+  const name = `rm-${mark}-template-${(io.clocks?.wall ?? Date.now)()}`;
+  const saved = templateName(config.runner.version);
+  const failed = (why: string, seen?: string): number => {
+    io.err(`${why}${seen ? ` (${seen})` : ""}. No template was saved, and nothing was changed.`);
+    return REFUSED;
+  };
+  try {
+    const shape = { ...config, template: null };
+    const created = await sbx.run(createArgs(shape, name), { cwd: root });
+    if (created.exitCode !== 0) return failed("The sandbox to make the template in could not be made", said(created));
+    const started = await sbx.run(startArgs(name), { cwd: root });
+    if (started.exitCode !== 0) return failed("That sandbox could not be started", said(started));
+    const shared = sharedMounts(await sbx.exec(name, "mounts"), null);
+    if (shared === null || shared.shared.length > 0 || shared.resolvWritable) return failed("Something of this Mac's is shared into that sandbox, or what is shared could not be read");
+    for (const rule of DOWNLOAD_RULES) {
+      const allowed = await sbx.run(["policy", "allow", "network", "--sandbox", name, rule]);
+      if (allowed.exitCode !== 0) return failed(`${rule} could not be allowed for that sandbox`, said(allowed));
+    }
+    io.out(`Downloading the Actions runner ${config.runner.version} in a sandbox of this host's own, and checking its SHA-256…`);
+    const fetched = await sbx.exec(name, "download", { args: [config.runner.version, config.runner.sha256], timeoutMs: 15 * 60_000 });
+    if (fetched.exitCode !== 0 || tokens(fetched.stdout).get("download") !== "verified") return failed("The runner could not be downloaded, or its SHA-256 is not the one recorded", said(fetched));
+    const read = await sbx.exec(name, "elf");
+    if (elfOf(read.stdout, read.exitCode) !== "b7 00") return failed("The runner program in that sandbox is not ARM64");
+    // Nothing of the download is to be carried into what is saved: both rules are taken away, and seen to be gone.
+    for (const rule of DOWNLOAD_RULES) if (!(await removeRule(sbx, name, rule))) return failed(`The rule for ${rule} could not be seen to be taken away again`);
+    // The tool saves a stopped sandbox only (reported).
+    const stopped = await sbx.run(["stop", name]);
+    const after = await sbx.run(["ls", "--json"]);
+    const now = after.exitCode === 0 ? parseSandboxes(after.stdout)?.find((sandbox) => sandbox.name === name) : undefined;
+    if (now === undefined || now.running !== false) return failed("That sandbox could not be seen to be stopped", said(stopped));
+    const save = await sbx.run(["template", "save", name, saved], { timeoutMs: 10 * 60_000 });
+    const have = await listed();
+    if (save.exitCode !== 0 || have === null || !have.includes(saved)) return failed("The template could not be saved, or is not among the tool's templates afterwards", said(save));
+    await writeSbxConfig(io.home, { ...config, template: saved });
+    io.out(`Saved ${saved}: the Actions runner ${config.runner.version}, verified by SHA-256, on the tool's stock image.`);
+    io.out("Sandboxes are made from it from now on, without a pull and without a download. No download host is on a job's allow list.");
+    io.out("`running-man-worker check` tests a sandbox made from it; until that has passed, nothing is started. `running-man-worker engine sbx template --remove` goes back.");
+    return OK;
+  } finally {
+    await sbx.run(["rm", "--force", name]).catch(() => null);
+  }
 }
 
 async function disable(io: Io): Promise<number> {
@@ -197,7 +306,7 @@ async function allow(io: Io, name: string | undefined, values: EngineValues): Pr
   }
   const { config } = stored;
   if (values.list || name === undefined) {
-    io.out(`A job's sandbox may connect to these ${allowList(config).length} names, and to nothing else:`);
+    io.out(`A job's sandbox may connect to these ${allowList(config).length} names and patterns, and to nothing else (a \`*\` stands for one label, never for a dot):`);
     io.out("With this release:");
     for (const entry of releaseAllowList(config)) io.out(`  ${entry}`);
     io.out(config.allow.length ? "Added on this host:" : "Added on this host: none");
@@ -241,6 +350,7 @@ async function blocked(io: Io): Promise<number> {
 export async function engineCommand(io: Io, platform: Platform, positionals: string[], values: EngineValues): Promise<number | null> {
   const [, first, second] = positionals;
   if (first === "sbx" && second === "enable" && positionals.length === 3) return enable(io, platform, values);
+  if (first === "sbx" && second === "template" && positionals.length === 3) return template(io, platform, values);
   if (first === "disable" && second === "sbx" && positionals.length === 3) return disable(io);
   if (first === "allow" && positionals.length <= 3) return allow(io, second, values);
   if (first === "blocked" && positionals.length === 2) return blocked(io);

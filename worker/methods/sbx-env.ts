@@ -4,8 +4,9 @@
  * every `DOCKER_*` / `SBX_*` variable have been removed, with a time limit, and only in the shapes listed here.
  *
  * It is an ALLOW list. A command is run only if it is, argument for argument, one of the commands this file
- * builds: the reads of the installation; one sandbox made in exactly the shape of `makeArgs`; one of the fixed
- * scripts of `SCRIPTS` run in a sandbox; a rule scoped to one sandbox; one sandbox removed. Every sandbox named
+ * builds: the reads of the installation; one sandbox made in exactly the shape of `createArgs` (or `makeArgs`);
+ * one of the fixed scripts of `SCRIPTS` run in a sandbox; a rule scoped to one sandbox, made, asked about or
+ * taken away; one sandbox removed; the worker's own template saved or removed. Every sandbox named
  * must carry THIS host's mark exactly. Everything else is refused before any process is started — also a flag
  * nobody thought of — so a mistake elsewhere in the worker cannot become a mount, a variable, a second name, a
  * rule for all, or an act on somebody else's sandbox.
@@ -18,7 +19,12 @@ import { join } from "path";
 import { RUNNER_ID_PATTERN } from "../../shared/labels";
 import type { CommandResult, CommandRunner } from "../exec";
 
-/** Taken out of every `sbx` child's environment. */
+/**
+ * Taken out of every `sbx` child's environment. `SBX_*` covers `SBX_SSH_AGENT_SOCK`, a name the program was
+ * reported to contain: what it does is not documented, so it is removed here AND the offering is held while the
+ * worker's own environment has it (sbx-check.ts). Forwarding was never seen working, on or off (P-SBX-18), so
+ * that removing `SSH_AUTH_SOCK` is a second line of defence is unproven; it is cheap, and it stays.
+ */
 export const SBX_UNSET: readonly string[] = ["SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "DOCKER_*", "SBX_*"];
 
 /** Every command but the job's own session ends by itself. */
@@ -138,8 +144,38 @@ export interface SandboxShape {
   template: string | null;
 }
 
-/** How a sandbox is made: detached, without input, one name, sizes, the built-in `shell` agent, and at most one folder. */
-export const makeArgs = (shape: SandboxShape, name: string, ws: string | null): string[] => [
+/** A size as the tool was reported to take it (`4g`); megabytes only where it is not a whole number of gigabytes. */
+const memoryOf = (mb: number): string => (mb % 1024 === 0 ? `${mb / 1024}g` : `${mb}m`);
+
+/**
+ * How a sandbox is made with NO folder of the host's (reported, P-SBX-07 and P-SBX-20): `create` with no path,
+ * which shares nothing but `/etc/resolv.conf`, read-only — then `startArgs`. From the recorded template, without
+ * a pull, where one is recorded (reported, P-SBX-22).
+ */
+export const createArgs = (shape: SandboxShape, name: string): string[] => [
+  "create",
+  "--no-input",
+  "--no-progress",
+  "--name",
+  name,
+  "--cpus",
+  String(shape.cpus),
+  "--memory",
+  memoryOf(shape.memoryMb),
+  "--skills=off",
+  "--page-size",
+  "4k",
+  ...(shape.template !== null ? ["--pull", "never", "--template", shape.template] : []),
+  "shell",
+];
+/** Starts a sandbox that `createArgs` made, detached. */
+export const startArgs = (name: string): string[] => ["run", "-d", "--name", name];
+
+/**
+ * The other way, kept as a switch (`folder: "empty"`): one command, which shares the folder it is given — so it
+ * is given one that holds nothing. (`run -d` with no path shares the current folder, read-write: reported.)
+ */
+export const makeArgs = (shape: SandboxShape, name: string, ws: string): string[] => [
   "run",
   "-d",
   "--no-input",
@@ -149,14 +185,20 @@ export const makeArgs = (shape: SandboxShape, name: string, ws: string | null): 
   "--cpus",
   String(shape.cpus),
   "--memory",
-  `${shape.memoryMb}m`,
+  memoryOf(shape.memoryMb),
   "--page-size",
   "4k",
   "--skills=off",
   ...(shape.template !== null ? ["--pull", "never", "--template", shape.template] : []),
   "shell",
-  ...(ws === null ? [] : [ws]),
+  ws,
 ];
+
+/** A saved template of this worker's: `running-man-runner:<runner version>`; and the second image the tool keeps of it (reported). */
+export const templateName = (version: string): string => `running-man-runner:${version}`;
+export const templateKit = (version: string): string => `sandbox-kit-assembled:${version}`;
+const OUR_TEMPLATE = /^running-man-runner:\d{1,3}\.\d{1,4}\.\d{1,4}$/;
+const OUR_KIT = /^sandbox-kit-assembled:\d{1,3}\.\d{1,4}\.\d{1,4}$/;
 
 export const execArgs = (name: string, which: ScriptName, args: readonly string[] = []): string[] => {
   const { shell, script: text, stdin } = SCRIPTS[which];
@@ -167,11 +209,16 @@ export const execArgs = (name: string, which: ScriptName, args: readonly string[
 const HOST_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
 export const isAllowName = (name: string): boolean =>
   name.length <= 253 && HOST_NAME.test(name) && /^[a-z][a-z0-9-]*$/.test(name.split(".").at(-1)!) && !name.endsWith(".localhost") && !name.endsWith(".local") && !name.endsWith(".internal");
-/** The only two patterns there are: this release's own, for the switch that awaits P-SBX-21. The owner adds names, never patterns. */
+/**
+ * The only two patterns there are: this release's own. Both were reported accepted and matching (P-SBX-21); a
+ * `*` stands for one label, or part of one, and never for a dot. The owner adds names, never patterns.
+ */
 export const RELEASE_PATTERNS: readonly string[] = ["*.actions.githubusercontent.com", "productionresultssa*.blob.core.windows.net"];
 
 const MARK = /^[0-9a-f]{8}$/;
 const PROBE_REST = /^probe-\d{1,16}-[ab]$/;
+/** The sandbox a template is being made in: `engine sbx template`, run by the owner. */
+const TEMPLATE_REST = /^template-\d{1,16}$/;
 
 export interface SbxScope {
   /** This host's mark: the only sandboxes a command may name are `rm-<mark>-<runner id>` and its test sandboxes. */
@@ -181,6 +228,8 @@ export interface SbxScope {
   template: string | null;
   /** Ports of this host's loopback that a test sandbox may be allowed now: each a listener the worker has open. */
   loopback: ReadonlyMap<string, ReadonlySet<number>>;
+  /** Every such port this wrapper ever allowed: its rule may be asked about and taken away at any time. */
+  loopbackEver: ReadonlyMap<string, ReadonlySet<number>>;
 }
 
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((part, i) => part === b[i]);
@@ -194,7 +243,12 @@ export function sbxRefusal(args: readonly string[], scope: SbxScope): string | n
   const rest = (name: string | undefined): string | null => {
     if (name === undefined || !name.startsWith(prefix)) return null;
     const tail = name.slice(prefix.length);
-    return RUNNER_ID_PATTERN.test(tail) || PROBE_REST.test(tail) ? tail : null;
+    return RUNNER_ID_PATTERN.test(tail) || PROBE_REST.test(tail) || TEMPLATE_REST.test(tail) ? tail : null;
+  };
+  /** What a rule of one sandbox may be asked about or taken away for: a plain name, or a port of the test's own listener. */
+  const ruleTarget = (name: string, target: string): boolean => {
+    const port = /^localhost:([1-9]\d{0,4})$/.exec(target)?.[1];
+    return port !== undefined ? scope.loopbackEver.get(name)?.has(Number(port)) === true : isAllowName(target) || RELEASE_PATTERNS.includes(target);
   };
   switch (args[0]) {
     case "version":
@@ -206,14 +260,25 @@ export function sbxRefusal(args: readonly string[], scope: SbxScope): string | n
     case "ls":
       return is("ls", "--json") ? null : "only `ls --json`";
     case "settings":
-      return is("settings", "get", "ssh.agentForwardingEnabled") || is("settings", "get", "ssh.agentSocketPath") ? null : "settings are read, two of them, and never set";
+      return is("settings", "get", "ssh.agentForwardingEnabled", "--json") || is("settings", "get", "ssh.agentSocketPath", "--json") ? null : "settings are read, two of them, and never set";
     case "secret":
-      return is("secret", "ls", "--global", "--json") ? null : "stored credentials are listed by name, never read or set";
-    case "template":
-      return is("template", "ls", "--format", "json") ? null : "only `template ls --format json`";
+      return is("secret", "ls", "--global", "--json") || is("secret", "ls", "--json") ? null : "stored credentials are listed by name, never read or set";
+    case "template": {
+      if (is("template", "ls", "--format", "json")) return null;
+      // Saved from a sandbox this host made for the purpose, under this worker's own name; removed by that name only.
+      if (args.length === 4 && args[1] === "save") return TEMPLATE_REST.test(rest(args[2]) ?? "") && OUR_TEMPLATE.test(args[3]!) ? null : "a template is saved only from this host's own template sandbox, under the worker's own name";
+      if (args.length === 3 && args[1] === "rm") return OUR_TEMPLATE.test(args[2]!) || OUR_KIT.test(args[2]!) ? null : "only a template this worker saved is removed";
+      return "templates are listed, and the worker's own saved or removed";
+    }
+    case "stop":
+      return args.length === 2 && TEMPLATE_REST.test(rest(args[1]) ?? "") ? null : "only the sandbox a template is being made in is stopped";
     case "policy": {
       if (is("policy", "ls", "--format", "json")) return null;
-      if (args.length === 6 && is("policy", "log", args[2]!, "--type", "network", "--json")) return rest(args[2]) !== null ? null : "the log of a sandbox that is not this host's";
+      if (args.length === 4 && is("policy", "log", args[2]!, "--json")) return rest(args[2]) !== null ? null : "the log of a sandbox that is not this host's";
+      // A rule of one sandbox of this host's, asked about; or taken away — with `--force`, without which the tool
+      // keeps the rule when there is no terminal (reported, P-SBX-23).
+      if (args.length === 7 && is("policy", "check", "network", "--sandbox", args[4]!, args[5]!, "--json")) return rest(args[4]) !== null && ruleTarget(args[4]!, args[5]!) ? null : "only a rule of one sandbox of this host is asked about";
+      if (args.length === 7 && is("policy", "rm", "network", "--sandbox", args[4]!, args[5]!, "--force")) return rest(args[4]) !== null && ruleTarget(args[4]!, args[5]!) ? null : "only a rule of one sandbox of this host is taken away";
       if (args.length === 6 && is("policy", "allow", "network", "--sandbox", args[4]!, args[5]!)) {
         const [name, target] = [args[4]!, args[5]!];
         const tail = rest(name);
@@ -227,17 +292,21 @@ export function sbxRefusal(args: readonly string[], scope: SbxScope): string | n
     }
     case "rm":
       return args.length === 3 && is("rm", "--force", args[2]!) && rest(args[2]) !== null ? null : "only `rm --force <one sandbox of this host>`";
+    case "create":
     case "run": {
-      // Exactly what `makeArgs` builds, read back from its own positions: nothing more, nothing in another order.
-      const name = args[5];
+      // Starting what `create` made: this, and nothing else.
+      if (args[0] === "run" && args.length === 4) return same(args, startArgs(args[3]!)) && rest(args[3]) !== null ? null : "only a sandbox of this host is started";
+      // Otherwise exactly what `createArgs` or `makeArgs` builds, read back from its own positions.
+      const [name, cpus, memory] = args[0] === "create" ? [args[4], args[6] ?? "", args[8] ?? ""] : [args[5], args[7] ?? "", args[9] ?? ""];
       const tail = rest(name);
       if (tail === null) return "a sandbox is made under a name of this host only";
-      const [cpus, memory] = [args[7] ?? "", args[9] ?? ""];
-      if (!/^[1-9]\d?$/.test(cpus) || !/^[1-9]\d{3,6}m$/.test(memory)) return "sizes that are not sizes";
+      const size = /^([1-9]\d{0,6})([gm])$/.exec(memory);
+      if (!/^[1-9]\d?$/.test(cpus) || !size) return "sizes that are not sizes";
+      // A template sandbox is made from the stock image: what it becomes is the template.
+      const shape = { cpus: Number(cpus), memoryMb: Number(size[1]) * (size[2] === "g" ? 1024 : 1), template: TEMPLATE_REST.test(tail) ? null : scope.template };
+      if (args[0] === "create") return same(args, createArgs(shape, name!)) ? null : "a sandbox is made in one shape only: without a folder, without input, from the recorded template or none";
       const ws = scope.root === null ? null : join(scope.root, tail, "ws");
-      const shape = { cpus: Number(cpus), memoryMb: Number(memory.slice(0, -1)), template: scope.template };
-      if (same(args, makeArgs(shape, name!, null)) || (ws !== null && same(args, makeArgs(shape, name!, ws)))) return null;
-      return "a sandbox is made in one shape only: detached, without input, the recorded template or none, and its own empty folder or none";
+      return ws !== null && same(args, makeArgs(shape, name!, ws)) ? null : "a sandbox is made in one shape only: detached, without input, the recorded template or none, and its own empty folder";
     }
     case "exec": {
       const name = args[1] === "-i" ? args[3] : args[2];
@@ -280,7 +349,8 @@ export interface SbxSetup {
 
 export function createSbx(runner: CommandRunner, setup: SbxSetup): Sbx {
   const loopback = new Map<string, Set<number>>();
-  const scope: SbxScope = { mark: setup.mark, root: setup.root ?? null, template: setup.template ?? null, loopback };
+  const loopbackEver = new Map<string, Set<number>>();
+  const scope: SbxScope = { mark: setup.mark, root: setup.root ?? null, template: setup.template ?? null, loopback, loopbackEver };
   const sbx: Sbx = {
     path: setup.path,
     mark: setup.mark,
@@ -304,6 +374,7 @@ export function createSbx(runner: CommandRunner, setup: SbxSetup): Sbx {
     permitLoopback(name, port) {
       const ports = loopback.get(name) ?? new Set<number>();
       loopback.set(name, ports.add(port));
+      loopbackEver.set(name, (loopbackEver.get(name) ?? new Set<number>()).add(port));
       return () => void ports.delete(port);
     },
   };
@@ -316,3 +387,26 @@ export function createSbx(runner: CommandRunner, setup: SbxSetup): Sbx {
  */
 export const said = (result: CommandResult): string =>
   (result.stderr.trim() || result.stdout.trim() || `exit ${result.exitCode}`).replace(/\s+/g, " ").slice(-240);
+
+/** What `policy check network … --json` said: allowed, not allowed, or — for anything that is not its reported shape — unread. The exit status is 0 either way (reported) and is never the answer. */
+export function parseAllowed(result: CommandResult): boolean | null {
+  if (result.exitCode !== 0) return null;
+  try {
+    const allowed = (JSON.parse(result.stdout) as { allowed?: unknown } | null)?.allowed;
+    return typeof allowed === "boolean" ? allowed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Takes one rule of one sandbox away, and says whether it was SEEN to be gone. `--force` always: without it,
+ * and without a terminal, the tool keeps the rule (reported, P-SBX-23). What the removal printed or exited with
+ * decides nothing; the tool is asked afterwards whether the target is still allowed for that sandbox, and only
+ * its explicit "not allowed" is a removal. Anything else: false — the caller removes the sandbox, or holds.
+ */
+export async function removeRule(sbx: Sbx, name: string, target: string): Promise<boolean> {
+  await sbx.run(["policy", "rm", "network", "--sandbox", name, target, "--force"]).catch(() => null);
+  const asked = await sbx.run(["policy", "check", "network", "--sandbox", name, target, "--json"]).catch(() => null);
+  return asked !== null && parseAllowed(asked) === false;
+}

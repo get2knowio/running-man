@@ -292,7 +292,8 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect(SCRIPTS.launcher.script).toContain("export ACTIONS_RUNNER_INPUT_JITCONFIG");
     expect(PROBE_MAX_AGE_MS).toBe(15 * 60_000);
     expect(text).toContain("less than fifteen minutes");
-    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(30);
+    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(29);
+    expect(releaseAllowList({ wildcards: "all", template: null })).toHaveLength(5);
   });
 });
 

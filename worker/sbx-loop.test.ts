@@ -104,7 +104,7 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     await until(() => w.gate() === null);
     const offering = await w.engineOffering();
     expect(offering.labels).toEqual(["self-hosted", "linux-engine", "ARM64", "sbx-sandbox", "running-man-mac-engine"]);
-    expect(offering.engine).toMatchObject({ tool: "sbx 0.57.0", hold: null, separation: { host: "not_reached", peer: "not_reached", lan: "not_measured" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 30, survivesWorker: null });
+    expect(offering.engine).toMatchObject({ tool: "sbx 0.57.0", hold: null, separation: { host: "not_reached", peer: "not_reached", lan: "not_measured" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 5, survivesWorker: null });
     expect(offering.offeringMax).toBe(1);
 
     expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
@@ -319,7 +319,7 @@ describe("the owner's commands", () => {
     expect(said).toContain("Running Man changes no setting of Docker Sandboxes.");
     expect(mac.sbxArgs().every((args) => ["version", "daemon", "diagnose", "ls", "policy", "settings", "secret"].includes(args[0]!))).toBe(true);
     expect(mac.sbxArgs().filter((args) => args[1] === "set" || args[1] === "init" || args[1] === "allow")).toEqual([]);
-    expect(JSON.parse(readFileSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"), "utf8"))).toMatchObject({ sbxPath: mac.sbxPath, cpus: 2, memoryMb: 4096, runner: null, template: null, folder: "empty", wildcards: "none", allow: [] });
+    expect(JSON.parse(readFileSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"), "utf8"))).toMatchObject({ sbxPath: mac.sbxPath, cpus: 2, memoryMb: 4096, runner: null, template: null, folder: "none", wildcards: "all", allow: [] });
 
     // `status` and `check` say it where it is on, and `check` names each hold with its command.
     c.out.length = 0;
@@ -328,8 +328,8 @@ describe("the owner's commands", () => {
     c.out.length = 0;
     await main(["check"], c.io);
     expect(c.output()).toContain(`Engine runners (${LINUX_ARM64_SBX}): HELD — no job is given one`);
-    expect(c.output()).toContain("FAIL  SSH agent forwarding is off: true");
-    expect(c.output()).toContain("FAIL  no credential is stored for all sandboxes: 1 stored");
+    expect(c.output()).toContain("FAIL  SSH agent forwarding is set off: true");
+    expect(c.output()).toContain("FAIL  no credential is stored in the tool: 2 stored");
     expect(c.output()).toContain("not measured (this method answers connections itself");
     expect(mac.verbs()).not.toContain("run");
   });
@@ -352,6 +352,86 @@ describe("the owner's commands", () => {
     await main(["check"], c.io);
     expect(c.output()).toContain(`Engine runners (${LINUX_ARM64_SBX}): every gate measured true`);
     expect(c.output()).toContain("PASS  data from inside does not reach this host or the neighbouring sandbox");
+  });
+
+  test("`engine sbx template` saves the verified runner as a template from a stopped sandbox of this host's own, and sandboxes are then made from it with nothing downloaded", async () => {
+    const { mac, c } = await paired();
+    // Not before the kind is on, and not without a runner's digest: the release pins none.
+    expect(await main(["engine", "sbx", "template"], c.io)).toBe(EXIT.refused);
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath], c.io)).toBe(EXIT.ok);
+    expect(await main(["engine", "sbx", "template"], c.io)).toBe(EXIT.refused);
+    expect(mac.verbs()).not.toContain("create");
+    // The digest alone: the version is the one reported to work.
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
+    const stored = () => JSON.parse(readFileSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"), "utf8"));
+    expect(stored().runner).toEqual({ version: "2.339.1", sha256: SHA });
+
+    mac.sbxCalls.length = 0;
+    mac.ruleOrder.length = 0;
+    expect(await main(["engine", "sbx", "template"], c.io)).toBe(EXIT.ok);
+    expect(stored().template).toBe("running-man-runner:2.339.1");
+    expect(mac.templates).toEqual([{ name: "running-man-runner:2.339.1" }]);
+    expect(mac.kits).toEqual(["sandbox-kit-assembled:2.339.1"]);
+    // One sandbox of this host's own, from the stock image, with no folder; gone afterwards.
+    const made = mac.sbxArgs().find((args) => args[0] === "create")!;
+    expect(made[4]).toMatch(/^rm-[0-9a-f]{8}-template-\d+$/);
+    expect(made).not.toContain("--template");
+    expect(mac.names()).toEqual([]);
+    // In order: the download's two rules, the runner, both rules gone (with --force, and asked about), stopped, saved, removed.
+    const name = made[4]!;
+    expect(mac.ruleOrder).toEqual([`${name} github.com`, `${name} release-assets.githubusercontent.com`, `${name} -github.com`, `${name} -release-assets.githubusercontent.com`]);
+    const order = mac.sbxArgs().map((args) => (args[0] === "exec" ? (args.at(-3) === "bash" ? "download" : "exec") : args.slice(0, args[0] === "policy" || args[0] === "template" ? 2 : 1).join(" ")));
+    const at = (step: string) => order.lastIndexOf(step);
+    expect(order.indexOf("download")).toBeLessThan(order.indexOf("policy rm"));
+    expect(at("policy check")).toBeLessThan(at("stop"));
+    expect(at("stop")).toBeLessThan(at("template save"));
+    expect(at("template save")).toBeLessThan(at("rm"));
+    expect(mac.sbxArgs()).toContainEqual(["template", "save", name, "running-man-runner:2.339.1"]);
+    expect(mac.sbxArgs().filter((args) => args[0] === "policy" && args[1] === "rm").every((args) => args.at(-1) === "--force")).toBe(true);
+
+    // A check now tests sandboxes made from the template, without a pull; nothing is downloaded and no download host is allowed.
+    mac.sbxCalls.length = 0;
+    c.out.length = 0;
+    await main(["check"], c.io);
+    expect(c.output()).toContain(`Engine runners (${LINUX_ARM64_SBX}): every gate measured true`);
+    const creates = mac.sbxArgs().filter((args) => args[0] === "create");
+    expect(creates).toHaveLength(2);
+    for (const args of creates) expect(args.slice(-5)).toEqual(["--pull", "never", "--template", "running-man-runner:2.339.1", "shell"]);
+    expect(mac.sbxArgs().some((args) => args.at(-3) === "bash")).toBe(false);
+    expect(mac.sbxArgs().flat()).not.toContain("release-assets.githubusercontent.com");
+
+    // Going back removes both images the tool keeps of it.
+    mac.sbxCalls.length = 0;
+    expect(await main(["engine", "sbx", "template", "--remove"], c.io)).toBe(EXIT.ok);
+    expect(mac.sbxArgs().filter((args) => args[0] === "template" && args[1] === "rm")).toEqual([["template", "rm", "running-man-runner:2.339.1"], ["template", "rm", "sandbox-kit-assembled:2.339.1"]]);
+    expect([mac.templates, mac.kits, stored().template]).toEqual([[], [], null]);
+    expect(await main(["engine", "sbx", "template", "--remove"], c.io)).toBe(EXIT.refused);
+  });
+
+  test("`engine sbx template` saves nothing when a step is not seen to succeed, makes no sandbox while the kind is held, and always removes its sandbox", async () => {
+    for (const [prepare, said] of [
+      [(m: FakeSbxMac) => (m.downloadFails = true), "could not be downloaded, or its SHA-256 is not the one recorded"],
+      [(m: FakeSbxMac) => (m.elf = " 3e 00\n"), "is not ARM64"],
+      [(m: FakeSbxMac) => (m.ruleStays = true), "could not be seen to be taken away again"],
+      [(m: FakeSbxMac) => (m.stopFails = true), "could not be seen to be stopped"],
+      [(m: FakeSbxMac) => (m.saveFails = true), "could not be saved"],
+      [(m: FakeSbxMac) => m.extraMounts.push("/Users/owner"), "is shared into that sandbox"],
+    ] as const) {
+      const { mac, c } = await paired();
+      expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
+      prepare(mac);
+      c.err.length = 0;
+      expect([said, await main(["engine", "sbx", "template"], c.io)]).toEqual([said, EXIT.refused]);
+      expect(c.err.join("\n")).toContain(said);
+      expect(mac.templates).toEqual([]);
+      expect(mac.names()).toEqual([]);
+      expect(JSON.parse(readFileSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"), "utf8")).template).toBeNull();
+    }
+    const { mac, c } = await paired((m) => (m.forwarding = "true"));
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
+    expect(await main(["engine", "sbx", "template"], c.io)).toBe(EXIT.refused);
+    expect(c.err.join("\n")).toContain("Held (host_agent_forwarded)");
+    expect(mac.verbs()).not.toContain("create");
   });
 
   test("`limit --offering` sets the maximum of the one kind, beside the host maximum and without touching it", async () => {
@@ -384,7 +464,8 @@ describe("the owner's commands", () => {
     expect(await main(["engine", "allow", "Registry.Example.org"], c.io)).toBe(EXIT.ok);
     c.out.length = 0;
     expect(await main(["engine", "allow", "--list"], c.io)).toBe(EXIT.ok);
-    expect(c.output()).toContain("may connect to these 31 names");
+    expect(c.output()).toContain("may connect to these 6 names and patterns");
+    expect(c.output()).toContain("  *.actions.githubusercontent.com");
     expect(c.output()).toContain("  registry.example.org");
     expect(await main(["engine", "blocked"], c.io)).toBe(EXIT.ok);
     expect(c.output()).toContain("No connection of the last 0 job(s) here was blocked.");
