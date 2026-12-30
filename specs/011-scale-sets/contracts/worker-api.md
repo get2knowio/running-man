@@ -6,7 +6,7 @@ The worker interface of `specs/009-host-setup/contracts/worker-api.md` (0.8.x) i
 
 | Step | 0.8.x | For a scale-set job |
 | --- | --- | --- |
-| The server wants a runner on a host | `poll` is answered `{ command: "start", runner }` | The same. The runner row was created by a grant instead of by the allocation. |
+| The server wants a runner on a host | `poll` is answered `{ command: "start", runner }` | The same. The runner row was created because GitHub counts a job as assigned to the scale set, instead of by the allocation. |
 | `runner.labels` | The labels the registration will carry | `[<scale set name>]`. The worker has never used this field. |
 | `runner.offering`, `runner.imageRef` | The host offering and its image | The same: the scale set's kind is an offering key. |
 | The host measures and claims | `POST /worker/v1/runners/{id}/claim` with the measured facts | The same checks, then the guards of [scale-set-session.md](./scale-set-session.md) §3. |
@@ -15,7 +15,7 @@ The worker interface of `specs/009-host-setup/contracts/worker-api.md` (0.8.x) i
 | End of the job | `container_exited`, cleanup | The same. |
 | A runner that is not needed | `stop`, `retire` | The same commands. |
 
-A claim can be refused with one more reason inside the existing `launch_expired` answer ("the job this runner was started for is gone"); the worker treats it as it treats every `410`.
+A claim can be refused with one more reason inside the existing `launch_expired` answer ("the scale set no longer has a job for this runner"); the worker treats it as it treats every `410`.
 
 ## What never crosses this interface
 
@@ -24,8 +24,12 @@ The account, the repository, the scale set's id, any GitHub credential other tha
 ## Required tests
 
 - `tests/integration/worker-wire.test.ts`: the request and response bodies of `poll`, `claim` and `events` for a scale-set runner contain exactly the keys a registration runner's do (a snapshot of key sets, not of values).
-- The stand-in worker of the existing suite, unmodified and announcing version 0.8.0, takes a scale-set job from grant to cleanup.
+- The stand-in worker of the existing suite, unmodified and announcing version 0.8.0, takes a scale-set job from start to cleanup.
 - `shared/protocol.ts` is not modified by this feature; a test fails if `WorkerErrorCode` or `PollResponse` gains a member.
+
+## What the live runs reported
+
+L-18 was reported as passing on 2026-12-30 (not verified by us): a runner started in the stock image with a one-job configuration from a scale set took the job 10 seconds after it was assigned, ran it and was gone. Nothing in this file had to change. **A warm, unregistered sandbox** (research.md R23.6) would change the worker; it is not part of this feature.
 
 ## If the live check L-18 fails
 

@@ -2,6 +2,8 @@
 
 Additions only. Every call of `specs/010-several-repositories/contracts/github-port.md` stays as it is and keeps serving targets in registration mode. Sources are in [research.md](../research.md) R1, with file and line; **[S]** is `actions/scaleset` at commit `8acc0ce`.
 
+**The port itself is unchanged by the re-plan of 2026-12-30** (research.md R22, R23): it carried both ways a job can arrive already. What changed is how it is used, and three things a caller must know — "As reported by the live runs" below.
+
 ## Principles
 
 1. **One implementation, behind the port.** `src/github/scale-sets.ts` implements `ScaleSetPort` with `fetch`; `src/github/fake.ts` implements the same interface in memory. Nothing in `src/core/` builds a URL or reads a header.
@@ -104,6 +106,17 @@ type ScaleSetFailure = GitHubFailure | "conflict" | "unexpected";
 
 `{svc}` is the Actions service base URL returned by the credential exchange; every `{svc}` request carries `?api-version=6.0-preview`, `Content-Type: application/json`, `Authorization: Bearer <admin token>` (except `acquireJobs`) and the `User-Agent` below. Query parameters are written sorted by name, as [S] writes them.
 
+## As reported by the live runs (2026-12-29, 2026-12-30; REPORTED by the operator, not verified by us)
+
+| Field or call | Reported | What a caller does |
+| --- | --- | --- |
+| `requestId` of a job message | **0** for a job that arrives assigned | Keys nothing on it. It is passed to `acquireJobs` for an announced job and used for nothing else. |
+| `jobId` of a job message | A string of **36 characters**; **not** the REST job id | It is the key of the server's own job record. The REST job is found with the existing `findJobsForRunners(place, [runner name], [run id])`: one REST request. |
+| `runId` | 11 digits | Kept as a digit string in the port's types (principle 6); it is passed to `findJobsForRunners` as a number, which holds it exactly at this size (research.md R19, item 9). |
+| `acquireJobs` | **Never needed**: 0 calls in a run that ended with a finished job | Called only for the request id of a `JobAvailable`, at once. Never for a job that arrived assigned. |
+| `nextMessage`'s `maxCapacity` | Not measured (L-06) | It is the only gate on what a scale set is given. A caller that changes it ends the held poll through `signal` and polls again. |
+| A runner from `generateScaleSetJitConfig` | **Is in the organization's REST runner list** | The existing `listRunners` sees it. Its registration is removed with `removeScaleSetRunner` and **never** with the REST `removeRunner`. Whether `runner.id` here equals the REST runner's id was not reported: matching is by name until it is. |
+
 ## The credential exchange (inside the port, per place)
 
 1. Installation token: the existing `CredentialStore` (`POST /app/installations/{id}/access_tokens`).
@@ -146,14 +159,17 @@ One exchange serves every scale set of a place. Steps 2 and 3 are counted agains
 | Runner group read (existing) | REST | organization, every 60 s and before each registration |
 | Long poll | Actions service | scale set, about one every 50 s when idle |
 | Acknowledge | Actions service | message |
-| Acquire, configuration | Actions service | granted job |
+| Configuration | Actions service | runner started |
+| Acquire | Actions service | announced job only (none seen on github.com) |
+| Finding the REST job by the runner's name within its run (existing call) | REST | job, once |
+| A poll renewed because the capacity changed | Actions service | change of capacity, at most one a second per scale set |
 | Scale set read | Actions service | scale set, every 60 s and before each registration |
 
 ## `FakeGitHub` (required behaviour)
 
 Built as `src/github/fake-actions.ts`: a stand-in that speaks the wire (it answers `Request`s, in memory or on a local socket), with `FakeGitHub` implementing `ScaleSetPort` by running the real port over it, so that every simulated call passes through the same builders and decoders as a live one.
 
-Models, per place: the exchange (a refusable registration token; an admin token with a settable lifetime); runner groups with the ids the REST fake already has, or deliberately different ones; scale sets with unique names per group; at most one session per scale set (`conflict` on a second) with a settable expiry; a message queue with ids, redelivery until acknowledged, at most 50 job messages per message, a queue token that can be expired; jobs that move available → acquired → assigned → started → completed; acquisition refused for jobs outside the group's repositories; a capacity header that bounds assignment; one-job configurations that register a runner, refuse a duplicate name, and are consumed by one job; removal refused while busy; request ids above 2^53; a leading byte order mark; every request logged for the budget and "nothing was written" tests.
+Models, per place: the exchange (a refusable registration token; an admin token with a settable lifetime); runner groups with the ids the REST fake already has, or deliberately different ones; scale sets with unique names per group; at most one session per scale set (`conflict` on a second) with a settable expiry; a message queue with ids, redelivery until acknowledged, at most 50 job messages per message, a queue token that can be expired; jobs that arrive assigned (the default, as the live runs reported) or announced, and move assigned → started → completed, with an assignment taken back and given again when no runner comes; for increment B also: a settable time before each take-back and a settable end after the third (waits, or fails), a settable delay before a raised capacity is acted on, and whether jobs that waited through a gap without a session are assigned when one opens (both answers), so that every unmeasured behaviour of GitHub is a knob and no test rests on one guess; acquisition refused for jobs outside the group's repositories; a capacity header that bounds assignment; one-job configurations that register a runner, refuse a duplicate name, and are consumed by one job; removal refused while busy; request ids above 2^53; a leading byte order mark; every request logged for the budget and "nothing was written" tests.
 
 ## What is never sent
 

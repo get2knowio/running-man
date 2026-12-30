@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-29
 
-**Status**: Increment A is built. One live run was made on 2026-12-29 and stopped before its verdict (as the operator reported; see "Revision after the first live run"). Every live check is **LIVE VALIDATION PENDING**. The requirements about taking jobs are revised in that section.
+**Status**: Increment A is built. Two live runs were made, both known only as the operator reported them: 2026-12-29 (stopped before its verdict) and 2026-12-30 (`--deciding-only`: **the four deciding checks reported GO**). The full run was not made; **every live check is LIVE VALIDATION PENDING**, and L-06, L-08 and L-16 were not run at all. **Increment B was re-planned on 2026-12-30** against what is now known (research.md R22, R23): the requirements FR-015 to FR-049 below are the re-planned text; "Re-plan of increment B" near the end says what changed and what still waits for a measurement.
 
 **Input**: The spec prompt "Pool 02 — Take jobs through runner scale sets, with no idle runners" (status Draft, 2026-12-27), and the owner's words:
 
@@ -14,6 +14,7 @@
 - "Are we using the new approach captured in GitHub's new go-based library or are we still polling/launching one runner per repo/org?" (2026-12-29)
 - "prefer making the calls directly from the server, no go helper" (2026-12-29)
 - Priorities on record: stop paid-runner overages first, then availability; a fleet of several small hosts across operating systems and architectures; nothing extra to set up per host.
+- On how runners are kept for the earlier registration: "By demand, with a small standing minimum" (the owner's choice for 0.7.0's allocation; what becomes of it under scale sets is an open decision below).
 
 ## Overview
 
@@ -22,12 +23,12 @@
 **What changes, in the operator's terms.**
 
 - **A scale set** is a named queue of jobs that GitHub keeps for an account. The operator creates one from the dashboard for an account and for one kind of runner the pool offers (for example Linux ARM64 in a container), under a name they choose. **That name is the whole `runs-on` line** of a workflow.
-- **The server listens.** For each scale set it holds one connection to GitHub, with that account's own App, and is told which jobs wait.
-- **A runner exists only for a job.** When a job waits and a host offering that kind has a free slot, the server takes the job, and the host starts one disposable runner exactly as it does today, and removes it afterwards. **Nothing is registered with GitHub and nothing idles while no job waits.**
-- **One pool.** A slot on a host belongs to no account until a job is taken. Any free slot on any host can take the next job from any account.
-- **Fair turns.** When more jobs wait than slots are free, accounts are served in turn, the account with the oldest waiting job first; an optional maximum per account.
+- **The server listens.** For each scale set it holds one connection to GitHub, with that account's own App. On it the server tells GitHub how many runners the scale set could have now, and GitHub tells the server how many jobs it has **given** to the scale set.
+- **A runner exists only for a job.** GitHub gives a job to a scale set that said it has room; the server then has a host start one disposable runner exactly as it does today, GitHub hands that runner the job, and the runner is removed afterwards. **Nothing is registered with GitHub and nothing idles while no job has been given.** (As first written this said "the server takes the job". By both live runs as reported, there is nothing to take: GitHub assigns.)
+- **One pool.** A slot on a host belongs to no account until a runner is started in it for a job. Any free slot on any host can take the next job from any account.
+- **Fair turns.** When more jobs wait than slots are free, accounts are served in turn; an optional maximum per account. The server sees only the jobs GitHub has given it, not every job that waits at GitHub, so turns are taken over what it sees and over how free slots are offered (an open decision).
 
-**What stays as it is.** Only private repositories are served. In an organization the scale set sits in the runner group Running Man created and limited to the ticked repositories, and that is checked before every runner starts. Hosts, pairing, the worker and its protocol are unchanged: a 0.8.x worker works. The server never talks to a container engine. Long-lived GitHub credentials stay on the server; the one-job configuration is never stored, logged or put on a command line. Savings are shown per repository, per account and in total, and each runner's record says which job it ran. The earlier way of registering runners stays available **per account**; an account uses one way or the other, never both, and can be moved in either direction.
+**What stays as it is.** Only private repositories are served. In an organization the scale set sits in the runner group Running Man created and limited to the ticked repositories, and that is checked before every runner starts. Hosts, pairing, the worker and its protocol are unchanged: a 0.8.x worker works. The server never talks to a container engine. Long-lived GitHub credentials stay on the server; the one-job configuration is never stored, logged or put on a command line. Savings are shown per repository, per account and in total, and each runner's record says which job it ran. The earlier way of registering runners stays available **per organization or repository served**; a scale set can run beside it, replace it, and be switched off again.
 
 **What this does not give.** A job sent to a scale set while no host can take it **waits** (GitHub's limit is 24 hours); it does not move to a GitHub-hosted runner by itself. Sending jobs elsewhere when own hosts are away remains the business of the cloud switch and of "Routing 01".
 
@@ -64,6 +65,21 @@ The first six entries are **owner statements or decisions**, in the owner's word
 - Q: Are there ceilings? → A: 32 scale sets held at once in this release, refused beyond with the reason; an account's optional maximum from 1 to 64 runners (decided by the design).
 - Q: Is the worker told the account or the job? → A: No. Nothing new crosses the worker interface (decided by the design).
 
+### Session 2026-12-30
+
+After the second live run as reported ([evidence/spike-run-2026-12-30.md](./evidence/spike-run-2026-12-30.md)). **Decided by the design, for the owner to confirm**, unless marked otherwise.
+
+- Q: How does a job reach a scale set? → A: GitHub assigns it. Reported for both live runs: `JobAssigned` first, request id 0, no acquire call. There is nothing to take. An announced job, should one come, is taken at once and is then the same thing.
+- Q: What decides how many jobs a scale set is given? → A: Only the capacity the server reports on each poll. Whether 0 holds a job back, and how fast a raised number is acted on, is live check L-06: **not run**.
+- Q: When is a runner started? → A: When GitHub counts more jobs as assigned to a scale set than it has runners, as GitHub's own listener does; for the scale set, not for a job.
+- Q: How is a scale-set job tied to GitHub's job record and the dashboard's job row? → A: The message's job id (36 characters) is not the REST id (reported). The server's own record is keyed by the message's id; the REST job is found by the runner's name among the jobs of the run the message names, which is how it is done today (one request per job). Run id and job name are for display only.
+- Q: The runner is in GitHub's REST runner list (reported). What follows? → A: Today's reconciliation, stray detection and host recovery see it unchanged. One owner per fact: runner state stays with the reconciler; messages write the job record; the registration is removed through the scale set interface only; the allocation of standing runners ignores it.
+- Q: One scale set per what? → A: Per organization's runner group and kind. Personal accounts wait for live check L-11.
+- Q: How is one free slot offered to several accounts? → A: **Open; the owner's decision after L-06 and L-08.** Recommended: to all at once while slots are free, in turns once the pool has been full.
+- Q: The owner chose "By demand, with a small standing minimum" for the earlier registration. Under scale sets? → A: **Open; the owner's decision.** Recommended: by demand only. A registered idle runner belongs to one account again; a warm unregistered sandbox needs a worker change and saves little for containers.
+- Q: How does a place move from today's polling to a scale set? → A: Per served place, three positions: registration (default), a scale set **beside** it, a scale set only; back in one action.
+- Q: Does the job observer keep running for a place with a scale set? → A: Yes in increment B (it is what shows which jobs went to paid runners). Open for later.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Know that scale sets work for my accounts before anything is built on them (Priority: P1, increment A)
@@ -89,21 +105,22 @@ The owner runs one script against one of their own organizations, with the App R
 
 ### User Story 2 - Create a scale set for an account and use its name in a workflow (Priority: P1, increment B)
 
-The operator picks an account that is in scale-set mode, a kind of runner the pool offers, and a name. Running Man creates the scale set and shows the one line to put in `runs-on`. A job naming it runs on a host of the pool.
+The operator picks an organization that Running Man serves, a kind of runner the pool offers, and a name. Running Man creates the scale set and shows the one line to put in `runs-on`. A job naming it runs on a host of the pool.
 
 **Why this priority**: It is the feature's entry point.
 
-**Independent Test**: With the stand-in, create a scale set for an organization and one for a personal account's repository; check what was created (group, name, the name as only label), that a name already in use is refused and never adopted, and that a job naming it runs on a stand-in host and is recorded.
+**Independent Test**: With the stand-in, create a scale set for an organization (and, once live check L-11 allows personal accounts, one for a personal account's repository); check what was created (group, name, the name as only label), that a name already in use is refused and never adopted, and that a job naming it runs on a stand-in host and is recorded.
 
 **Acceptance Scenarios**:
 
 1. **Given** an organization target with its runner group, **When** the operator creates a scale set named N for Linux ARM64, **Then** one scale set named N exists in that group with N as its only label, and the dashboard shows `runs-on: N`.
-2. **Given** a personal account with two served repositories, **When** the operator creates a scale set named N, **Then** each repository has a repository-level scale set named N, shown as one entry with two places.
+2. **Given** a personal account with two served repositories, **When** the operator creates a scale set named N, **Then** each repository has a repository-level scale set named N, shown as one entry with two places. *(Not in increment B: personal accounts wait for live check L-11.)*
 3. **Given** a scale set of that name already exists in the group and Running Man did not create it, **When** the operator asks for it, **Then** it is refused as taken; the existing one is neither changed nor used.
 4. **Given** a name that is a GitHub-hosted label, `self-hosted`, or a label a host already carries, **When** it is asked for, **Then** it is refused with the reason.
 5. **Given** a kind no paired host has ever offered, **When** it is chosen, **Then** the operator is told jobs would wait until such a host is paired, and must confirm.
-6. **Given** a scale set with no job waiting, **When** GitHub's list of runners for the account is read, **Then** none belongs to the scale set.
-7. **Given** a job naming the scale set in a served repository and a host with a free slot of that kind, **When** it is queued, **Then** one runner starts on that host, runs that job and is removed.
+6. **Given** a scale set to which GitHub has assigned no job, **When** GitHub's list of runners for the account is read, **Then** none belongs to the scale set.
+7. **Given** a job naming the scale set in a served repository and a host with a free slot of that kind, **When** it is queued and GitHub assigns it, **Then** one runner starts on that host, is given a job of that scale set by GitHub, and is removed.
+8. **Given** a scale set created **beside** the earlier registration, **When** jobs with the old `runs-on` line are queued, **Then** they are served by standing runners exactly as before, and no slot is counted twice.
 
 ---
 
@@ -118,11 +135,12 @@ Two accounts have scale sets of the same kind. A burst of jobs in one uses every
 **Acceptance Scenarios**:
 
 1. **Given** two accounts and four free slots over two hosts, **When** six jobs wait in the first account and none in the second, **Then** four runners start, on both hosts, all for the first account.
-2. **Given** that state, **When** one job arrives in the second account and a slot frees, **Then** that slot goes to the second account's job, although two jobs of the first account have waited longer: the first account has just been served.
-3. **Given** both accounts have jobs waiting and slots free one at a time, **When** turns are taken, **Then** accounts alternate, each time starting with the account whose oldest waiting job is older.
-4. **Given** an account with a maximum of 2, **When** it has five jobs waiting and four slots are free, **Then** two runners start for it and the dashboard says three jobs wait because of the account's maximum.
+2. **Given** that state, **When** one job is queued in the second account and slots free, **Then** the second account's job starts no later than the bound of the offer rule in force (SC-003), although jobs of the first account have waited longer.
+3. **Given** both accounts have jobs assigned and no runner, and slots free one at a time, **When** turns are taken, **Then** accounts alternate, each time starting with the account that has been owed a runner longer.
+3a. **Given** one slot frees and two accounts each have a job waiting at GitHub, **When** the slot is offered, **Then** under "all at once" both jobs may be assigned and one waits assigned, shown as such, and is started first when the next slot frees; under "in turns" only one is assigned.
+4. **Given** an account with a maximum of 2, **When** it has five jobs waiting and four slots are free, **Then** two runners start for it, the scale set reports a capacity of two, and the dashboard says the account is at its maximum (how many more wait at GitHub is not visible).
 5. **Given** any sequence of jobs, capacities, maxima, drains and holds, **When** the pool is sampled, **Then** no host holds more runners than its capacity and its own maximum, counted over all accounts and both ways of registering.
-6. **Given** jobs waiting, **When** the operator looks, **Then** each scale set shows how many wait, since when the oldest waits, and why: no free slot, the account's maximum, no host of this kind in contact, the account paused, or held.
+6. **Given** jobs waiting, **When** the operator looks, **Then** each scale set shows how many jobs it was given and have no runner, since when the oldest waits, and why: no free slot, the account's maximum, no host of this kind in contact, the account paused, or held.
 7. **Given** a host is drained, **When** jobs wait, **Then** it is given no new job; its running jobs finish; "drained" is confirmed as today.
 
 ---
@@ -137,13 +155,13 @@ A runner is started only for a job that waits, and only after the scale set, its
 
 **Acceptance Scenarios**:
 
-1. **Given** a scale set, **When** somebody opens its runner group to all repositories, allows public repositories, restricts it to workflows or changes its members, **Then** within two minutes no job of that scale set is taken and no runner is started for it, the dashboard shows what was found against what is expected, and the existing "Put back" is offered. Other scale sets are unaffected.
+1. **Given** a scale set, **When** somebody opens its runner group to all repositories, allows public repositories, restricts it to workflows or changes its members, **Then** within two minutes no runner is started for that scale set and it reports no capacity beyond what already runs, the dashboard shows what was found against what is expected, and the existing "Put back" is offered. Other scale sets are unaffected.
 2. **Given** a scale set that was deleted, renamed or moved to another group outside Running Man, **When** it is next read, **Then** it is held with the difference shown, and "Create again" or "Remove" is offered. Nothing is recreated unasked.
 3. **Given** a host has been told to start a runner, **When** the guard fails before the host claims, **Then** the claim is refused and nothing is registered.
-4. **Given** a job is cancelled after it was taken and before its runner registered, **When** the host claims, **Then** the claim is refused and nothing is registered.
+4. **Given** a job is cancelled, or its assignment taken back, after a runner was asked for and before it registered, **When** the host claims, **Then** the claim is refused and nothing is registered.
 5. **Given** a runner registered and its job was cancelled, **When** two minutes pass with no job for it, **Then** its registration is removed and it is stopped on its host; a runner that has begun a job is never removed.
-6. **Given** a job announced for a repository that is not among the served ones of that place, **When** it is read, **Then** it is not taken, the scale set is held, and the dashboard says a job from outside the boundary reached it.
-7. **Given** a served repository turns public, **When** it is next read, **Then** it leaves the served list and the group as today, and no job of it is taken.
+6. **Given** a job from a repository that is not among the served ones of that place reaches the scale set, **When** it is read, **Then** no runner is started, the scale set is held, and the dashboard says a job from outside the boundary reached it.
+7. **Given** a served repository turns public, **When** it is next read, **Then** it leaves the served list and the group as today, and no runner is started for a job of it.
 8. **Given** any run of the automated suite, **When** counted, **Then** the runners ever registered for a scale set never exceed the jobs GitHub assigned to it.
 
 ---
@@ -154,7 +172,7 @@ An App is suspended, GitHub limits one installation, a connection drops, the ser
 
 **Why this priority**: One listening connection per scale set is new machinery; it must fail small and recover exactly.
 
-**Independent Test**: With the stand-in and a controllable clock: refuse one installation's tokens; drop a connection mid-message; kill the server between each pair of steps of taking a job; restart; check that each job got exactly one runner and other accounts never paused.
+**Independent Test**: With the stand-in and a controllable clock: refuse one installation's tokens; drop a connection mid-message; kill the server between each pair of steps from a job's assignment to its runner's start; restart; check that each job got exactly one runner and other accounts never paused.
 
 **Acceptance Scenarios**:
 
@@ -163,7 +181,7 @@ An App is suspended, GitHub limits one installation, a connection drops, the ser
 3. **Given** the server is killed at any step between learning of a job and its runner starting, **When** it starts again, **Then** that job is served by exactly one runner.
 4. **Given** the server was killed and GitHub still holds its old connection, **When** it starts, **Then** it closes the old one first; if GitHub still refuses, the scale set shows "taking over" and retries every 30 seconds without the operator.
 5. **Given** a message from GitHub is delivered twice, **When** it is handled, **Then** the stored record and the runners are the same as after one delivery.
-6. **Given** a job is taken and the host chosen for it goes away before starting it, **When** another slot of that kind frees, **Then** the job is served there.
+6. **Given** a job is assigned and the host chosen for its runner goes away before starting it, **When** another slot of that kind is free, **Then** a runner is started there.
 7. **Given** a job waits while no host of its kind is in contact, **When** the operator looks, **Then** it is listed with its age and the sentence "no host of this kind is in contact; GitHub ends a job that waits 24 hours".
 8. **Given** the server starts, **When** GitHub reports more jobs assigned to a scale set than Running Man has on record, **Then** the difference is shown and served as slots allow; it is never ignored.
 
@@ -180,7 +198,7 @@ The spend view and each runner's record work for scale-set jobs as for the other
 **Acceptance Scenarios**:
 
 1. **Given** jobs ran through scale sets this month, **When** the spend view is opened, **Then** each repository has its jobs, minutes and saving, each account a subtotal, and the total is their sum, together with jobs that ran the earlier way.
-2. **Given** a runner ran a job, **When** its record is opened, **Then** it names the repository, the run and the job, when it was queued, taken, started and finished, and its result.
+2. **Given** a runner ran a job, **When** its record is opened, **Then** it names the repository, the run and the job, when it was queued, assigned, started and finished, and its result.
 3. **Given** a job is attributed to a repository, **When** the attribution is examined, **Then** it comes from what GitHub reported about the job and the place of the scale set, never from a label or a runner's name.
 4. **Given** the server was down while a job finished, **When** it reconnects, **Then** the job's end is recorded from GitHub's message if it is still delivered; otherwise the record says "end not reported" and that month's line is marked incomplete.
 5. **Given** a scale set was removed, **When** a past month is viewed, **Then** its jobs are still counted.
@@ -189,7 +207,7 @@ The spend view and each runner's record work for scale-set jobs as for the other
 
 ### User Story 7 - Move an account to a scale set and back, losing nothing that runs (Priority: P2, increment C)
 
-One account at a time, the operator switches an account from the earlier registration to scale sets, or back. Running jobs finish where they are.
+One served place at a time, the operator switches from the earlier registration to a scale set beside it, to a scale set only, or back. Running jobs finish where they are. *(Re-planned 2026-12-30: the switch is per served place and has the middle position "beside"; the first of it — "beside", and back — is built in increment B's first slice. FR-046, FR-047.)*
 
 **Why this priority**: It makes adoption reversible, which is what makes adopting a preview interface acceptable.
 
@@ -241,7 +259,7 @@ For a scale-set account the cloud switch and the routing variable use the scale 
 - More than 50 jobs arrive at once: GitHub sends them in several messages; counts come from GitHub's totals, not from counting messages.
 - The clock of the server is wrong: token expiry is read from the token; a refused call causes one fresh exchange.
 - A host offers a kind for which no scale set exists: nothing happens; capacity is unused or serves the earlier way.
-- The operator lowers an account's maximum below its running jobs: nothing is stopped; no new job is taken until it is under.
+- The operator lowers an account's maximum below its running jobs: nothing is stopped; nothing is offered or started until it is under.
 - The preview interface changes: calls fail in a recognisable way; the affected scale sets show "GitHub answered something this release does not understand", registration accounts are untouched, and the account can be moved back.
 
 ## Requirements *(mandatory)*
@@ -268,58 +286,58 @@ For a scale-set account the cloud switch and the routing variable use the scale 
 - **FR-013**: Removing a scale set MUST stop taking jobs, let running jobs finish, close the connection, delete it at GitHub, and say how many jobs were left waiting.
 - **FR-014**: At most 32 scale sets MUST be held at once; more is refused with the reason.
 
-**Listening and taking jobs**
+**Listening, and starting runners for the jobs GitHub assigns** *(re-planned 2026-12-30)*
 
-- **FR-015**: The server MUST hold one listening connection per scale set, using the App of that scale set's account and no other.
-- **FR-016**: No runner MUST be registered and no container started for a scale set while no job waits for it.
-- **FR-017**: A job MUST be taken only for a repository that is served in that scale set's place. *(Revised 2026-12-29; see "Revision after the first live run".)*
-- **FR-018**: A job taken MUST get exactly one runner; a runner row MUST be bound to one job request, and no second runner may exist for the same request. *(Revised 2026-12-29; see "Revision after the first live run".)*
-- **FR-019**: The runners registered for a scale set MUST never exceed the jobs GitHub reports as assigned to it; this MUST be checked again when the host claims.
-- **FR-020**: The one-job configuration MUST be obtained only when the host claims, after the host's own checks and the guards passed, returned once, and never stored, logged or placed on a command line.
-- **FR-021**: The server MUST tell GitHub, on each poll, how many runners the scale set could have now; zero when it must not be given jobs.
-- **FR-022**: A message MUST be acknowledged only after its effect is stored; handling a message twice MUST change nothing.
+- **FR-015**: The server MUST hold one listening connection per scale set, using the App of that scale set's account and no other. *(Unchanged.)*
+- **FR-016**: No runner MUST be registered and no container started for a scale set while GitHub counts no job as assigned to it without a runner.
+- **FR-017**: A runner MUST be started for a scale set only while every job GitHub has assigned to it comes from a repository served in that scale set's place. The server cannot refuse an assigned job; see FR-034.
+- **FR-018**: A runner MUST be started for a **scale set**, never for a named job: GitHub gives it a job. Which job a runner ran MUST be recorded when GitHub reports the job's start. No rule or stored key may depend on the request id, which is 0 for an assigned job.
+- **FR-019**: The live runners of a scale set MUST never exceed the jobs GitHub reports as assigned to it (waiting for a runner or running). This is the rule that decides every start, and it MUST be checked again when the host claims.
+- **FR-020**: The one-job configuration MUST be obtained only when the host claims, after the host's own checks, the guards and the count of FR-019 passed, returned once, and never stored, logged or placed on a command line. *(Unchanged but for the count.)*
+- **FR-021**: The server MUST tell GitHub, on each poll, how many runners the scale set could have now: never less than its live runners, and no more than those while it must not be given jobs. **This number is the only thing that keeps a job from a scale set.** When it changes, the server MUST poll again at once with the new number and not wait for the held poll to end.
+- **FR-022**: A message MUST be acknowledged only after its effect is stored; handling a message twice MUST change nothing. A job is known by the job id its messages carry.
 
 **Sharing the pool**
 
-- **FR-023**: Any free slot of a host offering MUST be usable for a job of any scale set of that kind, whatever its account.
-- **FR-024**: When jobs of several accounts wait, slots MUST be given in rounds, at most one per account per round, accounts ordered by their oldest waiting job.
-- **FR-025**: An optional maximum of runners per account MUST be respected over all hosts and kinds; it MUST never stop a running job.
-- **FR-026**: The decision MUST be a pure function with automated tests of its properties (FR-023 to FR-025, capacity never exceeded, deterministic).
-- **FR-027**: The host for a job MUST be the one offering that kind with the most free slots; no other criterion in this feature.
-- **FR-028**: A host's capacity, its own maximum, Drain, Resume, holds and recovery MUST apply unchanged, counted over all accounts and both ways.
-- **FR-029**: For each scale set the dashboard MUST show the jobs waiting, the age of the oldest and the reason they wait.
+- **FR-023**: Any free slot of a host offering MUST be usable for a job of any scale set of that kind, whatever its account. *(Unchanged.)*
+- **FR-024**: When several accounts' scale sets have jobs assigned and no runner, slots MUST be given in rounds, at most one per account per round, accounts ordered by how long they have been owed a runner. How a slot that nobody is owed is **offered** to several accounts — to all at once, in turns, or to all while slots are free and in turns once the pool is full — is the owner's decision after live checks L-06 and L-08; the three MUST be selectable without rebuilding.
+- **FR-025**: An optional maximum of runners per account MUST be respected over all hosts and kinds, in what is started and in what is offered; it MUST never stop a running job. *(Unchanged in meaning.)*
+- **FR-026**: What is started, on which host, and what capacity each scale set reports MUST be decided by one pure function with automated tests of its properties: FR-019, FR-023 to FR-025, no host above its capacity, an account that is owed a runner is not passed over, deterministic, and for the "in turns" offer that no free slot is ever offered to two scale sets at once.
+- **FR-027**: The host for a runner MUST be the one offering that kind with the most free slots; no other criterion in this feature. *(Unchanged.)*
+- **FR-028**: A host's capacity, its own maximum, Drain, Resume, holds and recovery MUST apply unchanged, counted over all accounts and both ways. A scale set's runner MUST be counted in its host's capacity once and MUST NOT be counted, topped up or withdrawn by the allocation of standing runners.
+- **FR-029**: For each scale set the dashboard MUST show how many jobs GitHub has given it, how many of them run and how many wait for a runner, the age of the oldest waiting, why it waits, and how often GitHub has taken a waiting job back. It MUST say plainly that jobs GitHub has not given to the scale set are not visible, unless live check L-06 shows that they are counted.
 
 **Guards**
 
-- **FR-030**: Before any runner is registered the server MUST have read, at that moment, that the scale set exists with the recorded name, group and label; in an organization, that the runner group is limited to exactly the served repositories, excludes public repositories and has no workflow restriction.
-- **FR-031**: When a guard fails, nothing MUST be taken or registered for that scale set, the difference MUST be shown with one action, and nothing MUST be put back unasked.
-- **FR-032**: Only private repositories MUST be served; a served repository that becomes public MUST stop being served as today.
-- **FR-033**: A runner registered with no job to take MUST be withdrawn after two minutes; a runner that has begun a job MUST never be withdrawn.
-- **FR-034**: A job announced from a repository outside the served ones MUST not be taken and MUST hold the scale set. *(Revised 2026-12-29; see "Revision after the first live run".)*
+- **FR-030**: Before any runner is registered the server MUST have read, at that moment, that the scale set exists with the recorded name, group and label; in an organization, that the runner group is limited to exactly the served repositories, excludes public repositories and has no workflow restriction. *(Unchanged.)*
+- **FR-031**: When a guard fails, no runner MUST be started or registered for that scale set, it MUST report no capacity beyond what already runs, the difference MUST be shown with one action, and nothing MUST be put back unasked.
+- **FR-032**: Only private repositories MUST be served; a served repository that becomes public MUST stop being served as today. *(Unchanged.)*
+- **FR-033**: A scale set's runner that is registered and has been given no job MUST be withdrawn after two minutes, through the scale set interface and through no other call; a runner that has begun a job MUST never be withdrawn. This covers a runner that came up after its job was cancelled or its assignment taken back.
+- **FR-034**: A job from a repository outside the served ones that reaches a scale set — announced or assigned — MUST get no runner and MUST hold the scale set. Live check L-13 is what must keep such a job from arriving; the hold is the second line.
 
 **Failure and recovery**
 
-- **FR-035**: A failure of one account's App, installation, connection or request allowance MUST affect only that account's scale sets.
-- **FR-036**: After a clean stop or a crash at any point, every job that waited MUST be served by exactly one runner once a slot is free.
-- **FR-037**: On start the server MUST close a connection it remembers before opening a new one, and MUST retry by itself when GitHub still refuses.
-- **FR-038**: A job that waits because no host can take it MUST be shown with its age and with what GitHub does to a job that waits (24 hours). Running Man MUST never cancel a job.
+- **FR-035**: A failure of one account's App, installation, connection or request allowance MUST affect only that account's scale sets. *(Unchanged.)*
+- **FR-036**: After a clean stop or a crash at any point, the server MUST start runners up to GitHub's count of assigned jobs and no further, so that every job GitHub still holds assigned to the scale set is served by one runner once a slot is free. Nothing is taken again. What GitHub does with jobs that waited while nobody listened is not known (live check L-16 and a longer one are owed); the server MUST show when its record and GitHub's count differ after a gap.
+- **FR-037**: On start the server MUST close a connection it remembers before opening a new one, and MUST retry by itself when GitHub still refuses. *(Unchanged.)*
+- **FR-038**: A job that waits because no host can take it MUST be shown with its age, with how often GitHub has taken its assignment back, and with what GitHub does to a job that waits (taken back and assigned again a limited number of times; ended after 24 hours). The times shown MUST be those live check L-08 measured, and until then the sentence MUST say they are not measured. Running Man MUST never cancel a job.
 - **FR-039**: A difference between GitHub's totals and Running Man's record MUST be shown and never silently discarded.
 - **FR-040**: An error in one scale set's handling MUST not stop another's.
 - **FR-041**: An answer from GitHub that this release does not understand MUST hold that scale set with a sentence saying so, and MUST leave every other account untouched.
 
 **Records and savings**
 
-- **FR-042**: Each runner's record MUST name the repository, run and job it ran, from what GitHub reported.
-- **FR-043**: Savings MUST be shown per repository, per account and in total, including scale-set jobs and jobs run the earlier way.
-- **FR-044**: Scale-set jobs MUST be recorded without listing runs or jobs through GitHub's request allowance.
+- **FR-042**: Each runner's record MUST name the repository, workflow, run and job it ran, from what GitHub reported in the job's start message; the job's own page and conclusion MUST be found through the runner's name among that run's jobs, as for runners registered the earlier way.
+- **FR-043**: Savings MUST be shown per repository, per account and in total, including scale-set jobs and jobs run the earlier way, **each job counted once**.
+- **FR-044**: A scale-set job MUST be recorded from GitHub's messages, with at most one further request to GitHub per job. Whether the existing job observation keeps running for a target served by a scale set is the owner's decision; in increment B it does.
 - **FR-045**: A job whose end was not reported MUST be shown as such and mark its month incomplete for that repository.
 
-**Both ways, per account**
+**Both ways, per served place** *(re-planned 2026-12-30)*
 
-- **FR-046**: Each account MUST be served one way: the earlier registration, or scale sets. Never both.
-- **FR-047**: The operator MUST be able to move one account at a time in either direction; busy runners MUST finish their jobs; idle registered runners MUST be withdrawn.
+- **FR-046**: Each organization or repository served MUST be in one of three positions: the earlier registration only; a scale set **beside** the earlier registration; a scale set only. A slot MUST never be counted for both ways at once.
+- **FR-047**: The operator MUST be able to move one served place at a time between the positions in either direction, and back to the earlier registration in one action; busy runners MUST finish their jobs; idle standing runners MUST be withdrawn when a place moves to "scale set only".
 - **FR-048**: Before a move the operator MUST be shown what changes in workflows and which jobs would wait.
-- **FR-049**: Accounts in the earlier way MUST behave exactly as in 0.8.x, including their standing minimum, on host offerings shared with scale-set accounts.
+- **FR-049**: Places in the earlier way, and the earlier way of a place in "beside", MUST behave exactly as before, including their standing minimum, on host offerings shared with scale sets.
 - **FR-050**: The upgrade MUST leave every account in the earlier way, write nothing to GitHub, re-pair no host, and stop or start nothing.
 
 **Workers and credentials**
@@ -348,20 +366,20 @@ For a scale-set account the cloud switch and the routing variable use the scale 
 - **Kind**: one thing hosts can offer, as measured: operating system, architecture, method.
 - **Scale set**: a named job queue at GitHub for one place and one kind, created and owned by Running Man.
 - **Listening connection**: the server's one session with GitHub for a scale set.
-- **Job request**: a job GitHub announced to a scale set, from waiting to finished.
-- **Grant**: the decision that one waiting job gets one free slot on one host.
-- **Runner**: as today — one disposable container for one job — now created by a grant.
+- **Job**: a job GitHub gave to a scale set (assigned, or announced and taken), from assigned to finished, known by the job id in its messages.
+- **Start**: the decision that one free slot on one host is used for a scale set that is owed a runner. **Offer**: how many free slots a scale set is told it may be given jobs for.
+- **Runner**: as today — one disposable container for one job — started for a scale set; GitHub gives it its job.
 
 ## Success Criteria *(mandatory)*
 
 - **SC-001**: With two accounts served and nothing registered beforehand, a job in each account runs on the owner's hosts under its scale set's name.
 - **SC-002**: While no job waits, GitHub lists no runner of Running Man for a scale-set account (0, at every sample of the acceptance run).
-- **SC-003**: With a burst of at least 10 jobs in one account, every free slot on every host is in use within 2 minutes, and a single job queued afterwards in another account starts no later than the second slot that frees.
-- **SC-004**: In the automated suite, over at least 10,000 random sequences, no host exceeds its capacity, no account exceeds its maximum, and no job request ever has two runners.
+- **SC-003**: With a burst of at least 10 jobs in one account, every free slot on every host is in use within 2 minutes, and a single job queued afterwards in another account starts no later than the second slot that frees, or, where slots are offered in turns, within the bound that rule gives (the number of accounts times the dwell time, after a slot frees).
+- **SC-004**: In the automated suite, over at least 10,000 random sequences, no host exceeds its capacity, no account exceeds its maximum, and no scale set ever has more live runners than assigned jobs.
 - **SC-005**: A job in a repository that is not ticked never gets a runner (0 in the acceptance run; and the automated guard tests).
 - **SC-006**: After the server is killed at each of the steps between learning of a job and its runner starting, 100% of the jobs are served, each by exactly one runner.
 - **SC-007**: A change made to a runner group outside Running Man stops runners for that scale set within 2 minutes, and other accounts' jobs keep starting.
-- **SC-008**: A job is taken by a host within 30 seconds of being queued when a slot is free (median over the acceptance run), and its runner is registered only after that.
+- **SC-008**: A runner is being started on a host within 30 seconds of a job being assigned when a slot is free (median over the acceptance run), and it is registered only after that. (Reported for the spike on 2026-12-30: the job had started 10 seconds after it was assigned.)
 - **SC-009**: The spend view's total equals the sum of its per-repository lines for a month in which both ways were used.
 - **SC-010**: An account is moved to scale sets and back with a job running each time, and both jobs finish successfully.
 - **SC-011**: After the upgrade and before any account is moved, GitHub received no write and every host stayed paired.
@@ -378,6 +396,8 @@ For a scale-set account the cloud switch and the routing variable use the scale 
 - Jobs that need a kind no host offers are outside this feature.
 
 ## Revision after the first live run (2026-12-29, research.md R21)
+
+> **A record, superseded on 2026-12-30.** The requirements were rewritten in place after the second run ("Re-plan of increment B" below). The table keeps what each requirement said first and how it was revised on 2026-12-29; where it and the Requirements section differ, the Requirements section holds.
 
 The first live run of increment A stopped before its fourth deciding check; what the operator reported of it is in [evidence/spike-run-2026-12-29.md](./evidence/spike-run-2026-12-29.md). It showed, by the lengths of what arrived, that GitHub **assigned** the job to the scale set without **announcing** it first, and GitHub's sources say both ways exist (R21). This spec was written for the announced way only. **Every live check stays LIVE VALIDATION PENDING**; the requirements below are revised as far as the sources allow now, and are settled when the rerun's report is in (tasks T016, T017).
 
@@ -411,15 +431,50 @@ Not changed by this: FR-002, FR-003, FR-005 to FR-015, FR-020, FR-023, FR-025, F
 
 **New open decision for the owner (replaces decision 5), to be put after the rerun:** when one slot is free and several accounts have a scale set of that kind, either (a) offer it to all of them — no slot idles, but two jobs may be assigned for one runner and the second waits with GitHub's take-back clock running; or (b) offer it to one account at a time, in turns — no job is assigned without a slot, but a slot can idle for a turn while another account's job waits unseen. L-06 and L-08 give the numbers this needs; no recommendation is made before them.
 
+## Re-plan of increment B (2026-12-30, research.md R22 and R23)
+
+**What it rests on.** The operator's report of the second live run: the four deciding checks pass; a job is assigned directly (request id 0, no acquire call); the message's job id is not the REST job id; the scale set's runner is in the REST runner list ([evidence/spike-run-2026-12-30.md](./evidence/spike-run-2026-12-30.md)). **Reported, not verified by us; every live check stays LIVE VALIDATION PENDING.** The full run was not made.
+
+**What changed, requirement by requirement** (the text is in the Requirements section):
+
+| Requirement | Change |
+| --- | --- |
+| FR-016, FR-017, FR-018, FR-019, FR-020 | Runners are started for a scale set from GitHub's count of assigned jobs. No job is taken; no runner is bound to a job or a request id. The count is the rule. |
+| FR-021 | The reported capacity is the only gate; never below the live runners; a change is sent at once. |
+| FR-022 | "Twice changes nothing" is by the message's job id. |
+| FR-024, FR-026 | Rounds are over scale sets that are owed a runner. How a slot nobody is owed is offered to several accounts is the owner's decision; all three rules are built behind one setting. |
+| FR-028 | A scale set's runner is counted once and never handled by the allocation of standing runners. |
+| FR-029, FR-038 | What is shown is what GitHub has given; what it has not given is said to be invisible; take-backs are counted. |
+| FR-031, FR-034 | A held scale set starts nothing and reports no more than what runs; a job from outside cannot be refused, only left without a runner. |
+| FR-033 | Withdrawal of an idle scale-set runner goes through the scale set interface only. |
+| FR-036 | Recovery is "start up to GitHub's count"; what a gap without a listener does is unmeasured and must be shown. |
+| FR-042, FR-043, FR-044 | The job's page is found by the runner's name within the run; each job is counted once; the job observer keeps running in increment B. |
+| FR-046, FR-047, FR-049 | Per served place, three positions, with "beside". |
+| Unchanged | FR-001 to FR-015, FR-023, FR-025, FR-027, FR-030, FR-032, FR-035, FR-037, FR-039 to FR-041, FR-045, FR-048, FR-050 to FR-060. |
+
+**What still waits for a measurement** (plan.md "What the remaining live run must answer"):
+
+| Not measured | Check | What in this spec depends on it |
+| --- | --- | --- |
+| Whether a capacity of 0 holds a job back; how fast a raised capacity is acted on; whether held-back jobs are counted | L-06 | FR-021 as a lever at all; FR-024's choice; FR-029's sentence; the states "no host" and "held" keeping jobs at GitHub |
+| After how long an assigned job without a runner is taken back, how the delay grows, what follows the third time | L-08 | FR-024's choice; FR-038's sentence; whether a kind that starts slowly needs something kept warm |
+| What a job shows while nobody listens, and whether it is assigned when listening resumes | L-16, and a longer check | FR-036; whether a planned stop of the server needs a warning |
+| Whether a personal account's repository can have a scale set | L-11 | Whether increment B ever covers personal accounts |
+
+**Not in increment B as re-planned**: personal accounts (L-11); several labels (L-10); turning the job observer off for a scale-set place; anything kept warm.
+
 ## Open decisions for the owner
 
-Ranked; each has a recommendation in plan.md "Decisions for the owner".
+Ranked, most important first. Each has its cost in plan.md "Decisions for the owner". Decisions 2, 3, 4 and 8 of 2026-12-29 stand as recommended and are restated; 1, 5 and 6 are replaced; four are new.
 
-1. Run increment A's live script on one organization before anything else is built. (Recommended: yes; it is the only way to turn readings into knowledge.)
-2. Scale sets beside the earlier registration, per account, with the earlier way as the default until acceptance. (Recommended.)
-3. One scale set per account and kind; for a personal account, one per served repository under one name. (Recommended.)
-4. The name as the only label; `runs-on` becomes one word. (Recommended; workflows change one line when an account moves.)
-5. ~~Take a job only when a slot is free for it, falling back to taking everything if the live check requires it.~~ Replaced on 2026-12-29 by "how one free slot is offered to several accounts" ("Revision after the first live run"); put to the owner after the rerun.
-6. No warm runners. (Recommended; revisit if SC-008 is missed.)
-7. Routing 01 after increment C, re-scoped; the heartbeat not offered for scale-set accounts. (Recommended.)
-8. An account maximum from 1 to 64, none by default. (Recommended.)
+1. **Make the remaining live run** — the whole script, about an hour, and commit both reports. (Recommended: yes, before a scale set carries real work and before several accounts share slots.)
+2. **Build the first slice now, behind a switch, before that run.** One scale set, one organization, one kind, beside today's registration, off by default. (Recommended: yes.)
+3. **How a free slot is offered to several accounts**: to all at once, in turns, or to all while slots are free and in turns once the pool has been full. (Recommended: the third; to be confirmed with the numbers of L-06 and L-08. Replaces decision 5 of 2026-12-29.)
+4. **No standing minimum for scale-set places**: by demand only. This departs from "By demand, with a small standing minimum" for these places. (Recommended; revisit when L-08 and a slow-starting kind's start time are measured. Replaces decision 6, "no warm runners".)
+5. **The switch is per served place with three positions**, registration the default, "beside" allowed for as long as wanted, back in one action. (Recommended. Refines decision 2.)
+6. **The job observer keeps running** for a place served by a scale set. (Recommended for increment B.)
+7. **Organizations first; personal accounts after L-11.** (Recommended.)
+8. **One scale set per runner group and kind.** (Recommended; decision 3, restated.)
+9. **The name as the only label**; `runs-on` is one word. (Recommended until L-10; decision 4.)
+10. **Routing 01 after increment C; no heartbeat for a scale-set place.** (Recommended; decision 7. Its signal is "listening and a slot free"; the backlog is not exact.)
+11. **An account maximum from 1 to 64, none by default.** (Recommended; decision 8.)

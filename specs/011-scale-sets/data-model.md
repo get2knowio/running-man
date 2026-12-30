@@ -1,12 +1,16 @@
 # Data Model: Take Jobs Through Runner Scale Sets
 
-**Increment A stores nothing** and has no migration. Everything below is increment B (release 0.9.0) unless marked C.
+**Increment A stores nothing** and has no migration. Everything below is increment B unless marked C.
 
-## Migration 10 — `PRAGMA user_version` 9 → 10
+**Re-planned on 2026-12-30** (research.md R23) against the second live run as reported: a job is assigned directly, its request id is 0, its job id in a message is not the REST job id, and its runner is in the REST runner list. What changed from the first version of this file: the job table's key, no `runners.request_id`, no `granting` state, `planScaleSets` in place of `planGrants`, and a target's `mode` with a position "beside".
+
+## The migration — the next free number when increment B starts
+
+**Not "migration 10":** `main` has used stored-data change 10 (and releases 0.9.0, 0.9.1) for other features since this branch was cut. Increment B merges `main` first and takes the next free change number and the next minor release; this file calls it **migration N**.
 
 Append-only, in `src/db/schema.ts`. It adds tables and columns and rewrites no existing row: every target gets `mode = 'registration'`, every runner `scale_set_id = NULL`. Nothing is written to GitHub by the upgrade.
 
-**Downgrade guard.** A 0.8.x server refuses a schema-10 database (`DatabaseNewerError`, since 0.7.0) and changes nothing in it. Going back means restoring the copy of `DATA_DIR` taken before the upgrade. Scale sets created after the upgrade then remain at GitHub with nobody listening: jobs naming them wait. The upgrade notes say this, and the dashboard's "Remove" for every scale set is the step to take *before* going back.
+**Downgrade guard.** An older server refuses a newer database (`DatabaseNewerError`, since 0.7.0) and changes nothing in it. Going back means restoring the copy of `DATA_DIR` taken before the upgrade. Scale sets created after the upgrade then remain at GitHub with nobody listening: jobs naming them wait. The upgrade notes say this, and the dashboard's "Remove" for every scale set is the step to take *before* going back.
 
 ## Tables
 
@@ -14,8 +18,10 @@ Append-only, in `src/db/schema.ts`. It adds tables and columns and rewrites no e
 
 | Column | Type | Meaning |
 | --- | --- | --- |
-| `mode` | `TEXT NOT NULL DEFAULT 'registration'` — `registration`, `scale_set`, `to_scale_set`, `to_registration` | The way this place is served. The two `to_…` values are a move in progress (increment C). All targets of one account change together. |
+| `mode` | `TEXT NOT NULL DEFAULT 'registration'` — `registration`, `beside`, `scale_set` | How this place is served (research.md R23.7). `registration`: as today, no scale set listens. `beside`: its scale sets listen and are given free slots; standing runners, allocation and observation of the target are untouched. `scale_set`: no standing runner is registered for the target. |
 | `mode_changed_at`, `mode_changed_by` | `INTEGER`, `TEXT` | |
+
+There are no transient modes: a move to `scale_set` withdraws idle standing runners and lets busy ones finish through the existing withdrawal; a move to `registration` gives the scale sets no new jobs, lets running ones finish and closes the sessions, while standing runners are registered again at once.
 
 ### `github_installations` (extended)
 
@@ -26,7 +32,7 @@ Append-only, in `src/db/schema.ts`. It adds tables and columns and rewrites no e
 
 ### `scale_sets` (new)
 
-One row per place and kind.
+One row per place and kind. In increment B a place is an organization's target (personal accounts wait for L-11; `repo_id` is kept for them).
 
 | Column | Type | Meaning |
 | --- | --- | --- |
@@ -36,11 +42,14 @@ One row per place and kind.
 | `offering` | `TEXT NOT NULL` | The kind: an offering key such as `linux/arm64/docker-container`. |
 | `name` | `TEXT NOT NULL` | Chosen by the operator; the `runs-on` value. |
 | `github_id` | `INTEGER` | The scale set's id at GitHub; null until created. |
-| `runner_group_id` | `INTEGER NOT NULL` | As written at creation (1 for a repository place). |
+| `runner_group_id` | `INTEGER NOT NULL` | As written at creation. |
 | `written` | `TEXT NOT NULL` | JSON of what was created: name, group id, labels. What "as Running Man left it" is compared with. |
 | `session_id` | `TEXT` null | The remembered session, so that it can be closed after a crash. An identifier, not a credential. |
 | `session_since` | `INTEGER` null | |
-| `statistics`, `statistics_at` | `TEXT`, `INTEGER` | GitHub's last totals and when read. |
+| `statistics`, `statistics_at` | `TEXT`, `INTEGER` | GitHub's last totals and when read. **`assigned` from here is what starts runners.** |
+| `capacity_reported`, `capacity_reported_at` | `INTEGER`, `INTEGER` | The number last sent with a poll, for the dashboard and for "poll again when it changes". |
+| `offered_since` | `INTEGER` null | Under the "in turns" offer: since when this scale set holds the offer of a free slot. |
+| `last_started_at` | `INTEGER` null | When a runner was last started for it: the tie-break of turns. |
 | `hold_code`, `hold_detail`, `hold_since` | | A failed guard ([contracts/scale-set-session.md](./contracts/scale-set-session.md) §3). |
 | `last_error_code`, `failures`, `next_attempt_at` | | Backoff of the loop. |
 | `created_at`, `created_by`, `remove_requested_at`, `removed_at` | | |
@@ -51,110 +60,132 @@ Unique: `(target_id, offering)` and `(target_id, name)` where `removed_at IS NUL
 
 ### `scale_set_jobs` (new)
 
-One row per job request GitHub announced.
-
-> **Revised 2026-12-29 (research.md R21).** A job may reach a scale set already assigned, without having been announced, and may then carry the request id 0. The key of this table, the `granting` state, the unique `runners.request_id` and `planGrants`' `waiting` input are restated in T017 after the spike's rerun; they are not to be built as written here.
+One row per job GitHub gave to a scale set. **Keyed by the job id its messages carry.**
 
 | Column | Type | Meaning |
 | --- | --- | --- |
 | `scale_set_id` | `TEXT NOT NULL` | |
-| `request_id` | `TEXT NOT NULL` | `runnerRequestId`, as decimal digits. Primary key with `scale_set_id`. |
-| `state` | `TEXT NOT NULL` — `available`, `granting`, `acquired`, `running`, `completed`, `lost`, `gone`, `refused_repository` | |
+| `message_job_id` | `TEXT NOT NULL` | `jobId` of the messages: a string of 36 characters, **not** the REST job id (reported 2026-12-30). Primary key with `scale_set_id`. *Assumed stable through a take-back; seen or refuted by the L-08 part of the remaining run.* |
+| `request_id` | `TEXT` null | `runnerRequestId` as received, as digits. **0 for an assigned job; identifies nothing; no index, no rule.** Kept because an announced job has a real one and it is needed to take it. |
+| `arrived` | `TEXT NOT NULL` — `assigned`, `announced` | How the job first reached the scale set. |
+| `state` | `TEXT NOT NULL` — `assigned`, `running`, `completed`, `taken_back`, `gone`, `outside` | Below. |
 | `repo_id`, `repo_full_name` | | Resolved from `ownerName/repositoryName` among the served repositories of the place only. |
-| `run_id`, `job_id` | `TEXT` | As GitHub sent them. |
-| `workflow_ref`, `display_name`, `event_name` | `TEXT` | |
+| `run_id` | `TEXT` | `workflowRunId`, as digits (11 digits reported; kept as text regardless). |
+| `workflow_ref`, `display_name`, `event_name` | `TEXT` | `display_name` is the job's name as GitHub shows it: for display, never a key. |
 | `queued_at`, `assigned_at`, `runner_assigned_at`, `finished_at` | `INTEGER` null | |
 | `result` | `TEXT` null | |
-| `requeues` | `INTEGER NOT NULL DEFAULT 0` | Times GitHub cancelled the assignment and announced the job again. |
-| `runner_id` | `TEXT` null | The runner row started for this request. Unique where not null. |
-| `ran_on_runner_id` | `TEXT` null | The runner row that actually ran it (GitHub chooses among idle runners of the set). |
-| `github_runner_id`, `github_runner_name` | | From `started`. |
+| `take_backs` | `INTEGER NOT NULL DEFAULT 0` | Times GitHub cancelled the assignment for want of a runner and gave the job again. |
+| `runner_id` | `TEXT` null | The runner row that ran it: the row whose name `JobStarted` named. Set at the start, never before. |
+| `github_runner_id`, `github_runner_name` | | From `JobStarted`. |
+| `rest_job_id`, `rest_job_url` | `INTEGER` null, `TEXT` null | Filled when the existing correlation has found the job by the runner's name within the run. The join to `job_observations`, so that a job is counted once. |
 | `minutes`, `period` | `INTEGER`, `TEXT` | Rounded up per job, as the spend view counts today. |
 | `first_seen_at`, `last_seen_at` | `INTEGER NOT NULL` | |
 
-Indexes: by `(scale_set_id, state)`; by `(period, repo_id)`.
+Indexes: by `(scale_set_id, state)`; by `(period, repo_id)`; by `rest_job_id` where not null.
+
+There is **no** column that says which runner was started "for" a job: none is.
 
 ### `scale_set_events` (new)
 
-`id`, `scale_set_id`, `at`, `type`, `by`, `detail` — created, session opened/lost/taken over, held and why, cleared, statistics mismatch, removed. No token in `detail`; the redaction guard covers the column.
+`id`, `scale_set_id`, `at`, `type`, `by`, `detail` — created, session opened/lost/taken over, held and why, cleared, totals differ from the record, a job taken back, removed. No token in `detail`; the redaction guard covers the column.
 
 ### `runners` (extended)
 
 | Column | Type | Meaning |
 | --- | --- | --- |
-| `scale_set_id` | `TEXT` null | Set for a runner created by a grant. |
-| `request_id` | `TEXT` null | The job request it was started for. Unique with `scale_set_id` where not null and the runner is not terminal. |
+| `scale_set_id` | `TEXT` null | Set for a runner started for a scale set. **The mark by which the allocation of standing runners, the REST removal of a registration and demand skip the row** (research.md R23.5). |
 
-`job_repo_id` and `job_repo_full_name` (0.7.0) are filled from the `started` message.
+No `request_id`. The existing columns do the rest: `github_runner_id` (the id the one-job configuration call returned; matching against the REST listing is by name until the two ids are known to agree), `job_run_id` from `JobStarted` (the hint for the correlation), `job_id`, `job_conclusion` and the job's address from the correlation as today, `job_repo_id` and `job_repo_full_name` from `JobStarted`. One addition for the "For" column: `job_workflow`, `job_name` (from `JobStarted`; main's record keeps no job name).
 
 ### `job_observations` (unchanged)
 
-Keeps serving registration targets. The spend view reads both tables.
+Keeps serving every target, including one with a scale set (increment B keeps the observer running). The spend view sums `job_observations`; a `scale_set_jobs` row whose `rest_job_id` is in `job_observations` adds nothing to a sum, and one that is not (the observer was behind, or is off) is summed from its own times.
 
 ## State machines
 
-### Job request
+### Job
 
 ```text
-available ──grant──▶ granting ──acquired──▶ acquired ──started──▶ running ──completed──▶ completed
-    │                   │ not returned         │ completed(canceled), announced again
-    │                   ▼                      ▼
-    │                 lost                  available (requeues + 1)
-    ├─ not seen in totals after reconnect ─▶ gone
-    └─ repository outside the place ───────▶ refused_repository
+(JobAssigned first)  ─────────────▶ assigned ──JobStarted──▶ running ──JobCompleted──▶ completed
+(JobAvailable first) ─take at once─▶ assigned
+                                       │ JobCompleted(canceled), no runner named
+                                       ▼
+                                   taken_back ──JobAssigned again──▶ assigned   (take_backs + 1)
+                                       │ nothing more within 24 h, or cancelled by its user
+                                       ▼
+                                      gone
+assigned ── not in the totals after a new session, no JobStarted ─▶ gone
+any ─────── repository outside the place ─────────────────────────▶ outside (and the scale set is held)
 ```
 
-`assigned` from GitHub is recorded as `acquired` (both mean: ours, waiting for a runner).
+A job's state changes no runner's state. `taken_back` and `gone` cannot be told apart at the moment of the `canceled` message (GitHub took it back, or its user cancelled it); the row is `taken_back` and becomes `gone` when no new assignment has come within GitHub's limit, which the dashboard words as "taken back or cancelled".
 
 ### Scale set and session
 
 In [contracts/scale-set-session.md](./contracts/scale-set-session.md) §1 and §2.
 
-### Account mode (increment C)
+### A target's mode
 
 ```text
-registration ──move──▶ to_scale_set ──no standing runner left, none busy the earlier way──▶ scale_set
-scale_set ──move──▶ to_registration ──no scale-set runner live, sessions closed──▶ registration
+registration ⇄ beside ⇄ scale_set          registration ◀── scale_set  (back in one action)
 ```
-
-During `to_scale_set`: no new standing runner; idle ones withdrawn; busy ones finish; scale sets may already be created and listen. During `to_registration`: reported capacity 0; nothing is taken; running jobs finish; then sessions close and standing runners are registered.
 
 ## Derived values
 
-### `planGrants` — `shared/grants.ts` (pure)
+### `planScaleSets` — `shared/scale-plan.ts` (pure)
 
 ```ts
-interface GrantHost { hostId: string; order: number; free: number; busy: number }
-interface GrantSet {
+interface PlanHost { hostId: string; order: number; free: number; busy: number }
+interface PlanSet {
   id: string;
   accountId: number;
   order: number;                 // stable tie-break
-  serving: boolean;              // listening, not held, account not paused, mode scale_set
-  waiting: { requestId: string; queuedAt: number }[];   // oldest first; state available (or acquired without runner)
-  live: number;                  // runner rows not terminal
+  serving: boolean;              // listening, not held, account not paused, target mode beside or scale_set, a host of the kind in contact
+  assigned: number;              // GitHub's last totalAssignedJobs for the set
+  live: number;                  // runner rows of the set that are not ended
+  owedSince: number | null;      // assignment time of the oldest job assigned and not started; else when the totals first showed it
+  lastStartedAt: number | null;
+  offeredSince: number | null;   // "in turns": since when it holds the offer
 }
-interface GrantAccount { id: number; max: number | null; live: number; lastGrantedAt: number | null }
-interface GrantInput { hosts: GrantHost[]; sets: GrantSet[]; accounts: GrantAccount[]; now: number }
-interface Grant { setId: string; requestId: string; hostId: string }
-interface GrantPlan {
-  grants: Grant[];                              // in order
+interface PlanAccount { id: number; max: number | null; live: number }
+interface PlanInput {
+  hosts: PlanHost[]; sets: PlanSet[]; accounts: PlanAccount[]; now: number;
+  offer: "all" | "turns" | "all_then_turns";
+  dwellMs: number;               // "in turns": how long one scale set holds an offer nobody uses
+  contendedSince: number | null; // when the pool was last full or a set was owed with no slot
+}
+interface Start { setId: string; hostId: string }
+interface Plan {
+  starts: Start[];                              // in order
   capacity: Record<string, number>;             // per set: what to report on its next poll
+  offeredTo: Record<string, number>;            // per set: free slots offered (capacity − max(live, assigned)), for the dashboard and the next call
+  contendedSince: number | null;                // carried into the next call
   waitingBecause: Record<string, "no_free_slot" | "account_max" | "no_host" | "paused" | "held" | null>;
 }
-function planGrants(input: GrantInput): GrantPlan;
+function planScaleSets(input: PlanInput): Plan;
 ```
 
-Rule (FR-023 to FR-027): rounds; in a round each account with a waiting job in a serving set and room under its maximum gets at most one grant; accounts are ordered by their oldest waiting job, then least recently granted, then `order`; within an account the oldest waiting job over its sets is taken; the host is the one with the most free slots, then fewest busy, then `order`. Stops when no slot is free or no account can take one.
+**Starts** (FR-019, FR-023 to FR-027): `owed = max(0, assigned − live)`. Rounds over serving sets with `owed > 0`: in a round each account under its maximum gets at most one start; accounts in the order of their oldest `owedSince`, then least recent `lastStartedAt`, then `order`; the host is the one with the most free slots, then fewest busy, then `order`. Stops when no slot is free or nobody is owed.
 
-`capacity[set] = serving ? min(live + Σ free, accountMax − (accountLive − live)) : 0`, never below 0.
+**Offer**, over the slots left free after the starts:
+
+- `"all"`: every serving set is offered all of them.
+- `"turns"`: each free slot is offered to one set: the set holding an offer keeps it until `dwellMs` has passed since `offeredSince` with nothing assigned, then the next set in the order least recent `lastStartedAt`, then `order`. No slot is offered to two sets.
+- `"all_then_turns"`: `"all"` while `contendedSince` is null; `"turns"` from the moment no slot was free or a set was owed with none, until every serving set has held an offer once without using it.
+
+A set that is owed and has no slot is offered nothing more; an account at its maximum is offered nothing.
+
+**Capacity**: `serving ? min(max(live, assigned) + offered, room under the account's maximum) : live`. Never below `live`.
+
+**Properties tested** (tables, and 10,000 fuzzed sequences per offer rule): starts never exceed free slots per host; `live + starts ≤ assigned` per set; no account above its maximum; an account that is owed is started for no later than the round after it is first owed; a set that is not serving gets no start and no offer; under `"turns"` the offers of a kind never sum to more than its free slots; `capacity ≥ live` always; deterministic.
 
 ### Slots of a host offering shared by both ways
 
-`free` given to `planGrants` = the offering's allowance (`planCapacity`, unchanged) − busy runners − runners starting − standing runners counted toward registration targets' minimum. `allocate` (unchanged) receives the capacity less scale-set runners live or granted. A grant that finds no free slot may withdraw one standing idle runner above a registration target's minimum, through the existing withdrawal.
+`free` given to `planScaleSets` = the offering's allowance (`planCapacity`, unchanged) − every live runner in it, whichever way it was started. `allocate` (unchanged) receives the capacity less the slots scale-set runners hold, and never sees a row with `scale_set_id`. In increment B a start never displaces a standing runner: if standing runners fill an offering, a scale set beside them shows "no free slot" and the operator lowers a minimum. Displacing a standing idle runner above a target's minimum is increment C.
 
 ### An account's own runners can take a job now (FR-057)
 
-At least one of its scale sets is `listening` and `capacity > live` for it.
+At least one of its scale sets is `listening` and is offered a slot or has one free under its capacity.
 
 ## Dashboard snapshot (additions)
 
@@ -162,22 +193,25 @@ At least one of its scale sets is `listening` and `capacity > live` for it.
 scaleSets: Array<{
   id: string; account: string; accountType: "User" | "Organization"; kind: string; name: string;
   runsOn: string;                       // the line to write
-  places: number;                       // 1 for an organization; served repositories for a personal account
+  mode: "beside" | "scale_set";         // of its target
   state: "listening" | "no_host" | "paused" | "connecting" | "taking_over" | "unreachable" | "held" | "removing";
   sentence: string; action: string | null;
-  waiting: number; oldestWaitingAt: number | null; waitingBecause: string | null;
-  running: number; accountMax: number | null;
-  statistics: { assigned: number; running: number; available: number; at: number } | null;
-  sessionSince: number | null;
+  assigned: number; running: number;    // GitHub's totals
+  waitingForRunner: number; oldestWaitingAt: number | null; waitingBecause: string | null;
+  takenBack: number;                    // over the jobs now waiting
+  capacityReported: number; offered: number;
+  unseenNote: boolean;                  // true while the pool is full: "more may wait at GitHub; not shown to us"
+  accountMax: number | null;
+  totalsAt: number | null; sessionSince: number | null;
 }>
 ```
 
-Per account: `mode`, a move in progress, both `runs-on` lines. Per host offering: runners by way.
+Per target: `mode`, both `runs-on` lines and which are live. Per host offering: runners by way. Per runner (main's `jobFrom`): for a scale-set runner, the repository, workflow and job name from `JobStarted` and the run's address, the job's own address once found; while starting, the scale set's name.
 
-## Spend view (changes)
+## Spend view
 
-Per repository, account and total: jobs and minutes from `job_observations` (registration) plus `scale_set_jobs` (scale sets) for the period. A repository line is marked incomplete when a scale-set job of the period has `runner_assigned_at` and no `finished_at` older than GitHub's longest job time, or when the observer's own marks say so.
+Unchanged in increment B: `job_observations` and the billing readings, as today. `scale_set_jobs` is joined by `rest_job_id` and adds only jobs the observer does not have. A repository line is marked incomplete when a scale-set job of the period has `runner_assigned_at`, no `finished_at` and no conclusion from the correlation, older than GitHub's longest job time, or when the observer's own marks say so.
 
 ## Redacted evidence
 
-The export adds scale sets as `scale-set-1 … n` with kind and state, job requests with ids replaced by their order, and no account, repository or name.
+The export adds scale sets as `scale-set-1 … n` with kind and state, jobs with ids replaced by their order, and no account, repository or name.

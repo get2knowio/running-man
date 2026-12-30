@@ -7,16 +7,16 @@ Three parts: what runs without GitHub (simulated), the live spike of increment A
 ```bash
 bun tsc --noEmit
 bun test shared/bigids.test.ts shared/scale-set-wire.test.ts src/github/scale-sets.test.ts scripts/scale-set-spike.test.ts   # increment A
-bun test shared/grants.test.ts src/core/scale-set-session.test.ts tests/integration/scale-sets.test.ts                       # increment B
+bun test shared/scale-plan.test.ts src/core/scale-set-session.test.ts tests/integration/scale-sets.test.ts                   # increment B
 bun test tests/integration/worker-wire.test.ts                                                                             # the worker interface did not change
 bun test tests/integration/docs.test.ts && bun scripts/scan-evidence.ts specs/*/evidence
 ```
 
-What the simulated suite shows: that each request is built as [contracts/github-port.md](./contracts/github-port.md) states, that the session loop, grants, guards and recovery do what [contracts/scale-set-session.md](./contracts/scale-set-session.md) says, against an in-memory GitHub. What it cannot show: that GitHub behaves as the in-memory one does. That is part B.
+What the simulated suite shows: that each request is built as [contracts/github-port.md](./contracts/github-port.md) states, that the session loop, starts, capacities, guards and recovery do what [contracts/scale-set-session.md](./contracts/scale-set-session.md) says, against an in-memory GitHub. What it cannot show: that GitHub behaves as the in-memory one does. That is part B.
 
 ## B. The live spike, increment A — **LIVE VALIDATION PENDING**
 
-**Built and proven against a stand-in. Run once against GitHub on 2026-12-29, as the operator reported: stopped at step 9, verdict not determined ([evidence/spike-run-2026-12-29.md](./evidence/spike-run-2026-12-29.md)); the steps below are the order made after that run (research.md R21).** The plain, step-by-step guide for the run is [evidence/spike-runbook.md](./evidence/spike-runbook.md); this part says what the script does and what each step settles.
+**Built and proven against a stand-in. Run twice against GitHub, both known only as the operator reported them: on 2026-12-29 it stopped at step 9, verdict not determined ([evidence/spike-run-2026-12-29.md](./evidence/spike-run-2026-12-29.md)); on 2026-12-30, with `--deciding-only`, steps 1 to 11 were reported as `VERDICT: GO` — L-01, L-05, L-13 and L-18 pass ([evidence/spike-run-2026-12-30.md](./evidence/spike-run-2026-12-30.md)). Steps 12 to 18 have not been run: L-06, L-07, L-08 and L-16 among them. The steps below are the order made after the first run (research.md R21).** The plain, step-by-step guide for the run is [evidence/spike-runbook.md](./evidence/spike-runbook.md); this part says what the script does and what each step settles.
 
 ### What you need
 
@@ -76,7 +76,7 @@ The script stops at the first failure that makes the rest meaningless (L-01, L-0
 | + | Optional, `--labels`: a scale set with labels `[name, linux]` | Start the workflow three times: name alone, `["self-hosted", name]`, `[name, "linux"]` | L-10 |
 | + | Optional, `--personal-repo owner/name`: creates a scale set on that repository, opens and closes a session, deletes it. No job is run there. | — | L-11 (reduced: creation and a session) |
 
-Afterwards: `bun scripts/scan-evidence.ts specs/011-scale-sets/evidence/spike-report.md`, read the report, and fill the rows of [evidence/README.md](./evidence/README.md). **Do not proceed to increment B until L-01, L-05, L-13 and L-18 are observed.**
+Afterwards: `bun scripts/scan-evidence.ts specs/011-scale-sets/evidence/spike-report.md`, read the report, and fill the rows of [evidence/README.md](./evidence/README.md). **Do not proceed to increment B until L-01, L-05, L-13 and L-18 are observed.** *(2026-12-30: reported as passing by the operator. On that report increment B was planned and its first slice may be built behind a switch that is off; it carries no real work, and no two accounts share slots, before steps 12 to 18 are run and a report is committed — tasks.md T060, T061.)*
 
 ## C. Live acceptance, increments B and C — **LIVE VALIDATION PENDING**
 
@@ -84,13 +84,13 @@ Needs two accounts (an organization and either a second organization or a person
 
 | Part | Checks | Rows |
 | --- | --- | --- |
-| 1 — Upgrade | 0.8.x → 0.9.0: nothing written to GitHub, hosts paired, every account still the earlier way; a 0.8.x worker left as it is | B-01, B-02 |
-| 2 — First scale set | Move one account; create a scale set; `runs-on: <name>`; a job runs; nothing registered while nothing waits | B-03 to B-06 |
+| 1 — Upgrade | The release before → this one: nothing written to GitHub, hosts paired, every place still the earlier way; `SCALE_SETS` off changes nothing; an older worker left as it is | B-01, B-02 |
+| 2 — First scale set | Create a scale set for one organization; put it **beside** registration; `runs-on: <name>` in one workflow; a job runs; nothing registered while nothing is assigned; the standing runners untouched | B-03 to B-06 |
 | 3 — The boundary | A job from a repository not ticked gets no runner; the group changed outside holds the set within 2 minutes; "Put back" | B-07 to B-09 |
-| 4 — One pool, fair turns | Second account; a burst of 10 in one, one job in the other; every slot used; the other starts by the second freed slot; an account maximum | B-10 to B-13 |
-| 5 — Failure and restart | Suspend one App; stop and start the server with jobs queued; kill it mid-grant; no job lost, none doubled | B-14 to B-17 |
+| 4 — One pool, fair turns | Second account; a burst of 10 in one, one job in the other; every slot used; the other starts within the bound of the offer rule in force; two accounts and one slot; an account maximum | B-10 to B-13, B-21 |
+| 5 — Failure and restart | Suspend one App; stop and start the server with jobs queued, after ten minutes and more; kill it between a job's assignment and its runner's start; a host that goes silent after it was told to start; no job lost, none doubled | B-14 to B-17, B-22 |
 | 6 — Records and savings | Per repository, per account, total; each runner's job; requests spent against the earlier way | B-18 to B-20 |
-| 7 — Moving back | An account back to registration with a job running; and forth again | C-01 to C-03 |
+| 7 — Moving back | A place from `scale_set` back to registration with a job running; and forth again | C-01 to C-03 |
 | 8 — Write-up | Redacted export, scan, findings corrected in the product's wording | C-04 |
 
 ## D. Spot checks
@@ -106,4 +106,4 @@ grep -rnE "TODO|FIXME|XXX" shared/ src/ worker/ scripts/ frontend/src docs/ || e
 
 ## Status
 
-Design only. Part A does not exist yet; parts B and C are **LIVE VALIDATION PENDING**.
+Part A exists for increment A and passes. Part B was run twice by the operator and is known to us as reported: the four deciding checks GO, the rest not run. Parts B and C are **LIVE VALIDATION PENDING**.

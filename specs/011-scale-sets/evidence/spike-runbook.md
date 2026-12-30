@@ -4,6 +4,38 @@ One run, by the owner, on one organization. It answers whether runner scale sets
 
 **One run was made against GitHub, on 2026-12-29, and stopped at step 9** with the verdict not determined; what the operator reported is in [spike-run-2026-12-29.md](./spike-run-2026-12-29.md). The script of that day waited for a job to be *announced* and GitHub, by that report, *assigned* it without announcing it. The script now takes a job either way and starts the runner at once; "What a rerun should show" below says what to expect. This version was run end to end as a process against a stand-in on a local socket, in both ways a job can arrive ([spike-sample.md](./spike-sample.md) is such a run's report); the Docker commands around it in step 2 were written from the repository's `compose.yaml` and were not tried against a real installation by whoever wrote this.
 
+**A second run was made on 2026-12-30 with `--deciding-only`** and was reported as `VERDICT: GO` for the four deciding checks; what the operator reported is in [spike-run-2026-12-30.md](./spike-run-2026-12-30.md). It ended at step 11. **Steps 12 to 18 have never been run.** "The remaining run" below says what is asked next.
+
+## The remaining run
+
+**What**: the same script once more, on the same organization and the same two scratch repositories (their workflow files are still there), **without `--deciding-only`**. About an hour: steps 1 to 11 as on 2026-12-30 (about 8 minutes then), then steps 12 to 18, most of it waiting.
+
+```bash
+bun scripts/scale-set-spike.ts --org <organization> --repo <repository in> --outside-repo <repository outside>
+```
+
+With two hours to spare, add `--wait-assigned 90`: step 13 then watches a job that gets no runner for 90 minutes instead of 20, which is what shows every take-back and what follows the third.
+
+**What it must answer, most important first** (plan.md "What the remaining live run must answer"):
+
+| | Step | The question | Look for |
+| --- | --- | --- | --- |
+| 1 | 13 | **L-08.** A job is given to the scale set and gets no runner. When is it taken back, how does the wait grow, what follows the third time? | The times of each `JobCompleted(canceled)` and each `JobAssigned` after it; whether they name the same job number; what the run's page shows at the end. |
+| 2 | 12 | **L-06.** Does a reported capacity of 0 keep a waiting job away, and how soon after the capacity goes to 1 is it given? | No message line during the five minutes at capacity 0, and what the totals say meanwhile; the seconds between "capacity 1 reported" and `JobAssigned`. |
+| 3 | 12, 15 | **L-16.** With nobody listening, does the job stay queued, and is it given when the script listens again? | Your letter for what the run's page shows; whether `JobAssigned` comes for it after the new session opens, and how soon. |
+| 4 | 16, 17 | Removing a registration nobody used; how long a session that was not closed blocks a new one (L-14). | The statuses. |
+| 5 | 15, 18 | Message ids across sessions (L-09); a job naming a deleted scale set (L-17); the rate-limit header names (L-15). | |
+
+**In step 10 the runner may be started by your script again**, as on 2026-12-30. It must take the one-job configuration from the named pipe into the container's environment, and put it on no command line, in no file and in no log. In step 12 and 13 **no runner is started**: that is the point of them.
+
+**Afterwards**:
+
+1. `bun scripts/scan-evidence.ts` on the report, read it once, and **commit it** as `specs/011-scale-sets/evidence/spike-report.md`. If the report of 2026-12-30 still exists, commit it beside it under a name of its own. Rows of [README.md](./README.md) change only from a committed report.
+2. Remove the two temporary workflow files from the scratch repositories.
+3. Tell us what is not in a report: how your script handed the configuration to the runner.
+
+**Not asked now**: `--labels` (L-10) and `--personal-repo` (L-11). They decide nothing in increment B as planned; L-11 decides whether personal accounts can ever use scale sets.
+
 ## What it does to your organization
 
 **Creates**, each under a throwaway name `rm-spike-<8 random characters>`:

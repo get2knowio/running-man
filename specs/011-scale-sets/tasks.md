@@ -4,11 +4,11 @@
 
 **Owner decision, 2026-12-29**: "prefer making the calls directly from the server, no go helper". The calls are TypeScript in the server behind the GitHub port.
 
-**Tests**: Included. "Every call is built as the contract states", "ids above 2^53 survive", "never more runners than assigned jobs", "no job request has two runners", "nothing is registered where a guard fails", "one scale set's failure stops no other", "the worker interface did not change" and "no token or one-job configuration is stored or logged" are requirements.
+**Tests**: Included. "Every call is built as the contract states", "ids above 2^53 survive", "never more runners than assigned jobs", "nothing of today's machinery handles a scale set's runner twice", "nothing is registered where a guard fails", "one scale set's failure stops no other", "the worker interface did not change" and "no token or one-job configuration is stored or logged" are requirements.
 
-**Prerequisite**: release 0.8.1 on `main`, schema 9.
+**Prerequisite**: for increment A, release 0.8.1 on `main`, schema 9. For increment B: `main` as it is when B starts (0.9.1 and stored-data change 10 on 2026-12-30), merged into this branch first (T054).
 
-**Increments.** Phases 1–4 are **increment A**, the spike: no migration, no route, no change to a running installation; it ends with a live run by the owner. Phases 5–10 are **B** (release 0.9.0, migration 10), phase 11 is **C**, phase 12 **D**. **B is re-planned in detail when A's report is in**: its tasks below are the plan as the readings stand.
+**Increments.** Phases 1–4 are **increment A**, the spike: no migration, no route, no change to a running installation; it ends with a live run by the owner. Phases 5–10 are **B** (the next free release and migration number), phase 11 is **C**, phase 12 **D**. **B was re-planned on 2026-12-30** (research.md R22, R23) against the second live run as the operator reported it; its tasks below are that plan. B is in three slices: **B1** can be built now, behind a switch; **B2** waits for the remaining live run and the owner's decision on how a free slot is offered; **B3** is the release.
 
 **Conventions**: tests are co-located (`foo.test.ts` beside `foo.ts`) except the integration tests. Dependencies are injected (`ScaleSetPort`, `GitHubPort`, `Clock`, stand-in workers); no `mock.module`, no sleeps. Nothing automated needs a real GitHub; what does is in [quickstart.md](./quickstart.md) parts B and C and stays LIVE VALIDATION PENDING.
 
@@ -43,70 +43,93 @@
 - [x] T014 `scripts/scale-set-spike.test.ts`: the whole script against `FakeGitHub` with a scripted operator; the report passes `scripts/scan-evidence.ts`; interrupting at every step leaves nothing behind in the fake; the boundary failing stops the run with its first line saying so; `tests/integration/scale-set-spike-process.test.ts`: the script as a process against a socket — real `fetch`, a held poll, a real pipe, SIGINT, SIGTERM, SIGKILL then `--cleanup`; `specs/011-scale-sets/evidence/spike-sample.md` from `bun tests/spike-sample.ts`
 - [x] T015 Confirm nothing else changed: `git diff --stat main -- shared/protocol.ts worker/ src/db/schema.ts src/routes/` is empty; `bun tsc --noEmit && bun test` green (FR-005)
 - [x] T016a After the first live run (reported 2026-12-29, stopped at step 9: the job was assigned without being announced, and the script waited for an announcement): the script takes a job either way and starts the runner at once; deciding checks first (steps 1–11), `--deciding-only`; L-07 "not applicable in this flow" where nothing is announced; a redacted line per message and per acquire call; a stop prints what was seen; the stand-in plays both ways with take-back and re-assignment; port, script and process tested in both; the run recorded as REPORTED in `evidence/spike-run-2026-12-29.md`; research.md R21
-- [ ] T016 **LIVE (owner)** — run once, stopped before the verdict; **to be run again**: [evidence/spike-runbook.md](./evidence/spike-runbook.md) says how. Run `scripts/scale-set-spike.ts` on one organization per `quickstart.md` part B; commit the scanned report to `specs/011-scale-sets/evidence/spike-report.md`; fill rows L-01 to L-20 of `evidence/README.md` with what was observed (SC-014)
-- [ ] T017 Correct `research.md` (each UNVERIFIED item becomes OBSERVED or stays, with the date), `contracts/github-port.md` and `contracts/scale-set-session.md` wherever the report differs; ~~set the acquire policy constant per L-07~~ (R21: replaced by) restate the grant for the way jobs arrived — what `planGrants` takes in and gives out, how a free slot is offered to several accounts (the owner's decision, with L-06 and L-08), the job record keyed by job id; decide organization and personal scale sets per L-13 and L-11; re-plan increment B's tasks below, starting from "Revision after the first live run" at the end of this file
+- [ ] T016 **LIVE (owner)** — run twice, both known only as reported: 2026-12-29 stopped before the verdict; 2026-12-30 with `--deciding-only`, reported GO for the four deciding checks ([evidence/spike-run-2026-12-30.md](./evidence/spike-run-2026-12-30.md)). **Still open: the whole run (steps 12 to 18), and committing a report.** [evidence/spike-runbook.md](./evidence/spike-runbook.md) "The remaining run" says how. Run `scripts/scale-set-spike.ts` on one organization per `quickstart.md` part B; commit the scanned report to `specs/011-scale-sets/evidence/spike-report.md`; fill rows L-01 to L-20 of `evidence/README.md` with what was observed (SC-014)
+- [x] T017 Re-plan increment B against what the second run was reported to show (done 2026-12-30, on the operator's report, not on a committed one): research.md R22 (each reading REPORTED or still UNVERIFIED, with the date) and R23 (the design); spec.md FR-015 to FR-049 rewritten in place and "Re-plan of increment B"; data-model.md (the job keyed by the message's job id, no request binding, `planScaleSets`, a target's mode); contracts/scale-set-session.md rewritten, github-port.md "As reported by the live runs", operator-api.md; plan.md risks, the first slice, the ranking of what the remaining run must answer, the owner's decisions; increment B's tasks below. ~~set the acquire policy constant per L-07~~ (nothing is acquired). **Left for T061**: turning REPORTED into OBSERVED when a report is committed; the default offer rule; organization and personal scale sets per L-11.
 
-**Checkpoint A**: the owner knows whether scale sets work for their accounts from this stack. Nothing in a running installation changed. Stop here if L-01, L-05, L-13 or L-18 failed, and report.
+**Checkpoint A**: the owner knows whether scale sets work for their accounts from this stack. Nothing in a running installation changed. Stop here if L-01, L-05, L-13 or L-18 failed, and report. *(2026-12-30: all four reported as passing by the operator; not verified by us; the report is not committed.)*
 
 ---
 
-# Increment B — scale sets for accounts, beside the earlier registration (release 0.9.0)
+# Increment B — scale sets beside the earlier registration (re-planned 2026-12-30)
 
-## Phase 5: Foundational
+Design: research.md R23; [contracts/scale-set-session.md](./contracts/scale-set-session.md); [data-model.md](./data-model.md). Tasks keep their number where their subject is the same as in the first plan; "What became of the first plan's tasks" at the end of this file lists every change.
 
-- [ ] T018 Set the release version 0.9.0 in `package.json`; the minimum worker version is unchanged (FR-051)
-- [ ] T019 [P] `shared/grants.ts`: the pure `planGrants` of `data-model.md`; `shared/grants.test.ts`: tables for each acceptance scenario of story 3 and fuzzed properties over 10,000 sequences — never more grants than free slots per host, never above an account's maximum, at most one grant per request, an account with a waiting job is granted no later than the round after it first waits, a set that is not serving gets nothing, deterministic (FR-023 to FR-027, SC-004)
-- [ ] T020 Migration 10 in `src/db/schema.ts` per `data-model.md`; `src/db/schema.test.ts`: a 0.8.1 database with Apps, targets, hosts and runners migrates with every existing row unchanged, every target in `registration` mode; a 0.8.1 server refuses the migrated database (FR-050)
-- [ ] T021 [P] `src/db/scale-sets.ts` and tests: scale sets, job requests with the state machine of `data-model.md` (illegal transitions refused), events; the unique binding of a runner to a request
-- [ ] T022 [P] `tests/integration/worker-wire.test.ts`: the key sets of `poll`, `claim` and `events` bodies are those of 0.8.1; `shared/protocol.ts` unchanged; fails if `WorkerErrorCode` or `PollResponse` gains a member (FR-051, FR-052)
+## Slice B1 — one scale set, one organization, one kind, beside registration, behind a switch
 
-## Phase 6: Story 2 — create a scale set, run a job under its name
+**Can be built now.** Depends on no measurement beyond the reported GO; the stand-in plays both ways a job arrives and every unmeasured behaviour as a setting. **Does not carry real work before T060** (plan.md "The first buildable slice").
 
-- [ ] T023 `src/core/scale-set-guards.ts` and tests: each guard of `contracts/scale-set-session.md` §3 with its sentence and action; group identity through the Actions service against the REST id (FR-030, FR-031)
-- [ ] T024 `src/core/scale-sets.ts`: create for an account and kind — name rules, never adopt, one per served repository for a personal account, kept in step with the served list; remove; recreate; the ceiling of 32 (FR-007 to FR-014)
-- [ ] T025 `src/core/scale-set-session.ts`: the loop of §2 — remembered session closed first, `conflict` retried, poll, record in one transaction, acknowledge after commit, backoff, clean shutdown (FR-015, FR-021, FR-022, FR-037, FR-040)
-- [ ] T026 `record(message)` per §5, idempotent by request id; the repository guard (FR-017, FR-034, FR-042)
-- [ ] T027 `src/core/grant.ts`: apply `planGrants` with both acquire policies; runner row bound to the request in the grant's transaction; host chosen by free slots (FR-016, FR-018, FR-027)
-- [ ] T028 `src/core/claim.ts`: a runner with a scale set runs the guards and the count check, then `generateScaleSetJitConfig`; refusals as "never launched"; everything else as today (FR-019, FR-020)
-- [ ] T029 `tests/integration/scale-sets.test.ts`: an organization scale set and a personal one; a job from grant to cleanup with the unmodified stand-in worker announcing 0.8.0; nothing registered while nothing waits (story 2)
+### Phase 5: Foundational
 
-## Phase 7: Stories 3 and 4 — one pool, fair turns, never a surplus, guards
+- [ ] T054 Merge `main` into this branch (0.9.1, stored-data change 10, the runners table's "For" column, specs 012 and 014); take the next free release and change number for increment B and write them into data-model.md and plan.md; `CLAUDE.md` points at this feature's artifacts; `bun tsc --noEmit && bun test` green; `git diff --stat main -- shared/protocol.ts worker/` empty
+- [ ] T018 The release version; the minimum worker version unchanged (FR-051); the server setting `SCALE_SETS` in `src/config.ts`, off unless `true`, documented in `specs/002-first-arm64-job/contracts/env.md`; a test that with it off no route of this feature answers and no loop starts
+- [ ] T019 [P] `shared/scale-plan.ts`: the pure `planScaleSets` of `data-model.md` with the three offer rules; `shared/scale-plan.test.ts`: tables for each scenario of story 3, and 10,000 fuzzed sequences per rule — starts never above free slots per host, `live + starts ≤ assigned` per set, never above an account's maximum, an owed account started for no later than the round after, a set not serving gets nothing, under `"turns"` no slot offered twice, `capacity ≥ live`, deterministic (FR-019, FR-023 to FR-027, SC-004)
+- [ ] T020 The migration in `src/db/schema.ts` per `data-model.md`; `src/db/schema.test.ts`: a database of the release before it, with Apps, targets, hosts and runners, migrates with every existing row unchanged and every target in `registration`; the older server refuses the migrated database (FR-050)
+- [ ] T021 [P] `src/db/scale-sets.ts` and tests: scale sets, jobs keyed by `(scale set, message job id)` with the state machine of `data-model.md` (illegal transitions refused; `take_backs` raised only by a later assignment), events; no index on a request id
+- [ ] T022 [P] `tests/integration/worker-wire.test.ts`: the key sets of `poll`, `claim` and `events` bodies are those of the release before; `shared/protocol.ts` unchanged; fails if `WorkerErrorCode` or `PollResponse` gains a member (FR-051, FR-052)
+- [ ] T055 [P] `src/github/fake-actions.ts`: settings for what is not measured — the time before each take-back and what follows the third (waits, is assigned again, fails); whether a capacity of 0 holds a job back and whether the totals count it; the delay before a raised capacity is acted on; whether jobs that waited through a gap are assigned when a session opens; a stable or a changing job id across a take-back. Defaults are the reported behaviour where there is a report and are named as assumptions where there is none; tests for each setting
 
-- [ ] T030 `src/core/capacity.ts`, `src/core/reconciler.ts`: free slots for grants over hosts and both ways; drain, holds and maxima apply to scale-set runners as to any (FR-023, FR-028)
-- [ ] T031 Account maximum and pause; `waitingBecause` per scale set (FR-025, FR-029)
-- [ ] T032 Withdrawal of a registered runner with nothing to take after 120 s; never a busy one (FR-033)
-- [ ] T033 Integration tests: story 3's scenarios on two accounts and two hosts with a controllable clock; story 4's scenarios — each guard changed outside, jobs cancelled at each stage, a job from outside the boundary; the count of runners ever registered never exceeds assigned jobs (SC-003 simulated, SC-005, SC-007)
+### Phase 6: A job runs under a scale set's name (stories 2, 4)
 
-## Phase 8: Story 5 — failure and recovery
+- [ ] T023 `src/core/scale-set-guards.ts` and tests: each guard of `contracts/scale-set-session.md` §3 with its sentence and action; group identity through the Actions service against the REST id; a job from outside is recorded and holds the set (FR-030, FR-031, FR-034)
+- [ ] T024 `src/core/scale-sets.ts`: create for an organization target and a kind — name rules, never adopt, one per target and kind, the ceiling of 32; **in B1 a second scale set of a kind that another target already has is refused with the reason** (the offer rule is not decided); remove; recreate (FR-007 to FR-014)
+- [ ] T025 `src/core/scale-set-session.ts`: the loop of §2 — remembered session closed first, `conflict` retried, poll, record in one transaction, acknowledge after commit, **the poll renewed when the capacity changes**, an announced job taken at once, backoff, clean shutdown (FR-015, FR-021, FR-022, FR-037, FR-040)
+- [ ] T026 `record(message)` per §5, idempotent by the message's job id and type; the job's repository, workflow and name onto the runner row at `JobStarted`; never a change of a runner's state (FR-018, FR-022, FR-042)
+- [ ] T027 `src/core/scale-set-plan.ts`: apply `planScaleSets` — runner rows with `scale_set_id` on the chosen hosts, capacities stored and polls renewed; runs when totals arrive, a slot frees, a host changes, a runner ends (FR-016, FR-019, FR-027)
+- [ ] T028 `src/core/claim.ts`: a runner with `scale_set_id` runs the guards and the count, then `generateScaleSetJitConfig`; refusals as "never launched" or `not_needed`; everything else as today (FR-019, FR-020)
+- [ ] T032 Withdrawal of a registered scale-set runner with nothing to take after 120 s, through `removeScaleSetRunner` and never the REST removal; never a busy one (FR-033)
+- [ ] T056 **One owner per fact** (`contracts/scale-set-session.md` §8): `allocate`, the standing minimum and surplus withdrawal skip rows with `scale_set_id`; one count of used slots per host offering; the stray detection matches a scale-set runner by name; `waitingFor` does not count a job that names a scale set; the observer's label classes count a scale set's name as our own; the REST removal is unreachable for such a row. Tests row by row, with the request log (FR-028)
+- [ ] T057 The REST job: `correlate()` given the run id from `JobStarted` for a scale-set runner; `rest_job_id` and the job's address on the job row; the snapshot's "For" for a scale-set runner — while starting the scale set's name, busy the repository, workflow and job name with the run's address, then the job's own (FR-042, FR-044). A test that one job costs one REST request
+- [ ] T058 A target's mode: `registration` ⇄ `beside` in `src/core/targets.ts`; back to `registration` gives the set no new jobs, lets running ones finish, closes the session; the routes of `contracts/operator-api.md` "A target's mode" and "Scale sets", behind `SCALE_SETS` (FR-046, FR-047 in part)
+- [ ] T029 `tests/integration/scale-sets.test.ts`: an organization in `beside`; a job from assignment to cleanup with the unmodified stand-in worker, in both ways a job arrives; nothing registered while nothing is assigned; the target's standing runners, allocation and observer exactly as without the scale set (the request log and the runner rows compared); back to `registration` with a job running (stories 2 and 4)
 
-- [ ] T034 Recovery per §6: `granting` rows re-acquired, acquired jobs without a runner granted again, totals compared with the record and shown (FR-036, FR-039)
-- [ ] T035 `tests/integration/scale-set-recovery.test.ts`: the server killed between every pair of steps from announcement to runner start, and a message delivered twice at each: every job gets exactly one runner (SC-006); one installation refused or rate-limited leaves the other serving (FR-035); an answer the decoder does not know holds only that set (FR-041)
-- [ ] T036 A job that waits with no host: listed with its age and the 24-hour sentence; nothing is cancelled (FR-038)
+### Phase 7: A restart loses nothing (story 5), and what the operator sees
 
-## Phase 9: Story 6 and the dashboard
+- [ ] T034 Recovery per §6: after a restart or a lost session the first totals start `assigned − live`; rows closed as `gone`; a difference shown; a launch not claimed; a host away (FR-036, FR-039)
+- [ ] T035 `tests/integration/scale-set-recovery.test.ts`: the server killed between every two steps from totals to configuration returned, and a message delivered twice at each, in both ways: one runner per assigned job (SC-006); an assignment taken back at each point; a gap with the stand-in set both ways (§9, test 14); one installation refused or rate-limited leaves another target's standing runners untouched (FR-035); an answer the decoder does not know holds only that set (FR-041)
+- [ ] T038a `src/core/snapshot.ts` and `frontend/`: the scale set's line (state, sentence, action, given / running / waiting for a runner, taken back, capacity reported, the `runs-on` line with a copy button, the sentence about what is not visible); the create dialog; the target's mode with the way back; all hidden with `SCALE_SETS` off (FR-012, FR-029)
+- [ ] T059 `docs/scale-sets.md`, first version: what a scale set is, the one-word `runs-on`, "beside", the way back, that a job does not move to a hosted runner by itself, **and each sentence that rests on something not measured marked as such**; `tests/integration/docs.test.ts` asserts those statements
 
-- [ ] T037 `src/core/spend.ts`: per repository, account and total over both tables; incomplete marks (FR-043 to FR-045); the request-budget test shows no run or job listing for a scale-set account (FR-044)
-- [ ] T038 `src/routes/api.ts`: `contracts/operator-api.md` increment B; `src/core/snapshot.ts`: `scaleSets`; route tests including "no route returns a token"
-- [ ] T039 `frontend/`: the scale sets list with state, sentence, action, waiting and why, the `runs-on` line with a copy button; the create dialog; the account's maximum and pause; runner records naming the job
-- [ ] T040 `docs/scale-sets.md` (what a scale set is, the one-word `runs-on`, what waits and why, the 24-hour limit, that a job does not move to a hosted runner by itself, going back to 0.8.x), `docs/operator-guide.md`, `README.md`; `tests/integration/docs.test.ts` asserts those statements
+**Checkpoint B1**: with the switch on, one workflow of one organization runs through a scale set against the stand-in, and every other thing is exactly as before. With the switch off nothing of it runs. Not yet for real work.
 
-## Phase 10: Release
+## Slice B2 — several accounts on the same slots (waits for T060 and the owner's decision 3)
 
-- [ ] T041 Upgrade test: 0.8.1 → 0.9.0 with `FakeGitHub` recording no write; hosts paired; a 0.8.x worker unchanged (FR-050, SC-011 simulated)
-- [ ] T042 `evidence/acceptance-report-b.md` with rows B-01 to B-20, every row LIVE VALIDATION PENDING; the redacted export covers scale sets
+### Phase 8: The remaining measurements, and what they decide
+
+- [ ] T060 **LIVE (owner)**: the whole spike script without `--deciding-only` (about an hour; `--wait-assigned 90` if time allows), per [evidence/spike-runbook.md](./evidence/spike-runbook.md) "The remaining run"; the report scanned and committed; the report of the run of 2026-12-30 committed too if it still exists; the two workflow files removed from the scratch repositories afterwards
+- [ ] T061 Write-back: evidence/README.md rows from the committed report (only then OBSERVED); research.md R24 — L-06, L-08, L-16 as observed, and each sentence of R23 marked "not measured" corrected or confirmed; the default `offer` and the dwell time, put to the owner as decision 3 with the numbers; FR-038's sentence; the stand-in's defaults set to what was observed
+- [ ] T062 `scripts/scale-set-spike.ts`, additions (research.md R19, items 11 and 17), tested against the stand-in: two scale sets of one kind in two runner groups and one job each while the capacity allows one; the capacity lowered under an assigned job; several jobs through a gap of ten minutes; the runner's REST id beside the id from the one-job configuration call
+- [ ] T063 **LIVE (owner)**: the additions of T062, before two accounts share slots for real
+
+### Phase 9: One pool, fair turns (story 3)
+
+- [ ] T030 Lift the refusal of T024; `src/core/capacity.ts`: free slots for scale sets over hosts and both ways; drain, holds and maxima apply to scale-set runners as to any (FR-023, FR-028)
+- [ ] T031 Account maximum and pause; `waitingBecause` per scale set; the setting `scaleSetOffer` and its dwell (FR-024, FR-025, FR-029)
+- [ ] T033 Integration tests: story 3's scenarios on two accounts and two hosts with a controllable clock, under each offer rule; the race for the last slot; story 4's scenarios — each guard changed outside, jobs cancelled at each stage; the count of runners ever registered never exceeds assigned jobs (SC-003 simulated, SC-005, SC-007)
+- [ ] T036 A job assigned that waits: listed with its age, the take-back count and the sentence as T061 worded it; nothing is cancelled (FR-038)
+- [ ] T064 Mode `scale_set`: no standing runner registered for the target, idle ones withdrawn, busy ones finish; back in one action; what changes in workflows shown before confirmation (FR-046 to FR-048)
+
+## Slice B3 — records, guides, release
+
+### Phase 10
+
+- [ ] T037 Spend: a scale-set job counted once — from `job_observations` where the observer has it, else from its own row; incomplete marks (FR-043 to FR-045); the request-budget test shows one REST request per scale-set job beyond what the target cost before
+- [ ] T038 `src/routes/api.ts`: the rest of `contracts/operator-api.md` increment B (jobs, accounts, settings); route tests including "no route returns a token" and "no route takes, refuses or moves a job"
+- [ ] T039 `frontend/`: a scale set's jobs; the account's maximum and pause; the offer setting with what each choice costs
+- [ ] T040 `docs/scale-sets.md` complete (what waits and why, the 24-hour limit, what a take-back is, going back), `docs/operator-guide.md`, `README.md`; `tests/integration/docs.test.ts` asserts those statements
+- [ ] T041 Upgrade test: the release before → this one with `FakeGitHub` recording no write; hosts paired; an older worker unchanged; `SCALE_SETS` off changes nothing (FR-050, SC-011 simulated)
+- [ ] T042 `evidence/acceptance-report-b.md` with rows B-01 to B-22, every row LIVE VALIDATION PENDING; among them: a restart after a gap without a session; two accounts and one slot; a planned stop with jobs waiting; the redacted export covers scale sets
 - [ ] T043 `bun tsc --noEmit && bun test`, `bun scripts/scan-evidence.ts specs/*/evidence`, no inline deferred-work marker; release notes with the downgrade statement
 
-**Checkpoint B**: an account can be served through a scale set; every other account is exactly as in 0.8.x.
+**Checkpoint B**: an organization can be served through a scale set beside or instead of its standing runners; every other place is exactly as before.
 
 ---
 
-# Increment C — moving an account, and acceptance
+# Increment C — what B leaves, and acceptance
 
 ## Phase 11
 
-- [ ] T044 `src/core/account-mode.ts` and tests: the two moves of `data-model.md`, one account at a time, idle registered runners withdrawn, busy ones finish, scale-set runners finish on the way back (FR-046 to FR-048)
-- [ ] T045 Mixed mode on one host offering: `allocate` given the capacity less scale-set runners; a grant may displace a standing idle runner above a registration target's minimum; fuzzed: capacity never exceeded, a standing minimum never taken (FR-049)
-- [ ] T046 Routes and dashboard for the move, with what changes in workflows shown before confirmation
+- [ ] T045 Displacement on one host offering: a start for a scale set may withdraw a standing idle runner above a registration target's minimum; fuzzed: capacity never exceeded, a standing minimum never taken (FR-049)
+- [ ] T065 Personal accounts, **only if L-11 was run and passed**: one scale set per served repository under one name, kept in step with the served list (FR-009)
 - [ ] T047 Integration tests: story 7's scenarios
 - [ ] T048 **LIVE (owner)**: acceptance per `quickstart.md` part C on two accounts and two hosts; `evidence/acceptance-report-b.md` and `-c.md` filled as observed (SC-001 to SC-003, SC-008, SC-010, SC-012)
 - [ ] T049 Correct the product's wording and guides wherever a finding differed; only then change the evidence summary line
@@ -125,36 +148,38 @@
 
 # Deferred — file as issues (FR-060)
 
-- [ ] T053 File the twelve issues of `research.md` R19; link each from the release notes; grep that no inline marker stands in for one
+- [ ] T053 File the issues of `research.md` R19 (seventeen entries; item 10 is done and needs none); link each from the release notes; grep that no inline marker stands in for one
 
-# Revision after the first live run (2026-12-29, research.md R21)
+# What became of the first plan's tasks (re-plan of 2026-12-30)
 
-Increment B's tasks above are **the plan as the readings stood before the run** and are not rewritten here: T017 re-plans them when the rerun's report is in. These are the tasks R21 already changes, so that nobody builds them as written:
-
-| Task | As written | What changes |
-| --- | --- | --- |
-| T012, T014 | "steps 1–20 … in order"; the whole script against the stand-in | Done again as T016a: 18 steps in a new order, both ways a job can arrive. |
-| T009, T010 | The stand-in's queue announces a job, then assigns it when taken | The stand-in also assigns directly, takes back and assigns again; assigning directly is its default, because that is what the live run reported. |
-| T019 | `planGrants`: waiting jobs in, (scale set, request id, host) out; "at most one grant per request" | Inputs and outputs restated: waiting jobs may not be seen, a request id may be 0. Properties to keep: never more than the free slots, never above a maximum, no account passed over, deterministic. "At most one grant per request" becomes "never more runners for a scale set than its assigned jobs". |
-| T020, T021 | Migration 10 with `runners.request_id` and "the unique binding of a runner to a request"; job states `available → granting → acquired` | No unique index on a request id. Job rows keyed by job id; the states gain "assigned without having been announced" and lose `granting` where nothing is taken. |
-| T026 | `record(message)` idempotent by request id; the repository guard refuses to take | Idempotent by job id and message type. The guard cannot refuse an assigned job: no runner, capacity 0, the set held. |
-| T027 | Apply `planGrants` "with both acquire policies" | One policy for an announced job (take it, up to the reported capacity); none for an assigned one. Runner rows per scale set, not per request. |
-| T028 | The count check at claim | Unchanged; it is now the rule that prevents a surplus. |
-| T029, T033 | Integration tests from "grant" to cleanup | Each run in both ways, with the stand-in's `flow`. |
-| T034 | Recovery: "`granting` rows re-acquired, acquired jobs without a runner granted again" | For assigned jobs: runners started up to GitHub's count; nothing re-acquired. |
-| T035 | Killed "between every pair of steps from announcement to runner start" | From **arrival** to runner start, in both ways; plus an assignment taken back at each point. |
-| T036 | A job that waits with no host | Add the take-back count and what L-08 measured. |
-| T042 | Rows B-01 to B-20 | Add a row for a restart after a gap without a session (R19, item 11). |
-
-Unchanged by R21: T018, T022 to T025, T030 to T032, T037 to T041, T043 to T052.
+| First plan | Now |
+| --- | --- |
+| T018 release 0.9.0 | Kept, with the next free number and the `SCALE_SETS` setting. |
+| T019 `shared/grants.ts`, `planGrants`: waiting jobs in, (set, request id, host) out | **Replaced** by `shared/scale-plan.ts`, `planScaleSets`: GitHub's counts in; starts (set, host) and capacities out. Same number. |
+| T020, T021 migration 10; `runners.request_id`; states `available → granting → acquired` | Kept as the migration and the tables of the new data model: jobs keyed by the message's job id, no request binding, no `granting`. |
+| T022 | Unchanged. |
+| T023, T025, T028 | Kept; the guard for a job from outside cannot refuse it; the loop renews a poll when the capacity changes; the count is the rule at claim. |
+| T024 | Organizations only; one per target and kind. Personal accounts: T065, after L-11. |
+| T026 `record` idempotent by request id | By the message's job id and type; never changes a runner's state. |
+| T027 `src/core/grant.ts` with two acquire policies | **Replaced** by `src/core/scale-set-plan.ts`; no acquire policy. Same number. |
+| T029, T033, T035 | Kept, each in both ways a job arrives. |
+| T030, T031, T036 | Moved to slice B2 (they are about several accounts and about numbers not yet measured). |
+| T032 | Kept; through the scale set interface only. |
+| T034 "`granting` rows re-acquired" | Start up to GitHub's count; nothing re-acquired. |
+| T037 to T043 | Kept in slice B3; the dashboard's first part is T038a in B1; spend counts once instead of reading two tables; rows B-01 to B-22. |
+| T044 `src/core/account-mode.ts`, T046 | **Dropped**: a target's mode with "beside" (T058 in B1, T064 in B2) does what they did, per target and without transient modes. |
+| T045, T047 to T049 | Increment C, as before. |
+| New | T054 (merge `main`), T055 (the stand-in's settings), T056 (one owner per fact), T057 (the REST job and the "For" column), T058 (a target's mode), T059 (first guide), T060 to T063 (the remaining run, its write-back, the script's additions and their run), T064 (mode `scale_set`), T065 (personal accounts). |
 
 ## Dependencies
 
 - T004–T007 before T008–T010; T008–T011 before T012–T014; T016 needs T012–T015 and the owner.
-- **Nothing in increment B starts before T017.**
-- T019–T022 are independent of one another. T023–T028 in order. Phase 7 needs phase 6; phase 8 needs phase 7. Phase 9 can run beside phase 8.
+- **Slice B1 starts with T054 and needs nothing live.** T019–T022 and T055 are independent of one another. T023–T028 in order; T032, T056, T057, T058 after T028; T029 last in phase 6. Phase 7 needs phase 6.
+- **Nothing of B1 is switched on for real work before T060.**
+- **Slice B2 needs T060, T061 and the owner's decision 3.** T063 before two accounts share slots for real.
+- Slice B3 needs B2; T040 to T043 last.
 - Increment C needs B released. Increment D is planned with Routing 01.
 
 ## Counts
 
-Increment A: 18 tasks (T001–T017 and T016a), two of them the owner's live run and its write-back. Increment B: 26. Increment C: 6. Increment D: 3. Deferred: 1.
+Increment A: 18 tasks (T001–T017 and T016a); T016, the owner's live run, is open for its second half. Increment B: 38 — slice B1 22 (T054, T018–T022, T055, T023–T029, T032, T056–T058, T034, T035, T038a, T059); slice B2 9 (T060–T064, T030, T031, T033, T036), two of them the owner's; slice B3 7 (T037–T043). Increment C: 5. Increment D: 3. Deferred: 1.

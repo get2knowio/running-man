@@ -1,6 +1,6 @@
 # Research: Take Jobs Through Runner Scale Sets, With No Idle Runners
 
-**Feature**: `011-scale-sets` · **Date**: 2026-12-29 · **Nothing in this document was tried against GitHub.** Every statement about GitHub is marked **CONFIRMED** (read in a primary source, named with file and line) or **UNVERIFIED** (not found in a source; the live check that settles it and the fallback are given). "CONFIRMED" means *confirmed by reading the source*, never *observed*.
+**Feature**: `011-scale-sets` · **Date**: 2026-12-29, revised 2026-12-30 · **Nothing in this document was tried against GitHub by its writers.** Every statement about GitHub is marked **CONFIRMED** (read in a primary source, named with file and line), **UNVERIFIED** (not found in a source; the live check that settles it and the fallback are given) or, since R22, **REPORTED** (told to us by the operator about a live run whose report file we have not read). "CONFIRMED" means *confirmed by reading the source*, never *observed*. R22 lists what the run of 2026-12-30 was reported to show; R23 is increment B re-planned against it.
 
 ## Sources and how far each can be trusted
 
@@ -158,28 +158,28 @@ The Go transport forces HTTP/2 and pings silent connections (`http_client.go:103
 
 | # | Unverified | Live check | If it is otherwise |
 | --- | --- | --- | --- |
-| U1 | An ordinary organization's App with today's permissions may create a scale set | L-01 | The feature stops at the spike; the 0.7.x registration stays. |
+| U1 | An ordinary organization's App with today's permissions may create a scale set | L-01 | The feature stops at the spike; the 0.7.x registration stays. **REPORTED as passing, 2026-12-29 and 2026-12-30 (R22).** |
 | U2 | Admin token lifetime; that reading `exp` is enough | L-02 | Refresh on every `401` as well (built anyway). |
 | U3 | The service accepts requests without Go's exact body and header shapes | L-03 | Send Go's shapes (zero `createdOn`, `RunnerSetting`, JSON User-Agent). |
-| U4 | Magnitude of `runnerRequestId` | L-04 | None needed: lossless handling is built. **R21:** it may be 0 for every directly assigned job; then it identifies nothing, and jobs are known by `jobId`. |
-| U5 | The long poll works from Bun's `fetch` over a reused connection | L-05 | A connection per poll; if that fails too, stop and report: it would be the one thing not doable from this stack. |
+| U4 | Magnitude of `runnerRequestId` | L-04 | None needed: lossless handling is built. **R21:** it may be 0 for every directly assigned job; then it identifies nothing, and jobs are known by `jobId`. **REPORTED 2026-12-30: the request id is 0; run ids have 11 digits (R22).** |
+| U5 | The long poll works from Bun's `fetch` over a reused connection | L-05 | A connection per poll; if that fails too, stop and report: it would be the one thing not doable from this stack. **REPORTED as passing, both runs (R22).** |
 | U6 | `X-ScaleSetMaxCapacity: 0` stops assignment | L-06 | Do not acquire; the gate is acquisition, not the header. **R21: where jobs are assigned directly there is no acquisition and this header is the only gate. If it does not hold a job back, nothing does, and the design of grants has no lever: report and stop.** |
 | U7 | A job left available can be acquired later, and is announced again | L-07 | Acquire everything up to the reported capacity, as ARC does; fairness then orders runner starts only (R12). **R21: the question arises only where a job is announced. L-07 first records which way the job came; assigned directly, it ends "not applicable in this flow".** |
-| U21 | **Which way a job reaches a scale set on github.com: announced, or assigned directly** (R21) | L-07, and the message lines of every step | Both are handled in the spike and are to be handled in increment B. |
+| U21 | **Which way a job reaches a scale set on github.com: announced, or assigned directly** (R21) | L-07, and the message lines of every step | Both are handled in the spike and are to be handled in increment B. **REPORTED 2026-12-30 by message name: assigned directly, on one organization, twice (R22).** |
 | U22 | After some minutes without a session, waiting jobs are assigned when a session opens again (a third party reports they are not, R21) | L-16 in part (3 minutes, one job); a longer check is owed before B is accepted | Restart handling of R16 needs a way to make GitHub look again; none is known. |
 | U8 | Delays and end state of an assigned job with no runner | L-08 | Wording only: the dashboard says what was observed. **R21: more than wording where jobs are assigned directly — it is how long the server has to get a runner up before GitHub takes the job back, and how often it may fail to.** |
 | U9 | Message ids across sessions | L-09 | None: handlers are idempotent. |
 | U10 | `self-hosted`, label subsets, precedence against registered runners | L-10 | Name-only scale sets (the default). |
 | U11 | A personal account's repository can have a scale set | L-11 | Personal accounts stay on registration. |
 | U12 | Actions service group id equals REST group id | L-12 | Map by name; refuse on mismatch (built anyway). |
-| U13 | **The runner group's repository restriction holds for a scale set** | L-13 | Organization scale sets are disabled by one constant; repository-level scale sets only. |
+| U13 | **The runner group's repository restriction holds for a scale set** | L-13 | Organization scale sets are disabled by one constant; repository-level scale sets only. **REPORTED as passing, both runs: one job, three minutes each (R22).** |
 | U14 | Conflict on a second session; how long a dead session blocks | L-14 | Wait and retry every 30 s, shown as "taking over". |
 | U15 | Sessions per process; how polls and configurations are rate-limited | L-15 | Lower the cap; back off per session. |
 | U16 | Job with no listener: queued | L-16 | If it fails instead, Routing 01 becomes urgent and the dashboard warns before a server stop. |
 | U17 | Job naming a deleted scale set: queued then failed | L-17 | Wording in the removal dialog. |
-| U18 | The configuration starts a runner in the unchanged image; one job; then gone | L-18 | A worker change, stated and versioned (none is expected). |
-| U19 | `jobId` in messages is the id the REST API gives a job | L-19 | The record keeps both; the link to the job page is built from the run id. |
-| U20 | Runners of a scale set appear in the REST runner list | L-20 | Not relied on: the Actions service calls are used. |
+| U18 | The configuration starts a runner in the unchanged image; one job; then gone | L-18 | A worker change, stated and versioned (none is expected). **REPORTED as passing, 2026-12-30 (R22).** |
+| U19 | `jobId` in messages is the id the REST API gives a job | L-19 | The record keeps both; the link to the job page is built from the run id. **REPORTED 2026-12-30: it is not; 36 characters. The REST job is found by the runner's name (R23.4).** |
+| U20 | Runners of a scale set appear in the REST runner list | L-20 | Not relied on: the Actions service calls are used. **REPORTED 2026-12-30: they are in the list. What that means for today's machinery is R23.5.** |
 
 ---
 
@@ -205,6 +205,8 @@ Because there is no helper to fall back on, R1 is the contract, and **increment 
 - **Warm runners**: none. A warm runner belongs to one account again.
 
 ## R12 — The grant: what replaces allocation and observation
+
+> **Superseded by R23 (2026-12-30).** Kept as the record of the first design. `planGrants`, "acquire on grant" and the binding of a runner to a request are not built; R23.3 says what is.
 
 For a target in scale-set mode there are no standing runners, so `shared/allocation.ts` (which moves standing runners between targets) and the job observer (which polls for waiting jobs and for what a runner ran) have nothing to do. They **stay, unchanged, for targets still in registration mode**. Replacing them for scale-set targets:
 
@@ -236,6 +238,8 @@ The existing sequence already has the right shape ([RM] `src/core/claim.ts`): th
 
 ## R14 — Data model and migration 10
 
+> **Revised by R23 (2026-12-30).** No `runners.request_id`; the job table is keyed by the message's job id (data-model.md). `main` has since used 0.9.0, 0.9.1 and stored-data change 10 for other features: increment B takes **the next free release and change number when it starts**, after `main` is merged into this branch.
+
 New: `scale_sets`, `scale_set_jobs`, `scale_set_events`; `targets.mode`; `runners.scale_set_id` and `runners.request_id` (data-model.md). Nothing existing is rewritten: every target starts in `registration` mode and the upgrade writes nothing to GitHub. **Downgrade guard**: schema 10 cannot be opened by 0.8.x ([RM] `src/db/schema.ts`, `DatabaseNewerError`). Going back to 0.8.x means restoring the copy of the data directory taken before the upgrade; scale sets created meanwhile stay at GitHub and are listed in the upgrade notes with how to delete them. The spike (increment A) adds **no** migration, so trying it costs no downgrade.
 
 ## R15 — Budget
@@ -243,6 +247,8 @@ New: `scale_sets`, `scale_set_jobs`, `scale_set_events`; `targets.mode`; `runner
 Per scale set: one open long poll (about 1.2 requests a minute when idle, on the Actions service); one credential exchange per admin-token lifetime, shared by all scale sets of a place (two REST requests); one group read per 60 s per organization, as today; one configuration per job. With the ceiling of 16 targets and up to 4 kinds the design caps at 32 sessions. The REST cost of a scale-set account is **lower** than a registration account's: no run and job listings, no runner listings.
 
 ## R16 — Restart and crash recovery
+
+> **Revised by R23.9 (2026-12-30).** Nothing is acquired again and no runner is tied to a request id; after any restart, runners are started up to GitHub's count.
 
 - **Session ownership**: the session id is remembered (it is an identifier; deleting it needs the admin token). On a clean stop the session is deleted. On start, a remembered session is deleted first, then a new one is created; `409` is retried every 30 s and shown as "taking over".
 - **R21:** "acquired again" below applies to an announced job only. For a directly assigned job there is nothing to acquire: after a restart the totals say how many jobs are assigned and runners are started for those that have none. A third party reports that jobs which waited through a gap without a session are not assigned when one opens again (R21, U22).
@@ -342,6 +348,189 @@ Stated plainly: **the design's central mechanism, "take a job only when a slot i
 
 Requirement by requirement: spec.md "Revision after the first live run"; task by task: tasks.md "Revision after the first live run".
 
+## R22 — The second live run against the readings (2026-12-30)
+
+**What this rests on.** The operator's account of one run with `--deciding-only` ([evidence/spike-run-2026-12-30.md](./evidence/spike-run-2026-12-30.md)). **REPORTED by the operator, not verified by us**: the run's report file is not in this repository. In this document a statement about GitHub is now one of four things: **CONFIRMED** (read in a source), **REPORTED** (told to us by the operator about a live run, with the date), **UNVERIFIED** (neither), or, once a report file is committed and read, OBSERVED. Nothing here is OBSERVED yet.
+
+| Reading | Was | Now |
+| --- | --- | --- |
+| U1, U5, U13, U18 — the four deciding: an App may create a scale set in a runner group; the long poll works from Bun; the group's restriction holds; the stock image runs one job from a one-job configuration | UNVERIFIED | **REPORTED as passing, 2026-12-30** (U1, U5, U13 also on 2026-12-29). U13 rests on one job and three minutes each time. |
+| U21 — which way a job arrives | inferred from lengths | **REPORTED 2026-12-30 by message name**: `JobAssigned` first, no `JobAvailable`, 0 acquire calls. Two runs, one organization. That it is always so is still not established; both ways stay handled. |
+| U4 — id magnitudes | UNVERIFIED | **REPORTED**: request id **0** on the directly assigned job; run id of 11 digits. Message ids not reported. Whether `JobStarted` and `JobCompleted` carry 0 too: not reported. |
+| U19 — the message's job id against REST | UNVERIFIED | **REPORTED: not the same.** The message's `jobId` is a string of 36 characters; the REST job id is a number. A message cannot be joined to a REST job by id. |
+| U20 — the runner in the REST list | UNVERIFIED, "not relied on" | **REPORTED: it is there.** So everything that lists runners through REST today sees a scale set's runner. Whether the two ids agree: not reported. |
+| R8 — launch | read from the example | **REPORTED**: the job started 10 seconds after it was assigned, on a runner a script started in the stock image. |
+| U6, U7 (the rest), U8, U9, U10, U11, U14 (in full), U15, U16, U17, U22 | UNVERIFIED | **UNVERIFIED still: not run.** |
+
+**What stands of R21.** All of "CONFIRMED by source". Of "only consistent with…": direct assignment and the request id 0 are now REPORTED for our own account as well; the rest (capacity 0 hides a job, the stall after a gap) is as it was. Consequence 1 to 8 of R21 are no longer "to be confirmed by the rerun" as far as they follow from direct assignment; R23 builds on them.
+
+**Two corrections to earlier sentences.**
+
+- R9, U20 said "Not relied on: the Actions service calls are used." With the runner in the REST list, the question is not whether we rely on it but **what of today's machinery acts on it without being asked** (R23.5).
+- R9, U19 said "The record keeps both; the link to the job page is built from the run id." A link to the *run* can be built from the run id; the REST *job* must be found another way (R23.4).
+
+## R23 — Increment B re-planned (2026-12-30, task T017)
+
+Written against R21 and R22. **Everything that depends on a number nobody has measured says so, with the check.** The owner's standing decisions are kept: the calls are made by the server itself, long-lived credentials stay on the server, the one-job configuration is never stored or logged, the server never talks to a container engine.
+
+### R23.1 The mechanism, in five sentences
+
+1. GitHub **assigns** jobs to a scale set; the server is not asked and takes nothing.
+2. The only thing the server says to GitHub about how many jobs a scale set may be given is **the capacity on each poll**.
+3. The server starts runners **from the totals**: for each scale set, as many as GitHub counts as assigned less those it already has, as GitHub's own listener does (R21, 1).
+4. A runner belongs to its **scale set**, not to a job; GitHub gives it one, and `JobStarted` says which.
+5. An announced job (`JobAvailable`), should one ever come, is taken at once up to the reported capacity and from then on is an assigned job like any other. "Take a job only when a slot is free" is **dropped**.
+
+Words used from here on, per scale set: **assigned** = GitHub's `totalAssignedJobs` (waiting for a runner or running); **live** = its runner rows that are not ended; **owed** = assigned − live, never below 0: jobs GitHub has given us that have no runner yet; **offer** = how many free slots the scale set is told it may use; **capacity** = what is sent with the poll.
+
+### R23.2 One scale set per what
+
+**One scale set per place and kind**, as R11: an organization's runner group × one offering kind; for a personal account one repository × one kind. Not one per label set, not one for several kinds.
+
+- *Why per kind*: with direct assignment the only thing that tells the server what a job needs is **which scale set it was assigned to**. A scale set serving two kinds would get jobs the server cannot tell apart.
+- *Why per place and not shared by accounts*: a scale set lives in one runner group of one account and is listened to with that account's App. There is no scale set across accounts. "One pool" is made by the server giving capacity to several scale sets from the same slots.
+- *Labels*: the name only, until L-10 is run. "Kind × labels" is therefore just "kind" in this release.
+- *Personal accounts*: not in increment B until L-11 is run (an optional check, not run). They stay on registration, which is kept.
+- *How many*: organizations × kinds, at most 32. A home fleet with two organizations and two kinds holds four sessions.
+
+### R23.3 Starting runners, and the capacity to report
+
+Both come from one pure function, `planScaleSets` (`shared/scale-plan.ts`, replacing the `planGrants` of R12), called per kind whenever totals change, a slot frees, a host changes or a runner ends.
+
+**Starts.** While a slot of the kind is free and some serving scale set is owed a runner: one start per account per round; accounts in the order of how long they have been owed (the assignment time of the oldest job assigned and not started, from its `JobAssigned`; where no message was seen, the time the totals first showed it); ties to the account least recently started for, then a stable order. An account's maximum is respected. The host is the one with the most free slots of the kind. **Never more live runners for a scale set than its assigned jobs** — the count, FR-019 — and checked again at claim.
+
+**Capacity.** `capacity = max(live, assigned) + offer` for a scale set that may be given jobs, capped by the account's maximum; `live` for one that may not (held, paused, being removed, no host of its kind in contact) — which is 0 when nothing of it runs. Never below `live`: what telling GitHub a number below the running jobs does is unmeasured and there is no reason to find out in production.
+
+**A change of capacity reaches GitHub only with a poll.** A poll is held up to about 50 seconds. So when a scale set's capacity changes, its loop ends the held poll and polls again with the new number. An answer lost that way is delivered again (R1.3). How quickly GitHub acts on the new number is part of L-06.
+
+**Offer — the open decision.** With one scale set of a kind there is nothing to decide: `offer` = the free slots. With several accounts' scale sets on the same slots:
+
+| | (a) To all at once | (b) In turns | (c) **Recommended: (a) while slots are free, (b) once the pool has been full** |
+| --- | --- | --- | --- |
+| Rule | Every serving scale set of the kind is offered every free slot. | Each free slot is offered to one scale set at a time, the least recently served first; if nothing is assigned within a dwell time *D*, the offer passes to the next. | While no scale set is owed and the pool has not just been full: (a). From the moment the pool is full or a scale set is owed with no slot: every freed slot goes first to an owed scale set (a start, in the order above), otherwise it is offered in turns as (b). Back to (a) after one whole round of turns in which nobody used a slot. |
+| A slot idles | Never. | Up to *D* for each other account that has nothing to run, every time a slot frees: with *k* accounts, up to (*k*−1) × *D*. | Only while the pool is contended, as (b). |
+| A job assigned with no slot | Whenever two accounts have jobs waiting and a slot frees: up to *k*−1 jobs per freed slot. Each then waits, **assigned, with GitHub's take-back running**, for the next slots; they are served first and in turn. | Never by our doing (only when a host disappears between assignment and start). | Only in the short race when two accounts' jobs arrive for the last free slots within one poll's time. Such a job is owed and gets the next slot. |
+| What a job taken back costs its user | **Not measured (L-08).** Known: GitHub cancels the assignment and assigns the job again, "up to 3 times with incremental delays" (R2). By the operator's reading of the run of 2026-12-29, more than once within about ten minutes; no times were reported. Not known: the delays, whether a slot that frees during a delay can be used for that job, and **what happens after the third time**. One third-party report has jobs failing after about 23 hours with "not acquired … even after multiple attempts" (R21). If the third time ends in a stall, a job that waited behind three ten-minute jobs of another account may hang until somebody else's job stirs the queue. | Nothing. | At most one take-back, and only for a job caught in the race. |
+| What the wait costs otherwise | Nothing beyond waiting for a slot. | (*k*−1) × (*D* + the time GitHub takes to act on a capacity raised from 0, **L-06**) in the worst case, before a job that was waiting unseen is assigned. With three accounts and *D* = 20 s, about a minute. | As (a) when there is room; as (b) when there is not. |
+| Fair turns | Yes, by the order of starts among owed scale sets. The waiting is seen. | Yes, by the order of offers. The waiting of others is not seen. | Yes, both ways. |
+| Simplicity | The simplest: no dwell, no mode. | A dwell timer and a turn order. | Both, plus the switch between them. |
+
+**The recommendation is (c), and it is provisional.** It never exposes a user's job to GitHub's take-back for longer than a slot takes to free, and it pays for that with idle seconds only while several accounts compete. **It needs two numbers before it is built as the default:**
+
+- **L-06**: that a capacity of 0 holds a job back at all, and how long GitHub takes to assign a job that was already waiting once the capacity goes from 0 to 1. If that takes minutes, or needs something else to happen in the organization, **turns do not work and (a) is the only choice**. If 0 does not hold a job back, capacity is no lever, every waiting job of every account is assigned at once, and the server can order starts but cannot keep any job from the take-back: report and decide again.
+- **L-08**: the take-back times and what follows the third. If a job taken back is simply assigned again whenever there is room, with no end state worse than waiting, **(a) is good enough and simpler**, and should be chosen.
+
+`planScaleSets` takes the policy as an input (`"all" | "turns" | "all_then_turns"`), all three are fuzz-tested, and the first slice (R23.9) has one scale set and never reaches the question.
+
+### R23.4 Which job is which: the key of a job record, and the link to REST
+
+Three ids are in play: the message's `jobId` (36 characters, REPORTED not to be the REST id), the message's `runnerRequestId` (REPORTED as 0), and the REST job id (a number, in no message).
+
+- **The job record is keyed by scale set and the message's `jobId`.** It is the one id every message of a job carries. The request id is stored as received and identifies nothing. *Assumed, to be seen in the L-08 part of the remaining run* (the spike numbers jobs by this id, so a job that is taken back and assigned again shows as the same number if the id is stable): that the `jobId` stays the same through a take-back. If it does not, the record's take-back count is wrong and nothing else is; the fallback is to join attempts by run id and job display name for display only.
+- **The REST job is found by the runner's name, with the run id from the message as the hint: the existing `correlate()`.** `findJobsForRunners(place, [runner name], [run id])` asks GitHub for the jobs of that one run and takes the job whose `runner_name` is ours: **one REST request per job**, and it returns the REST job id, the job's address and its conclusion. This is the path that fills the dashboard's job row today, unchanged.
+- **Why not run id + job name.** The job's display name is not a key: two legs of a matrix or a called workflow can show the same name, and a re-run keeps the run id. A runner's name is invented by the server, is unique, and an ephemeral runner runs exactly one job, so runner ↔ job is one to one. Run id + display name still needs the same REST request to reach the REST job id. It is kept for **display** only.
+- **What needs no REST at all**: the runner table's "For" column (main, 0.9.0) needs the repository, the workflow and an address. `JobStarted` carries the owner and repository, `jobWorkflowRef`, the job's display name (which the job observer does not keep) and the run id; the address of the *run* is built from them. So "For" is filled the moment the job starts, from the message, and the link is refined to the job's own page when `correlate()` has answered.
+- **Why keep the REST join at all**: (1) the job's own page and its conclusion when the server was down while the job ended and the message is gone ("end not reported", FR-045, then has a second source); (2) **not counting a job twice** where the job observer also sees it (R23.5); (3) the cloud view and spend keep working on one kind of job id.
+- Run ids of 11 digits are far inside what a number holds exactly; R19 item 9 stays filed and is not urgent.
+
+### R23.5 The runner is in the REST list: what still sees it, and what must not handle it twice
+
+Because a scale set's runner is an ordinary entry in the organization's runner list (REPORTED), today's machinery sees it **without being changed**. That is mostly a gift. One owner per fact:
+
+| Today's part | Sees a scale-set runner | Rule in increment B |
+| --- | --- | --- |
+| Reconciler: the runner's life (`starting`, `online`, `busy`, ended), from the host's reports and the place's REST listing | Yes. Its row is in `runners` with `scale_set_id`; the listing has it by name, and by id if the ids agree. | **Stays the only owner of a runner's state.** A message never changes a runner's state. `JobStarted` and `JobCompleted` write the job record and the runner's job fields, nothing else. |
+| Stray detection: a registration with a name like ours and no record ("unrecognised") | Yes. | The runner row is written **before** the one-job configuration is asked for (it is, at the start), so the registration always has an owner. Matching is by name until it is known that the id from the one-job configuration call is the REST id; then by id as today. |
+| Withdrawal and retire: removing a registration through REST | Would try. | **A scale-set runner's registration is removed through the Actions service only** (`removeScaleSetRunner`; GitHub refuses while a job runs). The REST removal is never called for a row with `scale_set_id`. Exactly one path. Removing an idle scale-set registration live is step 16 of the spike: not run. |
+| `registration_gone`: ending a runner GitHub no longer lists | Yes, and correct: an ephemeral runner leaves the list when its job ends. | Unchanged. `JobCompleted` does **not** end the runner; the host's `container_exited` and the listing do, as today. |
+| Allocation (`allocate`, the standing minimum, surplus withdrawal, withdrawing idle runners of a host out of contact) | Would count it as a standing runner of the target and might withdraw it as surplus while it waits for its job. | **Skips every row with `scale_set_id`**: not counted toward a target's minimum, never surplus. Its slot is counted as used in the offering's allowance, once. An idle scale-set runner is withdrawn only by the rule of FR-033. |
+| Job observer (run and job listings, per repository) | Sees the job, with `runs-on: <name>`, and attributes it to our runner by the runner id. | Kept running in increment B (R23.7). **Spend counts a job once**: where the observer runs for a repository its record is the one that is summed, and the scale-set record adds only what the observer lacks. Labels: a scale set's name is one of "our own" labels, so the job is not shown as asking for something nobody serves. |
+| Demand (`waitingFor`: waiting jobs that a host's labels could serve) | Sees the waiting job; no host carries the scale set's name as a label. | **Not counted as demand for standing runners.** A waiting scale-set job must not cause a standing runner to be registered. |
+| Drain, holds, capacity, recovery of a host | Yes. | Unchanged, counted over both ways. |
+| `correlate()` | Yes. | Used as it is (R23.4), given the run id from `JobStarted`. |
+
+**What changes for the reconciler's cost**: it lists a place every 5 seconds while a runner with a GitHub id is active there. With standing runners that is always; with a scale set it is only while a job's runner lives. Not listing at all for scale-set runners (their start and end are in the messages and the host's reports) and sweeping for strays every few minutes instead is a later saving, filed as an issue (R19).
+
+### R23.6 What replaces pre-registered idle runners — and the owner's "small standing minimum"
+
+The owner chose, for the allocation of 0.7.0: "By demand, with a small standing minimum". Under scale sets **nothing is registered until a job is assigned**, so a job's wait is: GitHub assigning it (not measured), plus the launch — the server noticing (the poll answers at once), the host being told on its next poll, its measurement and claim, the one-job configuration, the container or sandbox starting, the runner connecting. REPORTED on 2026-12-30: **10 seconds** from assigned to started for a container started by a script. A kind that clones or boots a machine takes as long as the clone and boot take; nobody has timed that against GitHub's take-back.
+
+Is a standing minimum possible? Three forms:
+
+| Form | Possible | What it costs | Judgement |
+| --- | --- | --- | --- |
+| **A registered, idle runner of a scale set** — GitHub's own listener does this ("minimum runners": it keeps `minimum + assigned` runners, R21, 1) | Yes by the source. A one-job configuration can be asked for with no job assigned (the spike's step 16 does; not run live). How long an unused one stays valid is not known. | The slot belongs to **one account** again while it idles — the thing this feature removes. An idle registration is visible at GitHub (SC-002 no longer holds for that scale set). FR-033 (withdraw an idle runner after two minutes) needs an exception. | **Not built.** It is the old model inside the new one. It could be offered later per scale set ("keep one ready") for an account that wants no start-up wait and accepts the slot. |
+| **A warm, unregistered sandbox**: a container or machine started and waiting, given its one-job configuration when a job is assigned | In principle. It belongs to no account, so it does not break the pool. | **A worker change**: today the configuration enters with the container's start, in its environment. Handing it to something already running is a new step on the host, and FR-051 freezes the worker interface for this feature. For a container it would save a second or two of ten. | **Not built for containers.** For a kind whose start is long (a cloned machine), it is the right form, and it is the worker's own business; filed as an issue, to be decided when the start time of such a kind has been measured against L-08. |
+| **None** | Yes. | Every job waits the launch time. | **The design's default.** |
+
+**So: by demand only, with no standing minimum, for scale-set targets.** This revises the owner's earlier choice for those targets and is therefore an owner decision (plan.md). Registration targets keep their standing minimum exactly as today. What would overturn it: L-08 showing GitHub takes a job back sooner than a host can have a runner up — then every job would lose one of its three assignments to the launch, and one of the first two forms becomes necessary for that kind.
+
+### R23.7 From today's polling to scale sets: per target, and back
+
+The switch is **per target** (an organization with its runner group), not per account, and has three positions:
+
+| Position | Scale set | Standing runners, allocation, observer for the target | For |
+| --- | --- | --- | --- |
+| `registration` (default; every target after an upgrade) | none listens | as today | — |
+| `beside` | exists and listens; is given the free slots of its kind | **as today, untouched** | trying a scale set on one workflow while every other workflow keeps its `runs-on`; the first slice is this |
+| `scale_set` | exists and listens | no standing runner is registered for the target; idle ones are withdrawn, busy ones finish; the observer keeps running | after the workflows have been changed |
+
+- **Forward**: `registration` → `beside` (create the scale set; nothing else changes) → change `runs-on` in one workflow to the scale set's name and watch it → change the others → `scale_set`. Where a repository already takes its `runs-on` from the cloud switch's variable, changing the variable's own-runners value moves all its workflows at once and back again (T050, brought forward as an option).
+- **Back**: from either position to `registration` in one action: the scale set is given no new jobs, running jobs finish, the session is closed, standing runners are registered again. The scale set stays at GitHub until removed, and **jobs still naming it wait**; the dashboard says how many and says so before the action.
+- **This replaces FR-046's "never both"** and increment C's two transient modes: `beside` is a position one may stay in. A slot is never counted twice; that is what the rule of R23.5 for allocation ensures.
+- **The upgrade** leaves every target in `registration` and writes nothing to GitHub, as before. A server-wide setting (`SCALE_SETS`, off unless set) keeps the routes, the loops and the dashboard's section away entirely until the owner turns it on.
+
+### R23.8 What the server asks of GitHub less often
+
+**Estimates from reading the code** (`TICK_MS` 5 s, the observer's 60 s and 5 minutes, the group watch's 60 s, on this branch and on `main`), for an hour in which no job runs. **Not measured**; SC-012 measures it in acceptance. REST requests against the installation's allowance (5,000 an hour at least):
+
+| Per hour, idle | Today (registration, a standing runner in each place) | Scale set, as increment B builds it | Later (issues) |
+| --- | --- | --- | --- |
+| Runner listing | 720 per place, as long as a registered runner exists there | **0** while no job runs; 720 × the part of the hour in which a scale-set runner is alive | about 12 (a sweep for strays every 5 minutes) |
+| Runner group watch (an organization) | about 180 | about 180 (the same reads; they are the guards) | — |
+| Job observer, per installation | about 130, however many repositories (each is looked at less often) | about 130 (kept) | 0 if the owner turns it off for scale-set targets |
+| Credential exchange | — | 2 to 3 per admin-token lifetime (lifetime not known to us) | — |
+| **One organization, 1 repository** | **about 1,030** | **about 310** | about 200 |
+| **One organization, 3 repositories** | about 1,030 (one group, one listing) | about 310 | about 200 |
+| **One organization, 10 repositories** | about 1,030 | about 310 | about 200 |
+| Personal account, 1 / 3 / 10 repositories, each its own place | about 850 / 2,300 / 7,300 — the last is more than an installation has | not in increment B (L-11) | — |
+
+Per job: one one-job configuration (today a REST request; for a scale set a request to the Actions service) and one correlation request (R23.4), as today when the run id is known.
+
+**Beside REST**: one long poll per scale set, about 72 an hour when idle, plus one acknowledgement per message, to the Actions service. Whether those count against the REST allowance or have a limit of their own is L-15: not run or not reported.
+
+**In words**: within one organization the saving is the five-second runner listing, about two thirds of the idle requests, and it does not grow with repositories because an organization is already one place. The larger saving of this feature is not requests: it is that no slot is held by an idle runner of one account.
+
+### R23.9 Failure modes
+
+| What happens | What GitHub does (how sure) | What the server does | Shown |
+| --- | --- | --- | --- |
+| **The session is lost** (network, an error, the queue token refused) | Runners that are running are unaffected. Jobs assigned meanwhile: not known whether their messages are kept for a new session (L-09). | Backoff; after three failures in a row the session is closed by its remembered id and opened again. The first totals of the new session are the truth: runners are started up to `assigned − live`. Nothing is taken again, nothing is acquired. | "connecting", since when. |
+| **Nobody listened for a while** (server down, a long outage) | A job queued meanwhile stays queued (expected; **L-16 not run**). A third party reports such jobs are **not** assigned when a session opens again until something else happens in the organization, and failed after about 23 hours (R21, U22). | As above. Nothing known makes GitHub look again. A check of its own is owed (R19 item 11); until it is run, the dashboard warns before a planned stop when jobs wait, and the acceptance run has a row for it. | "N jobs may have waited while the server was away" when the totals differ from the record. |
+| **An assigned job gets no runner for 24 hours** | "After 24 hours the Actions Service unassigns the job" and a self-hosted job that waits 24 hours is cancelled (CONFIRMED by source). Before that: taken back and assigned again, up to three times (L-08 not run). | Never cancels a job. Starts a runner whenever a slot of the kind is free. | The job with its age, how often GitHub has taken it back, and the sentence about 24 hours. |
+| **The server restarts while a job runs** | Nothing. The runner is on its host. | Runner rows are in the database; hosts reconcile as today. The session is taken over (remembered id closed first; `conflict` retried every 30 s). `JobCompleted` for a job that ended meanwhile may be lost: the runner's end comes from the host and the listing as today, and the job's conclusion from `correlate()` (R23.4); if neither, "end not reported". | "taking over" if GitHub still holds the old session. |
+| **The server is killed between "totals went up" and "runner row written"** | The job stays assigned. | On start the totals say `assigned`, the database says `live`: the difference is started. No state "half taken" exists any more. | — |
+| **The host goes silent after it was told to start** (before its claim) | The job stays assigned; the take-back clock runs. | The existing rule: a launch not claimed within 2 minutes is failed as never launched. The scale set is owed again and the next free slot of the kind, on any host, gets the start. Nothing was registered. | The job as "assigned, waiting for a runner". |
+| **The host goes silent after its claim** (a runner may be registered, a job may have begun) | If the job began, it runs or is lost with the host, as for any self-hosted runner. | As 0.8.x: nothing is re-run by Running Man. If no `JobStarted` came and the host stays out of contact past the existing limit, the row is ended, the scale set is owed again and a runner is started elsewhere. If the first runner then appears after all there is one runner too many for a while: it is withdrawn after two minutes idle (FR-033), or takes the scale set's next job. | The host as out of contact, as today. |
+| **A job was assigned and then cancelled by its user** | `JobCompleted` with `canceled`, the totals drop. | A launch not yet claimed is refused at claim by the count. A runner already registered idles and is withdrawn after two minutes. | — |
+| **Two accounts' jobs assigned for one slot** (the race of R23.3) | The second waits assigned. | It is owed; it gets the next slot before anything is offered to anybody. | "assigned, waiting for a free slot", with the take-back count. |
+| **A job from outside the served repositories is assigned** | Should not happen (L-13 REPORTED as passing). | No runner is started for the scale set, it is held and reports no more than what runs. It cannot be refused. | "A job from outside the boundary reached this scale set." |
+| **An answer this release does not understand** | — | That scale set is held; no other is touched; the target can go back to `registration` in one action. | The sentence of FR-041. |
+
+### R23.10 What the dashboard shows
+
+- **Scale sets**, one line each: the account and kind; the name with **the `runs-on` line to copy**; its state in one sentence with one action; **"GitHub has given it N jobs: R running, W waiting for a runner"** with the age of the oldest and why it waits (no free slot, the account's maximum, no host of this kind in contact, paused, held); how often GitHub has taken a waiting job back; the capacity it is reporting now; listening since.
+- **What it cannot show, said plainly**: jobs that wait at GitHub and have not been given to the scale set are not visible to the server. While the pool is full the line reads "more jobs may be waiting at GitHub; they are not shown to us until a slot is free". If L-06 shows the totals do count them, the sentence goes.
+- **Runners**: scale-set runners are in the runners table like any other. The "For" column says, for one that is starting, the scale set's name (quietly); for a busy one, the repository, workflow and job from `JobStarted`, linked to the run, and to the job once it is found.
+- **A scale set's jobs**: repository, workflow, job, assigned, started, finished, result, runner, host, taken back how often.
+- **The target**: its position (`registration`, `beside`, `scale_set`), both `runs-on` lines and which are live, and the way back.
+- **Hosts**: runners per offering, by way.
+- **Spend**: unchanged in increment B; it comes from the observer and the billing readings as today.
+
+### R23.11 What can be built now, and what waits for the remaining run
+
+See plan.md "What the remaining live run must answer" for the ranking and "The first buildable slice".
+
 ## R19 — Deferred, to be filed as issues (never as inline markers)
 
 1. Public repositories through a scale set with a per-job check (issue #26 stands; add what R2 showed: messages do not say who triggered a run).
@@ -353,6 +542,11 @@ Requirement by requirement: spec.md "Revision after the first live run"; task by
 7. Routing 01 re-scoped per R17.
 8. **Scrub: a bare JSON Web Token and the `RemoteAuth` scheme.** `shared/scrub.ts` should mask a three-part token whole and treat `RemoteAuth <token>` as it treats `Bearer <token>` (found in increment A, R20). Belongs to increment B, where the server first holds such tokens.
 9. **Run ids above 2^53 in `listRunJobs`.** The REST call takes a JavaScript number; if L-04 shows run ids that large, the comparison of L-19 and any later use needs a string form.
-10. **Increment B's grant re-planned around the reported capacity** (R21, consequences 1 to 4): what `planGrants` takes in and gives out when waiting jobs are not seen; how one free slot is offered to several accounts; the job record keyed by `jobId`; no unique binding of a runner to a request id. Done in T017 after the rerun; listed here so that it is not lost if the rerun is delayed.
+10. ~~Increment B's grant re-planned around the reported capacity~~ Done on 2026-12-30 as R23; no issue needed.
 11. **A live check of a restart after a gap without a session** (R21, U22): several jobs queued while nobody listens for ten minutes or more, then a session opened; are they assigned without anything else happening in the organization. Not in the spike (its L-16 waits three minutes with one job).
 12. **Read the maintainers' answers under `actions/scaleset` issues 75, 107, 133 and 162** (R21): they could not be fetched when R21 was written, and may confirm or correct what is marked as third-party report.
+13. **A warm, unregistered sandbox for kinds that start slowly** (R23.6): the host keeps one started and hands it the one-job configuration when a job is assigned. A worker change of its own; decided when such a kind's start time has been measured against L-08.
+14. **"Keep one ready" per scale set** (R23.6): a registered idle runner, as GitHub's own listener's minimum. Only if the owner asks for it.
+15. **No REST runner listing for scale-set runners** (R23.5, R23.8): their start and end come from messages and host reports; a sweep for strays every few minutes instead of a listing every five seconds while a job runs.
+16. **The job observer for scale-set targets** (R23.5, R23.8): whether it can be turned off for a target in `scale_set`, and what the cloud view and spend then read instead.
+17. **Checks the spike does not make** (R23.3, R23.5): two scale sets of one kind competing for one slot; lowering the capacity while a job is assigned and has no runner; whether the runner id from the one-job configuration call is the REST runner id; how long an unused one-job configuration stays valid. With item 11, these are the additions to `scripts/scale-set-spike.ts` before increment B is accepted for several accounts.
