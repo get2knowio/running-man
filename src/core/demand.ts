@@ -8,6 +8,7 @@ import { queuedJobs } from "../db/jobs";
 import { listActiveRunners, type Runner } from "../db/runners";
 import { listRepositories, type Target } from "../db/targets";
 import type { Core } from "./context";
+import { scaleSetLabelSets } from "./scale-sets";
 
 /** A job that has waited longer than this is not waited for: its record is stale, or nothing here will ever take it. */
 export const WAITING_HORIZON_MS = 6 * 60 * 60_000;
@@ -40,13 +41,17 @@ export interface Waiting {
 export function waitingFor(core: Core, target: Target, host: Pick<Host, "id" | "deploymentLabel" | "extraLabels">, offering: string, active: Runner[] = listActiveRunners(core.db)): Waiting {
   const now = core.clock.now();
   const labels = labelsOf(offering, host.deploymentLabel, host.extraLabels);
+  // A job that names a scale set is GitHub's to assign to it: no standing runner is moved or started for it (011).
+  const scaleSetNames = new Set(scaleSetLabelSets(core).map(([name]) => name!.toLowerCase()));
+  const forScaleSet = (job: { labels: string[] }) => scaleSetNames.size > 0 && job.labels.some((label) => scaleSetNames.has(label.toLowerCase()));
   const jobs = listRepositories(core.db, target.id)
     .flatMap((repo) => queuedJobs(core.db, repo.repoId))
-    .filter((job) => now - job.createdAt <= WAITING_HORIZON_MS && canServe(labels, job.labels))
+    .filter((job) => now - job.createdAt <= WAITING_HORIZON_MS && canServe(labels, job.labels) && !forScaleSet(job))
     .sort((a, b) => a.createdAt - b.createdAt || a.jobId - b.jobId);
   // Idle runners of the target elsewhere each stand by for one of them, the oldest first.
   const elsewhere = active.filter(
-    (runner) => runner.targetId === target.id && (runner.hostId !== host.id || runner.offering !== offering) && runner.state === "waiting" && runner.retireRequestedAt === null && runner.stopRequestedAt === null
+    // A scale set's runner stands by for its own job and for no other.
+    (runner) => runner.scaleSetId === null && runner.targetId === target.id && (runner.hostId !== host.id || runner.offering !== offering) && runner.state === "waiting" && runner.retireRequestedAt === null && runner.stopRequestedAt === null
   );
   const uncovered = [...jobs];
   for (const runner of elsewhere) {

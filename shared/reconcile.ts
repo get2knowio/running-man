@@ -12,6 +12,8 @@ export interface RunnerRecordView {
   name: string;
   hostId: string;
   githubRunnerId: number | null;
+  /** Started for a scale set (011): in the listing it is found by its name. */
+  scaleSet?: boolean;
   /** Launched for the repository that was listed. GitHub's runner ids mean nothing outside theirs. */
   inListedRepo: boolean;
   /** The launch ticket was claimed, so GitHub may have registered the name. */
@@ -40,13 +42,15 @@ export interface Registration {
 const ended = (record: RunnerRecordView) => record.state === "finished" || record.state === "failed";
 
 /** G1 and G2: the record that owns this registration, or null. `records` are those of the repository listed. */
-export function ownsRegistration<T extends Pick<RunnerRecordView, "name" | "githubRunnerId" | "claimed">>(
+export function ownsRegistration<T extends Pick<RunnerRecordView, "name" | "githubRunnerId" | "claimed"> & { scaleSet?: boolean }>(
   entry: Registration,
   records: T[]
 ): T | null {
   return (
     records.find((record) => record.githubRunnerId === entry.id) ??
     records.find((record) => record.githubRunnerId === null && record.claimed && record.name === entry.name) ??
+    // A scale set's runner (011) was registered through another interface: the id this list gives it is not relied on.
+    records.find((record) => record.scaleSet === true && record.claimed && record.name === entry.name) ??
     null
   );
 }

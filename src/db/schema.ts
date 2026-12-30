@@ -661,6 +661,7 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
       statistics TEXT,
       statistics_at INTEGER,
       last_message_at INTEGER,
+      last_heard_at INTEGER,
       capacity_reported INTEGER,
       capacity_reported_at INTEGER,
       offered_since INTEGER,

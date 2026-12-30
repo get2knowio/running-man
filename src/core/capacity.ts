@@ -43,6 +43,7 @@ import { allocate, HYSTERESIS_MS, type Allocation, type StandingRunner } from ".
 import { getTarget, listTargets } from "../db/targets";
 import { waitingFor } from "./demand";
 import { isPrimaryTarget, isSingle, targetStatus, UNREACHABLE_AFTER_MS } from "./targets";
+import { ofScaleSet, removeScaleSetRegistration } from "./scale-set-runners";
 /** How long a host's own cleanup report may take before the server asks for it. */
 export const CLEANUP_OVERDUE_MS = 60_000;
 /** The least time between two attempts at a withdrawal that GitHub, having revoked access, may go on refusing. */
@@ -228,7 +229,16 @@ async function withdraw(core: Core, runnerId: string): Promise<void> {
   if (placeDeferred(core, place)) return;
   let result;
   try {
-    result = await core.github.retireIdleRunner(place, runner.githubRunnerId);
+    if (ofScaleSet(runner)) {
+      // A scale set's runner is in this place's REST list, and its registration is not REST's to remove (011).
+      const removal = await removeScaleSetRegistration(core, runner);
+      if (removal === "unknown") {
+        core.sent.set(key, core.clock.now());
+        core.log.warn("retirement", { runnerId, outcome: "unknown" });
+        return;
+      }
+      result = removal === "busy" ? ("busy" as const) : ("retired" as const);
+    } else result = await core.github.retireIdleRunner(place, runner.githubRunnerId);
   } catch (error) {
     // Not knowing permits nothing; asked again at the next tick, or later when it may never be allowed.
     const target = runner.targetId === null ? null : getTarget(core.db, runner.targetId);
@@ -267,7 +277,7 @@ async function stopUnanswered(core: Core, runnerId: string): Promise<void> {
   core.log.warn("retirement", { runnerId, outcome: "stopped_unanswered", targetId: target.id });
 }
 
-async function retire(core: Core, runnerId: string, reason: RetireReason): Promise<void> {
+export async function retire(core: Core, runnerId: string, reason: RetireReason): Promise<void> {
   const runner = getRunner(core.db, runnerId)!;
   if (runner.state === "requested" || runner.state === "verifying") {
     cancelUnlaunched(core, runnerId, reason);
@@ -313,7 +323,7 @@ async function confirmDrain(core: Core, host: Host, offering: string, listing: L
   const settle = (runner: Runner, listed: ListedRunner[], at: number): Promise<unknown> | null => {
     // What changed since the listing was asked for, the next one tells.
     if (!isTerminal(runner.state) || runner.updatedAt > at) return null;
-    const record = { name: runner.name, githubRunnerId: runner.githubRunnerId, claimed: runner.launchClaimedAt !== null };
+    const record = { name: runner.name, githubRunnerId: runner.githubRunnerId, claimed: runner.launchClaimedAt !== null, scaleSet: runner.scaleSetId !== null };
     if (listed.some((r) => ownsRegistration(r, [record]) !== null)) {
       // Recorded as removed, but GitHub still has it: ask again.
       if (runner.registrationRetired === true) updateRunner(core.db, runner.id, { registrationRetired: false }, core.clock.now());
@@ -491,7 +501,9 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
       }
     } else if (!plan.retire.length) {
       // How many is settled; for whom is the allocation's to say. No await before the launches.
-      const slotRunners = listSlotRunners(core.db, host.id, key);
+      // A scale set's runner holds a slot of the pool and is nobody's standing runner: the allocation neither counts
+      // it for its target nor may withdraw or move it (011). The slot it holds is simply not part of what is shared.
+      const slotRunners = listSlotRunners(core.db, host.id, key).filter((runner) => !ofScaleSet(runner));
       const now = core.clock.now();
       const leavingIds = new Set(planInput.runners.filter((runner) => runner.leaving).map((runner) => runner.id));
       const byTarget = new Map(targets.map((target) => [target.id, { busy: 0, standing: [] as StandingRunner[] }]));
@@ -532,6 +544,19 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
       for (const targetId of shared.add) {
         launchRunner(core, current, state.known!, startCause(listHostRunners(core.db, host.id, key), capacity), targets.find((target) => target.id === targetId));
       }
+    }
+    // What the standing runners left free, for scale sets to be offered: counted here, where the pool is decided.
+    if (core.scaleSetPort) {
+      const slots = listSlotRunners(core.db, host.id, key);
+      core.scaleSets.room.set(`${host.id}/${key}`, {
+        hostId: host.id,
+        offering: key,
+        free: single || plan.retire.length ? 0 : Math.max(0, plan.launch - (shared?.add.length ?? 0)),
+        busy: slots.filter((runner) => runner.state === "busy").length,
+        occupied: slots.length,
+        available: planInput.enabled && !planInput.drainRequested && inContact && planInput.engineOk !== false && !planInput.gateClosed && !planInput.held,
+        at: core.clock.now(),
+      });
     }
 
     const draining = !capacity.enabled && capacity.drainRequestedAt !== null;

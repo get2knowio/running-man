@@ -79,7 +79,8 @@ export interface InterruptionView {
 }
 
 export type RunnerDisplay = "starting" | "idle" | "busy" | "draining" | "offline" | "failed" | "finished";
-export type StartCause = "operator" | "fill" | "replacement";
+/** `job`: started for a job GitHub assigned to a scale set (011). */
+export type StartCause = "operator" | "fill" | "replacement" | "job";
 import type { GroupMoveState, TargetState } from "./targets";
 
 export type RetireReason =
@@ -94,7 +95,9 @@ export type RetireReason =
   | "moved_to_another_target"
   /** Its target is paused, held, being removed, or may not be served. */
   | "target_not_serving"
-  | "target_maximum";
+  | "target_maximum"
+  /** A scale set's runner that no assigned job is left for (011). */
+  | "no_job_assigned";
 export type RunnerOutcome = "finished_after_job" | "retired" | "stopped" | "failed";
 export type JobResult =
   | { known: false }
@@ -361,6 +364,38 @@ export interface Snapshot {
   notServed: NotServedView[];
   versions: { server: string };
   lastRevocation: RevocationView | null;
+  /** Runner scale sets (011). Absent unless `SCALE_SETS` is on. Experimental: not validated live. */
+  scaleSets?: ScaleSetView[];
+}
+
+export type TargetModeView = "registration" | "beside" | "scale_set";
+
+/** One scale set as the dashboard lists it: one dense line. */
+export interface ScaleSetView {
+  id: string;
+  targetId: string;
+  account: string;
+  /** The kind of runner: an offering key. */
+  kind: string;
+  /** The one word a workflow writes after `runs-on`. The same in every organization. */
+  runsOn: string;
+  /** How its organization is served. */
+  mode: TargetModeView;
+  state: "removing" | "not_listening" | "held" | "unreachable" | "taking_over" | "connecting" | "no_host" | "paused" | "listening";
+  sentence: string;
+  action: string | null;
+  holdCode: string | null;
+  /** Always true in this release: built against a stand-in, not validated live. */
+  experimental: true;
+  session: { since: number | null; lostAt: number | null; lastMessageAt: number | null; failures: number; lastError: string | null };
+  /** GitHub's own counts, and when they were read. null: never told. */
+  totals: { assigned: number; running: number; at: number } | null;
+  /** From the job records: assigned with no runner yet, and running. */
+  jobs: { waiting: number; running: number; oldestWaitingAt: number | null; takenBack: number; waitingBecause: string | null };
+  capacity: { reported: number | null; offered: number };
+  runners: { starting: number; idle: number; busy: number };
+  canRecreate: boolean;
+  canClear: boolean;
 }
 
 export interface RunnerEventView {
@@ -459,6 +494,8 @@ export interface TargetView {
   rate: { remaining: number | null; limit: number | null; resetAt: number | null } | null;
   /** Registrations for it are spaced out until then, after refusals. */
   delayedUntil: number | null;
+  /** How it is served (011). Absent unless `SCALE_SETS` is on. */
+  mode?: TargetModeView;
 }
 
 /** A repository Running Man stopped serving by itself, and why. */

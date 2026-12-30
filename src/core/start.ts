@@ -21,7 +21,10 @@ import { listRepositories, targetOfRepo, type Target } from "../db/targets";
  * control step calls this. The labels are the offering's three, as measured, the host's own,
  * and the host's extra labels as they stand now: a runner keeps the ones it was registered with.
  */
-export function launchRunner(core: Core, host: Host, offering: KnownOffering, cause: StartCause, target?: Target): Runner {
+/** `created_by` of a runner started for a job GitHub assigned to a scale set (011): never a standing runner of the pool. */
+export const SCALE_SET = "scale-set";
+
+export function launchRunner(core: Core, host: Host, offering: KnownOffering, cause: StartCause, target?: Target, scaleSet?: { id: string; name: string }): Runner {
   const { repo: primary, runnerImage } = getSettings(core.db);
   // A runner of an organization's group belongs to no repository until it takes a job; one of a repository target, to that repository.
   const served = target && target.kind === "repository" ? listRepositories(core.db, target.id)[0] : undefined;
@@ -36,16 +39,18 @@ export function launchRunner(core: Core, host: Host, offering: KnownOffering, ca
       repoId: repo.id,
       repoFullName: repo.fullName,
       targetId: target?.id ?? (primary ? (targetOfRepo(core.db, primary.id)?.id ?? null) : null),
-      labels: labelsOf(offering.key, host.deploymentLabel, host.extraLabels),
+      // A scale set's runner answers to the scale set's name and to nothing else.
+      labels: scaleSet ? [scaleSet.name] : labelsOf(offering.key, host.deploymentLabel, host.extraLabels),
       offering,
       imageRef: runnerImage,
       launchId: randomSecret(18),
-      createdBy: POOL,
+      createdBy: scaleSet ? SCALE_SET : POOL,
       startCause: cause,
+      ...(scaleSet ? { scaleSetId: scaleSet.id } : {}),
     },
     core.clock.now()
   );
-  core.log.info("runner_launch", { runnerId: runner.id, hostId: host.id, offering: offering.key, cause, ...(target ? { targetId: target.id } : {}) });
+  core.log.info("runner_launch", { runnerId: runner.id, hostId: host.id, offering: offering.key, cause, ...(target ? { targetId: target.id } : {}), ...(scaleSet ? { scaleSetId: scaleSet.id } : {}) });
   logState(core, runner.id);
   core.bus.publish();
   return runner;

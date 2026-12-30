@@ -825,7 +825,7 @@ async function registrationsSettled(core: Core, target: Target): Promise<boolean
     const listing = listings.get(key)!;
     // What changed since the listing was asked for, the next one tells.
     if (!listing.ok || runner.updatedAt > listing.at) continue;
-    const record = { name: runner.name, githubRunnerId: runner.githubRunnerId, claimed: runner.launchClaimedAt !== null };
+    const record = { name: runner.name, githubRunnerId: runner.githubRunnerId, claimed: runner.launchClaimedAt !== null, scaleSet: runner.scaleSetId !== null };
     if (listing.runners.some((entry) => ownsRegistration(entry, [record]) !== null)) {
       await retireRegistration(core, id);
       continue;

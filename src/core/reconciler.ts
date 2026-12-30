@@ -20,6 +20,9 @@ import { getSettings } from "../db/settings";
 import type { ListedRunner } from "../github/client";
 import { noteRunnerAvailable } from "./backoff";
 import { runCapacityStep, type Listing } from "./capacity";
+import { runScaleSetStep } from "./scale-set-plan";
+import { jobOfRunner, ofScaleSet, removeScaleSetRegistration, scaleSetRunnerExists } from "./scale-set-runners";
+import { scaleSetsActive } from "./scale-sets";
 import type { Core } from "./context";
 import {
   correlateJob,
@@ -362,7 +365,20 @@ export function createReconciler(core: Core) {
       if ((runner.state !== "waiting" && runner.state !== "starting") || runner.launchClaimedAt === null) continue;
       if (runner.retireRequestedAt !== null) continue;
       let gone = false;
-      if (runner.registrationRetired !== true) {
+      if (runner.registrationRetired !== true && ofScaleSet(runner)) {
+        // A scale set's runner: withdrawn through the scale-set interface, never through REST (011).
+        const removal = await removeScaleSetRegistration(core, runner);
+        if (removal === "unknown") continue;
+        if (removal === "busy") {
+          if (transition(core.db, runner.id, ["starting", "waiting"], "busy", core.clock.now(), { event: "busy" })) {
+            logState(core, runner.id);
+            core.bus.publish();
+          }
+          continue;
+        }
+        // The messages said it was given a job: it took one unseen.
+        gone = jobOfRunner(core, runner) !== null;
+      } else if (runner.registrationRetired !== true) {
         const repo = placeOf(core, runner);
         if (!(await answers(repo))) continue;
         try {
@@ -436,7 +452,10 @@ export function createReconciler(core: Core) {
     }
     for (const runner of active) {
       const listing = listings.get(placeKey(placeOf(core, runner)));
-      const status = listing ? (listing.runners.find((r) => r.id === runner.githubRunnerId) ?? null) : undefined;
+      // A scale set's runner is in the same list under its name; the id REST gives it is not relied on (011).
+      let status = listing ? (listing.runners.find((r) => (ofScaleSet(runner) ? r.name === runner.name : r.id === runner.githubRunnerId)) ?? null) : undefined;
+      // Not in the list: whether GitHub still has it is asked where it was registered, before it is called gone.
+      if (status === null && ofScaleSet(runner) && (await scaleSetRunnerExists(core, runner)) !== false) status = undefined;
       const current = getRunner(core.db, runner.id)!;
       // Registered after the listing was asked for: it says nothing about this one.
       if (isTerminal(current.state)) continue;
@@ -488,6 +507,14 @@ export function createReconciler(core: Core) {
       return listings.get(key) ?? null;
     };
     for (const host of hosts) await fenced(host, "capacity", () => runCapacityStep(core, host.id, listing, listingOf));
+    // Scale sets (011): after the pool, with what it left free. Nothing runs, and nothing is asked, without one.
+    if (scaleSetsActive(core)) {
+      try {
+        await runScaleSetStep(core);
+      } catch (error) {
+        core.log.error("scale_set_step_failed", { error: errorMessage(error) });
+      }
+    }
   }
 
   /** Never two passes at once; a call during a pass runs one more and waits for it. */

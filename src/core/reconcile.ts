@@ -242,6 +242,7 @@ function recordView(
     githubRunnerId: runner.githubRunnerId,
     inListedRepo: typeof placeOf(core, runner) === "string" ? runner.repoId === listedRepoId : runner.targetId !== null && listedTargets.has(runner.targetId),
     claimed: runner.launchClaimedAt !== null,
+    ...(runner.scaleSetId !== null ? { scaleSet: true } : {}),
     state: runner.state,
     stopRequested: runner.stopRequestedAt !== null,
     // One that GitHub has seen online did start, even if the worker died before it could say so.

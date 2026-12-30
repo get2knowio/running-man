@@ -6,6 +6,7 @@ import type { Clock } from "../clock";
 import type { Config } from "../config";
 import type { CredentialStore } from "../github/credentials";
 import type { GitHubPort, ListedRunner } from "../github/client";
+import type { ScaleSetPort, ScaleSetSession } from "../github/scale-sets";
 import { createAccessMonitor, type AccessMonitor } from "./access";
 import { errorMessage, type Logger } from "./log";
 import { appendSecurityEvent, type SecurityEventKind } from "../db/events";
@@ -30,7 +31,71 @@ export interface CoreDeps {
   usageSources?: UsageSources;
   /** For requests to a usage address and, with a supplied token, to GitHub's billing. */
   usageFetch?: (url: string, init?: RequestInit) => Promise<Response>;
+  /** What is asked of GitHub for runner scale sets (011). Left out, or with `SCALE_SETS` off: nothing of the feature runs. */
+  scaleSetPort?: ScaleSetPort | null;
 }
+
+/** One scale set's session, as this process holds it. The session itself (its queue's address and token) lives inside the port. */
+export interface ScaleSetHeld {
+  session: ScaleSetSession | null;
+  lastMessageId: number;
+  phase: "connecting" | "taking_over" | "listening";
+  /** Since when it has been in that phase. */
+  since: number;
+  /** Failures in a row, and when the next attempt may be made. */
+  failures: number;
+  nextAttemptAt: number;
+  /** The poll being held, with the capacity it carries; null between polls. */
+  poll: AbortController | null;
+  pollCapacity: number | null;
+  /** Ended on purpose, to send a new capacity: not a failure. */
+  renewing: boolean;
+  renewedAt: number;
+  /** A step is under way: a loop is never concurrent with itself. */
+  stepping: boolean;
+}
+
+/** What one host offering could still start, as its capacity step last found it. */
+export interface OfferingRoom {
+  hostId: string;
+  offering: string;
+  /** Slots the pool may fill that the allocation of standing runners did not ask for. */
+  free: number;
+  busy: number;
+  /** The slots held when `free` was counted: what has been taken since is taken off. */
+  occupied: number;
+  /** The host is in contact and this offering may be started on it now. */
+  available: boolean;
+  at: number;
+}
+
+/** What scale sets keep in memory only (011). Losing it on a restart costs a reconnect, and nothing that is recorded. */
+export interface ScaleSetRuntime {
+  held: Map<string, ScaleSetHeld>;
+  /** By `hostId/offering`. */
+  room: Map<string, OfferingRoom>;
+  /** Per scale set: the capacity the plan last gave it, the slots it is offered, and why a job of it waits. */
+  capacity: Map<string, number>;
+  offered: Map<string, number>;
+  waitingBecause: Map<string, string | null>;
+  /** Per kind: carried from one plan to the next. */
+  contendedSince: Map<string, number | null>;
+  /** When each scale set's guards were last read, and what they said. */
+  guards: Map<string, { at: number; ok: boolean }>;
+  /** Launches of a scale set that GitHub's side kept failing: no start for it before `notBefore`. */
+  startTrouble: Map<string, { failures: number; notBefore: number }>;
+}
+
+export const freshScaleSets = (): ScaleSetRuntime => ({
+  held: new Map(),
+  room: new Map(),
+  capacity: new Map(),
+  offered: new Map(),
+  waitingBecause: new Map(),
+  contendedSince: new Map(),
+  guards: new Map(),
+  startTrouble: new Map(),
+});
 
 /** What 006 keeps in memory only. Losing it on a restart loses nothing that is shown. */
 export interface CloudRuntime {
@@ -144,6 +209,9 @@ export interface Core extends CoreDeps {
   targets: TargetsRuntime;
   /** Bookkeeping of the activity record (012). */
   activity: ActivityRuntime;
+  /** The port for scale sets, and only with `SCALE_SETS` on; null otherwise, and then nothing of 011 asks GitHub anything. */
+  scaleSetPort: ScaleSetPort | null;
+  scaleSets: ScaleSetRuntime;
 }
 
 export function createCore(deps: CoreDeps): Core {
@@ -196,6 +264,8 @@ export function createCore(deps: CoreDeps): Core {
     heartbeat: freshHeartbeat(),
     targets: createTargetsRuntime(),
     activity: freshActivity(),
+    scaleSetPort: deps.config.scaleSets.enabled ? (deps.scaleSetPort ?? null) : null,
+    scaleSets: freshScaleSets(),
   };
 }
 

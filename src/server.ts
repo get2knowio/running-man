@@ -11,6 +11,8 @@ import { loadConfig, type Env } from "./config";
 import { createCore, type CoreDeps } from "./core/context";
 import { createLogger } from "./core/log";
 import { createReconciler } from "./core/reconciler";
+import { createScaleSetService } from "./core/scale-set-session";
+import { createScaleSetPort } from "./github/scale-sets";
 import { DatabaseNewerError, databasePath, openDatabase } from "./db/schema";
 import { createOctokitGitHub } from "./github/client";
 import { createCredentialStore } from "./github/credentials";
@@ -56,7 +58,8 @@ export function createApp(deps: AppDeps) {
   app.use("/*", serveStatic({ root: dist }));
   app.get("/*", async (c) => c.html(await Bun.file(join(dist, "index.html")).text()));
 
-  return { app, core, auth, reconciler: createReconciler(core) };
+  // One session per scale set (011). Without the switch there is no port, and `start()` on this begins nothing.
+  return { app, core, auth, reconciler: createReconciler(core), scaleSets: createScaleSetService(core) };
 }
 
 /** Longer than a held long poll and the SSE ping interval. */
@@ -79,16 +82,42 @@ export function start(env: Env = process.env, write?: (line: string) => void) {
     throw new StartRefused(error.message);
   }
   const credentials = createCredentialStore({ db, appSecret: config.appSecret });
-  const { app, auth, reconciler } = createApp({
+  const { app, auth, reconciler, scaleSets } = createApp({
     config,
     db,
     clock: systemClock,
     credentials,
     github: createOctokitGitHub(credentials, { clock: systemClock }),
     log,
+    // Asked of GitHub directly from here, with the App's own credentials. Not built at all while the switch is off.
+    scaleSetPort: config.scaleSets.enabled
+      ? createScaleSetPort({
+          credentials,
+          version: VERSION,
+          clock: systemClock,
+          // Method, shape of the path, status and request ids: never a header's value or a body.
+          log: (entry) => log.debug("scale_set_call", { ...entry }),
+        })
+      : null,
   });
 
   reconciler.start();
+  if (config.scaleSets.enabled) {
+    scaleSets.start();
+    log.warn("scale_sets_enabled", { note: "experimental: not validated live" });
+    // A session left open blocks the next start until GitHub forgets it: it is closed on the way out.
+    let leaving = false;
+    for (const signal of ["SIGTERM", "SIGINT"] as const) {
+      process.once(signal, () => {
+        if (leaving) return;
+        leaving = true;
+        void scaleSets
+          .shutdown()
+          .catch(() => undefined)
+          .finally(() => process.exit(0));
+      });
+    }
+  }
   auth.pruneExpiredSessions();
   setInterval(() => auth.pruneExpiredSessions(), 60 * 60 * 1000);
 

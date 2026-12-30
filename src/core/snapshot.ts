@@ -58,6 +58,7 @@ import { placeOf, repoName } from "./lifecycle";
 import { placeKey, type ListedRunner, type Where } from "../github/client";
 import { hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
+import { scaleSetsView } from "./scale-set-view";
 
 const RECENT_LIMIT = 20;
 const RECENT_CHANGES = 10;
@@ -510,7 +511,7 @@ function holdSentence(capacity: Pick<Capacity, "holdKind" | "holdCode" | "holdDe
   return `${what}${observed}. ${recoveryAction(capacity, host)}`;
 }
 
-const recordOf = (r: Runner) => ({ name: r.name, githubRunnerId: r.githubRunnerId, claimed: r.launchClaimedAt !== null, hostId: r.hostId });
+const recordOf = (r: Runner) => ({ name: r.name, githubRunnerId: r.githubRunnerId, claimed: r.launchClaimedAt !== null, hostId: r.hostId, scaleSet: r.scaleSetId !== null });
 
 /** What a listed registration can belong to: ids are the repository's own, so only its runners. */
 function ownersIn(core: Core, repoFullName: string, all = listAllRunners(core.db)) {
@@ -584,7 +585,7 @@ export function counts(core: Core, host: Host, stray?: Unrecognised["registratio
       const mine = new Map(active.map((r) => [r.name, r]));
       const entries = [...primary.runners, ...lists.flatMap((list) => list!.runners)];
       github = {
-        owned: entries.filter((entry) => mine.get(entry.name)?.githubRunnerId === entry.id).length,
+        owned: entries.filter((entry) => ((record) => record !== undefined && (record.githubRunnerId === entry.id || record.scaleSetId !== null))(mine.get(entry.name))).length,
         // Looked for in every place listed, not written as none without looking (014 increment B).
         unrecognised: strays(),
         at: Math.min(primary.at, ...lists.map((list) => list!.at)),
@@ -721,6 +722,7 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
     recentRunners: listEndedRunners(core.db, RECENT_LIMIT).map((runner) => runnerView(core, runner)),
     targets: targetsView(core),
     notServed: notServedView(core),
+    ...(core.scaleSetPort ? { scaleSets: scaleSetsView(core) } : {}),
   };
 }
 
@@ -741,7 +743,7 @@ function jobFromOf(core: Core, runner: Runner): RunnerView["jobFrom"] {
   const seen = runner.jobId === null ? null : jobSeen(core.db, runner.jobId);
   const repository = runner.repoId === 0 ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
   // The address is what GitHub answered; it is passed on as a link only when it is an https page of GitHub's own host.
-  return { repository: repository || null, workflow: seen?.workflowName ?? null, url: githubPage(runner.jobUrl) ?? githubPage(seen?.htmlUrl) };
+  return { repository: repository || null, workflow: seen?.workflowName ?? runner.jobWorkflow ?? null, url: githubPage(runner.jobUrl) ?? githubPage(seen?.htmlUrl) };
 }
 
 const MOVED_LINE = "Its repository is served from the organization's runner group now. This row goes when the last runner registered for the repository alone has ended; a job in progress finishes first.";
@@ -758,7 +760,8 @@ export function targetsView(core: Core): TargetView[] {
     const status = targetStatus(core, target);
     const text = targetText(status.state, target.kind);
     const repositories = listRepositories(core.db, target.id);
-    const mine = active.filter((runner) => runner.targetId === target.id && runner.retireRequestedAt === null);
+    // A scale set's runners are counted on its own line, not among the target's standing runners (011).
+    const mine = active.filter((runner) => runner.targetId === target.id && runner.retireRequestedAt === null && runner.scaleSetId === null);
     const rate = core.github.rateOf(isPrimaryTarget(core, target) ? undefined : target.installationId);
     const through = reachedThrough(target);
     return {
@@ -791,6 +794,7 @@ export function targetsView(core: Core): TargetView[] {
       waiting: repositories.reduce((sum, repo) => sum + waitingSelfHosted(core, repo.repoId), 0),
       rate: rate ? { remaining: rate.remaining, limit: rate.limit, resetAt: rate.resetAt } : null,
       delayedUntil: target.nextLaunchAt !== null && target.nextLaunchAt > core.clock.now() ? target.nextLaunchAt : null,
+      ...(core.scaleSetPort ? { mode: target.mode } : {}),
     };
   });
 }

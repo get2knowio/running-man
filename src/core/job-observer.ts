@@ -14,6 +14,7 @@ import type { RequestBudget } from "./request-budget";
 import { budgetOf } from "./targets";
 import { notLookedAt } from "./counted";
 import { connectedRepo, heldLabels, ownSetsOf } from "./cloud-switch";
+import { scaleSetLabelSets } from "./scale-sets";
 
 export const OBSERVE_EVERY_MS = 60_000;
 export const SWEEP_EVERY_MS = 5 * 60_000;
@@ -41,8 +42,20 @@ export function heldAt(core: Core, at: number): { known: true; held: string[] | 
 }
 
 /** The record of the runner of ours with this GitHub id in this repository. A name proves nothing. */
-function ownRunner(core: Core, repoId: number, githubRunnerId: number | null): string | null {
+function ownRunner(core: Core, repoId: number, githubRunnerId: number | null, runnerName: string | null = null): string | null {
   if (githubRunnerId === null) return null;
+  // A scale set's runner (011): the id REST gives it is not relied on. Its name is one this server made up for a
+  // runner it started for a scale set of the organization that serves this repository; no other name is believed.
+  if (core.scaleSetPort && runnerName !== null) {
+    const ofScaleSet = core.db
+      .query<{ id: string }, [string, number]>(
+        `SELECT id FROM runners WHERE scale_set_id IS NOT NULL AND name = ?1
+           AND target_id IN (SELECT target_id FROM target_repositories WHERE repo_id = ?2)
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(runnerName, repoId);
+    if (ofScaleSet) return ofScaleSet.id;
+  }
   return (
     core.db
       .query<{ id: string }, [number, number]>(
@@ -87,7 +100,8 @@ interface Site {
 const SETTLE_WITHIN_MS = 15 * 60_000;
 
 function record(core: Core, repoId: number, jobs: readonly ListedJob[], now: number, site?: Site): void {
-  const own = ownSetsOf(core);
+  // A job that names a scale set of ours asked for our runners, although no host carries that label (011).
+  const own = [...ownSetsOf(core), ...scaleSetLabelSets(core)];
   const destinations = listDestinations(core.db);
   const readAt = getCloudSettings(core.db).goodAt;
   for (const job of jobs) {
@@ -102,10 +116,10 @@ function record(core: Core, repoId: number, jobs: readonly ListedJob[], now: num
         const held = site?.primary !== false && readAt !== null && readAt >= job.createdAt ? heldAt(core, job.createdAt) : { known: false as const };
         return { askedFor: classifyLabels(job.labels, own, destinations), routed: held.known ? wasRouted(job.labels, own, held.held) : null };
       },
-      ownRunner(core, repoId, job.runnerId)
+      ownRunner(core, repoId, job.runnerId, job.runnerName)
     );
     // Which repository a runner of an organization's group served is learned from the job it took.
-    const mine = ownRunner(core, repoId, job.runnerId);
+    const mine = ownRunner(core, repoId, job.runnerId, job.runnerName);
     if (mine !== null && site) {
       core.db.run("UPDATE runners SET job_repo_id = ?, job_repo_full_name = ? WHERE id = ? AND repo_id = 0 AND job_repo_id IS NULL", [repoId, site.repo.fullName, mine]);
     }

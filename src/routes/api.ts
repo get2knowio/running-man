@@ -61,6 +61,8 @@ import { appendCloudEvent } from "../db/cloud-events";
 import { clearReadings, getCloudSettings, listDestinations } from "../db/cloud";
 import { registerCloudRoutes } from "./cloud";
 import { errorHandler } from "./errors";
+import { changeTargetMode, clearScaleSetHold, createScaleSet, modeView, portOf, recreateScaleSet, removeScaleSet } from "../core/scale-sets";
+import { scaleSetJobsView, scaleSetsView, scaleSetView } from "../core/scale-set-view";
 
 const isActivityWindow = (value: string): value is ActivityWindow => (ACTIVITY_WINDOWS as readonly string[]).includes(value);
 
@@ -415,6 +417,53 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     const result = await serialTargets(core, () => moveToGroup(core, c.req.param("id"), operator));
     return c.json({ ...result, snapshot: snapshot(operator) });
   });
+
+  // ── Runner scale sets (011). Experimental. Without `SCALE_SETS` none of these routes exists: the answer is the
+  // same "not found" as for any unknown address.
+  if (core.scaleSetPort) {
+    api.get("/scale-sets", (c) => {
+      portOf(core);
+      return c.json({ experimental: true, scaleSets: scaleSetsView(core) });
+    });
+    api.get("/scale-sets/:id/jobs", (c) => c.json({ jobs: scaleSetJobsView(core, c.req.param("id"), c.req.query("state")) }));
+    api.get("/targets/:id/mode", (c) => c.json(modeView(core, c.req.param("id"))));
+    api.post("/targets/:id/mode", async (c) => {
+      portOf(core);
+      const operator = c.get("session").userId;
+      const body = await jsonBody(c.req.raw);
+      // Without `confirm` nothing changes: the answer says what would.
+      if (body.confirm !== true) return c.json({ ...modeView(core, c.req.param("id")), changed: false });
+      return c.json({ ...changeTargetMode(core, c.req.param("id"), body.mode, operator), changed: true, snapshot: snapshot(operator) });
+    });
+    api.post("/targets/:id/scale-sets", async (c) => {
+      portOf(core);
+      const operator = c.get("session").userId;
+      const body = await jsonBody(c.req.raw);
+      const created = await serialTargets(core, () => createScaleSet(core, c.req.param("id"), body.kind, operator, { confirm: body.confirm === true }));
+      return c.json({ scaleSet: scaleSetView(core, created), snapshot: snapshot(operator) }, 201);
+    });
+    api.delete("/scale-sets/:id", async (c) => {
+      portOf(core);
+      const operator = c.get("session").userId;
+      const body = await jsonBody(c.req.raw).catch(() => ({}) as Record<string, unknown>);
+      removeScaleSet(core, c.req.param("id"), operator, body.force === true || c.req.query("force") === "true");
+      return c.json(snapshot(operator));
+    });
+    api.post("/scale-sets/:id/recreate", async (c) => {
+      portOf(core);
+      const operator = c.get("session").userId;
+      const body = await jsonBody(c.req.raw);
+      if (body.confirm !== true) throw new AppError(409, "confirm_required", "Creating the scale set again deletes the one Running Man created, if GitHub still has it, and creates a new one of the same name. Confirm to continue.");
+      await serialTargets(core, () => recreateScaleSet(core, c.req.param("id"), operator));
+      return c.json(snapshot(operator));
+    });
+    api.post("/scale-sets/:id/clear", (c) => {
+      portOf(core);
+      const operator = c.get("session").userId;
+      clearScaleSetHold(core, c.req.param("id"), operator);
+      return c.json(snapshot(operator));
+    });
+  }
 
   // Every installation as GitHub lists it now.
   api.get("/github/installations", async (c) => {

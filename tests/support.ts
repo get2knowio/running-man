@@ -72,6 +72,8 @@ export function createHarness(options: HarnessOptions = {}) {
     clock,
     github,
     credentials,
+    // The stand-in answers for scale sets too. Without `SCALE_SETS` in `env` the server never looks at it.
+    scaleSetPort: github,
     log: createLogger("debug", (line) => logs.push(line)),
     pollHoldMs: options.pollHoldMs ?? 0,
     pingMs: options.pingMs,

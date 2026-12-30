@@ -38,6 +38,8 @@ export interface ScaleSet {
   statistics: ScaleSetStatistics | null;
   statisticsAt: number | null;
   lastMessageAt: number | null;
+  /** When GitHub last answered a poll of this scale set, with or without a message: how long nobody listened is counted from here after a crash. */
+  lastHeardAt: number | null;
   capacityReported: number | null;
   capacityReportedAt: number | null;
   offeredSince: number | null;
@@ -71,6 +73,7 @@ const toScaleSet = (row: any): ScaleSet => ({
   statistics: row.statistics ? JSON.parse(row.statistics) : null,
   statisticsAt: row.statistics_at,
   lastMessageAt: row.last_message_at,
+  lastHeardAt: row.last_heard_at,
   capacityReported: row.capacity_reported,
   capacityReportedAt: row.capacity_reported_at,
   offeredSince: row.offered_since,
@@ -125,6 +128,7 @@ const COLUMNS = {
   statistics: "statistics",
   statisticsAt: "statistics_at",
   lastMessageAt: "last_message_at",
+  lastHeardAt: "last_heard_at",
   capacityReported: "capacity_reported",
   capacityReportedAt: "capacity_reported_at",
   offeredSince: "offered_since",
