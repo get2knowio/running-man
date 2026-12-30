@@ -210,7 +210,7 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
-Coming to the release after 0.11.0 (CPU hints): no migration, and server and
+Coming to 0.11.1 from 0.11.0 (CPU hints): no migration, and server and
 workers in either order. A worker of this release gives a runner **that has a
 CPU limit** one more environment variable, `PYTEST_XDIST_AUTO_NUM_WORKERS`, set
 to that limit, so `pytest -n auto` starts as many workers as the runner has
