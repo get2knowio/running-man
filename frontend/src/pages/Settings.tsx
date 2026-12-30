@@ -39,23 +39,24 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
     apiFetch<Repo[]>('/api/github/repos').then(setRepos).catch((e) => setError(errorText(e)))
   }, [])
 
-  // The dashboard's "Change the primary repository" leads here: the section is brought into view and takes the focus.
+  // The dashboard's "Keep the switch elsewhere" leads here: the section is brought into view and takes the focus.
+  // The address of before 014 still does.
   const heading = useRef<HTMLHeadingElement>(null)
   const { hash } = useLocation()
   useEffect(() => {
-    if (hash !== '#primary-repository') return
+    if (hash !== '#switch-repository' && hash !== '#primary-repository') return
     heading.current?.scrollIntoView?.({ block: 'start' })
     heading.current?.focus({ preventScroll: true })
   }, [hash])
 
-  // With several repositories served, the primary one is only a choice among them: nothing is drained for it.
+  // With several repositories served, this one is only a choice among them: nothing is drained for it.
   const several = (snapshot.targets ?? []).reduce((sum, target) => sum + target.repositories.length, 0) > 1
   const repos = all && several ? all.filter((repo) => repo.served) : all
   // The saved repository may have left the list; the select then shows the first one, so submit that.
   const wanted = repos?.find((repo) => repo.id === (choice ?? snapshot.repo?.id))
   const selected = (wanted ?? repos?.[0])?.id ?? null
   const reason = several ? null : lockedReason(snapshot)
-  // The primary repository's owner is not the account its App is installed on, and that App cannot see it (0.8.1).
+  // This repository's owner is not the account its App is installed on, and that App cannot see it (0.8.1).
   const stranded = (snapshot.targets ?? []).find((target) => target.primary && target.through && target.state === 'repo_unavailable') ?? null
   const locked = reason !== null
 
@@ -77,7 +78,7 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
       })
       onSaved(now)
       setLeave(null)
-      // What follows the primary repository by itself, and what is a setting of each repository and has to be made again.
+      // What follows the repository by itself, and what is a setting of each repository and has to be made again.
       setSaved(
         left && now.repo && left.id !== now.repo.id
           ? `Saved. The cloud switch, the budgets and reported spend now act on ${now.repo.fullName}; the budgets themselves are unchanged. ${
@@ -94,16 +95,16 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
 
   return (
     <form className="form-section" onSubmit={save}>
-      <h2 className="section-title" id="primary-repository" tabIndex={-1} ref={heading}>Primary repository</h2>
+      <h2 className="section-title" id="switch-repository" tabIndex={-1} ref={heading}>Where the cloud switch is kept</h2>
       <p className="note">
-        The cloud switch, the budgets, reported spend and the heartbeat act on this one repository.{' '}
+        The cloud switch and its variable, the budgets, GitHub’s billing figures and the heartbeat still act on this one repository; the others served are not covered yet.{' '}
         {several ? 'It is chosen among the repositories served; runners are not interrupted.' : 'Further repositories are added on the dashboard.'}
       </p>
       {error && <p className="message message-error message-flush" role="alert">{error}</p>}
       {saved && <p className="message message-info message-flush" role="alert">{saved}</p>}
       {stranded && snapshot.repo && (
         <p className="message message-warning message-flush" role="alert">
-          The primary repository <span className="mono">{snapshot.repo.fullName}</span> belongs to {stranded.account} and is reached through an App installed on {stranded.through!.account}, which cannot see it.{' '}
+          <span className="mono">{snapshot.repo.fullName}</span>, where the cloud switch is kept, belongs to {stranded.account} and is reached through an App installed on {stranded.through!.account}, which cannot see it.{' '}
           {several
             ? 'Choose one of the repositories served below; then stop serving it on the dashboard.'
             : `Choose a repository of ${stranded.through!.account} below, or add its repositories on the dashboard first, which needs no drain.`}

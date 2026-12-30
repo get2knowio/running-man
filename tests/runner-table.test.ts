@@ -16,7 +16,10 @@ describe("the runners table", () => {
     expect(rule(".runner-table")).toContain("width: 100%");
   });
 
-  test("keeps Details, which says how an ended runner ended and why it is still listed, wide enough to read", () => {
-    expect(rule(".runner-details")).toContain("min-width: 220px");
+  test("the list of runners under a host gives what says how an ended runner ended, and why it is still listed, the width of the line", () => {
+    // The live table of #111 kept its Details cell at least 220px wide; the list that replaced it has no cell to squeeze.
+    expect(rule(".runner-line-detail")).toContain("grid-column: 2 / -1");
+    expect(css).not.toContain(".runner-details");
   });
+
 });

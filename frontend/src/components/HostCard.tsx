@@ -12,6 +12,10 @@ import OfferingRow from './OfferingRow'
 import RecoveryCard from './RecoveryCard'
 import RevokeDialog from './RevokeDialog'
 import StatusBadge from './StatusBadge'
+import { olderThan } from './activityModel'
+
+/** The first worker that measures its machine's CPU and memory (012). */
+const MEASURES_FROM = '0.9.0'
 
 /** Measured on the host with two throwaway containers; information, not a limit. */
 const ISOLATION_LABELS = {
@@ -113,10 +117,16 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
     ? `${kinds.map((kind) => `${kind.short} ${kind.capacity.actual.starting + kind.capacity.actual.idle + kind.capacity.actual.busy}`).join(' · ')} of ${host.maximum.value}`
     : held
   const foreign = host.recovery.unrecognised.containers.length + host.recovery.unrecognised.registrations.length
+  // A worker's version is marked on the row only when it costs the operator something: it is too old to be given
+  // runners, or older than the first that measures its machine. Another patch of the same release is not news;
+  // the opened row states both versions.
+  const versionMark = !host.worker.supported
+    ? 'worker too old'
+    : !host.worker.match && olderThan(host.worker.version, MEASURES_FROM) ? `no measurements: worker ${host.worker.version}, needs ${MEASURES_FROM}` : null
   // One word each, most pressing first; the body says the rest.
   const attention = [
     ...(capacities.some((capacity) => capacity.hold?.kind) ? ['held'] : []),
-    ...(host.worker.match ? [] : [host.worker.supported ? 'version differs' : 'worker too old']),
+    ...(versionMark ? [versionMark] : []),
     ...(host.offerings.length === 0 && host.inContact ? ['offers nothing'] : []),
     ...(host.lastCheck && !host.lastCheck.pass ? ['check failed'] : []),
     ...(host.counts.agree === false ? ['counts differ'] : []),
@@ -160,7 +170,7 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
           >
             {host.inContact ? 'in contact' : 'not in contact'}
           </span>
-          <span className={`host-worker ${host.worker.match ? '' : 'host-worker-behind'}`}><span className="sr-only">worker </span>{host.worker.version}</span>
+          <span className={`host-worker ${versionMark ? 'host-worker-behind' : ''}`}><span className="sr-only">worker </span>{host.worker.version}</span>
           <span className={`host-attention ${attention[0] === 'held' || attention[0] === 'worker too old' ? 'host-attention-danger' : ''}`} title={attention.join(', ')}>
             {attention.length > 0 && <>{attention[0]}{attention.length > 1 && ` +${attention.length - 1}`}</>}
           </span>

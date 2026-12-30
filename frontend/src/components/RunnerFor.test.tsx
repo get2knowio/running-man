@@ -13,13 +13,10 @@ const URL = 'https://github.com/octo/private-repo/actions/runs/9000/job/70000'
 const busy = (overrides: Partial<RunnerView>) => runnerView({ state: 'busy', display: 'busy', ...overrides })
 
 function show(runners: RunnerView[], title = 'Runners') {
-  const recent = title === 'Recent runners'
-  render(<WithState initial={snapshot({ runners })}><RunnerList title={title} runners={runners} recent={recent} /></WithState>)
+  render(<WithState initial={snapshot({ runners })}><RunnerList title={title} runners={runners} /></WithState>)
   const rows = screen.getAllByRole('row')
-  // Only the recent list has the outcome and job columns; a runner occupying a slot says how it ended under Details.
-  expect(within(rows[0]!).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(
-    recent ? ['Name', 'Host', 'For', 'State', 'Since', 'Runner outcome', 'Job result', 'Details', 'Actions'] : ['Name', 'Host', 'For', 'State', 'Since', 'Details', 'Actions'],
-  )
+  // The table always has the outcome and job columns: it is the recent list's. Runners occupying a slot are listed under their hosts.
+  expect(within(rows[0]!).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['Name', 'Host', 'For', 'State', 'Since', 'Runner outcome', 'Job result', 'Details', 'Actions'])
   return rows.slice(1).map((row) => within(row).getAllByRole('cell')[2]!)
 }
 const lines = (cell: HTMLElement) => [...cell.querySelectorAll('.runner-for-line')].map((line) => [line.className.replace('runner-for-line ', ''), line.textContent, line.getAttribute('title')])

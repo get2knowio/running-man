@@ -138,7 +138,7 @@ describe('HostCard', () => {
   it('shows two hosts at once, each with what was measured on it, and nothing from a name', () => {
     // The names suggest the opposite of what was measured.
     show(snapshot({ hosts: [hostView({ name: 'linux-x64-box' }), linuxHost({ name: 'my-arm-mac' })] }))
-    expect(screen.getByRole('heading', { name: '2 hosts registered' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '0 runners on 2 hosts' })).toBeInTheDocument()
     expect(card('linux-x64-box')).toHaveTextContent(/Runs Linux ARM64 Docker · on macOS · paired/)
     expect(card('linux-x64-box')).toHaveTextContent('Capacity · Linux ARM64 in a container')
     expect(card('my-arm-mac')).toHaveTextContent(/Runs Linux x64 Docker · on Linux · paired/)
@@ -170,7 +170,7 @@ describe('HostCard', () => {
     expect(dialog).toHaveTextContent('Unpair Build Mac?')
     expect(dialog).toHaveTextContent('Other hosts are not affected.')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Unpair' }))
-    await waitFor(() => expect(screen.getByRole('heading', { name: '1 host registered' })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('heading', { name: '0 runners on 1 host' })).toBeInTheDocument())
     expect(apiFetch).toHaveBeenCalledWith('/api/hosts/host_1', { method: 'DELETE' })
     expect(screen.queryByRole('heading', { name: 'Build Mac' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'rack-01', level: 2 })).toBeInTheDocument()
@@ -368,7 +368,7 @@ describe('HostCard revocation and checks', () => {
     expect(confirm).toBeDisabled()
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'REVOKE' } })
     fireEvent.click(confirm)
-    await waitFor(() => expect(screen.getByRole('heading', { name: '1 host registered' })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('heading', { name: '0 runners on 1 host' })).toBeInTheDocument())
     expect(apiFetch).toHaveBeenCalledWith('/api/hosts/host_1/revoke', { method: 'POST', body: JSON.stringify({ confirm: true, confirmBusy: true }) })
   })
 

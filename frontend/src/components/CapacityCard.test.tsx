@@ -194,7 +194,7 @@ describe('CapacityCard', () => {
   })
 
   it.each([
-    [{ repo: null }, /select a repository/i],
+    [{ repo: null }, /add a repository to serve/i],
     [{ github: { ...snapshot().github, connected: false } }, /connect github/i],
   ])('explains what is missing before Start', (overrides, text) => {
     show(snapshot(overrides))

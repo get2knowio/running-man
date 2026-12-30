@@ -42,7 +42,7 @@ function Installation({ installation, onAccept }: { installation: InstallationVi
     <li>
       <strong>{installation.account}</strong> · {installation.accountType === 'Organization' ? 'organization' : installation.accountType === 'User' ? 'personal account' : 'kind of account not known'} ·{' '}
       {installation.repositorySelection === 'all' ? 'all repositories' : 'selected repositories'} ·{' '}
-      <strong>{installation.inUse ? 'in use for the primary repository' : installation.serving ? 'serving repositories' : installation.suspended ? 'suspended, not in use' : installation.accepted ? 'accepted, not in use' : 'not in use'}</strong>
+      <strong>{installation.inUse ? 'in use: the cloud switch is kept in a repository of it' : installation.serving ? 'serving repositories' : installation.suspended ? 'suspended, not in use' : installation.accepted ? 'accepted, not in use' : 'not in use'}</strong>
       {!installation.accepted && !installation.inUse && (
         <>
           {' '}
@@ -250,7 +250,7 @@ export default function InstallationsSection({
               <li key={stored.ref} className="app-row">
                 <span>
                   <strong>{stored.slug}</strong> · owned by {stored.owner ?? 'an account GitHub did not name'} · {stored.installations} {stored.installations === 1 ? 'installation' : 'installations'} ·{' '}
-                  {stored.primary ? 'serves the primary repository' : stored.targets > 0 ? `serves ${stored.targets} ${stored.targets === 1 ? 'account' : 'accounts'}` : 'serves nothing'}
+                  {stored.primary ? 'serves the repository the cloud switch is kept in' : stored.targets > 0 ? `serves ${stored.targets} ${stored.targets === 1 ? 'account' : 'accounts'}` : 'serves nothing'}
                 </span>
                 <span className="row-actions">
                   <a href={stored.links.install} className="button button-secondary table-action">Install on an account</a>
