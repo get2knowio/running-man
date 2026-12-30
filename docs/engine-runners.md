@@ -138,8 +138,9 @@ running-man-worker check
   sandbox is made from the template in about two seconds (as reported) and **the worker downloads
   nothing into it**. `engine sbx template --remove` goes back and removes the
   template. The tool was reported to keep a second image of a saved template
-  (`sandbox-kit-assembled:<x.y.z>`); that one is removed only if the command saw itself make it at
-  the save and it is still the same image — otherwise it says so and leaves it to you. A template
+  (`sandbox-kit-assembled`, under a tag of its own choosing); that one is removed only if the command saw itself make it at
+  the save and it is still the same image — otherwise it says so, lists what is there, and leaves it to you. `check` counts such images and never judges them.
+  The template is looked for in `sbx template ls` as `running-man-runner` or `docker.io/library/running-man-runner` with exactly its tag, and is used only while it has the id and digest it was saved with. If a save succeeds and the list does not show it there — how the tool lists a saved template was never reported — the command says exactly that, records nothing, and prints what is new in the list for you to remove. A template
   is used only with the runner it was saved with: record another runner with `enable` and the
   template goes out of use (the command says so) until you save one again. `engine sbx template`
   refuses while the tool already holds a template of that name. Without a template each sandbox downloads and verifies the runner
@@ -252,10 +253,11 @@ is held when the worker sees that one of them does not:
   network. A rule of your own for all
   sandboxes — an "allow" you once made with `sbx policy allow network <name>`, a wide preset —
   applies to a job's sandbox as well, so the kind is held (`engine_egress_not_limited`) while
-  `sbx policy ls` shows any network rule that is neither `default-deny-all` nor a rule of one of this
-  host's own sandboxes, or an entry that is neither a network nor a filesystem one. A filesystem
-  entry (`local-policy`, which a clean installation was reported to have) does not hold the
-  kind: the worker does not interpret it, see below. How the tool lists a rule of one sandbox was never reported to this
+  `sbx policy ls` shows any network rule that allows and is not a rule of one of this
+  host's own sandboxes, or an entry that is neither a network nor a filesystem one, or no network
+  rule for all sandboxes that denies everything. The filesystem
+  rules a clean installation has do not hold the
+  kind: the worker does not interpret them, see below. How the tool lists a rule of one sandbox was never reported to this
   project, so a rule in a shape this release does not recognise holds too — say so in an issue if
   it holds a host that has only its own;
 - a name on no list was seen not to answer from a test sandbox (measured at every check);
@@ -280,7 +282,7 @@ shows the exact name that was blocked, as a plain host; compare it with
 [GitHub's own list](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners#communication-between-self-hosted-runners-and-github)
 and allow it by that exact name if it is there.
 
-**The filesystem policy is not interpreted.** `sbx policy ls` also shows a filesystem entry (`local-policy`, as reported from a Mac with nothing of Running Man's on it: one allow to read and one to write). The worker does not interpret it: what those two allows are was not reported, and a guess would be worth nothing. It records the entry (name, sort, how many entries it lists) in what `check` prints, and holds nothing on it. The control for what of the host a sandbox can read or write is measured instead: the list of what is shared in, read inside a test sandbox at every check and inside every job's sandbox before its runner starts — only `/etc/resolv.conf`, read-only, may be there.
+**The filesystem policy is not interpreted.** The tool's own policy also holds **filesystem** rules, and by default — as reported from a Mac running 0.57.0 with nothing of Running Man's on it — they **allow every path, to read and to write** (`filesystem:read` and `filesystem:write`, resources `**`). The worker does not interpret them and holds nothing on them: `check` prints them as they are. They are not what keeps a job from this Mac's files. What does is that a sandbox is **given no folder** — the worker passes none when it makes one — and that this is then **read from inside**: the list of what is shared in, in a test sandbox at every check and in every job's sandbox before its runner starts, may hold only `/etc/resolv.conf`, read-only. If that list ever shows anything else, nothing is started.
 
 **`release-assets.githubusercontent.com` is on the list by the owner's decision**, by its exact
 name. It is the host GitHub serves the files of public releases from, so actions that download a

@@ -393,7 +393,21 @@ describe("what the second review corrected in the documents: no sentence promise
     expect(guide).toContain("**and holds no other rule**");
     // The filesystem policy a clean installation was reported to have: recorded, not interpreted, and said so.
     expect(guide).toContain("**The filesystem policy is not interpreted.**");
-    expect(security).toContain("The worker does **not** interpret it");
+    expect(security).toContain("The worker does **not** interpret them");
+    // What the filesystem rules are by default, and what the control is instead: said in both places.
+    for (const page of [guide, flat(security)]) {
+      expect(page).toContain("**allow every path, to read and to write**");
+      expect(page).toContain("is **given no folder**");
+      expect(page).toContain("**read from inside**");
+    }
+    expect(guide).not.toContain("`local-policy`");
+    // The third report is recorded as reported, with the table of every answer of the tool that is read.
+    const proof = read("specs/013-engine-runners/evidence/proof-sbx-mac.md");
+    expect(proof).toContain("**Third report: a read-only look at what `sbx` 0.57.0 prints (reported by the operator; not verified by us; nothing was made or changed).**");
+    expect(proof).toContain("| Command | What is read | Seen on the real tool | If it is absent or otherwise |");
+    for (const command of ["`version`", "`daemon status`", "`diagnose --format json`", "`ls --json`", "`policy ls --format json`", "`secret ls --json`", "`template ls --format json`", "`policy check network", "`policy log <name> --json`", "`exec <name>"]) {
+      expect([command, proof.split("\n").some((line) => line.startsWith(`| ${command}`))]).toEqual([command, true]);
+    }
     expect(read("specs/013-engine-runners/evidence/proof-sbx-mac.md")).toContain("**No wildcard rule is left**");
     expect(guide).toContain("no test of this project decides it in general");
     expect(guide).toContain("covers `broker.actions.githubusercontent.com` and not `a.b.actions.githubusercontent.com`");
@@ -429,15 +443,17 @@ describe("what the second review corrected in the documents: no sentence promise
     const rows = acceptance.split("\n").filter((line) => /^\| [SB]-\d+ \|/.test(line));
     const row = (id: string) => rows.find((line) => line.startsWith(`| ${id} |`)) ?? "";
     for (const [id, about] of [
-      ["S-25", "`sbx policy ls --format json` lists a rule of **one sandbox**"],
-      ["S-26", "`sandbox-kit-assembled:<x.y.z>`"],
+      ["S-25", "A rule of **one sandbox** is listed"],
+      ["S-26", "`docker.io/library/sandbox-kit-assembled`"],
       ["S-27", "while the daemon restarts"],
       ["S-28", "`pgrep`, `nc`"],
       ["S-29", "Where a forwarded SSH agent's socket appears"],
       ["S-30", "`--template <name>` on `create`"],
       ["S-31", "onto a name that already exists"],
       ["S-32", "also when something is stored"],
-      ["S-33", "**the two paths** `local-policy` allows"],
+      ["S-33", "allow every path (`**`) to read and to write"],
+      ["S-34", "its name was not reported"],
+      ["S-35", "`docker.io/library/running-man-runner`"],
       ["B-53", "A rule of your own for all sandboxes"],
       ["B-54", "`sbx daemon restart`"],
       ["B-55", "another digest"],
