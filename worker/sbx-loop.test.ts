@@ -184,7 +184,14 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     h.clock.advance(HELD_CHECK_RESEND_MS + 1000);
     const before = w.checks.length;
     await w.report();
-    await until(async () => (await w.tick(), w.checks.length > before && w.checks.at(-1)!.offering === LINUX_ARM64_SBX));
+    // A check of the engine kind made SINCE then — not "the last check posted is the engine's": the server asks
+    // for one kind a poll, and the containers' check may be asked for and posted right behind the engine's. The
+    // kind's own check is the one read, wherever in the order it stands.
+    const since = () => w.checks.slice(before).filter((check) => check.offering === LINUX_ARM64_SBX);
+    await until(async () => (await w.tick(), since().length > 0));
+    // And it is a measurement, not the hold over again: the agent was looked for inside a test sandbox.
+    expect(since()[0]!.verification.measured).toMatchObject({ kind: "engine", host_agent: "not_reachable", "sep.control": "reached" });
+    expect(since()[0]!.verification.measured.hold).toBeUndefined();
     await w.report();
     await until(async () => (await w.tick(), mac.sessions.size === 1));
     expect(w.gate()).toBeNull();
