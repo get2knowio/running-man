@@ -77,16 +77,26 @@ const ADDED: Record<string, string[]> = {
   runners: ["scale_set_id", "job_workflow", "job_name"],
 };
 
+export interface HourOptions {
+  /** Before the hour is counted, with everything paired and settled. */
+  prepare?: (h: Harness, hosts: ReturnType<typeof fleet>) => Promise<void>;
+  /** After each simulated ten seconds. */
+  each?: (h: Harness, hosts: ReturnType<typeof fleet>, second: number) => Promise<void>;
+}
+
 /** One hour: hosts poll, the server reconciles, and a job is queued in the first repository every twenty minutes and run. */
-export async function hour(repositories: number, env: Record<string, string> = {}, during: (h: Harness, minute: number) => Promise<void> = async () => {}): Promise<Hour & { h: Harness }> {
+export async function hour(repositories: number, env: Record<string, string> = {}, options: HourOptions = {}): Promise<Hour & { h: Harness }> {
   const { h, hosts } = await installation(repositories, env);
+  await options.prepare?.(h, hosts);
   const from = h.github.log.length;
   for (let minute = 0; minute < 60; minute++) {
     if (minute % 20 === 5) h.github.queueJob(["self-hosted", "linux", "ARM64"], { repoFullName: "octo/private-repo" });
     if (minute % 20 === 7) await hosts.runJobs();
     if (minute % 20 === 10) for (const job of [...h.github.workflowJobs.values()]) if (job.status === "in_progress") await hosts.finish(job.id);
-    await hosts.pass(MIN);
-    await during(h, minute);
+    for (let second = 0; second < 60; second += 10) {
+      await hosts.pass(10_000);
+      await options.each?.(h, hosts, minute * 60 + second);
+    }
   }
   const log = h.github.log.slice(from);
   const rest: Record<string, number> = {};

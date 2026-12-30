@@ -63,7 +63,9 @@ export async function stopRunner(core: Core, runnerId: string, confirmBusy: bool
   // A job may have arrived since the last reconciler tick.
   if (!confirmBusy && (runner.state === "starting" || runner.state === "waiting") && runner.githubRunnerId !== null) {
     try {
-      const status = await core.github.getRunner(placeOf(core, runner), runner.githubRunnerId);
+      // A scale set's runner is looked up in the list by its name: the id REST gives it is not relied on (011).
+      const restId = runner.scaleSetId === null ? runner.githubRunnerId : await core.github.findRunnerId(placeOf(core, runner), runner.name);
+      const status = restId === null ? null : await core.github.getRunner(placeOf(core, runner), restId);
       if (status?.busy) {
         transition(core.db, runnerId, ["starting", "waiting"], "busy", core.clock.now(), { event: "busy" });
         core.bus.publish();

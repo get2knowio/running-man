@@ -20,7 +20,7 @@ import { errorMessage } from "./log";
 import { listRepositories } from "../db/targets";
 import { repositoryOf, type Where } from "../github/client";
 import { placeOfRunner } from "./targets";
-import { ofScaleSet, removeScaleSetRegistration } from "./scale-set-runners";
+import { ofScaleSet, removeScaleSetRegistration, scaleSetRunnerExists } from "./scale-set-runners";
 import { setRestJob } from "../db/scale-sets";
 export const EXIT_SETTLE_MS = 30_000;
 
@@ -237,7 +237,8 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
   let removedByGitHub = false;
   if (runner.githubRunnerId !== null && runner.registrationRetired !== true) {
     try {
-      removedByGitHub = (await core.github.getRunner(placeOf(core, runner), runner.githubRunnerId)) === null;
+      // A scale set's runner is asked after where it was registered: the id REST lists it under is not relied on (011).
+      removedByGitHub = ofScaleSet(runner) ? (await scaleSetRunnerExists(core, runner)) === false : (await core.github.getRunner(placeOf(core, runner), runner.githubRunnerId)) === null;
     } catch (error) {
       core.log.warn("runner_lookup_failed", { runnerId, error: errorMessage(error) });
     }

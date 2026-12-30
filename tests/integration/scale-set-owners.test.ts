@@ -12,6 +12,7 @@ import { getTarget } from "../../src/db/targets";
 import { LINUX_ARM64 } from "../../shared/offerings";
 import { waitingFor } from "../../src/core/demand";
 import { standing } from "../targets-support";
+import { report } from "../support";
 import { finish, NAME, runnersOf, snapshotOf, theSet, turn, withScaleSet, type S } from "../scale-set-support";
 
 const MIN = 60_000;
@@ -172,6 +173,46 @@ describe("guard 2: a scale-set registration is removed through the scale-set int
       expect(scaleSetRemovals(s)).toEqual([]);
       expect(s.h.github.actions.runners.size).toBe(1);
     }
+  });
+
+  test("REST knows the runner under another id: whether it ran a job, and whether it is busy when stopped, is not asked of REST by the id held here", async () => {
+    // Idle, and its container exits by itself: it took no job, whatever REST says of the id held here.
+    const idle = await idleRunner({ env: { SCALE_SET_IDLE_WITHDRAW_SECONDS: "0" } }, (made) => {
+      made.h.github.actions.restRunnerIdOffset = 5000;
+    });
+    const host = idle.s.f.hosts()[0]!;
+    idle.s.f.running.get(host.hostId)!.splice(0);
+    const gets = idle.s.h.github.count("getRunner");
+    await report(idle.s.h, host.token, idle.runner.id, { type: "container_exited", exitCode: 0 });
+    await report(idle.s.h, host.token, idle.runner.id, { type: "cleanup", containerRemoved: true });
+    expect(idle.s.h.github.count("getRunner")).toBe(gets);
+    // Not called a runner that ran its job: it is asked about again, and then it failed before taking one.
+    expect(getRunner(idle.s.h.db, idle.runner.id)).toMatchObject({ state: "waiting", jobId: null });
+    for (let i = 0; i < 6; i++) {
+      idle.s.h.clock.advance(30_000);
+      await idle.s.h.reconciler.tick();
+    }
+    expect(getRunner(idle.s.h.db, idle.runner.id)).toMatchObject({ state: "failed", jobId: null });
+    expect(getRunner(idle.s.h.db, idle.runner.id)!.stateReason).toStartWith("exited_before_job:");
+
+    // Busy, and the operator stops it without confirming: it is found busy by its name, and refused.
+    const s = await withScaleSet();
+    s.h.github.actions.restRunnerIdOffset = 5000;
+    s.h.github.actions.jobRunsMs = null;
+    s.h.github.actions.queueJob("acme/api", NAME);
+    await s.service.stepAll();
+    await s.h.reconciler.tick();
+    const online = s.h.github.goOnline;
+    s.h.github.goOnline = () => {};
+    for (const each of s.f.hosts()) await s.f.work(each);
+    s.h.github.goOnline = online;
+    const [runner] = runnersOf(s.h);
+    s.h.core.kick = () => {};
+    s.h.github.goOnline(runner!.name);
+    expect(getRunner(s.h.db, runner!.id)!.state).toBe("starting");
+    const refused = await s.h.operator("POST", `/api/runners/${runner!.id}/stop`, {});
+    expect(refused.status).toBe(409);
+    expect(getRunner(s.h.db, runner!.id)!.state).toBe("busy");
   });
 
   test("GitHub refuses the removal because the runner has a job: it is left, asked again later, and never forced through REST", async () => {
