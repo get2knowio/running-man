@@ -25,6 +25,12 @@ import type { StoredResources } from "./resources";
 
 /** One thing the machine offers, as a method measured it. The loop adds how long ago. */
 export type Offered = Omit<OfferingReport, "measuredAgoMs">;
+/**
+ * An offering may be reported **held** (013, S3): present, with what was measured of it, and a reason nothing is
+ * started for it. It goes in `evidence` — `hold` (a code), `hold_detail` (what was seen) and the measurements
+ * (shared/separation.ts) — so that the operator sees the kind and why it serves nothing, instead of no kind at all.
+ * The server refuses to start a held offering, and judges the same measurements again at every check and claim.
+ */
 
 /**
  * Something a method started for a runner, as it is there now: a container, a virtual machine. The wire
@@ -67,10 +73,19 @@ export interface RunInput {
 }
 
 export interface RunOutcome {
-  /** What the runner ended with. */
-  exitCode: number;
+  /**
+   * What the runner ended with. Null: not known — a method whose runner's end is not an exit status of anything
+   * on this machine (a guest that shut itself down) says so, and what the job did is then GitHub's alone to say.
+   */
+  exitCode: number | null;
   /** Set when nothing was ever started, with why. The loop takes the launch secret out of it before it is said anywhere. */
   neverStarted: string | null;
+  /**
+   * Only from a method that `outlives` the worker, and only while the worker is stopping: the runner has NOT
+   * ended — it goes on without this process. Nothing is reported of it and nothing of it is removed; the next
+   * process finds it with `list` and waits for it.
+   */
+  left?: true;
 }
 
 export interface LaunchMethod {
@@ -80,6 +95,12 @@ export interface LaunchMethod {
    * method is up (009), so a method whose job could not outlive the worker loses nothing by it.
    */
   readonly method: string;
+  /**
+   * Its started runners go on when the worker is stopped (a virtual machine in a session of its own): the loop
+   * then leaves them, instead of removing them as it removes a container whose `docker run` ends with it, and
+   * the next process finds them with `list`. A launch that has not started its runner yet is still taken away.
+   */
+  readonly outlives?: boolean;
   /** Whether it starts this offering on this machine at all. */
   runs(offering: Offering): boolean;
   /**
@@ -154,6 +175,15 @@ export interface MethodContext {
   resources: () => Promise<StoredResources>;
   /** A runner image this worker verified for use, by id. */
   onImage?: (imageId: string) => void | Promise<void>;
+  /** The account's home, under which the worker keeps its state: for a method that keeps files of its own there (013). */
+  home?: string;
+  /** The pairing this worker speaks for: a method marks what it makes with it, also what is not a runner's (a probe). */
+  hostId?: string;
+  /**
+   * The machine owner's maximum for one kind of runner alone (`limit --offering`); null where none is set. A kind
+   * that must be asked for before it serves anything reports 0 until one is, and refuses in `place` at its own maximum.
+   */
+  offeringMax?: (offering: string) => Promise<number | null>;
 }
 
 export type MethodFactory = (context: MethodContext) => LaunchMethod;

@@ -36,7 +36,7 @@ import type { ListedRunner } from "../github/client";
 import { applyLocalMaximum } from "./capacity";
 import { AppError, securityEvent, type Core } from "./context";
 import { applyVerdict } from "./hold";
-import { archOfOffering, isLaunchable, judge, offeringState, offeringStates, primaryOffering } from "./offerings";
+import { archOfOffering, isLaunchable, judge, offeringHold, offeringState, offeringStates, primaryOffering } from "./offerings";
 import { markInterrupted } from "./interrupted";
 import {
   applyWorkerReport,
@@ -56,6 +56,8 @@ export type GateReason =
   | "check_pending"
   /** What runs this kind of runner on the host cannot answer now; the host's other kinds are not held by it. */
   | "method_unable"
+  /** An offering whose gates the host has not measured true, or that it holds itself. Nothing is started for it. */
+  | "offering_held"
   /** The host no longer reports the offering, or this release cannot launch it. */
   | "offering_unavailable";
 
@@ -73,6 +75,7 @@ export const GATE_SENTENCES: Record<GateReason, string> = {
   check_pending: "Waiting for this host to pass the native check of the runner image.",
   method_unable:
     "The host cannot reach what runs this kind of runner now, so it cannot say what it has of it. Nothing will start for it until it can; its runners are kept as they were last known, and the host's other kinds go on.",
+  offering_held: "This kind of runner is held on the host: what must be true before a job is given a machine of its own there has not been measured true. Nothing will start for it until it has.",
   offering_unavailable: "The host does not offer this now. Nothing will start for it.",
 };
 
@@ -170,6 +173,8 @@ export function launchGate(core: Core, host: Host, offering: string = primaryOff
   const state = offeringState(core.db, host.id, offering);
   if (!state || state.known === null || state.reported.withdrawnAt !== null) return "offering_unavailable";
   if (methodUnable(host, offering)) return "method_unable";
+  // What the host measures now, at every report: something that stopped being true since the check holds at once.
+  if (offeringHold(state) !== null) return "offering_held";
   const check = preflight(core, host, offering);
   return check?.current && check.verdict.pass ? null : "check_pending";
 }

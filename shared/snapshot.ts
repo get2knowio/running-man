@@ -244,6 +244,13 @@ export interface OfferingView {
   source: "reported" | "implied";
   /** null for an offering this release does not know. */
   capacity: CapacityView | null;
+  /**
+   * Why the host starts nothing of this kind now although it reports it: what it measured, in words, and the
+   * command that puts it right. Null when nothing holds it; absent for a kind that has no such gates (a container).
+   */
+  held?: { code: string; sentence: string; fix: string; detail: string | null } | null;
+  /** What the host measured of this kind, for its card: a few plain lines, no path and no name of the owner's. Absent for a container. */
+  measuredLines?: string[];
 }
 
 /** One extra label of a host, with the other hosts that carry it. */

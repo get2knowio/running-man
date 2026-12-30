@@ -34,7 +34,9 @@ import { createJournal } from "./journal";
 import { createKeychain } from "./keychain";
 import { archOf, collectFacts, measureEngine } from "./facts";
 import { measureIsolation } from "./isolation";
-import { limitPath, readLimit, writeLimit } from "./limits";
+import { limitPath, readLimit, writeLimit, writeOfferingLimit, type Limit } from "./limits";
+import type { OwnerKind } from "./kinds";
+import { dockerContainer, OWNER_KINDS } from "./methods";
 import { CredentialRefused, runLoop } from "./loop";
 import type { MethodFactory } from "./method";
 import { measureCapacity, measureImageUser, readResources, resourcesPath, writeResources } from "./resources";
@@ -108,6 +110,8 @@ export interface Io {
   sleep?: (ms: number) => Promise<unknown>;
   /** The launch methods `run` uses (worker/method.ts). The worker's own where nothing is said; a test adds a stand-in. */
   methods?: readonly MethodFactory[];
+  /** The kinds of runner an owner can turn on (worker/kinds.ts). This build's own where nothing is said; a test names them. */
+  kinds?: readonly OwnerKind[];
   /** How the machine's own activity is read (012). Left out: `run` measures and reports none, as a worker before 0.9.0. */
   activityReaders?: (os: "linux" | "darwin") => ActivityReaders;
 }
@@ -138,6 +142,53 @@ const USAGE = `Usage:
   running-man-worker --version`;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const kindsOf = (io: Io): readonly OwnerKind[] => io.kinds ?? OWNER_KINDS;
+/** The usage, with the commands of the kinds this build has. */
+const usageOf = (io: Io): string => [USAGE, ...kindsOf(io).map((kind) => kind.usage)].join("\n");
+
+/** A kind's own maximum is never more than the kind may ever have, whatever the file says. */
+function withinCeilings(io: Io, limit: Limit): Limit {
+  if (!limit.offerings) return limit;
+  const offerings = { ...limit.offerings };
+  for (const kind of kindsOf(io)) if (offerings[kind.offering] !== undefined) offerings[kind.offering] = Math.min(offerings[kind.offering]!, kind.ceiling);
+  return { ...limit, offerings };
+}
+
+/** The launch methods of a run: the one every machine has, and each kind its owner turned on. Undefined: the loop's own. */
+async function methodsFor(io: Io): Promise<readonly MethodFactory[] | undefined> {
+  if (io.methods) return io.methods;
+  const on: MethodFactory[] = [];
+  for (const kind of kindsOf(io)) if (await kind.enabled(io.home)) on.push(kind.method(io));
+  return on.length ? [dockerContainer, ...on] : undefined;
+}
+
+/** `limit --offering <kind> [<n> | --clear]`: the maximum of one kind of runner alone, stored beside the host's. */
+async function limitOffering(io: Io, key: string, value: string | undefined, clear: boolean): Promise<number> {
+  const kind = kindsOf(io).find((candidate) => candidate.offering === key.toLowerCase());
+  if (!kind) {
+    const known = kindsOf(io).map((candidate) => candidate.offering);
+    io.err(`${known.length ? `The kinds of runner with a maximum of their own here: ${known.join(", ")}.` : "This worker has no kind of runner with a maximum of its own."} Nothing was changed.`);
+    return EXIT.refused;
+  }
+  if (value === undefined && !clear) {
+    const own = (await readLimit(io.home)).offerings?.[kind.offering];
+    io.out(own === undefined ? `${kind.offering} has no maximum of its own on this machine, so none is started (0).` : `This machine allows at most ${Math.min(own, kind.ceiling)} runner(s) of ${kind.offering} at once.`);
+    return EXIT.ok;
+  }
+  if (clear && value !== undefined) return EXIT.refused;
+  if (!clear && !(/^[0-8]$/.test(value!) && Number(value) <= kind.ceiling)) {
+    io.err(`The maximum of ${kind.offering} is a whole number from 0 to ${kind.ceiling}. Nothing was changed.`);
+    return EXIT.refused;
+  }
+  const max = clear ? null : Number(value);
+  await writeOfferingLimit(io.home, kind.offering, max);
+  io.out(max === null ? `${kind.offering} has no maximum of its own on this machine any more, so none is started (0).` : `This machine now allows at most ${max} runner(s) of ${kind.offering} at once.`);
+  const host = (await readLimit(io.home)).maxRunners;
+  if (max !== null && max > host) io.out(`The machine's maximum is ${host}, for every kind together: no more than that run at once. \`running-man-worker limit <1-8>\` changes it.`);
+  for (const line of await kind.afterLimit(io, max)) io.out(line);
+  return EXIT.ok;
+}
 
 /**
  * The platform of the machine this runs on: measured where the caller says which program this is,
@@ -451,10 +502,12 @@ async function run(io: Io, platform: Platform): Promise<number> {
       delayMs: io.delayMs,
       clocks: io.clocks,
       wakeEveryMs: io.wakeEveryMs,
-      limit: () => readLimit(io.home),
+      limit: async () => withinCeilings(io, await readLimit(io.home)),
       resources: () => readResources(io.home),
       install,
-      methods: io.methods,
+      // A kind its owner turned on is started with; one that was never turned on is not part of the run at all.
+      methods: await methodsFor(io),
+      home: io.home,
       held: {
         read: async () => (await readJson<Record<string, string[]>>(heldPath(io.home))) ?? undefined,
         write: (held) => writePrivate(io.home, heldPath(io.home), held),
@@ -778,6 +831,7 @@ async function hardening(io: Io, value: string | undefined): Promise<number> {
 
 async function localState(io: Io, noun: MachineNoun): Promise<void> {
   io.out(`Local maximum: ${(await readLimit(io.home)).maxRunners}`);
+  for (const kind of kindsOf(io)) for (const line of await kind.status(io)) io.out(line);
   const stored = await readResources(io.home);
   io.out(stored.problem ? `Per runner: unknown (${stored.problem})` : describeRunnerLimits(stored.limits));
   const isolation = await loadLastIsolation(io.home);
@@ -895,10 +949,17 @@ export async function main(argv: string[], io: Io): Promise<number> {
         from: { type: "string" },
         wait: { type: "boolean" },
         expect: { type: "string" },
+        // A kind of runner its owner turns on (worker/kinds.ts).
+        offering: { type: "string" },
+        tart: { type: "string" },
+        softnet: { type: "string" },
+        "acknowledge-own-use": { type: "boolean" },
+        "own-session": { type: "string" },
+        probe: { type: "boolean" },
       },
     });
   } catch (error) {
-    io.err(`${message(error)}\n${USAGE}`);
+    io.err(`${message(error)}\n${usageOf(io)}`);
     return EXIT.refused;
   }
   const { values, positionals } = parsed;
@@ -908,7 +969,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
   }
   const [command, argument] = positionals;
   if (values.help) {
-    io.out(USAGE);
+    io.out(usageOf(io));
     return EXIT.ok;
   }
   // Before anything is read, measured or sent: the refusal needs nothing, and the word is never used.
@@ -1026,6 +1087,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         return await status(io, await measured());
       case "limit":
         if (positionals.length > 2) break;
+        if (values.offering !== undefined) return await limitOffering(io, values.offering, argument, values.clear ?? false);
         return await limit(io, await measured(), argument);
       case "unpair":
         return await unpair(io, await measured());
@@ -1037,6 +1099,11 @@ export async function main(argv: string[], io: Io): Promise<number> {
       case "hardening":
         if (positionals.length > 2) break;
         return await hardening(io, argument);
+      default: {
+        const kind = kindsOf(io).find((candidate) => candidate.command === command);
+        const code = kind ? await kind.run(io, await measured(), positionals, values) : null;
+        if (code !== null) return code;
+      }
     }
   } catch (error) {
     // Not macOS and not Linux, or not the operating system this program was built for: it does nothing.
@@ -1044,7 +1111,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
     io.err(error.message);
     return EXIT.refused;
   }
-  io.err(USAGE);
+  io.err(usageOf(io));
   return EXIT.refused;
 }
 

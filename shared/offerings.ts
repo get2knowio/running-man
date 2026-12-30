@@ -42,6 +42,9 @@ export function parseOffering(key: unknown): Offering | null {
 
 export const LINUX_ARM64 = "linux/arm64/docker-container";
 export const LINUX_X64 = "linux/x64/docker-container";
+/** A macOS job in a virtual machine made for it and destroyed after it, on an Apple Silicon Mac (005). */
+export const MACOS_ARM64_TART = "macos/arm64/tart-vm";
+export const TART_METHOD = "tart-vm";
 
 const known = (
   key: string,
@@ -54,6 +57,8 @@ const known = (
 const KNOWN = new Map<string, KnownOffering>([
   [LINUX_ARM64, known(LINUX_ARM64, "arm64", ["linux", "ARM64", "docker-container"], "linux/arm64")],
   [LINUX_X64, known(LINUX_X64, "x64", ["linux", "X64", "docker-container"], "linux/amd64")],
+  // The ordinary two-minute launch ticket: a guest was reported to answer in about half a minute (005 research R9).
+  [MACOS_ARM64_TART, known(MACOS_ARM64_TART, "arm64", ["macOS", "ARM64", TART_METHOD], "darwin/arm64")],
 ]);
 
 export const KNOWN_OFFERINGS: ReadonlyMap<string, KnownOffering> = KNOWN;

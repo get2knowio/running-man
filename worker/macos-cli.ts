@@ -1,0 +1,320 @@
+/**
+ * The Mac owner's commands for macOS guests (specs/005-macos-jobs): `running-man-worker macos enable|disable|status`.
+ * They run in the owner's own terminal. `enable` RECORDS where the owner's `tart` and `softnet` are and which
+ * local image guests are made from; it installs nothing, uses no sudo, and changes no setting of the Mac.
+ */
+import { isAbsolute, join } from "path";
+import {
+  DEFAULT_MACOS_IMAGE,
+  DISK_PER_GUEST_BYTES,
+  GUEST_CEILING,
+  macosHold,
+  macosHoldText,
+  macosLines,
+  MACOS_OFFERING,
+  PERMITTED_USE,
+  SOFTNET_NOTE,
+} from "../shared/macos";
+import { OWN_SESSIONS, type OwnSession } from "./exec";
+import type { OwnerKind } from "./kinds";
+import { readLimit, writeOfferingLimit } from "./limits";
+import type { Io } from "./main";
+import type { MethodContext } from "./method";
+import {
+  createLedger,
+  IMAGE_NAME,
+  macosConfigPath,
+  measureImageDigest,
+  readMacosConfig,
+  removeMacosConfig,
+  tartEnv,
+  writeMacosConfig,
+  type MacosConfig,
+} from "./methods/tart-config";
+import { createTartMethod, parseVms, type TartOptions } from "./methods/tart-vm";
+import type { Platform } from "./platform";
+import { readResources } from "./resources";
+import { findOnPath } from "./service";
+import { loadState } from "./state";
+
+const OK = 0;
+const REFUSED = 2;
+const HELD = 3;
+
+export const MACOS_USAGE = `  running-man-worker macos enable [--tart <path>] [--softnet <path>] [--image <name>] [--acknowledge-own-use] [--own-session runtime|perl]
+  running-man-worker macos status [--probe] [--json]
+  running-man-worker macos disable
+  running-man-worker limit --offering ${MACOS_OFFERING} [<0-${GUEST_CEILING}>]`;
+
+const ACKNOWLEDGE = "running-man-worker macos enable --acknowledge-own-use";
+const RESTART = "The running worker reads this when it starts: `running-man-worker service stop`, then `running-man-worker service start` (a worker in a terminal: stop it and run it again).";
+
+const version = (text: string): string | null => /\d+\.\d+(\.\d+)?/.exec(text)?.[0] ?? null;
+
+/** Measured, never read from a name: a native worker on an Apple Silicon Mac. */
+async function isAppleSilicon(io: Io, platform: Platform): Promise<boolean> {
+  return platform.name === "darwin" && platform.nativeArch(await platform.measureHost(io.runner, io.processArch, [])) === "arm64";
+}
+
+function contextOf(io: Io, platform: Platform, hostId: string, log: (line: string) => void): MethodContext {
+  return {
+    runner: io.runner,
+    env: io.env,
+    processArch: io.processArch,
+    platform,
+    now: io.clocks?.wall ?? Date.now,
+    log,
+    delayMs: io.delayMs ?? 1000,
+    signal: io.signal,
+    maxRunners: async () => (await readLimit(io.home)).maxRunners,
+    resources: () => readResources(io.home),
+    home: io.home,
+    hostId,
+    offeringMax: async (offering) => (await readLimit(io.home)).offerings?.[offering] ?? null,
+  };
+}
+
+/** Where a program is: the path given, else where the owner's own shell finds it. Absolute, or null. */
+function locate(io: Io, given: string | undefined, program: string): string | null {
+  if (given !== undefined) return isAbsolute(given) ? given : null;
+  const directory = findOnPath(program, io.env.PATH);
+  return directory ? join(directory, program) : null;
+}
+
+interface EnableOptions {
+  tart?: string;
+  softnet?: string;
+  image?: string;
+  acknowledge: boolean;
+  ownSession?: string;
+}
+
+async function enable(io: Io, platform: Platform, options: EnableOptions): Promise<number> {
+  for (const line of PERMITTED_USE) io.out(line);
+  io.out("");
+  if (!(await isAppleSilicon(io, platform))) {
+    io.err("macOS guests run on an Apple Silicon Mac with a native worker, and this was not measured to be one. Nothing was changed.");
+    return REFUSED;
+  }
+  if (options.ownSession !== undefined && !OWN_SESSIONS.includes(options.ownSession as OwnSession)) {
+    io.err(`--own-session is one of: ${OWN_SESSIONS.join(", ")}. Nothing was changed.`);
+    return REFUSED;
+  }
+  const image = options.image ?? DEFAULT_MACOS_IMAGE;
+  if (!IMAGE_NAME.test(image)) {
+    io.err("The image is the name of a local Tart virtual machine: letters, digits, dots, dashes and underscores. Nothing was changed.");
+    return REFUSED;
+  }
+  const tart = locate(io, options.tart, "tart");
+  if (tart === null) {
+    io.err(
+      options.tart !== undefined
+        ? "--tart takes the absolute path of the tart program. Nothing was changed."
+        : "`tart` is not on this terminal's PATH. The worker does not install it: install Tart yourself, then run this again (or name it: --tart /absolute/path/to/tart). Nothing was changed."
+    );
+    return REFUSED;
+  }
+  const softnet = locate(io, options.softnet, "softnet");
+  if (softnet === null) {
+    io.err(
+      options.softnet !== undefined
+        ? "--softnet takes the absolute path of the softnet program. Nothing was changed."
+        : "`softnet` is not on this terminal's PATH. Guests are only ever started on Softnet's isolating network, and the worker does not install it: install Softnet yourself, then run this again (or name it: --softnet /absolute/path/to/softnet). Nothing was changed."
+    );
+    return REFUSED;
+  }
+  const softnetDir = softnet.slice(0, softnet.lastIndexOf("/")) || "/";
+  const tartHome = io.env.TART_HOME && isAbsolute(io.env.TART_HOME) ? io.env.TART_HOME : join(io.home, ".tart");
+  const env = tartEnv({ softnetDir });
+  const tool = await io.runner.run([tart, "--version"], { env });
+  if (tool.exitCode !== 0 || version(tool.stdout) === null) {
+    io.err(`${tart} did not answer \`--version\` (exit code ${tool.exitCode}). Nothing was changed.`);
+    return REFUSED;
+  }
+  // Only that it is there and can be run. It is Tart that runs it, with the rights its owner gave it.
+  if ((await io.runner.run(["test", "-x", softnet])).exitCode !== 0) {
+    io.err(`${softnet} is not a program that can be run. Nothing was changed.`);
+    return REFUSED;
+  }
+  const listed = await io.runner.run([tart, "list", "--format", "json"], { env });
+  const vms = listed.exitCode === 0 ? parseVms(listed.stdout) : null;
+  if (vms === null) {
+    io.err("`tart list` did not answer, so the image could not be looked for. Nothing was changed.");
+    return REFUSED;
+  }
+  if (!vms.some((vm) => vm.name === image)) {
+    io.err(`There is no local virtual machine named ${image} in \`tart list\`. Prepare the image first (docs/macos-jobs.md says how), or name yours with --image. Nothing was changed.`);
+    return REFUSED;
+  }
+  const imageDigest = await measureImageDigest(io.runner, { tartHome, image });
+  if (imageDigest === null) {
+    io.err(`The files of ${image} under ${join(tartHome, "vms", image)} could not be read, so the image cannot be pinned. Nothing was changed.`);
+    return REFUSED;
+  }
+  const before = await readMacosConfig(io.home).catch(() => null);
+  const earlier = before?.state === "set" ? before.config : null;
+  const config: MacosConfig = {
+    tart,
+    softnetDir,
+    tartHome,
+    image,
+    imageDigest,
+    // Given once, on this Mac, by its owner. Recording again does not take it back.
+    acknowledgedOwnUse: options.acknowledge || earlier?.acknowledgedOwnUse === true,
+    ownSession: (options.ownSession as OwnSession | undefined) ?? earlier?.ownSession ?? "runtime",
+    enabledAt: (io.clocks?.wall ?? Date.now)(),
+  };
+  await writeMacosConfig(io.home, config);
+  io.out(`Recorded for macOS guests on this Mac (${macosConfigPath(io.home)}):`);
+  io.out(`  tart:    ${tart} (${version(tool.stdout)})`);
+  io.out(`  softnet: ${softnet} — its directory is put on the path of every \`tart\` call`);
+  io.out(`  image:   ${image}, pinned as ${imageDigest.slice(0, 19)}${earlier && earlier.imageDigest !== imageDigest ? ` (was ${earlier.imageDigest.slice(0, 19)})` : ""}`);
+  io.out(`  guests are started in a session of their own by: ${config.ownSession}`);
+  io.out("");
+  for (const line of SOFTNET_NOTE) io.out(line);
+  io.out("");
+  io.out(`A Mac runs at most ${GUEST_CEILING} macOS guests at once. That is a limit of macOS itself, and the worker never asks for more.`);
+  const max = Math.min((await readLimit(io.home)).offerings?.[MACOS_OFFERING] ?? 0, GUEST_CEILING);
+  if (!config.acknowledgedOwnUse) {
+    io.out(`Held until you say that this is what the guests are for: \`${ACKNOWLEDGE}\`. No guest is started before.`);
+    return OK;
+  }
+  io.out(
+    max === 0
+      ? `This Mac allows 0 macOS guests now, so none is started. Choose how many: \`running-man-worker limit --offering ${MACOS_OFFERING} 1\` (${GUEST_CEILING} at most).`
+      : `This Mac allows at most ${max} macOS guest(s) at once.`
+  );
+  io.out(RESTART);
+  io.out("Then `running-man-worker macos status --probe` shows what was measured, and what still holds it.");
+  return OK;
+}
+
+async function disable(io: Io): Promise<number> {
+  const read = await readMacosConfig(io.home).catch(() => null);
+  if (read?.state === "absent") {
+    io.out("macOS guests are not turned on on this Mac. Nothing was changed.");
+    return OK;
+  }
+  // First of all: no further guest is started.
+  await writeOfferingLimit(io.home, MACOS_OFFERING, null);
+  const entries = await createLedger(io.home).read();
+  if (entries === null || entries.length > 0) {
+    io.out("This Mac now allows 0 macOS guests: none is started any more.");
+    io.err(
+      entries === null
+        ? "The record of the guests this worker made cannot be read, so what was recorded is kept. Look at it, then run this again."
+        : `${entries.length} guest(s) of this worker are still recorded. The worker removes each when its job has ended; run \`running-man-worker macos disable\` again after that. What was recorded is kept until then, so that they can be removed.`
+    );
+    return REFUSED;
+  }
+  await removeMacosConfig(io.home);
+  io.out("macOS guests are turned off on this Mac: what was recorded is removed, and none is started. Tart, Softnet and your image are left as they are.");
+  io.out(RESTART);
+  return OK;
+}
+
+async function status(io: Io, platform: Platform, probe: boolean, asJson: boolean, options: TartOptions): Promise<number> {
+  const read = await readMacosConfig(io.home).catch((error: unknown) => ({ state: "unreadable" as const, problem: String(error) }));
+  if (read.state === "absent") {
+    io.out("macOS guests are not turned on on this Mac (`running-man-worker macos enable`).");
+    return OK;
+  }
+  if (read.state === "unreadable") {
+    io.err(read.problem);
+    return REFUSED;
+  }
+  const state = await loadState(io.home).catch(() => null);
+  const notes: string[] = [];
+  const method = createTartMethod(contextOf(io, platform, state?.hostId ?? "", (line) => notes.push(line)), options);
+  const host = await platform.measureHost(io.runner, io.processArch, []);
+  let measured: Record<string, string> = {};
+  let unable: string | null = null;
+  try {
+    if (probe) measured = (await method.measure({ offering: MACOS_OFFERING, imageRef: "", purpose: "check" })).facts.measured ?? {};
+    const offered = await method.offerings({ host, engine: { contextName: null, endpoint: null, dockerHostEnv: null, osType: null, architecture: null, serverVersion: null } });
+    if (offered === null) unable = "`tart list` did not answer, so nothing could be measured now.";
+    else if (offered.length === 0) unable = "This was not measured to be an Apple Silicon Mac with a native worker, so no macOS guest is offered.";
+    // What the poll says, with what the probe just found inside its guest.
+    else measured = { ...measured, ...offered[0]!.evidence };
+  } catch (error) {
+    unable = error instanceof Error ? error.message : String(error);
+  }
+  const max = Math.min((await readLimit(io.home)).offerings?.[MACOS_OFFERING] ?? 0, GUEST_CEILING);
+  const hold = unable === null ? macosHold(measured) : null;
+  if (asJson) {
+    io.out(JSON.stringify({ offering: MACOS_OFFERING, max, ceiling: GUEST_CEILING, held: hold, unable, measured }, null, 2));
+    return unable !== null || hold !== null ? HELD : OK;
+  }
+  for (const line of PERMITTED_USE) io.out(line);
+  io.out("");
+  io.out(`macOS guests (${MACOS_OFFERING}): ${unable !== null ? "NOT MEASURED" : hold ? "HELD — no job is given one" : "every gate measured true"}`);
+  io.out(`  Maximum on this Mac: ${max} (${GUEST_CEILING} at most; \`running-man-worker limit --offering ${MACOS_OFFERING} <n>\`)`);
+  io.out(`  tart: ${read.config.tart}`);
+  io.out(`  softnet directory: ${read.config.softnetDir}`);
+  io.out(`  Free disk needed for each guest: ${DISK_PER_GUEST_BYTES / 1024 ** 3} GB`);
+  for (const line of macosLines(measured)) io.out(`  ${line}`);
+  if (measured["sep.observed"]) io.out(`  ${measured["sep.observed"]}`);
+  if (measured.dns) io.out(`  github.com from a guest: ${measured.dns === "resolved" ? "resolves" : "does not resolve"}${measured.github ? `, ${measured.github === "reached" ? "answers" : "does not answer"}` : ""}`);
+  for (const line of notes) io.out(`  ${line}`);
+  if (unable !== null) {
+    io.err(unable);
+    return HELD;
+  }
+  if (hold) {
+    const text = macosHoldText(hold.code);
+    io.out(`Held: ${text.sentence}`);
+    if (hold.detail) io.out(`  Observed: ${hold.detail}`);
+    io.out(`  ${text.fix}`);
+    return HELD;
+  }
+  if (!probe) io.out("`running-man-worker macos status --probe` makes a test guest now and measures again.");
+  return OK;
+}
+
+export const createMacosKind = (options: TartOptions = {}): OwnerKind => ({
+  command: "macos",
+  offering: MACOS_OFFERING,
+  ceiling: GUEST_CEILING,
+  usage: MACOS_USAGE,
+  enabled: async (home) => (await readMacosConfig(home).catch(() => ({ state: "unreadable" }))).state !== "absent",
+  method: () => (context) => createTartMethod(context, options),
+  async run(io, platform, positionals, values) {
+    if (positionals.length !== 2) return null;
+    const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+    switch (positionals[1]) {
+      case "enable":
+        return enable(io, platform, {
+          tart: text(values.tart),
+          softnet: text(values.softnet),
+          image: text(values.image),
+          acknowledge: values["acknowledge-own-use"] === true,
+          ownSession: text(values["own-session"]),
+        });
+      case "disable":
+        return disable(io);
+      case "status":
+        return status(io, platform, values.probe === true, values.json === true, options);
+      default:
+        return null;
+    }
+  },
+  async status(io) {
+    const read = await readMacosConfig(io.home).catch(() => null);
+    if (read === null || read.state === "absent") return [];
+    if (read.state === "unreadable") return [`macOS guests: unknown (${read.problem})`];
+    const max = Math.min((await readLimit(io.home)).offerings?.[MACOS_OFFERING] ?? 0, GUEST_CEILING);
+    const entries = await createLedger(io.home).read();
+    const guests = entries === null ? "unknown (the record cannot be read)" : String(entries.filter((entry) => entry.runnerId !== null).length);
+    return [
+      `macOS guests: ${read.config.acknowledgedOwnUse ? `at most ${max} at once` : `held (\`${ACKNOWLEDGE}\`)`}; image ${read.config.image}; guests recorded: ${guests} (\`running-man-worker macos status\` measures)`,
+    ];
+  },
+  async afterLimit(io, max) {
+    const read = await readMacosConfig(io.home).catch(() => null);
+    if (read?.state !== "set") return ["macOS guests are not turned on on this Mac yet: `running-man-worker macos enable`."];
+    if (!read.config.acknowledgedOwnUse) return [`They stay held until \`${ACKNOWLEDGE}\`.`];
+    return max ? ["Before each guest is started the worker checks that the Mac has the memory and the disk for it, and starts none where it has not."] : [];
+  },
+});
+
+export const macosKind: OwnerKind = createMacosKind();

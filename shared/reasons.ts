@@ -52,6 +52,7 @@ export const WHAT_TO_DO: Record<ReasonCode, string> = {
   runner_binary_not_arm64: "Drain the pool, choose a runner image whose runner program is ARM64, then Resume.",
   emulation_required: "Drain the pool, choose a native linux/arm64 runner image, then Resume.",
   check_incomplete: "Run `running-man-worker check` on the host to see which measurement fails.",
+  offering_held: "Read the reason on the host's row for this kind of runner, or run `running-man-worker check` on the host: it names what holds it and the command that puts it right.",
   host_arch_unsupported: "Pair a host that measures the architecture wanted; a host offers only what it measures.",
   engine_not_native: "Use a container engine on the host that runs Linux natively at the host's own architecture.",
   engine_not_permitted:

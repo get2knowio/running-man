@@ -4,7 +4,8 @@
  */
 import type { Database } from "bun:sqlite";
 import { allocate, DEFAULT_SLOTS, effectiveCapacity, type OfferingDemand } from "../../shared/capacity";
-import { knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
+import { evaluateMacos, macosHold, macosHoldText, type OfferingHold } from "../../shared/macos";
+import { knownOffering, LINUX_ARM64, methodOf, normalizeArch, TART_METHOD, type KnownOffering, type OfferingArch } from "../../shared/offerings";
 import { evaluateNative, type Facts, type Verdict } from "../../shared/verification";
 import { getCapacity, type Capacity } from "../db/capacity";
 import type { Host } from "../db/hosts";
@@ -79,10 +80,26 @@ export const hostArch = (db: Database, host: Pick<Host, "id">): OfferingArch => 
 
 /**
  * The verdict on what a host measured for one offering, at a check and at a claim. One function so that a
- * further launch method brings its own judgement here and nowhere else; every offering this release knows
- * is a container, judged native for the architecture that offering was measured to have.
+ * further launch method brings its own judgement here and nowhere else. A container is judged native for the
+ * architecture that offering was measured to have; a macOS guest (005) on what was measured of the Mac and
+ * inside the guest itself, every gate of which must have been measured true.
  */
-export const judge = (offering: string, facts: Facts): Verdict => evaluateNative(archOfOffering(offering), facts);
+export const judge = (offering: string, facts: Facts): Verdict =>
+  methodOf(offering) === TART_METHOD ? evaluateMacos(facts) : evaluateNative(archOfOffering(offering), facts);
+
+/**
+ * Why an offering of this host may serve no job now although the host reports it, or null: what the host last
+ * measured for it — a hold it names, or a gate that was not measured true. Null for a container offering, which
+ * has no such gates. The one place a kind brings its own reading of what the host reported.
+ */
+export function offeringHold(state: Pick<OfferingState, "key" | "reported">): OfferingHold | null {
+  return methodOf(state.key) === TART_METHOD ? macosHold(state.reported.measured) : null;
+}
+
+/** A hold in words: what it is, and the command that puts it right. */
+export function holdText(offering: string, code: string): { sentence: string; fix: string } {
+  return methodOf(offering) === TART_METHOD ? macosHoldText(code) : { sentence: `The host holds this kind of runner (${code.slice(0, 60)}).`, fix: "On the host: `running-man-worker check` says why." };
+}
 /** How many runners one offering is asked to keep, given its share of the host's maximum. */
 export const effectiveOf = (state: OfferingState, share: number): number =>
   isLaunchable(state) ? effectiveCapacity(state.capacity.enabled, state.capacity.target, share) : 0;

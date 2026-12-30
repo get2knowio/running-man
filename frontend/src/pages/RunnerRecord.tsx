@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import type { RunnerRecord as Record_ } from '../../../shared/snapshot'
-import { CHECK_TITLES } from '../../../shared/verification'
+import { titleOfCheck } from '../../../shared/verification'
 import { apiFetch, errorText } from '../api/client'
 import { formatTime } from '../components/format'
 import Interruption from '../components/Interruption'
@@ -111,7 +111,7 @@ export default function RunnerRecord() {
                     <tbody>
                       {record.verification.verdict.checks.map((check) => (
                         <tr key={check.check}>
-                          <td>{CHECK_TITLES[check.check]}</td>
+                          <td>{titleOfCheck(check.check)}</td>
                           <td><span className={`status ${CHECK_BADGES[check.status]}`}>{check.code ?? check.status}</span></td>
                           <td className="mono">{check.observed}</td>
                         </tr>

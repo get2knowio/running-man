@@ -601,7 +601,8 @@ describe("emulation refused (US3)", () => {
 });
 
 describe("unknown and withdrawn offerings (US3)", () => {
-  const TART = { os: "macos", arch: "arm64", method: "tart-vm", measuredAgoMs: 0, evidence: { tart: "2.0.0" } };
+  // Something a later worker might report that this release cannot judge.
+  const TART = { os: "macos", arch: "arm64", method: "some-later-vm", measuredAgoMs: 0, evidence: { tart: "2.0.0" } };
   const DOCKER = { os: "linux", arch: "arm64", method: "docker-container", measuredAgoMs: 0, evidence: {} };
 
   test("a host that offers nothing may still say what it measured: it is shown, and decides and starts nothing", async () => {
@@ -624,7 +625,7 @@ describe("unknown and withdrawn offerings (US3)", () => {
     expect(refused.status).toBe(404);
     expect(h.github.jitCalls).toHaveLength(0);
     // What this release cannot judge is still refused.
-    const unknown = await checkImage(h, mac!.token, "ghcr.io/actions/actions-runner:latest", facts, undefined, "macos/arm64/tart-vm");
+    const unknown = await checkImage(h, mac!.token, "ghcr.io/actions/actions-runner:latest", facts, undefined, "macos/arm64/some-later-vm");
     expect([unknown.status, ((await unknown.json()) as any).error]).toEqual([409, "offering_not_supported"]);
   });
 
@@ -636,9 +637,9 @@ describe("unknown and withdrawn offerings (US3)", () => {
     const shown = await hostView(h, mac!.hostId);
     expect(shown.offerings.map((o) => [o.offering, o.known, o.capacity === null, o.labels.length])).toEqual([
       [LINUX_ARM64, true, false, 5],
-      ["macos/arm64/tart-vm", false, true, 0],
+      ["macos/arm64/some-later-vm", false, true, 0],
     ]);
-    const refused = await h.operator("PUT", capacityPath(h, mac!.hostId, "macos/arm64/tart-vm"), { enabled: true });
+    const refused = await h.operator("PUT", capacityPath(h, mac!.hostId, "macos/arm64/some-later-vm"), { enabled: true });
     expect([refused.status, ((await refused.json()) as any).error]).toEqual([409, "offering_not_supported"]);
     await enable(h, mac!.token, 1, 2, mac!.hostId);
     const up = await bringUp(h, mac!.token, 2);

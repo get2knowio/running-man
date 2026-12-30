@@ -41,7 +41,7 @@ import { PLATFORMS, type Platform } from "./platform";
 import type { Journal } from "./journal";
 import type { Limit } from "./limits";
 import type { Instance, LaunchMethod, Measurement, MethodFactory, Offered, Placement, RunOutcome } from "./method";
-import { METHODS } from "./methods";
+import { DEFAULT_METHODS } from "./methods";
 import type { StoredResources } from "./resources";
 import { engineNote, type ActivitySampler } from "./activity";
 import { createSecrets } from "./secrets";
@@ -74,6 +74,8 @@ export interface LoopDeps {
   onImage?: (imageId: string) => void | Promise<void>;
   /** The machine owner's limit, read before every poll and every start. */
   limit?: () => Promise<Limit>;
+  /** The account's home, for a launch method that keeps files of its own in the worker's state directory. */
+  home?: string;
   /** What the machine's owner has each runner given, read before every start and every report. */
   resources?: () => Promise<StoredResources>;
   /** For pacing measurements and noticing sleep. */
@@ -196,8 +198,23 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return current.maxRunners;
   }
   /** Every way this worker starts a runner. The loop below names none of them. */
-  const methods: LaunchMethod[] = (deps.methods ?? METHODS).map((create) =>
-    create({ runner: deps.runner, env: deps.env, processArch: deps.processArch, platform, now, log, delayMs, signal, maxRunners, resources: readResources, onImage: deps.onImage })
+  const methods: LaunchMethod[] = (deps.methods ?? DEFAULT_METHODS).map((create) =>
+    create({
+      runner: deps.runner,
+      env: deps.env,
+      processArch: deps.processArch,
+      platform,
+      now,
+      log,
+      delayMs,
+      signal,
+      maxRunners,
+      resources: readResources,
+      onImage: deps.onImage,
+      home: deps.home,
+      hostId: deps.hostId,
+      offeringMax: async (offering) => (await readLimit()).offerings?.[offering] ?? null,
+    })
   );
   let engineMeasuredAt: number | null = null;
   /** A reconciliation that is owed, and why. */
@@ -264,7 +281,11 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     // Nothing until a method has answered: the server takes the set for what the answering methods offer, and is
     // told which methods have not answered yet (`unable`), whose offerings it then leaves as they were.
     if (offeredBy.size === 0) return;
-    const set = methods.flatMap((method) => offeredBy.get(method) ?? []);
+    // A kind's own maximum, where the machine's owner set one (`limit --offering`), is what is said of it.
+    const own = (await readLimit()).offerings;
+    const set = methods
+      .flatMap((method) => offeredBy.get(method) ?? [])
+      .map((offering) => (own?.[offeringKey(offering)] === undefined ? offering : { ...offering, max: own[offeringKey(offering)]! }));
     offered = { set, at };
     const said = set.map((offering) => offeringKey(offering)).join(", ") || "nothing";
     if (said !== offeredSaid) log(`This ${machine} offers: ${said}.`);
@@ -551,6 +572,11 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
     const finished = await running;
     self.containerRunning = false;
+    if (finished.left) {
+      // The worker is stopping and this runner goes on without it: nothing has ended, so nothing is said or removed.
+      say("Left running: the worker is stopping, and its next start finds this runner again.");
+      return;
+    }
     if (!containerId && finished.neverStarted !== null && !self.stopRequested) {
       const reason = secrets.scrub(finished.neverStarted);
       say(`The container could not be started: ${reason}`);
@@ -558,7 +584,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     } else {
       // A container too short-lived to be seen did still start.
       if (!containerId) await report(start.id, { type: "container_started", containerId: start.name });
-      say(`Runner exited with code ${finished.exitCode}.`);
+      say(finished.exitCode === null ? "Runner ended." : `Runner exited with code ${finished.exitCode}.`);
       await report(start.id, { type: "container_exited", exitCode: finished.exitCode }, self.keptExit);
     }
     await cleanUp(start.id, start.name, self);
@@ -638,6 +664,10 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         // that restarts ends every wait. Ask until it says which it is.
         const listed = await method.list(runnerId);
         if (listed !== null && !listed.some((c) => c.state === "running")) break;
+        if (signal.aborted && !self.stopRequested && method.outlives) {
+          log(`${runnerId}: Left running: the worker is stopping, and its next start finds this runner again.`);
+          return;
+        }
         if (self.stopRequested || signal.aborted) {
           // Ctrl-C in a terminal ends the wait too. The runner is still removed and reported first.
           if ((await removeContainers(runnerId)).removed) {
@@ -862,6 +892,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       const verification = measurement.facts;
       lastImages.set(method, { ref: imageRef, id: verification.image.id, at: now(), offering });
       await method.checked?.(imageRef, measurement);
+      // A kind with gates of its own says with its offering what its check just measured: said at the next report,
+      // not when the engine is next due. A container's check measures nothing of the kind, and changes nothing here.
+      if (verification.measured !== undefined) engineMeasuredAt = null;
       if (isolation) {
         if (isolation.result !== isolationSaid) log(`${isolationSentences(machine)[isolation.result]} (${isolation.observed})`);
         isolationSaid = isolation.result;
@@ -1171,8 +1204,12 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
 
     if (launches.size > 0) {
-      log("Stopping: removing the active runner containers first.");
-      await stopAll();
+      // A runner that goes on without the worker (its method `outlives`) is left to the next start; the rest end with this process.
+      const remaining = [...launches.values()];
+      const leaves = (current: Launch) => current.method.outlives === true && current.containerRunning && !current.stopRequested;
+      if (remaining.some((current) => !leaves(current))) log("Stopping: removing the active runner containers first.");
+      for (const current of remaining) if (!leaves(current)) await stop(current);
+      await Promise.all(remaining.map((current) => current.done));
     }
   } finally {
     clearInterval(watchingSleep);
