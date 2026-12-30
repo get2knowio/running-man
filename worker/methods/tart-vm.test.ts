@@ -154,7 +154,7 @@ describe("every reason the offering is held, each from a measurement", () => {
     expect(checked.facts.measured).toMatchObject({ "sep.how": "by_data", "sep.control": "not_reached", "sep.host": "not_measured" });
     expect(checked.verdict.pass).toBe(false);
     expect(await s.hold()).toMatchObject({ code: "host_block_not_measured" });
-    expect((await s.hold())!.detail).toContain("says nothing");
+    expect((await s.hold())!.detail).toContain("proves nothing");
   });
 
   test("the word arrived although the Mac was blocked: said outright, and no control is run", async () => {
@@ -553,9 +553,9 @@ describe("a runner's guest, found by its name", () => {
     s.mac.guestEnds(name);
     expect(await s.method.job(name)).toBe("unknown");
     // A machine that is merely called like one of ours is not asked about at all.
-    const before = s.mac.tartCalls.length;
     expect(await s.method.job("running-man-rnr_notinourledger")).toBe("unknown");
-    expect(s.mac.tartCalls.length).toBe(before);
+    // (The runner's own wait may look at the list meanwhile: what counts is that nothing names that machine.)
+    expect(s.argvs().filter((line) => line.includes("notinourledger"))).toEqual([]);
     await running;
   });
 
