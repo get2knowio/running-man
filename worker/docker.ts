@@ -51,10 +51,11 @@ export const HOME_WRITABLE_MARK = "running-man: home-writable";
  * `exec`, so the runner's script is the container's first process exactly as when it was the entrypoint:
  * signals, `docker stop` and the exit status are its own.
  */
-export const RUNNER_LAUNCH_SCRIPT =
-  `case $(ls -ld "$0/." 2>/dev/null) in ?????w*|????????w*) chmod go-w "$0" 2>/dev/null; ` +
-  `case $(ls -ld "$0/." 2>/dev/null) in ?????w*|????????w*) echo "${HOME_WRITABLE_MARK}: $0 is writable by group or others and could not be changed" >&2;; esac;; esac; ` +
-  `exec "$0/run.sh"`;
+/** The lines that close ONE directory, as described above; `dir` is fixed text of the worker's own (`$0`, or a fixed path in a sandbox: worker/methods/sbx-env.ts). */
+export const closeWritableScript = (dir: string): string =>
+  `case $(ls -ld "${dir}/." 2>/dev/null) in ?????w*|????????w*) chmod go-w "${dir}" 2>/dev/null; ` +
+  `case $(ls -ld "${dir}/." 2>/dev/null) in ?????w*|????????w*) echo "${HOME_WRITABLE_MARK}: ${dir} is writable by group or others and could not be changed" >&2;; esac;; esac; `;
+export const RUNNER_LAUNCH_SCRIPT = closeWritableScript("$0") + `exec "$0/run.sh"`;
 /** The process the Actions runner starts for each job. */
 export const JOB_PROCESS = "Runner.Worker";
 

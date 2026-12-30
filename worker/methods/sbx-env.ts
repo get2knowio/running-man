@@ -17,6 +17,7 @@
  */
 import { join } from "path";
 import { RUNNER_ID_PATTERN } from "../../shared/labels";
+import { closeWritableScript } from "../docker";
 import type { CommandResult, CommandRunner } from "../exec";
 
 /**
@@ -43,7 +44,9 @@ export interface SbxOptions {
   signal?: AbortSignal;
 }
 
-export const RUNNER_HOME = "/home/agent/actions-runner";
+/** The sandbox user's home (reported: `/home/agent`). */
+export const SANDBOX_HOME = "/home/agent";
+export const RUNNER_HOME = `${SANDBOX_HOME}/actions-runner`;
 /** The port a test sandbox listens on inside itself. */
 export const INNER_PORT = 47631;
 
@@ -117,7 +120,10 @@ export const SCRIPTS = {
    */
   launcher: script(
     "/bin/bash",
-    `unset GH_TOKEN GITHUB_TOKEN SSH_AUTH_SOCK; export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1; IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG && export ACTIONS_RUNNER_INPUT_JITCONFIG && exec ${RUNNER_HOME}/run.sh`,
+    // Before the runner: the sandbox user's home and the runner's directory are closed to group and others if
+    // they are open (their modes in a real sandbox were never reported), by the same fixed lines as a container's
+    // (worker/docker.ts `closeWritableScript`): chmod, look again, and a fixed line on standard error if it stays.
+    `unset GH_TOKEN GITHUB_TOKEN SSH_AUTH_SOCK; export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1; ${closeWritableScript(SANDBOX_HOME)}${closeWritableScript(RUNNER_HOME)}IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG && export ACTIONS_RUNNER_INPUT_JITCONFIG && exec ${RUNNER_HOME}/run.sh`,
     true
   ),
 } as const satisfies Record<string, Script>;

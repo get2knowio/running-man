@@ -4,7 +4,7 @@
  * Nothing here is a real sandbox; what a Mac does is specs/013-engine-runners/evidence/acceptance-sbx-mac.md.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LINUX_ARM64, LINUX_ARM64_SBX } from "../shared/offerings";
@@ -14,6 +14,7 @@ import { launchGate } from "../src/core/reconcile";
 import { listSlotRunners } from "../src/db/runners";
 import { capacityPath, createHarness, selectRepo, soleHost, type Harness } from "../tests/support";
 import { LICENCE_CONSTRAINT, engineRoot, noteBlocked } from "./engine-config";
+import { closeWritableScript, HOME_WRITABLE_MARK, RUNNER_LAUNCH_SCRIPT } from "./docker";
 import { cli, pairingToken, withCode } from "./harness";
 import { journalPath } from "./journal";
 import { ENGINE_EVERY_MS } from "./loop";
@@ -64,8 +65,15 @@ async function running(prepare: (mac: FakeSbxMac) => void = () => {}, max: numbe
   const events: Array<{ runnerId: string; body: Record<string, any> }> = [];
   const bodies: string[] = [];
   const forward = c.io.fetch!;
+  /** What the server answers a claim with, where a test wants it refused: a status, or no answer at all. */
+  const claims: { refuse: number | "unreachable" | null; asked: number } = { refuse: null, asked: 0 };
   c.io.fetch = (url, init) => {
     const path = new URL(url).pathname;
+    if (path.endsWith("/claim")) {
+      claims.asked += 1;
+      if (claims.refuse === "unreachable") return Promise.reject(new Error("connection refused"));
+      if (claims.refuse !== null) return Promise.resolve(new Response(JSON.stringify({ error: "the launch is no longer wanted" }), { status: claims.refuse, headers: { "content-type": "application/json" } }));
+    }
     bodies.push(String(init.body ?? ""));
     if (path.endsWith("/poll")) polls.push(JSON.parse(String(init.body)));
     if (path.endsWith("/checks")) checks.push(JSON.parse(String(init.body)));
@@ -90,7 +98,7 @@ async function running(prepare: (mac: FakeSbxMac) => void = () => {}, max: numbe
   };
   await until(() => host().offeringsReportedAt !== null && launchGate(h.core, host(), LINUX_ARM64) === null);
   return {
-    h, mac, c, polls, checks, events, bodies, view, engineOffering, tick, report, online, host, enabledOutput,
+    h, mac, c, polls, checks, events, bodies, claims, view, engineOffering, tick, report, online, host, enabledOutput,
     gate: () => launchGate(h.core, host(), LINUX_ARM64_SBX),
     finish: async () => (c.stop.abort(), done),
   };
@@ -198,6 +206,103 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     await until(async () => (await w.tick(), mac.sessions.size === 1));
     expect(w.gate()).toBeNull();
     await w.finish();
+  });
+
+  for (const [how, refuse] of [["refuses it (409)", 409], ["cannot be reached", "unreachable"]] as const) {
+    test(`a sandbox made ready for a claim the server ${how} is removed at once: nothing is left to hold a place`, async () => {
+      const w = await running();
+      const { h, mac } = w;
+      await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+      await w.report();
+      await until(() => w.gate() === null);
+      w.claims.refuse = refuse;
+      mac.holdSessions = true;
+      expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
+      await until(async () => (await w.tick(), w.claims.asked > 0));
+      await until(() => w.c.output().includes("Claim refused"));
+      const runner = listSlotRunners(h.db, w.host().id, LINUX_ARM64_SBX)[0]!;
+      const name = sandboxName(markOf(w.host().id), runner.id);
+      // It was made before the claim, as this method does — and it is gone in the same pass, with no tick in between.
+      expect(mac.sbxArgs().some((args) => args[0] === "create" && args.includes(name))).toBe(true);
+      await until(() => !mac.names().includes(name));
+      expect(mac.sbxArgs()).toContainEqual(["rm", "--force", name]);
+      expect(mac.sessions.size).toBe(0);
+      // It was never handed a runner configuration: no session, and nothing on anybody's standard input.
+      expect(mac.sbxCalls.some((call) => call.args.includes(LAUNCHER))).toBe(false);
+      // Its place is free: what the worker says it has holds no such runner. (A report may still carry it from a
+      // listing made while the sandbox was there; the first one made from a listing after the removal does not.)
+      const before = w.polls.length;
+      await until(() => w.polls.length > before && !w.polls.at(-1)!.runners.map((entry: any) => entry.runnerId).includes(runner.id));
+      expect(w.c.output()).not.toContain("could not be seen to be removed");
+      await w.finish();
+      expect(mac.names()).toEqual([]);
+    });
+  }
+
+  test("what was made ready for a refused claim and cannot be removed is said, keeps its place, and is removed as soon as it can be", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+    await w.report();
+    await until(() => w.gate() === null);
+    w.claims.refuse = 409;
+    mac.rmFails = true;
+    expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), w.claims.asked > 0));
+    await until(() => w.c.output().includes("could not be seen to be removed"));
+    const runner = listSlotRunners(h.db, w.host().id, LINUX_ARM64_SBX)[0]!;
+    const name = sandboxName(markOf(w.host().id), runner.id);
+    expect(w.c.output()).toContain(`${runner.id}: what was made ready for the refused claim could not be seen to be removed`);
+    expect(w.c.output()).toContain("It keeps its place, and its removal is tried again until it is gone.");
+    // Still there, and still counted: never silently kept, never forgotten.
+    expect(mac.names()).toContain(name);
+    const asked = () => mac.sbxArgs().filter((args) => args[0] === "rm" && args[2] === name).length;
+    const first = asked();
+    await until(() => asked() > first);
+    expect(mac.names()).toContain(name);
+    // Said once, however often it is tried.
+    expect(w.c.output().split("could not be seen to be removed").length - 1).toBe(1);
+    // The tool removes again: gone at the next turn, by this same process, without a restart.
+    mac.rmFails = false;
+    await until(() => !mac.names().includes(name));
+    await until(() => w.c.output().includes(`${runner.id}: what was made ready for the refused claim is removed now.`));
+    await w.finish();
+  });
+
+  test("a sandbox's launcher closes the user's home and the runner's directory before the runner, by the same lines as a container's, and says when it could not", async () => {
+    // The same fixed lines as the container's script, for the two fixed paths, before the configuration is read.
+    expect(LAUNCHER).toContain(closeWritableScript("/home/agent") + closeWritableScript("/home/agent/actions-runner") + "IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG");
+    expect(RUNNER_LAUNCH_SCRIPT).toBe(closeWritableScript("$0") + 'exec "$0/run.sh"');
+    expect(LAUNCHER.endsWith("exec /home/agent/actions-runner/run.sh")).toBe(true);
+    // Run for real, by this machine's /bin/sh, against directories of the test's own.
+    const root = mkdtempSync(join(tmpdir(), "rm-close-"));
+    const modes: string[] = [];
+    for (const mode of [0o777, 0o775, 0o757, 0o755, 0o700]) {
+      const dir = join(root, `d${mode.toString(8)}`);
+      mkdirSync(dir);
+      chmodSync(dir, mode);
+      const ran = Bun.spawnSync(["/bin/sh", "-c", closeWritableScript(dir) + "echo done"], { stdout: "pipe", stderr: "pipe" });
+      expect([ran.exitCode, ran.stdout.toString(), ran.stderr.toString()]).toEqual([0, "done\n", ""]);
+      modes.push((statSync(dir).mode & 0o777).toString(8));
+    }
+    // Writing by group and others is taken away; reading and entering stay; what was closed is left as it was.
+    expect(modes).toEqual(["755", "755", "755", "755", "700"]);
+    // A directory that is not there: left alone, nothing said, and the runner's line still runs.
+    const none = Bun.spawnSync(["/bin/sh", "-c", closeWritableScript(join(root, "missing")) + "echo done"], { stdout: "pipe", stderr: "pipe" });
+    expect([none.stdout.toString(), none.stderr.toString()]).toEqual(["done\n", ""]);
+
+    // Where it could not be changed the launcher says one fixed line; the worker notes it in fixed words and repeats nothing.
+    const w = await running((m) => (m.sessionError = `${HOME_WRITABLE_MARK}: /home/agent is writable by group or others and could not be changed\nsomething else the session printed`));
+    const { h, mac } = w;
+    await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+    await w.report();
+    await until(() => w.gate() === null);
+    expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), w.c.output().includes("Note: in the sandbox of")));
+    expect(w.c.output()).toContain("the runner's home or its directory was writable by group or others and could not be changed. The runner was started all the same");
+    expect(w.c.output()).not.toContain("something else the session printed");
+    await w.finish();
+    void mac;
   });
 
   test("the default maximum is 0: turned on and measured, and still nothing can be asked of it", async () => {

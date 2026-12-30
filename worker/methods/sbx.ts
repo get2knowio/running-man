@@ -24,7 +24,7 @@ import { engineHoldText } from "../../shared/reasons";
 import { HOLD_NOTES, holdOf, orderedMeasured, type Measured } from "../../shared/separation";
 import type { CommandResult } from "../exec";
 import { evaluateEngineKind, parseFacts, type Facts } from "../../shared/verification";
-import { createDocker } from "../docker";
+import { createDocker, HOME_WRITABLE_MARK } from "../docker";
 import {
   allowList,
   blockedSummary,
@@ -438,6 +438,8 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         return { exitCode: session.exitCode, neverStarted: why };
       }
       failures = 0;
+      // Said by the fixed launcher (sbx-env.ts), and only looked for: nothing the session printed is repeated.
+      if (session.stderr.includes(HOME_WRITABLE_MARK)) context.log(`Note: in the sandbox of ${runner.name}, the runner's home or its directory was writable by group or others and could not be changed. The runner was started all the same; a tool that refuses a home others can write to will fail there.`);
       // The session returning is not yet the runner having ended: confirmed where the runner is.
       await method.wait(name);
       await keepBlocked(set, name, runner.id);

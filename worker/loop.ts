@@ -430,6 +430,19 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return failed ?? (silent && !had ? silent : { removed: true });
   }
 
+  /** What a method made ready for a claim that was then refused, and could not be seen to be removed. */
+  const discarded = new Map<string, LaunchMethod>();
+  async function discard(runnerId: string, method: LaunchMethod, self?: Launch): Promise<void> {
+    const result = await method.remove(runnerId).catch((error) => ({ removed: false, detail: message(error) }));
+    if (result.removed) {
+      if (self) self.released = true;
+      if (discarded.delete(runnerId)) log(`${runnerId}: what was made ready for the refused claim is removed now.`);
+      return;
+    }
+    if (!discarded.has(runnerId)) log(`${runnerId}: what was made ready for the refused claim could not be seen to be removed${result.detail ? ` (${secrets.scrub(result.detail).slice(-200)})` : ""}. It keeps its place, and its removal is tried again until it is gone.`);
+    discarded.set(runnerId, method);
+  }
+
   async function cleanUp(runnerId: string, name?: string, self?: Launch): Promise<void> {
     const result = await removeContainers(runnerId);
     // The server may hand out the freed slot before this report has returned.
@@ -469,6 +482,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     // Looked at again: a first image pull takes minutes, in which the owner can lower
     // the limit, and a count the engine did not give is not a count below it.
     let placed: { placement: Placement } | null = null;
+    // Whether the method made something for this runner before the claim (`ready`). It holds no runner
+    // configuration — none was handed out yet — so when the claim is refused it is removed at once.
+    let prepared = false;
     if (verdict.pass) {
       const [limit, present] = [await maxRunners(), await occupying(method)];
       if (present === null || present.size > limit) return decline(start, limit, present === null);
@@ -494,6 +510,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
           self.released = true;
           return declineLimits(start, `could not be made ready: ${unready}`);
         }
+        prepared = true;
       }
     }
 
@@ -503,6 +520,10 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       claimed = await client.claim(start.id, { sessionId: deps.sessionId, launchId: start.launchId, verification: facts });
     } catch (error) {
       say(`Claim refused: ${message(error)}`);
+      // A method that makes its runner ready before the claim has made something nobody will ever start. It is
+      // removed now, by the method's own rule for seeing that it is gone, and its place is free in this same
+      // pass. A removal that could not be seen is said, and tried again at every turn of the loop until it is.
+      if (prepared) await discard(start.id, method, self);
       return;
     }
     const { jitConfig } = claimed;
@@ -1088,6 +1109,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     log("Waiting for work. Press Ctrl-C to stop.");
     while (!signal.aborted) {
       if (interrupt.signal.aborted) interrupt = new AbortController();
+      for (const [runnerId, method] of [...discarded]) await discard(runnerId, method);
       const reconciling = owed as Owed | null;
       if (reconciling) {
         owed = null;
