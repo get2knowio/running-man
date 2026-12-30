@@ -100,6 +100,18 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.10.0
+
+Pull the new image and start it. There is no migration; going back to 0.9.2 is
+starting it again on the same data. Workers of 0.9.0 and later keep working
+unchanged, and server and workers may be updated in either order. Update a
+worker (`running-man-worker update --to 0.10.0`) only where you want what is
+new in it: on an Apple Silicon Mac, a 0.10.0 worker can offer **engine
+runners**, each job in its own `sbx` sandbox. That kind is off until you enable
+it on the Mac and stays held until every check passes; it has not been
+validated against a real `sbx` by the project. See
+[engine runners](../engine-runners.md).
+
 ### Upgrading to 0.9.2
 
 Pull the new image and start it. There is no migration; going back to 0.9.1 is

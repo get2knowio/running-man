@@ -173,6 +173,21 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.10.0 from 0.9.2: no migration, and going back is starting 0.9.2
+again on the same data. Server and workers go in either order; a worker of
+0.9.0 or later needs no update and nothing about its containers changes. What
+is new is in the worker: on an Apple Silicon Mac, a 0.10.0 worker can offer a
+second kind of runner, an **engine runner**, where each job runs in its own
+`sbx` sandbox with a container engine of its own. It is off until you run
+`running-man-worker engine sbx enable` on that Mac, its maximum starts at 0,
+and it is held, with the reason and the command shown on the host's row, until
+every check passes. It is experimental: nothing of it has been validated
+against a real `sbx` by the project, and the acceptance checklist is pending.
+Host labels `linux-engine`, `sbx-sandbox`, `proxmox-vm` and any label ending in
+`-engine` are now reserved; a host that already carries one holds engine
+runners everywhere until the label is changed. See
+[engine runners](./engine-runners.md).
+
 Coming to 0.9.2 from 0.9.1 (the whole landscape on the home page): no
 migration, nothing on the worker interface, and going back is starting 0.9.1
 again on the same data. Reload the dashboard afterwards. **Nothing changes in
