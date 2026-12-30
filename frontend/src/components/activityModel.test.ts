@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { activityView, FROM, tailOf } from '../test/activity'
 import {
-  aggregate, areaPath, assignColours, axisTicks, bandPath, endLabels, gaps, isEmpty, linePath, liveText, mergeTail, modeOf, olderThan, readSelection, stackPaths, tailFrom, tipOf, whenText,
+  aggregate, areaPath, assignColours, axisTicks, bandPath, endLabels, gaps, isEmpty, linePath, liveText, lonePath, mergeTail, modeOf, olderThan, readSelection, stackPaths, standsFor, strokePath, tailFrom, tipOf, whenText,
 } from './activityModel'
 
 describe('which hosts are shown, and how', () => {
@@ -75,6 +75,47 @@ describe('sums and ranges over the hosts shown', () => {
     expect([a.cpu.count[0], a.cpu.mean[0], a.run.busy[0]]).toEqual([1, 0.4, 3])
     expect([a.cpu.count[150], a.cpu.mean[150], a.cpu.min[150], a.cpu.max[150], a.cpu.hot[150], a.run.busy[150], a.run.cap[150]]).toEqual([0, null, null, null, null, null, null])
   })
+  it('does not leap to one machine’s level where the other’s measurements have not arrived yet: a host in contact is counted with its last, for a minute at most', () => {
+    // Each host's samples come with its own poll. At the newest points one has arrived and the other has not.
+    const view = activityView([
+      { id: 'small', cores: 4, memGiB: 8, cpu: 0.02, mem: (i) => (i <= 236 ? 0.07 : null) },
+      { id: 'big', cores: 16, memGiB: 32, cpu: 0.1, mem: (i) => (i <= 238 && i !== 200 ? 0.77 : null) },
+    ])
+    const a = aggregate(view, view.hosts)
+    const both = (0.07 * 8 + 0.77 * 32) / 40
+    expect(standsFor(view)).toBe(4)
+    // 237 and 238: only the big host has arrived. The mean stays where it was, and the range still spans both.
+    for (const i of [236, 237, 238]) {
+      expect(a.mem.mean[i]).toBeCloseTo(both, 10)
+      expect([a.mem.min[i], a.mem.max[i], a.mem.hot[i], a.mem.count[i]]).toEqual([0.07, 0.77, 'big', 2])
+    }
+    // One point the big host missed in the middle: the mean does not fall to the small host's 7 % and come back.
+    expect(a.mem.mean[200]).toBeCloseTo(both, 10)
+    // Where no host has anything, nothing is said: the last measurements are not drawn on to "now".
+    expect([a.mem.mean[239], a.mem.min[239], a.mem.max[239], a.mem.count[239]]).toEqual([null, null, null, 0])
+    // CPU, which every host has at every point, is as it was.
+    expect(a.cpu.mean[239]).toBeCloseTo((0.02 * 4 + 0.1 * 16) / 20, 10)
+  })
+  it('stops counting a host with its last measurement after a minute, at once when it is out of contact, and never across a stretch the server kept no record of', () => {
+    const quiet = activityView([
+      { id: 'a', mem: 0.2, memGiB: 16 },
+      { id: 'stopped', mem: (i) => (i < 100 ? 0.8 : null), memGiB: 16 },
+      { id: 'lost', mem: (i) => (i < 50 ? 0.6 : null), memGiB: 16, contact: (i) => (i < 50 ? 1 : 0) },
+      { id: 'norecord', mem: (i) => (i < 150 ? 0.4 : null), memGiB: 16, contact: (i) => (i < 150 ? 1 : null) },
+    ])
+    const a = aggregate(quiet, quiet.hosts)
+    expect([a.mem.count[49], a.mem.count[50]]).toEqual([4, 3])
+    expect([a.mem.count[99], a.mem.count[103], a.mem.count[104]]).toEqual([3, 3, 2])
+    expect(a.mem.max[104]).toBe(0.4)
+    expect([a.mem.count[149], a.mem.count[150]]).toEqual([2, 1])
+    // A day's point is five minutes wide: the last one stands for one point, no more.
+    const day = activityView([{ id: 'a', mem: 0.2 }, { id: 'b', mem: (i) => (i < 286 ? 0.8 : null) }], { window: '24h' })
+    expect(standsFor(day)).toBe(1)
+    const d = aggregate(day, day.hosts)
+    expect([d.mem.count[285], d.mem.count[286], d.mem.count[287]]).toEqual([2, 2, 1])
+    // The top of the range is still the peak of the point the measurement came from.
+    expect(d.mem.max[286]).toBeCloseTo(0.9, 10)
+  })
   it('takes the top of the range from the hosts’ peaks where a point is an average', () => {
     const view = activityView([{ id: 'a', cpu: 0.3, peakOver: 0.4 }, { id: 'b', cpu: 0.5, peakOver: 0.05 }], { window: '24h' })
     const a = aggregate(view, view.hosts)
@@ -89,6 +130,13 @@ describe('shapes', () => {
     expect(areaPath([0.5, null, 1], 1)).toBe('M0.5 50.0L0.5 100L0.5 100ZM2.5 0.0L2.5 100L2.5 100Z')
     expect(bandPath([0.2, null, 0.1, 0.1], [0.6, 0.9, 0.5, null])).toBe('M0.5 40.0L0.5 80.0ZM2.5 50.0L2.5 90.0Z')
     expect(linePath([null, null], 1)).toBe('')
+  })
+  it('draws a value that stands alone as a short stroke: a line needs two points, and a measurement must not be invisible', () => {
+    expect(lonePath([0.5, 1, null, 0], 1)).toBe('M3.1 100.0H3.9')
+    expect(lonePath([0.25, null, 0.5, 0.5, null, null, 1, null], 1)).toBe('M0.1 75.0H0.9M6.1 0.0H6.9')
+    expect(lonePath([0.5, 0.5], 1)).toBe('')
+    expect(lonePath([null], 1)).toBe('')
+    expect(strokePath([0.5, 1, null, 0], 1)).toBe('M0.5 50.0L1.5 0.0M3.5 100.0M3.1 100.0H3.9')
   })
   it('stands the starting runners on the busy ones, a column per point', () => {
     const [busy, starting] = stackPaths([[1, null, 0], [1, 2, 0]], 4)
@@ -161,7 +209,8 @@ describe('words', () => {
 describe('joining a later answer on', () => {
   it('replaces the newest point held, adds the new ones, and moves the window on by as many', () => {
     const view = activityView([{ id: 'a', cpu: (i) => i / 1000 }], { waiting: (i) => i })
-    expect(tailFrom(view)).toBe(FROM + 239 * 15_000)
+    // Asked from fifteen minutes before the newest point held: that is how old a measurement may be when it arrives.
+    expect(tailFrom(view)).toBe(FROM + 239 * 15_000 - 15 * 60_000)
     // Two new points since: the answer holds the point asked after and the two that followed.
     const tail = tailOf(view, 2, 3, (t) => ({ ...t, fleet: { ...t.fleet, waiting: [900, 901, 902] } }))
     const merged = mergeTail(view, tail)
@@ -170,6 +219,22 @@ describe('joining a later answer on', () => {
     expect(merged.fleet.waiting.slice(-4)).toEqual([238, 900, 901, 902])
     expect(merged.hosts[0]!.series.cpu).toHaveLength(240)
     expect(merged.hosts[0]!.series.cpu[0]).toBe(0.002)
+  })
+  it('shows a measurement that arrives after its point was first fetched: a host’s samples come with its next poll, placed back at the moment they were taken', () => {
+    // As the server first answered: the host's last three points are still empty — its poll had not come.
+    const first = activityView([{ id: 'a', cpu: (i) => (i < 237 ? 0.4 : null), mem: (i) => (i < 237 ? 0.5 : null) }])
+    // Fifteen seconds on the poll has come, and after an outage it also brought samples eight minutes old.
+    const later = activityView([{ id: 'a', cpu: (i) => (i < 239 ? 0.4 : null), mem: (i) => (i < 239 ? 0.5 : null) }], { from: FROM + 15_000 })
+    later.hosts[0]!.series.cpu[205] = 0.9
+    // What the server gives for the question the page puts: every point from the one that holds `after`.
+    const asked = tailFrom(first)
+    const count = Math.round((later.from + later.points * later.stepMs - asked) / later.stepMs)
+    const merged = mergeTail(first, tailOf(later, 0, count))
+    expect(merged.from).toBe(later.from)
+    expect(merged.hosts[0]!.series.cpu).toEqual(later.hosts[0]!.series.cpu)
+    expect(merged.hosts[0]!.series.mem.slice(-5)).toEqual([0.5, 0.5, 0.5, 0.5, null])
+    // And nothing older than a measurement can be is asked for again.
+    expect(count).toBe(62)
   })
   it('a host that appears has nothing before it appeared, and one that went is gone', () => {
     const view = activityView([{ id: 'a' }, { id: 'went' }])

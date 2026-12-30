@@ -30,7 +30,7 @@ export function addHostState(db: Database, state: HostState, at: number): void {
   }
 }
 
-/** One measurement a host made of itself, taken at `at` by the server's clock. */
+/** One measurement a host made of itself, in the points that hold `at` by the server's clock. */
 export function addHostSample(db: Database, hostId: string, sample: ParsedSample, at: number): void {
   const [cpu, mem, disk] = [sample.cpu, sample.mem?.used ?? null, sample.disk?.used ?? null];
   for (const tier of TIERS) {
@@ -44,6 +44,15 @@ export function addHostSample(db: Database, hostId: string, sample: ParsedSample
       [hostId, tier.id, bucketOf(at, tier.bucketMs), cpu === null ? 0 : 1, cpu ?? 0, mem === null ? 0 : 1, mem ?? 0, disk === null ? 0 : 1, disk ?? 0]
     );
   }
+}
+
+/** The start of the newest finest point that holds a measurement of this host; null when there is none. */
+export function newestMeasuredPoint(db: Database, hostId: string): number | null {
+  return (
+    db
+      .query<{ at: number }, [string, number]>("SELECT at FROM activity_points WHERE host_id = ? AND tier = ? AND cpu_n + mem_n + disk_n > 0 ORDER BY at DESC LIMIT 1")
+      .get(hostId, TIERS[0]!.id)?.at ?? null
+  );
 }
 
 /** The fleet at one tick: runners busy at once over every host, and jobs waiting (`null` when the server did not know). */

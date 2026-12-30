@@ -5,8 +5,8 @@ import { activityApi, type ActivityApi } from '../api/activity'
 import { errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
 import {
-  aggregate, areaPath, assignColours, axisTicks, bandPath, coresOf, endLabels, gaps, gibText, hasPeaks, isEmpty, last, linePath, LINE_COLOURS, liveText, maxOf, meanOf, memGiB,
-  mergeTail, modeOf, nowCount, num, olderThan, pct, readSelection, reports, slotsOf, stackPaths, tailFrom, tipOf, WINDOW_TEXT,
+  aggregate, areaPath, assignColours, axisTicks, bandPath, coresOf, endLabels, gaps, gibText, hasPeaks, isEmpty, last, LINE_COLOURS, liveText, maxOf, meanOf, memGiB,
+  mergeTail, modeOf, nowCount, num, olderThan, pct, readSelection, reports, slotsOf, stackPaths, strokePath, tailFrom, tipOf, WINDOW_TEXT,
   type Aggregate, type Mode, type Selection, type Tip,
 } from './activityModel'
 import { hostRuns } from './hostText'
@@ -74,7 +74,8 @@ export default function ActivityPanel({ api = activityApi, timers = realTimers, 
     return () => document.removeEventListener('visibilitychange', seen)
   }, [])
 
-  // The whole record when the panel opens, the window changes or the page comes back into view; after that only the newest points.
+  // The whole record when the panel opens, the window changes or the page comes back into view; after that only
+  // what can still have changed: the last fifteen minutes (`tailFrom`), since a host's measurements arrive after their moment.
   useEffect(() => {
     if (hidden || !visible) return
     let current = true
@@ -432,7 +433,7 @@ function Runners({ view, pick, a, empty, guide, onKey }: ChartProps & { a: Aggre
         <path d={areaPath(a.run.cap, top)} fill={ROOM} />
         <path d={busy} style={{ fill: BUSY }} />
         <path d={starting} fill={STARTING} />
-        <path d={linePath(a.run.cap, top)} fill="none" stroke={ROOM_EDGE} strokeWidth="1" />
+        <path d={strokePath(a.run.cap, top)} fill="none" stroke={ROOM_EDGE} strokeWidth="1" />
         {!empty && <line className="act-slots-line" x1="0" x2={n} y1={y(a.run.slots)} y2={y(a.run.slots)} strokeWidth="1.25" strokeDasharray="5 4" />}
         <line x1="0" x2={n} y1="100" y2="100" stroke={BASE} />
         {one && <LostRects host={one} pattern="act-lost-runners" />}
@@ -510,8 +511,8 @@ function System({ name, view, pick, a, empty, guide, onKey }: ChartProps & { nam
           <Hatch id={`act-lost-${name}`} />
           {grid}
           <path d={areaPath(series, 1)} style={{ fill: 'var(--ink-2)' }} opacity=".1" />
-          {peaks && <path d={linePath(host.series[peak], 1)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth="1" opacity=".35" />}
-          <path d={linePath(series, 1)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth="1.75" strokeLinejoin="round" />
+          {peaks && <path d={strokePath(host.series[peak], 1)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth="1" opacity=".35" />}
+          <path d={strokePath(series, 1)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth="1.75" strokeLinejoin="round" />
           <LostRects host={host} pattern={`act-lost-${name}`} />
         </Svg>
         {sizeText && <span className="act-ylab" style={{ top: 0 }}>{sizeText}</span>}
@@ -535,8 +536,8 @@ function System({ name, view, pick, a, empty, guide, onKey }: ChartProps & { nam
           {grid}
           {reporting.map((host) => (
             <g key={host.id} data-line={host.id}>
-              <path d={linePath(host.series[name], 1)} fill="none" stroke="#fff" strokeWidth="3.5" strokeLinejoin="round" />
-              <path d={linePath(host.series[name], 1)} fill="none" stroke={colour(host)} strokeWidth="1.75" strokeLinejoin="round" />
+              <path d={strokePath(host.series[name], 1)} fill="none" stroke="#fff" strokeWidth="3.5" strokeLinejoin="round" />
+              <path d={strokePath(host.series[name], 1)} fill="none" stroke={colour(host)} strokeWidth="1.75" strokeLinejoin="round" />
             </g>
           ))}
         </Svg>
@@ -558,8 +559,8 @@ function System({ name, view, pick, a, empty, guide, onKey }: ChartProps & { nam
       <Svg n={n}>
         {grid}
         <path className="act-band" d={bandPath(range.min, range.max)} opacity=".3" />
-        <path className="act-band-edge" d={linePath(range.max, 1)} fill="none" strokeWidth="1" />
-        <path d={linePath(range.mean, 1)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth="1.75" strokeLinejoin="round" />
+        <path className="act-band-edge" d={strokePath(range.max, 1)} fill="none" strokeWidth="1" />
+        <path d={strokePath(range.mean, 1)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth="1.75" strokeLinejoin="round" />
       </Svg>
       <span className="act-ylab" style={{ top: 0 }}>100%</span>
     </Chart>
