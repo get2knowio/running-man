@@ -1603,11 +1603,50 @@ describe("what the second review found", () => {
     expect(existsSync(join(stuck.root, RUNNER))).toBe(true);
   });
 
+  test("a clean Mac as reported — deny-all for the network and a filesystem policy — is not held; the filesystem policy is recorded and not judged", async () => {
+    const { mac, check, launchMeasure } = await setUp();
+    expect(mac.policy.map((rule) => [rule.name, rule.type])).toEqual([["default-deny-all", "network"], ["local-policy", "filesystem"]]);
+    const measurement = await check();
+    expect(measurement.hold).toBeNull();
+    expect(measurement.facts.measured!.egress).toBe("limited");
+    expect((await launchMeasure()).hold).toBeNull();
+    const lines = (await staticCheck(createSbx(mac, { path: mac.sbxPath, mark: MARK }), config(mac), "full", {})).lines;
+    expect(lines.filter((line) => line.what.includes("filesystem policy"))).toEqual([{ what: "the filesystem policy (recorded, not interpreted)", ok: true, observed: "local-policy: filesystem, 2 entries listed" }]);
+    // The same two entries with no field for their sort: known by the two reported names, and by those only.
+    const bare = await setUp({}, (m) => (m.policy = [{ name: "default-deny-all" }, { name: "local-policy" }]));
+    expect((await bare.check()).hold).toBeNull();
+    // A filesystem policy alone denies nothing on the network; a deny rule of the owner's for all widens nothing.
+    const alone = await setUp({}, (m) => (m.policy = [{ name: "local-policy", type: "filesystem" }]));
+    expect((await alone.check()).hold).toMatchObject({ code: "engine_egress_not_limited", note: "egress_policy" });
+    const denied = await setUp({}, (m) => m.policy.push({ name: "no-ads", type: "network", decision: "deny" }));
+    expect((await denied.check()).hold).toBeNull();
+    // What the tool printed of the filesystem policy never leaves as a name the tool chose freely.
+    const odd = await setUp({}, (m) => (m.policy[1] = { name: "/Users/owner secret", type: "filesystem" }));
+    expect((await staticCheck(createSbx(odd.mac, { path: odd.mac.sbxPath, mark: MARK }), config(odd.mac), "full", {})).lines.find((line) => line.what.includes("filesystem policy"))!.observed).toBe("(a name not shown): filesystem, its entries not listed here");
+  });
+
   test("a policy that denies by default and ALSO holds another rule limits nothing: held at a check and at a launch", async () => {
-    for (const extra of [{ name: "allow-all" }, { name: "**" }, { name: "localhost:5432" }, { name: "github.com", sandbox: "somebody-elses" }, { name: "github.com", sandbox: `rm-${"0".repeat(8)}-rnr_x` }, { name: "default-deny-all", sandbox: "x" }] as const) {
+    const network = (rule: Record<string, unknown>) => ({ type: "network", ...rule });
+    for (const [extra, why] of [
+      // A network rule for all sandboxes, or for somebody else's: it would apply to a job's sandbox.
+      [network({ name: "allow-all" }), "policy_extra_rule"],
+      [network({ name: "**", decision: "allow" }), "policy_extra_rule"],
+      [network({ name: "localhost:5432" }), "policy_extra_rule"],
+      [network({ name: "github.com", sandbox: "somebody-elses" }), "policy_extra_rule"],
+      [network({ name: "github.com", sandbox: `rm-${"0".repeat(8)}-rnr_x` }), "policy_extra_rule"],
+      [network({ name: "default-deny-all", sandbox: "x" }), "policy_extra_rule"],
+      [network({ name: "x", decision: "DENY-not" }), "policy_extra_rule"],
+      // A filesystem policy of one sandbox that is not ours is nothing this release was told of.
+      [{ name: "local-policy", type: "filesystem", sandbox: "somebody-elses" }, "policy_extra_rule"],
+      // A sort that is neither, or none that can be read: not passed over.
+      [{ name: "allow-all" }, "policy_unknown_type"],
+      [{ name: "something", type: "process" }, "policy_unknown_type"],
+      [{ name: "local-policy", type: 7 }, "policy_unknown_type"],
+      [{ name: "default-deny-all", kind: "mcp" }, "policy_unknown_type"],
+    ] as const) {
       const { mac, check } = await setUp({}, (m) => m.policy.push(extra as never));
       const measurement = await check();
-      expect([extra, measurement.hold?.code, measurement.hold?.note]).toEqual([extra, "engine_egress_not_limited", "policy_extra_rule"]);
+      expect([extra, measurement.hold?.code, measurement.hold?.note]).toEqual([extra, "engine_egress_not_limited", why]);
       expect(measurement.facts.measured!.egress).toBe("not_limited");
       // Nothing was made: no sandbox while the policy is wider than this release understands.
       expect(mac.sbxArgs().some((args) => args[0] === "create" || args[0] === "run")).toBe(false);
@@ -1615,7 +1654,7 @@ describe("what the second review found", () => {
     // Added after a check that passed: seen at the launch, before a sandbox is made or anything is claimed.
     const { mac, method, check, launchMeasure } = await setUp();
     expect((await check()).hold).toBeNull();
-    mac.policy.push({ name: "allow-all" });
+    mac.policy.push({ name: "allow-all", type: "network" });
     mac.sbxCalls.length = 0;
     const atLaunch = await launchMeasure();
     expect(atLaunch.hold).toMatchObject({ code: "engine_egress_not_limited", note: "policy_extra_rule" });

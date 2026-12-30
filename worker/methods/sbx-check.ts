@@ -182,25 +182,64 @@ export async function staticCheck(sbx: Sbx, config: SbxConfig, scope: "full" | "
   const policy = await sbx.run(["policy", "ls", "--format", "json"]);
   const rules = policy.exitCode === 0 ? listOf(policy.stdout, "rules", "policies") : null;
   const names = rules?.map((rule) => text(record(rule)?.name) || text(record(rule)?.id)) ?? null;
-  // Every rule but the tool's own deny-by-default must be one of this host's own sandboxes. How the tool lists a
-  // rule of one sandbox was not reported: it is recognised only by a `sandbox` field that names a sandbox with
-  // this host's mark, and a rule in any other shape — the owner's own "allow" for all sandboxes among them —
-  // is not passed over: it would apply to a job's sandbox as well.
-  const foreign = (rules ?? []).filter((rule) => {
+  // Outgoing connections are judged on NETWORK rules only. Reported from a Mac with nothing of ours on it: two
+  // entries, `default-deny-all` (network, deny) and `local-policy` (filesystem, one allow to read and one to
+  // write). Their JSON was not reported, so the sort of an entry is read from a `type` (or `kind`) field and,
+  // where there is none, known only for those two reported names. An entry of any other sort, or of none this
+  // release can read, is not passed over. Beside the deny-by-default rule a network rule must be one of this
+  // host's own sandboxes — recognised by a `sandbox` field naming one — or say itself that it denies: the
+  // owner's own "allow" for all sandboxes would apply to a job's sandbox as well.
+  const ours = new RegExp(`^rm-${sbx.mark}-[A-Za-z0-9_-]{1,80}$`);
+  const sortOf = (fields: Record<string, unknown>): "network" | "filesystem" | null => {
+    const said = (text(fields.type) || text(fields.kind)).toLowerCase();
+    if (said === "network" || said === "filesystem") return said;
+    if (said !== "" || fields.type !== undefined || fields.kind !== undefined) return null;
+    const name = text(fields.name) || text(fields.id);
+    return name === "default-deny-all" ? "network" : name === "local-policy" ? "filesystem" : null;
+  };
+  let foreign = 0;
+  let unread = 0;
+  let denies = false;
+  const filesystem: string[] = [];
+  for (const rule of rules ?? []) {
     const fields = record(rule);
-    if (fields === null) return true;
-    if ((text(fields.name) || text(fields.id)) === "default-deny-all" && fields.sandbox === undefined) return false;
-    return !(typeof fields.sandbox === "string" && new RegExp(`^rm-${sbx.mark}-[A-Za-z0-9_-]{1,80}$`).test(fields.sandbox));
-  }).length;
+    if (fields === null) {
+      foreign += 1;
+      continue;
+    }
+    if (typeof fields.sandbox === "string" && ours.test(fields.sandbox)) continue;
+    const name = text(fields.name) || text(fields.id);
+    const sort = sortOf(fields);
+    if (sort === "filesystem" && fields.sandbox === undefined) {
+      // Not interpreted: what it lets a sandbox read or write of the host is measured from inside, by the mounts.
+      const counts = Object.values(fields).filter((value) => Array.isArray(value)).reduce((sum: number, value) => sum + (value as unknown[]).length, 0);
+      filesystem.push(`${/^[a-z0-9-]{1,40}$/.test(name) ? name : "(a name not shown)"}: filesystem, ${counts > 0 ? `${counts} entr${counts === 1 ? "y" : "ies"} listed` : "its entries not listed here"}`);
+      continue;
+    }
+    if (sort === null) {
+      unread += 1;
+      continue;
+    }
+    if (sort === "network" && name === "default-deny-all" && fields.sandbox === undefined) {
+      denies = true;
+      continue;
+    }
+    const decision = (text(fields.decision) || text(fields.action) || text(fields.effect)).toLowerCase();
+    if (sort === "network" && fields.sandbox === undefined && decision === "deny") continue;
+    foreign += 1;
+  }
   if (names === null || names.some((name) => name === "")) {
     if (!note("a network policy is set", held("engine_policy_not_set", "cannot_read_policy", said(policy)), "not read")) return done();
   } else if (names.length === 0) {
     if (!note("a network policy is set", held("engine_policy_not_set", "no_rule"), "none")) return done();
   } else {
-    const denies = names.includes("default-deny-all");
-    egress = denies && foreign === 0 ? "limited" : "not_limited";
-    if (!note("outgoing connections are denied by default", denies ? null : held("engine_egress_not_limited", "egress_policy"), denies ? "deny by default" : "a policy is set, and it does not deny by default")) return done();
-    if (!note("the policy holds no rule but that, and those of this host's own sandboxes", foreign === 0 ? null : held("engine_egress_not_limited", "policy_extra_rule", `${foreign} other rule(s)`), foreign === 0 ? "none" : `${foreign} other rule(s): \`sbx policy ls\``)) return done();
+    egress = denies && foreign === 0 && unread === 0 ? "limited" : "not_limited";
+    if (!note("outgoing connections are denied by default", denies ? null : held("engine_egress_not_limited", "egress_policy"), denies ? "deny by default" : "a policy is set, and its network rule does not deny by default")) return done();
+    if (!note("every entry of the policy is of a sort this release can read", unread === 0 ? null : held("engine_egress_not_limited", "policy_unknown_type", `${unread} entr${unread === 1 ? "y" : "ies"}`), unread === 0 ? "network and filesystem only" : `${unread} of another sort: \`sbx policy ls\``)) return done();
+    if (!note("no network rule but that one, and those of this host's own sandboxes", foreign === 0 ? null : held("engine_egress_not_limited", "policy_extra_rule", `${foreign} other rule(s)`), foreign === 0 ? "none" : `${foreign} other network rule(s): \`sbx policy ls\``)) return done();
+    // Recorded, never judged: the control for what of the host a sandbox can read or write is the list of what
+    // is shared in, read inside a test sandbox and inside every job's sandbox.
+    for (const line of filesystem) note("the filesystem policy (recorded, not interpreted)", null, line);
   }
 
   // The owner's SSH agent. On by default; a setting of the whole installation, which the worker never changes.

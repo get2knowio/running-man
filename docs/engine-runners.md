@@ -175,7 +175,7 @@ runners are not affected.
 | `engine_daemon_down` | the Docker Sandboxes daemon is not running for the worker's account | `sbx daemon start` — the worker never starts it for you |
 | `engine_sign_in_needed` | `sbx` is not signed in | `sbx login` |
 | `engine_policy_not_set` | no network policy is set, or it could not be read | `sbx policy init deny-all` |
-| `engine_egress_not_limited` | the policy does not deny by default; or it holds another rule than `default-deny-all` and those of this host's own sandboxes (a rule of your own for all sandboxes, or one in a shape this release does not know); or a name on no list answered from a test sandbox; or that could not be measured | `sbx policy ls` shows every rule; the preset must be the one `sbx policy init deny-all` sets, and a rule of your own for all sandboxes has to go (`sbx policy --help` gives the command) or the kind stays held |
+| `engine_egress_not_limited` | the policy does not deny by default on the network; or it holds another network rule than `default-deny-all` and those of this host's own sandboxes (a rule of your own for all sandboxes); or an entry that is neither a network nor a filesystem one, or whose sort cannot be read; or a name on no list answered from a test sandbox; or that could not be measured | `sbx policy ls` shows every rule; the preset must be the one `sbx policy init deny-all` sets, and a rule of your own for all sandboxes has to go (`sbx policy --help` gives the command) or the kind stays held |
 | `virtualisation_unavailable` | the account cannot use hardware virtualisation | `sbx diagnose` |
 | `template_missing` | no Actions runner is named, or the recorded template is not among the tool's | `engine sbx enable --runner-sha256 …`; `engine sbx template` |
 | `inner_engine_missing`, `host_engine_reachable`, `host_path_mounted`, `secret_channel_unavailable` | found by the test in a sandbox | `running-man-worker check` says what was seen |
@@ -248,11 +248,14 @@ productionresultssa4.blob.core.windows.net
 that enforces them. A job is kept from everything else only while all of this holds, and the kind
 is held when the worker sees that one of them does not:
 
-- the tool's own policy denies by default, **and holds no other rule**. A rule of your own for all
+- the tool's own policy denies by default on the network, **and holds no other rule** for the
+  network. A rule of your own for all
   sandboxes — an "allow" you once made with `sbx policy allow network <name>`, a wide preset —
   applies to a job's sandbox as well, so the kind is held (`engine_egress_not_limited`) while
-  `sbx policy ls` shows any rule that is neither `default-deny-all` nor a rule of one of this
-  host's own sandboxes. How the tool lists a rule of one sandbox was never reported to this
+  `sbx policy ls` shows any network rule that is neither `default-deny-all` nor a rule of one of this
+  host's own sandboxes, or an entry that is neither a network nor a filesystem one. A filesystem
+  entry (`local-policy`, which a clean installation was reported to have) does not hold the
+  kind: the worker does not interpret it, see below. How the tool lists a rule of one sandbox was never reported to this
   project, so a rule in a shape this release does not recognise holds too — say so in an issue if
   it holds a host that has only its own;
 - a name on no list was seen not to answer from a test sandbox (measured at every check);
@@ -276,6 +279,8 @@ goes to another account passes **and has no log** (below). `running-man-worker e
 shows the exact name that was blocked, as a plain host; compare it with
 [GitHub's own list](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners#communication-between-self-hosted-runners-and-github)
 and allow it by that exact name if it is there.
+
+**The filesystem policy is not interpreted.** `sbx policy ls` also shows a filesystem entry (`local-policy`, as reported from a Mac with nothing of Running Man's on it: one allow to read and one to write). The worker does not interpret it: what those two allows are was not reported, and a guess would be worth nothing. It records the entry (name, sort, how many entries it lists) in what `check` prints, and holds nothing on it. The control for what of the host a sandbox can read or write is measured instead: the list of what is shared in, read inside a test sandbox at every check and inside every job's sandbox before its runner starts — only `/etc/resolv.conf`, read-only, may be there.
 
 **`release-assets.githubusercontent.com` is on the list by the owner's decision**, by its exact
 name. It is the host GitHub serves the files of public releases from, so actions that download a

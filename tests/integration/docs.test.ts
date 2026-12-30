@@ -391,6 +391,10 @@ describe("what the second review corrected in the documents: no sentence promise
     // The allow list: who enforces it, and on what conditions.
     expect(guide).toContain("it is Docker's tool that enforces them");
     expect(guide).toContain("**and holds no other rule**");
+    // The filesystem policy a clean installation was reported to have: recorded, not interpreted, and said so.
+    expect(guide).toContain("**The filesystem policy is not interpreted.**");
+    expect(security).toContain("The worker does **not** interpret it");
+    expect(read("specs/013-engine-runners/evidence/proof-sbx-mac.md")).toContain("**No wildcard rule is left**");
     expect(guide).toContain("no test of this project decides it in general");
     expect(guide).toContain("covers `broker.actions.githubusercontent.com` and not `a.b.actions.githubusercontent.com`");
     expect(guide).toContain("about every 60 seconds");
@@ -433,6 +437,7 @@ describe("what the second review corrected in the documents: no sentence promise
       ["S-30", "`--template <name>` on `create`"],
       ["S-31", "onto a name that already exists"],
       ["S-32", "also when something is stored"],
+      ["S-33", "**the two paths** `local-policy` allows"],
       ["B-53", "A rule of your own for all sandboxes"],
       ["B-54", "`sbx daemon restart`"],
       ["B-55", "another digest"],

@@ -44,7 +44,15 @@ export class FakeSbxMac extends FakeMac {
   daemonStarts = true;
   virtualization = "supported";
   signedIn = true;
-  policy: Array<Record<string, unknown>> = [{ name: "default-deny-all" }];
+  /**
+   * What `policy ls` lists with nothing of ours present. As REPORTED from a Mac (not seen by this project): two
+   * entries, the network rule that denies everything and a filesystem policy with one allow to read and one to
+   * write. The field names here are assumed; only the names, sorts and counts were reported.
+   */
+  policy: Array<Record<string, unknown>> = [
+    { name: "default-deny-all", type: "network", decision: "deny", rules: ["**"] },
+    { name: "local-policy", type: "filesystem", read: ["(not reported)"], write: ["(not reported)"] },
+  ];
   /** Whether `policy ls` also lists the rules of single sandboxes (as `{ name, sandbox }` — a shape nobody reported). */
   listsScopedRules = true;
   forwarding = "false";
