@@ -30,6 +30,13 @@ export interface ActionsHost {
   listRepos?(installationId?: number): Promise<Array<{ id: number; fullName: string; private: boolean }>>;
   createRunnerGroup?(installationId: number, org: string, group: { name: string; repositoryIds: number[] }): Promise<{ ok: true; value: { id: number; name: string } } | { ok: false; failure: string }>;
   deleteRunnerGroup?(installationId: number, org: string, groupId: number): Promise<unknown>;
+  /**
+   * What REST shows of a scale set's job, kept by the REST fake: a job is queued in a repository, a runner takes it,
+   * it ends. REPORTED 2026-12-30: the runner is in the REST runner list, and a job's REST id is not the id in a message.
+   */
+  scaleSetJobQueued?(job: FakeScaleSetJob): void;
+  scaleSetJobStarted?(job: FakeScaleSetJob, runner: { id: number; name: string }): void;
+  scaleSetJobEnded?(job: FakeScaleSetJob, runnerName: string | null, result: string): void;
 }
 
 export interface FakeScaleSet {
@@ -42,6 +49,9 @@ export interface FakeScaleSet {
   createdOn: string;
   /** The capacity last reported by a poll; null before any. */
   capacity: number | null;
+  /** The capacity that stood before the last raise, and when the raised one begins to count (`capacityRaiseDelayMs`). */
+  capacityBefore?: number;
+  capacityActsAt?: number;
   nextMessageId: number;
   /** Messages not yet acknowledged, oldest first. */
   queue: Array<{ id: number; jobs: Array<Record<string, unknown>> }>;
@@ -82,6 +92,8 @@ export interface FakeScaleSetJob {
   /** How often GitHub took the assignment back for want of a runner. */
   requeues: number;
   result: string | null;
+  /** Queued while nobody listened, with `assignAfterGap` off: not assigned until something else is queued for the scale set. */
+  stalled?: boolean;
 }
 
 export interface FakeScaleSetRunner {
@@ -164,6 +176,38 @@ export class FakeActionsService {
   unassignAfterMs: number | null = null;
   /** ASSUMED: the direct flow assigns a job again this long after its n-th assignment was taken back, times n (`README.md:116`: "incremental delays"). */
   reassignDelayMs = 0;
+  // ── Settings for what nobody has measured (011 T055). Each default is named as REPORTED or ASSUMED. ──
+  /**
+   * What follows the third take-back (L-08, not measured). `waits`: the job stays assigned and is not taken back
+   * again (ASSUMED, the default: the source says "up to 3 times" and no more). `assigned-again`: it goes on being
+   * taken back and assigned for as long as no runner comes. `fails`: it ends, failed, when a fourth wait runs out
+   * (a third party reports jobs failing with "not acquired … even after multiple attempts").
+   */
+  afterThirdTakeBack: "waits" | "assigned-again" | "fails" = "waits";
+  /**
+   * Whether the capacity last reported holds jobs back (L-06, not measured). True (ASSUMED, the default, from the
+   * header's stated intent and third-party reports): a job is assigned only while the capacity is not used up, and
+   * a capacity of 0 shows nothing. False: every waiting job is assigned at once, whatever was reported.
+   */
+  capacityHoldsJobs = true;
+  /** Whether the totals count a job that the capacity holds back, as `totalAvailableJobs` (L-06, not measured). ASSUMED not, the default. */
+  totalsCountHeldJobs = false;
+  /** How long after a poll raised the capacity the higher number begins to count (L-06, not measured). 0, the default, is ASSUMED. */
+  capacityRaiseDelayMs = 0;
+  /**
+   * Whether jobs queued while nobody listened are assigned when a session opens again (L-16, not measured). True
+   * (ASSUMED, the default). False: they stay unassigned until another job is queued for the scale set, as one
+   * third party reports.
+   */
+  assignAfterGap = true;
+  /** Whether a job keeps the id its messages carry when its assignment is taken back (L-08, not measured). True is ASSUMED, the default. */
+  stableJobIdAcrossTakeBack = true;
+  /**
+   * How far a runner's id in the REST list is from the id the one-job configuration call gave (not reported).
+   * 0 (ASSUMED, the default): they agree.
+   */
+  restRunnerIdOffset = 0;
+
   /** A job that started ends by itself, succeeded, after this long. null: only when a test says so. */
   jobRunsMs: number | null = null;
   /** ASSUMED: an available job nobody took is announced again after this long (L-07). null: never. */
@@ -252,7 +296,15 @@ export class FakeActionsService {
       result: null,
     }));
     for (const job of jobs) this.jobs.set(job.requestId, job);
+    for (const job of jobs) this.host.scaleSetJobQueued?.(job);
     if (set && direct) {
+      const listening = [...this.sessions.values()].some((session) => session.scaleSetId === set.id);
+      // Something new was queued while somebody listens: whatever had stalled is looked at again.
+      if (listening) {
+        for (const other of this.jobs.values()) if (other.scaleSetId === set.id) other.stalled = false;
+      } else if (!this.assignAfterGap) {
+        for (const job of jobs) job.stalled = true;
+      }
       this.assignDirectly(set);
       // A poll that is being held looks again.
       for (const wake of [...this.waiters]) wake();
@@ -271,9 +323,10 @@ export class FakeActionsService {
     const mine = [...this.jobs.values()].filter((job) => job.scaleSetId === set.id);
     let held = mine.filter((job) => job.state === "assigned" || job.state === "running").length;
     const assigned: Array<Record<string, unknown>> = [];
+    const limit = this.capacityHoldsJobs ? this.effectiveCapacity(set) : Infinity;
     for (const job of mine) {
-      if (held >= (set.capacity ?? 0)) break;
-      if (job.state !== "waiting" || now < job.notBefore) continue;
+      if (held >= limit) break;
+      if (job.state !== "waiting" || job.stalled || now < job.notBefore) continue;
       job.state = "assigned";
       job.assignedAt = now;
       held++;
@@ -282,6 +335,13 @@ export class FakeActionsService {
     if (!assigned.length) return;
     this.emit(set, assigned);
     this.assignWaiting(set.id);
+  }
+
+  /** The capacity that counts now: the one last reported, or the one before it while a raise has not begun to count. */
+  private effectiveCapacity(set: FakeScaleSet): number {
+    const reported = set.capacity ?? 0;
+    if (set.capacityActsAt !== undefined && this.now() < set.capacityActsAt) return Math.min(reported, set.capacityBefore ?? 0);
+    return reported;
   }
 
   /** ASSUMED matching: every label asked for is one the scale set carries (L-10 is what settles it). */
@@ -325,6 +385,7 @@ export class FakeActionsService {
       job.startedAt = this.now();
       job.runnerId = runner.id;
       runner.job = job.requestId;
+      this.host.scaleSetJobStarted?.(job, { id: runner.id + this.restRunnerIdOffset, name: runner.name });
       this.emit(set, [this.message("JobStarted", job)]);
     }
   }
@@ -338,6 +399,7 @@ export class FakeActionsService {
     job.result = result;
     const set = this.scaleSets.get(job.scaleSetId!);
     if (set) this.emit(set, [this.message("JobCompleted", job)]);
+    this.host.scaleSetJobEnded?.(job, job.runnerId === null ? null : (this.runners.get(job.runnerId)?.name ?? null), result);
     if (job.runnerId !== null) this.runners.delete(job.runnerId);
   }
 
@@ -351,6 +413,7 @@ export class FakeActionsService {
     job.finishedAt = this.now();
     job.result = "canceled";
     if (set) this.emit(set, [this.message("JobCompleted", job)]);
+    this.host.scaleSetJobEnded?.(job, runner?.name ?? null, "canceled");
     if (runner) this.runners.delete(runner.id);
   }
 
@@ -364,7 +427,7 @@ export class FakeActionsService {
     const runners = [...this.runners.values()].filter((runner) => runner.scaleSetId === scaleSetId);
     const of = (...states: FakeJobState[]) => jobs.filter((job) => states.includes(job.state)).length;
     return {
-      totalAvailableJobs: of("available"),
+      totalAvailableJobs: of("available") + (this.totalsCountHeldJobs ? of("waiting") : 0),
       // ASSUMED: a job that was assigned directly was never "acquired".
       totalAcquiredJobs: jobs.filter((job) => job.state === "assigned" && !job.direct).length,
       // `README.md:42-47`: waiting for a runner and running, both.
@@ -422,12 +485,20 @@ export class FakeActionsService {
       if (job.scaleSetId !== set.id) continue;
       if (job.state === "running" && this.jobRunsMs !== null && now - (job.startedAt ?? now) >= this.jobRunsMs) {
         this.finishJob(job.requestId);
-      } else if (job.state === "assigned" && this.unassignAfterMs !== null && job.requeues < 3 && now - (job.assignedAt ?? now) >= this.unassignAfterMs) {
+      } else if (job.state === "assigned" && this.unassignAfterMs !== null && job.requeues >= 3 && this.afterThirdTakeBack === "fails" && now - (job.assignedAt ?? now) >= this.unassignAfterMs) {
+        // After the third take-back the job ends for want of a runner. What GitHub says then is ASSUMED.
+        job.state = "completed";
+        job.result = "failed";
+        job.finishedAt = now;
+        this.emit(set, [this.message("JobCompleted", job)]);
+        this.host.scaleSetJobEnded?.(job, null, "failed");
+      } else if (job.state === "assigned" && this.unassignAfterMs !== null && (job.requeues < 3 || this.afterThirdTakeBack === "assigned-again") && now - (job.assignedAt ?? now) >= this.unassignAfterMs) {
         // `README.md:114-118`: JobCompleted with `canceled`, and the job is queued again.
         job.requeues++;
         job.result = "canceled";
         job.finishedAt = now;
         const completed = this.message("JobCompleted", job);
+        if (!this.stableJobIdAcrossTakeBack) job.jobId = randomUUID();
         job.state = job.direct ? "waiting" : "available";
         job.result = null;
         job.finishedAt = null;
@@ -548,7 +619,7 @@ export class FakeActionsService {
     if (!this.runnersInRestList) return [];
     return [...this.runners.values()]
       .filter((runner) => this.scaleSets.get(runner.scaleSetId)?.runnerGroupId === groupId + this.groupIdOffset)
-      .map((runner) => ({ id: runner.id, name: runner.name, status: runner.online ? ("online" as const) : ("offline" as const), busy: runner.job !== null }));
+      .map((runner) => ({ id: runner.id + this.restRunnerIdOffset, name: runner.name, status: runner.online ? ("online" as const) : ("offline" as const), busy: runner.job !== null }));
   }
   /** What REST lists as the jobs of a run. ASSUMED: a job's REST id is a number of its own, not the id in a message (L-19). */
   restJobs(runId: string): Array<{ id: number; runId: number }> {
@@ -874,7 +945,12 @@ export class FakeActionsService {
     if (capacity === null || !/^\d+$/.test(capacity)) this.violation(`a poll carries ${HEADER_MAX_CAPACITY}`);
     const last = url.searchParams.get("lastMessageId");
     if (last !== null && !/^[1-9]\d*$/.test(last)) this.violation("lastMessageId is sent only above 0");
-    set.capacity = Number(capacity);
+    const reported = Number(capacity);
+    if (this.capacityRaiseDelayMs > 0 && reported > (set.capacity ?? 0)) {
+      set.capacityBefore = this.effectiveCapacity(set);
+      set.capacityActsAt = this.now() + this.capacityRaiseDelayMs;
+    }
+    set.capacity = reported;
 
     const next = () => {
       this.tick(set);

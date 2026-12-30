@@ -400,3 +400,172 @@ describe("the stand-in refuses what GitHub's client would not send", () => {
     expect(s.fake.violations).toEqual([]);
   });
 });
+
+// What nobody has measured (011 T055): each is a setting of the stand-in, and each is played both ways here, so
+// that the server's handling is tried against either answer GitHub may turn out to give.
+describe("the stand-in's settings for what has not been measured", () => {
+  async function quiet(flow: FakeFlow = "assigned-directly") {
+    const s = await setup(flow);
+    // An empty poll answers at once and lets no time pass.
+    s.fake.wait = async () => {};
+    return s;
+  }
+  async function takenBackThrice(after: "waits" | "assigned-again" | "fails") {
+    const s = await quiet();
+    Object.assign(s.fake, { unassignAfterMs: 60_000, reassignDelayMs: 0, afterThirdTakeBack: after });
+    const { session } = await open(s);
+    value(await poll(s, session, 0, 1));
+    const job = s.fake.queueJob("octo/private-repo", "arm");
+    let last = (await drain(s, session, 0, 1)).last;
+    for (let round = 1; round <= 3; round++) {
+      s.advance(60_000);
+      const seen = await drain(s, session, last, 1);
+      expect(seen.entries).toEqual(["completed:canceled:0:", "assigned"]);
+      last = seen.last;
+    }
+    expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "assigned", requeues: 3 });
+    s.advance(60_000);
+    return { s, session, job, after: await drain(s, session, last, 1) };
+  }
+
+  test("after the third take-back, by default the job stays assigned and is not taken back again", async () => {
+    const { s, job, after } = await takenBackThrice("waits");
+    expect(after.entries).toEqual([]);
+    expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "assigned", requeues: 3 });
+  });
+
+  test("after the third take-back, the other way: it goes on being taken back and assigned", async () => {
+    const { s, job, after } = await takenBackThrice("assigned-again");
+    expect(after.entries).toEqual(["completed:canceled:0:", "assigned"]);
+    expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "assigned", requeues: 4 });
+  });
+
+  test("after the third take-back, the third way: the job ends, failed, and nothing is assigned", async () => {
+    const { s, job, after } = await takenBackThrice("fails");
+    expect(after.entries).toEqual(["completed:failed:0:"]);
+    expect(after.statistics).toMatchObject({ assigned: 0 });
+    expect(s.fake.jobs.get(job.requestId)).toMatchObject({ state: "completed", result: "failed" });
+  });
+
+  test("the capacity holds jobs back by default; the other way every waiting job is assigned whatever was reported", async () => {
+    const held = await quiet();
+    const a = await open(held);
+    held.fake.queueJobs("octo/private-repo", "arm", 3);
+    expect((await drain(held, a.session, 0, 1)).entries).toEqual(["assigned"]);
+
+    const free = await quiet();
+    free.fake.capacityHoldsJobs = false;
+    const b = await open(free);
+    free.fake.queueJobs("octo/private-repo", "arm", 3);
+    const seen = await drain(free, b.session, 0, 0);
+    expect(seen.entries).toEqual(["assigned", "assigned", "assigned"]);
+    expect(seen.statistics).toMatchObject({ assigned: 3 });
+  });
+
+  test("a job the capacity holds back is in no total by default; the other way it is counted as available", async () => {
+    const s = await quiet();
+    const { id, session } = await open(s);
+    s.fake.queueJobs("octo/private-repo", "arm", 2);
+    expect(value(await poll(s, session, 0, 0))).toBeNull();
+    expect(s.fake.statistics(id)).toMatchObject({ totalAvailableJobs: 0, totalAssignedJobs: 0 });
+    s.fake.totalsCountHeldJobs = true;
+    expect(s.fake.statistics(id)).toMatchObject({ totalAvailableJobs: 2, totalAssignedJobs: 0 });
+  });
+
+  test("a raised capacity counts at once by default; the other way only after the delay, and a lowered one always at once", async () => {
+    const s = await quiet();
+    s.fake.capacityRaiseDelayMs = 30_000;
+    const { session } = await open(s);
+    value(await poll(s, session, 0, 1));
+    s.advance(30_000);
+    s.fake.queueJobs("octo/private-repo", "arm", 3);
+    const first = await drain(s, session, 0, 1);
+    expect(first.entries).toEqual(["assigned"]);
+    // Raised to 3: nothing more for 30 seconds.
+    expect((await drain(s, session, first.last, 3)).entries).toEqual([]);
+    s.advance(29_000);
+    expect((await drain(s, session, first.last, 3)).entries).toEqual([]);
+    s.advance(1_000);
+    expect((await drain(s, session, first.last, 3)).entries).toEqual(["assigned", "assigned"]);
+  });
+
+  test("jobs queued while nobody listened are assigned to the next session by default", async () => {
+    const s = await quiet();
+    const { id, session } = await open(s);
+    value(await s.github.closeSession(s.place, id, session.sessionId));
+    s.fake.queueJobs("octo/private-repo", "arm", 2);
+    const again = value(await s.github.openSession(s.place, id, "test"));
+    expect((await drain(s, again, 0, 5)).entries).toEqual(["assigned", "assigned"]);
+  });
+
+  test("the other way: they stay unassigned until another job is queued for the scale set", async () => {
+    const s = await quiet();
+    s.fake.assignAfterGap = false;
+    const { id, session } = await open(s);
+    value(await s.github.closeSession(s.place, id, session.sessionId));
+    const lost = s.fake.queueJobs("octo/private-repo", "arm", 2);
+    const again = value(await s.github.openSession(s.place, id, "test"));
+    const seen = await drain(s, again, 0, 5);
+    expect(seen.entries).toEqual([]);
+    expect(again.statistics).toMatchObject({ assigned: 0 });
+    expect(lost.map((job) => job.state)).toEqual(["waiting", "waiting"]);
+    // Something new is queued while somebody listens: all three come.
+    s.fake.queueJob("octo/private-repo", "arm");
+    expect((await drain(s, again, seen.last, 5)).entries).toEqual(["assigned", "assigned", "assigned"]);
+  });
+
+  test("a job keeps the id its messages carry across a take-back by default; the other way it comes back under a new one", async () => {
+    for (const stable of [true, false]) {
+      const s = await quiet();
+      Object.assign(s.fake, { unassignAfterMs: 60_000, reassignDelayMs: 0, stableJobIdAcrossTakeBack: stable });
+      const { session } = await open(s);
+      value(await poll(s, session, 0, 1));
+      s.fake.queueJob("octo/private-repo", "arm");
+      const first = value(await poll(s, session, 0, 1))!;
+      value(await s.github.acknowledge(session, first.messageId));
+      s.advance(60_000);
+      const ids: string[] = [first.jobs[0]!.jobId];
+      let last = first.messageId;
+      for (let message = value(await poll(s, session, last, 1)); message; message = value(await poll(s, session, last, 1))) {
+        ids.push(...message.jobs.map((job) => job.jobId));
+        last = message.messageId;
+        value(await s.github.acknowledge(session, last));
+      }
+      // Assigned, taken back (still under the first id), assigned again.
+      expect(ids).toHaveLength(3);
+      expect(ids[1]).toBe(ids[0]!);
+      expect(ids[2] === ids[0]).toBe(stable);
+    }
+  });
+
+  test("a scale set's runner is in the REST list of its group, by default under the id its configuration gave; the other way under another", async () => {
+    const s = await quiet();
+    const { id } = await open(s);
+    const registration = value(await s.github.generateScaleSetJitConfig(s.place, id, { name: "rm-a" }));
+    const where = { kind: "organization" as const, installationId: 7, org: "octo", groupId: s.groupId };
+    expect((await s.github.listRunners(where)).map((runner) => [runner.id, runner.name, runner.status])).toEqual([[registration.runnerId, "rm-a", "offline"]]);
+    s.fake.restRunnerIdOffset = 500_000;
+    expect((await s.github.listRunners(where)).map((runner) => [runner.id, runner.name])).toEqual([[registration.runnerId + 500_000, "rm-a"]]);
+    expect(await s.github.getRunner(where, registration.runnerId + 500_000)).toMatchObject({ id: registration.runnerId + 500_000, status: "offline" });
+    expect(await s.github.getRunner(where, registration.runnerId)).toBeNull();
+    s.fake.runnersInRestList = false;
+    expect(await s.github.listRunners(where)).toEqual([]);
+  });
+
+  test("REST shows a scale set's job as a workflow job of its repository, under an id that is not the message's; the runner's name finds it", async () => {
+    const s = await quiet();
+    s.fake.jobRunsMs = null;
+    const { id, session } = await open(s);
+    value(await poll(s, session, 0, 1));
+    const job = s.fake.queueJob("octo/private-repo", "arm");
+    const registration = value(await s.github.generateScaleSetJitConfig(s.place, id, { name: "rm-a" }));
+    s.github.goOnline("rm-a");
+    expect(s.fake.jobs.get(job.requestId)!.state).toBe("running");
+    const found = await s.github.findJobForRunner({ kind: "repository", installationId: 7, repoFullName: "octo/private-repo" }, "rm-a");
+    expect(found).toMatchObject({ runId: Number(job.runId), conclusion: null });
+    expect(String(found!.jobId)).not.toBe(job.jobId);
+    expect(registration.runnerId).toBeGreaterThan(0);
+    s.fake.finishJob(job.requestId);
+    expect(await s.github.findJobForRunner({ kind: "repository", installationId: 7, repoFullName: "octo/private-repo" }, "rm-a")).toMatchObject({ conclusion: "success" });
+  });
+});
