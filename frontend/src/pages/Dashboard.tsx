@@ -39,7 +39,7 @@ export default function Dashboard() {
               <HostList />
               <TargetList />
               <RunnerList title="Runners" runners={snapshot.runners} empty="No runner is occupying a slot." />
-              {snapshot.recentRunners.length > 0 && <RunnerList title="Recent runners" runners={snapshot.recentRunners} />}
+              {snapshot.recentRunners.length > 0 && <RunnerList title="Recent runners" runners={snapshot.recentRunners} recent />}
             </div>
             <div className="stack">
               <CloudCard />

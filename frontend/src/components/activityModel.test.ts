@@ -172,7 +172,7 @@ describe('words', () => {
     expect(tip.more).toBe(3)
     expect(tip.rows[0]).toMatchObject({ cpu: '50%', cpuPeak: null, mem: '50%', memGiB: null, busy: '1/2', words: null, colour: null })
     expect(tip.runners).toEqual({ busy: '11', starting: '0', idle: '11', slots: 22 })
-    expect(tip.waiting).toEqual({ now: '3', most: null, allHosts: false })
+    expect(tip.waiting).toEqual({ now: '3', most: null, allHosts: false, atLeast: false })
     expect(tip.scope).toBeNull()
   })
   it('the pop-up uses words where there is no number: no record, out of contact, not reported', () => {
@@ -191,7 +191,7 @@ describe('words', () => {
     const one = tipOf(view, [view.hosts[0]!], ['a'], {}, 0)
     expect(one.rows[0]).toMatchObject({ mem: '50%', memPeak: '60%', memGiB: '16' })
     expect([one.scope, one.point, one.heading]).toEqual(['a', '5-minute', 'Host'])
-    expect(one.waiting).toEqual({ now: '2', most: '2', allHosts: true })
+    expect(one.waiting).toEqual({ now: '2', most: '2', allHosts: true, atLeast: false })
     const two = tipOf(view, view.hosts.slice(0, 2), ['a', 'b'], { a: 2, b: 0 }, 0)
     expect(two.rows.map((row) => [row.name, row.colour])).toEqual([['a', '#008f73'], ['b', '#6a4ce2']])
     expect(two.scope).toBe('2 hosts')

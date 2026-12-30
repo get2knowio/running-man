@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import type { CloudView } from '../../../shared/cloud-view'
 import { cloudApi, type CloudApi } from '../api/cloud'
 import { useAppState } from '../context/appStateStore'
@@ -27,7 +28,7 @@ function observedText(repositories: Observed): string {
 export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi }) {
   const { snapshot } = useAppState()
   const summary = snapshot?.cloud
-  const { view } = useCloud(api, JSON.stringify([summary?.unserved, summary?.availability, snapshot?.repo?.id]))
+  const { view } = useCloud(api, JSON.stringify([summary?.unserved, summary?.waitingForCloud?.jobs, summary?.availability, snapshot?.repo?.id]))
   // With no first repository connected there may still be others served: their waiting jobs are shown all the same.
   if (!snapshot || !summary || (!snapshot.repo && snapshot.targets.length === 0)) return null
   const { availability } = summary
@@ -36,6 +37,8 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
   const repositories = detail?.observation.repositories ?? []
   const waiting = detail?.waitingByRepository ?? []
   const notLookedAt = detail?.notLookedAt ?? []
+  // Jobs that named a cloud runner were never meant for these hosts: one quiet count, never a row.
+  const forCloud = detail?.waitingForCloud
   const several = repositories.length > 1
   // A job names its repository whenever more than one is served, also while only one of them is being looked at.
   const named = repositories.length + notLookedAt.length > 1
@@ -109,9 +112,17 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
                 . The same count as the rows of the repositories table.
               </p>
             )}
-            <UnservedJobs jobs={detail.unservedJobs} title="Jobs waiting more than two minutes" empty="None." showRepository={named} />
+            <UnservedJobs jobs={detail.unservedJobs} title="Jobs waiting more than two minutes" empty="None." showRepository={named} dismissible />
+            {forCloud && forCloud.jobs > 0 && (
+              <p className="note" aria-label="Waiting for cloud runners">
+                {forCloud.jobs} {forCloud.jobs === 1 ? 'job is' : 'jobs are'} waiting for cloud runners ({forCloud.by.map((entry) => `${entry.name} ${entry.jobs}`).join(', ')}), not for yours.{' '}
+                <Link to="/settings">How jobs are routed</Link>
+              </p>
+            )}
             {detail.notRouted.length > 0 && (
-              <UnservedJobs jobs={detail.notRouted} title="Jobs the switch did not route" empty="None." showRepository={named} />
+              <More label={`${detail.notRouted.length} ${detail.notRouted.length === 1 ? 'job' : 'jobs'} the switch did not route`}>
+                <UnservedJobs jobs={detail.notRouted} title="Jobs the switch did not route" empty="None." showRepository={named} record />
+              </More>
             )}
             {several ? (
               <p className="note">

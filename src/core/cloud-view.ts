@@ -24,6 +24,7 @@ import type {
   OwnReason,
   StateView,
   ValueView,
+  WaitingForCloud,
 } from "../../shared/cloud-view";
 import type { CapacityView, HostView } from "../../shared/snapshot";
 import { periodOf } from "../../shared/spend";
@@ -34,7 +35,7 @@ import { getCloudSettings, listDestinations, type CloudSettings, type Destinatio
 import { notRoutedJobs, queuedJobs, type JobObservation } from "../db/jobs";
 import { listTargets } from "../db/targets";
 import { servedRepositories, type WatchedRepository } from "./counted";
-import { waitingSelfHosted } from "./demand";
+import { askContext, askFor, waitingSelfHosted, type AskContext } from "./demand";
 import { listMarks } from "../db/usage";
 import type { Core } from "./context";
 import { connectedRepo, heldLabels, hostsReached, lastKnownState, ownLabelSetsOf, stateFrom } from "./cloud-switch";
@@ -139,7 +140,8 @@ export function poolAvailability(pool: PoolFacts): Pick<Availability, "ownCanTak
   };
 }
 
-function jobView(core: Core, pool: PoolFacts, job: JobObservation, destinations: readonly Destination[], now: number, repository: string): JobView {
+function jobView(core: Core, pool: PoolFacts, job: JobObservation, destinations: readonly Destination[], now: number, repository: string, context: AskContext): JobView {
+  const ask = askFor(job.labels, context);
   // As things stand now: which hosts carry every label the job names, and whether each can take it.
   const sets = ownLabelSetsOf(core).filter((set) => job.labels.length > 0 && containsLabels(set.labels, job.labels));
   const eligible = pool.hosts
@@ -154,13 +156,16 @@ function jobView(core: Core, pool: PoolFacts, job: JobObservation, destinations:
     repository,
     labels: job.labels,
     askedFor: job.askedFor,
-    askedForName: job.askedFor.startsWith("dst:") ? (destinations.find((entry) => `dst:${entry.id}` === job.askedFor)?.name ?? null) : null,
+    // The destination it was queued for; else whose cloud runners its labels name now.
+    askedForName: job.askedFor.startsWith("dst:") ? (destinations.find((entry) => `dst:${entry.id}` === job.askedFor)?.name ?? null) : ask.cloudName,
     workflowName: job.workflowName,
     since: job.createdAt,
     waitedMs: Math.max(0, now - job.createdAt),
     url: job.htmlUrl,
     eligible,
     noHostOffers: eligible.length === 0 && !destination,
+    ask: ask.kind,
+    state: job.status,
   };
 }
 
@@ -171,6 +176,7 @@ interface Parts {
   known: SwitchState | null;
   availability: Availability;
   unserved: JobView[];
+  waitingForCloud: WaitingForCloud;
   notRouted: JobView[];
   warnings: CloudWarning[];
   /** Every repository served, and those of them that are being looked at: only theirs are jobs waiting now. */
@@ -193,14 +199,31 @@ function assemble(core: Core, pool: PoolFacts): Parts {
   const nameOf = new Map(served.map((entry) => [entry.repoId, entry.fullName]));
   const oldestFirst = (a: JobObservation, b: JobObservation) => a.createdAt - b.createdAt || a.jobId - b.jobId;
   const queued = served.flatMap((entry) => queuedJobs(core.db, entry.repoId)).sort(oldestFirst);
-  const view = (job: JobObservation) => jobView(core, pool, job, destinations, now, nameOf.get(job.repoId) ?? "");
-  const waitingOwn = queued.filter((job) => job.askedFor === "own");
+  // One classification, as things stand now, for every list and count below.
+  const context = askContext(core);
+  const asks = new Map(queued.map((job) => [job.jobId, askFor(job.labels, context)]));
+  const view = (job: JobObservation) => jobView(core, pool, job, destinations, now, nameOf.get(job.repoId) ?? "", context);
+  const waitingOwn = queued.filter((job) => asks.get(job.jobId)!.kind === "own");
+  // A job that names a cloud runner was never meant for these hosts: counted, by whose runners, and not listed.
+  const forCloud = queued.filter((job) => asks.get(job.jobId)!.kind === "cloud");
+  const byCloud = new Map<string, { name: string; destinationId: string | null; jobs: number }>();
+  for (const job of forCloud) {
+    const ask = asks.get(job.jobId)!;
+    const entry = byCloud.get(ask.destinationId ?? "") ?? { name: ask.cloudName ?? "", destinationId: ask.destinationId, jobs: 0 };
+    entry.jobs += 1;
+    byCloud.set(ask.destinationId ?? "", entry);
+  }
+  const waitingForCloud: WaitingForCloud = {
+    jobs: forCloud.length,
+    oldestSince: forCloud[0]?.createdAt ?? null,
+    by: [...byCloud.values()].sort((a, b) => b.jobs - a.jobs || a.name.localeCompare(b.name)),
+  };
   const availability: Availability = {
     ...poolAvailability(pool),
     waiting: waitingOwn.length,
     oldestWaitingSince: waitingOwn[0]?.createdAt ?? null,
   };
-  const unserved = queued.filter((job) => now - job.createdAt > UNSERVED_AFTER_MS).map(view);
+  const unserved = queued.filter((job) => now - job.createdAt > UNSERVED_AFTER_MS && asks.get(job.jobId)!.kind !== "cloud").map(view);
   // Since the state last changed: what the switch did not hand out. Told only where the switch is read (the first repository).
   const notRouted = served
     .flatMap((entry) => notRoutedJobs(core.db, entry.repoId, settings.stateSince ?? 0, NOT_ROUTED_SHOWN))
@@ -222,7 +245,10 @@ function assemble(core: Core, pool: PoolFacts): Parts {
     warnings.push({ code: "on_without_switch_back", since: settings.stateSince });
   }
   if (known?.kind === "destination") {
-    const stuck = unserved.filter((job) => job.askedFor === `dst:${known.destinationId}` && job.waitedMs > NOT_PICKING_UP_AFTER_MS);
+    // The destination new jobs are sent to does not take them: told here, where the switch is, not as a job no host offers.
+    const stuck = queued
+      .filter((job) => job.askedFor === `dst:${known.destinationId}` && now - job.createdAt > NOT_PICKING_UP_AFTER_MS)
+      .map((job) => ({ waitedMs: now - job.createdAt, repository: nameOf.get(job.repoId) ?? "" }));
     if (stuck.length) {
       warnings.push({
         code: "not_picking_up",
@@ -244,7 +270,10 @@ function assemble(core: Core, pool: PoolFacts): Parts {
     if (oldest !== null && oldest > NOT_PICKING_UP_AFTER_MS) warnings.push({ code: "cloud_would_help", reason: "own_job_waiting", waitedMs: oldest });
     else if (!availability.ownCanTakeWork) warnings.push({ code: "cloud_would_help", reason: "own_cannot_take_work", waitedMs: oldest });
   }
-  if (known?.kind === "own" && notRouted.length) warnings.push({ code: "not_routed", jobs: notRouted.length });
+  // Said of the jobs that named a cloud runner themselves: a job that names own-runner labels no host offers, or a
+  // label nobody knows, asked for no destination, and is told where waiting jobs are listed.
+  const namedCloud = notRouted.filter((job) => job.ask === "cloud").length;
+  if (known?.kind === "own" && namedCloud) warnings.push({ code: "not_routed", jobs: namedCloud });
   // A host was paired or relabelled after the destination was defined: its runners now carry all the destination's labels (FR-038).
   for (const destination of destinations) {
     const hosts = hostsReached(core, destination.labels);
@@ -293,7 +322,7 @@ function assemble(core: Core, pool: PoolFacts): Parts {
   const unwatched = everyServed.filter((entry) => entry.notLookedAt !== null);
   if (unwatched.length) warnings.push({ code: "not_looked_at", repositories: unwatched.map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt! })) });
 
-  return { settings, destinations, state, known, availability, unserved, notRouted, warnings, everyServed, served };
+  return { settings, destinations, state, known, availability, unserved, waitingForCloud, notRouted, warnings, everyServed, served };
 }
 
 /** What each installation that reaches a served repository has asked of GitHub in the last hour. Asks nothing. */
@@ -321,6 +350,7 @@ function summaryOf(core: Core, parts: Parts): CloudSummary {
     warnings: parts.warnings,
     availability: parts.availability,
     unserved: parts.unserved.length,
+    waitingForCloud: parts.waitingForCloud,
     spend: spendSummary(core),
   };
 }
@@ -369,7 +399,7 @@ export function buildCloudView(core: Core, pool: PoolFacts): CloudView {
     destinations: destinations.map((destination) => destinationView(destination, parts.known)),
     unservedJobs: parts.unserved,
     notRouted: parts.notRouted,
-    waitingByRepository: parts.served.map((entry) => ({ repository: entry.fullName, waiting: waitingSelfHosted(core, entry.repoId) })),
+    waitingByRepository: ((context) => parts.served.map((entry) => ({ repository: entry.fullName, waiting: waitingSelfHosted(core, entry.repoId, context) })))(askContext(core)),
     notLookedAt: parts.everyServed.filter((entry) => entry.notLookedAt !== null).map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt! })),
     observation: {
       completeSince: settings.observerCompleteSince,

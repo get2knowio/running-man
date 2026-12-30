@@ -167,6 +167,7 @@ describe("finding 7: the redacted evidence adds up, and gives what the record of
     expect(evidence.changes.find((change: any) => change.type === "counting_widened").detail).toEqual({
       period: evidence.period,
       repositories: 3,
+      repositoriesServed: 3,
       beforeMicros: 25_000,
       afterMicros: 75_000,
       heldBudgets: ["total"],
