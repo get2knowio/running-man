@@ -22,7 +22,8 @@ import { loadState } from "../../worker/state";
 import { createHarness, selectRepo } from "../support";
 
 const read = (name: string) => JSON.parse(readFileSync(join(DIRECTORY, name), "utf8"));
-const NEXT = "0.10.0";
+// A release later than this one, worked out from this one so that no release has to raise it by hand.
+const NEXT = `${VERSION.split(".")[0]}.${Number(VERSION.split(".")[1]) + 1}.0`;
 
 interface Vector {
   name: string;

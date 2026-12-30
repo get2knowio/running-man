@@ -4,7 +4,7 @@ import { compareVersions, MIN_RECONCILING_WORKER, MIN_SELF_UPDATING_WORKER, supp
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.9.2");
+    expect(VERSION).toBe("0.10.0");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -65,6 +65,16 @@ describe("versions", () => {
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
     expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.10.0 adds a kind of runner a worker may offer: no migration, the least worker served does not move, server and workers go in either order", () => {
+    // A worker of 0.10.0 on an Apple Silicon Mac may offer engine runners (one sbx sandbox per job), held until its owner enables them.
+    // An older worker offers what it always did; a server older than 0.10.0 does not know the offering and gives it nothing.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(supportsReconcile("0.9.0")).toBe(true);
+    expect(compareVersions("0.10.0", "0.9.2")).toBe(1);
   });
 
   test("0.9.2 changes the server and the web app only: no migration, nothing on the worker interface", () => {
