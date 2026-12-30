@@ -133,7 +133,7 @@ describe('RunnerList', () => {
     await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/runners/rnr_1/cleanup', { method: 'POST' }))
   })
 
-  it('updates rows from a snapshot event without a reload', () => {
+  it('updates rows from a snapshot event without a reload', async () => {
     vi.mocked(apiFetch).mockResolvedValue(snapshot())
     function Live() {
       const { snapshot: current } = useAppState()
@@ -146,6 +146,8 @@ describe('RunnerList', () => {
         </AppStateProvider>
       </MemoryRouter>,
     )
+    // The stream is opened once the plain request before it has been answered.
+    await act(async () => {})
     const source = instances[0]!
     act(() => source.emit('snapshot', snapshot({ runners: [runnerView()] })))
     expect(screen.getByText('idle', { selector: '.status' })).toBeInTheDocument()

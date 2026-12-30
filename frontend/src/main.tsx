@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import './index.css'
+import ConnectionNotice from './components/ConnectionNotice'
 import SignedIn from './components/SignedIn'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
@@ -11,6 +12,7 @@ import Spend from './pages/Spend'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
+    <ConnectionNotice />
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<Login />} />

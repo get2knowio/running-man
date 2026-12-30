@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import { DEFAULT_RUNNER_LIMITS, type RunnerLimits } from "../shared/resources";
-import { cpusOf, createDocker, ENGINE_PLATFORMS, HEADER_PROBE_CONFINEMENT, PROBE_CONFINEMENT, JIT_CONFIG_ENV, parseContainerList, parseCpusets, parseHeldSlots, parseNetworkList, parseSlots } from "./docker";
+import { cpusOf, createDocker, ENGINE_PLATFORMS, HEADER_PROBE_CONFINEMENT, PROBE_CONFINEMENT, JIT_CONFIG_ENV, parseContainerList, parseCpusets, parseHeldSlots, parseNetworkList, parseSlots, HOME_WRITABLE_MARK, RUNNER_HOME_DIR, RUNNER_LAUNCH_SCRIPT } from "./docker";
 import { FakeMac } from "./testing";
 
 describe("docker commands", () => {
@@ -70,7 +73,7 @@ describe("the runner container", () => {
     "--label", "running-man.runner=rnr_a", "--label", "running-man.host=host_1", "--label", `running-man.slot=${slot}`,
     "--network", "rm-rnr_a",
   ];
-  const tail = ["--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", IMAGE];
+  const tail = ["--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", IMAGE, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner"];
   const hardened = ["--security-opt", "no-new-privileges", "--cap-drop", "ALL"];
 
   test("by default is hardened, with a process limit and no CPU or memory limit", async () => {
@@ -278,4 +281,190 @@ describe("every engine command the worker can build (008 contracts/worker-cli.md
       expect(mac.calls).toEqual([]);
     }
   );
+});
+
+describe("what a runner container starts with", () => {
+  test("is this text, word for word, with the home as its one argument", async () => {
+    expect(RUNNER_HOME_DIR).toBe("/home/runner");
+    expect(RUNNER_LAUNCH_SCRIPT).toBe(
+      'case $(ls -ld "$0/." 2>/dev/null) in ?????w*|????????w*) chmod go-w "$0" 2>/dev/null; ' +
+        'case $(ls -ld "$0/." 2>/dev/null) in ?????w*|????????w*) echo "running-man: home-writable: $0 is writable by group or others and could not be changed" >&2;; esac;; esac; ' +
+        'exec "$0/run.sh"'
+    );
+    // Nothing is read from the environment or from further arguments: `$0` is all it expands.
+    expect(RUNNER_LAUNCH_SCRIPT.match(/\$[A-Za-z0-9_@*#{]+/g)!.every((found) => found === "$0")).toBe(true);
+    const mac = new FakeMac();
+    void createDocker(mac).runRunner({ name: "n", runnerId: "r", hostId: "h", imageId: "sha256:abc", jitConfig: "THE-JIT-VALUE", platform: "linux/arm64", slot: 0, limits: DEFAULT_RUNNER_LIMITS });
+    const { argv, env } = mac.calls[0]!;
+    // The shell is the entrypoint; after the image come the script and the home, and nothing else.
+    expect(argv.slice(argv.indexOf("--entrypoint"))).toEqual(["--entrypoint", "/bin/sh", "-e", JIT_CONFIG_ENV, "sha256:abc", "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner"]);
+    expect(argv.filter((argument) => argument === "--entrypoint")).toHaveLength(1);
+    expect(env).toEqual({ [JIT_CONFIG_ENV]: "THE-JIT-VALUE" });
+    for (const argument of argv) expect(argument).not.toContain("THE-JIT-VALUE");
+    // The variable is named, never given a value on the command line.
+    expect(argv.filter((argument) => argument.includes(JIT_CONFIG_ENV))).toEqual([JIT_CONFIG_ENV]);
+  });
+
+  /**
+   * The same bytes the container runs, run for real by this machine's `/bin/sh` against a directory of the
+   * test's own: the home is the script's argument, so nothing is rewritten. `run.sh` there is the test's.
+   */
+  function home(mode: number, entry: string) {
+    const root = mkdtempSync(join(tmpdir(), "rm-home-"));
+    const dir = join(root, "home");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "run.sh"), `#!/bin/sh\n${entry}\n`, { mode: 0o755 });
+    chmodSync(dir, mode);
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    return { root, dir, bin, mode: () => statSync(dir).mode & 0o7777 };
+  }
+  function start(dir: string, env: Record<string, string> = {}, stdin: "ignore" | "pipe" = "ignore") {
+    return Bun.spawn(["/bin/sh", "-c", RUNNER_LAUNCH_SCRIPT, dir], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...env }, stdin, stdout: "pipe", stderr: "pipe" });
+  }
+  async function ran(dir: string, env: Record<string, string> = {}) {
+    const child = start(dir, env);
+    const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    return { stdout, stderr, exitCode };
+  }
+  /** What the entry saw: the launch secret from its environment, how many arguments, and where it was started. */
+  const SAYS = 'echo "jit=$ACTIONS_RUNNER_INPUT_JITCONFIG args=$# self=$0"';
+
+  test("a home open to everyone is closed to group and others, and the runner is started with the same environment and no argument", async () => {
+    const h = home(0o777, SAYS);
+    try {
+      const result = await ran(h.dir, { [JIT_CONFIG_ENV]: "jit-from-env" });
+      expect(result).toEqual({ stdout: `jit=jit-from-env args=0 self=${h.dir}/run.sh\n`, stderr: "", exitCode: 0 });
+      expect(h.mode()).toBe(0o755);
+    } finally {
+      rmSync(h.root, { recursive: true, force: true });
+    }
+  });
+
+  test("group-writable alone, and other-writable alone, are each closed; the other bits stay", async () => {
+    for (const [before, after] of [[0o775, 0o755], [0o757, 0o755], [0o1777, 0o1755], [0o770, 0o750], [0o722, 0o700]] as const) {
+      const h = home(before, SAYS);
+      try {
+        expect((await ran(h.dir)).stderr).toBe("");
+        expect(h.mode()).toBe(after);
+      } finally {
+        rmSync(h.root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test("a home that is already closed is not touched: `chmod` is not even run", async () => {
+    for (const mode of [0o755, 0o750, 0o700]) {
+      const h = home(mode, SAYS);
+      try {
+        // A `chmod` that would be noticed: it leaves a file behind and fails.
+        writeFileSync(join(h.bin, "chmod"), `#!/bin/sh\n: > "${h.root}/chmod-was-run"\nexit 1\n`, { mode: 0o755 });
+        const result = await ran(h.dir, { PATH: `${h.bin}:${process.env.PATH}` });
+        expect(result).toEqual({ stdout: `jit= args=0 self=${h.dir}/run.sh\n`, stderr: "", exitCode: 0 });
+        expect(h.mode()).toBe(mode);
+        expect(() => statSync(join(h.root, "chmod-was-run"))).toThrow();
+      } finally {
+        rmSync(h.root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test("where the mode cannot be changed, one line says so and the runner is started all the same", async () => {
+    const h = home(0o777, SAYS);
+    try {
+      // As for a user who does not own the home: `chmod` is refused. (The tests may run as root, whom nothing refuses.)
+      writeFileSync(join(h.bin, "chmod"), "#!/bin/sh\necho 'chmod: Operation not permitted' >&2\nexit 1\n", { mode: 0o755 });
+      const result = await ran(h.dir, { PATH: `${h.bin}:${process.env.PATH}`, [JIT_CONFIG_ENV]: "jit-from-env" });
+      expect(result).toEqual({
+        stdout: `jit=jit-from-env args=0 self=${h.dir}/run.sh\n`,
+        stderr: `${HOME_WRITABLE_MARK}: ${h.dir} is writable by group or others and could not be changed\n`,
+        exitCode: 0,
+      });
+      expect(h.mode()).toBe(0o777);
+    } finally {
+      rmSync(h.root, { recursive: true, force: true });
+    }
+  });
+
+  test("an image with neither `ls` nor `chmod` starts the runner as before, and says nothing", async () => {
+    const h = home(0o777, 'echo "started"');
+    try {
+      expect(await ran(h.dir, { PATH: h.bin })).toEqual({ stdout: "started\n", stderr: "", exitCode: 0 });
+      expect(h.mode()).toBe(0o777);
+    } finally {
+      rmSync(h.root, { recursive: true, force: true });
+    }
+  });
+
+  test("a home reached through a symbolic link is judged by the directory, not by the link", async () => {
+    const h = home(0o777, SAYS);
+    try {
+      const { symlinkSync } = await import("fs");
+      const link = join(h.root, "link");
+      symlinkSync(h.dir, link);
+      expect(await ran(link)).toEqual({ stdout: `jit= args=0 self=${link}/run.sh\n`, stderr: "", exitCode: 0 });
+      expect(h.mode()).toBe(0o755);
+    } finally {
+      rmSync(h.root, { recursive: true, force: true });
+    }
+  });
+
+  test("the runner's exit status is the container's, whatever it is", async () => {
+    for (const code of [0, 1, 37, 143]) {
+      const h = home(0o777, `exit ${code}`);
+      try {
+        expect((await ran(h.dir)).exitCode).toBe(code);
+      } finally {
+        rmSync(h.root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test("a missing runner script fails as a program that is not there does", async () => {
+    const h = home(0o777, "exit 0");
+    try {
+      rmSync(join(h.dir, "run.sh"));
+      const result = await ran(h.dir);
+      expect([126, 127]).toContain(result.exitCode);
+      expect(result.stderr).not.toContain(HOME_WRITABLE_MARK);
+    } finally {
+      rmSync(h.root, { recursive: true, force: true });
+    }
+  });
+
+  test("the runner replaces the shell: it has the process id that was started, and a signal sent to that reaches it", async () => {
+    // Says its own process id, then waits on standard input, which the test holds open.
+    const h = home(0o777, 'echo "pid=$$"; exec cat');
+    try {
+      const child = start(h.dir, {}, "pipe");
+      const reader = child.stdout.getReader();
+      let said = "";
+      while (!said.includes("\n")) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        said += new TextDecoder().decode(value);
+      }
+      expect(said).toBe(`pid=${child.pid}\n`);
+      child.kill("SIGTERM");
+      await child.exited;
+      expect(child.signalCode).toBe("SIGTERM");
+      expect(h.mode()).toBe(0o755);
+    } finally {
+      rmSync(h.root, { recursive: true, force: true });
+    }
+  });
+
+  test("a runner that handles the signal itself ends with its own status", async () => {
+    const h = home(0o777, `trap 'exit 43' TERM; echo "pid=$$"; while :; do read -r line || exit 9; done`);
+    try {
+      const child = start(h.dir, {}, "pipe");
+      const reader = child.stdout.getReader();
+      const { value } = await reader.read();
+      expect(new TextDecoder().decode(value)).toBe(`pid=${child.pid}\n`);
+      child.kill("SIGTERM");
+      expect(await child.exited).toBe(43);
+    } finally {
+      rmSync(h.root, { recursive: true, force: true });
+    }
+  });
 });

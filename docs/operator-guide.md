@@ -23,6 +23,12 @@ the Mac itself, follow its [single-machine](./deploy/standalone.md#single-machin
 chapter. An optional recipe for one hosting platform is in
 [deploy/hola.md](./deploy/hola.md); nothing here depends on it.
 
+Where the proxy in front of the server signs operators in itself, and that
+sign-in lapses while a dashboard is open, the dashboard says "You have been
+signed out", stops asking, and loads itself again once. What to set at the
+proxy, and what the dashboard does when the server is merely not reached, is in
+[Behind a sign-in proxy](./deploy/standalone.md#behind-a-sign-in-proxy).
+
 ## 2. Connect GitHub
 
 In the dashboard: **Settings → Create and install GitHub App**, install it on the
@@ -67,6 +73,20 @@ your password once and gives the worker a user of its own in the `docker` group;
 anyone who can use Docker on a machine can take control of it, so use the machine
 for runners only. To move a host to your server's version later:
 `running-man-worker update` on that machine.
+
+**Set what each runner is given.** A host paired by hand has no CPU or memory
+limit: a job sees every CPU of the engine, and a tool that sizes itself from the
+CPU count starts that many workers. On the host:
+`running-man-worker resources --cpus 4 --memory 8g`
+([CPU, memory and processes](./mac-worker.md#cpu-memory-and-processes)). The one
+line above sets both from what the engine has. The host's card shows what is
+set under "Per runner".
+
+**The runner's home directory.** GitHub's runner image leaves `/home/runner`
+writable by everyone, and some tools (jsii, for one) refuse a cache below such a
+directory. The worker closes it to group and others before the runner starts,
+with no added privilege; a job step can `chmod` it back
+([details](./mac-worker.md#the-runners-home-directory)).
 
 Replacing a self-hosted runner you already have? Give the host the label your
 workflows already use — as its own label, or as an extra label that several

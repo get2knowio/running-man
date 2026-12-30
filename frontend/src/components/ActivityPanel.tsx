@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useSearchParams } from 'react-router-dom'
 import { ACTIVITY_WINDOWS, type ActivityHostView, type ActivityView, type ActivityWindow } from '../../../shared/activity'
 import { activityApi, type ActivityApi } from '../api/activity'
-import { errorText } from '../api/client'
+import { errorText, isConnectionProblem } from '../api/client'
+import { usePolling } from '../api/poll'
 import { useAppState } from '../context/appStateStore'
 import {
   aggregate, areaPath, assignColours, axisTicks, bandPath, coresOf, endLabels, gaps, gibText, hasPeaks, isEmpty, last, LINE_COLOURS, liveText, maxOf, meanOf, memGiB,
@@ -24,8 +25,6 @@ type Kept = Pick<Storage, 'getItem' | 'setItem'>
 const browserStorage = (): Kept | null => { try { return window.localStorage } catch { return null } }
 
 export const REFRESH_MS = 15_000
-/** After repeated failures the server is asked at most this many refreshes apart less one: every two minutes. */
-const MOST_RESTS = 7
 const REST_MS = 600
 const KEY = { sel: 'rm.activity.hosts', win: 'rm.activity.window', hidden: 'rm.activity.hidden' }
 const PHONE = '(max-width: 760px)'
@@ -54,7 +53,6 @@ export default function ActivityPanel({ api = activityApi, timers = realTimers, 
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<ActivityView | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden')
   const [hover, setHover] = useState<number | null>(null)
   const [pinned, setPinned] = useState(false)
   const [block, setBlock] = useState(false)
@@ -68,54 +66,32 @@ export default function ActivityPanel({ api = activityApi, timers = realTimers, 
   const coloursRef = useRef<Record<string, number>>({})
   viewRef.current = view
 
-  useEffect(() => {
-    const seen = () => setVisible(document.visibilityState !== 'hidden')
-    document.addEventListener('visibilitychange', seen)
-    return () => document.removeEventListener('visibilitychange', seen)
-  }, [])
-
   // The whole record when the panel opens, the window changes or the page comes back into view; after that only
   // what can still have changed: the last fifteen minutes (`tailFrom`), since a host's measurements arrive after their moment.
-  useEffect(() => {
-    if (hidden || !visible) return
-    let current = true
-    // One question at a time: while one is unanswered the next is not put, so a slow server is not asked faster than it
-    // answers and no late answer can land on top of a newer one. After a second failure in a row it is asked less
-    // often — every second time, then every fourth, then every eighth — and as before once it answers.
-    let asking = false
-    let failures = 0
-    let resting = 0
-    const load = (whole: boolean) => {
-      if (asking) return
-      asking = true
-      const held = whole ? null : viewRef.current
+  // When it asks, and when it does not (one question at a time, less often after failures, not at all while the page
+  // is hidden or the operator is signed out), is the poller's business: `api/poll.ts`.
+  usePolling(
+    ({ first, signal }) => {
+      const held = first ? null : viewRef.current
       const asked = held && held.window === win ? api.activity(win, tailFrom(held)) : api.activity(win)
-      asked.then(
+      return asked.then(
         (answer) => {
-          asking = false
           // The window changed, or the panel was folded away, while this was on its way: it answers a question no longer put.
-          if (!current) return
-          failures = 0
+          if (signal.aborted) return
           const before = viewRef.current
           setView(held && before && before.window === win ? mergeTail(before, answer) : answer)
           setError(null)
         },
         (problem) => {
-          asking = false
-          if (!current) return
-          failures += 1
-          resting = Math.min(2 ** (failures - 1), MOST_RESTS + 1) - 1
-          setError(errorText(problem))
+          // Not reaching the server, or signed out, is said once for the whole page, not here.
+          if (!signal.aborted && !isConnectionProblem(problem)) setError(errorText(problem))
+          throw problem
         }
       )
-    }
-    load(true)
-    const stop = timers.every(REFRESH_MS, () => {
-      if (resting > 0) { resting -= 1; return }
-      load(false)
-    })
-    return () => { current = false; stop() }
-  }, [api, timers, win, hidden, visible])
+    },
+    [api, win],
+    { everyMs: REFRESH_MS, timers, enabled: !hidden }
+  )
 
   const ids = useMemo(() => (view ? view.hosts.map((host) => host.id) : []), [view])
   const selection: Selection = useMemo(() => (view ? readSelection(wanted, ids) : null), [view, wanted, ids])

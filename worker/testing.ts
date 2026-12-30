@@ -39,6 +39,8 @@ export class FakeMac implements CommandRunner {
   imageUser: string | undefined = "runner";
   images: Record<string, FakeImage> = { "ghcr.io/actions/actions-runner:latest": { local: "arm64", remote: ["amd64", "arm64"] } };
   binary = { uname: "aarch64", elf: " b7 00" };
+  /** What a runner's container wrote on standard error by the time it ended. */
+  runnerStderr = "";
   /** The id of the local image, which a pull of a moved tag changes. */
   imageId = "sha256:" + "a".repeat(64);
   /** Command prefixes (joined argv) that should fail. */
@@ -267,7 +269,8 @@ export class FakeMac implements CommandRunner {
     if (command === "network" && args[1] === "ls" && probeFilter) {
       return ok([...this.probeNetworks].map(([id, stamp]) => `${id}\t${stamp}\n`).join(""));
     }
-    if (command === "run" && args[args.indexOf("--entrypoint") + 1] === "/bin/sh") {
+    // A probe: a shell as the entrypoint, and not marked as a runner (a runner starts with a shell too).
+    if (command === "run" && args[args.indexOf("--entrypoint") + 1] === "/bin/sh" && !args.some((a) => a.startsWith("running-man.runner="))) {
       return ok(`path=/home/runner/bin/Runner.Listener\nuname=${this.binary.uname}\nelf=${this.binary.elf}\n`);
     }
     if (command === "run") {
@@ -283,7 +286,7 @@ export class FakeMac implements CommandRunner {
           hostId: label("running-man.host"),
           slot: label("running-man.slot"),
           ...(args.includes("--cpuset-cpus") ? { cpuset: args[args.indexOf("--cpuset-cpus") + 1]! } : {}),
-          exit: (code) => resolve({ exitCode: code, stdout: "", stderr: "" }),
+          exit: (code) => resolve({ exitCode: code, stdout: "", stderr: this.runnerStderr }),
         });
       });
     }
