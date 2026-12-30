@@ -314,6 +314,18 @@ use, so size from it:
 `pytest -n auto` and similar automatic settings can count the machine instead,
 depending on the tool and what is installed with it.
 
+## Jobs that need a container engine
+
+The runners above are containers without access to a container engine, and stay that way: the
+worker never mounts the Mac's Docker socket into a runner and never starts a privileged one. A Mac
+can also offer **engine runners**, a second kind in which each job gets a virtual machine of its
+own with an engine inside (Docker's `sbx`). It is off until you turn it on with
+`running-man-worker engine sbx enable`, has a maximum of its own that starts at 0
+(`running-man-worker limit --offering linux/arm64/sbx-sandbox <n>`), and is held while SSH agent
+forwarding is on in `sbx`, among other checks. Docker's terms apply to it: accepted for now; not
+for commercial or multi-tenant use until re-read. It has not been validated live. Read
+[engine-runners.md](./engine-runners.md) before turning it on.
+
 ## Replacing an existing self-hosted runner: reuse its label
 
 If your workflows already target a self-hosted runner by a label of its own,

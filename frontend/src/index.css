@@ -221,7 +221,7 @@ details[open] > .host-row { background: var(--surface-2); border-bottom: 1px sol
 .host-capacity { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px 8px; }
 .host-capacity-text { color: var(--ink-2); white-space: nowrap; }
 .host-state { display: flex; flex-wrap: wrap; gap: 2px 10px; }
-.host-state-kind { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.host-state-kind { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 4px; white-space: nowrap; }
 .host-state-name { color: var(--ink-2); }
 .offering-note { margin: 0; color: var(--ink-2); max-width: 88ch; }
 .host-attention { color: var(--warning); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

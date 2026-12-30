@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
+import { isEngineKind } from '../../../shared/offerings'
 import { useParams } from 'react-router-dom'
 import type { RunnerRecord as Record_ } from '../../../shared/snapshot'
-import { CHECK_TITLES } from '../../../shared/verification'
+import { titleOfCheck } from '../../../shared/verification'
 import { apiFetch, errorText } from '../api/client'
 import { formatTime } from '../components/format'
 import Interruption from '../components/Interruption'
@@ -90,7 +91,13 @@ export default function RunnerRecord() {
                   <div><dt>Started by</dt><dd>{runner.startCause}</dd></div>
                   {runner.retireReason && <div><dt>Retiring because</dt><dd>{runner.retireReason.replaceAll('_', ' ')}</dd></div>}
                   <div><dt>Runner outcome</dt><dd>{runner.outcome ? OUTCOMES[runner.outcome] : 'not ended'}</dd></div>
-                  <div><dt>Runner exit code</dt><dd>{runner.processExitCode ?? 'unknown'}</dd></div>
+                  {isEngineKind(runner.offering) ? (
+                    // An engine runner's method reports what its own session ended with, which is not the runner's exit
+                    // status and says nothing of the job (013 FR-049).
+                    <div><dt>Launcher ended</dt><dd>{runner.processExitCode === null ? 'not reported' : `with ${runner.processExitCode}`} · not a result: the job’s result is what GitHub says below</dd></div>
+                  ) : (
+                    <div><dt>Runner exit code</dt><dd>{runner.processExitCode ?? 'unknown'}</dd></div>
+                  )}
                   <div><dt>Job result</dt><dd><JobResult job={runner.job} /></dd></div>
                 </dl>
               </div>
@@ -111,7 +118,7 @@ export default function RunnerRecord() {
                     <tbody>
                       {record.verification.verdict.checks.map((check) => (
                         <tr key={check.check}>
-                          <td>{CHECK_TITLES[check.check]}</td>
+                          <td>{titleOfCheck(check.check)}</td>
                           <td><span className={`status ${CHECK_BADGES[check.status]}`}>{check.code ?? check.status}</span></td>
                           <td className="mono">{check.observed}</td>
                         </tr>
