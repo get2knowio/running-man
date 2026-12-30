@@ -122,14 +122,14 @@ describe('the availability card', () => {
         ...overrides,
       },
     })
-    async function showSeveral(view: Partial<CloudView>) {
+    async function showSeveral(view: Partial<CloudView>, shown = /Jobs are those of every repository served/) {
       const fake = fakeCloudApi({ view: cloudView(view) })
       render(
         <WithState initial={snapshot({ cloud: cloudSummary({ unserved: 3 }) })}>
           <AvailabilityCard api={fake.api} />
         </WithState>
       )
-      await screen.findByText(/Jobs are those of every repository served/)
+      await screen.findByText(shown)
     }
 
     it('lists the waiting jobs of every repository, each named, and counts them as the repositories table does', async () => {
@@ -143,6 +143,62 @@ describe('the availability card', () => {
       expect(note).toHaveTextContent('Requests to GitHub used this hour, of at most 600 for each account’s App installation: octo 120, acme 95.')
       expect(note).toHaveTextContent('The more repositories one installation serves, the less often each is looked at.')
       expect(note).not.toHaveTextContent('only')
+    })
+
+    it('says one thing about waiting jobs: never "none waiting" beside a count of jobs that have no runner', async () => {
+      // Three jobs have no runner, and none of them names labels these runners carry.
+      await showSeveral(several())
+      expect(screen.getByRole('status')).toHaveTextContent('1 runner is idle. 3 jobs ask for self-hosted runners and have no runner yet; none of them names labels your runners carry.')
+      expect(screen.getByRole('status')).not.toHaveTextContent('No job is waiting')
+    })
+
+    it('says how many of the waiting jobs name labels the runners carry', async () => {
+      const fake = fakeCloudApi({ view: cloudView(several()) })
+      render(
+        <WithState initial={snapshot({ cloud: cloudSummary({ unserved: 3, availability: { ...cloudSummary().availability, waiting: 1, oldestWaitingSince: NOW - 400_000 } }) })}>
+          <AvailabilityCard api={fake.api} />
+        </WithState>
+      )
+      await screen.findByText(/Jobs are those of every repository served/)
+      expect(screen.getByRole('status')).toHaveTextContent(/3 jobs ask for self-hosted runners and have no runner yet; 1 of them names labels your runners carry, the oldest since .*\./)
+    })
+
+    it('says "no job is waiting" only when none is', async () => {
+      await showSeveral({ ...several(), unservedJobs: [], waitingByRepository: [{ repository: 'octo/private-repo', waiting: 0 }, { repository: 'acme/api', waiting: 0 }] })
+      expect(screen.getByRole('status')).toHaveTextContent('1 runner is idle. No job is waiting for them.')
+      expect(screen.queryByLabelText('Waiting by repository')).toBeNull()
+    })
+
+    it('names the repositories that are not being looked at, with why, and that their waiting jobs are not listed', async () => {
+      await showSeveral({ ...several(), notLookedAt: [{ repository: 'octo/private-repo', reason: 'app_not_installed' }] })
+      expect(screen.getByLabelText('Not being looked at')).toHaveTextContent('Not being looked at: octo/private-repo (its GitHub App is not installed). Jobs waiting there are not listed here: what was last seen of them says nothing about now.')
+    })
+
+    it('while only one of several is being looked at, a job still names its repository, and the note says whose jobs these are', async () => {
+      const all = several()
+      await showSeveral({ ...all, unservedJobs: all.unservedJobs!.slice(0, 1), waitingByRepository: all.waitingByRepository!.slice(0, 1), observation: { ...all.observation!, repositories: all.observation!.repositories.slice(0, 1) }, notLookedAt: [{ repository: 'acme/api', reason: 'installation_suspended' }, { repository: 'acme/web', reason: 'installation_suspended' }] }, /the one repository being looked at/)
+      expect(within(screen.getByRole('list', { name: 'Jobs waiting more than two minutes' })).getByRole('listitem')).toHaveTextContent(/^octo\/private-repo · /)
+      expect(screen.getByText(/Jobs are those of octo\/private-repo only: the one repository being looked at\./)).toBeInTheDocument()
+    })
+
+    it('with no repository being looked at, says so and gives no "complete since"', async () => {
+      const all = several()
+      await showSeveral({ ...all, repository: null, unservedJobs: [], waitingByRepository: [], observation: { ...all.observation!, repositories: [] }, notLookedAt: [{ repository: 'octo/private-repo', reason: 'app_not_installed' }] }, /No repository is being looked at/)
+      expect(screen.getByText('No repository is being looked at, so no job is listed.')).toBeInTheDocument()
+      expect(screen.queryByText(/Complete since/)).toBeNull()
+    })
+
+    it('with no first repository connected, shows the waiting jobs of the others', async () => {
+      const others = several()
+      const fake = fakeCloudApi({ view: cloudView({ ...others, repository: null, unservedJobs: others.unservedJobs!.slice(1), waitingByRepository: others.waitingByRepository!.slice(1), observation: { ...others.observation!, repositories: others.observation!.repositories.slice(1) } }) })
+      render(
+        <WithState initial={snapshot({ repo: null, targets: [{ id: 'tgt_acme' } as never], cloud: cloudSummary({ unserved: 2 }) })}>
+          <AvailabilityCard api={fake.api} />
+        </WithState>
+      )
+      await screen.findByText(/Jobs are those of every repository served/)
+      expect(within(screen.getByRole('list', { name: 'Jobs waiting more than two minutes' })).getAllByRole('listitem')).toHaveLength(2)
+      expect(screen.getByLabelText('Waiting by repository')).toHaveTextContent('2 jobs ask for self-hosted runners and have no runner yet: 1 in acme/api, 1 in acme/web.')
     })
 
     it('names the repositories whose jobs have not all been looked at, and never calls the list complete meanwhile', async () => {

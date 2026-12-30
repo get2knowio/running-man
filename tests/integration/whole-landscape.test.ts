@@ -5,10 +5,10 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { Snapshot } from "../../shared/snapshot";
-import { getCloudSettings, writeCloud } from "../../src/db/cloud";
+import { getCloudSettings } from "../../src/db/cloud";
 import { FakeUsageSource } from "../../src/usage/fake";
 import { HOSTED, VARIABLE, cloud, events, spend } from "../cloud-support";
-import { FIRST, MIN, X64, auditRun, cloudJob, landscape } from "../landscape-support";
+import { FIRST, MIN, X64, auditRun, cloudJob, landscape, upgraded } from "../landscape-support";
 import type { Harness } from "../support";
 import { ACME, JOB_LABELS, serve, state, targetOf } from "../targets-support";
 
@@ -111,7 +111,20 @@ describe("the run of the audit: two accounts, three repositories", () => {
     expect(written).toHaveLength(1);
     expect(written[0]).toMatchObject({ cause: "system", by: null });
     // Written when the second repository was first served: nothing of it had been observed, so nothing rose.
-    expect(written[0]!.detail).toEqual({ period: expect.stringMatching(/^\d{4}-\d{2}$/), repositories: 3, beforeMicros: null, afterMicros: null, heldBudgets: [] });
+    expect(written[0]!.detail).toEqual({
+      period: expect.stringMatching(/^\d{4}-\d{2}$/),
+      repositories: 3,
+      beforeMicros: null,
+      afterMicros: null,
+      heldBudgets: [],
+      heldExcessMicros: [],
+      heldUntilMicros: [],
+      noticedAt: expect.any(Number),
+      // Written once each of the three had been looked at completely.
+      afterFirstLook: true,
+      repositoriesLookedAt: 3,
+      repositoriesNotLookedAt: 0,
+    });
     expect(JSON.stringify(written[0]!.detail)).not.toContain("acme");
     await hosts.pass(10 * MIN);
     expect(widenings(h)).toHaveLength(1);
@@ -121,20 +134,6 @@ describe("the run of the audit: two accounts, three repositories", () => {
 });
 
 describe("the upgrade: a database in which only the first repository was counted", () => {
-  /**
-   * As a release before increment B left it: the other repositories' cloud minutes are stored and were never
-   * counted, nothing says counting widened, and new jobs go to a destination with a budget that switches back.
-   */
-  async function upgraded(totalMicros: number) {
-    const context = await auditRun();
-    const { h } = context;
-    h.db.run("DELETE FROM cloud_events WHERE type = 'counting_widened'");
-    h.db.run("DELETE FROM budget_marks");
-    writeCloud(h.db, { budgetTotalMicros: totalMicros, budgetAction: "switch_back" });
-    h.github.changeOutside(VARIABLE, JSON.stringify(HOSTED.labels));
-    return context;
-  }
-
   test("B-4: a budget the wider figure carries past its amount is recorded once and switches nothing back", async () => {
     // The first repository's 5 minutes are $0.025; with the second repository's 10, $0.075.
     const { h, hosts } = await upgraded(60_000);

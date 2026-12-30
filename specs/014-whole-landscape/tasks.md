@@ -61,6 +61,15 @@
 - [x] T032 `src/core/spend.ts`: the estimate over every served repository, per repository beneath; own-runner headline and by host over every repository; incomplete when any is behind; tests
   - Built: `SpendView.missing` names what is not in a total (`observation_behind`, `not_observed_yet`, `account_not_read`); the total is `incomplete` while it lists anything. Which account GitHub's figures are read for is unchanged (increment D), and an estimate is still never added to a reported figure.
 - [x] T033 `counting_widened` written once; no switch-back by the upgrade; test with a threshold crossed by the wider figure (B-4)
+  - Review of the first build (findings 1, 2, 4, 5): the hold it gave a budget lasted the whole month whatever was spent, and a held total kept every other budget from acting. Replaced by the hold rule of FR-023a to f:
+    - [x] T033a The record keeps each held budget's excess; a budget is held only while its figure less the excess is under its amount (`heldByExcess` in `shared/spend.ts`, `countingHolds` in `src/core/spend.ts`)
+    - [x] T033b A held budget is passed over when choosing which acts (`evaluateBudgets` takes what is withheld); any other due budget acts
+    - [x] T033c Changing a budget's amount ends its hold: `counting_hold_released`, written by `PUT /api/cloud/budget` and `PUT /api/cloud/destinations/:id`
+    - [x] T033d The record is written after each served repository's first complete look (`ObserverMemory.lookedAt`), within an hour at the latest, and says how many had not been looked at; until then the first repository's count decides
+    - [x] T033e A record without an excess: the total's is the difference it gives; a destination's hold ends
+    - [x] T033f The hold is said only where a switch-back would otherwise happen; `canAct` needs a connected first repository; a budget action that cannot be taken for want of one is logged once and not attempted each tick
+    - [x] T033g Tests: `tests/integration/counting-hold.test.ts`, each upgrade a server stopped and started on the same database (`restarted`, `upgraded` in `tests/landscape-support.ts`)
+  - The record and the holds released are read from the change record once per process (no index, no migration).
 - [x] T034 [P] Observation and request counts per repository and installation in `GET /api/cloud`
 - [x] T035 [P] Unrecognised registrations, and the status of a revoked host's registrations, from every place (`snapshot.ts`); tests
 - [x] T036 [P] `evidence.ts`: a run's link from the repository its job was found in
@@ -70,6 +79,7 @@
   - Done: the guides (`docs/cloud-runners.md` "What is counted", `docs/several-repositories.md`, `docs/operator-guide.md`); B-1 to B-6 as stand-in tests and one run of the real server against the in-memory GitHub at 1440 and 390, with a one-repository differential against 0.8.3.
   - Open: release notes and the version (another change holds the next release), independent review, the release itself.
   - The cloud tick also runs with no first repository connected while others are served (research E1): it observes and counts, and reads or writes nothing of the switch.
+- [x] T039a Review of the first build (findings 3, 6, 7 and the minor ones): a served repository that is not being looked at is a named gap (`not_looked_at` in `SpendView.missing`, a warning, `CloudView.notLookedAt`), its waiting jobs are not listed; a reported figure whose account's App is gone still names other accounts' minutes; the estimate's time is the oldest look among the repositories served; the redacted evidence lists the jobs of every repository counted, each by a placeholder, and the numbers of `counting_widened`; "at least" and the mark for every kind of incompleteness on the Spend page and the cloud switch card; one statement about waiting jobs on the Availability card, which is shown for other repositories when no first one is connected; "N counted" counts the repositories served. Tests: `tests/integration/counting-gaps.test.ts`, frontend tests beside each component.
 
 ---
 
@@ -145,8 +155,12 @@
 12. (from increment B) A place where no runner of ours is registered is not listed, so a look-alike registration there is not seen; and when a place's listing fails, its look-alikes drop out of the count without the count saying it is partial.
 13. (from increment B) With one repository served, a "behind" observation still does not mark the spend total incomplete (it is said beside the estimate, as in 0.8.3). Decide whether one repository should follow the rule of several.
 14. (from increment B) The Availability card repeats the same "no host offers this" explanation under each waiting job; with many repositories, group the jobs by what they asked for.
-15. (from increment B) The Spend page's budget line does not say that the budget action is held after counting widened; the dashboard's warning and the change record do.
+15. (from increment B) ~~The Spend page's budget line does not say that the budget action is held after counting widened~~ — done with the hold rule (T033a): the budget's line gives the excess and the figure at which it switches back.
 16. (from increment B) At 390 wide the Spend table's Detail column runs off the card (so it did in 0.8.3); the per-repository list makes it longer.
+17. (from the review of increment B) A served repository that is not being looked at is named with why, and not since when: the first repository keeps no time for "App removed", and a target's `unreachable_since` is not carried to the gap.
+18. (from the review of increment B) While its installation is suspended or unreachable, an account's row in the accounts table still shows the waiting count last seen; the Availability card no longer lists those jobs. Decide whether the row should say "last seen".
+19. (from the review of increment B) A tick with a host paired costs several times one without (the pool pass and the heartbeat's pool facts run on every tick); it is what made a two-hour test slow. Measure before changing.
+20. (from the review of increment B) With the first repository connected and its variable not writable, a due budget action is still attempted every 15 s, as in 0.9.0 (each attempt asks GitHub for the installation's access, which is how a returned permission is noticed). Only the case with no repository connected was changed.
 
 ## Notes
 

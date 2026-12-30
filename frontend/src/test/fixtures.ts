@@ -218,7 +218,7 @@ export function cloudSummary(overrides: Partial<CloudSummary> = {}): CloudSummar
       oldestWaitingSince: null,
     },
     unserved: 0,
-    spend: { period: '2023-11', totalMicros: null, budgetMicros: null, includesEstimate: false, incomplete: false, readAt: null, repositoriesCounted: 1 },
+    spend: { period: '2023-11', totalMicros: null, budgetMicros: null, includesEstimate: false, incomplete: false, readAt: null, repositoriesCounted: 1, missing: [], unknownDestinations: [] },
     ...overrides,
   }
 }
@@ -262,6 +262,7 @@ export function cloudView(overrides: Partial<CloudView> = {}): CloudView {
     unservedJobs: [],
     notRouted: [],
     waitingByRepository: [{ repository: 'octo/private-repo', waiting: 0 }],
+    notLookedAt: [],
     observation: {
       completeSince: NOW - 86_400_000,
       behindSince: null,
