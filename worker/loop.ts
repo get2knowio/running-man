@@ -31,7 +31,7 @@ import { WAKE_EVERY_MS } from "../shared/recovery";
 import { evaluateEngine, type Facts } from "../shared/verification";
 import { offeringKey, parseOffering, type OfferingArch } from "../shared/offerings";
 import { isolationSentences, type Isolation } from "../shared/isolation";
-import { DEFAULT_RUNNER_LIMITS, type RunnerLimits } from "../shared/resources";
+import { DEFAULT_RUNNER_LIMITS, withCpuHints, type RunnerLimits } from "../shared/resources";
 import { createBackoff } from "./backoff";
 import { WorkerApiError, type WorkerClient } from "./client";
 import { createDocker } from "./docker";
@@ -315,7 +315,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const current = await readResources();
     if (current.problem && current.problem !== resourcesProblem) log(`Warning: ${current.problem}`);
     resourcesProblem = current.problem;
-    return current.problem ? {} : { perRunner: current.limits };
+    return current.problem ? {} : { perRunner: withCpuHints(current.limits) };
   }
 
   /**

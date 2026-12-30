@@ -200,6 +200,129 @@ describe("a file that names something this worker does not know", () => {
   });
 });
 
+describe("resources --cpu-hints", () => {
+  const HINT_ON = (n: number) =>
+    `CPU hints: on (${n}). Each runner's environment is given PYTEST_XDIST_AUTO_NUM_WORKERS=${n}; a job's own \`env:\` wins. Turn them off with \`running-man-worker resources --cpu-hints off\`.`;
+  const HINT_OFF =
+    "CPU hints: off. Tools that count the system's CPUs see the container engine's, not the runner's. Turn them on with `running-man-worker resources --cpu-hints on`.";
+  const file = (c: ReturnType<typeof worker>) => readFileSync(resourcesPath(c.io.home), "utf8");
+
+  test("are on once a CPU limit is set, and said with the variable and the number; with no CPU limit nothing is said", async () => {
+    const c = worker();
+    expect(await main(["resources", "--memory", "8g"], c.io)).toBe(EXIT.ok);
+    expect(c.out).toEqual([
+      "Per runner: no CPU limit, 8 GiB, no swap, 4096 processes; hardened: yes",
+      "It applies to runners started from now on; those already running keep what they were started with.",
+    ]);
+    c.out.length = 0;
+    expect(await main(["resources", "--cpus", "4"], c.io)).toBe(EXIT.ok);
+    expect(c.out).toEqual([
+      "Per runner: 4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes",
+      HINT_ON(4),
+      "It applies to runners started from now on; those already running keep what they were started with.",
+    ]);
+    c.out.length = 0;
+    expect(await main(["resources"], c.io)).toBe(EXIT.ok);
+    expect(c.out).toEqual(["Per runner: 4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes", HINT_ON(4), `Stored in: ${resourcesPath(c.io.home)}`]);
+    // Nothing of it is in the file: it is what 0.11.0 wrote for these limits, byte for byte.
+    expect(file(c)).toBe(JSON.stringify({ cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true }, null, 2) + "\n");
+  });
+
+  test("off and on again round-trip through the file, keep every limit, and ask nothing of the engine", async () => {
+    const c = worker();
+    await main(["resources", "--cpus", "2", "--memory", "4g", "--pids", "512"], c.io);
+    const before = file(c);
+    c.mac.calls.length = 0;
+    c.out.length = 0;
+    expect(await main(["resources", "--cpu-hints", "off"], c.io)).toBe(EXIT.ok);
+    expect(c.out).toEqual([
+      "Per runner: 2 CPUs, 4 GiB, no swap, 512 processes; hardened: yes",
+      HINT_OFF,
+      "It applies to runners started from now on; those already running keep what they were started with.",
+    ]);
+    expect(await readResources(c.io.home)).toEqual({ limits: { cpus: 2, memoryBytes: 4 * GIB, pidsLimit: 512, hardened: true, cpuHints: false } });
+    expect(JSON.parse(file(c))).toEqual({ cpus: 2, memoryBytes: 4 * GIB, pidsLimit: 512, hardened: true, cpuHints: false });
+    expect(statSync(resourcesPath(c.io.home)).mode & 0o777).toBe(0o600);
+    // It stays off through a change of limits, of hardening, and through `--clear`.
+    await main(["resources", "--cpus", "4"], c.io);
+    await main(["hardening", "off"], c.io);
+    expect(await stored(c)).toEqual({ cpus: 4, memoryBytes: 4 * GIB, pidsLimit: 512, hardened: false, cpuHints: false });
+    await main(["resources", "--clear"], c.io);
+    expect(await stored(c)).toEqual({ cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: false, cpuHints: false });
+    c.out.length = 0;
+    expect(await main(["resources"], c.io)).toBe(EXIT.ok);
+    expect(c.out[1]).toBe("CPU hints: off. There is no CPU limit, so there would be nothing to hint at.");
+    // On again: the file is the one it was before hints were ever mentioned.
+    await main(["hardening", "on"], c.io);
+    await main(["resources", "--cpus", "2", "--memory", "4g", "--pids", "512"], c.io);
+    c.mac.calls.length = 0;
+    expect(await main(["resources", "--cpu-hints", "on"], c.io)).toBe(EXIT.ok);
+    expect(file(c)).toBe(before);
+    expect(await stored(c)).toEqual({ cpus: 2, memoryBytes: 4 * GIB, pidsLimit: 512, hardened: true });
+    expect(c.out.at(-2)).toBe(HINT_ON(2));
+    // Turning hints on or off measures nothing: only a limit asks the engine what it has.
+    expect(c.mac.calls).toEqual([]);
+  });
+
+  test("may be set together with a limit, which is then measured against the engine as ever", async () => {
+    const c = worker();
+    expect(await main(["resources", "--cpus", "4", "--cpu-hints", "off"], c.io)).toBe(EXIT.ok);
+    expect(await stored(c)).toEqual({ cpus: 4, memoryBytes: null, pidsLimit: 4096, hardened: true, cpuHints: false });
+    expect(c.mac.dockerCalls).toEqual([["docker", "info", "--format", "{{json .}}"]]);
+  });
+
+  test.each([[["--cpu-hints", "yes"]], [["--cpu-hints", "OFF"]], [["--cpu-hints", ""]], [["--cpu-hints", "4"]], [["--cpu-hints=true"]], [["--clear", "--cpu-hints", "off"]]])(
+    "refuses %p and changes nothing",
+    async (args) => {
+      const c = worker();
+      await main(["resources", "--cpus", "2"], c.io);
+      const before = file(c);
+      expect(await main(["resources", ...args], c.io)).toBe(EXIT.refused);
+      expect(c.err.join("\n")).toContain("Nothing was changed.");
+      expect(file(c)).toBe(before);
+    }
+  );
+
+  test("a stored value that is not true or false is a file that cannot be used: nothing is started on a guess", async () => {
+    const c = worker();
+    mkdirSync(dirname(resourcesPath(c.io.home)), { recursive: true });
+    writeFileSync(resourcesPath(c.io.home), JSON.stringify({ cpus: 2, memoryBytes: null, pidsLimit: 4096, hardened: true, cpuHints: "off" }));
+    expect((await readResources(c.io.home)).problem).toContain("does not hold valid runner limits");
+    // Written by hand as true: read as on, which is not stored.
+    writeFileSync(resourcesPath(c.io.home), JSON.stringify({ cpus: 2, cpuHints: true }));
+    expect(await readResources(c.io.home)).toEqual({ limits: { cpus: 2, memoryBytes: null, pidsLimit: 4096, hardened: true } });
+  });
+
+  test("status and check say it on a line of its own, only where there is a CPU limit; check --json says it with the limits", async () => {
+    const c = worker();
+    await main(["status"], c.io);
+    await main(["check"], c.io);
+    expect(c.output()).not.toContain("CPU hints");
+    await main(["resources", "--cpus", "4", "--memory", "8g"], c.io);
+    c.out.length = 0;
+    expect(await main(["status"], c.io)).toBe(EXIT.ok);
+    expect(c.out.slice(c.out.indexOf("Per runner: 4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes")).slice(0, 2)).toEqual([
+      "Per runner: 4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes",
+      "CPU hints: on (4)",
+    ]);
+    c.out.length = 0;
+    expect(await main(["check"], c.io)).toBe(EXIT.ok);
+    expect(c.out.slice(c.out.indexOf("INFO  Per runner: 4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes")).slice(0, 2)).toEqual([
+      "INFO  Per runner: 4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes",
+      "INFO  CPU hints: on (4)",
+    ]);
+    await main(["resources", "--cpu-hints", "off"], c.io);
+    c.out.length = 0;
+    await main(["status"], c.io);
+    await main(["check"], c.io);
+    expect(c.out).toContain("CPU hints: off");
+    expect(c.out).toContain("INFO  CPU hints: off");
+    c.out.length = 0;
+    expect(await main(["check", "--json"], c.io)).toBe(EXIT.ok);
+    expect(JSON.parse(c.out.join("\n")).perRunner).toEqual({ cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true, cpuHints: false });
+  });
+});
+
 describe("hardening", () => {
   test("is on by default, and can be turned off and on again for this Mac", async () => {
     const c = worker();

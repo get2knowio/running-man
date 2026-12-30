@@ -22,6 +22,12 @@ export interface RunnerLimits {
   pidsLimit: number;
   /** No new privileges and no capabilities. Off for jobs that need `sudo`. */
   hardened: boolean;
+  /**
+   * Whether a runner with a CPU limit is told the number in `CPU_HINT_VARIABLES`. Absent means on: the
+   * stored file holds it only when it is off, and a worker reports it (true or false) only with a CPU
+   * limit. A worker before the one that added it never sends it, and a server before then drops it.
+   */
+  cpuHints?: boolean;
 }
 
 export const DEFAULT_RUNNER_LIMITS: RunnerLimits = { cpus: null, memoryBytes: null, pidsLimit: DEFAULT_PIDS_LIMIT, hardened: true };
@@ -36,12 +42,69 @@ export const isPidsLimit = (value: unknown): value is number => whole(value, MIN
 /** Coerces untrusted JSON; null when it is not a complete, valid description. */
 export function parseRunnerLimits(input: unknown): RunnerLimits | null {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
-  const { cpus, memoryBytes, pidsLimit, hardened } = input as Record<string, unknown>;
+  const { cpus, memoryBytes, pidsLimit, hardened, cpuHints } = input as Record<string, unknown>;
   if (cpus !== null && !isCpuCount(cpus)) return null;
   if (memoryBytes !== null && !isMemoryBytes(memoryBytes)) return null;
   if (!isPidsLimit(pidsLimit) || typeof hardened !== "boolean") return null;
-  return { cpus, memoryBytes, pidsLimit, hardened };
+  if (cpuHints !== undefined && typeof cpuHints !== "boolean") return null;
+  return { cpus, memoryBytes, pidsLimit, hardened, ...(cpuHints === undefined ? {} : { cpuHints }) };
 }
+
+/**
+ * The variables a runner with a CPU limit is started with, each set to the number of CPUs it is given.
+ *
+ * Why: `--cpus` and `--cpuset-cpus` change what a process may use (its affinity, and so `nproc`), not what
+ * the system says it has: `/proc/cpuinfo`, `sysconf(_SC_NPROCESSORS_ONLN)` and whatever reads them still
+ * count every CPU of the container engine. A tool that sizes itself from those starts more workers than the
+ * runner has CPUs or memory for.
+ *
+ * A reviewed list, not a setting. What may be on it: a variable whose whole meaning is "how many workers to
+ * use where none was asked for", which its tool reads as a default (an explicit number in the job still
+ * wins), and whose tool would otherwise count the system's CPUs. A tool that already counts from affinity
+ * needs none; a variable that turns a serial default into a parallel one (`MAKEFLAGS`) or that overrides
+ * what the job configured is never added. docs/mac-worker.md names what was considered and left out.
+ */
+export const CPU_HINT_VARIABLES: ReadonlyArray<{ name: string; reason: string; source: string }> = [
+  {
+    name: "PYTEST_XDIST_AUTO_NUM_WORKERS",
+    reason: "pytest-xdist `-n auto` asks psutil first where it is installed, and psutil counts the system's CPUs; this is read before that. `-n 4` is untouched.",
+    source: "pytest-xdist src/xdist/plugin.py, `pytest_xdist_auto_num_workers`: the variable is the first thing consulted (3.6.1, 3.8.0 and master)",
+  },
+];
+
+/** Whether hints are on: they are unless the host's owner turned them off. */
+export const cpuHintsOn = (limits: RunnerLimits): boolean => limits.cpuHints !== false;
+
+/**
+ * The number a hint carries: the CPUs the runner is given, as a whole number of at least 1. A limit is
+ * whole today (`isCpuCount`); a fraction, should one ever be allowed, is rounded up — 1.5 CPUs run 2 workers.
+ */
+export const cpuHintCount = (cpus: number): number => Math.max(1, Math.ceil(cpus));
+
+/** What a runner's environment is given: nothing without a CPU limit, or with hints off. */
+export function cpuHintEnvironment(limits: RunnerLimits): Array<[name: string, value: string]> {
+  if (limits.cpus === null || !cpuHintsOn(limits)) return [];
+  const value = String(cpuHintCount(limits.cpus));
+  return CPU_HINT_VARIABLES.map(({ name }) => [name, value]);
+}
+
+/**
+ * The limits as a worker says them, to its owner and to the server: with a CPU limit, whether hints are on
+ * is said outright; without one there is nothing to hint, and nothing is added.
+ */
+export const withCpuHints = (limits: RunnerLimits): RunnerLimits => {
+  const { cpuHints: _stored, ...rest } = limits;
+  return limits.cpus === null ? rest : { ...rest, cpuHints: cpuHintsOn(limits) };
+};
+
+/**
+ * The limits as they are stored: hints are written only when off, so the file of a host that never
+ * turned them off is what it was before there were any.
+ */
+export const storedRunnerLimits = (limits: RunnerLimits): RunnerLimits => {
+  const { cpuHints, ...rest } = limits;
+  return cpuHints === false ? { ...rest, cpuHints: false } : rest;
+};
 
 const UNITS: Record<string, number> = { "": 1, b: 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3, t: 1024 ** 4 };
 
@@ -66,6 +129,16 @@ export function runnerLimitsText(limits: RunnerLimits): string {
   const cpus = limits.cpus === null ? "no CPU limit" : `${limits.cpus} CPU${limits.cpus === 1 ? "" : "s"}`;
   const memory = limits.memoryBytes === null ? "no memory limit" : `${formatBytes(limits.memoryBytes)}, no swap`;
   return `${cpus}, ${memory}, ${limits.pidsLimit} processes; hardened: ${limits.hardened ? "yes" : "no"}`;
+}
+
+/**
+ * "CPU hints: on (4)" or "CPU hints: off", of limits that say so (`withCpuHints`). Null where there is no
+ * CPU limit, and where it was not said: a worker from before there were hints gives its runners none, and
+ * nothing is claimed for it.
+ */
+export function cpuHintsText(limits: RunnerLimits): string | null {
+  if (limits.cpus === null || limits.cpuHints === undefined) return null;
+  return `CPU hints: ${limits.cpuHints ? `on (${cpuHintCount(limits.cpus)})` : "off"}`;
 }
 
 /** The same, as one line of the worker's output. */

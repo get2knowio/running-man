@@ -170,6 +170,8 @@ export interface EngineReport {
    * What the Mac's owner has the engine give each runner, and whether runners are
    * hardened. Shown, never decided on. Left out by a worker before 0.5.1, and by one
    * that cannot read its own setting; a server before 0.5.1 ignores it.
+   * Its `cpuHints` is optional and additive: sent only with a CPU limit, by a worker that has CPU
+   * hints; a server from before them picks the other four fields by name and drops it.
    */
   perRunner?: RunnerLimits;
 }

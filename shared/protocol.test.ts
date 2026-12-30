@@ -198,6 +198,22 @@ describe("what each runner is given (0.5.1), in both directions", () => {
     }
   );
 
+  test("CPU hints are an optional part of that part: kept when said, absent when not, and a server before them reads the rest", () => {
+    for (const cpuHints of [true, false]) {
+      expect(parsePollRequest({ ...poll, engine: { ...engine, perRunner: { ...perRunner, cpuHints } } }).engine!.perRunner).toEqual({ ...perRunner, cpuHints });
+      expect(parseReconcileRequest({ ...reconcile, engine: { ...reconcile.engine, perRunner: { ...perRunner, cpuHints } } })!.engine.perRunner).toEqual({ ...perRunner, cpuHints });
+    }
+    // From a worker before there were hints: nothing is added for it.
+    expect("cpuHints" in parsePollRequest({ ...poll, engine: { ...engine, perRunner } }).engine!.perRunner!).toBe(false);
+    // What a server before hints keeps of the new report is the four fields it picks by name (0.11.0's `parseRunnerLimits`).
+    const { cpus, memoryBytes, pidsLimit, hardened } = { ...perRunner, cpuHints: true } as Record<string, unknown>;
+    expect({ cpus, memoryBytes, pidsLimit, hardened }).toEqual(perRunner);
+    // Not true or false: the description is dropped as any invalid one is, and the report kept.
+    const bad = parsePollRequest({ ...poll, engine: { ...engine, perRunner: { ...perRunner, cpuHints: "on" } } });
+    expect("perRunner" in bad.engine!).toBe(false);
+    expect(bad.engine).toMatchObject({ measuredAgoMs: 5 });
+  });
+
   test("only the engine report gains a part: a 0.5.1 body without it is a 0.5.0 body", () => {
     // What a server before 0.5.1 reads of a report is every field but this one; it picks fields by name and ignores the rest.
     const { perRunner: _dropped, ...asBefore } = parsePollRequest({ ...poll, engine: { ...engine, perRunner } }).engine!;

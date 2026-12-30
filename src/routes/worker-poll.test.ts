@@ -50,6 +50,14 @@ describe("poll reports", () => {
     expect((await view(h)).host!.perRunner).toEqual(perRunner);
     await pollMac(h, token, 2, [], { engine: { ...engine(), perRunner: { ...perRunner, hardened: false } } });
     expect((await view(h)).host!.perRunner).toEqual({ ...perRunner, hardened: false });
+    // Whether runners are given CPU hints is kept as the worker said it, and its changing is a change like any other.
+    for (const cpuHints of [true, false]) {
+      await pollMac(h, token, 2, [], { engine: { ...engine(), perRunner: { ...perRunner, cpuHints } } });
+      expect((await view(h)).host!.perRunner).toEqual({ ...perRunner, cpuHints });
+    }
+    // A worker from before there were hints says nothing of them, and nothing is put in their place.
+    await pollMac(h, token, 2, [], { engine: { ...engine(), perRunner } });
+    expect((await view(h)).host!.perRunner).toEqual(perRunner);
     // Garbled, or gone back to an older worker: not reported, and the engine report itself still counts.
     await pollMac(h, token, 2, [], { engine: { ...engine(), perRunner: { cpus: "all" } } });
     expect((await view(h)).host).toMatchObject({ perRunner: null, engine: { available: true } });
