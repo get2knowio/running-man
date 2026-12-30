@@ -20,7 +20,8 @@ is running.
      trying until **Retry now**.
 5. Open the runner record, choose **Download redacted evidence** and save it as
    `specs/002-first-arm64-job/evidence/negative.json`.
-6. **Drain**, restore the image (`ghcr.io/actions/actions-runner:latest`), then
+6. **Drain**, restore the image (the settings page names the default of the
+   release under the field: save that name), then
    **Resume** if you want runners again, and **Retry now** if the pool is still
    held.
 

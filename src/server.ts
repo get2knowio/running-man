@@ -21,6 +21,8 @@ import { createGitHubAppRouter } from "./routes/github-app";
 import { createWorkerRouter } from "./routes/worker";
 import { appendHostEvent } from "./db/host-events";
 import { listActiveHosts, markAllReconcileRequired } from "./db/hosts";
+import { defaultRunnerImage, getSettings, setReleasedRunnerImage } from "./db/settings";
+import { readReleasedRunnerImage } from "./core/setup-command";
 
 export interface AppDeps extends CoreDeps {
   pollHoldMs?: number;
@@ -32,6 +34,10 @@ export interface AppDeps extends CoreDeps {
 
 export function createApp(deps: AppDeps) {
   const core = createCore(deps);
+  // What a released server starts runners from when no image is named: its own runner image, by the digest
+  // the release pushed. A checkout has no such file, and names the image by its version's tag.
+  setReleasedRunnerImage(core.db, readReleasedRunnerImage(core.config.releaseManifest));
+  core.log.info("runner_image", { image: getSettings(core.db).runnerImage, default: getSettings(core.db).runnerImage === defaultRunnerImage(core.db) });
   // A restart is a loss of contact seen from here: nothing starts until the host has reported.
   markAllReconcileRequired(core.db);
   for (const host of listActiveHosts(core.db)) appendHostEvent(core.db, host.id, "server_started", core.clock.now());

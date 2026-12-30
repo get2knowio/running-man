@@ -1,3 +1,4 @@
+import { DEFAULT_RUNNER_IMAGE } from "../../shared/runner-image";
 import { describe, expect, test } from "bun:test";
 import { revokeHost } from "../db/hosts";
 import {
@@ -25,7 +26,7 @@ describe("launch", () => {
     expect(runner).toMatchObject({
       state: "requested",
       labels: ["self-hosted", "linux", "ARM64", "docker-container", "running-man-mac"],
-      imageRef: "ghcr.io/actions/actions-runner:latest",
+      imageRef: DEFAULT_RUNNER_IMAGE,
       createdBy: "capacity",
       startCause: "operator",
     });

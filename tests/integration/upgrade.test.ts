@@ -1,4 +1,5 @@
 /** A 002 database is opened by this release while its one runner is part-way (FR-040). */
+import { DEFAULT_RUNNER_IMAGE } from "../../shared/runner-image";
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { migrate, SCHEMA_VERSION } from "../../src/db/schema";
@@ -328,7 +329,7 @@ describe("upgrading from 0.5.0 to a pool of hosts (008)", () => {
     };
     const first = await say("/poll", oldPoll([ID]));
     expect(first.body.command).toBe("resync");
-    const facts = nativeFacts("ghcr.io/actions/actions-runner:latest");
+    const facts = nativeFacts(DEFAULT_RUNNER_IMAGE);
     // The reconcile request of 0.5.0's `shared/protocol.ts`, field for field.
     const containers = [{ runnerId: ID, containerId: "c1", state: "running", hostLabel: null }];
     const reconciled = await say("/reconcile", {
@@ -340,7 +341,7 @@ describe("upgrading from 0.5.0 to a pool of hosts (008)", () => {
     const result = { removed: [], inventoryOk: true, containers, networks: [] };
     expect((await say(`/reconcile/${reconciled.body.reconciliationId}/result`, result)).status).toBe(204);
     const check = await say("/poll", oldPoll([ID]));
-    expect(check.body).toMatchObject({ command: "check", imageRef: "ghcr.io/actions/actions-runner:latest" });
+    expect(check.body).toMatchObject({ command: "check", imageRef: DEFAULT_RUNNER_IMAGE });
     // The check as 0.5.0 sends it names no offering: it is taken for the one the host has.
     expect((await say("/checks", { imageRef: check.body.imageRef, verification: facts, trigger: "requested" })).status).toBe(204);
     await h.reconciler.tick();
@@ -395,7 +396,7 @@ describe("upgrading from 0.5.0 to a pool of hosts (008)", () => {
 describe("upgrading from 0.5.1 to a pool of hosts (008)", () => {
   const claimed = { github_runner_id: 50, launch_claimed_at: 1_700_000_000_000 };
   const SESSION_0_5_1 = "session-of-the-0-5-1-worker";
-  const facts = nativeFacts("ghcr.io/actions/actions-runner:latest");
+  const facts = nativeFacts(DEFAULT_RUNNER_IMAGE);
   /** A poll exactly as a 0.5.1 worker sends it: no offerings, and, with its engine report, what each runner is given. */
   const poll = (running: string[], perRunner?: object | null) => ({
     workerVersion: "0.5.1",
@@ -457,7 +458,7 @@ describe("upgrading from 0.5.1 to a pool of hosts (008)", () => {
     // An engine report with new limits changes what is shown, with whatever else that poll is answered.
     const limited = { cpus: 2, memoryBytes: null, pidsLimit: 512, hardened: true };
     const check = await say("/poll", poll([ID], limited));
-    expect(check.body).toMatchObject({ command: "check", imageRef: "ghcr.io/actions/actions-runner:latest" });
+    expect(check.body).toMatchObject({ command: "check", imageRef: DEFAULT_RUNNER_IMAGE });
     expect(await perRunner()).toEqual(limited);
     expect((await say("/checks", { imageRef: check.body.imageRef, verification: facts, trigger: "requested" })).status).toBe(204);
     await h.reconciler.tick();

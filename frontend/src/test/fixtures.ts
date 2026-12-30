@@ -193,7 +193,7 @@ export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     operator: 'alice',
     github: { appCreated: true, connected: true, owner: 'octo', accessOk: true, missing: [], installations: { count: 1, approvalPending: false } },
     repo: { id: 1, fullName: 'octo/private-repo' },
-    settings: { defaultDeploymentLabel: 'running-man-mac', runnerImage: 'ghcr.io/actions/actions-runner:latest' },
+    settings: { defaultDeploymentLabel: 'running-man-mac', runnerImage: 'ghcr.io/actions/actions-runner:latest', defaultRunnerImage: 'ghcr.io/get2knowio/running-man-runner:0.0.0' },
     hosts,
     pool: { hosts: hosts.length, hostCeiling: 16, runners: { wanted: 0, idle: 0, busy: 0 } },
     runners: [],

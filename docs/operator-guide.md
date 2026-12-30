@@ -88,6 +88,14 @@ directory. The worker closes it to group and others before the runner starts,
 with no added privilege; a job step can `chmod` it back
 ([details](./mac-worker.md#the-runners-home-directory)).
 
+**The runner image.** Runners are started from Running Man's
+[runner image](./runner-image.md) of the server's release: GitHub's runner
+image plus `python3-venv` and `zstd`. It is not a copy of a GitHub-hosted
+runner. A job cannot install system packages while runners are hardened, so
+what your jobs need beyond it goes into an image of your own, built on top of
+it and named in **Settings → Runner image**
+([adding to it](./runner-image.md#adding-to-it)).
+
 Replacing a self-hosted runner you already have? Give the host the label your
 workflows already use — as its own label, or as an extra label that several
 hosts share — and they need no change:
@@ -192,6 +200,18 @@ is active and stop the worker with Ctrl-C. After step 3, click **Start**.
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
+
+Coming to the first release that has a [runner image](./runner-image.md)
+from one that has not: no migration, and going back is starting the earlier
+version on the same data. **The server's upgrade is what changes the image.**
+If no image was ever named in **Settings → Runner image**, every host moves
+from GitHub's runner image to Running Man's, which adds `python3-venv` and
+`zstd`; an image you named stays. Each host pulls the new image (about 466 MB
+for its architecture, less where it has GitHub's image of the same runner
+version) during the check it is asked for after the server restarts, and
+starts nothing until that check has passed. Workers need no update for it.
+To keep GitHub's image as it is, name it by version in Settings while drained,
+before or after: `ghcr.io/actions/actions-runner:2.339.1`.
 
 Coming to 0.10.1 from 0.10.0 or 0.9.2: no migration, either order, and going
 back is starting the earlier version on the same data. **Update the workers

@@ -179,7 +179,12 @@ function RunnerSettings({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: (s
       <label className="field">
         <span>Runner image</span>
         <input className="input mono" value={image} disabled={locked} onChange={(e) => setImage(e.target.value)} />
-        <small>The same for every host. Each host verifies it for its own architecture before every start; a host the image has no build for is held.</small>
+        <small>
+          The same for every host. Each host verifies it for its own architecture before every start; a host the image has no build for is held.{' '}
+          {snapshot.settings.runnerImage === snapshot.settings.defaultRunnerImage
+            ? 'This is the default: the runner image of this release. It changes when the server is upgraded, and stays as it is once you name another.'
+            : <>You named this image, so it stays as it is. The default of this release is <code className="mono">{snapshot.settings.defaultRunnerImage}</code>: save that name to go back to it.</>}
+        </small>
       </label>
       <div><button type="submit" className="button button-primary" disabled={locked}>Save</button></div>
     </form>

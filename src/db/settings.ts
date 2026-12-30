@@ -4,13 +4,34 @@
  */
 import type { Database } from "bun:sqlite";
 import { isValidImageRef } from "../../shared/labels";
+import { DEFAULT_RUNNER_IMAGE, UNSET_RUNNER_IMAGE } from "../../shared/runner-image";
 
 export interface Settings {
   repo: { id: number; fullName: string } | null;
   /** The label offered for the first host that is paired. No runner's label is read from here. */
   defaultDeploymentLabel: string;
+  /** The image runners are started from: the one the operator named, or else `defaultRunnerImage`. */
   runnerImage: string;
+  /** What `runnerImage` is while the operator has named none: this release's own runner image. */
+  defaultRunnerImage: string;
 }
+
+// What a released server read from `release/RUNNER_IMAGE`: its runner image by digest. Kept for the database
+// it serves, not for the process: a test's database has none, and no test changes another's.
+const released = new WeakMap<Database, string>();
+
+/** States the runner image this server was released with. Without it the default is the version's tag. */
+export function setReleasedRunnerImage(db: Database, ref: string | null): void {
+  if (ref !== null && isValidImageRef(ref)) released.set(db, ref);
+  else released.delete(db);
+}
+
+/**
+ * The image runners are started from when the operator has named none: resolved when it is read, never
+ * stored. So a host moves to a release's runner image when the server is that release, without a migration,
+ * and an older server on the same database goes back to what it started before.
+ */
+export const defaultRunnerImage = (db: Database): string => released.get(db) ?? DEFAULT_RUNNER_IMAGE;
 
 export class RunnerActiveError extends Error {
   constructor(message = "Runners are still active, or their containers are not confirmed removed. Wait for them, or use Retry cleanup.") {
@@ -42,7 +63,9 @@ export function getSettings(db: Database): Settings {
   return {
     repo: row.repo_id !== null && row.repo_full_name !== null ? { id: row.repo_id, fullName: row.repo_full_name } : null,
     defaultDeploymentLabel: row.deployment_label,
-    runnerImage: row.runner_image,
+    // The column's own default is what a database holds until an image is named (shared/runner-image.ts).
+    runnerImage: row.runner_image === UNSET_RUNNER_IMAGE ? defaultRunnerImage(db) : row.runner_image,
+    defaultRunnerImage: defaultRunnerImage(db),
   };
 }
 
@@ -169,8 +192,18 @@ export function updateRunnerSettings(db: Database, change: { runnerImage?: unkno
   if (runnerImage !== undefined && !isValidImageRef(runnerImage)) {
     throw new InvalidSettingError("invalid_image", "That is not a valid container image reference.");
   }
+  const fallback = defaultRunnerImage(db);
+  // Saved as it is written, that name would not be started: it is what stands for "no image named".
+  if (runnerImage === UNSET_RUNNER_IMAGE) {
+    throw new InvalidSettingError(
+      "invalid_image",
+      `${UNSET_RUNNER_IMAGE} was the default until 0.10 and is still what stands for "the default": saved, it would mean ${fallback}. ` +
+        "To start runners from GitHub's own image, name it by version or digest, for example ghcr.io/actions/actions-runner:2.339.1."
+    );
+  }
   db.transaction(() => {
     assertPoolDrained(db);
-    if (runnerImage !== undefined) db.run("UPDATE settings SET runner_image = ? WHERE id = 1", [runnerImage]);
+    // The default, named: it stays the default, and follows the server's version. Any other image is kept as written.
+    if (runnerImage !== undefined) db.run("UPDATE settings SET runner_image = ? WHERE id = 1", [runnerImage === fallback ? UNSET_RUNNER_IMAGE : runnerImage]);
   })();
 }
