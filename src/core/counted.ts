@@ -3,10 +3,12 @@
  * or earlier, not one of them. Waiting jobs are those of the repositories served now; minutes of a period are
  * those of every repository that was served in it. Read from what is stored: nothing here asks GitHub.
  */
+import type { NotLookedAt } from "../../shared/cloud-view";
 import { getCloudSettings } from "../db/cloud";
 import { getSettings } from "../db/settings";
-import { listEverServed, ownerOf } from "../db/targets";
+import { listEverServed, listTargets, ownerOf } from "../db/targets";
 import type { Core } from "./context";
+import { targetStatus } from "./targets";
 
 export interface CountedRepository {
   repoId: number;
@@ -56,11 +58,40 @@ export function countedRepositories(core: Pick<Core, "db">): CountedRepository[]
   return counted;
 }
 
+/** A repository served now, and why its jobs are not being looked at; null while they are. */
+export type WatchedRepository = CountedRepository & { notLookedAt: NotLookedAt | null };
+
 /**
- * The repositories served now and looked at: whose waiting jobs are waiting for somebody. The first repository is
- * looked at only while its App is installed; what was last seen of it before that says nothing about now.
+ * Why each repository served now is not being looked at, by repository id; null for one that is. The one rule the
+ * observer follows and the pages report: the first repository is looked at only while its App is installed, any
+ * other only while its account's installation answers. Read from what is stored: nothing here asks GitHub.
  */
-export const servedNow = (core: Pick<Core, "db" | "credentials">): CountedRepository[] => {
+export function notLookedAt(core: Core): Map<number, NotLookedAt | null> {
+  const first = getSettings(core.db).repo?.id ?? null;
   const connected = core.credentials.status().installed;
-  return countedRepositories(core).filter((entry) => entry.served && (connected || !entry.first));
-};
+  const targets = new Map(listTargets(core.db).map((target) => [target.id, target]));
+  const reasons = new Map<number, NotLookedAt | null>();
+  for (const entry of listEverServed(core.db)) {
+    if (entry.repoId === first || entry.removedAt !== null) continue;
+    const target = targets.get(entry.targetId);
+    // An account whose App is suspended, or that does not answer, is not asked for its jobs either.
+    const state = target ? targetStatus(core, target).state : "removing";
+    reasons.set(entry.repoId, state === "suspended" ? "installation_suspended" : state === "unreachable" ? "installation_unreachable" : state === "removing" ? "being_removed" : null);
+  }
+  if (first !== null) reasons.set(first, connected ? null : "app_not_installed");
+  return reasons;
+}
+
+/** Every repository served now, each with why it is not being looked at, if it is not. */
+export function servedRepositories(core: Core): WatchedRepository[] {
+  const reasons = notLookedAt(core);
+  return countedRepositories(core)
+    .filter((entry) => entry.served)
+    .map((entry) => ({ ...entry, notLookedAt: reasons.get(entry.repoId) ?? null }));
+}
+
+/**
+ * The repositories served now and looked at: whose waiting jobs are waiting for somebody. What was last seen of a
+ * repository that is not being looked at says nothing about now, so its waiting jobs are not listed as waiting.
+ */
+export const servedNow = (core: Core): WatchedRepository[] => servedRepositories(core).filter((entry) => entry.notLookedAt === null);

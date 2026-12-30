@@ -258,9 +258,21 @@ describe('the cloud card', () => {
     await waitFor(() => expect(fake.called('setSwitchBack')).toEqual([[{ afterMinutes: 240 }]]))
   })
 
+  it('says "at least" and what is missing for a total short by a repository that is not being looked at; a complete total has neither', async () => {
+    await show(cloudView({
+      spend: { period: '2023-11', totalMicros: 20_000, budgetMicros: 60_000, includesEstimate: true, incomplete: true, readAt: null, repositoriesCounted: 3, missing: [{ kind: 'not_looked_at', repository: 'acme/api', reason: 'installation_suspended' }], unknownDestinations: [] },
+    }))
+    expect(screen.getByText('Spend this period').nextElementSibling).toHaveTextContent(/^at least \$0\.02 of \$0\.06 · includes an estimate incomplete\. Figures lag\./)
+    expect(screen.getByRole('list', { name: 'Not in the total' })).toHaveTextContent('acme/api is not being looked at: the installation of the App on its account is suspended. Whatever runs in it now is not counted.')
+    cleanup()
+    await show(cloudView({ spend: { period: '2023-11', totalMicros: 20_000, budgetMicros: 60_000, includesEstimate: true, incomplete: false, readAt: null, repositoriesCounted: 3, missing: [], unknownDestinations: [] } }))
+    expect(screen.getByText('Spend this period').nextElementSibling).toHaveTextContent(/^\$0\.02 of \$0\.06 · includes an estimate\. Figures lag\./)
+    expect(screen.queryByRole('list', { name: 'Not in the total' })).toBeNull()
+  })
+
   it('gives the spend so far with its lag, and the record of changes in words', async () => {
     await show(cloudView({
-      spend: { period: '2023-11', totalMicros: 4_250_000, budgetMicros: 10_000_000, includesEstimate: true, incomplete: true, readAt: NOW - 600_000, repositoriesCounted: 1 },
+      spend: { period: '2023-11', totalMicros: 4_250_000, budgetMicros: 10_000_000, includesEstimate: true, incomplete: true, readAt: NOW - 600_000, repositoriesCounted: 1, missing: [], unknownDestinations: ['Provider A'] },
       destinations: [PROVIDER],
       events: [
         { id: 3, at: NOW, type: 'auto_switch_back', cause: 'timer', by: null, detail: { outcome: 'done' } },
@@ -268,7 +280,11 @@ describe('the cloud card', () => {
         { id: 1, at: NOW - 2000, type: 'switch_confirmed', cause: 'operator', by: 'alice', detail: { to: 'dst:dst_p' } },
       ],
     }))
-    expect(screen.getByText(/\$4\.25 of \$10\.00 · includes an estimate · incomplete · read .*Figures lag\./)).toBeInTheDocument()
+    // Incomplete is never a bare figure: "at least", the mark, and what is not in it.
+    const spent = screen.getByText('Spend this period').nextElementSibling!
+    expect(spent).toHaveTextContent(/^at least \$4\.25 of \$10\.00 · includes an estimate incomplete · read .*Figures lag\./)
+    expect(within(spent as HTMLElement).getByText('incomplete')).toHaveClass('status-warning')
+    expect(within(screen.getByRole('list', { name: 'Not in the total' })).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Provider A: its spend is unknown, so it is not in the total.'])
     expect(screen.getByRole('link', { name: 'Spend' })).toHaveAttribute('href', '/spend')
     const record = screen.getByRole('list', { name: 'Recent changes' })
     const items = within(record).getAllByRole('listitem').map((item) => item.textContent)

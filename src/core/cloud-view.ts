@@ -33,14 +33,14 @@ import { listCloudEvents } from "../db/cloud-events";
 import { getCloudSettings, listDestinations, type CloudSettings, type Destination } from "../db/cloud";
 import { notRoutedJobs, queuedJobs, type JobObservation } from "../db/jobs";
 import { listTargets } from "../db/targets";
-import { servedNow, type CountedRepository } from "./counted";
+import { servedRepositories, type WatchedRepository } from "./counted";
 import { waitingSelfHosted } from "./demand";
 import { listMarks } from "../db/usage";
 import type { Core } from "./context";
 import { connectedRepo, heldLabels, hostsReached, lastKnownState, ownLabelSetsOf, stateFrom } from "./cloud-switch";
 import { permissionsInUse } from "./installations";
 import { REQUESTS_PER_HOUR } from "./request-budget";
-import { accountTypeInUse, budgetsNow, heldByCounting, spendSummary } from "./spend";
+import { accountTypeInUse, budgetsNow, spendSummary } from "./spend";
 
 export interface PoolFacts {
   /** Every host as the dashboard already shows it; empty when nothing is paired. */
@@ -173,7 +173,9 @@ interface Parts {
   unserved: JobView[];
   notRouted: JobView[];
   warnings: CloudWarning[];
-  served: CountedRepository[];
+  /** Every repository served, and those of them that are being looked at: only theirs are jobs waiting now. */
+  everyServed: WatchedRepository[];
+  served: WatchedRepository[];
 }
 
 const NOT_ROUTED_SHOWN = 20;
@@ -185,7 +187,9 @@ function assemble(core: Core, pool: PoolFacts): Parts {
   const state = stateView(core, settings, destinations, now);
   const known = lastKnownState(core, settings);
   // Every repository served, not one of them (014 increment B): each job says which it belongs to.
-  const served = servedNow(core);
+  // Of those being looked at: what was last seen of any other says nothing about now, and is not shown as waiting.
+  const everyServed = servedRepositories(core);
+  const served = everyServed.filter((entry) => entry.notLookedAt === null);
   const nameOf = new Map(served.map((entry) => [entry.repoId, entry.fullName]));
   const oldestFirst = (a: JobObservation, b: JobObservation) => a.createdAt - b.createdAt || a.jobId - b.jobId;
   const queued = served.flatMap((entry) => queuedJobs(core.db, entry.repoId)).sort(oldestFirst);
@@ -204,7 +208,8 @@ function assemble(core: Core, pool: PoolFacts): Parts {
     .slice(0, NOT_ROUTED_SHOWN)
     .map(view);
   const several = served.length > 1;
-  const canAct = settings.readingAccess === "write";
+  // The switch is one variable of the first repository: with that repository not connected nothing can act, whatever was last read of its access.
+  const canAct = settings.readingAccess === "write" && connectedRepo(core) !== null;
   const notOwn = known !== null && known.kind !== "own";
   const warnings: CloudWarning[] = [];
 
@@ -250,11 +255,15 @@ function assemble(core: Core, pool: PoolFacts): Parts {
   const marks = listMarks(core.db, periodOf(now));
   const acted = new Set(marks.filter((mark) => mark.mark === "action").map((mark) => mark.budget));
   const name = (budget: string) => (budget === "total" ? null : (listDestinations(core.db, { includeRemoved: true }).find((entry) => entry.id === budget)?.name ?? null));
-  for (const budget of budgetsNow(core).budgets) {
+  const standing = budgetsNow(core);
+  // A hold is something the budget action waits for: said only where there is such an action to wait, which is when
+  // budgets switch back, new jobs are not on own runners, and the budget is one that would act in this state.
+  const wouldAct = (budget: string) => settings.budgetAction === "switch_back" && notOwn && (budget === "total" || (known.kind === "destination" && known.destinationId === budget));
+  for (const budget of standing.budgets) {
     if (budget.figureMicros === null || budget.basis === "unknown") continue;
     const basis = budget.basis;
     if (budget.reached) {
-      const sinceCounting = heldByCounting(core, budget.budget);
+      const hold = acted.has(budget.budget) || !wouldAct(budget.budget) ? undefined : standing.holds.get(budget.budget);
       warnings.push({
         code: "over_budget",
         budget: budget.budget,
@@ -264,7 +273,7 @@ function assemble(core: Core, pool: PoolFacts): Parts {
         basis,
         acted: acted.has(budget.budget),
         canAct,
-        ...(sinceCounting !== null && !acted.has(budget.budget) ? { sinceCounting } : {}),
+        ...(hold ? { sinceCounting: hold.since, heldExcessMicros: hold.excessMicros, heldUntilMicros: hold.untilMicros, ...(hold.settled ? {} : { holdSettling: true as const }) } : {}),
       });
       continue;
     }
@@ -281,8 +290,10 @@ function assemble(core: Core, pool: PoolFacts): Parts {
       ...(several ? { repositories: behind.map((entry) => entry.fullName) } : {}),
     });
   }
+  const unwatched = everyServed.filter((entry) => entry.notLookedAt !== null);
+  if (unwatched.length) warnings.push({ code: "not_looked_at", repositories: unwatched.map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt! })) });
 
-  return { settings, destinations, state, known, availability, unserved, notRouted, warnings, served };
+  return { settings, destinations, state, known, availability, unserved, notRouted, warnings, everyServed, served };
 }
 
 /** What each installation that reaches a served repository has asked of GitHub in the last hour. Asks nothing. */
@@ -359,6 +370,7 @@ export function buildCloudView(core: Core, pool: PoolFacts): CloudView {
     unservedJobs: parts.unserved,
     notRouted: parts.notRouted,
     waitingByRepository: parts.served.map((entry) => ({ repository: entry.fullName, waiting: waitingSelfHosted(core, entry.repoId) })),
+    notLookedAt: parts.everyServed.filter((entry) => entry.notLookedAt !== null).map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt! })),
     observation: {
       completeSince: settings.observerCompleteSince,
       behindSince: settings.observerBehindSince,

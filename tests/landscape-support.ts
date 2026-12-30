@@ -3,8 +3,9 @@
  * GitHub-hosted destination, against the in-memory GitHub. SIMULATED: it shows what the logic does, and nothing about GitHub.
  */
 import { expect } from "bun:test";
-import { HOSTED, addDestination, refresh } from "./cloud-support";
-import type { Harness, HarnessOptions } from "./support";
+import { HOSTED, VARIABLE, addDestination, refresh } from "./cloud-support";
+import { writeCloud } from "../src/db/cloud";
+import { createHarness, type Harness, type HarnessOptions } from "./support";
 import { ACME, JOB_LABELS, fleet, serve, severalAccounts } from "./targets-support";
 
 export const MIN = 60_000;
@@ -58,3 +59,29 @@ export async function auditRun(options: HarnessOptions = {}) {
   return context;
 }
 
+
+/**
+ * The server stopped and started again on the same database, as at an upgrade: nothing it kept in memory is left
+ * (what the observer remembered of each repository, what it had read once), and the same hosts go on working.
+ */
+export function restarted<T extends { h: Harness; hosts: Hosts }>(context: T, options: HarnessOptions = {}): T {
+  const h = createHarness({ ...options, db: context.h.db, clock: context.h.clock, github: context.h.github, connected: false });
+  context.hosts.onto(h);
+  return { ...context, h };
+}
+
+/**
+ * As a release before 014 increment B left it, then upgraded: the other repositories' cloud minutes are stored and
+ * were never counted, nothing says counting widened, and new jobs go to the destination with a total budget that
+ * switches back. `before`: what happened while the server was down.
+ */
+export async function upgraded(totalMicros: number, options: HarnessOptions = {}, before?: (context: Awaited<ReturnType<typeof auditRun>>) => unknown) {
+  const context = await auditRun(options);
+  const { h } = context;
+  h.db.run("DELETE FROM cloud_events WHERE type = 'counting_widened'");
+  h.db.run("DELETE FROM budget_marks");
+  writeCloud(h.db, { budgetTotalMicros: totalMicros, budgetAction: "switch_back" });
+  h.github.changeOutside(VARIABLE, JSON.stringify(HOSTED.labels));
+  await before?.(context);
+  return restarted(context, options);
+}

@@ -26,11 +26,21 @@ const TO_KNOW: Record<string, string> = {
   choose_how_github_figures_are_read: "To know it: choose how GitHub's figures are read, in Settings → Usage sources.",
 }
 
+/** How many repositories are counted: those served now, and apart from them those no longer served whose jobs of the period stay counted. */
+export function countedText(counted: SpendView['counted']): string {
+  const served = counted.filter((entry) => entry.served).length
+  const earlier = counted.length - served
+  const now = `${served} ${served === 1 ? 'repository' : 'repositories'} served`
+  return earlier === 0 ? now : `${now} and ${earlier} no longer served`
+}
+
 /** Where the observed jobs come from: the one repository counted, or every one served. */
-const observedIn = (view: SpendView) =>
-  view.counted && view.counted.length > 1
-    ? `every repository served (${view.counted.length} counted)`
-    : `${view.repository ?? 'the connected repository'} only`
+const observedIn = (view: SpendView) => {
+  if (!view.counted || view.counted.length <= 1) return `${view.repository ?? 'the connected repository'} only`
+  const served = view.counted.filter((entry) => entry.served).length
+  const earlier = view.counted.length - served
+  return earlier === 0 ? `every repository served (${served} counted)` : `every repository served (${served} counted) and ${earlier} no longer served`
+}
 
 function Figure({ entry, where, observed }: { entry: DestinationSpend; where: string; observed: string }) {
   const { figure } = entry
@@ -85,7 +95,7 @@ export default function SpendTable({ view }: { view: SpendView }) {
                 <Figure entry={entry} where={observedIn(view)} observed={observationText(view.ownRunners.completeSince, view.ownRunners.behindSince)} />
                 {(view.missing ?? []).filter((gap) => gap.kind === 'account_not_read' && gap.destinationId === entry.id).map((gap) => gap.kind === 'account_not_read' && (
                   <p key={gap.destinationId} className="message message-warning message-flush">
-                    Incomplete: GitHub’s figures are read for the account {gap.readFor} only. {formatMinutes(gap.minutes)} observed in {gap.repositories.join(', ')} ({gap.jobs} {gap.jobs === 1 ? 'job' : 'jobs'}) {gap.minutes === 1 ? 'is' : 'are'} not in this figure
+                    Incomplete: {gap.readFor === null ? 'GitHub’s figures were read for an account that is no longer connected.' : `GitHub’s figures are read for the account ${gap.readFor} only.`} {formatMinutes(gap.minutes)} observed in {gap.repositories.join(', ')} ({gap.jobs} {gap.jobs === 1 ? 'job' : 'jobs'}) {gap.minutes === 1 ? 'is' : 'are'} not in this figure
                     {gap.valueMicros !== null && `: about ${formatMoney(gap.valueMicros)} at the rate you declared`}.
                   </p>
                 ))}

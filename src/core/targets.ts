@@ -49,6 +49,7 @@ import { LIST_LOG_EVERY_MS, listPlace, type ListingTrouble, type PlaceListing } 
 import { placeOf, retireRegistration } from "./lifecycle";
 import { errorMessage } from "./log";
 import { createRequestBudget, type RequestBudget } from "./request-budget";
+import type { ObserverMemory } from "./job-observer";
 
 /** A group is read at most this long before a registration into it. */
 export const GROUP_FRESH_MS = 10_000;
@@ -69,7 +70,7 @@ export interface TargetsRuntime {
   /** One request budget for each installation other than the primary repository's. */
   budgets: Map<number, RequestBudget>;
   /** The job observer's memory for each served repository other than the primary one. */
-  observers: Map<number, { observedAt: number | null; sweptAt: number | null; runListedAt: Map<number, number>; sweepBacklog: Set<number> }>;
+  observers: Map<number, ObserverMemory>;
   /** Places whose runner listing GitHub refused or did not answer: when each is asked again (src/core/listing.ts). */
   listings: Map<string, ListingTrouble>;
   /** GitHub's last list of each place but the primary repository, for the counts of a host. */

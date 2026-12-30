@@ -1,6 +1,6 @@
 /** What the operator API returns for the cloud switch and for spend (contracts/operator-api.md). No secret in any of it. */
 import type { Access, Confirmation, DeclaredArch, DestinationKind, PermissionComparison, UnknownReason } from "./cloud";
-import type { AllowanceLeft, BreakdownLine, BudgetStatus, CategoryLine, Estimate, Figure, StoredBasis, Total, UsageFailure, UsageSourceKind } from "./spend";
+import type { AllowanceLeft, BreakdownLine, BudgetStatus, CategoryLine, CountingHold, Estimate, Figure, StoredBasis, Total, UsageFailure, UsageSourceKind } from "./spend";
 
 export type { Confirmation };
 
@@ -140,12 +140,47 @@ export type CloudWarning =
   | { code: "destination_also_served_by_host"; destinationId: string; name: string; hosts: Array<{ hostId: string; name: string }> }
   | { code: "threshold"; budget: string; name: string | null; threshold: number; figureMicros: number; budgetMicros: number; basis: StoredBasis | "estimate" }
   /**
-   * `sinceCounting`: the budget was reached at the moment every repository began to be counted (an upgrade), and
-   * for that reason alone the budget action is not taken this period. The operator decides.
+   * `canAct`: the first repository is connected and its variable may be written; without both nothing can switch back.
+   *
+   * `sinceCounting`, with `heldExcessMicros` and `heldUntilMicros`: the budget was reached because every repository
+   * began to be counted then (an upgrade), which added `heldExcessMicros` to its figure without more being spent.
+   * Its switch-back waits until the figure reaches `heldUntilMicros` (the budget and that excess), or until an
+   * operator changes the budget. Present only where a switch-back is what would otherwise happen: the action is
+   * "switch back", new jobs are not on own runners, and it has not acted. `holdSettling`: each repository is still
+   * having its first complete look, so the excess may still change.
    */
-  | { code: "over_budget"; budget: string; name: string | null; figureMicros: number; budgetMicros: number; basis: StoredBasis | "estimate"; acted: boolean; canAct: boolean; sinceCounting?: number }
+  | {
+      code: "over_budget";
+      budget: string;
+      name: string | null;
+      figureMicros: number;
+      budgetMicros: number;
+      basis: StoredBasis | "estimate";
+      acted: boolean;
+      canAct: boolean;
+      sinceCounting?: number;
+      heldExcessMicros?: number;
+      heldUntilMicros?: number;
+      holdSettling?: true;
+    }
   /** `repositories`: which are behind, when more than one repository is served. */
-  | { code: "observation_behind"; since: number; repositories?: string[] };
+  | { code: "observation_behind"; since: number; repositories?: string[] }
+  /** Repositories served whose jobs are not being looked at, each with why: their waiting jobs are not listed, and an estimate that counts them is short. */
+  | { code: "not_looked_at"; repositories: Array<{ repository: string; reason: NotLookedAt }> };
+
+/**
+ * Why the jobs of a repository served now are not being looked at. While any is so, what was last seen of it is
+ * not shown as waiting, and a total that counts it is marked incomplete.
+ */
+export type NotLookedAt =
+  /** The first repository's GitHub App is not installed (it was removed, or never set up). */
+  | "app_not_installed"
+  /** The account's installation of the App is suspended. */
+  | "installation_suspended"
+  /** The account's installation has not answered for some time. */
+  | "installation_unreachable"
+  /** The account is being removed from Running Man. */
+  | "being_removed";
 
 export interface SpendSummary {
   period: string;
@@ -158,6 +193,10 @@ export interface SpendSummary {
   readAt: number | null;
   /** How many repositories' observed jobs the estimates count (014 increment B). */
   repositoriesCounted: number;
+  /** What belongs in the total and could not be counted, as `SpendView.missing` lists it. */
+  missing: SpendMissing[];
+  /** The destinations whose spend is unknown and is not in the total, by name. */
+  unknownDestinations: string[];
 }
 
 export interface CloudEventView {
@@ -204,6 +243,11 @@ export interface CloudView extends CloudSummary {
    * rows of the accounts table, so the two agree. A repository with none waiting is listed with zero.
    */
   waitingByRepository: Array<{ repository: string; waiting: number }>;
+  /**
+   * Repositories served whose jobs are not being looked at, each with why. They are in none of the lists above:
+   * what was last seen of them says nothing about now.
+   */
+  notLookedAt: Array<{ repository: string; reason: NotLookedAt }>;
   observation: {
     /** Of the repository the switch acts on, as before 014; `repositories` has every one. */
     completeSince: number | null;
@@ -306,16 +350,19 @@ export type SpendMissing =
   | { kind: "observation_behind"; repository: string; since: number }
   /** A repository served now whose jobs have not been looked at yet. */
   | { kind: "not_observed_yet"; repository: string }
+  /** A repository served now whose jobs are not being looked at: whatever runs in it is in no estimate. */
+  | { kind: "not_looked_at"; repository: string; reason: NotLookedAt }
   /**
    * GitHub's figures are read for one account, and jobs of this destination were observed in repositories of
    * other accounts. Their minutes are not in the reported figure; what they would cost at the declared rate is
-   * `valueMicros` (an estimate, not added to the figure).
+   * `valueMicros` (an estimate, not added to the figure). `readFor` is null when the account the figures were
+   * read for is no longer known: then no repository's minutes can be said to be in them.
    */
   | {
       kind: "account_not_read";
       destinationId: string;
       name: string;
-      readFor: string;
+      readFor: string | null;
       accounts: string[];
       repositories: string[];
       jobs: number;
@@ -344,7 +391,8 @@ export interface SpendView {
   destinations: DestinationSpend[];
   /** `incomplete` is also true while `missing` lists anything. */
   total: Total;
-  budgets: Array<BudgetStatus & { name: string | null }>;
+  /** `held`: the budget's switch-back waits because counting every repository is what reached it (only where budgets switch back). */
+  budgets: Array<BudgetStatus & { name: string | null; held?: CountingHold }>;
   thresholds: number[];
   action: "warn" | "switch_back";
   crossed: Array<{ budget: string; name: string | null; mark: string; at: number; figureMicros: number; basis: StoredBasis | "estimate" }>;
