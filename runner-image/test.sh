@@ -54,6 +54,11 @@ check "python3 -m venv makes an environment with pip" \
   'python3 -m venv /tmp/v && /tmp/v/bin/pip --version'
 check "zstd" \
   'zstd --version'
+# No network here, so the program is compiled and linked against the C library, and run.
+check "cc compiles, links and runs a C program; make is there" \
+  'cd /tmp && printf "#include <stdio.h>\nint main(void){puts(\"built\");return 0;}\n" > t.c && cc -o t t.c && ./t && make --version >/dev/null && c++ --version >/dev/null'
+check "tar reads an xz archive" \
+  'cd /tmp && echo x > f && tar -cJf a.tar.xz f && rm f && tar -xJf a.tar.xz && cat f >/dev/null && xz --version | head -n 1'
 check "git, curl, jq and unzip are still there" \
   'git --version >/dev/null && curl --version >/dev/null && jq --version >/dev/null && unzip -v >/dev/null && echo yes'
 

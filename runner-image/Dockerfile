@@ -14,8 +14,12 @@ USER root
 #                 Python comes with the base (software-properties-common needs it).
 #   zstd          the cache actions compress with it when it is there, and do not find a cache
 #                 that another runner saved with it when it is not.
+#   build-essential  a Python package with no prebuilt wheel for the job's Python is built from
+#                 source at install time and stops with "No such file or directory: 'cc'".
+#   xz-utils      `tar -xJf` fails without it. build-essential brings it today; it is named so that
+#                 it stays if that changes.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3-venv zstd \
+    && apt-get install -y --no-install-recommends python3-venv zstd build-essential xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # Exactly as the base leaves them: the user (uid 1001), the working directory /home/runner and its

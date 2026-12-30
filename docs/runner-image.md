@@ -31,26 +31,28 @@ Added:
 |---|---|
 | `python3-venv` | `python3 -m venv` fails without it: "ensurepip is not available … apt install python3.12-venv". The image has Python, because a package of the base needs it, but not this part of it. |
 | `zstd` | The cache actions compress with `zstd` when the runner has it. Without it, a cache saved by a runner that has it is not found. |
+| `build-essential` | A C and C++ compiler, `make` and the C library's headers. A Python package that has no prebuilt wheel for the job's Python is built from source when it is installed, and without a compiler that stops with "No such file or directory: 'cc'". |
+| `xz-utils` | `tar -xJf` fails without it. |
 
 Nothing else is added, and nothing is removed. The home directory, the user,
 the working directory and the environment are the base image's. Each release
 runs both builds, linux/amd64 and linux/arm64, the way a hardened runner is
 run (no capabilities, no new privileges, no network) before it publishes them:
-a virtual environment is made and has `pip`, `zstd` answers, the runner program
+a virtual environment is made and has `pip`, `zstd` answers, a C program is
+compiled and run, an xz archive is read, the runner program
 is built for the machine it runs on, and `/home/runner/run.sh` is there
 ([`runner-image/test.sh`](../runner-image/test.sh)).
 
-The two packages add about 57 MB to the image on disk (1.81 GB becomes
-1.87 GB) and about 15 MB to what is downloaded (451 MB becomes 466 MB),
-measured for linux/amd64. Most of that is Python itself, which the package
-brings up to the current patch.
+The four packages add about 425 MB to the image on disk (1.81 GB becomes
+2.24 GB) and about 110 MB to what is downloaded (451 MB becomes about 561 MB),
+measured for linux/amd64. The compiler is most of it: about 368 MB on disk and
+97 MB downloaded.
 
 ## What is not in it
 
 It is **not** a copy of a GitHub-hosted runner's image, which holds many
 toolchains and is tens of gigabytes. Looked for in this image and not found:
-`pip` outside a virtual environment, `zip`, `xz`, `bzip2`, `wget`, `make`, a C
-compiler, `rsync`, `file`, Node.js. Language toolchains are meant to come from
+`pip` outside a virtual environment, `zip`, `wget`, `rsync`, `file`, Node.js. Language toolchains are meant to come from
 the `setup-*` actions, which install into the tool cache as the `runner` user
 and need no root. System packages that a job needs are added by building an
 image on top of this one.
@@ -114,7 +116,7 @@ every start, and it is one setting for all hosts (**Settings → Runner image**)
 
 After the server restarts, each host reports, and is asked to check the image
 before anything is started on it. A host that does not have the image pulls it
-during that check: about 466 MB for one architecture, less where the host
+during that check: about 561 MB for one architecture, less where the host
 already has GitHub's image of the same version, whose layers are shared.
 Meanwhile runners that were already running go on, from the image they were
 started with; no new runner is started on that host, and the others are not
