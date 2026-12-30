@@ -74,6 +74,8 @@ Additive only. No row is changed; no host is held, started or stopped by the mig
 | `phase` | TEXT, null | what the worker last said it was doing: `fetching`, `verifying`, `installing`, `restarting` |
 | `sent_at` | INTEGER, null | when the instruction was last sent |
 | `cancel_requested_at` | INTEGER, null | set while the worker is still owed a `cancel` for this ended update; cleared when it answers, a new update is asked for, or after ten minutes |
+| `session` | TEXT, null | the worker process (`sessionId`) that was last told to prepare: another one has nothing staged and is told again |
+| `prepare_again` | INTEGER NOT NULL DEFAULT 0 | how many times `prepare` was sent again after `apply_refused: not_prepared`; at most 1 |
 | `state` | TEXT NOT NULL | `queued`, `requested`, `preparing`, `waiting`, `applying`, `not_returned`, `done`, `failed`, `rolled_back`, `cancelled`, `skipped` |
 | `code` | TEXT, null | reason of a `failed`, `rolled_back`, `skipped` |
 | `detail` | TEXT, null | at most 300 characters, scrubbed |
@@ -127,8 +129,10 @@ queued ─(its turn)─▶ requested ─(prepare delivered)─▶ preparing ─(
                                                          └─(cancel)─▶ cancelled
 ```
 
-- **Held** = `applying`, `not_returned`, or `waiting` with `hold` and `drain_at` set (as built; pencilled as `state IN ('waiting','applying','not_returned')`). Only then does the launch gate close for that host with the reason `updating`, and are its idle runners withdrawn. `capacity` rows are **not** written: the operator's desired state is untouched (FR-066).
-- A worker version reported in a poll that equals `target_version` while `applying` or `not_returned` is treated as `confirmed` if the event itself was lost.
+- **Held** = `applying`, `not_returned`, or `waiting`, `requested` or `preparing` with `hold` and `drain_at` set (the last two only while a drained host fetches the version again) (as built; pencilled as `state IN ('waiting','applying','not_returned')`). Only then does the launch gate close for that host with the reason `updating`, and are its idle runners withdrawn. `capacity` rows are **not** written: the operator's desired state is untouched (FR-066).
+- A worker version reported in a poll that equals `target_version` while `applying` or `not_returned` is treated as `confirmed` if the event itself was lost. While `requested`, `preparing` or `waiting` it means the host was updated on the machine: `done` with code `found_on_target`. A poll on `from_version` for a minute of contacts while `not_returned`, with no `rolled_back` event, ends it `failed`/`back_on_previous`; a `rolled_back` that arrives later replaces that.
+- **Deadlines of contact** (`prepare_timeout`, `contact_lost`, `not_returned`) are counted from the later of the row's time and the server process's start (`Core.startedAt`): a server that was down did not hear the host.
+- **The turn** is given back when the holder's update has ended and its host has a runner again, an operator says to go on, the host is removed, or the host is out of contact (`update_restored` with `seen: out_of_contact`). A run whose host is released that way, or is cancelled for `contact_lost`, stops and names it.
 - `skipped` codes: `worker_too_old`, `layout_not_managed`, `service_not_managed`, `program_not_writable`, `out_of_contact`, `already_current`, `built_in`.
 
 ### State machine — a run (`update_runs.state`)

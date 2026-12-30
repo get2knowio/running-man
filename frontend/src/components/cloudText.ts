@@ -229,9 +229,15 @@ export const OWN_REASON: Record<OwnReason, string> = {
   pool_off: 'not started',
   draining: 'draining',
   held: 'launches are held',
+  updating: 'draining for an update of its worker',
   all_busy: 'every runner is busy or still starting',
   nothing_offered: 'it offers nothing this release can run',
 }
+
+/** A reason a newer server gives that this page does not know: said plainly, never left blank. */
+export const UNKNOWN_REASON = 'for a reason this page does not know (reload it)'
+export const ownReason = (reason: OwnReason | null): string => OWN_REASON[reason ?? 'all_busy'] ?? UNKNOWN_REASON
+export const poolReason = (reason: OwnReason | null): string => POOL_REASON[reason ?? 'all_busy'] ?? UNKNOWN_REASON
 
 /** Why none of the hosts can: the reason of the host that is nearest to taking one. */
 export const POOL_REASON: Record<OwnReason, string> = {
@@ -241,6 +247,7 @@ export const POOL_REASON: Record<OwnReason, string> = {
   pool_off: 'nothing is started',
   draining: 'the hosts are draining',
   held: 'launches are held',
+  updating: 'the hosts are draining for an update of their workers',
   all_busy: 'every runner is busy or still starting',
   nothing_offered: 'no host offers anything this release can run',
 }

@@ -32,6 +32,8 @@ export type HostEventType =
   | "update_draining"
   | "update_restored"
   | "update_prepared"
+  // Told to fetch and verify again while its update waits: its worker started again, or answered that nothing was prepared.
+  | "update_prepare_again"
   | "update_waiting"
   | "update_applying"
   | "update_not_returned"

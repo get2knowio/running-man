@@ -675,7 +675,11 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
       -- it had before (or to want nothing), and who said to go on without waiting for that.
       drain_at INTEGER,
       restored_at INTEGER,
-      released_by TEXT
+      released_by TEXT,
+      -- The worker process (its session) that was last told to prepare: one that started again since has lost what it
+      -- staged and is told again. And how often the host was told again because it answered that nothing was prepared.
+      session TEXT,
+      prepare_again INTEGER NOT NULL DEFAULT 0
     )`,
     `CREATE INDEX host_updates_by_host ON host_updates (host_id, requested_at)`,
     `CREATE UNIQUE INDEX host_updates_one_in_flight ON host_updates (host_id)

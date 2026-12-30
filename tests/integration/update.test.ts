@@ -16,7 +16,7 @@ import { CANCEL_FOR_MS, UPDATE_RESEND_MS } from "../../src/core/update";
 import { listHostEvents } from "../../src/db/host-events";
 import { getHost } from "../../src/db/hosts";
 import { bringUp, createHarness, enable, record, report } from "../support";
-import { ASSET, ask, BEHIND, capacityRows, comesBack, contact, fleet, prepared, refusal, rows, say, shown, snapshot, STATED, sumOf, updateEvents, type Stand } from "./update-support";
+import { ASSET, ask, BEHIND, capacityRows, comesBack, contact, fleet, prepared, refusal, rows, say, shown, snapshot, STATED, StandUpdater, sumOf, updateEvents, type Stand } from "./update-support";
 
 describe("a worker that cannot be updated from here", () => {
   test("is never sent the instruction, and the dashboard says why with the one line to run on the machine", async () => {
@@ -51,14 +51,18 @@ describe("a worker that cannot be updated from here", () => {
     expect(line(views[0]!)).not.toContain("RUNNING_MAN_PAIR");
     expect(line(views[1]!)).toContain("shasum -a 256 -c -");
     // One that has the command but does not take it from here: typed once on the machine, as the worker's own user.
-    // A worker of 0.8.0 to 0.9.0 does not say which account that is, and none is assumed: the command alone, and the sentence says as whom.
+    // A worker that does not report `remoteUpdate` (0.8.0 up to the release before this one) does not say which account that is, and none is assumed: the command alone, and the sentence says as whom.
     expect(line(views[2]!)).toBe(`running-man-worker update --to ${VERSION}`);
     expect(said(views[2]!)).toContain("Run it as the account the worker runs as, not as yourself");
     // One that lacks a right is given none: an administrator's one line, and no advice to loosen anything.
-    // The account and the directory are the ones this host states, quoted where a shell needs it.
-    expect(line(views[4]!)).toBe("sudo chown -R svc-ci: '/srv/runner host'");
+    // What a host reports is the host's word, and the line is one an administrator runs with sudo: a directory that is not
+    // the one a managed install has is never put into it. The sentence says what to do, and that it was said, not missing.
+    expect(views[4]!.worker.selfUpdate).toMatchObject({ byHand: null });
     expect(said(views[4]!)).toContain("given none");
     expect(said(views[4]!)).not.toContain("does not say");
+    expect(said(views[4]!)).toContain("reports where it is installed in a form that is not put into a command here");
+    expect(said(views[4]!)).toContain("give the directory it is installed in to the account the worker runs as");
+    expect(JSON.stringify(views[4]!.worker.selfUpdate)).not.toContain("/srv/runner host");
     // Stated by neither, or stated as something that is not a name and a path: no line is made up, and the sentence says what to do.
     for (const view of [views[5]!, views[6]!]) {
       expect(view.worker.selfUpdate).toMatchObject({ byHand: null });
@@ -246,8 +250,17 @@ describe("no runner is lost to an update", () => {
     const { updateId } = await prepared(h, host);
     expect(await contact(h, host)).toMatchObject({ action: "apply" });
     expect(await say(h, host, updateId, { type: "apply_refused", code: "busy", runners: 1 })).toBe(200);
-    expect((await shown(h, host)).worker.update).toMatchObject({ state: "waiting" });
+    expect((await shown(h, host)).worker.update).toMatchObject({ state: "waiting", notYet: expect.stringContaining("the worker answered that this host holds 1 runner this server does not list") });
+    // Asked again after a while, not at every contact: a host that holds something for minutes is not told hundreds of times.
+    expect((await contact(h, host)).command).toBe("none");
+    h.clock.advance(UPDATE_RESEND_MS - 1);
+    expect((await contact(h, host)).command).toBe("none");
+    h.clock.advance(1);
     expect(await contact(h, host)).toMatchObject({ action: "apply" });
+    expect(updateEvents(h, host).filter((type) => type === "update_applying")).toHaveLength(2);
+    // And one that cannot tell what it holds is said as that.
+    expect(await say(h, host, updateId, { type: "apply_refused", code: "busy" })).toBe(200);
+    expect((await shown(h, host)).worker.update).toMatchObject({ state: "waiting", notYet: expect.stringContaining("cannot tell what this host holds") });
   });
 });
 
@@ -345,14 +358,29 @@ describe("an update that does not go through", () => {
     expect(updateEvents(h, host)).toEqual(["update_requested", "update_failed"]);
   });
 
-  test("a host that had prepared and no longer has it (its worker started again) fails cleanly and can be asked again", async () => {
+  test("a host that had prepared and no longer has it is told to fetch it again, once; without it a second time it fails cleanly, says what is true, and can be asked again", async () => {
     const { h, hosts } = await fleet(["linux-x64"]);
     const host = hosts[0]!;
+    const worker = new StandUpdater(h, host);
     await ask(h, host);
-    const { updateId } = await prepared(h, host);
-    expect(await contact(h, host)).toMatchObject({ action: "apply" });
-    expect(await say(h, host, updateId, { type: "apply_refused", code: "not_prepared" })).toBe(200);
-    expect((await shown(h, host)).worker.update).toMatchObject({ state: "failed", code: "not_prepared", message: expect.stringContaining("Ask again") });
+    expect(await worker.take(await contact(h, host))).toEqual(["progress:fetching", "progress:verifying", "prepared"]);
+    // Something on the machine took what it had staged (a command typed there): the worker finds out when it is told to switch.
+    worker.loseStaging();
+    expect(await worker.take(await contact(h, host))).toEqual(["apply_refused:not_prepared"]);
+    expect((await shown(h, host)).worker.update).toMatchObject({ state: "requested", again: true, message: null });
+    expect(await worker.take(await contact(h, host))).toEqual(["progress:fetching", "progress:verifying", "prepared"]);
+    expect(worker.fetches).toHaveLength(2);
+    // Gone again: it is not told a third time.
+    worker.loseStaging();
+    expect(await worker.take(await contact(h, host))).toEqual(["apply_refused:not_prepared"]);
+    const update = (await shown(h, host)).worker.update!;
+    expect(update).toMatchObject({ state: "failed", code: "not_prepared" });
+    expect(update.message).toContain("Nothing was switched and nothing was installed");
+    expect(update.message).toContain("Ask again");
+    // Nothing was switched, and nothing says that anything was put back.
+    expect(update.message).not.toContain("put back");
+    expect(updateEvents(h, host)).toEqual(["update_requested", "update_prepared", "update_applying", "update_prepare_again", "update_prepared", "update_applying", "update_failed"]);
+    expect((await contact(h, host)).command).toBe("none");
     expect((await ask(h, host)).status).toBe(202);
   });
 

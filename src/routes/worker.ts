@@ -363,7 +363,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
         const command = nextCommand(core, host, report.inventory.runners);
         if (command.command !== "none") return c.json(command);
         // After everything that removes or starts a runner: an update never takes the place of a stop.
-        const update = updateCommand(core, paired, report.inventory);
+        const update = updateCommand(core, paired, report.inventory, report.sessionId ?? null);
         if (update) return c.json(update);
         if (expired || holdMs === 0) break;
         if (!changed) await new Promise<void>((resolve) => (wake = resolve));

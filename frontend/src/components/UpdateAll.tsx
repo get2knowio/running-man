@@ -106,13 +106,21 @@ export function UpdateRunBanner({ run }: { run: UpdateRunView }) {
       setError(errorText(e))
     }
   }
+  async function goOn(hostId: string) {
+    try {
+      const answer = await apiFetch<Snapshot | { snapshot: Snapshot }>(`/api/hosts/${hostId}/update/go-on`, { method: 'POST' })
+      if (answer) apply('snapshot' in answer ? answer.snapshot : answer)
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }
   const tone = run.state === 'running' ? 'info' : run.state === 'done' ? 'success' : run.state === 'stopped' ? 'error' : 'warning'
   return (
     <div className={`message message-${tone} message-flush update-run`} role="status" aria-label="Update of all hosts">
       <p>
-        {run.state === 'running' && <>Updating hosts to {run.targetVersion}, one at a time: {run.done.length} of {total} done{run.current && <>, now <strong>{run.current.name}</strong>{run.current.restoring && ' (updated; waiting for it to have a runner again)'}</>}{run.pending.length > 0 && <>, then {names(run.pending)}</>}.</>}
+        {run.state === 'running' && <>Updating hosts to {run.targetVersion}, one at a time: {run.done.length} of {total} done{run.current && <>, now <strong>{run.current.name}</strong>{run.current.waitsFor && <> — waiting for {run.current.waitsFor}</>}</>}{run.pending.length > 0 && <>, then {names(run.pending)}</>}.</>}
         {run.state === 'done' && <>{hostsText(run.done.length)} updated to {run.targetVersion}{run.done.length > 0 && `: ${names(run.done)}`}.</>}
-        {run.state === 'stopped' && <>The update of all hosts stopped at <strong>{run.stoppedBy?.name ?? 'a host'}</strong>. {run.stoppedBy?.message} {run.done.length > 0 ? `Updated before it: ${names(run.done)}.` : 'None was updated before it.'}</>}
+        {run.state === 'stopped' && <>The update of all hosts stopped at <strong>{run.stoppedBy?.name ?? 'a host'}</strong>. {run.stoppedBy?.message} {run.done.length > 0 ? `Updated before it: ${names(run.done)}.` : 'None was updated before it.'} The hosts after it were left as they are; you can start it again.</>}
         {run.state === 'cancelled' && <>The update of all hosts was cancelled. {run.done.length > 0 ? `Updated before that: ${names(run.done)}.` : 'None had been updated.'}</>}
       </p>
       <p className="update-who">Asked by {run.requestedBy}, {formatTime(run.requestedAt)}</p>
@@ -124,7 +132,14 @@ export function UpdateRunBanner({ run }: { run: UpdateRunView }) {
           </ul>
         </More>
       )}
-      {run.state === 'running' && <button type="button" className="button button-secondary" onClick={cancel}>Cancel the update of all hosts</button>}
+      {run.state === 'running' && (
+        <div className="inline-actions">
+          {run.current?.canGoOn && (
+            <button type="button" className="button button-secondary" onClick={() => goOn(run.current!.hostId)}>Go on without waiting for {run.current.name}</button>
+          )}
+          <button type="button" className="button button-secondary" onClick={cancel}>Cancel the update of all hosts</button>
+        </div>
+      )}
     </div>
   )
 }

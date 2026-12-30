@@ -111,6 +111,8 @@ export type PoolStatus =
   | "drained"
   | "stopped"
   | "needs_action"
+  // Drained for an update of the host's worker, or held while it restarts: the server's doing, for the update only.
+  | "updating"
   | "failing"
   | "busy"
   | "starting"
@@ -146,6 +148,11 @@ export interface ContactEpisode {
 }
 
 export type HoldKind = "image" | "architecture" | "permission" | "too_many_failures";
+/** The host is held for an update of its worker: drained before the switch, or held while it restarts. Never the operator's doing. */
+export interface UpdateHoldView {
+  phase: "draining" | "restarting";
+  targetVersion: string;
+}
 
 export interface Unrecognised {
   containers: Array<{ runnerId: string; containerId: string; command: string }>;
@@ -214,6 +221,8 @@ export interface CapacityView {
     since?: number;
     action?: string;
     link?: string;
+    /** Set when this is the hold for an update of the host's worker: a kind of its own, with nothing for the operator to retry. */
+    update?: UpdateHoldView;
   } | null;
   desired: { enabled: boolean; target: number; changedAt: number; changedBy: string };
   confirmed: {
@@ -302,6 +311,13 @@ export interface HostUpdateView {
   restoring: boolean;
   /** The host went out of contact while its update waited: since when, and when the update is cancelled if it stays away. */
   contactLost: { since: number; cancelAt: number } | null;
+  /**
+   * Why it is not being switched although it is this host's turn and the host is in contact: what is waited for, in
+   * the server's words (jobs, what the host cannot list, a worker that is not ready). Null when nothing stands in the way.
+   */
+  notYet: string | null;
+  /** It has to fetch and verify the version once more (its worker started again, or had nothing prepared): the drain is kept meanwhile. */
+  again: boolean;
   /** The phrase for the home page's "needs a look", only where a person is needed: it failed, it has waited long, contact was lost. */
   look: string | null;
   /** Runners of this host that have not ended: what the update waits for. */
@@ -340,8 +356,12 @@ export interface UpdateRunView {
   requestedBy: string;
   requestedAt: number;
   finishedAt: number | null;
-  /** The host being updated now. `restoring`: it is back on the new version and waited for until it has a runner. */
-  current: { hostId: string; name: string; restoring: boolean } | null;
+  /**
+   * The host the run is at now: never null while the run is running. `restoring`: its update has ended and it is
+   * waited for until it has a runner again (`canGoOn`: an operator may end that wait). `waitsFor`: what the run
+   * waits for there, in the server's words.
+   */
+  current: { hostId: string; name: string; restoring: boolean; waitsFor: string; canGoOn: boolean } | null;
   done: Array<{ hostId: string; name: string }>;
   pending: Array<{ hostId: string; name: string }>;
   skipped: Array<{ hostId: string; name: string; reason: string; message: string }>;

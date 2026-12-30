@@ -152,7 +152,8 @@ function attention(facts: LandscapeFacts, senders: LandscapeSender[], now: numbe
       continue;
     }
     const held = host.offerings.find((offering) => offering.capacity?.hold?.kind);
-    if (held) entries.push({ kind: "host", ref: host.id, name: host.name, line: `held: ${held.capacity!.hold!.code ?? held.capacity!.hold!.kind}` });
+    // Both, where both are so: a host whose update needs a look is not hidden behind another hold's line.
+    if (held) entries.push({ kind: "host", ref: host.id, name: host.name, line: `held: ${held.capacity!.hold!.code ?? held.capacity!.hold!.kind}${look ? `; ${look}` : ""}` });
     else if (look) entries.push({ kind: "host", ref: host.id, name: host.name, line: look });
     else if (!host.worker.supported) entries.push({ kind: "host", ref: host.id, name: host.name, line: "its worker is too old to be given runners" });
   }

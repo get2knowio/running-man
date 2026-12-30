@@ -233,7 +233,7 @@ What the review left open, as design questions for the owner, is in the review's
 
 > **As built** (branch `claude/worker-update`, on top of 0.9.0 and migration 10): migration **11**, not 10; `package.json` not raised (T058 is the owner's). Checked off below is what exists with tests. Differences from the tasks as written:
 >
-> - The worker says it takes the instruction (`install.remoteUpdate: 1`); the server sends `update` only then. The released 0.8.0–0.9.0 workers have `selfUpdate` and no handler, so `selfUpdate` alone could not gate it. They show `not_from_dashboard` with `running-man-worker update --to <version>`.
+> - The worker says it takes the instruction (`install.remoteUpdate: 1`); the server sends `update` only then. The released workers from 0.8.0 up to the release before this one (0.11.1 included) have `selfUpdate` and no handler, so `selfUpdate` alone could not gate it. They show `not_from_dashboard` with `running-man-worker update --to <version>`.
 > - The checksum comes from the `release/SHA256SUMS` the server's image already carries. No new secret, no request to github.com by the server.
 > - Waiting for runners does not hold the host by default ("update when idle"); "drain, then update" does, and "update all" always does. `POST /api/hosts/:id/update/hold` and the `progress` event are additions.
 > - Tests are where the behaviour is: `tests/integration/update.test.ts` (server), `worker/lifecycle/remote.test.ts` (worker, and the loop end to end), `frontend/src/components/WorkerUpdate.test.tsx` (card, dialog, banner). There is no separate `src/core/update.test.ts`, `src/db/updates.test.ts`, `UpdateAllDialog.test.tsx` or `UpdateRunBanner.test.tsx` (T060, T062, T075 stay open as named).

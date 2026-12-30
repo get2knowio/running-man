@@ -97,7 +97,7 @@ Owner decision, 2026-12-27. An implementation's `setup` and `pair` take the pair
 | # | Step | Does | Refuses with |
 | --- | --- | --- | --- |
 | U1 | `able` | The install is the managed one; the service is the managed one; the program can be replaced by the worker; no other update is in progress; the target differs from what runs; for an instruction from the server (increment B), the target is not older than what runs unless the instruction says an operator asked for that | `layout_not_managed`, `service_not_managed`, `program_not_writable`, `update_in_progress`, `already_current`, `downgrade_refused` |
-| U2 | `fetch` | As `S3`, the asset chosen by measuring again (§9), into `versions/<target>.staging/` | as `S3`, and `no_space` |
+| U2 | `fetch` | As `S3`, the asset chosen by measuring again (§9), into `versions/<target>.staging/` when the service does it for the server's instruction, `versions/<target>.cli.staging/` when the command does it; each stager removes only its own | as `S3`, and `no_space` |
 | U3 | `verify` | As `S4`: the worker against `SHA256SUMS`, **and** against the expected checksum where one was given (by the server, or by hand) | as `S4` |
 | U4 | `selftest` | The running worker runs the staged one: it starts; it is the target version; it reads the pairing and the credential; the server accepts it (`GET /worker/v1/hello`) | `not_runnable`, `wrong_version`, `credential_unreadable`, `refused_by_server`, `server_unreachable` |
 | U5 | `quiesce` | The host holds no runner. From the dashboard the server arranges it and tells the host when; locally the step refuses unless told to wait, or with `--drain` hands the rest to the server (`not_applicable`) | `busy`, `drain_unsupported`, `drain_refused` |

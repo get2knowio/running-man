@@ -3,7 +3,7 @@ import type { CloudView } from '../../../shared/cloud-view'
 import { cloudApi, type CloudApi } from '../api/cloud'
 import { useAppState } from '../context/appStateStore'
 import { useCloud } from '../context/useCloud'
-import { notLookedAtText, observationText, OWN_REASON, POOL_REASON } from './cloudText'
+import { notLookedAtText, observationText, ownReason, poolReason } from './cloudText'
 import { formatTime } from './format'
 import HeartbeatLine from './HeartbeatLine'
 import More from './More'
@@ -67,14 +67,14 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
           </h2>
         </div>
         <span className={`status ${availability.ownCanTakeWork ? 'status-success' : 'status-warning'}`}>
-          {availability.ownCanTakeWork ? `${availability.idle} idle` : POOL_REASON[availability.reason ?? 'all_busy']}
+          {availability.ownCanTakeWork ? `${availability.idle} idle` : poolReason(availability.reason)}
         </span>
       </div>
       <div className="card-body">
         <p role="status">
           {availability.ownCanTakeWork
             ? `${availability.idle} ${availability.idle === 1 ? 'runner is' : 'runners are'} idle.`
-            : `Not now: ${POOL_REASON[availability.reason ?? 'all_busy']}.`}{' '}
+            : `Not now: ${poolReason(availability.reason)}.`}{' '}
           {waitingText}
         </p>
         {availability.hosts.length > 1 && (
@@ -82,7 +82,7 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
             <ul aria-label="Each host">
               {availability.hosts.map((host) => (
                 <li key={host.hostId}>
-                  {host.name}: {host.canTakeWork ? `${host.idle} idle` : `cannot take a job now — ${OWN_REASON[host.reason ?? 'all_busy']}`}
+                  {host.name}: {host.canTakeWork ? `${host.idle} idle` : `cannot take a job now — ${ownReason(host.reason)}`}
                 </li>
               ))}
             </ul>

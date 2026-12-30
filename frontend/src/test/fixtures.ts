@@ -141,7 +141,7 @@ export function workerView(overrides: Partial<WorkerView> = {}): WorkerView {
 export function updateView(overrides: Partial<HostUpdateView> = {}): HostUpdateView {
   return {
     id: 'upd_1', fromVersion: '0.5.0', targetVersion: '0.6.0', requestedBy: 'alice', requestedAt: 1, state: 'requested', phase: null, since: 1, code: null,
-    message: null, advice: null, hold: false, origin: 'dashboard', draining: null, turn: null, restoring: false, contactLost: null, look: null, runners: 0, waitingFor: [], returnBy: null,
+    message: null, advice: null, hold: false, origin: 'dashboard', draining: null, turn: null, restoring: false, contactLost: null, look: null, notYet: null, again: false, runners: 0, waitingFor: [], returnBy: null,
     canCancel: true, canHold: false, canDismiss: false, canGoOn: false, runId: null,
     ...overrides,
   }

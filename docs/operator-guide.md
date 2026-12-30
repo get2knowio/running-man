@@ -221,9 +221,10 @@ server, so going back means restoring the copy of the data taken before the upgr
 first**, workers whenever: the upgrade itself updates no host, holds none and starts or stops
 nothing. Afterwards each host that is behind says so, and **Update** on its card (or **Update all
 that are behind**) [drains it, updates it and resumes it](./hosts.md#update-a-hosts-worker-from-the-dashboard);
-nothing happens until someone presses it. A worker of 0.8.0 to 0.9.0 has to be updated once on
-its machine first, as its card says, and is not drained for that by the server: drain it yourself
-and resume it afterwards. Workers that are not being updated are answered exactly as before.
+nothing happens until someone presses it. Every worker older than this release (0.8.0 up to
+0.11.1) does not take that instruction yet: it has to be updated once on its machine first, as
+its card says, and is not drained for that by the server: drain it yourself and resume it
+afterwards. Workers that are not being updated are answered exactly as before.
 
 Coming to 0.11.1 from 0.11.0 (CPU hints): no migration, and server and
 workers in either order. A worker of this release gives a runner **that has a

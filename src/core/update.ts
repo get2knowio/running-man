@@ -27,8 +27,11 @@ import {
   CONTACT_LOST_DEADLINE_MS,
   DRAIN_LONG_MS,
   HOST_REQUESTED_BY,
+  HOST_REQUESTS_PER_HOUR,
+  LOCAL_REPORTS_PER_HOUR,
   LOCAL_UPDATE_ID,
   notReturnedAdvice,
+  PREPARE_AGAIN_MAX,
   PREPARE_DEADLINE_MS,
   RESTORE_LONG_MS,
   RETURN_DEADLINE_MS,
@@ -41,8 +44,8 @@ import {
   type UpdateState,
 } from "../../shared/update";
 import { compareVersions, supportsReconcile, VERSION } from "../../shared/version";
-import { appendHostEvent } from "../db/host-events";
-import { getActiveHost, getHost, isInContact, listActiveHosts, type Host } from "../db/hosts";
+import { appendHostEvent, listHostEvents } from "../db/host-events";
+import { CONTACT_WINDOW_MS, getActiveHost, getHost, isInContact, listActiveHosts, type Host } from "../db/hosts";
 import { isTerminal, listHostRunners } from "../db/runners";
 import {
   awaitingTurn,
@@ -53,6 +56,7 @@ import {
   getRun,
   getUpdate,
   giveTurn,
+  hostRequestsSince,
   inFlightUpdate,
   latestRun,
   listInFlight,
@@ -73,6 +77,11 @@ import { readManifest, setupOffer, workerChecksums, type ReleaseManifest } from 
 
 /** A worker still polling this long after an instruction was sent, with nothing heard of it, did not get it. Repeating one is harmless. */
 export const UPDATE_RESEND_MS = 30_000;
+/**
+ * A host that did not come back and is then in contact on the version it had is given this long to say why (its
+ * worker reports a rollback at its first accepted contact) before it is written down as back with no word of it.
+ */
+export const BACK_UNEXPLAINED_MS = 60_000;
 /** For how long a `cancel` is offered to a worker that has not said it dropped what it fetched. After that it is left: the worker drops it at its next prepare. */
 export const CANCEL_FOR_MS = 10 * 60_000;
 
@@ -137,11 +146,15 @@ export function updateHold(core: Pick<Core, "db">, hostId: string): HostUpdate |
   if (!update) return null;
   if (update.state === "applying" || update.state === "not_returned") return update;
   // Staged, asked to drain, and its turn: a host that waits for another host's update to be over goes on serving.
-  return update.state === "waiting" && update.hold && update.drainAt !== null ? update : null;
+  // A host that is drained and has to fetch the version once more (its worker started again) stays drained meanwhile.
+  return (update.state === "waiting" || update.state === "preparing" || update.state === "requested") && update.hold && update.drainAt !== null ? update : null;
 }
 
+/** Whether the hold is the drain before the switch (jobs finish, idle runners are withdrawn) or the restart itself. */
+export const holdPhaseOf = (update: HostUpdate): "draining" | "restarting" => (update.state === "applying" || update.state === "not_returned" ? "restarting" : "draining");
+
 export const holdSentenceOf = (update: HostUpdate): string =>
-  update.state === "waiting"
+  holdPhaseOf(update) === "draining"
     ? `Draining for an update of this host's worker to ${update.targetVersion}: nothing new starts here, idle runners are withdrawn, and a running job finishes first. This is not your Drain: what you asked for is kept as it is and is served again afterwards.`
     : `Held while this host's worker restarts on ${update.targetVersion}. What you asked for is kept and resumes when it is back.`;
 
@@ -151,6 +164,20 @@ function wantedOn(core: Core, hostId: string): number {
     .filter((state) => isLaunchable(state) && state.capacity.enabled && state.capacity.drainRequestedAt === null)
     .reduce((sum, state) => sum + state.capacity.target, 0);
 }
+
+/**
+ * From when a silence is counted: never from before this process began. A server that was down did not hear
+ * the host, and that is not the host's silence; so no deadline of contact fires until this process has itself
+ * been up, without hearing of the host, for the whole bound.
+ */
+const heardSince = (core: Pick<Core, "startedAt">, at: number | null): number => Math.max(at ?? 0, core.startedAt);
+
+/**
+ * Out of contact, as this process itself knows it: unheard of for longer than the contact window since the later
+ * of its last contact and this process's start. A host that is merely not heard of yet by a server that has just
+ * started is not away.
+ */
+const isAway = (core: Core, host: Host, now: number): boolean => !isInContact(host, now) && now - heardSince(core, host.lastSeenAt) > CONTACT_WINDOW_MS;
 
 /**
  * Gives the turn to drain to the update that has waited longest for it, if nobody has it. Never two hosts
@@ -168,7 +195,9 @@ function grantTurn(core: Core): void {
 /**
  * The update that has the turn and has ended gives it back when its host is seen to serve again: it has a
  * runner that is idle or has a job, or the operator wants none there (a host drained or stopped before the
- * update is not resumed by it, and is not waited for), or the host is gone.
+ * update is not resumed by it, and is not waited for), or the host is gone — or it is out of contact: a host that is
+ * away cannot be seen to have a runner again, and every other host's drained update would wait for it without end.
+ * It is released then (it is served as you asked when it returns), and a run of all hosts stops there, naming it.
  */
 function settleTurn(core: Core): void {
   const holder = turnHolder(core.db);
@@ -178,15 +207,19 @@ function settleTurn(core: Core): void {
     ? "host_removed"
     : wantedOn(core, host.id) === 0
       ? "nothing_wanted"
-      : unfinished(core, host.id).some((runner) => runner.state === "waiting" || runner.state === "busy")
-        ? "runner_back"
-        : null;
+      : isAway(core, host, core.clock.now())
+        ? "out_of_contact"
+        : isInContact(host, core.clock.now()) && unfinished(core, host.id).some((runner) => runner.state === "waiting" || runner.state === "busy")
+          ? "runner_back"
+          : null;
   if (seen) released(core, holder, { seen });
 }
 
 function released(core: Core, holder: HostUpdate, detail: Record<string, unknown>, by: string | null = null): void {
   if (!giveTurn(core.db, holder.id, core.clock.now(), by)) return;
   record(core, holder, "update_restored", detail);
+  // Not seen to serve again, only no longer waited for: a run does not go on to drain the next host on that.
+  if (holder.runId && detail.seen === "out_of_contact") stopRun(core, holder.runId, holder, "out_of_contact");
   if (holder.runId) advanceRun(core, holder.runId);
   grantTurn(core);
   core.bus.publish();
@@ -289,6 +322,18 @@ export function requestFromHost(core: Core, host: Host, body: Record<string, unk
   const ability = abilityOf(core, host);
   if (!ability.able) throw new AppError(409, "cannot_update", ability.message, { reason: ability.reason });
   if (body.sha256 !== ability.sha256) throw new AppError(409, "checksum_differs", "The worker this host verified is not the one this server was built with, so the server does not drain the host for it.");
+  // A host may ask, cancel and ask again; one that does so without end would fill the history and keep taking the
+  // turn to be drained. A few an hour is every honest use; an operator's own request is not counted and not limited.
+  const now = core.clock.now();
+  const asked = hostRequestsSince(core.db, host.id, now - 60 * 60_000);
+  if (asked.count >= HOST_REQUESTS_PER_HOUR) {
+    const again = new Date((asked.oldest ?? now) + 60 * 60_000).toISOString().slice(11, 16);
+    throw new AppError(
+      429,
+      "too_many_requests",
+      `${host.name} has asked for an update of itself ${asked.count} times within an hour, which is as many as the server takes from a host's own command. The next is taken after ${again} UTC. An operator can start it in the dashboard at any time.`
+    );
+  }
   const update = createUpdate(
     core.db,
     { hostId: host.id, fromVersion: host.workerVersion, targetVersion: VERSION, sha256: ability.sha256, asset: ability.asset, hold: true, state: "requested", requestedBy: HOST_REQUESTED_BY, origin: "host" },
@@ -328,7 +373,7 @@ export function cancelUpdate(core: Core, operator: string, hostId: string): void
     throw new AppError(409, "too_late", "The update moved on while this was asked.");
   }
   // A worker that was never told has nothing to drop. One that was is owed a `cancel`: written down, so that a server started again still tells it.
-  if (update.state !== "requested") patchUpdate(core.db, update.id, { cancelRequestedAt: core.clock.now() });
+  if (update.state !== "requested" || update.session !== null) patchUpdate(core.db, update.id, { cancelRequestedAt: core.clock.now() });
   ended(core, getUpdate(core.db, update.id)!, { by: operator });
 }
 
@@ -384,9 +429,11 @@ const instruction = (update: HostUpdate, action: UpdateInstruction["action"]): U
 
 /**
  * What this poll is answered with for the host's update, if anything. `apply` only on a poll that itself
- * reports no runner at all, while the server's own records show none that has not ended.
+ * reports no runner at all, while the server's own records show none that has not ended. `session` is the
+ * worker process that polls: one that started again since it was told to prepare has lost what it staged, and
+ * is told again (the drain, if there is one, continues meanwhile).
  */
-export function updateCommand(core: Core, host: Host, inventory: Inventory): PollResponse | null {
+export function updateCommand(core: Core, host: Host, inventory: Inventory, session: string | null = null): PollResponse | null {
   const update = inFlightUpdate(core.db, host.id);
   const cancel = owedCancel(core.db, host.id);
   if (cancel && !update) {
@@ -401,21 +448,41 @@ export function updateCommand(core: Core, host: Host, inventory: Inventory): Pol
   // Never to a worker that has not said, in this very contact, that it acts on the instruction.
   if (!abilityOf(core, host).able) return null;
   const now = core.clock.now();
-  if (update.state === "requested") {
-    if (!moveUpdate(core.db, update.id, ["requested"], "preparing", now)) return null;
+  const prepare = () => {
     core.sent.set(`update:${update.id}:prepare`, now);
+    if (session !== null && update.session !== session) patchUpdate(core.db, update.id, { session });
     core.bus.publish();
     return instruction(update, "prepare");
+  };
+  /** Another worker process than the one that was told to prepare: what that one staged is not this one's. */
+  const startedAgain = session !== null && update.session !== null && update.session !== session;
+  if (update.state === "requested") {
+    if (!moveUpdate(core.db, update.id, ["requested"], "preparing", now)) return null;
+    return prepare();
   }
   if (update.state === "preparing") {
+    if (startedAgain) {
+      patchUpdate(core.db, update.id, { phase: null });
+      return prepare();
+    }
     // Nothing heard of it since it was sent: the answer may not have arrived.
     if (update.phase !== null || sentRecently(core, `update:${update.id}:prepare`)) return null;
     return instruction(update, "prepare");
   }
   if (update.state === "waiting") {
+    if (startedAgain) {
+      // Its worker started again while the update waited: it is told to fetch and verify once more, which is
+      // the same instruction and harmless to repeat. A drain that had begun is kept: nothing is started meanwhile.
+      if (!moveUpdate(core.db, update.id, ["waiting"], "preparing", now)) return null;
+      record(core, update, "update_prepare_again", { reason: "worker_started_again", draining: update.drainAt !== null });
+      return prepare();
+    }
     // Asked to drain first, and another host has the turn: it is not switched before its own turn either.
     if (update.hold && update.drainAt === null) return null;
     if (inventory.ok !== true || inventory.runners.length > 0 || unfinished(core, host.id).length > 0) return null;
+    // It answered that it holds something this server does not list (a runner being started, a test guest):
+    // asked again after a while, not at every poll.
+    if (update.code === "busy" && now - update.stateAt < UPDATE_RESEND_MS) return null;
     if (!moveUpdate(core.db, update.id, ["waiting"], "applying", now)) return null;
     core.sent.set(`update:${update.id}:apply`, now);
     record(core, update, "update_applying");
@@ -429,20 +496,49 @@ export function updateCommand(core: Core, host: Host, inventory: Inventory): Pol
   return null;
 }
 
-/** The version a host reports at a contact: one that is the target while its update is switching is the confirmation, if that was lost. */
+/**
+ * The version a host reports at a contact. The target while its update is switching is the confirmation, if that
+ * was lost. The target before it was ever told to switch means the host was updated on the machine meanwhile:
+ * the update is done, and nothing is installed by the server. And a host that did not come back and is then in
+ * contact on the version it had, with no word of a rollback, is said to be exactly that, and is no longer held.
+ */
 export function noteWorkerVersion(core: Core, hostId: string, version: string): void {
   const update = inFlightUpdate(core.db, hostId);
-  if (!update || version !== update.targetVersion) return;
-  if (moveUpdate(core.db, update.id, ["applying", "not_returned"], "done", core.clock.now())) ended(core, getUpdate(core.db, update.id)!, { seen: "version" });
+  if (!update) return;
+  const now = core.clock.now();
+  if (version === update.targetVersion) {
+    if (moveUpdate(core.db, update.id, ["applying", "not_returned"], "done", now)) ended(core, getUpdate(core.db, update.id)!, { seen: "version" });
+    else if (moveUpdate(core.db, update.id, ["requested", "preparing", "waiting"], "done", now, { code: "found_on_target" })) {
+      // Whatever its worker had staged for this is not wanted any more.
+      if (update.session !== null) patchUpdate(core.db, update.id, { cancelRequestedAt: now });
+      ended(core, getUpdate(core.db, update.id)!, { seen: "version", by: "the machine" });
+    }
+    return;
+  }
+  if (update.state !== "not_returned" || version !== update.fromVersion) return;
+  // Back on the version it had. Its worker says so itself where it put it back; one that says nothing in a minute
+  // of contacts is not waited for any longer: said as exactly that, and the host is no longer held.
+  const key = `update:${update.id}:back`;
+  const first = core.sent.get(key) ?? now;
+  core.sent.set(key, first);
+  if (now - first >= BACK_UNEXPLAINED_MS && moveUpdate(core.db, update.id, ["not_returned"], "failed", now, { code: "back_on_previous" })) {
+    ended(core, getUpdate(core.db, update.id)!, { seen: "version" });
+  }
 }
 
 /** What a worker says about an update. Only about its own host's; the same event twice changes nothing the second time. */
 export function applyUpdateEvent(core: Core, host: Host, updateId: string, event: UpdateEvent): void {
   const now = core.clock.now();
   if (LOCAL_UPDATE_ID.test(updateId)) {
-    // An update typed on the machine: nobody asked for it here, and it is recorded as what the host said it did.
+    // An update typed on the machine: nobody asked for it here, and it is recorded as what the host said it did —
+    // once for each, only a confirmation of the version the host itself reports, and only a few an hour: a host
+    // that says it over and over adds nothing to the history.
+    if (event.type !== "confirmed" && event.type !== "rolled_back") return;
+    if (event.type === "confirmed" && event.version !== host.workerVersion) return;
+    const local = listHostEvents(core.db, host.id, { since: now - 60 * 60_000 }).filter((entry) => entry.detail.local === true);
+    if (local.length >= LOCAL_REPORTS_PER_HOUR || local.some((entry) => entry.detail.updateId === updateId)) return;
     if (event.type === "confirmed") appendHostEvent(core.db, host.id, "update_done", now, { updateId, to: event.version, local: true });
-    else if (event.type === "rolled_back") appendHostEvent(core.db, host.id, "update_rolled_back", now, { updateId, from: event.from, to: event.to, code: event.cause, local: true });
+    else appendHostEvent(core.db, host.id, "update_rolled_back", now, { updateId, from: event.from, to: event.to, code: event.cause, local: true });
     return;
   }
   const update = getUpdate(core.db, updateId);
@@ -471,10 +567,24 @@ export function applyUpdateEvent(core: Core, host: Host, updateId: string, event
       return;
     case "apply_refused":
       if (event.code === "busy") {
-        // It found a runner the server did not know of. Nothing was switched: it waits again.
-        if (move(["applying"], "waiting")) {
+        // It found something the server did not know of (a runner being started, a test guest), or cannot tell
+        // what it holds. Nothing was switched: it waits again, and the row says what it answered.
+        if (move(["applying"], "waiting", { code: "busy", detail: event.runners === undefined ? "unknown" : String(event.runners) })) {
           record(core, update, "update_waiting", { runners: event.runners ?? null });
           core.bus.publish();
+        }
+        return;
+      }
+      // What it had fetched and verified is not there to be switched to. Nothing was switched. It is told to fetch
+      // it again — once: the drain, if there is one, is kept meanwhile (the host is empty, and nothing is started on
+      // it), so a worker that merely lost its staging costs no second drain. A second time it fails, said as that.
+      if (update.state !== "waiting" && update.state !== "applying") return;
+      if (update.prepareAgain < PREPARE_AGAIN_MAX) {
+        if (move([update.state], "requested")) {
+          patchUpdate(core.db, update.id, { prepareAgain: update.prepareAgain + 1 });
+          record(core, update, "update_prepare_again", { reason: "not_prepared", draining: update.drainAt !== null });
+          core.bus.publish();
+          core.kick();
         }
       } else if (move(["waiting", "applying"], "failed", { code: "not_prepared" })) ended(core, after());
       return;
@@ -486,12 +596,18 @@ export function applyUpdateEvent(core: Core, host: Host, updateId: string, event
       if (event.version === update.targetVersion && move(["applying", "not_returned"], "done")) ended(core, after());
       return;
     case "rolled_back":
-      if (move(["applying", "not_returned"], "rolled_back", { code: event.cause })) ended(core, after());
+      // Also after it was written down as "back on the version it had, and it has not said why": now it has.
+      if (move(["applying", "not_returned"], "rolled_back", { code: event.cause }) || (update.state === "failed" && update.code === "back_on_previous" && move(["failed"], "rolled_back", { code: event.cause }))) ended(core, after());
       return;
   }
 }
 
-/** On the control tick: deadlines, hosts that are gone, and the run's next host. Contacts nothing. */
+/**
+ * On the control tick: deadlines, hosts that are gone, and the run's next host. Contacts nothing.
+ *
+ * Every deadline here measures a host's silence, and none counts time this process was not running: each is
+ * taken from the later of the moment it would otherwise count from and this process's start (`heardSince`).
+ */
 export function stepUpdates(core: Core): void {
   const now = core.clock.now();
   for (const update of listInFlight(core.db)) {
@@ -499,9 +615,10 @@ export function stepUpdates(core: Core): void {
       if (moveUpdate(core.db, update.id, ["requested", "preparing", "waiting", "applying", "not_returned"], "cancelled", now, { code: "host_removed" })) ended(core, getUpdate(core.db, update.id)!);
       continue;
     }
-    if ((update.state === "requested" || update.state === "preparing") && now - update.stateAt >= PREPARE_DEADLINE_MS) {
-      if (moveUpdate(core.db, update.id, ["requested", "preparing"], "failed", now, { code: "prepare_timeout" })) {
-        if (update.state === "preparing") patchUpdate(core.db, update.id, { cancelRequestedAt: now });
+    if ((update.state === "requested" || update.state === "preparing") && now - heardSince(core, update.stateAt) >= PREPARE_DEADLINE_MS) {
+      // Drained already (it had to fetch the version again): said as that, never as "it was never held".
+      if (moveUpdate(core.db, update.id, ["requested", "preparing"], "failed", now, { code: update.drainAt !== null ? "prepare_again_timeout" : "prepare_timeout" })) {
+        if (update.state === "preparing" || update.session !== null) patchUpdate(core.db, update.id, { cancelRequestedAt: now });
         ended(core, getUpdate(core.db, update.id)!);
       }
     } else if (update.state === "waiting" && lostFor(core, update.hostId, now) >= CONTACT_LOST_DEADLINE_MS) {
@@ -510,7 +627,7 @@ export function stepUpdates(core: Core): void {
         patchUpdate(core.db, update.id, { cancelRequestedAt: now });
         ended(core, getUpdate(core.db, update.id)!);
       }
-    } else if (update.state === "applying" && now - update.stateAt >= RETURN_DEADLINE_MS) {
+    } else if (update.state === "applying" && now - heardSince(core, update.stateAt) >= RETURN_DEADLINE_MS) {
       if (moveUpdate(core.db, update.id, ["applying"], "not_returned", now)) {
         record(core, update, "update_not_returned");
         if (update.runId) advanceRun(core, update.runId);
@@ -524,10 +641,13 @@ export function stepUpdates(core: Core): void {
   if (run) advanceRun(core, run.id);
 }
 
-/** For how long the host has been out of contact; 0 while it is in contact. */
+/**
+ * For how long the host has been out of contact, as this process knows it; 0 while it is in contact. Counted
+ * from the later of its last contact and this process's start.
+ */
 function lostFor(core: Core, hostId: string, now: number): number {
   const host = getHost(core.db, hostId);
-  return host && host.lastSeenAt !== null && !isInContact(host, now) ? now - host.lastSeenAt : 0;
+  return host && host.lastSeenAt !== null && !isInContact(host, now) ? Math.max(0, now - heardSince(core, host.lastSeenAt)) : 0;
 }
 
 // ── All hosts that are behind, one at a time ──────────────────────────────────────────────────
@@ -583,21 +703,28 @@ export function startRun(core: Core, operator: string, body: { confirm?: unknown
   return { run: getRun(core.db, run.id)!, plan };
 }
 
-/** Moves a run on: nothing while one of its hosts is being updated; stopped by a host that failed, went back or did not return; else the next host. */
+/** Ends a run at one of its hosts: the hosts after it are not begun. It can be started again for them. */
+function stopRun(core: Core, runId: string, stopper: HostUpdate, why: string): void {
+  const now = core.clock.now();
+  for (const item of listRunUpdates(core.db, runId)) if (item.state === "queued") moveUpdate(core.db, item.id, ["queued"], "skipped", now, { code: "run_stopped" });
+  if (!endRun(core.db, runId, "stopped", now, stopper.hostId)) return;
+  core.log.warn("update_run_stopped", { runId, hostId: stopper.hostId, code: why });
+  core.bus.publish();
+}
+
+/** An update that ends a run where it is: it failed, went back, did not return, or lost contact with its host. */
+const stopsRun = (item: HostUpdate): boolean =>
+  item.state === "failed" || item.state === "rolled_back" || item.state === "not_returned" || (item.state === "cancelled" && item.code === "contact_lost");
+
+/** Moves a run on: nothing while one of its hosts is being updated; stopped by a host that failed, went back, did not return or was lost; else the next host. */
 function advanceRun(core: Core, runId: string): void {
   const run = getRun(core.db, runId);
   if (!run || run.state !== "running") return;
   const now = core.clock.now();
   for (;;) {
     const items = listRunUpdates(core.db, runId);
-    const stopper = items.find((item) => item.state === "failed" || item.state === "rolled_back" || item.state === "not_returned");
-    if (stopper) {
-      for (const item of items) if (item.state === "queued") moveUpdate(core.db, item.id, ["queued"], "skipped", now, { code: "run_stopped" });
-      endRun(core.db, runId, "stopped", now, stopper.hostId);
-      core.log.warn("update_run_stopped", { runId, hostId: stopper.hostId, code: stopper.code ?? stopper.state });
-      core.bus.publish();
-      return;
-    }
+    const stopper = items.find(stopsRun);
+    if (stopper) return stopRun(core, runId, stopper, stopper.code ?? stopper.state);
     if (items.some((item) => ["requested", "preparing", "waiting", "applying"].includes(item.state))) return;
     // The host before is back on the new version but has no runner yet: the next is not begun until it has, or an operator says to go on.
     if (items.some((item) => item.drainAt !== null && item.restoredAt === null)) return;
@@ -614,7 +741,9 @@ function advanceRun(core: Core, runId: string): void {
     else if (relationOf(host.workerVersion) === "same") skip("already_current");
     else if (inFlightUpdate(core.db, host.id)) skip("update_in_progress");
     else if (!abilityOf(core, host).able) skip((abilityOf(core, host) as Extract<Ability, { able: false }>).reason);
-    else if (!isInContact(host, now)) skip("out_of_contact");
+    else if (isAway(core, host, now)) skip("out_of_contact");
+    // Not heard of yet by a server that has just started: neither begun nor passed over on that. Looked at again at the next step.
+    else if (!isInContact(host, now)) return;
     else {
       moveUpdate(core.db, next.id, ["queued"], "requested", now);
       record(core, next, "update_requested", { by: next.requestedBy, hold: true, runId });
@@ -643,17 +772,48 @@ export function cancelRun(core: Core, operator: string, runId: string): void {
 
 const minutes = (ms: number): number => Math.max(1, Math.round(ms / 60_000));
 
+const plural = (count: number, word: string) => `${count} ${count === 1 ? word : `${word}s`}`;
+
+/**
+ * Why a host whose turn it is, and that is in contact, is not being told to switch: what stands in the way, read
+ * from what the server has of it. Null when nothing does (it is told at its next contact).
+ */
+function notYetOf(core: Core, host: Host, update: HostUpdate, runners: ReturnType<typeof unfinished>): string | null {
+  if (update.state !== "waiting" || (update.hold && update.drainAt === null)) return null;
+  const busy = runners.filter((runner) => runner.state === "busy").length;
+  if (busy > 0) return `waiting for ${plural(busy, "job")} to finish${runners.length > busy ? `; ${plural(runners.length - busy, "runner")} without a job ${runners.length - busy === 1 ? "is" : "are"} being withdrawn` : ""}`;
+  if (runners.length > 0) return `${plural(runners.length, "runner")} without a job ${runners.length === 1 ? "is" : "are"} being withdrawn`;
+  if (!abilityOf(core, host).able) return "the worker is not ready: it does not say now that it takes the instruction";
+  if (host.reconcileState !== "complete") return "the worker is not ready: it has not yet said what this host holds";
+  const inventory = host.inventory;
+  if (!inventory || inventory.ok !== true) {
+    const kinds = (inventory?.unable ?? []).join(", ");
+    return `cannot read what this host holds${kinds ? `: ${kinds}` : ""}. It is not switched on a guess; it is as soon as that can be read and it holds nothing`;
+  }
+  if (inventory.runners.length > 0) return `the host lists ${plural(inventory.runners.length, "runner")} this server has no record of as running; it is switched when it lists none`;
+  if (update.code === "busy") {
+    return update.detail === "unknown" || update.detail === null
+      ? "the worker answered that it cannot tell what this host holds; it is asked again shortly"
+      : `the worker answered that this host holds ${plural(Number(update.detail), "runner")} this server does not list (one being started, or a test guest); it is asked again shortly`;
+  }
+  return null;
+}
+
 function updateView(core: Core, host: Host, update: HostUpdate): HostUpdateView {
   const now = core.clock.now();
   const runners = update.finishedAt === null ? unfinished(core, host.id) : [];
   const busy = runners.filter((runner) => runner.state === "busy");
   const waiting = update.state === "requested" || update.state === "preparing" || update.state === "waiting";
-  const draining = update.state === "waiting" && update.drainAt !== null;
+  const draining = waiting && update.hold && update.drainAt !== null;
   const restoring = update.finishedAt !== null && update.drainAt !== null && update.restoredAt === null;
   const holder = update.state === "waiting" && update.hold && update.drainAt === null ? turnHolder(core.db) : null;
-  const lost = update.state === "waiting" ? lostFor(core, host.id, now) : 0;
+  const away = update.state === "waiting" && host.lastSeenAt !== null && !isInContact(host, now);
+  const lost = away ? lostFor(core, host.id, now) : 0;
   const to = update.targetVersion;
   const jobs = `${busy.length} ${busy.length === 1 ? "job" : "jobs"}`;
+  // Released, and no runner has come back after a while: said for every way it ended, also one an operator cancelled.
+  const noRunnerBack = restoring && now - update.finishedAt! >= RESTORE_LONG_MS ? `no runner is back after ${minutes(now - update.finishedAt!)} min` : null;
+  const and = (line: string) => (noRunnerBack ? `${line}, and ${noRunnerBack}` : line);
   // What the home page's strip says, and only when it needs a person: it failed, it waits long, or contact was lost.
   const look =
     update.dismissedAt !== null
@@ -661,18 +821,20 @@ function updateView(core: Core, host: Host, update: HostUpdate): HostUpdateView 
       : update.state === "not_returned"
         ? `was told to switch to ${to} and did not come back`
         : update.state === "failed"
-          ? `its update to ${to} failed`
+          ? and(`its update to ${to} failed`)
           : update.state === "rolled_back"
-            ? `its update to ${to} was put back`
+            ? and(`its update to ${to} was put back`)
             : update.state === "cancelled" && update.code === "contact_lost"
-              ? `its update to ${to} was cancelled: contact was lost`
-              : lost > 0
-                ? `${draining ? "draining for" : "waiting with"} an update to ${to}, and not in contact for ${minutes(lost)} min`
-                : draining && now - update.drainAt! >= DRAIN_LONG_MS
-                  ? `draining for an update to ${to} for ${minutes(now - update.drainAt!)} min${busy.length > 0 ? `, waiting for ${jobs}` : ""}`
-                  : restoring && update.state === "done" && now - update.finishedAt! >= RESTORE_LONG_MS
-                    ? `updated to ${to}, and no runner is back after ${minutes(now - update.finishedAt!)} min`
-                    : null;
+              ? and(`its update to ${to} was cancelled: contact was lost`)
+              : update.state === "cancelled" && noRunnerBack
+                ? `its update to ${to} was cancelled, and ${noRunnerBack}`
+                : away
+                  ? `${draining ? "draining for" : "waiting with"} an update to ${to}, and not in contact for ${minutes(now - host.lastSeenAt!)} min`
+                  : draining && now - update.drainAt! >= DRAIN_LONG_MS
+                    ? `draining for an update to ${to} for ${minutes(now - update.drainAt!)} min${busy.length > 0 ? `, waiting for ${jobs}` : ""}`
+                    : update.state === "done" && noRunnerBack
+                      ? `updated to ${to}, and ${noRunnerBack}`
+                      : null;
   const message =
     update.state === "failed" || update.state === "rolled_back"
       ? `${update.code === "not_returned" ? "It did not come back, and was given up on." : updateFailure(update.code)}${update.detail ? ` (${update.detail})` : ""}`
@@ -680,7 +842,9 @@ function updateView(core: Core, host: Host, update: HostUpdate): HostUpdateView 
         ? updateFailure(update.code)
         : update.state === "not_returned"
           ? `The host was told to switch to ${update.targetVersion} and did not come back within ${RETURN_DEADLINE_MS / 60_000} minutes.`
-          : null;
+          : update.state === "done" && update.code === "found_on_target"
+            ? `This host was found on ${to} before the server told it to switch: it was updated on the machine. The server installed nothing.`
+            : null;
   return {
     id: update.id,
     fromVersion: update.fromVersion,
@@ -698,11 +862,14 @@ function updateView(core: Core, host: Host, update: HostUpdate): HostUpdateView 
     draining: draining ? { since: update.drainAt! } : null,
     turn: holder ? { hostId: holder.hostId, name: getHost(core.db, holder.hostId)?.name ?? holder.hostId, restoring: holder.finishedAt !== null } : null,
     restoring,
-    contactLost: lost > 0 ? { since: host.lastSeenAt!, cancelAt: host.lastSeenAt! + CONTACT_LOST_DEADLINE_MS } : null,
+    // The time it is cancelled at is counted from the later of the last contact and this server's own start.
+    contactLost: away ? { since: host.lastSeenAt!, cancelAt: now - lost + CONTACT_LOST_DEADLINE_MS } : null,
+    notYet: away || !isInContact(host, now) ? null : notYetOf(core, host, update, runners),
+    again: (update.state === "requested" || update.state === "preparing") && (update.drainAt !== null || update.prepareAgain > 0),
     look,
     runners: runners.length,
     waitingFor: busy.map((runner) => ({ runnerName: runner.name, jobUrl: runner.jobUrl })),
-    returnBy: update.state === "applying" ? update.stateAt + RETURN_DEADLINE_MS : null,
+    returnBy: update.state === "applying" ? heardSince(core, update.stateAt) + RETURN_DEADLINE_MS : null,
     canCancel: waiting,
     canHold: waiting && !update.hold,
     canDismiss: update.finishedAt !== null || update.state === "not_returned",
@@ -726,6 +893,26 @@ export function workerView(core: Core, host: Host): WorkerView {
   };
 }
 
+/** What a run waits for at the host it is at, in a few words. */
+function runWaitsFor(core: Core, item: HostUpdate): string {
+  const to = item.targetVersion;
+  if (item.finishedAt !== null) return `it to have a runner again (its update ${item.state === "done" ? "is done" : `ended: ${item.state.replaceAll("_", " ")}`})`;
+  const runners = unfinished(core, item.hostId);
+  const busy = runners.filter((runner) => runner.state === "busy").length;
+  switch (item.state) {
+    case "queued":
+      return "its next contact with this server";
+    case "requested":
+    case "preparing":
+      return `it to fetch and verify ${to}`;
+    case "waiting":
+      if (item.drainAt === null) return "another host's update to be over, before this one is drained";
+      return busy > 0 ? `${plural(busy, "job")} on it to finish` : runners.length > 0 ? `its ${plural(runners.length, "runner")} without a job to be withdrawn` : `it to be told to switch at its next contact`;
+    default:
+      return `it to come back on ${to}`;
+  }
+}
+
 /** The run that is under way, or the last one — until another begins or its outcome has been seen for a day. */
 export function runView(core: Core): UpdateRunView | null {
   const run = latestRun(core.db);
@@ -733,10 +920,21 @@ export function runView(core: Core): UpdateRunView | null {
   const items = listRunUpdates(core.db, run.id);
   const named = (item: HostUpdate) => ({ hostId: item.hostId, name: getHost(core.db, item.hostId)?.name ?? item.hostId });
   const stopper = run.stoppedHostId ? items.find((item) => item.hostId === run.stoppedHostId) : undefined;
+  // Where the run is: the host being updated; else the one whose update ended, however it ended, and that is waited
+  // for until it has a runner again; else the next in line, not yet heard of by a server that has just started.
   const current =
-    items.find((item) => ["requested", "preparing", "waiting", "applying", "not_returned"].includes(item.state)) ??
-    // Back on the new version, and waited for until it has a runner again.
-    items.find((item) => item.state === "done" && item.drainAt !== null && item.restoredAt === null);
+    run.state !== "running"
+      ? undefined
+      : (items.find((item) => ["requested", "preparing", "waiting", "applying", "not_returned"].includes(item.state)) ??
+        items.find((item) => item.drainAt !== null && item.restoredAt === null) ??
+        items.find((item) => item.state === "queued"));
+  const restoring = current !== undefined && current.finishedAt !== null;
+  const stoppedMessage = (item: HostUpdate): string => {
+    if (item.state === "not_returned" || item.code === "not_returned") return `It was told to switch to ${run.targetVersion} and did not come back within ${RETURN_DEADLINE_MS / 60_000} minutes.`;
+    // Updated, and then lost before it was seen to serve again: the run does not go on to drain another host on that.
+    if (item.state === "done") return `It was updated to ${run.targetVersion} and then went out of contact before it had a runner again. It is served as you asked when it returns.`;
+    return updateFailure(item.code);
+  };
   return {
     id: run.id,
     targetVersion: run.targetVersion,
@@ -744,21 +942,16 @@ export function runView(core: Core): UpdateRunView | null {
     requestedBy: run.requestedBy,
     requestedAt: run.requestedAt,
     finishedAt: run.finishedAt,
-    current: current && run.state === "running" ? { ...named(current), restoring: current.state === "done" } : null,
-    done: items.filter((item) => item.state === "done" && item !== (run.state === "running" ? current : undefined)).map(named),
-    pending: items.filter((item) => item.state === "queued").map(named),
+    current: current ? { ...named(current), restoring, waitsFor: runWaitsFor(core, current), canGoOn: restoring } : null,
+    done: items.filter((item) => item.state === "done" && item !== current && item !== stopper).map(named),
+    pending: items.filter((item) => item.state === "queued" && item !== current).map(named),
     skipped: items
-      .filter((item) => item.state === "skipped" || item.state === "cancelled")
+      .filter((item) => (item.state === "skipped" || item.state === "cancelled") && item !== current && item !== stopper)
       .map((item) => {
         const reason = item.code ?? item.state;
         const message = reason in CANNOT_UPDATE ? CANNOT_UPDATE[reason as CannotUpdate](run.targetVersion) : reason === "ahead" ? "Runs a newer version than this server." : reason === "cancelled" ? "Its update was cancelled." : updateFailure(reason);
         return { ...named(item), reason, message };
       }),
-    stoppedBy: stopper
-      ? {
-          ...named(stopper),
-          message: stopper.state === "not_returned" ? `It was told to switch to ${run.targetVersion} and did not come back within ${RETURN_DEADLINE_MS / 60_000} minutes.` : updateFailure(stopper.code),
-        }
-      : null,
+    stoppedBy: stopper ? { ...named(stopper), message: stoppedMessage(stopper) } : null,
   };
 }

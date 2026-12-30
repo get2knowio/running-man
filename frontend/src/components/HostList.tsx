@@ -120,7 +120,7 @@ export default function HostList({ marked, onMark, only }: Linking = {}) {
                   )
                   if (!narrow || mine.length === 0) return lines
                   // On a phone a host is its one row until its runners are asked for; a host that needs a look shows them.
-                  const look = !host.inContact || host.offerings.some((offering) => offering.capacity?.hold?.kind) || !host.worker.supported || shown.some((runner) => runner.interruption || runner.whatToDo)
+                  const look = !host.inContact || host.offerings.some((offering) => offering.capacity?.hold?.kind) || !host.worker.supported || Boolean(host.worker.update?.look) || shown.some((runner) => runner.interruption || runner.whatToDo)
                   return (
                     <details className="runner-fold" open={look || undefined}>
                       <summary>{count(mine.length, 'runner')}</summary>

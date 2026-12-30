@@ -39,6 +39,10 @@ export interface HostUpdate {
   restoredAt: number | null;
   /** The operator who said to go on without waiting for that. */
   releasedBy: string | null;
+  /** The worker process that was last told to prepare; null until one was. */
+  session: string | null;
+  /** How often the host was told to prepare again because it answered that nothing was prepared. Bounded. */
+  prepareAgain: number;
 }
 
 export interface UpdateRun {
@@ -76,6 +80,8 @@ const toUpdate = (row: any): HostUpdate => ({
   drainAt: row.drain_at,
   restoredAt: row.restored_at,
   releasedBy: row.released_by,
+  session: row.session,
+  prepareAgain: row.prepare_again,
 });
 
 const toRun = (row: any): UpdateRun => ({
@@ -210,6 +216,12 @@ export const turnHolder = (db: Database): HostUpdate | null => {
 export const awaitingTurn = (db: Database): HostUpdate[] =>
   db.query("SELECT * FROM host_updates WHERE state = 'waiting' AND hold = 1 AND drain_at IS NULL ORDER BY state_at, rowid").all().map(toUpdate);
 
+/** How many updates this host itself asked for (`update --drain`) since `since`: what bounds a host that asks without end. */
+export const hostRequestsSince = (db: Database, hostId: string, since: number): { count: number; oldest: number | null } => {
+  const row = db.query<{ n: number; oldest: number | null }, [string, number]>("SELECT COUNT(*) AS n, MIN(requested_at) AS oldest FROM host_updates WHERE host_id = ? AND origin = 'host' AND requested_at > ?").get(hostId, since)!;
+  return { count: row.n, oldest: row.oldest };
+};
+
 /** Takes the turn for an update; false when another has it, or this one already does. */
 export function takeTurn(db: Database, id: string, now: number): boolean {
   if (turnHolder(db)) return false;
@@ -221,7 +233,11 @@ export function giveTurn(db: Database, id: string, now: number, releasedBy: stri
   return db.run("UPDATE host_updates SET restored_at = ?, released_by = ? WHERE id = ? AND drain_at IS NOT NULL AND restored_at IS NULL", [now, releasedBy, id]).changes > 0;
 }
 
-export function patchUpdate(db: Database, id: string, patch: { phase?: UpdatePhase | null; hold?: boolean; cancelRequestedAt?: number | null; dismissedAt?: number; code?: string | null }): void {
+export function patchUpdate(
+  db: Database,
+  id: string,
+  patch: { phase?: UpdatePhase | null; hold?: boolean; cancelRequestedAt?: number | null; dismissedAt?: number; code?: string | null; session?: string | null; prepareAgain?: number }
+): void {
   const sets: string[] = [];
   const values: Array<string | number | null> = [];
   if (patch.phase !== undefined) sets.push("phase = ?"), values.push(patch.phase);
@@ -229,6 +245,8 @@ export function patchUpdate(db: Database, id: string, patch: { phase?: UpdatePha
   if (patch.cancelRequestedAt !== undefined) sets.push("cancel_requested_at = ?"), values.push(patch.cancelRequestedAt);
   if (patch.dismissedAt !== undefined) sets.push("dismissed_at = ?"), values.push(patch.dismissedAt);
   if (patch.code !== undefined) sets.push("code = ?"), values.push(patch.code);
+  if (patch.session !== undefined) sets.push("session = ?"), values.push(patch.session);
+  if (patch.prepareAgain !== undefined) sets.push("prepare_again = ?"), values.push(patch.prepareAgain);
   if (sets.length) db.run(`UPDATE host_updates SET ${sets.join(", ")} WHERE id = ?`, [...values, id]);
 }
 

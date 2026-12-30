@@ -121,8 +121,8 @@ on the host instead of on the machine: [Hosts](./hosts.md#update-a-hosts-worker-
 The worker does the same steps as the same unprivileged user. It then fetches only from this
 project's GitHub release: an update the server asked for does not read `RUNNING_MAN_RELEASE_BASE`,
 and refuses a version older than the one running unless the dashboard said that an older one is
-meant. A worker of 0.8.0 to 0.9.0 does not take the button yet: run `update --to <version>` above
-once.
+meant. A worker older than that release (0.8.0 up to 0.11.1) does not take the button yet: run
+`update --to <version>` above once.
 
 A mirror of the release is named for one command, in that command's environment, and the worker
 says that it fetches from there; `sudo` does not pass your environment on, so write it after it:

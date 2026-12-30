@@ -4,6 +4,7 @@
  * checksum; the worker fetches the program from the project's release itself. Nothing here holds, or can
  * hold, an address.
  */
+import { LIFECYCLE } from "./lifecycle";
 import { isReleaseVersion, isSha256 } from "./release";
 
 /** The version of the instruction a worker says it understands (`install.remoteUpdate`). A worker that says none is never sent one. */
@@ -106,6 +107,13 @@ export const DRAIN_LONG_MS = 30 * 60_000;
 /** A host that is back on the new version and has no runner after this long is said on the home page. */
 export const RESTORE_LONG_MS = 10 * 60_000;
 
+/** How often a host is told to fetch the version again because it answered that nothing was prepared. Once: never a loop. */
+export const PREPARE_AGAIN_MAX = 1;
+/** How many updates a host's own `update --drain` may start in an hour. An operator's requests are not counted. */
+export const HOST_REQUESTS_PER_HOUR = 3;
+/** How many updates typed on the machine a host may have recorded in the server's history in an hour. */
+export const LOCAL_REPORTS_PER_HOUR = 6;
+
 /** Who asked, for an update started by the host's own `update --drain`: not an operator's name. */
 export const HOST_REQUESTED_BY = "the host's own command";
 
@@ -134,7 +142,23 @@ export type CannotUpdate =
   | "no_checksum"
   | "asset_unknown";
 
-/** Where the managed program lives on each kind of host: said in a command, never read from a host's report. */
+/**
+ * What a host reports of where its worker is installed, and as which account, is the host's word, and the line
+ * shown for it is one an administrator copies and runs with `sudo`. So neither is put into a command unless it is
+ * what a managed install can be: the directory the setup command installs into (one fixed path on Linux; the user's
+ * own Library on a Mac), and an account whose name is an ordinary account name. Anything else is said in a
+ * sentence, with no command to copy.
+ */
+const ACCOUNT_NAME = /^[a-z_][a-z0-9_-]{0,31}$/;
+/** A user's home on a Mac, and nothing that could be read as anything else in a shell or as a way out of it. */
+const MAC_HOME = /^\/Users\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/;
+const MAC_ROOT_UNDER_HOME = LIFECYCLE.macos.programRoot.slice(1);
+export const commandAccount = (account: string | undefined): string | undefined => (account !== undefined && ACCOUNT_NAME.test(account) ? account : undefined);
+export function commandRoot(os: "linux" | "darwin" | null, root: string | undefined): string | undefined {
+  if (root === undefined) return undefined;
+  if (os === "linux") return root === LIFECYCLE.linux.programRoot ? root : undefined;
+  return os === "darwin" && root.endsWith(MAC_ROOT_UNDER_HOME) && MAC_HOME.test(root.slice(0, -MAC_ROOT_UNDER_HOME.length)) ? root : undefined;
+}
 
 /**
  * The one line to type on the machine for each reason. A Linux host's worker runs as a user of its own,
@@ -145,10 +169,15 @@ export function byHandCommand(
   os: "linux" | "darwin" | null,
   version: string,
   setupLine: { linux: string; macos: string } | null,
-  /** What the host's own install report states. Nothing is assumed where it states nothing: an account or a directory is never guessed. */
-  stated: { account?: string; root?: string } = {}
+  /**
+   * What the host's own install report states. Nothing is assumed where it states nothing: an account or a directory
+   * is never guessed. And what it states is used only where it is what a managed install can be (`commandAccount`,
+   * `commandRoot`): a reported path or name of any other shape is never part of a line to copy.
+   */
+  reported: { account?: string; root?: string } = {}
 ): string | null {
   const linux = os === "linux";
+  const stated = { account: commandAccount(reported.account), root: commandRoot(os, reported.root) };
   const quoted = (path: string) => (/^[A-Za-z0-9._\/-]+$/.test(path) ? path : `'${path}'`);
   switch (reason) {
     case "built_in":
@@ -183,14 +212,25 @@ export const CANNOT_UPDATE: Record<CannotUpdate, (version: string) => string> = 
 };
 
 /**
- * What is added to the sentence where the line cannot name the account or the directory, because the host's
- * worker does not state them (one of 0.8.0 to 0.9.0 never does).
+ * What is added to the sentence where the line cannot name the account or the directory: the host's worker does
+ * not state them (one that does not report `remoteUpdate` — 0.8.0 up to the release before this feature — never
+ * does), or states something that is not put into a command.
  */
-export function byHandNote(reason: CannotUpdate, os: "linux" | "darwin" | null, stated: { account?: string; root?: string } = {}): string | null {
-  if (os !== "linux") return reason === "program_not_writable" && !stated.root ? "This worker does not say where it is installed: give that directory to the account the worker runs as." : null;
-  if (reason === "program_not_writable") return stated.account && stated.root ? null : "This worker does not say where it is installed or as which account it runs: give the directory it is installed in to the account the worker runs as.";
+export function byHandNote(reason: CannotUpdate, os: "linux" | "darwin" | null, reported: { account?: string; root?: string } = {}): string | null {
+  const stated = { account: commandAccount(reported.account), root: commandRoot(os, reported.root) };
+  // Said apart: "it does not say" and "what it says is not something this server puts into a command to copy".
+  const unsaid = (given: string | undefined, usable: string | undefined, what: string) => (given === undefined ? `does not say ${what}` : usable === undefined ? `reports ${what} in a form that is not put into a command here` : null);
+  if (reason === "program_not_writable") {
+    const where = unsaid(reported.root, stated.root, "where it is installed");
+    const who = os === "linux" ? unsaid(reported.account, stated.account, "as which account it runs") : null;
+    if (!where && !who) return null;
+    const both = [where, who].filter(Boolean).join(", and ");
+    return os === "linux" ? `This worker ${both}: give the directory it is installed in to the account the worker runs as.` : `This worker ${both}: give that directory to the account the worker runs as.`;
+  }
+  if (os !== "linux") return null;
   if (reason === "not_from_dashboard" || reason === "no_checksum" || reason === "asset_unknown") {
-    return stated.account ? null : "Run it as the account the worker runs as, not as yourself: this worker does not say which account that is (`sudo -u <that account>` before the command).";
+    const who = unsaid(reported.account, stated.account, "which account that is");
+    return who ? `Run it as the account the worker runs as, not as yourself: this worker ${who} (\`sudo -u <that account>\` before the command).` : null;
   }
   return null;
 }
@@ -218,8 +258,13 @@ export const UPDATE_FAILURES: Record<string, string> = {
   program_not_writable: CANNOT_UPDATE.program_not_writable(""),
   cpu_too_old: "This machine's processor cannot run the worker of that release.",
   invalid_instruction: "The worker did not accept the instruction as a version and a checksum.",
-  not_prepared: "The host no longer has the version it had prepared (its worker started again in between). Nothing was installed. Ask again.",
+  not_prepared:
+    "The host did not have the version ready to switch to when it was told to: what it had fetched and verified was gone, was changed, or could not be put in place, also after it was told to fetch it once more. Nothing was switched and nothing was installed; the version it ran runs as before. Ask again.",
   prepare_timeout: "The host did not say within 15 minutes that it had prepared the version. It was never held.",
+  prepare_again_timeout:
+    "The host had to fetch the version again while it was drained for the update, and did not say within 15 minutes that it had. The update was given up on and the host is no longer held for it. Nothing was installed.",
+  back_on_previous:
+    "The host was told to switch, did not come back in time, and is in contact again on the version it had. Its worker has not said why. Nothing is held for it any longer; `running-man-worker update status` on the machine says what happened there.",
   did_not_start: "The new worker did not start, so the previous version was put back.",
   no_contact: "The new worker had no accepted contact with the server in time, so the previous version was put back.",
   by_hand: "The previous version was put back on the machine.",
@@ -233,7 +278,7 @@ export const UPDATE_FAILURES: Record<string, string> = {
 export const updateFailure = (code: string | null): string => (code && UPDATE_FAILURES[code]) || (code ? `It failed: ${code.replaceAll("_", " ")}.` : "It failed.");
 
 /** What to look at on a host that did not come back. */
-export const notReturnedAdvice = (os: "linux" | "darwin" | null, account?: string): string =>
+export const notReturnedAdvice = (os: "linux" | "darwin" | null, reported?: string): string =>
   os === "linux"
-    ? `On the machine, as the account the worker runs as${account ? ` (\`sudo -u ${account}\` before it)` : ""}: \`running-man-worker update status\` says which version runs and why; \`systemctl status running-man-worker\` says whether the service is up. The previous version is kept on the machine and is put back by itself if the new one does not start.`
+    ? `On the machine, as the account the worker runs as${commandAccount(reported) ? ` (\`sudo -u ${commandAccount(reported)}\` before it)` : ""}: \`running-man-worker update status\` says which version runs and why; \`systemctl status running-man-worker\` says whether the service is up. The previous version is kept on the machine and is put back by itself if the new one does not start.`
     : "On the machine: `running-man-worker update status` says which version runs and why; `running-man-worker service status` says whether the service is up. The previous version is kept on the machine and is put back by itself if the new one does not start.";

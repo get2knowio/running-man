@@ -210,6 +210,7 @@ ul.message-warning > li + li { margin-top: 4px; }
 .status-muted { color: #4d5562; background: #e9ecf0; }
 /* Filled, and another hue: at work, and not to be taken for idle at a glance. White on --info is 7.6:1. */
 .status-busy { color: #fff; background: var(--info); }
+.status-info { color: var(--info); background: var(--info-bg, #e6f0fb); }
 
 /* ── Hosts: one row each, the rest on demand ───────────────────────────────── */
 .host-table { container: hosts / inline-size; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
@@ -256,6 +257,9 @@ details[open] > .host-row { background: var(--surface-2); border-bottom: 1px sol
 .worker-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; font-size: 12.5px; }
 .update-progress { display: grid; gap: 4px; justify-items: start; max-width: 96ch; }
 .update-progress p, .update-run p { margin: 0; }
+/* What a worker says is shown as it said it: a long word of it (a path, a checksum) wraps instead of widening the page. */
+.update-progress, .update-run, .update-cannot { min-width: 0; overflow-wrap: anywhere; }
+.update-progress > *, .update-run > *, .update-cannot > * { min-width: 0; max-width: 100%; }
 .update-progress .inline-actions .button, .update-run .button { margin-top: 2px; }
 .update-who { font-size: 11.5px; opacity: .85; }
 .update-advice { white-space: pre-line; }

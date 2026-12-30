@@ -62,7 +62,7 @@ import { placeOf, repoName } from "./lifecycle";
 import { placeKey, type ListedRunner, type Where } from "../github/client";
 import { engineHold, holdTextOf, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { checkOf, checkOffering, GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
-import { holdSentenceOf, runView, updateHold, workerView } from "./update";
+import { holdPhaseOf, holdSentenceOf, runView, updateHold, workerView } from "./update";
 
 const RECENT_LIMIT = 20;
 const RECENT_CHANGES = 10;
@@ -422,8 +422,6 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     } else if (code) {
       const verdict = code === "engine_unavailable" ? engineVerdict(core, host) : null;
       hold = { reason: verdict ? `${HOLDS[code]} ${verdict.message}` : HOLDS[code] };
-    } else if (gate === "updating") {
-      hold = { reason: holdSentenceOf(updateHold(core, host.id)!) };
     } else if (held) {
       hold = { reason: held.sentence, code: held.code, action: held.fix, detail: held.detail };
     } else if (gate) {
@@ -443,6 +441,12 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
       hold = { reason: `A slot is held until the host confirms that the container of ${unconfirmed.name} is gone.` };
     }
   }
+
+  // Held for an update of the host's worker: a hold of its own kind, said before any lesser reason for the same
+  // empty slots (a host that is merely away, or being reconciled, is said by its status). Nothing for the operator to retry.
+  const updating = gate === "updating" ? updateHold(core, host.id) : null;
+  const updateHoldView = updating ? { phase: holdPhaseOf(updating), targetVersion: updating.targetVersion } : null;
+  if (updating && capacity.enabled && !hold?.kind) hold = { reason: holdSentenceOf(updating), code: "updating", update: updateHoldView! };
 
   // A preflight that is merely under way matters only to a pool that wants to launch.
   const reconciling =
@@ -473,6 +477,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     holdSentence: hold?.reason ?? null,
     needsAction: action,
     reconciling,
+    updating: updateHoldView,
     withdrawal,
     now,
   });

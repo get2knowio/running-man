@@ -136,6 +136,8 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
   const attention = [
     ...(capacities.some((capacity) => capacity.hold?.kind) ? ['held'] : []),
     ...(updateSaid ? [updateWord(update)] : []),
+    // An update that ended well, or was cancelled, and whose host has no runner back: that is said too, beside any hold.
+    ...(update && !updateSaid && update.look ? ['no runner back after its update'] : []),
     ...(versionMark && !(updateSaid && host.worker.supported) ? [versionMark] : []),
     ...(host.offerings.length === 0 && host.inContact ? ['offers nothing'] : []),
     ...(host.lastCheck && !host.lastCheck.pass ? ['check failed'] : []),

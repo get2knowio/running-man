@@ -16,8 +16,8 @@ export const underWay = (update: HostUpdateView | null): update is HostUpdateVie
 /** One short phrase for the row: what the update is doing now. */
 export function updateWord(update: HostUpdateView): string {
   switch (update.state) {
-    case 'requested': return 'update asked'
-    case 'preparing': return update.phase === 'verifying' ? 'verifying' : 'fetching'
+    case 'requested': return update.again ? 'fetching again' : 'update asked'
+    case 'preparing': return update.again ? 'fetching again' : update.phase === 'verifying' ? 'verifying' : 'fetching'
     case 'waiting':
       if (update.contactLost) return 'update: contact lost'
       if (update.draining) return update.waitingFor.length > 0 ? `draining: ${jobsText(update.waitingFor.length)} left` : 'draining for update'
@@ -29,16 +29,29 @@ export function updateWord(update: HostUpdateView): string {
     case 'failed': return 'update failed'
     case 'rolled_back': return 'update put back'
     case 'cancelled': return 'update cancelled'
+    // A state a newer server knows and this page does not: said plainly, never left blank.
+    default: return 'update: see the host'
   }
 }
+
+/** A state this page does not know: the server is newer than the page that is open. */
+export const unknownState = (update: HostUpdateView): string =>
+  `${update.message ? `${update.message} ` : ''}This update to ${update.targetVersion} is in a state this page does not know (“${String(update.state)}”): the server is newer than the page you have open. Reload the page to see it.`
+
+/** Fetching it a second time, and why: said in place of the first-time sentence. */
+const AGAIN = (update: HostUpdateView): string =>
+  `The worker no longer has ${update.targetVersion} as it was fetched and verified (it started again, or what it had staged was removed on the machine), so it is told to fetch it once more.${
+    update.draining ? ' This host stays drained for the update meanwhile: it is empty, or its jobs are finishing, and filling it only to empty it again would cost a second drain. Cancel ends that at once.' : ''
+  }`
 
 /** The sentence for the opened host: what is happening, in full. */
 export function updateSentence(update: HostUpdateView, now: number): string {
   const to = update.targetVersion
   switch (update.state) {
     case 'requested':
-      return `Asked. The worker is told of it at its next contact.`
+      return update.again ? AGAIN(update) : `Asked. The worker is told of it at its next contact.`
     case 'preparing':
+      if (update.again && update.phase === null) return AGAIN(update)
       return update.phase === 'verifying'
         ? `Verifying ${to}: the worker checks what it fetched against the release's published checksums and against the checksum this server was built with.`
         : update.phase === 'fetching'
@@ -47,7 +60,8 @@ export function updateSentence(update: HostUpdateView, now: number): string {
     case 'waiting':
       if (update.draining) {
         // The server's doing, for this update only: said as what it is, with how long it has taken.
-        const head = `Draining for an update to ${to} — ${waitsFor(update)}, for ${ago(update.draining.since, now)} (since ${formatTime(update.draining.since)}).`
+        // Why it is not switching yet, where the server says so: the jobs, what the host cannot list, a worker that is not ready.
+        const head = `Draining for an update to ${to} — ${update.notYet ?? waitsFor(update)}, for ${ago(update.draining.since, now)} (since ${formatTime(update.draining.since)}).`
         return update.contactLost
           ? `${head} This host has not been in contact since ${formatTime(update.contactLost.since)}. If it stays away, the update is cancelled at ${formatTime(update.contactLost.cancelAt)} and the host is served as before when it returns.`
           : `${head} Nothing new is started on this host and a job in progress is left to finish, however long it takes. This is not your Drain: Resume, the target and what you asked for are untouched, and the host is served again as before afterwards.`
@@ -58,14 +72,15 @@ export function updateSentence(update: HostUpdateView, now: number): string {
       if (update.turn) {
         return `${to} is fetched and verified. This host goes on serving until ${update.turn.name} ${update.turn.restoring ? 'has a runner again after its update' : 'is back from its update'}: two hosts are never drained for an update at once.`
       }
-      return update.runners === 0
-        ? `${to} is fetched and verified. The worker installs it at its next contact.`
-        : `Waiting for ${runnersText(update.runners)} to finish. ${to} is fetched and verified, and this host goes on serving until it has no runner.`
+      if (update.runners > 0) return `Waiting for ${runnersText(update.runners)} to finish. ${to} is fetched and verified, and this host goes on serving until it has no runner.`
+      return update.notYet ? `${to} is fetched and verified. Not switching yet: ${update.notYet}.` : `${to} is fetched and verified. The worker installs it at its next contact.`
     case 'applying':
       return `${update.phase === 'installing' ? 'Installing' : 'Restarting on'} ${to}.${update.returnBy ? ` Expected back by ${formatTime(update.returnBy)}.` : ''} Nothing is started on this host until it is.`
     case 'not_returned':
       return update.message ?? `It was told to switch to ${to} and did not come back.`
     case 'done':
+      // Found on the version already (updated on the machine): the server's own sentence says so.
+      if (update.message) return `${update.message}${update.restoring ? RESUMING : ''}`
       return update.restoring
         ? `Updated from ${update.fromVersion} to ${to}. The drain for the update is over, and its runners are being started again as you had asked for them.`
         : `Updated from ${update.fromVersion} to ${to}.`
@@ -74,6 +89,8 @@ export function updateSentence(update: HostUpdateView, now: number): string {
       return `${update.message ?? 'The update failed.'}${update.draining || update.restoring ? RESUMING : ''}`
     case 'cancelled':
       return `${update.message ?? 'The update was cancelled. Nothing was installed.'}${update.restoring ? RESUMING : ''}`
+    default:
+      return unknownState(update)
   }
 }
 
