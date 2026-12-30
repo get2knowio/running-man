@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { imageUserText, reportsRunnerLimits, runnerLimitsText } from '../../../shared/resources'
+import { cpuHintsText, imageUserText, reportsRunnerLimits, runnerLimitsText } from '../../../shared/resources'
 import type { HostView, Snapshot } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
@@ -299,7 +299,7 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
                 <dt>Per runner</dt>
                 <dd>
                   {host.perRunner !== null
-                    ? runnerLimitsText(host.perRunner)
+                    ? [runnerLimitsText(host.perRunner), cpuHintsText(host.perRunner)].filter((part) => part !== null).join(' · ')
                     : reportsRunnerLimits(host.worker.version)
                       ? `not reported: the worker cannot read its own setting, and starts no runner until it can. Run running-man-worker status on the ${noun} to see why.`
                       : 'not reported by the worker (one before 0.5.1 never does)'}

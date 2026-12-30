@@ -33,6 +33,11 @@ const ADDED_OUTPUT = [
   // said or run on a Mac where engine runners were never turned on.
   /^  running-man-worker engine (sbx enable|sbx template|disable sbx|allow|blocked)\b/,
   /^  running-man-worker limit --offering <kind> /,
+  // CPU hints: the usage text's one new line, and, only where a CPU limit is set, what `resources`, `status` and
+  // `check` say of them. The "Per runner" line beside each is word for word what it was.
+  /^  running-man-worker resources --cpu-hints on\|off$/,
+  /^out\| (INFO  )?CPU hints: on \(\d+\)$/,
+  /^out\| CPU hints: on \(\d+\)\. Each runner's environment is given PYTEST_XDIST_AUTO_NUM_WORKERS=\d+; a job's own `env:` wins\. Turn them off with `running-man-worker resources --cpu-hints off`\.$/,
 ];
 /**
  * Lines 0.8.0 says differently on purpose (009 FR-023): the usage text no longer shows the pairing

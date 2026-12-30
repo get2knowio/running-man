@@ -8,6 +8,7 @@ import type { UpdateInstruction } from "./update";
 import { parseActivity, type ActivityReport, type ParsedActivity } from "./activity";
 import { isSlotCount } from "./capacity";
 import type { Isolation } from "./isolation";
+import { ceilingOf } from "./offerings";
 import { parseRunnerLimits, type RunnerLimits } from "./resources";
 import { MAX_MEASURED_KEYS } from "./separation";
 import { parseFacts, type Facts, type Reason } from "./verification";
@@ -171,6 +172,8 @@ export interface EngineReport {
    * What the Mac's owner has the engine give each runner, and whether runners are
    * hardened. Shown, never decided on. Left out by a worker before 0.5.1, and by one
    * that cannot read its own setting; a server before 0.5.1 ignores it.
+   * Its `cpuHints` is optional and additive: sent only with a CPU limit, by a worker that has CPU
+   * hints; a server from before them picks the other four fields by name and drops it.
    */
   perRunner?: RunnerLimits;
 }
@@ -323,7 +326,10 @@ export function parseOfferingReport(input: unknown): ParsedOffering | null {
       if (typeof entry === "string") evidence[key.slice(0, 60)] = entry.slice(0, 300);
     }
   }
-  return { os, arch, method, max: value.max === undefined ? null : (value.max as number), measuredAgoMs: ago(value.measuredAgoMs), evidence };
+  // A kind with a ceiling of its own is never read as allowing more, whatever a host reports.
+  const ceiling = ceilingOf(`${os}/${arch}/${method}`);
+  const max = value.max === undefined ? null : ceiling === null ? (value.max as number) : Math.min(value.max as number, ceiling);
+  return { os, arch, method, max, measuredAgoMs: ago(value.measuredAgoMs), evidence };
 }
 
 function parseResources(input: unknown): ResourceReport | null {

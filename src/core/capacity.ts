@@ -35,7 +35,7 @@ import { isSettled, launchGate } from "./reconcile";
 import { AppError, securityEvent, type Core } from "./context";
 import { cancelUnlaunched, endRunner, placeOf, repoName, requestCleanup, retireRegistration, yieldToJob } from "./lifecycle";
 import { errorMessage } from "./log";
-import { effectiveOf, hostArch, hostMaximum, isLaunchable, offeringState, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
+import { effectiveOf, hostArch, hostMaximum, isLaunchable, makesRoomForTest, offeringState, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { launchRunner } from "./start";
 import { updateHold } from "./update";
 import { placeDeferred } from "./listing";
@@ -473,7 +473,7 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
       // An offering the host no longer reports is emptied as a drained one is (FR-018).
       drainRequested: capacity.drainRequestedAt !== null || !launchable || updating,
       target: capacity.target,
-      localMax: shares.get(key) ?? 0,
+      localMax: makesRoomForTest(state) ? 0 : (shares.get(key) ?? 0),
       hostInContact: inContact,
       // An engine that is away holds the offerings that are started with it, and no other.
       engineOk: usesEngine(key) ? engineOk : null,

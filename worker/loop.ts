@@ -31,7 +31,7 @@ import { WAKE_EVERY_MS } from "../shared/recovery";
 import { evaluateEngine, type Facts } from "../shared/verification";
 import { offeringKey, parseOffering, type OfferingArch } from "../shared/offerings";
 import { isolationSentences, type Isolation } from "../shared/isolation";
-import { DEFAULT_RUNNER_LIMITS, type RunnerLimits } from "../shared/resources";
+import { DEFAULT_RUNNER_LIMITS, withCpuHints, type RunnerLimits } from "../shared/resources";
 import { createBackoff } from "./backoff";
 import { WorkerApiError, type WorkerClient } from "./client";
 import { createDocker } from "./docker";
@@ -322,7 +322,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const current = await readResources();
     if (current.problem && current.problem !== resourcesProblem) log(`Warning: ${current.problem}`);
     resourcesProblem = current.problem;
-    return current.problem ? {} : { perRunner: current.limits };
+    return current.problem ? {} : { perRunner: withCpuHints(current.limits) };
   }
 
   /**
@@ -510,6 +510,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       claimed = await client.claim(start.id, { sessionId: deps.sessionId, launchId: start.launchId, verification: facts });
     } catch (error) {
       say(`Claim refused: ${message(error)}`);
+      // What was made ready for a claim that was refused has no job and never will: where it would outlive this
+      // process it is taken down now, so that it does not hold one of the machine's places until someone looks.
+      if (method.ready && method.outlives && placed !== null) self.released = (await removeContainers(start.id, method)).removed;
       return;
     }
     const { jitConfig } = claimed;
@@ -579,6 +582,12 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
 
     const finished = await running;
+    if (finished.left && !self.stopRequested) {
+      // The worker is stopping and this runner goes on without it: nothing has ended, so nothing is said or removed.
+      // (One that was asked to stop is not left: it is reported and removed below, as a container is.)
+      say("Left running: the worker is stopping, and its next start finds this runner again.");
+      return;
+    }
     self.containerRunning = false;
     if (!containerId && finished.neverStarted !== null && !self.stopRequested) {
       const reason = secrets.scrub(finished.neverStarted);
@@ -587,7 +596,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     } else {
       // A container too short-lived to be seen did still start.
       if (!containerId) await report(start.id, { type: "container_started", containerId: start.name });
-      say(`Runner exited with code ${finished.exitCode}.`);
+      say(finished.exitCode === null ? "Runner ended." : `Runner exited with code ${finished.exitCode}.`);
       await report(start.id, { type: "container_exited", exitCode: finished.exitCode }, self.keptExit);
     }
     await cleanUp(start.id, start.name, self);
@@ -667,6 +676,10 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         // that restarts ends every wait. Ask until it says which it is.
         const listed = await method.list(runnerId);
         if (listed !== null && !listed.some((c) => c.state === "running")) break;
+        if (signal.aborted && !self.stopRequested && method.outlives) {
+          log(`${runnerId}: Left running: the worker is stopping, and its next start finds this runner again.`);
+          return;
+        }
         if (self.stopRequested || signal.aborted) {
           // Ctrl-C in a terminal ends the wait too. The runner is still removed and reported first.
           if ((await removeContainers(runnerId)).removed) {
@@ -891,6 +904,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       const verification = measurement.facts;
       lastImages.set(method, { ref: imageRef, id: verification.image.id, at: now(), offering });
       await method.checked?.(imageRef, measurement);
+      // A method may ask that what its check just measured is said with its offering at the next report, not when
+      // the engine is next due. No other method's messages change by it.
+      if (method.reportsAfterCheck && verification.measured !== undefined) engineMeasuredAt = null;
       if (isolation) {
         if (isolation.result !== isolationSaid) log(`${isolationSentences(machine)[isolation.result]} (${isolation.observed})`);
         isolationSaid = isolation.result;
@@ -1212,8 +1228,13 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
 
     if (launches.size > 0) {
-      log("Stopping: removing the active runner containers first.");
-      await stopAll();
+      // A runner that goes on without the worker (its method `outlives`) is left to the next start; the rest end with this process.
+      const remaining = [...launches.values()];
+      // (One that was asked to stop is not left either: its launch reports and removes it itself, above.)
+      const leaves = (current: Launch) => current.method.outlives === true && current.containerRunning;
+      if (remaining.some((current) => !leaves(current))) log("Stopping: removing the active runner containers first.");
+      for (const current of remaining) if (!leaves(current)) await stop(current);
+      await Promise.all(remaining.map((current) => current.done));
     }
   } finally {
     clearInterval(watchingSleep);

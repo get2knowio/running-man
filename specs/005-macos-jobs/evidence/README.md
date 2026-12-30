@@ -1,6 +1,6 @@
 # Validation Evidence: macOS Jobs — One More Offering of a Host
 
-> **Revised on 2026-12-29 onto hosts and offerings.** **Nothing here has been observed on a real Mac.** The feature is designed, not built. Every row reads **LIVE VALIDATION PENDING** (or **PENDING** for the evaluation). No row may be changed to a date without the saved, redacted evidence named beside it.
+> **Revised on 2026-12-29 onto hosts and offerings.** **Nothing here has been observed on a real Mac.** The `tart-vm` method is built and tested against a scripted stand-in for `tart` only (increment B, 2026-12-30); it has not run on a Mac. Every row reads **LIVE VALIDATION PENDING** (or **PENDING** for the evaluation). No row may be changed to a date without the saved, redacted evidence named beside it.
 
 ## 1. The evaluation ([quickstart.md](../quickstart.md) section A)
 
@@ -8,11 +8,11 @@
 | --- | --- |
 | [tart-evaluation.md](./tart-evaluation.md) — A-01 to A-14 | **REPORTED by the operator on 2026-12-29; not verified by us.** A-11 (sleep) not measured |
 | A-03, second half — licences of what the base image contains | **OPEN — the owner's** |
-| A-15 — the GO / NO-GO decision | **OPEN — the owner's. Decision: none.** |
+| A-15 — the GO / NO-GO decision | **GO** — the owner's words, 2026-12-30: "go on building the Tart kind" |
 | A-16 — a real job, runner detached in the guest | **REPORTED by the operator on 2026-12-29; not verified by us** |
 | A-17 — a guest and its job across a worker restart | **REPORTED by the operator on 2026-12-29; not verified by us** |
 
-Until A-15 reads **GO**, no launcher is built. Values in the design that come from this record are marked as reported, never as measured by us.
+A-15 reads **GO**, so the launcher was built (increment B); the by-hand checklist for it is [acceptance-tart-mac.md](./acceptance-tart-mac.md), every row pending. Values in the design that come from this record are marked as reported, never as measured by us.
 
 ## 2. Live acceptance ([quickstart.md](../quickstart.md) section C)
 

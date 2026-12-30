@@ -100,6 +100,18 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.11.1
+
+Pull the new image and start it; there is no migration, and going back is
+starting the earlier version on the same data. Then update each worker
+(`running-man-worker update --to 0.11.1`): the change is in the worker. A
+runner started with a CPU limit is now told how many CPUs it has through
+`PYTEST_XDIST_AUTO_NUM_WORKERS`, so `pytest -n auto` starts that many workers
+and not one per CPU of the container engine. It is on wherever a host has a CPU
+limit; `running-man-worker resources --cpu-hints off` turns it off on a host.
+Turn it on again before going back to an older worker, which does not know the
+setting. See [Jobs that count CPUs](../mac-worker.md).
+
 ### Upgrading to 0.11.0
 
 Pull the new image and start it; there is no migration, and going back is

@@ -73,10 +73,19 @@ export interface RunInput {
 }
 
 export interface RunOutcome {
-  /** What the runner ended with. */
-  exitCode: number;
+  /**
+   * What the runner ended with. Null: not known — a method whose runner's end is not an exit status of anything
+   * on this machine (a guest that shut itself down) says so, and what the job did is then GitHub's alone to say.
+   */
+  exitCode: number | null;
   /** Set when nothing was ever started, with why. The loop takes the launch secret out of it before it is said anywhere. */
   neverStarted: string | null;
+  /**
+   * Only from a method that `outlives` the worker, and only while the worker is stopping: the runner has NOT
+   * ended — it goes on without this process. Nothing is reported of it and nothing of it is removed; the next
+   * process finds it with `list` and waits for it.
+   */
+  left?: true;
 }
 
 export interface LaunchMethod {
@@ -86,6 +95,14 @@ export interface LaunchMethod {
    * method is up (009), so a method whose job could not outlive the worker loses nothing by it.
    */
   readonly method: string;
+  /**
+   * Its started runners go on when the worker is stopped (a virtual machine in a session of its own): the loop
+   * then leaves them, instead of removing them as it removes a container whose `docker run` ends with it, and
+   * the next process finds them with `list`. A launch that has not started its runner yet is still taken away.
+   */
+  readonly outlives?: boolean;
+  /** Whether what a check of this method measured is said with its offering at the very next report (005: a hold cleared on the Mac shows at once). */
+  readonly reportsAfterCheck?: boolean;
   /** Whether it starts this offering on this machine at all. */
   runs(offering: Offering): boolean;
   /**

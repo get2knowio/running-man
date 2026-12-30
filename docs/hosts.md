@@ -309,9 +309,12 @@ operating system the job sees, the architecture, and how the runner is run) is
 measured by the worker on the machine, and each has its own card inside the
 host's card: its own number to keep ready, Start, Drain and Resume, its own
 state and its own reason when it is held. A Linux host has one kind; an
-Apple Silicon Mac can have two, its containers and its engine runners (below,
-and [engine-runners.md](./engine-runners.md)). The rules here hold for any
-number of kinds, and are tested with a stand-in second kind as well.
+Apple Silicon Mac can have up to three: its containers, its engine runners
+(below, and [engine-runners.md](./engine-runners.md)) and, once its owner
+turns them on, macOS jobs in virtual machines
+([macos-jobs.md](./macos-jobs.md) — built, and not yet run on a real Mac).
+The rules here hold for any number of kinds, and are tested with a stand-in
+second kind as well.
 
 - **One maximum, shared.** The host's maximum (`running-man-worker limit <n>`)
   bounds all its kinds together: the numbers you ask for may not add up to more.
@@ -323,8 +326,11 @@ number of kinds, and are tested with a stand-in second kind as well.
   below one. If even one each is too many, the kinds are served in the order
   you first set them and the rest wait, saying that the host "allows N in all,
   and its other offerings have the rest". Raising the maximum raises nothing.
-- **A kind may have a maximum of its own**, reported by the host (a licence
-  limit on virtual machines, say). It caps that kind only.
+- **A kind may have a maximum of its own**, reported by the host and set
+  there with `running-man-worker limit --offering <kind> <n>` — one command
+  for every kind, each with its own ceiling (macOS guests: 0 to 2, because
+  macOS itself runs no more; `running-man-worker limit --offering
+  macos/arm64/tart-vm <n>`). It caps that kind only.
 - **Drain and Resume on one kind** leave the others serving. **Drain this
   host** drains them all; **Resume this host** resumes those you had started
   and that can be started now.

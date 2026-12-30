@@ -350,7 +350,19 @@ running-man-worker resources                          # show the limits
 running-man-worker resources --cpus 4 --memory 8g     # for each runner
 running-man-worker resources --pids 8192
 running-man-worker resources --clear                  # no CPU or memory limit, 4096 processes
+running-man-worker resources --cpu-hints off          # or on: see below
 ```
+
+**A CPU limit changes what a job may use, not what the system says it has.**
+`nproc` and CPU affinity say the limit; `/proc/cpuinfo`, Python's
+`os.cpu_count()` and `psutil.cpu_count()` still count every CPU of the machine.
+So a runner with a CPU limit is also given that number as
+`PYTEST_XDIST_AUTO_NUM_WORKERS`, which `pytest -n auto` reads before it counts
+anything. A workflow's own `env:` wins; `resources --cpu-hints off` turns it
+off on this host; `resources`, `status` and `check` say `CPU hints: on (4)` or
+`off`. What is on the list and what is not, why, and what a workflow can do for
+any other tool (`make -j"$(nproc)"`):
+[jobs that count CPUs](./mac-worker.md#jobs-that-count-cpus).
 
 **With hardening on, `sudo` does not work in a job.** A Linux host's first
 worker is 0.6.0, so this is how it starts. Use an image that already contains
@@ -429,6 +441,7 @@ CPU, has no AVX2: use the [baseline build](#1-get-the-worker).
 | `running-man-worker limit [<1-8>]` | Shows or sets this host's maximum |
 | `running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]` | Shows or sets what each runner on this host is given |
 | `running-man-worker resources --clear` | Removes the CPU and memory limits |
+| `running-man-worker resources --cpu-hints on\|off` | Whether a runner with a CPU limit is told the number in `PYTEST_XDIST_AUTO_NUM_WORKERS` (on by default) |
 | `running-man-worker hardening [on\|off]` | Shows or sets whether runners are hardened (on by default) |
 | `running-man-worker activity [--json]` | Prints the CPU, memory and engine disk this machine would report, and how each was measured ([activity.md](./activity.md)); sends nothing |
 | `running-man-worker cleanup [--yes]` | Lists and removes containers and networks marked as Running Man's |

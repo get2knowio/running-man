@@ -253,6 +253,12 @@ export interface OfferingView {
    * Absent for a container offering, which is what tells the two apart.
    */
   engine?: EngineView;
+  /**
+   * A kind whose runner is a virtual machine of another system made for one job (005, macOS guests): what holds
+   * it, in the same shape as an engine kind's hold, and what the host measured of it as a few plain lines —
+   * no path and no name of the owner's.
+   */
+  guest?: { hold: EngineView["hold"]; lines: string[] };
 }
 
 /** One extra label of a host, with the other hosts that carry it. */

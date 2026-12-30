@@ -245,7 +245,7 @@ describe("upgrading from 0.4.0 to the cloud switch (006)", () => {
     expect(Object.keys((await res.json()) as object)).toContain("command");
     expect((await reconcileMac(h, TOKEN, { running: [ID] })).decisions).toMatchObject([{ runnerId: ID, action: "keep" }]);
     const shown = await view(h);
-    expect(shown.versions).toEqual({ server: "0.11.0" });
+    expect(shown.versions).toEqual({ server: "0.11.1" });
     expect(shown.host!.worker).toMatchObject({ version: "0.4.0", supported: true });
   });
 });
@@ -586,12 +586,12 @@ describe("upgrading from 0.7.0 to one-command host setup (009, 0.8.0)", () => {
     const res = await h.worker("/poll", poll070, host!.token);
     expect(res.status).toBe(200);
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
-    expect(shown.versions).toEqual({ server: "0.11.0" });
+    expect(shown.versions).toEqual({ server: "0.11.1" });
     expect(shown.hosts[0]!.worker).toMatchObject({ version: "0.7.0", supported: true, match: false });
     // The two requests 0.8.0 adds take the credential that was issued before it.
     const hello = await ask(h, "GET", "/worker/v1/hello", host!.token);
     expect(hello.status).toBe(200);
-    expect(await hello.json()).toMatchObject({ serverVersion: "0.11.0", hostId: host!.hostId, name: "host-a" });
+    expect(await hello.json()).toMatchObject({ serverVersion: "0.11.1", hostId: host!.hostId, name: "host-a" });
     expect(await (await ask(h, "POST", "/worker/v1/leave", host!.token, { action: "drain" })).json()).toEqual({ runners: 0, busy: [] });
     // Draining for a removal is the drain the dashboard has: it is undone there, and the host is still paired.
     expect(((await h.json(h.operator("GET", "/api/state"))) as Snapshot).hosts).toHaveLength(1);
@@ -646,7 +646,7 @@ describe("upgrading from 0.8.0 to 0.8.1: a patch", () => {
     const rows = () => JSON.stringify([h.db.query("SELECT * FROM targets").all(), h.db.query("SELECT * FROM target_repositories").all()]);
     const before = rows();
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
-    expect(shown.versions).toEqual({ server: "0.11.0" });
+    expect(shown.versions).toEqual({ server: "0.11.1" });
     expect(shown.targets.map((target) => [target.account, target.through?.account])).toEqual([[OLD_REPO.fullName.split("/")[0]!, ORG]]);
     expect(rows()).toBe(before);
   });
@@ -718,7 +718,7 @@ describe("upgrading from 0.8.1 to 0.8.2: a patch", () => {
 
       // The server of this release starts on that database.
       const next = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
-      expect(((await next.json(next.operator("GET", "/api/state"))) as Snapshot).versions).toEqual({ server: "0.11.0" });
+      expect(((await next.json(next.operator("GET", "/api/state"))) as Snapshot).versions).toEqual({ server: "0.11.1" });
       for (let tick = 0; tick < 12; tick++) {
         next.clock.advance(15_000);
         await next.reconciler.tick();
