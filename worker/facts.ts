@@ -46,7 +46,13 @@ const textOrNull = (value: unknown): string | null => (typeof value === "string"
 
 type Errors = Facts["errors"];
 
-export async function measureEngine(docker: Docker, env: MeasureOptions["env"], errors: Errors): Promise<Facts["engine"]> {
+/** `seen` is given the engine's whole answer, when it answered, for what is read from it besides (worker/activity.ts). */
+export async function measureEngine(
+  docker: Docker,
+  env: MeasureOptions["env"],
+  errors: Errors,
+  seen?: (info: Record<string, unknown> | null, endpoint: string | null) => void
+): Promise<Facts["engine"]> {
   const engine: Facts["engine"] = {
     contextName: null,
     endpoint: null,
@@ -69,6 +75,7 @@ export async function measureEngine(docker: Docker, env: MeasureOptions["env"], 
 
   const info = await docker.info();
   const parsedInfo = info.exitCode === 0 ? parseJson(info.stdout) : null;
+  seen?.(parsedInfo, engine.endpoint);
   engine.osType = textOrNull(parsedInfo?.OSType);
   engine.architecture = textOrNull(parsedInfo?.Architecture);
   engine.serverVersion = textOrNull(parsedInfo?.ServerVersion);

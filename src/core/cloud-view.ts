@@ -32,6 +32,9 @@ import { SELF_HOSTED } from "../../shared/offerings";
 import { listCloudEvents } from "../db/cloud-events";
 import { getCloudSettings, listDestinations, type CloudSettings, type Destination } from "../db/cloud";
 import { notRoutedJobs, queuedJobs, type JobObservation } from "../db/jobs";
+import { listTargets } from "../db/targets";
+import { servedRepositories, type WatchedRepository } from "./counted";
+import { waitingSelfHosted } from "./demand";
 import { listMarks } from "../db/usage";
 import type { Core } from "./context";
 import { connectedRepo, heldLabels, hostsReached, lastKnownState, ownLabelSetsOf, stateFrom } from "./cloud-switch";
@@ -136,7 +139,7 @@ export function poolAvailability(pool: PoolFacts): Pick<Availability, "ownCanTak
   };
 }
 
-function jobView(core: Core, pool: PoolFacts, job: JobObservation, destinations: readonly Destination[], now: number): JobView {
+function jobView(core: Core, pool: PoolFacts, job: JobObservation, destinations: readonly Destination[], now: number, repository: string): JobView {
   // As things stand now: which hosts carry every label the job names, and whether each can take it.
   const sets = ownLabelSetsOf(core).filter((set) => job.labels.length > 0 && containsLabels(set.labels, job.labels));
   const eligible = pool.hosts
@@ -148,6 +151,7 @@ function jobView(core: Core, pool: PoolFacts, job: JobObservation, destinations:
   const destination = destinations.some((entry) => sameLabelSet(entry.labels, job.labels));
   return {
     jobId: job.jobId,
+    repository,
     labels: job.labels,
     askedFor: job.askedFor,
     askedForName: job.askedFor.startsWith("dst:") ? (destinations.find((entry) => `dst:${entry.id}` === job.askedFor)?.name ?? null) : null,
@@ -169,7 +173,12 @@ interface Parts {
   unserved: JobView[];
   notRouted: JobView[];
   warnings: CloudWarning[];
+  /** Every repository served, and those of them that are being looked at: only theirs are jobs waiting now. */
+  everyServed: WatchedRepository[];
+  served: WatchedRepository[];
 }
+
+const NOT_ROUTED_SHOWN = 20;
 
 function assemble(core: Core, pool: PoolFacts): Parts {
   const now = core.clock.now();
@@ -177,18 +186,30 @@ function assemble(core: Core, pool: PoolFacts): Parts {
   const destinations = listDestinations(core.db);
   const state = stateView(core, settings, destinations, now);
   const known = lastKnownState(core, settings);
-  const repo = connectedRepo(core);
-  const queued = repo ? queuedJobs(core.db, repo.id) : [];
+  // Every repository served, not one of them (014 increment B): each job says which it belongs to.
+  // Of those being looked at: what was last seen of any other says nothing about now, and is not shown as waiting.
+  const everyServed = servedRepositories(core);
+  const served = everyServed.filter((entry) => entry.notLookedAt === null);
+  const nameOf = new Map(served.map((entry) => [entry.repoId, entry.fullName]));
+  const oldestFirst = (a: JobObservation, b: JobObservation) => a.createdAt - b.createdAt || a.jobId - b.jobId;
+  const queued = served.flatMap((entry) => queuedJobs(core.db, entry.repoId)).sort(oldestFirst);
+  const view = (job: JobObservation) => jobView(core, pool, job, destinations, now, nameOf.get(job.repoId) ?? "");
   const waitingOwn = queued.filter((job) => job.askedFor === "own");
   const availability: Availability = {
     ...poolAvailability(pool),
     waiting: waitingOwn.length,
     oldestWaitingSince: waitingOwn[0]?.createdAt ?? null,
   };
-  const unserved = queued.filter((job) => now - job.createdAt > UNSERVED_AFTER_MS).map((job) => jobView(core, pool, job, destinations, now));
-  // Since the state last changed: what the switch did not hand out.
-  const notRouted = repo ? notRoutedJobs(core.db, repo.id, settings.stateSince ?? 0).map((job) => jobView(core, pool, job, destinations, now)) : [];
-  const canAct = settings.readingAccess === "write";
+  const unserved = queued.filter((job) => now - job.createdAt > UNSERVED_AFTER_MS).map(view);
+  // Since the state last changed: what the switch did not hand out. Told only where the switch is read (the first repository).
+  const notRouted = served
+    .flatMap((entry) => notRoutedJobs(core.db, entry.repoId, settings.stateSince ?? 0, NOT_ROUTED_SHOWN))
+    .sort((a, b) => -oldestFirst(a, b))
+    .slice(0, NOT_ROUTED_SHOWN)
+    .map(view);
+  const several = served.length > 1;
+  // The switch is one variable of the first repository: with that repository not connected nothing can act, whatever was last read of its access.
+  const canAct = settings.readingAccess === "write" && connectedRepo(core) !== null;
   const notOwn = known !== null && known.kind !== "own";
   const warnings: CloudWarning[] = [];
 
@@ -209,12 +230,17 @@ function assemble(core: Core, pool: PoolFacts): Parts {
         name: destinations.find((entry) => entry.id === known.destinationId)?.name ?? "",
         waitedMs: Math.max(...stuck.map((job) => job.waitedMs)),
         jobs: stuck.length,
+        ...(several ? { repositories: [...new Set(stuck.map((job) => job.repository))] } : {}),
       });
     }
   }
   // Only when there is somewhere else to send them: without a destination the hint would offer nothing.
+  // And only of the repository the switch acts on: a destination would not take another repository's new jobs,
+  // because the switch cannot send them there yet. Those jobs are listed with their repository all the same.
   if (known?.kind === "own" && destinations.length > 0) {
-    const oldest = waitingOwn[0] ? now - waitingOwn[0].createdAt : null;
+    const first = served.find((entry) => entry.first);
+    const mine = waitingOwn.find((job) => job.repoId === first?.repoId);
+    const oldest = mine ? now - mine.createdAt : null;
     if (oldest !== null && oldest > NOT_PICKING_UP_AFTER_MS) warnings.push({ code: "cloud_would_help", reason: "own_job_waiting", waitedMs: oldest });
     else if (!availability.ownCanTakeWork) warnings.push({ code: "cloud_would_help", reason: "own_cannot_take_work", waitedMs: oldest });
   }
@@ -229,11 +255,26 @@ function assemble(core: Core, pool: PoolFacts): Parts {
   const marks = listMarks(core.db, periodOf(now));
   const acted = new Set(marks.filter((mark) => mark.mark === "action").map((mark) => mark.budget));
   const name = (budget: string) => (budget === "total" ? null : (listDestinations(core.db, { includeRemoved: true }).find((entry) => entry.id === budget)?.name ?? null));
-  for (const budget of budgetsNow(core).budgets) {
+  const standing = budgetsNow(core);
+  // A hold is something the budget action waits for: said only where there is such an action to wait, which is when
+  // budgets switch back, new jobs are not on own runners, and the budget is one that would act in this state.
+  const wouldAct = (budget: string) => settings.budgetAction === "switch_back" && notOwn && (budget === "total" || (known.kind === "destination" && known.destinationId === budget));
+  for (const budget of standing.budgets) {
     if (budget.figureMicros === null || budget.basis === "unknown") continue;
     const basis = budget.basis;
     if (budget.reached) {
-      warnings.push({ code: "over_budget", budget: budget.budget, name: name(budget.budget), figureMicros: budget.figureMicros, budgetMicros: budget.budgetMicros, basis, acted: acted.has(budget.budget), canAct });
+      const hold = acted.has(budget.budget) || !wouldAct(budget.budget) ? undefined : standing.holds.get(budget.budget);
+      warnings.push({
+        code: "over_budget",
+        budget: budget.budget,
+        name: name(budget.budget),
+        figureMicros: budget.figureMicros,
+        budgetMicros: budget.budgetMicros,
+        basis,
+        acted: acted.has(budget.budget),
+        canAct,
+        ...(hold ? { sinceCounting: hold.since, heldExcessMicros: hold.excessMicros, heldUntilMicros: hold.untilMicros, ...(hold.settled ? {} : { holdSettling: true as const }) } : {}),
+      });
       continue;
     }
     const crossed = settings.thresholds.filter((threshold) => budget.figureMicros! * 100 >= threshold * budget.budgetMicros).at(-1);
@@ -241,9 +282,31 @@ function assemble(core: Core, pool: PoolFacts): Parts {
       warnings.push({ code: "threshold", budget: budget.budget, name: name(budget.budget), threshold: crossed, figureMicros: budget.figureMicros, budgetMicros: budget.budgetMicros, basis });
     }
   }
-  if (settings.observerBehindSince !== null) warnings.push({ code: "observation_behind", since: settings.observerBehindSince });
+  const behind = served.filter((entry) => entry.behindSince !== null);
+  if (behind.length) {
+    warnings.push({
+      code: "observation_behind",
+      since: Math.min(...behind.map((entry) => entry.behindSince!)),
+      ...(several ? { repositories: behind.map((entry) => entry.fullName) } : {}),
+    });
+  }
+  const unwatched = everyServed.filter((entry) => entry.notLookedAt !== null);
+  if (unwatched.length) warnings.push({ code: "not_looked_at", repositories: unwatched.map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt! })) });
 
-  return { settings, destinations, state, known, availability, unserved, notRouted, warnings };
+  return { settings, destinations, state, known, availability, unserved, notRouted, warnings, everyServed, served };
+}
+
+/** What each installation that reaches a served repository has asked of GitHub in the last hour. Asks nothing. */
+function installationRequests(core: Core): CloudView["observation"]["installations"] {
+  const first = core.credentials.installationId();
+  const seen = new Map<number, string>();
+  for (const target of listTargets(core.db)) if (!seen.has(target.installationId)) seen.set(target.installationId, target.installedOn || target.account);
+  if (first !== null && !seen.has(first)) seen.set(first, core.credentials.status().owner ?? "");
+  return [...seen].map(([id, account]) => ({
+    account,
+    requestsThisHour: id === first ? core.requests.used() : (core.targets.budgets.get(id)?.used() ?? 0),
+    requestsLimit: REQUESTS_PER_HOUR,
+  }));
 }
 
 const destinationName = (destinations: readonly Destination[], target: string) => (target === "own" ? null : (destinations.find((entry) => entry.id === target)?.name ?? null));
@@ -306,11 +369,15 @@ export function buildCloudView(core: Core, pool: PoolFacts): CloudView {
     destinations: destinations.map((destination) => destinationView(destination, parts.known)),
     unservedJobs: parts.unserved,
     notRouted: parts.notRouted,
+    waitingByRepository: parts.served.map((entry) => ({ repository: entry.fullName, waiting: waitingSelfHosted(core, entry.repoId) })),
+    notLookedAt: parts.everyServed.filter((entry) => entry.notLookedAt !== null).map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt! })),
     observation: {
       completeSince: settings.observerCompleteSince,
       behindSince: settings.observerBehindSince,
       requestsThisHour: core.requests.used(),
       requestsLimit: REQUESTS_PER_HOUR,
+      repositories: parts.served.map((entry) => ({ repository: entry.fullName, completeSince: entry.completeSince, behindSince: entry.behindSince })),
+      installations: installationRequests(core),
     },
     budget: {
       totalMicros: settings.budgetTotalMicros,

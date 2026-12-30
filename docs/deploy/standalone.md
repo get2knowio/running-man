@@ -100,6 +100,28 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.9.1
+
+Pull the new image and start it. There is no migration; going back to 0.9.0 is
+starting it again on the same data. Workers need no update. The month's spend
+figure can rise, because every repository served is now counted; see the
+operator guide for what happens to budgets.
+
+### Upgrading to 0.9.0
+
+A minor release with a migration (10). **Copy `DATA_DIR` first**: stop the
+container, copy the directory, then pull the new image and start it. The
+migration adds three tables for the [activity record](../activity.md) and
+changes nothing else, but 0.8.x will not open the database afterwards — going
+back is restoring the copy. Workers need not be updated and may be before or
+after the server; a host on a worker older than 0.9.0 keeps working and reads
+"not reported" for CPU and memory until its worker is updated. The record adds
+about 1.2 MB to the database for ten hosts and does not grow with time. The
+dashboard gains the Activity panel, and the runners table says which
+repository a busy runner's job comes from.
+To check where the image was built:
+`gh attestation verify oci://ghcr.io/get2knowio/running-man:0.9.0 --repo get2knowio/running-man`.
+
 ### Upgrading to 0.8.3
 
 Pull the new image and start it. Only the web app changed (the wording of a

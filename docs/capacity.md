@@ -49,6 +49,15 @@ above it, and the worker refuses a start above it too. Lowering it lowers the
 saved capacity at once and removes idle runners; raising it never raises the
 capacity again.
 
+Where a host runs [more than one kind of runner](hosts.md#a-host-with-more-than-one-kind-of-runner),
+the maximum is the most of all kinds together: each kind's card shows its own
+share and the total, a capacity that would take the sum above it is refused,
+a kind you raise while another is still draining is accepted and its card says
+how many start as the draining runners finish (the host is never asked for
+more than its maximum, and no runner is ended to make room),
+and lowering the maximum lowers the kind you changed last first, never below
+one.
+
 It is a limit on the number of runners. What each of them is given (CPUs,
 memory, processes) is a separate setting on that host, unlimited until you set
 it: see [what each runner is given](mac-worker.md#what-each-runner-is-given)

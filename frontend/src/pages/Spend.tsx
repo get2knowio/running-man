@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import type { SpendView } from '../../../shared/cloud-view'
+import { countedText, incompleteLines } from '../components/cloudText'
 import { errorText } from '../api/client'
 import { cloudApi, isSpendView, type CloudApi } from '../api/cloud'
 import { formatTime } from '../components/format'
 import { BASIS, formatMoney } from '../components/money'
+import More from '../components/More'
 import SavingsCard from '../components/SavingsCard'
 import SpendTable from '../components/SpendTable'
 import Topbar from '../components/Topbar'
@@ -52,6 +54,11 @@ export default function Spend({ api = cloudApi }: { api?: CloudApi }) {
     setBusy(false)
   }
 
+  const counted = view?.counted ?? []
+  // Everything that keeps the total from being complete: what could not be counted, and destinations whose spend is unknown.
+  const unknown = view ? view.destinations.filter((entry) => view.total.unknownParts.includes(entry.id)).map((entry) => entry.name) : []
+  const notInIt = incompleteLines(view?.missing ?? [], unknown)
+  const incomplete = Boolean(view?.total.incomplete) || notInIt.length > 0
   const name = (budget: { budget: string; name: string | null }) => (budget.budget === 'total' ? 'Total' : budget.name ?? 'A removed destination')
 
   return (
@@ -75,7 +82,8 @@ export default function Spend({ api = cloudApi }: { api?: CloudApi }) {
                 <div>
                   <p className="eyebrow">{view.current ? 'This period, in UTC' : 'A past period, in UTC'}</p>
                   <h2 id="period-title" className="card-title">
-                    {periodName(view.period)}: {view.total.valueMicros === null ? 'unknown' : formatMoney(view.total.valueMicros)}
+                    {periodName(view.period)}: {view.total.valueMicros === null ? 'unknown' : `${incomplete ? 'at least ' : ''}${formatMoney(view.total.valueMicros)}`}
+                    {incomplete && view.total.valueMicros !== null && <> <span className="status status-warning">incomplete</span></>}
                   </h2>
                 </div>
                 <span className="status status-muted">US dollars</span>
@@ -86,8 +94,31 @@ export default function Spend({ api = cloudApi }: { api?: CloudApi }) {
                     ? 'No part of the total is known.'
                     : `Total across destinations: ${formatMoney(view.total.valueMicros)}.`}
                   {view.total.includesEstimate && ' Part of it is an estimate.'}
-                  {view.total.incomplete && ' It is incomplete: a destination whose spend is unknown is not in it.'}
+                  {incomplete && view.total.valueMicros !== null && ' It is incomplete: the real total is higher or cannot be told. What is not in it:'}
+                  {incomplete && view.total.valueMicros === null && ' It is incomplete. What is missing:'}
                 </p>
+                {notInIt.length > 0 && (
+                  <ul aria-label="Not in the total" className="message message-warning message-flush">
+                    {notInIt.map((line) => <li key={line}>{line}</li>)}
+                  </ul>
+                )}
+                {counted.length > 1 && (
+                  <More label={`What is counted: jobs of ${countedText(counted)}`}>
+                    <p>
+                      Estimates and own-runner figures count the jobs Running Man observed in every repository served, each from when it first looked at that repository and no earlier.
+                      {view.countingWidenedAt !== null && ` Every repository has been counted since ${formatTime(view.countingWidenedAt)}: before that, the estimate and the thresholds recorded were of one repository, so the figure rose then without more being spent.`}
+                    </p>
+                    <ul aria-label="Repositories counted">
+                      {counted.map((entry) => (
+                        <li key={entry.repository}>
+                          <span className="mono">{entry.repository}</span>{entry.served ? '' : ' (no longer served)'}: {entry.completeSince === null ? 'not looked at yet' : `counted since ${formatTime(entry.completeSince)}`}
+                          {entry.behindSince !== null && ` · behind since ${formatTime(entry.behindSince)}`}
+                        </li>
+                      ))}
+                    </ul>
+                    <p>GitHub’s own billing figures, where they are read, are still read for one account: the one that owns the first repository connected.</p>
+                  </More>
+                )}
                 <label className="field">
                   <span>Period</span>
                   <select className="input" value={view.period} onChange={(e) => setPeriod(e.target.value)}>
@@ -100,6 +131,13 @@ export default function Spend({ api = cloudApi }: { api?: CloudApi }) {
                       <li key={budget.budget}>
                         {name(budget)}: {budget.figureMicros === null ? 'unknown' : formatMoney(budget.figureMicros)} of {formatMoney(budget.budgetMicros)}
                         {budget.percent !== null && ` (${budget.percent}%)`} · {BASIS[budget.basis]}{budget.reached ? ' · reached' : ''}
+                        {budget.held && (
+                          <div>
+                            Its switch-back waits: {formatMoney(budget.held.excessMicros)} of this figure had been spent in the other repositories before every repository was counted
+                            {budget.held.settled ? ` (since ${formatTime(budget.held.since)})` : ' (still being worked out, while each repository is looked at for the first time)'}.
+                            {' '}It switches back when the figure reaches {formatMoney(budget.held.untilMicros)}, or at once if you change this budget.
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>

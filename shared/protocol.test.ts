@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { decodePairingToken, encodePairingToken, isSecureServerUrl, PAIRING_TOKEN_PREFIX, parsePollRequest , parseReconcileRequest, parseReconcileResult, parseRunnerEvent } from "./protocol";
+import { listCovers, listUsable, decodePairingToken, encodePairingToken, isSecureServerUrl, PAIRING_TOKEN_PREFIX, parsePollRequest , parseReconcileRequest, parseReconcileResult, parseRunnerEvent } from "./protocol";
 
 describe("pairing token", () => {
   test("round-trips url and code", () => {
@@ -59,6 +59,23 @@ describe("parsePollRequest", () => {
 
   test.each([[0], [9], [2.5], ["3"], [null]])("reads a local maximum of %p as not reported", (maxRunners) => {
     expect(parsePollRequest({ maxRunners })).toMatchObject({ maxRunners: null, maxRunnersInvalid: true });
+  });
+
+  test("a list that is whole for some launch methods names the others, and answers for its own only", () => {
+    const partial = parsePollRequest({ inventoryOk: false, unable: ["docker-container"], runners: [entry("rnr_a")] });
+    expect(partial.inventory).toEqual({ ok: false, unable: ["docker-container"], runners: [entry("rnr_a") as { runnerId: string; container: "running" }] });
+    expect(listUsable(partial.inventory)).toBe(true);
+    expect(listCovers(partial.inventory, "test-vm")).toBe(true);
+    expect(listCovers(partial.inventory, "docker-container")).toBe(false);
+    // Nothing named: as before, such a list answers for nothing.
+    const none = parsePollRequest({ inventoryOk: false, runners: [entry("rnr_a")] }).inventory;
+    expect([listUsable(none), listCovers(none, "test-vm"), none.unable]).toEqual([false, false, undefined]);
+    // A whole list answers for every method, whatever else is said.
+    expect(listCovers(parsePollRequest({ inventoryOk: true, runners: [] }).inventory, "docker-container")).toBe(true);
+    // Names that are not method names, or a garbled list of runners, name nothing.
+    expect(parsePollRequest({ inventoryOk: false, unable: ["Docker Container!"], runners: [] }).inventory.unable).toBeUndefined();
+    expect(parsePollRequest({ inventoryOk: false, unable: "docker-container", runners: [] }).inventory.unable).toBeUndefined();
+    expect(listUsable(parsePollRequest({ inventoryOk: false, unable: ["docker-container"], runners: [{ nonsense: 1 }] }).inventory)).toBe(false);
   });
 
   test("an inventory that was cut short or garbled confirms nothing", () => {

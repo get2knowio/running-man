@@ -6,10 +6,23 @@ import { hashSecret } from "../../src/secrets";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { parsePollRequest } from "../../shared/protocol";
 import type { Snapshot } from "../../shared/snapshot";
+import type { ActivityView } from "../../shared/activity";
 import { add, move, OCTO, organization, primaryBesideGroup, registered, rowOf, rows, SECOND, shown as shownTargets, THIRD } from "../group-move-support";
 import { database061, mismatched, OLD_REPO, ORG } from "../mismatch-support";
 import { fleet } from "../targets-support";
 import { createHarness, LINUX_ARM64, pairHosts, pollMac, reconcileMac, record, report, setCapacity, standInOf, view } from "../support";
+
+/**
+ * What 0.9.0 added (migration 10, specs/012-activity-graphs): three tables of its own and their indexes. The releases
+ * from 0.7.0 to 0.8.2 had no migration, and the suites below said so by opening the database each left with this
+ * release and finding it unchanged. With migration 10 that reads: unchanged in everything those releases have.
+ */
+const SINCE_0_9_0 = new Set(["activity_fleet", "activity_points", "activity_points_by_age", "host_activity"]);
+const layoutBefore090 = (db: Database) =>
+  db
+    .query<{ type: string; name: string; tbl_name: string; sql: string | null }, []>("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
+    .all()
+    .filter((row) => !SINCE_0_9_0.has(row.tbl_name));
 
 const TOKEN = "token-issued-by-002";
 const ID = "rnr_from002";
@@ -229,7 +242,7 @@ describe("upgrading from 0.4.0 to the cloud switch (006)", () => {
     expect(Object.keys((await res.json()) as object)).toContain("command");
     expect((await reconcileMac(h, TOKEN, { running: [ID] })).decisions).toMatchObject([{ runnerId: ID, action: "keep" }]);
     const shown = await view(h);
-    expect(shown.versions).toEqual({ server: "0.8.3" });
+    expect(shown.versions).toEqual({ server: "0.9.1" });
     expect(shown.host!.worker).toMatchObject({ version: "0.4.0", supported: true });
   });
 });
@@ -545,8 +558,8 @@ describe("upgrading from 0.7.0 to one-command host setup (009, 0.8.0)", () => {
     h.app.request(path, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
   test("there is no migration: the database 0.7.0 left is opened as it is, and 0.7.0 opens it again", () => {
-    // 0.7.0 left the database at migration 9, and that is still the last one.
-    expect(SCHEMA_VERSION).toBe(9);
+    // 0.7.0 left the database at migration 9, which stayed the last one until 0.9.0 added the tenth.
+    expect(SCHEMA_VERSION).toBe(10);
     const db = new Database(":memory:");
     db.run("PRAGMA foreign_keys=ON");
     migrate(db, 9);
@@ -554,12 +567,13 @@ describe("upgrading from 0.7.0 to one-command host setup (009, 0.8.0)", () => {
       "INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, token_hash, paired_at, paired_by) VALUES ('host_1', 'rack', ?, 'NUC', 'x86', '24.04', 'x64', '0.7.0', ?, 1, 'alice')",
       ["c".repeat(64), hashSecret(TOKEN)]
     );
-    const everything = () => JSON.stringify([db.query("PRAGMA user_version").get(), db.query("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all(), db.query("SELECT * FROM hosts").all()]);
+    const everything = () => JSON.stringify([layoutBefore090(db), db.query("SELECT * FROM hosts").all()]);
     const before = everything();
     migrate(db);
     expect(everything()).toBe(before);
-    // Going back needs no copy of the data: a 0.7.0 server refuses only a database newer than its own migration 9.
-    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+    // Going back from 0.8.x needed no copy of the data. From 0.9.0 it does: the database is then at migration 10, which
+    // a server before 0.9.0 refuses to open ("upgrading from 0.8.2 to 0.9.0" below).
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
   });
 
   test("a host paired under 0.7.0 stays paired and is served as before by its unchanged worker; what is new is there for it without pairing again", async () => {
@@ -569,12 +583,12 @@ describe("upgrading from 0.7.0 to one-command host setup (009, 0.8.0)", () => {
     const res = await h.worker("/poll", poll070, host!.token);
     expect(res.status).toBe(200);
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
-    expect(shown.versions).toEqual({ server: "0.8.3" });
+    expect(shown.versions).toEqual({ server: "0.9.1" });
     expect(shown.hosts[0]!.worker).toMatchObject({ version: "0.7.0", supported: true, match: false });
     // The two requests 0.8.0 adds take the credential that was issued before it.
     const hello = await ask(h, "GET", "/worker/v1/hello", host!.token);
     expect(hello.status).toBe(200);
-    expect(await hello.json()).toMatchObject({ serverVersion: "0.8.3", hostId: host!.hostId, name: "host-a" });
+    expect(await hello.json()).toMatchObject({ serverVersion: "0.9.1", hostId: host!.hostId, name: "host-a" });
     expect(await (await ask(h, "POST", "/worker/v1/leave", host!.token, { action: "drain" })).json()).toEqual({ runners: 0, busy: [] });
     // Draining for a removal is the drain the dashboard has: it is undone there, and the host is still paired.
     expect(((await h.json(h.operator("GET", "/api/state"))) as Snapshot).hosts).toHaveLength(1);
@@ -612,16 +626,16 @@ describe("upgrading from 0.8.0 to 0.8.1: a patch", () => {
   const poll080 = { workerVersion: "0.8.0", sessionId: "session-of-the-0-8-0-worker", maxRunners: 1, inventoryOk: true, runners: [] };
 
   test("there is no migration: the database 0.8.0 left is opened as it is, and 0.8.0 opens it again, also where the first target was written with another account than its repository's", () => {
-    expect(SCHEMA_VERSION).toBe(9);
+    expect(SCHEMA_VERSION).toBe(10);
     // What 0.7.0 made of a 0.6.x database whose App had been replaced, and 0.8.0 left: the account written is the installation's.
     const db = database061();
     migrate(db, 9);
     expect(db.query("SELECT t.account_login, r.repo_full_name AS full_name FROM targets t JOIN target_repositories r ON r.target_id = t.id").all()).toEqual([{ account_login: ORG, full_name: OLD_REPO.fullName }]);
-    const everything = () => JSON.stringify([db.query("PRAGMA user_version").get(), db.query("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all(), db.query("SELECT * FROM targets").all(), db.query("SELECT * FROM target_repositories").all(), db.query("SELECT * FROM settings").all()]);
+    const everything = () => JSON.stringify([layoutBefore090(db), db.query("SELECT * FROM targets").all(), db.query("SELECT * FROM target_repositories").all(), db.query("SELECT * FROM settings").all()]);
     const before = everything();
     migrate(db);
     expect(everything()).toBe(before);
-    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
   });
 
   test("reading that database changes nothing in it: the owner is worked out when it is shown, so going back to 0.8.0 finds every row as it left it", async () => {
@@ -629,7 +643,7 @@ describe("upgrading from 0.8.0 to 0.8.1: a patch", () => {
     const rows = () => JSON.stringify([h.db.query("SELECT * FROM targets").all(), h.db.query("SELECT * FROM target_repositories").all()]);
     const before = rows();
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
-    expect(shown.versions).toEqual({ server: "0.8.3" });
+    expect(shown.versions).toEqual({ server: "0.9.1" });
     expect(shown.targets.map((target) => [target.account, target.through?.account])).toEqual([[OLD_REPO.fullName.split("/")[0]!, ORG]]);
     expect(rows()).toBe(before);
   });
@@ -680,12 +694,12 @@ describe("upgrading from 0.8.1 to 0.8.2: a patch", () => {
   } as const;
 
   test("there is no migration: the schema is the one 0.8.1 has, and nothing this release adds is a table, a column or an index", () => {
-    expect(SCHEMA_VERSION).toBe(9);
+    expect(SCHEMA_VERSION).toBe(10);
     const db = database061();
     migrate(db, 9);
-    const before = JSON.stringify([db.query("PRAGMA user_version").get(), db.query("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all()]);
+    const before = JSON.stringify([layoutBefore090(db)]);
     migrate(db);
-    expect(JSON.stringify([db.query("PRAGMA user_version").get(), db.query("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all()])).toBe(before);
+    expect(JSON.stringify([layoutBefore090(db)])).toBe(before);
   });
 
   for (const [name, make] of Object.entries(STATES)) {
@@ -701,7 +715,7 @@ describe("upgrading from 0.8.1 to 0.8.2: a patch", () => {
 
       // The server of this release starts on that database.
       const next = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
-      expect(((await next.json(next.operator("GET", "/api/state"))) as Snapshot).versions).toEqual({ server: "0.8.3" });
+      expect(((await next.json(next.operator("GET", "/api/state"))) as Snapshot).versions).toEqual({ server: "0.9.1" });
       for (let tick = 0; tick < 12; tick++) {
         next.clock.advance(15_000);
         await next.reconciler.tick();
@@ -781,5 +795,56 @@ describe("upgrading from 0.8.1 to 0.8.2: a patch", () => {
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
     expect(shown.hosts[0]!.worker).toMatchObject({ version: "0.8.1", supported: true, match: false });
     expect(parsePollRequest({ ...poll081, workerVersion: "0.8.2" })).toEqual({ ...parsePollRequest(poll081)!, workerVersion: "0.8.2" });
+  });
+});
+
+// 0.9.0 keeps what each host and the fleet were doing over time (012): a minor release, with migration 10 and an
+// optional block in the poll.
+describe("upgrading from 0.8.2 to 0.9.0: migration 10, and a poll that may say more", () => {
+  const poll082 = { workerVersion: "0.8.2", sessionId: "session-of-the-0-8-2-worker", maxRunners: 1, inventoryOk: true, runners: [] };
+
+  test("the migration adds three tables of its own and one index, and changes nothing that 0.8.2 wrote", () => {
+    const db = database061();
+    migrate(db, 9);
+    const rowsOf = () => JSON.stringify(["hosts", "runners", "targets", "target_repositories", "settings", "capacity", "github_apps"].map((table) => db.query(`SELECT * FROM ${table}`).all()));
+    const [layout, rows] = [JSON.stringify(layoutBefore090(db)), rowsOf()];
+    const names = () => db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all().map((row) => row.name);
+    const before = names();
+    migrate(db);
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    expect(names().filter((name) => !before.includes(name))).toEqual(["activity_fleet", "activity_points", "activity_points_by_age", "host_activity"]);
+    expect(JSON.stringify(layoutBefore090(db))).toBe(layout);
+    expect(rowsOf()).toBe(rows);
+    // Nothing is made up for the time before: the record starts empty.
+    for (const table of ["activity_points", "activity_fleet", "host_activity"]) expect(db.query(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
+    // Going back needs the copy of the data taken before upgrading: 0.8.2 knows migration 9 and refuses to open
+    // a database at 10 (src/db/schema.test.ts, "a database newer than the server").
+    expect(SCHEMA_VERSION).toBe(10);
+  });
+
+  test("server first, workers whenever: a 0.8.2 worker is served as before, and its host shows as not reporting rather than as idle", async () => {
+    const h = createHarness();
+    const [host] = await pairHosts(h, ["linux-x64"]);
+    expect((await h.worker("/poll", poll082, host!.token)).status).toBe(200);
+    const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
+    expect(shown.hosts[0]!.worker).toMatchObject({ version: "0.8.2", supported: true, match: false });
+    await h.reconciler.tick();
+    const activity = (await h.json(h.operator("GET", "/api/activity"))) as ActivityView;
+    expect(activity.hosts[0]).toMatchObject({ reporting: "not_reported", facts: null, workerVersion: "0.8.2", inContact: true });
+    expect(activity.hosts[0]!.series.cpu.every((value) => value === null)).toBe(true);
+    // What the server itself knows of that host is recorded all the same.
+    // It has not been enabled, so it is asked to keep no runners: recorded as none, and as in contact — not left empty.
+    expect([activity.hosts[0]!.series.slots.at(-1), activity.hosts[0]!.series.busy.at(-1), activity.hosts[0]!.series.contact.at(-1)]).toEqual([0, 0, 1]);
+    expect(activity.minWorker).toBe("0.9.0");
+  });
+
+  test("workers first is as safe: everything a 0.8.2 worker sends is read as it was, and what a 0.9.0 worker adds is one optional block", () => {
+    const block = { v: 1, intervalMs: 15_000, samples: [{ agoMs: 1_000, cpu: 0.5 }] };
+    const { activity, ...rest } = parsePollRequest({ ...poll082, workerVersion: "0.9.0", activity: block });
+    expect(rest).toEqual({ ...(({ activity: _none, ...older }) => older)(parsePollRequest(poll082)), workerVersion: "0.9.0" });
+    expect(parsePollRequest(poll082).activity).toBeNull();
+    expect(activity!.samples).toEqual([{ agoMs: 1_000, cpu: 0.5, mem: null, disk: null }]);
+    // A server before 0.9.0 reads a poll by the names it knows and ignores the rest: the block is not a reason to refuse one.
+    expect(JSON.stringify({ ...poll082, activity: block }).length).toBeLessThan(16 * 1024);
   });
 });

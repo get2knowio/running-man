@@ -392,6 +392,7 @@ CPU, has no AVX2: use the [baseline build](#1-get-the-worker).
 | `running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]` | Shows or sets what each runner on this host is given |
 | `running-man-worker resources --clear` | Removes the CPU and memory limits |
 | `running-man-worker hardening [on\|off]` | Shows or sets whether runners are hardened (on by default) |
+| `running-man-worker activity [--json]` | Prints the CPU, memory and engine disk this machine would report, and how each was measured ([activity.md](./activity.md)); sends nothing |
 | `running-man-worker cleanup [--yes]` | Lists and removes containers and networks marked as Running Man's |
 | `running-man-worker unpair` | Forgets the pairing on this machine |
 

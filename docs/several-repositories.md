@@ -170,17 +170,45 @@ thirty seconds, so its return is noticed within that.
 
 ## What still acts on one repository
 
-The cloud switch, the budgets, reported spend and the availability heartbeat
-act on the **primary repository** only: the one you connected first, marked
-**primary**. With several repositories served you can make another served
-repository the primary one in Settings; no runner is interrupted or moved,
-also when both are in one runner group. The primary repository's row has a
-link, **Change the primary repository**, that leads to that control. Routing each
-repository to the cloud by itself is planned, not built.
+The cloud switch, the budget action, GitHub's reported spend and the
+availability heartbeat act on the **primary repository** only: the one you
+connected first, marked **primary**. With several repositories served you can
+make another served repository the primary one in Settings; no runner is
+interrupted or moved, also when both are in one runner group. The primary
+repository's row has a link, **Change the primary repository**, that leads to
+that control. Routing each repository to the cloud by itself is planned, not
+built.
 
-Own-runner jobs, minutes and the estimated saving are counted for every served
-repository: per repository, per account and in total, on the Spend page. Each
-repository is observed within its own installation's request allowance.
+## What counts every repository
+
+Everything that is counted rather than switched:
+
+- **Waiting jobs.** The Availability card lists the jobs of every served
+  repository that have waited more than two minutes, each with its repository,
+  and says how many wait in each. The count is the same as the **waiting**
+  figures of the accounts table.
+- **The spend estimate** and the budgets compared with it: the cloud minutes
+  observed in every served repository, each repository's part listed.
+- **Own-runner jobs, minutes and the estimated saving**: the headline and the
+  figures by host are of every repository; per account and per repository
+  beneath.
+- **Registrations that look like Running Man's and are not its own**, and what
+  is left in GitHub after a host is revoked: looked for in every repository
+  and runner group where runners are registered, each with a link to the
+  right settings page.
+
+Each repository is observed within its own installation's request allowance,
+and counted from when it was first looked at. A total that cannot be complete
+reads "at least", is marked **incomplete** and names what is missing. A
+repository that is not being looked at — its App removed, or its account's
+installation suspended, unreachable or being removed — is one of the things
+named, and jobs last seen waiting in it are not listed as waiting; see
+[What is counted](./cloud-runners.md#what-is-counted).
+
+Two things about waiting jobs still follow the primary repository, because the
+switch does: *Jobs the switch did not route* lists the primary repository's
+jobs only, and the hint that switching to a destination would help is given
+only for a job the switch could move.
 
 ## Removing
 

@@ -7,8 +7,10 @@ import ConfirmDialog from './ConfirmDialog'
 import { formatTime } from './format'
 import Interruption from './Interruption'
 import JobResult from './JobResult'
+import RunnerFor from './RunnerFor'
 import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed, OUTCOMES } from './runnerState'
 import StatusBadge from './StatusBadge'
+import { offeringShort } from './hostText'
 
 export default function RunnerList({ title, runners, empty }: { title: string; runners: RunnerView[]; empty?: string }) {
   const { snapshot, apply } = useAppState()
@@ -43,8 +45,12 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
   const started = new Set(
     (snapshot?.hosts ?? []).filter((host) => host.offerings.some((offering) => offering.capacity?.enabled)).map((host) => host.id),
   )
-  // Which account or repository each runner serves is said once there is more than one.
-  const serves = (snapshot?.targets?.length ?? 0) > 1 || runners.some((runner) => runner.target && runner.target.kind === 'organization')
+  /** Which kind a runner is, said only where its host has several this release can start (issue #59): elsewhere the host says it all. */
+  const kindOf = (runner: RunnerView): string | null => {
+    const known = (snapshot?.hosts.find((host) => host.id === runner.hostId)?.offerings ?? []).filter((offering) => offering.known)
+    const own = known.find((offering) => offering.offering === runner.offering)
+    return known.length > 1 && own ? offeringShort(own, known) : null
+  }
   const replaced = runners.some((runner) => runner.endedAt === null && started.has(runner.hostId))
 
   return (
@@ -57,7 +63,7 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
         <div className="runner-wrap">
           <table className="runner-table">
             <thead>
-              <tr><th>Name</th><th>Host</th>{serves && <th>Serves</th>}<th>State</th><th>Since</th><th>Runner outcome</th><th>Job result</th><th>Details</th><th>Actions</th></tr>
+              <tr><th>Name</th><th>Host</th><th>For</th><th>State</th><th>Since</th><th>Runner outcome</th><th>Job result</th><th>Details</th><th>Actions</th></tr>
             </thead>
             <tbody>
               {runners.map((runner) => {
@@ -66,8 +72,8 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
                 return (
                   <tr key={runner.id}>
                     <td className="mono"><Link to={`/runners/${runner.id}`}>{runner.name}</Link></td>
-                    <td>{runner.hostName}</td>
-                    {serves && <td className="runner-serves">{runner.target ? (runner.target.kind === 'organization' ? `${runner.target.account} (group)` : (runner.target.repository ?? runner.target.account)) : '—'}</td>}
+                    <td className="runner-host"><span title={runner.hostName}>{runner.hostName}</span>{kindOf(runner) && <span className="runner-kind">{kindOf(runner)}</span>}</td>
+                    <td className="runner-for"><RunnerFor runner={runner} /></td>
                     <td><StatusBadge state={runner.display} /></td>
                     <td>{formatTime(runner.stateChangedAt)}</td>
                     <td>{runner.outcome ? OUTCOMES[runner.outcome] : '—'}</td>

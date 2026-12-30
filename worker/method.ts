@@ -1,0 +1,160 @@
+/**
+ * A launch method: one way this machine starts a runner (issue #59). The third part of an offering
+ * key names it — `linux/arm64/docker-container` is started by the method `docker-container`. The run
+ * loop (worker/loop.ts) knows no method: it measures what each one offers, asks the one an offering
+ * names to verify, place, start, list, wait for and remove its runners, and reports. A further method
+ * is one more implementation of `LaunchMethod`, added to `METHODS` (worker/methods/index.ts); the loop
+ * is not changed for it.
+ *
+ * What every method must keep (the hard rules, which the loop cannot enforce for it):
+ *   - the just-in-time runner configuration arrives as a value in `RunInput` and is handed to the
+ *     runner in memory or over a channel that leaves no trace: never on a command line, never in a
+ *     file that outlives the start, never in a log line or an error message;
+ *   - what a method says the machine offers is measured there, now, never taken from a name or a label;
+ *   - everything it starts carries the runner's id, so that `list` finds it again after this process
+ *     has been replaced, and `remove` takes away all of it;
+ *   - nothing it starts is given the machine owner's files, credentials, or another runner's work.
+ */
+import type { Isolation } from "../shared/isolation";
+import type { Offering } from "../shared/offerings";
+import type { ContainerItem, NetworkItem, OfferingReport, ReconcileCause, StartRunner } from "../shared/protocol";
+import type { Facts, Verdict } from "../shared/verification";
+import type { CommandRunner } from "./exec";
+import type { Platform } from "./platform";
+import type { StoredResources } from "./resources";
+
+/** One thing the machine offers, as a method measured it. The loop adds how long ago. */
+export type Offered = Omit<OfferingReport, "measuredAgoMs">;
+
+/**
+ * Something a method started for a runner, as it is there now: a container, a virtual machine. The wire
+ * calls its id `containerId` whatever it is (shared/protocol.ts): the server only ever hands it back. A
+ * method finds its instances again from the instances themselves (a name or a mark that carries the
+ * runner's id), not from anything this process remembered: the journal holds outcomes, not a method's notes.
+ */
+export type Instance = ContainerItem;
+
+/** What was measured for one offering, at a check or before a launch, and the verdict on it. */
+export interface Measurement {
+  /** The offering that was measured, as its key: the one asked for, else this machine's own. */
+  offering: string;
+  /** Sent to the server as measured: the server judges again and decides. */
+  facts: Facts;
+  verdict: Verdict;
+}
+
+/** Where a new runner goes on this machine, as its method chose; handed back to `run`. Opaque to the loop. */
+export type Placement = unknown;
+
+/**
+ * Places held by launches of this method whose instance may not be listed yet. `hold` is called by
+ * `place` in the same turn in which it chooses, so that two launches never choose the same place.
+ */
+export interface Reservations {
+  held(): Placement[];
+  hold(placement: Placement): void;
+}
+
+export interface RunInput {
+  runner: Pick<StartRunner, "id" | "name">;
+  /** The pairing this worker speaks for; marked on what is started. */
+  hostId: string;
+  /** What was verified for this launch. */
+  measurement: Measurement;
+  placement: Placement;
+  /** The launch secret. See the rules above: a value, never an argument, a kept file or a log line. */
+  jitConfig: string;
+}
+
+export interface RunOutcome {
+  /** What the runner ended with. */
+  exitCode: number;
+  /** Set when nothing was ever started, with why. The loop takes the launch secret out of it before it is said anywhere. */
+  neverStarted: string | null;
+}
+
+export interface LaunchMethod {
+  /**
+   * The third part of the offering keys it starts. A runner of any method is left running when the worker
+   * is replaced, and found again by `list`; the worker's own update and restart wait until no runner of any
+   * method is up (009), so a method whose job could not outlive the worker loses nothing by it.
+   */
+  readonly method: string;
+  /** Whether it starts this offering on this machine at all. */
+  runs(offering: Offering): boolean;
+  /**
+   * What of this method the machine offers now, measured. `engine` is the container engine as the loop
+   * just measured it for its report to the server; a method that needs none ignores it. Null: it could
+   * not be measured, which is not "offers nothing" — what was said before then stands.
+   */
+  offerings(machine: { host: Facts["host"]; engine: Facts["engine"] }): Promise<Offered[] | null>;
+  /**
+   * Everything a check or a launch has to know, measured now. `offering` is absent from a server older than 0.6.0.
+   * `purpose` says which it is: a check is asked for seldom and may do slow things that a launch must not repeat
+   * (make and remove a probe instance, say); what a launch measures is what the claim is judged by.
+   */
+  measure(input: { offering: string | undefined; imageRef: string; purpose: "check" | "launch" }): Promise<Measurement>;
+  /**
+   * Before anything is listed at a reconciliation — when the worker starts, after a sleep, when contact or
+   * the engine returns: put right what an earlier process or an interruption left half-made. It must remove
+   * only what carries a runner's id and is certainly over; everything else is for the reconciliation to decide.
+   */
+  sweep?(cause: ReconcileCause): Promise<void>;
+  /** With a check that passed: whether runners here can reach each other, where the method measures it. */
+  isolation?(measurement: Measurement): Promise<Isolation | undefined>;
+  /** After a check has been measured, before it is sent: anything to say on this machine about it. */
+  checked?(imageRef: string, measurement: Measurement): Promise<void>;
+  /** What is behind this image name now; null when it cannot be told. Without it the image is not watched for changes. */
+  imageId?(imageRef: string): Promise<string | null>;
+  /** Where one more runner would go, or why there must not be one. Before the claim: a claim costs a registration. */
+  place(reservations: Reservations): Promise<{ placement: Placement } | { refused: string }>;
+  /**
+   * For a method whose runner needs minutes before it can take the launch secret (a virtual machine that is
+   * cloned and booted): make it ready now, BEFORE the claim, so that the secret is never held while something
+   * boots and nothing is registered at GitHub for a machine that never comes up. Null when it is ready;
+   * otherwise why not — the launch is then declined before any claim, and `remove` is asked to take away what
+   * was made. It must fit in the launch ticket (`StartRunner.launchExpiresAt`; an offering may be given a
+   * longer one where it is made known, `KnownOffering.launchTtlMs`), and must give up when `stopped` ends.
+   */
+  ready?(input: Omit<RunInput, "jitConfig"> & { stopped: AbortSignal; deadline: number }): Promise<string | null>;
+  /** After the claim: what must exist before the runner is started (a network, say). Null when it does; otherwise why not. */
+  prepare(runnerId: string): Promise<string | null>;
+  /** Starts the runner and stays with it: resolves when it has ended, or could not be started. */
+  run(input: RunInput): Promise<RunOutcome>;
+  /** What of this method is here now, for one runner or for all. Null when it cannot be listed. */
+  list(runnerId?: string): Promise<Instance[] | null>;
+  /** Other things made for runners that are here now (networks). Null when they cannot be listed. */
+  leftovers?(): Promise<NetworkItem[] | null>;
+  /** Takes away everything of one runner, and confirms nothing of it is left. */
+  remove(runnerId: string): Promise<{ removed: boolean; detail?: string }>;
+  /** Takes away one instance, at once. */
+  removeInstance(instanceId: string): Promise<void>;
+  /** Waits for an instance this process did not start. Its exit code; null when it cannot be waited for (now). */
+  wait(instanceId: string): Promise<number | null>;
+  /** Whether a job is executing in it: an idle runner may be retired, a busy one never. */
+  job(instanceId: string): Promise<"running" | "none" | "unknown">;
+}
+
+/** What the loop gives every method it creates. Nothing here is a secret. */
+export interface MethodContext {
+  runner: CommandRunner;
+  env: Record<string, string | undefined>;
+  processArch: string;
+  platform: Platform;
+  /** Wall-clock time, as the loop reads it. */
+  now: () => number;
+  log: (line: string) => void;
+  /** The unit of every wait; tests shorten it. */
+  delayMs: number;
+  /** The whole run is ending. */
+  signal: AbortSignal;
+  /** The machine owner's limit on runners of every method together. */
+  maxRunners: () => Promise<number>;
+  /** What the machine's owner has each runner given. */
+  resources: () => Promise<StoredResources>;
+  /** A runner image this worker verified for use, by id. */
+  onImage?: (imageId: string) => void | Promise<void>;
+}
+
+export type MethodFactory = (context: MethodContext) => LaunchMethod;
+

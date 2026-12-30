@@ -40,6 +40,12 @@ export interface RunnerView {
   retireReason: RetireReason | null;
   /** Which target it was registered for (0.7.0); null for history from before. `repository` is null for an organization's runner until its job is known. */
   target?: { id: string; account: string; kind: "organization" | "repository"; repository: string | null } | null;
+  /**
+   * Where the job it is running, or ran, comes from (0.9.0); null when it has taken none. `repository` is null while
+   * that is not known yet: a runner of an organization's group is busy before its job has been found in one of the
+   * group's repositories. `workflow` and `url` are what the server has already read of the job, and null until it has.
+   */
+  jobFrom: { repository: string | null; workflow: string | null; url: string | null } | null;
   processExitCode: number | null;
   /** How the runner itself ended; null while it has not. Never the job's result. */
   outcome: RunnerOutcome | null;
@@ -185,6 +191,11 @@ export interface CapacityView {
   target: number;
   effective: number;
   localMax: number;
+  /**
+   * Wanted runners that are not started for now because runners of the host's other kinds, which are finishing,
+   * still hold slots of its one maximum: how many runners wait, and how many slots are so held. Absent when none.
+   */
+  heldBack?: { runners: number; slots: number };
   occupied: number;
   actual: { starting: number; idle: number; busy: number };
   /** What a drain has not yet had confirmed. */

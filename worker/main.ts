@@ -36,6 +36,7 @@ import { archOf, collectFacts, measureEngine } from "./facts";
 import { measureIsolation } from "./isolation";
 import { limitPath, readLimit, writeLimit } from "./limits";
 import { CredentialRefused, runLoop } from "./loop";
+import type { MethodFactory } from "./method";
 import { measureCapacity, measureImageUser, readResources, resourcesPath, writeResources } from "./resources";
 import {
   clearStopped,
@@ -62,6 +63,8 @@ import {
   useConfigHome,
 } from "./state";
 import type { WakeClocks } from "./wake";
+import { createActivitySampler, cpuShare, engineNote, readMachine, SOURCES, systemReaders, type ActivityReaders } from "./activity";
+import { SAMPLE_EVERY_MS } from "../shared/activity";
 import { LIFECYCLE, sentence } from "../shared/lifecycle";
 import { isManagedProgram } from "./lifecycle/layout";
 import { pulledImagesPath, remove } from "./lifecycle/remove";
@@ -69,7 +72,7 @@ import { programRootOf, setup } from "./lifecycle/setup";
 import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, selftest, update, updateLines } from "./lifecycle/update";
 import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf } from "./service-systemd";
 import { readInstall } from "./lifecycle/layout";
-import { readJson, writePrivate } from "./state";
+import { heldPath, readJson, writePrivate } from "./state";
 
 export interface Io {
   runner: CommandRunner;
@@ -103,6 +106,10 @@ export interface Io {
   ask?: (question: string) => Promise<string>;
   /** Waiting, in the lifecycle commands; a test does not wait. */
   sleep?: (ms: number) => Promise<unknown>;
+  /** The launch methods `run` uses (worker/method.ts). The worker's own where nothing is said; a test adds a stand-in. */
+  methods?: readonly MethodFactory[];
+  /** How the machine's own activity is read (012). Left out: `run` measures and reports none, as a worker before 0.9.0. */
+  activityReaders?: (os: "linux" | "darwin") => ActivityReaders;
 }
 
 export const EXIT = { ok: 0, error: 1, refused: 2, checkFailed: 3 } as const;
@@ -117,6 +124,7 @@ const USAGE = `Usage:
   running-man-worker update status|rollback
   running-man-worker pair [--code-stdin] [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
   running-man-worker check [--image <ref>] [--json]
+  running-man-worker activity [--json]
   running-man-worker run
   running-man-worker status
   running-man-worker limit [<1-8>]
@@ -250,6 +258,51 @@ const UNASKED = "the container engine did not answer, so the per-runner limits c
 const HARDENING_OFF =
   "Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.";
 
+/**
+ * What `run` would report of this machine's activity, measured now: two readings a second apart. Reads only; needs no
+ * pairing, sends nothing. For comparing with `top`, `free` or Activity Monitor on the same machine.
+ */
+async function activity(io: Io, platform: Platform, asJson: boolean): Promise<number> {
+  if (!io.activityReaders) {
+    io.err("This build cannot measure activity.");
+    return EXIT.error;
+  }
+  const readers = io.activityReaders(platform.name);
+  const errors: Parameters<typeof measureEngine>[2] = [];
+  let note = engineNote(null, platform.name, null);
+  await measureEngine(createDocker(io.runner), io.env, errors, (info, endpoint) => (note = engineNote(info, platform.name, endpoint)));
+  const first = await readMachine(readers, note.dataRoot);
+  await (io.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms))))(1000);
+  const second = await readMachine(readers, note.dataRoot);
+  const cpu = first.cpu && second.cpu ? cpuShare(first.cpu, second.cpu) : null;
+  const measured = {
+    os: platform.name,
+    sources: SOURCES[platform.name],
+    cores: second.cpu?.cores ?? null,
+    cpu: cpu === null ? null : Math.round(cpu * 10_000) / 10_000,
+    memUsedBytes: second.memory?.usedBytes ?? null,
+    memTotalBytes: second.memory?.totalBytes ?? null,
+    diskFreeBytes: second.disk?.freeBytes ?? null,
+    diskTotalBytes: second.disk?.totalBytes ?? null,
+    engine: { cpus: note.cpus, memoryBytes: note.memoryBytes, dataRoot: note.dataRoot },
+  };
+  if (asJson) {
+    io.out(JSON.stringify(measured));
+    return EXIT.ok;
+  }
+  const gib = (value: number | null) => (value === null ? "not measured" : `${(value / 1024 ** 3).toFixed(2)} GiB`);
+  const percent = (value: number | null) => (value === null ? "not measured" : `${(value * 100).toFixed(1)}%`);
+  io.out(`CPU: ${percent(measured.cpu)} of ${measured.cores ?? "?"} logical CPUs busy over 1 s (${measured.sources.cpu})`);
+  io.out(`Memory: ${gib(measured.memUsedBytes)} in use of ${gib(measured.memTotalBytes)}${measured.memUsedBytes !== null && measured.memTotalBytes ? ` (${percent(measured.memUsedBytes / measured.memTotalBytes)})` : ""} (${measured.sources.memory})`);
+  io.out(
+    measured.diskTotalBytes === null
+      ? `Engine disk: not measured (${platform.name === "darwin" ? "the engine keeps its data inside its own Linux VM" : "the engine did not say where it keeps its data, or that is not on this machine"})`
+      : `Engine disk: ${gib(measured.diskFreeBytes)} free of ${gib(measured.diskTotalBytes)} at ${note.dataRoot} (statfs)`
+  );
+  io.out(note.cpus === null && note.memoryBytes === null ? "Engine: did not answer" : `Engine: ${note.cpus ?? "?"} CPUs, ${gib(note.memoryBytes)} (docker info)`);
+  return EXIT.ok;
+}
+
 async function check(io: Io, measured: Measured, imageRef: string, asJson: boolean): Promise<number> {
   if (!isValidImageRef(imageRef)) {
     io.err("That is not a valid image reference.");
@@ -319,7 +372,7 @@ async function run(io: Io, platform: Platform): Promise<number> {
   const managed = isManagedProgram(programRootOf(platform, io), io.program ?? process.execPath);
   const restart = new AbortController();
   let restarting: string | null = null;
-  let waitingToRestart = false;
+  let waitingToRestart: string | false = false;
   const putBack = async (cause: "no_contact" | "credential_unreadable" | "refused_by_server"): Promise<boolean> => {
     if (!managed || (await readUpdate(io.home))?.state !== "switched") return false;
     const ended = await rollBack(io, platform, cause).catch(() => null);
@@ -338,6 +391,7 @@ async function run(io: Io, platform: Platform): Promise<number> {
   };
 
   let lock;
+  let sampling: ReturnType<typeof setInterval> | undefined;
   try {
     // The pairing and its credential. A version just switched in that cannot read them — the file itself, or the
     // credential it names — puts the previous one back at once rather than wait to be found not to start.
@@ -377,8 +431,14 @@ async function run(io: Io, platform: Platform): Promise<number> {
       allowInsecureLoopback: isLoopbackUrl(state.url),
       fetch: io.fetch,
     });
+    // What the machine is doing, sampled beside the loop and sent with each poll (012). Nothing is started or held back for it.
+    const sampler = io.activityReaders ? createActivitySampler({ readers: io.activityReaders(platform.name), now: Date.now }) : undefined;
+    const takeSample = () => void sampler?.sample().catch(() => {});
+    sampling = sampler ? setInterval(takeSample, SAMPLE_EVERY_MS) : undefined;
+    takeSample();
     await runLoop({
       client,
+      activity: sampler,
       hostId: state.hostId,
       sessionId: randomBytes(16).toString("base64url"),
       journal: await createJournal(io.home, out),
@@ -394,6 +454,11 @@ async function run(io: Io, platform: Platform): Promise<number> {
       limit: () => readLimit(io.home),
       resources: () => readResources(io.home),
       install,
+      methods: io.methods,
+      held: {
+        read: async () => (await readJson<Record<string, string[]>>(heldPath(io.home))) ?? undefined,
+        write: (held) => writePrivate(io.home, heldPath(io.home), held),
+      },
       // For removal (009): the runner images this worker used, by id.
       onImage: async (imageId) => {
         if (images.has(imageId)) return;
@@ -401,7 +466,7 @@ async function run(io: Io, platform: Platform): Promise<number> {
         await writePrivate(io.home, pulledImagesPath(io.home), { images: [...images] }).catch(() => {});
       },
       // Only `status` reads these; failing to write them must not end the run.
-      onContact: async (ok, text) => {
+      onContact: async (ok, text, running) => {
         await saveLastContact(io.home, { at: Date.now(), ok, message: text }).catch(() => {});
         if (!managed) return;
         if (ok) {
@@ -411,11 +476,16 @@ async function run(io: Io, platform: Platform): Promise<number> {
         // `update` on this machine switched the program: end with an error, so that the service manager starts the new one.
         // Ending removes the runners this worker holds, so it waits until it holds none: no runner is ended for an update (FR-049).
         if (await restartRequested(io.home)) {
-          const listed = await createDocker(io.runner).list();
-          const held = listed.exitCode === 0 ? parseContainerList(listed.stdout).filter((container) => container.state === "running").length : 0;
-          if (held > 0) {
-            if (!waitingToRestart) out(`Asked to start again on another version. Waiting until this ${platform.noun} holds no runner (${held} now): none is ended for it.`);
-            waitingToRestart = true;
+          // Of every launch method: a runner that is not a container is not ended for an update either.
+          // Null is "cannot tell", never "none": starting again ends every runner this worker holds.
+          const held = await running();
+          if (held === null || held > 0) {
+            const why =
+              held === null
+                ? `Waiting until it can be told whether this ${platform.noun} holds a runner: what runs one kind of runner cannot be listed now, and what it held was not kept. Nothing is ended on a guess. It starts again by itself once that answers; to start again now, ending whatever it holds, run \`running-man-worker service stop\` and then \`service start\`.`
+                : `Waiting until this ${platform.noun} holds no runner (${held} now): none is ended for it.`;
+            if (waitingToRestart !== why.slice(0, 40)) out(`Asked to start again on another version. ${why}`);
+            waitingToRestart = why.slice(0, 40);
             return;
           }
           await clearRestartRequest(io.home);
@@ -442,6 +512,7 @@ async function run(io: Io, platform: Platform): Promise<number> {
     err(message(error));
     return EXIT.error;
   } finally {
+    clearInterval(sampling);
     lock?.release();
     await sink?.flush();
   }
@@ -947,6 +1018,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
       }
       case "check":
         return await check(io, measured, values.image ?? DEFAULT_RUNNER_IMAGE, values.json ?? false);
+      case "activity":
+        return await activity(io, await measured(), values.json ?? false);
       case "run":
         return await run(io, await measured());
       case "status":
@@ -988,6 +1061,7 @@ if (import.meta.main) {
     err: (line) => console.error(line),
     signal: stop.signal,
     program: process.execPath,
+    activityReaders: (os) => systemReaders(os, (argv, options) => bunCommandRunner.run(argv, options)),
     // The one `sudo`: it asks for the password at the terminal, and the token, where there is one, goes to its standard input.
     escalate: async (argv, stdin) => {
       const child = Bun.spawn(argv, { stdin: stdin === undefined ? "inherit" : new TextEncoder().encode(stdin), stdout: "inherit", stderr: "inherit" });

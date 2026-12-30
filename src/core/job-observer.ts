@@ -1,16 +1,18 @@
 /**
- * Watches the jobs of the connected repository, within the request budget (research R4).
+ * Watches the jobs of every served repository, each within its installation's request budget (research R4).
  * It only looks: nothing here changes a job, a run, a runner or the switch.
  */
 import { classifyLabels, wasRouted } from "../../shared/cloud";
 import { heldChanges } from "../db/cloud-events";
 import { getCloudSettings, listDestinations, writeCloud } from "../db/cloud";
 import { forgetUnfinished, runIsComplete, setRouted, unfinishedRunIds, unroutedSince, upsertJob, type ListedJob } from "../db/jobs";
+import { getSettings } from "../db/settings";
 import { listServed, listTargets, servedRepository, servesOthers, writeObserver } from "../db/targets";
 import type { Core } from "./context";
 import { errorMessage } from "./log";
 import type { RequestBudget } from "./request-budget";
-import { budgetOf, targetStatus } from "./targets";
+import { budgetOf } from "./targets";
+import { notLookedAt } from "./counted";
 import { connectedRepo, heldLabels, ownSetsOf } from "./cloud-switch";
 
 export const OBSERVE_EVERY_MS = 60_000;
@@ -53,6 +55,21 @@ function ownRunner(core: Core, repoId: number, githubRunnerId: number | null): s
   );
 }
 
+/** What is remembered of one repository's observation, in memory only. */
+export interface ObserverMemory {
+  observedAt: number | null;
+  sweptAt: number | null;
+  runListedAt: Map<number, number>;
+  sweepBacklog: Set<number>;
+  /**
+   * When this process last looked at the repository completely: its completed runs swept at least once, every run
+   * that is open or was swept listed, and nothing left for a later turn. Null until then.
+   */
+  lookedAt: number | null;
+}
+
+export const freshObserver = (): ObserverMemory => ({ observedAt: null, sweptAt: null, runListedAt: new Map(), sweepBacklog: new Set(), lookedAt: null });
+
 /** One repository to watch: the primary one with the cursors 0.6.x kept, any other served one with its own (0.7.0). */
 interface Site {
   repo: { id: number; fullName: string };
@@ -61,7 +78,7 @@ interface Site {
   primary: boolean;
   budget: RequestBudget;
   every: number;
-  memory: { observedAt: number | null; sweptAt: number | null; runListedAt: Map<number, number>; sweepBacklog: Set<number> };
+  memory: ObserverMemory;
   cursors(): { observerSweptTo: number | null; observerCompleteSince: number | null; observerBehindSince: number | null };
   write(patch: { observerSweptTo?: number | null; observerCompleteSince?: number | null; observerBehindSince?: number | null }): void;
 }
@@ -106,10 +123,12 @@ function settleRouting(core: Core, repoId: number, now: number): void {
   }
 }
 
-/** One look, at most once a minute. Makes no request when no repository is connected. */
+/** One look, at most once a minute. Makes no request when nothing is connected or served. */
 export function observeJobs(core: Core): Promise<void> {
   const repo = connectedRepo(core);
-  if (!repo) return Promise.resolve();
+  // No first repository (it is missing, or its App is not installed): whatever else is served is looked at all the same.
+  // The first one itself is looked at only while it is connected, with the cursors it has always had.
+  if (!repo) return observeServed(core, getSettings(core.db).repo?.id ?? null, false);
   const primary = observeSite(core, {
     repo,
     installationId: undefined,
@@ -136,26 +155,27 @@ export function observeJobs(core: Core): Promise<void> {
  * The other served repositories (0.7.0), each within the request budget of its own installation: the more
  * repositories an installation serves, the less often each is looked at. One that fails is logged and the next has its turn.
  */
-async function observeServed(core: Core, primaryRepoId: number): Promise<void> {
+async function observeServed(core: Core, primaryRepoId: number | null, primaryObserved = true): Promise<void> {
   const served = listServed(core.db).filter((entry) => entry.repoId !== primaryRepoId);
   if (!served.length) return;
   const targets = new Map(listTargets(core.db).map((target) => [target.id, target]));
   const perInstallation = new Map<number, number>();
   const primaryInstallation = core.credentials.installationId();
-  if (primaryInstallation !== null) perInstallation.set(primaryInstallation, 1);
+  if (primaryInstallation !== null && primaryObserved) perInstallation.set(primaryInstallation, 1);
   for (const entry of served) {
     const id = targets.get(entry.targetId)?.installationId;
     if (id !== undefined) perInstallation.set(id, (perInstallation.get(id) ?? 0) + 1);
   }
   for (const id of core.targets.observers.keys()) if (!served.some((entry) => entry.repoId === id)) core.targets.observers.delete(id);
+  const reasons = notLookedAt(core);
   for (const entry of served) {
     const target = targets.get(entry.targetId);
     if (!target) continue;
-    // An account whose App is suspended, or that does not answer, is not asked for its jobs either.
-    const state = targetStatus(core, target).state;
-    if (state === "suspended" || state === "unreachable" || state === "removing") continue;
+    // An account whose App is suspended, or that does not answer, is not asked for its jobs either. The pages say so
+    // of each such repository by the same rule (`notLookedAt`).
+    if (reasons.get(entry.repoId)) continue;
     let memory = core.targets.observers.get(entry.repoId);
-    if (!memory) core.targets.observers.set(entry.repoId, (memory = { observedAt: null, sweptAt: null, runListedAt: new Map(), sweepBacklog: new Set() }));
+    if (!memory) core.targets.observers.set(entry.repoId, (memory = freshObserver()));
     try {
       await observeSite(core, {
         repo: { id: entry.repoId, fullName: entry.fullName },
@@ -260,6 +280,7 @@ async function observeSite(core: Core, site: Site): Promise<void> {
   for (const runId of runtime.runListedAt.keys()) if (!open.has(runId)) runtime.runListedAt.delete(runId);
   if (site.primary) settleRouting(core, repo.id, now);
 
+  if (!behind && runtime.sweptAt !== null) runtime.lookedAt = now;
   const stored = site.cursors().observerBehindSince;
   if (behind && stored === null) site.write({ observerBehindSince: now });
   if (!behind && stored !== null) site.write({ observerBehindSince: null });

@@ -98,8 +98,9 @@ export function buildEvidence(core: Core, runnerId: string, includeRepo: boolean
   const { repo } = getSettings(core.db);
   const scrub = scrubber(
     [runner.createdBy, runner.stopRequestedBy, host?.pairedBy],
-    // The repository may have been renamed since.
-    [runner.repoFullName, ...(repo ? [repo.fullName] : [])],
+    // The repository may have been renamed since. A runner of an organization's group has none of its own: the one
+    // its job was found in, and every served name, are withheld with it.
+    [runner.repoFullName, runner.jobRepoFullName, ...(repo ? [repo.fullName] : []), ...servedNames(core)],
     includeRepo
   );
 
@@ -125,7 +126,7 @@ export function buildEvidence(core: Core, runnerId: string, includeRepo: boolean
     runner: {
       id: runner.id,
       name: runner.name,
-      repository: includeRepo ? runner.repoFullName : REDACTED_REPO,
+      repository: includeRepo ? runner.jobRepoFullName || runner.repoFullName || null : REDACTED_REPO,
       labels: shownLabels(runner.labels, includeLabels),
       state: runner.state,
       stateReason: runner.stateReason,
@@ -269,8 +270,13 @@ export function buildQualificationEvidence(core: Core, since: number, includeRep
   for (const event of listSecurityEvents(core.db, -1)) {
     if (event.at >= since) refusals[event.kind] = (refusals[event.kind] ?? 0) + 1;
   }
-  const link = (runner: Runner) =>
-    runner.jobRunId === null ? null : `https://github.com/${includeRepo ? runner.repoFullName : REDACTED_REPO}/actions/runs/${runner.jobRunId}`;
+  // The repository the job was found in: a runner of an organization's group has no repository of its own, and its
+  // name is empty. A run whose repository is not known has no link, rather than one with no repository in it.
+  const link = (runner: Runner) => {
+    const repository = runner.jobRepoFullName || runner.repoFullName;
+    if (runner.jobRunId === null || repository === "") return null;
+    return `https://github.com/${includeRepo ? repository : REDACTED_REPO}/actions/runs/${runner.jobRunId}`;
+  };
 
   return scrub({
     generatedAt: new Date(core.clock.now()).toISOString(),

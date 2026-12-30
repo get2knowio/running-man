@@ -31,8 +31,11 @@ anyone, never starts, cancels or re-runs a job, and never talks to a provider.
 - **Never create an organization variable of the same name.** When the
   repository's variable is removed, an organization variable of that name would
   take over, and Running Man cannot see it.
-- **One repository.** This release switches the connected repository only.
-  Spend figures from GitHub are for the whole account that owns it, and say so.
+- **One repository is switched.** The switch acts on the first repository
+  connected only. What is *counted* is wider: waiting jobs, the spend estimate
+  and the own-runner figures are those of every repository served (see
+  [What is counted](#what-is-counted)). Spend figures from GitHub are for the
+  whole account that owns the first repository, and say so.
 
 If a workflow of yours is to choose between your own runners and a fallback
 **by itself**, from evidence that a runner is alive, see the
@@ -241,12 +244,112 @@ dollars): the figure, its **basis**, its source and when it was read.
 | --- | --- |
 | reported | Read from the source: GitHub's billing usage, or a usage address. |
 | entered by hand | Figures you typed in, with your name and the time. |
-| estimate | Worked out by Running Man: minutes of the jobs it observed in the connected repository, each rounded up to a whole minute, times the rate you declared. |
+| estimate | Worked out by Running Man: minutes of the jobs it observed in every repository served, each rounded up to a whole minute, times the rate you declared. |
 | unknown | Nothing to go on. Never shown as zero. |
 
 **Figures lag.** Sources report with a delay, and each is read at most once a
 minute and at least once an hour. A figure read more than six hours ago is
 marked old. A failed reading is shown as a failure beside the last good figure.
+
+### What is counted
+
+With one repository served, everything on the page is of that repository, as
+before. With several:
+
+- **The estimate** adds the minutes of the jobs observed in **every repository
+  served**, and lists each repository's part beneath the destination's figure.
+  Budgets and their warnings are compared with all of it.
+- **Your own runners** — jobs, minutes, by host and the estimated saving — count
+  every repository, by account and repository beneath.
+- **The dashboard's Availability card** lists the waiting jobs of every
+  repository, each named, and says how many wait in each. That count is the
+  same as the rows of the accounts table.
+- A repository you stopped serving stays counted for the months it was served.
+
+**Each repository is counted from when Running Man first looked at it, and no
+earlier.** Jobs that ran before that are not in any figure; the page gives the
+time for each repository under *What is counted*. Each repository is looked at
+within its own App installation's request allowance (at most 600 requests an
+hour for each installation), so the more repositories one installation serves,
+the less often each is looked at. Counting every repository asks GitHub for
+nothing more: the figures are built from what was already observed.
+
+**A total that cannot be complete says so.** The headline then reads
+"at least $X", is marked **incomplete**, and a list under it, *Not in the
+total*, names each thing that is missing. It is never shown as a smaller figure
+without the mark. What can be missing:
+
+- **A repository whose jobs have not all been looked at** since a given time
+  (GitHub did not answer, or the installation's allowance was used up): its
+  part of an estimate may be short.
+- **A repository not looked at yet**: none of its jobs is counted so far.
+- **A repository that is not being looked at**, with why: its GitHub App is not
+  installed (the first repository's App was removed), or the installation of
+  the App on its account is suspended, does not answer, or is being removed.
+  Whatever runs in it meanwhile is in no estimate. Jobs last seen waiting in it
+  are **not listed as waiting**: what was last seen says nothing about now. The
+  dashboard warns with the same names and reasons, and the Availability card
+  says which repositories it is not showing jobs for. This is said with one
+  repository too.
+- **An account GitHub's figures are not read for.** GitHub's billing figures
+  are read for one account: the one that owns the first repository connected.
+  When a GitHub-hosted figure is *reported*, minutes Running Man observed in
+  repositories of another account are not in it. They are shown beside it with
+  what they would cost at the rate you declared, and are **not added** to the
+  reported figure: an estimate is never added to a reported figure. This stays
+  so when that first repository's App is removed: the figure last read is
+  still that account's. Reading GitHub's figures for each account is planned,
+  not built.
+- **A destination whose spend is unknown**: named in the same list.
+
+The dashboard's cloud switch card says the same in short: "at least $X", the
+mark, and the list.
+
+**When more began to be counted.** Releases up to 0.9.0 counted the first
+repository only, also when several were served. The first time a later release
+runs with several repositories, the estimate rises by the minutes already
+observed in the others, without more having been spent. Running Man writes
+this once in the cloud switch's *Recent changes* ("Every repository served is
+counted from here on"), with what the month's total was and became, and the
+Spend page says since when.
+
+**Nothing is switched back by the rise alone, and no budget is lost by it.**
+For each budget that the wider count alone carried to its amount, Running Man
+keeps how much of the budget's figure had been spent in the other repositories
+before they were counted — the *excess*. That budget's switch-back **waits
+only until the figure, less that excess, reaches the budget**. Example: a
+total budget of $0.06; the first repository had spent $0.025 and the others
+$0.05, so the figure became $0.075 and the excess is $0.05. The budget switches
+back when the figure reaches $0.11 ($0.06 + $0.05). Everything spent after the
+rise counts in full, in whichever repository: so the budget acts when the
+count of releases up to 0.9.0 would have reached it at the latest, and sooner
+when the new spend is in another repository.
+
+- **Changing a budget ends its wait.** Set the budget's amount again (any
+  amount other than the one it has) and it is compared with the whole figure
+  from then on: if the figure is already past the new amount, the next tick
+  switches back. *Recent changes* records who did it.
+- **A waiting budget keeps no other budget from acting.** If the total waits
+  and the budget of the destination that is on is reached by later spend, that
+  budget switches back.
+- **The wait is of the month the rise happened in.** From the next month every
+  budget is compared with the whole figure.
+- The warning on the dashboard and the budget's line on the Spend page give
+  the excess and the figure at which it switches back. They say so only where
+  a switch-back is what would otherwise happen: the action is "switch back",
+  and new jobs are not on your own runners. With "warn only" there is nothing
+  to wait.
+- You can always switch back yourself.
+
+**The excess is settled after each repository has been looked at once,
+completely.** After an upgrade Running Man first looks at every repository
+served: a job that finished in another repository while the server was down is
+then part of the excess, not spend that followed. Until that is done (usually
+the first minute or two) a budget acts exactly as the count of one repository
+says, and the warning says the amount is still being worked out. A repository
+that is not being looked at is not waited for, and none is waited for longer
+than an hour; the entry in *Recent changes* says when it was written before
+every repository had been looked at.
 
 ### Budgets
 
@@ -262,18 +365,27 @@ jobs already queued or running are not stopped; it acts once per budget and
 month, and only for the total budget or for the destination that is on. After
 it has acted you can turn a destination on again, with a confirmation.
 
+**It needs the first repository connected.** The switch is that repository's
+variable. If its GitHub App is removed, nothing can switch back: the warning
+says that Running Man cannot change the variable, the log says once what
+blocks it, and nothing is attempted until the repository is connected again.
+Remove the variable in GitHub if new jobs should return to your own runners.
+
 ### What your own runners saved
 
 The Spend page counts the jobs and minutes your own runners ran this month.
 Choose a destination to compare with, and it shows what those minutes would
 have cost at that destination's declared rate — **always an estimate**, with
 the rate used. Other runners may be faster or slower. With several hosts the
-count and the estimate are also shown per host.
+count and the estimate are also shown per host; with several repositories the
+headline is all of them, and each account and repository is listed beneath.
 
 ### Usage sources
 
 **GitHub's figures** (for the GitHub-hosted destination) are for the whole
-account that owns the connected repository. Settings → **Usage sources** offers
+account that owns the first repository connected, and for that account only:
+see [What is counted](#what-is-counted) for what the page says when
+repositories of another account are served. Settings → **Usage sources** offers
 three ways:
 
 - **Not at all** — the default. Spend is an estimate or unknown.

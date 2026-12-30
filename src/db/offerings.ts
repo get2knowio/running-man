@@ -83,7 +83,7 @@ export interface OfferingChanges {
  * stored one that is missing is withdrawn, a withdrawn one that is listed again is restored.
  * A host never has more than `MAX_OFFERINGS`; the parser refuses a longer report before this.
  */
-export function replaceOfferings(db: Database, hostId: string, reports: ParsedOffering[], now: number): OfferingChanges {
+export function replaceOfferings(db: Database, hostId: string, reports: ParsedOffering[], now: number, unable: readonly string[] = []): OfferingChanges {
   return db.transaction(() => {
     const changes: OfferingChanges = { added: [], withdrawn: [], restored: [], maxChanged: [] };
     const before = new Map(listOfferings(db, hostId).map((o) => [o.offering, o]));
@@ -115,6 +115,8 @@ export function replaceOfferings(db: Database, hostId: string, reports: ParsedOf
     }
     for (const existing of before.values()) {
       if (listed.has(existing.offering) || existing.withdrawnAt !== null) continue;
+      // A launch method that cannot answer now has not said that it offers nothing: what it offered stands.
+      if (unable.includes(existing.method.toLowerCase())) continue;
       db.run("UPDATE host_offerings SET withdrawn_at = ? WHERE host_id = ? AND offering = ?", [now, hostId, existing.offering]);
       changes.withdrawn.push(existing.offering);
     }

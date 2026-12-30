@@ -7,7 +7,7 @@ import { useAppState } from '../context/appStateStore'
 import { useCloud } from '../context/useCloud'
 import ChangeRecord from './ChangeRecord'
 import CloudLimits from './CloudLimits'
-import { archText, stateSentence, stateTitle, valueText, warningText } from './cloudText'
+import { archText, incompleteLines, stateSentence, stateTitle, valueText, warningText } from './cloudText'
 import { formatTime } from './format'
 import { formatDuration, formatMoney } from './money'
 import PermissionExplainer from './PermissionExplainer'
@@ -56,6 +56,7 @@ export default function CloudCard({ api = cloudApi }: { api?: CloudApi }) {
   }
 
   const { state } = view
+  const notInTotal = view.spend.incomplete ? incompleteLines(view.spend.missing ?? [], view.spend.unknownDestinations ?? []) : []
   const canChange = view.access === 'write'
   const names = (id: string) => view.destinations.find((destination) => destination.id === id)?.name ?? 'a removed destination'
   const notOwn = state.kind === 'destination' || state.kind === 'unrecognised' || (state.kind === 'unknown' && state.lastKnown != null && state.lastKnown.kind !== 'own')
@@ -76,7 +77,7 @@ export default function CloudCard({ api = cloudApi }: { api?: CloudApi }) {
     <section className="card" aria-labelledby="cloud-title">
       <div className="card-head">
         <div>
-          <p className="eyebrow">Cloud switch · {view.repository}</p>
+          <p className="eyebrow">Cloud switch{view.repository && ` · ${view.repository}`}</p>
           <h2 id="cloud-title" className="card-title">New jobs: {stateTitle(state)}</h2>
         </div>
         <span className={`status ${STATUS[state.kind]}`}>{state.stale && state.kind !== 'unknown' ? 'last reading' : state.kind === 'unknown' ? 'not known' : 'as read from GitHub'}</span>
@@ -140,12 +141,17 @@ export default function CloudCard({ api = cloudApi }: { api?: CloudApi }) {
           <div>
             <dt>Spend this period</dt>
             <dd>
-              {view.spend.totalMicros === null ? 'unknown' : formatMoney(view.spend.totalMicros)}
+              {view.spend.totalMicros === null ? 'unknown' : `${view.spend.incomplete ? 'at least ' : ''}${formatMoney(view.spend.totalMicros)}`}
               {view.spend.budgetMicros !== null && ` of ${formatMoney(view.spend.budgetMicros)}`}
               {view.spend.includesEstimate && ' · includes an estimate'}
-              {view.spend.incomplete && ' · incomplete'}
+              {view.spend.incomplete && view.spend.totalMicros !== null && <> <span className="status status-warning">incomplete</span></>}
               {view.spend.readAt !== null && ` · read ${formatTime(view.spend.readAt)}`}
               {'. Figures lag. '}<Link to="/spend">Spend</Link>
+              {notInTotal.length > 0 && (
+                <ul aria-label="Not in the total">
+                  {notInTotal.map((line) => <li key={line}>{line}</li>)}
+                </ul>
+              )}
             </dd>
           </div>
         </dl>
