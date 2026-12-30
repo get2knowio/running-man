@@ -19,9 +19,8 @@ import { addFleetState, addHostSample, addHostState, getHostFacts, listFleet, li
 import { isInContact, listActiveHosts } from "../db/hosts";
 import { queuedJobs } from "../db/jobs";
 import { listActiveRunners } from "../db/runners";
-import { getSettings } from "../db/settings";
-import { listServed } from "../db/targets";
 import type { Core } from "./context";
+import { servedRepositories } from "./counted";
 import { askContext, askFor, WAITING_HORIZON_MS } from "./demand";
 import { asksForOwn } from "../../shared/cloud";
 import { hostWanted } from "./offerings";
@@ -75,24 +74,43 @@ export function recordActivityReport(core: Core, hostId: string, report: ParsedA
   })();
 }
 
-/**
- * Jobs queued for a self-hosted runner in the served repositories, as the job observer last listed them. Null when
- * that is not known: nothing is served, a repository has not been looked at lately, or the observer is behind.
- */
-export function waitingJobs(core: Core): number | null {
-  const now = core.clock.now();
-  const served = listServed(core.db);
-  if (served.length === 0) return null;
-  const primary = getSettings(core.db).repo?.id ?? null;
-  let waiting = 0;
-  const context = askContext(core);
-  for (const repo of served) {
-    const observedAt = repo.repoId === primary ? core.cloud.observedAt : (core.targets.observers.get(repo.repoId)?.observedAt ?? null);
-    if (observedAt === null || now - observedAt > QUEUE_KNOWN_FOR_MS || repo.observerBehindSince !== null) return null;
-    waiting += queuedJobs(core.db, repo.repoId).filter((job) => now - job.createdAt <= WAITING_HORIZON_MS && asksForOwn(askFor(job.labels, context))).length;
-  }
-  return waiting;
+/** Jobs waiting for own runners, and whether more may be waiting than were counted. */
+export interface WaitingNow {
+  jobs: number;
+  /** Some served repository could not be counted in full: the figure is a lower bound. */
+  atLeast: boolean;
 }
+
+/**
+ * Jobs queued for the operator's own runners in the repositories served now, as the job observer last listed them.
+ * The repositories, and how far each has been looked at, are those of `counted.ts`: the one list the Availability
+ * card and Spend follow, with the first repository's observation read where it is kept.
+ *
+ * A repository that is not being looked at, or was not looked at lately, contributes nothing; one whose jobs have
+ * not all been looked at contributes those already stored. Either makes the figure a lower bound, never unknown.
+ * Null only when there is nothing to count from: nothing is served, or no served repository was looked at lately.
+ */
+export function waitingNow(core: Core): WaitingNow | null {
+  const now = core.clock.now();
+  const context = askContext(core);
+  let jobs = 0;
+  let counted = 0;
+  let atLeast = false;
+  for (const repo of servedRepositories(core)) {
+    const observedAt = repo.first ? core.cloud.observedAt : (core.targets.observers.get(repo.repoId)?.observedAt ?? null);
+    if (repo.notLookedAt !== null || observedAt === null || now - observedAt > QUEUE_KNOWN_FOR_MS) {
+      atLeast = true;
+      continue;
+    }
+    counted += 1;
+    if (repo.behindSince !== null) atLeast = true;
+    jobs += queuedJobs(core.db, repo.repoId).filter((job) => now - job.createdAt <= WAITING_HORIZON_MS && asksForOwn(askFor(job.labels, context))).length;
+  }
+  return counted === 0 ? null : { jobs, atLeast };
+}
+
+/** The count alone; null when it is not known. */
+export const waitingJobs = (core: Core): number | null => waitingNow(core)?.jobs ?? null;
 
 /** Once per finest point: what the server itself knows of every host, and of the queue. Asks nothing of GitHub or of a host. */
 export function recordFleetState(core: Core): void {
@@ -208,5 +226,6 @@ export function buildActivity(core: Core, window: ActivityWindow, after: number 
     fleet.waiting[index(row.at)] = round(row.waitingSum / row.waitingN);
     fleet.waitingPeak[index(row.at)] = row.waitingMax;
   }
-  return { window, from, stepMs: tier.bucketMs, points, generatedAt: now, minWorker: MIN_ACTIVITY_WORKER, fleet, hosts };
+  // Of the count as it stands now: the stored points keep the count alone, so an earlier lower bound is drawn as recorded.
+  return { window, from, stepMs: tier.bucketMs, points, generatedAt: now, minWorker: MIN_ACTIVITY_WORKER, waitingAtLeast: waitingNow(core)?.atLeast ?? false, fleet, hosts };
 }

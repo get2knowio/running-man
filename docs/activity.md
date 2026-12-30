@@ -26,7 +26,12 @@ in every served repository of every account.
   line, and how many hosts are reporting.
 - **Jobs waiting** is always for all hosts — a job waits for any of them. It
   follows the server's look at each repository, so it moves about once a
-  minute, and reads "not known" while a repository has not been looked at.
+  minute. It counts the jobs that wait for your own runners — not one that
+  names a cloud runner. While a served repository is not being looked at, or
+  has more open runs than one look covers, the count of the rest is shown as
+  "at least N"; it reads "not known" only while no served repository has been
+  looked at in the last ten minutes. "At least" is said of the newest count
+  only: an earlier point keeps its number alone.
 - **Point at a chart** (or tap it, or focus it and use ← →, Shift for ten
   points) for the time, the runners and the queue, and every chosen host's
   CPU, memory and busy runners — the busiest first, eight at most. On a phone
@@ -56,7 +61,7 @@ in every served repository of every account.
 | **Engine size** | The CPUs and memory the container engine itself has | The machine's own | The engine's Linux virtual machine's |
 | **Runners** busy / starting / idle, of **slots** | What the server knows of the host's runners; slots are how many the host is asked to keep. A runner being replaced leaves them as they were; a drain, a lower target or a host out of contact lowers them | — | — |
 | **In contact** | Whether the host's worker polled within the last minute | — | — |
-| **Jobs waiting** | Jobs queued for a self-hosted runner in the served repositories | — | — |
+| **Jobs waiting** | Jobs queued for your own runners in the served repositories that are being looked at | — | — |
 
 For the day and week views each point is an average, with the **peak** kept
 beside it for CPU, memory, busy runners and waiting jobs: a machine that spent

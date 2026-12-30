@@ -23,7 +23,7 @@ const DETAIL_KEYS = new Set([
   "installationId", "accountType", "fields", "kind", "source", "via", "destinationId", "minutes", "valueMicros", "billedMicros", "leftVariable",
   "enabled", "intervalMinutes", "refIsDefault",
   // counting_widened: numbers only. The budgets it names are given by their placeholders (`heldBudgets` below).
-  "beforeMicros", "afterMicros", "heldExcessMicros", "heldUntilMicros", "noticedAt", "afterFirstLook", "repositoriesLookedAt", "repositoriesNotLookedAt",
+  "beforeMicros", "afterMicros", "heldExcessMicros", "heldUntilMicros", "noticedAt", "afterFirstLook", "repositoriesServed", "repositoriesLookedAt", "repositoriesNotLookedAt",
 ]);
 /** Given only where the value is a count: a list under one of these names would be names. */
 const COUNT_KEYS = new Set(["repositories"]);
