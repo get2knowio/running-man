@@ -575,8 +575,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
 
     const finished = await running;
-    if (finished.left) {
+    if (finished.left && !self.stopRequested) {
       // The worker is stopping and this runner goes on without it: nothing has ended, so nothing is said or removed.
+      // (One that was asked to stop is not left: it is reported and removed below, as a container is.)
       say("Left running: the worker is stopping, and its next start finds this runner again.");
       return;
     }
@@ -1210,7 +1211,8 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     if (launches.size > 0) {
       // A runner that goes on without the worker (its method `outlives`) is left to the next start; the rest end with this process.
       const remaining = [...launches.values()];
-      const leaves = (current: Launch) => current.method.outlives === true && current.containerRunning && !current.stopRequested;
+      // (One that was asked to stop is not left either: its launch reports and removes it itself, above.)
+      const leaves = (current: Launch) => current.method.outlives === true && current.containerRunning;
       if (remaining.some((current) => !leaves(current))) log("Stopping: removing the active runner containers first.");
       for (const current of remaining) if (!leaves(current)) await stop(current);
       await Promise.all(remaining.map((current) => current.done));

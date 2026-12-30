@@ -83,3 +83,26 @@ Where this section and an earlier one differ, this one is what is built.
 | `limit --offering` of this kind | main's one command, with a ceiling for each kind (this one: 2) |
 | free disk | `disk_free_gb` and `disk_needed_gb` in this kind's own measurements, shown on its card. The host's Activity sample is unchanged |
 
+
+## 6. As revised on 2026-12-30 after the independent security review of the kind
+
+Where this section and an earlier one differ, this one is what is built.
+
+| Earlier | As built now |
+| --- | --- |
+| a test is made whenever fewer than two machines run | **never while a guest of this Mac holds a runner**, with a job or without; and no guest is given a runner while a test guest exists. Both are decided and written in one step under a lock file (`vms.json.lock`) beside the ledger, which the service and `macos status --probe` share. `place` and `ready` refuse with the fixed reason "a test … is under way or due" |
+| a test is made again when 30 minutes old | …while no guest holds a runner. At 45 minutes the kind closes: hold `test_pending` with the detail `guests_present` (said plainly, not as a fault). The server then plans the offering with room for none — the runners without a job are withdrawn by its usual path, busy ones finish — and leaves the operator's target as it is (`makesRoomForTest`, `src/core/offerings.ts`). No guest is started on a test older than 60 minutes |
+| `macos status --probe` | refused (exit 2), with the reason, while a guest of this Mac holds a runner or another test is under way |
+| the probe script sends its words, then looks at DNS and GitHub | under the block it first shows the guest's network to work (up to six tries, two seconds apart), then sends, and sends once more four seconds later; `sent_live=1` says so, and without it nothing was "sent". It also tries IPv6 (`nc -6` to the guest's IPv6 gateway, `v6_tried`) and one question over UDP to port 53 of the gateway address (`udp53=answered\|silent\|unknown`) |
+| the listener is on `0.0.0.0` for the whole test | one listener for each address under test — the guest's gateway address as the guest reports it (which must be an address of this Mac, else `gateway_not_ours`), each of the Mac's own addresses tried, and its IPv6 address on the guest's link — on one port, open only while the script of one start runs |
+| `sep.host`, `sep.own` | `sep.host` is TCP over IPv4 to the gateway address and nothing else; `sep.own`, `sep.v6`, `sep.udp53` are each reported by themselves, each needing its own control for `not_reached`; `reached` on any of the four holds. `sep.own` is `not_measured:<n>` where `n` of the Mac's addresses were not tried (a test tries 8) |
+| report keys `softnet`, `image_id` | dropped, to make room: a report carries at most `MAX_MEASURED_KEYS` (32) keys, `MACOS_KEYS` is exactly that many, and a key added without one taken away does not compile (`MACOS_KEYS_FIT`) |
+| `tart` is run with `PATH` and `TART_NO_AUTO_PRUNE` added to the worker's environment | with an environment that is **only**: `PATH` (the recorded Softnet directory, `/usr/bin:/bin:/usr/sbin:/sbin`), `TART_HOME` as recorded by `macos enable`, `TART_NO_AUTO_PRUNE=1`, and `HOME`, `USER`, `LOGNAME`, `TMPDIR` of the worker (`RunOptions.envOnly`) |
+| `shasum`, `stat`, `test`, `df`, `sysctl`, `tail` | by absolute path: `/usr/bin/shasum`, `/usr/bin/stat`, `/bin/test`, `/bin/df`, `/usr/sbin/sysctl`, `/usr/bin/tail`; and `/bin/sh -c '<fixed text>' sh <disk>` for the first and last MiB of the image's disk |
+| no bound on a `tart` call | a bound by shape (`TART_BOUNDS_MS`: version 10 s, list/get 20 s, clone 180 s, run 20 s, stop 45 s, delete 60 s, exec job 15 s, exec measure 20 s, exec launcher 60 s, exec probe 150 s) with a stop signal; a call that runs out reads as exit 124, "no answer". A guest whose agent timed out is not asked again for 5 minutes; Tart itself not for 1 minute |
+| `macos enable` runs `tart --version` and `tart list` itself | through the same function as every other `tart` call (`createTart`): allow list, environment, bound |
+| the image's fingerprint: configuration, NVRAM, disk size and modification time | and the SHA-256 of the first and of the last MiB of the disk. Still not the whole disk |
+| a test counts for the image's fingerprint | for a digest of: the fingerprint, Tart's version, the SHA-256 of the `softnet` program, the paths of both, Tart's home, and both sets of start flags. Cleared on a reconciliation caused by a wake, and when wall and monotonic clocks disagree on its age by more than 60 s |
+| the ledger entry is written before the clone | after a listing showed no machine of that name (else the launch is declined with `name_taken` and that machine is never touched), and before the clone |
+| the ceiling of 2 is the worker's | one constant, `MACOS_GUEST_CEILING` in `shared/offerings.ts`; the server reads a reported maximum of this kind as at most that (`parseOfferingReport`) |
+| a test guest left behind is removed after 5 minutes | once older than a whole test can take (`PROBE_STALE_MS`, 23 minutes); until then it keeps the kind closed |

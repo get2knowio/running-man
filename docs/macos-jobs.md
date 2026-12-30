@@ -12,13 +12,16 @@
 
 > **What Softnet's set-up grants.** Every guest runs on Softnet with the Mac
 > blocked (`--net-softnet --net-softnet-block=@host`), never on Tart's default
-> network. Softnet's own one-time set-up, which you run with your password, was
-> reported to make its program root-owned and setuid (any process of your
-> account can then run that one program as root), and running it to set the
-> Mac's DHCP lease time to 600 seconds. Running Man never installs Softnet or
-> Tart, never runs that set-up, never uses `sudo` on the Mac and never changes
-> a system setting. Whether to accept this is your decision, taken before you
-> turn the kind on.
+> network. **Softnet itself needs root** to make its network: its own README
+> says it needs either the SUID bit set on its program or a passwordless
+> `sudo` rule for it, "which effectively gives the binary root privileges"
+> (dropped, it says, once it has started), and that it shortens the lease time
+> of the Mac's built-in DHCP server to 600 seconds. Whichever of the two it
+> is, **you** set it up, as Softnet's README describes, and it is yours to
+> judge: Running Man never installs Softnet or Tart, never runs that set-up,
+> never uses `sudo` on the Mac and never changes a system setting, and this
+> page gives no command for it. Whether to accept this is your decision, taken
+> before you turn the kind on.
 
 > **Not yet run on a Mac.** This kind is built and tested against a scripted
 > stand-in for `tart`. What a Mac really does is listed, row by row and all
@@ -42,8 +45,8 @@ The image is a base macOS image without Xcode.
 | What | Who | Note |
 | --- | --- | --- |
 | An Apple Silicon Mac with the native worker, paired | you | measured by the worker, never read from a name |
-| [Tart](https://tart.run) | **you** (`brew install openai/tools/tart`) | its licence is yours to read. Reported with 2.43.0 |
-| Softnet | **you**; Tart's formula installs it, its set-up is yours to run | see the note above. Reported with 0.26.0 |
+| [Tart](https://tart.run) | **you**, as Tart's own documentation says (its README read `brew install openai/tools/tart` on 2026-12-30; what it says now is what counts) | its licence is yours to read. Reported with 2.43.0 |
+| Softnet | **you**, as [its README](https://github.com/cirruslabs/softnet) says, including the root rights it needs | see the note above. Its README names macOS 26 or newer. Reported with 0.26.0 |
 | A local image named `running-man-macos` | **you** | below |
 | Somebody logged in at the Mac | you | a guest is started in the login session |
 
@@ -83,12 +86,23 @@ rather than trusting the image's name:
   ```
 
 `macos enable` pins the image as it then is, by a fingerprint of its files
-(not by its name). The fingerprint is measured again at every report, **and
-again each time a guest is about to be cloned**: if it differs, nothing is
-cloned and the kind is held (`image_changed`) until you run `macos enable`
-again. An image is never swapped under a workflow without its owner saying
-so. After you pin a changed image, the worker tests it afresh (below) before
-any job gets a guest: what was proved of the old image says nothing of the new.
+(not by its name). **Exactly what goes into the fingerprint:** the SHA-256 of
+the image's `config.json` and of its `nvram.bin`; its disk's size and time of
+last change; and the SHA-256 of the first and of the last MiB of the disk
+(where its partition tables are). The rest of the disk is **not** read: that
+would be tens of GB before every guest. So the fingerprint notices an image
+that was replaced, cloned anew, started (`tart run running-man-macos` changes
+the disk's time) or resized. It does **not** notice a disk whose middle was
+changed by something that then set the file's time back; this is not a claim
+that the image is byte for byte what you pinned. Cost of one look: four small
+programs and 2 MiB read. It is the worker's own fingerprint of the local
+image, not the registry's digest of what you pulled.
+
+The fingerprint is measured again at every report, **and again each time a
+guest is about to be cloned**: if it differs, nothing is cloned and the kind
+is held (`image_changed`) until you run `macos enable` again. After you pin a
+changed image, the worker tests it afresh (below) before any job gets a
+guest: a test of the old image says nothing of the new.
 
 ## Turn it on
 
@@ -102,9 +116,19 @@ running-man-worker macos enable
 It shows what the guests may be used for and what Softnet's set-up implies,
 finds `tart` and `softnet` on your `PATH` (or takes `--tart <path>` and
 `--softnet <path>`), and records their absolute paths, the image and its
-fingerprint. Nothing is searched for later: the service does not have your
-shell's `PATH`, so the worker calls the recorded `tart` and puts the recorded
-Softnet directory on the path of that call. Then:
+fingerprint, and **where Tart keeps its machines**: your shell's `TART_HOME`
+if it is set, else `~/.tart`. Nothing is searched for later: the service does
+not have your shell's environment, so the worker calls the recorded `tart`
+with an environment of its own making and nothing else — the recorded Softnet
+directory and the system's directories as `PATH`, the recorded `TART_HOME`,
+`TART_NO_AUTO_PRUNE`, and whose account it is (`HOME`, `USER`, `LOGNAME`,
+`TMPDIR`). The directory the image is fingerprinted in is therefore the one
+Tart clones from. If you move Tart's home, run `macos enable` again.
+
+To do this, `macos enable` itself — typed by you, with or without the
+acknowledgement — runs `tart --version` and `tart list`, looks whether
+`softnet` can be run (it does not run it), and reads the image's files for
+the fingerprint. It starts nothing. Then:
 
 ```sh
 running-man-worker macos enable --acknowledge-own-use     # you have read the first paragraph of this page
@@ -121,9 +145,12 @@ makes **no** test guest, and says so: the test of the block is the running
 worker's own, and its result is on the dashboard and in the worker's log.
 `macos status --probe` makes such a test now, for you to see: it starts a test
 guest three times (below), measures it, removes it, and says which step did
-not succeed. It needs a free place among the Mac's two. Either form exits 3
-while something it measured holds the kind. What `--probe` finds is yours to
-read; the running worker starts guests only on a test it made itself.
+not succeed. It needs a free place among the Mac's two, and it is **refused
+(exit 2), with the reason, while a guest of this Mac holds a runner** or
+another test is under way: a test guest is never started beside one (below).
+Either form exits 3 while something it measured holds the kind. What `--probe`
+finds is yours to read; the running worker starts guests only on a test it
+made itself.
 
 On the dashboard the Mac's card now has a second kind, "macOS ARM64 in a
 virtual machine", with its own number to keep ready, Start, Drain and Resume.
@@ -179,31 +206,68 @@ Mac, stays in the worker's own log on the Mac.
 | Tart does not answer at the recorded path | install or repair it yourself, then `running-man-worker macos enable` |
 | Softnet is not in the recorded directory | as above; no guest is ever started without it |
 | The image is missing, or is not the one that was pinned | prepare it, or pin it as it is: `running-man-worker macos enable` |
-| It is not proved **by data** that a guest cannot reach the Mac | `running-man-worker macos status --probe` says which step failed |
+| The test **by data** did not show "not reached" for the Mac at the guest's gateway address — or showed "reached" for any way it tries | `running-man-worker macos status --probe` says which step failed |
+| *Waiting, not a fault:* the test is due and guests that hold runners are in its way (`test_pending`) | nothing to do: guests without a job are retired, running jobs finish, the test is made, the kind opens again |
 | A test guest cannot resolve `github.com`, or cannot reach it | set DNS in the image (above), then `macos enable`; check the Mac's connection |
 | Not enough memory, or free disk | the sums above |
 | A test guest did not start, did not answer in 90 s, or is not what it should be | `running-man-worker macos status --probe` |
 | Another host carries a label kept for a kind of runner (`macOS`, `tart-vm`, `ARM64`, …) | on the dashboard, take the label out of that host's labels; no macOS guest starts on any Mac while one does |
 
-**Proved by data.** A refused connection proves little, so the worker does not
-rely on one. One test is three starts of one test guest, and the worker
-listens on the Mac for all three:
+**Tested by data, and what exactly.** A refused connection proves little, so
+the worker does not rely on one. One test is three starts of one test guest
+(a fresh clone of your image — not the guest a job later runs in):
 
-1. **without** the block — the *control, before*: the guest sends a random
-   word to the worker, and it **must** arrive;
-2. **with** the block, exactly as a job's guest is started: the guest sends
-   another word, and it must **not** arrive;
+1. **without** the block — the *control, before*: what the guest sends
+   **must** arrive;
+2. **with** the block, exactly as a job's guest is started: it must **not**;
 3. **without** the block again — the *control, after*: it must arrive again.
 
-"Not reached" is said only when all of this is true: both controls arrived;
-the script in the blocked start ran to its end, found the program it sends
-with, and said it tried the address;
-the worker's listener could have received a word the whole time (it turned no
-connection away, and a word the worker sent itself arrived before and after).
-Anything else — a control that did not arrive, a script that failed, a
-listener that cannot tell — is "not measured", and the kind stays held: not
-measured is not the same as safe. A word that arrives in step 2 holds the kind
-as "reached", whatever the controls did.
+In each start the guest tries four things, and each is reported by itself as
+*reached*, *not reached* or *not measured*:
+
+| What is tried | How | The line on the card |
+| --- | --- | --- |
+| **The Mac at the guest's gateway address, TCP over IPv4** | one connection carrying a random word to a port the worker listens on for the length of the script | "TCP to the Mac at the guest's gateway address" |
+| The Mac's own IPv4 addresses on its networks (up to 8) | the same, a word for each | "TCP to the Mac's own addresses on its networks" |
+| The Mac over IPv6, at the gateway the guest has for IPv6 (if it has one) | the same, to a listener on the Mac's IPv6 address on that link | "IPv6 to the Mac at the guest's gateway" |
+| UDP port 53 at the gateway address | one DNS question (`dig`), answered or not | "UDP port 53 at the guest's gateway address" |
+
+The **first line is the one that must read "not reached"** before any guest
+is started. It means exactly this and no more: *one TCP connection over IPv4,
+from a test guest cloned from the same image, to the Mac at the address the
+guest has for its gateway, did not arrive with the block, while the same
+connection arrived without it immediately before and after; made up to 60
+minutes before the job's guest was started.* It is said only when all of this
+is true: both controls arrived; the script in the blocked start ran to its
+end, found the program it sends with, and tried the address **after the
+guest's own network was shown to work** (github.com answered from it; the
+isolating network can still be coming up when the guest first answers, and a
+word sent before it is up does not arrive either — so the words are sent
+after that, and once more four seconds later); and the worker's listener
+could have received a word the whole time (it turned no connection away, and
+a word the worker sent itself arrived before and after). Anything else — a
+control that did not arrive, a script that failed, a guest whose network
+never worked, a listener that cannot tell — is "not measured", and the kind
+stays held: not measured is not the same as safe.
+
+**"Reached" on any of the four holds the kind**, whatever the controls did.
+"Not measured" on the other three is shown and does not hold it:
+
+- **The Mac's own addresses** read "not measured" on an ordinary Mac, and
+  with plain Softnet always will: by its README, Softnet lets a guest send
+  only to globally routable addresses and to its gateway, *with or without*
+  the block. A private address of the Mac (192.168.…, 10.…) is therefore
+  closed in the control starts too — there is no control to compare with, and
+  silence that has no control proves nothing. If the Mac has more than 8
+  addresses, the line says how many were **not tried**.
+- **IPv6** reads "not measured" where the guest has no IPv6 gateway, where
+  the worker cannot listen on the Mac's IPv6 address on that link, or where
+  no control arrived over it (Softnet's README speaks of IPv4 only).
+- **UDP port 53** reads "not measured" where nothing answers there in the
+  control either.
+
+What the test does **not** try is listed under [What is not
+claimed](#what-is-not-claimed).
 
 - **A test guest is the only guest ever started without the block**, and only
   after you gave the own-use acknowledgement (`macos enable
@@ -213,26 +277,73 @@ as "reached", whatever the controls did.
   of the two control starts, that clone can reach the Mac as any virtual
   machine on Tart's network could. *Whether this control start is acceptable
   on your Mac is an open question for the Mac's owner; see "Open" below.*
+- **A test guest is never started while a guest of this Mac holds a runner,
+  and no guest is given a runner while a test guest exists.** A job in one
+  guest could otherwise try the test guest (base images commonly have a known
+  login) and, through its unblocked start, the Mac. Both are decided and
+  recorded in one step, under a lock file beside the worker's record of its
+  guests, so that the service and `macos status --probe` cannot both go
+  ahead. In practice:
+  - while no guest holds a runner, the test is made again every 30 minutes
+    (the server asks for a check about every 5);
+  - once the last test is **45 minutes** old and guests are still there, the
+    kind **closes**: no new guest is started, the server takes back the
+    guests that have no job (their registration first, as always), and
+    running jobs finish. The card says "Waiting for a test" — this is not a
+    fault, and what you asked to keep ready is not changed. As soon as the
+    last guest is gone the test is made and the kind opens by itself;
+  - if jobs keep the Mac busy past **60 minutes**, the same holds: running
+    guests finish, and no new one is started on a test that old;
+  - a test takes a few minutes, and the kind is closed for that long;
+  - a test guest left by an interrupted test is removed once it is older than
+    a whole test can take (23 minutes), and until then keeps the kind
+    closed.
 - **Each word is used once**, is sent on the standard input of the command in
   the guest (never on a command line), and is compared in constant time.
-- **The Mac's other addresses** (its address on your network, for instance)
-  are tried the same way and shown as a line of their own. They read "not
-  reached" only if their own controls arrived; otherwise "not measured", which
-  for these addresses is shown and does **not** hold the kind. A word that
-  arrives at one of them under the block does hold it.
-- **How old a test may be.** The test is kept in the worker's memory only. It
-  is made when the worker first checks the kind after starting, again every
-  30 minutes (the server asks for a check about every 5), again within minutes
-  while it proved nothing, and again whenever the image is pinned anew. No
-  guest is started on a test older than 60 minutes, counted on a clock that
-  does not follow changes to the Mac's date. A test needs a free place among
-  the Mac's two: while two guests run, none can be made, and once the last one
-  is 60 minutes old the kind is held until a place is free. After a restart of
-  the worker the kind is held until its first test is done.
+- **The worker listens only where a word is expected**: on the gateway
+  address, on each of the Mac's addresses under test and on its IPv6 address
+  on the guest's link — never on every address — on one port the system
+  chooses, from just before the script runs to just after. macOS may ask
+  whether the worker may accept incoming connections.
+- **What a test stands for.** A test is kept in the worker's memory only, and
+  counts only for what it was made with: the image's fingerprint, Tart's
+  version, the `softnet` program's own SHA-256, where each of them is, and
+  the flags guests are started with. If any of these changes, the test is
+  made again before another guest starts. It is also made again after the
+  Mac woke from sleep, and whenever the Mac's wall clock and its
+  only-forward clock disagree by more than a minute about the test's age (the
+  Mac slept, or its date was set). After a restart of the worker the kind is
+  held until its first test is done. A test needs a free place among the
+  Mac's two.
 - The Mac's own firewall can stop the controls; the kind then stays held, and
   **this page does not tell you to weaken the Mac's security** to change that.
-- What a guest can reach on the rest of your network is **not measured** by
-  this test, and neither is whether two guests can reach each other.
+
+**Bounds on every `tart` call.** A job with root in its guest can freeze the
+guest's agent, and the worker's one loop serves every runner of the Mac,
+containers included. So no `tart` call is waited for without a bound, and one
+that runs out of time is stopped and counts as *no answer* — "cannot tell",
+never "ended" or "idle":
+
+| Call | Bound |
+| --- | --- |
+| `tart --version` | 10 s |
+| `tart list`, `tart get` | 20 s |
+| `tart clone` | 180 s |
+| `tart run` (its start only; it is not waited for) | 20 s |
+| `tart stop` | 45 s |
+| `tart delete` | 60 s |
+| `tart exec`: is a job running | 15 s |
+| `tart exec`: the measurement of a guest | 20 s |
+| `tart exec`: the launcher | 60 s |
+| `tart exec`: the test script | 150 s |
+
+A guest whose agent did not answer is not asked again for 5 minutes (each
+asking would hold the worker for the bound again); meanwhile "is a job
+running" is "cannot tell", so the guest is not retired as idle. It can still
+be stopped from the dashboard: that is `tart stop`, two listings that agree,
+then `tart delete`, and needs no word from the agent. If Tart itself does not
+answer, it is not asked again for a minute. These bounds are per call: the
+loop is delayed by at most one of them at a time, and is not run in parallel.
 
 ## How a workflow asks for it
 
@@ -302,9 +413,18 @@ start failed, or the server refused its claim); and a test guest, after its
 test or left by an interrupted check. A guest's disk is deleted only after
 the guest was seen not running twice.
 
-The worker runs `tart` with a short, fixed list of command shapes, for the
-recorded image and its own guests' names only (`running-man-<runner id>`,
-`running-man-probe-…`); a command that is not one of them is not run. A job's
+A machine that already has the name a new guest would be given is not the
+worker's either: no guest is made (the launch is declined, saying so), and
+that machine is not touched.
+
+Every `tart` call of the worker — the running service's and those of `macos
+enable` and `macos status` — goes through one function with a short, fixed
+list of command shapes, for the recorded image and its own guests' names only
+(`running-man-<runner id>`, `running-man-probe-…`); a command that is not one
+of them is not run. The system's own programs it uses beside `tart` are named
+by absolute path (`/usr/bin/shasum`, `/usr/bin/stat`, `/bin/df`,
+`/usr/bin/tail`, `/bin/test`, `/usr/sbin/sysctl`, `/bin/sh` for one fixed
+text). A job's
 guest is always started with exactly `--no-graphics --no-audio --no-clipboard
 --net-softnet --net-softnet-block=@host`: no shared folder, no extra disk, no
 bridged network.
@@ -316,12 +436,44 @@ want the Mac put to sleep, and nothing here asks you to. Treat a Mac that
 sleeps as you do for containers ([operator guide §7](./operator-guide.md)):
 keep a Mac that serves jobs awake.
 
+## What is not claimed
+
+The test above is one connection of one kind. None of the following is tested,
+and nothing here says a guest cannot do it:
+
+- **Other ports and protocols to the Mac**: only one TCP port the worker
+  itself opens, and UDP port 53, are tried at the gateway address. Not tried:
+  DHCP (UDP 67), SSH (22), file sharing (445), AirPlay and screen sharing
+  ports, mDNS, ICMP, or anything else that listens on the Mac.
+- **IPv6**, unless its line reads "not reached".
+- **The Mac's own addresses**, unless their line reads "not reached" — which
+  with plain Softnet it cannot (above) — and any of its addresses beyond the
+  8 one test tries.
+- **The Mac by another address**: a public address, a VPN's address, or its
+  own address reached back through your router.
+- **One guest from another.** With the maximum set to 2, two job guests can
+  run at once on Softnet's network, and whether one can reach the other was
+  **not measured** — the test never has a second guest of the worker's beside
+  its own, by design (above). Softnet's README says a guest may send only to
+  public addresses and its gateway; this project has not tested it. If that
+  matters for your jobs, keep the maximum at 1.
+- **What a guest can reach on your network.** Not measured.
+- **That a job's guest behaves as the test guest did.** The test guest is
+  another clone of the same image, started with the same flags, up to 60
+  minutes earlier.
+- **That the image is byte for byte what you pinned** (see the fingerprint).
+- The virtual machine boundary itself, `tart`, Softnet, and what is in the
+  image.
+
+Each of these is a row of
+[the by-hand checklist](../specs/005-macos-jobs/evidence/acceptance-tart-mac.md),
+pending.
+
 ## Not covered
 
 Xcode, signing identities and provisioning; caches kept between jobs; images
 built or updated by Running Man; macOS guests on an Intel Mac; more than two
-guests; whether two guests can reach each other (not measured); what a guest
-can reach on your network (not measured).
+guests.
 
 ## Open
 

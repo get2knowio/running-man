@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bunCommandRunner, detachedArgv, OWN_SESSIONS, SETSID_BY_PERL } from "./exec";
+import { until } from "./testing";
 
 test("aborting the signal kills the child, and the command answers at once with a failure", async () => {
   const abort = new AbortController();
@@ -50,4 +51,22 @@ test("the perl way puts only the fixed program in front of the argument list", (
   expect(detachedArgv(["/opt/x/tart", "run", "vm"], "perl")).toEqual([...SETSID_BY_PERL, "/opt/x/tart", "run", "vm"]);
   expect(detachedArgv(["/opt/x/tart", "run", "vm"])).toEqual(["/opt/x/tart", "run", "vm"]);
   expect(SETSID_BY_PERL.join(" ")).not.toContain("sudo");
+});
+
+test("`envOnly` gives the child the variables named and nothing of this process's own, attached or detached", async () => {
+  process.env.RM_EXEC_TEST_OF_THE_WORKER = "not-for-the-child";
+  try {
+    const usual = await bunCommandRunner.run(["/usr/bin/env"], { env: { ONLY: "1" } });
+    expect(usual.stdout).toContain("RM_EXEC_TEST_OF_THE_WORKER=not-for-the-child");
+    const only = await bunCommandRunner.run(["/usr/bin/env"], { env: { ONLY: "1", PATH: "/usr/bin:/bin" }, envOnly: true });
+    expect(only.stdout.trim().split("\n").sort()).toEqual(["ONLY=1", "PATH=/usr/bin:/bin"]);
+    for (const how of OWN_SESSIONS) {
+      const log = join(mkdtempSync(join(tmpdir(), "rm-envonly-")), "out.log");
+      await bunCommandRunner.run(["/usr/bin/env"], { env: { ONLY: "1", PATH: "/usr/bin:/bin" }, envOnly: true, detached: { log, how } });
+      await until(() => existsSync(log) && readFileSync(log, "utf8").includes("ONLY=1"));
+      expect(readFileSync(log, "utf8").trim().split("\n").sort(), how).toEqual(["ONLY=1", "PATH=/usr/bin:/bin"]);
+    }
+  } finally {
+    delete process.env.RM_EXEC_TEST_OF_THE_WORKER;
+  }
 });

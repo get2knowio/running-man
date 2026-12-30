@@ -971,8 +971,7 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
         await clearStaleProbes();
         const entries = await ledger.read();
         if (entries !== null && dueAgain(side.basis)) {
-          if (pending.size > 0 || entries.some((entry) => entry.runnerId !== null)) {
-            // (One that is being made ready this moment is one too, though the record does not hold it yet.)
+          if (entries.some((entry) => entry.runnerId !== null)) {
             why = "guests_present";
             log(`macOS guests: no test was made now: ${entries.filter((entry) => entry.runnerId !== null).length} guest(s) of this Mac hold a runner, and a test guest is never started beside one.`);
           } else if (entries.length > 0) {

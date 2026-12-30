@@ -594,6 +594,70 @@ describe("a guest outlives the worker (FR-031)", () => {
   });
 });
 
+describe("what the worker leaves when it stops is only a guest that runs and that nobody asked to stop", () => {
+  test("a guest that is still being made ready when the worker stops is not left: it is removed, and nothing is asked of GitHub for it", async () => {
+    // Its agent never answers: the guest stays "being made ready".
+    const w = await running();
+    const { h, mac } = w;
+    mac.bootExecs = 1_000_000;
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), mac.running().some((name) => name.startsWith("running-man-rnr_"))));
+    await w.finish();
+    expect(w.c.output()).toContain("Stopping: removing the active runner containers first.");
+    expect([...mac.vms.keys()]).toEqual([IMAGE]);
+    expect(JSON.parse(readFileSync(ledgerPath(w.c.io.home), "utf8")).vms).toEqual([]);
+    expect(h.github.jitCalls).toEqual([]);
+    expect(mac.launched).toEqual([]);
+  });
+
+  test("a guest the operator asked to stop, whose removal has not succeeded yet, is not left running when the worker stops: it is taken down then", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 1 })).status).toBe(200);
+    await w.guestUp();
+    const [runner] = w.runners();
+    const name = guestName(runner!.id);
+    // Tart cannot stop it for now.
+    mac.failures.set(`${TART} stop`, "Error: the VM could not be stopped");
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: false })).status).toBe(200);
+    expect((await h.operator("POST", `/api/runners/${runner!.id}/stop`, { confirmBusy: true })).status).toBe(202);
+    await until(async () => (await w.tick(), mac.argvs().includes(`${TART} stop ${name}`)));
+    expect(mac.running()).toContain(name);
+    // Tart works again, and the worker stops: what was asked to stop is not left for the next start to find.
+    mac.failures.delete(`${TART} stop`);
+    await w.finish();
+    expect(mac.vms.has(name)).toBe(false);
+    expect(w.c.output()).not.toContain(`${runner!.name}: Left running`);
+    // Reported as ended and cleaned up, as a container asked to stop is.
+    await until(() => w.events.some((event) => event.runnerId === runner!.id && event.body.type === "cleanup" && event.body.containerRemoved === true));
+  });
+});
+
+describe("the same for a guest the worker found again after a restart", () => {
+  test("found again, then asked to stop while Tart cannot stop it: not left running when the worker stops next", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 1 })).status).toBe(200);
+    await w.guestUp();
+    const [runner] = w.runners();
+    const name = guestName(runner!.id);
+    mac.jobs.add(name);
+    const finish = await w.restart();
+    await until(() => w.events.some((event) => event.body.type === "adopted"));
+    expect(mac.running()).toEqual([name]);
+    mac.failures.set(`${TART} stop`, "Error: the VM could not be stopped");
+    const stops = () => mac.argvs().filter((line) => line === `${TART} stop ${name}`).length;
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: false })).status).toBe(200);
+    expect((await h.operator("POST", `/api/runners/${runner!.id}/stop`, { confirmBusy: true })).status).toBe(202);
+    await until(async () => (await w.tick(), stops() >= 1));
+    expect(mac.running()).toEqual([name]);
+    mac.failures.delete(`${TART} stop`);
+    await finish();
+    expect(mac.vms.has(name)).toBe(false);
+    expect(w.c.output()).not.toContain(`${runner!.id}: Left running`);
+  });
+});
+
 describe("each kind is silent by itself", () => {
   test("Tart does not answer: its offering stands, it is named unable, and a container is still started", async () => {
     const w = await running();

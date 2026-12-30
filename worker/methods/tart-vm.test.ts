@@ -1099,6 +1099,30 @@ describe("a test guest is never beside a guest that holds a runner (S1)", () => 
     expect(await s.method.place(reservations())).toMatchObject({ placement: {} });
   });
 
+  test("a guest is recorded between the look and the test's own record: the record itself refuses, and no test guest is made", async () => {
+    const s = await setup((mac) => (mac.physicalBytes = 64 * GIB));
+    const run = s.mac.run.bind(s.mac);
+    let slipped = false;
+    s.mac.run = async (argv, options) => {
+      const answer = await run(argv, options);
+      // The check has looked at the record and found it empty; before it writes its own, a guest is recorded
+      // (by a launch of this worker, or by another process of it).
+      if (!slipped && argv[1] === "list" && s.logs.length >= 0 && (await createLedger(s.home).read())!.length === 0 && s.mac.calls.filter((call) => call.argv[1] === "list").length >= 2) {
+        slipped = true;
+        s.mac.placeVm(guestName(OTHER.id));
+        await createLedger(s.home).add({ vmName: guestName(OTHER.id), runnerId: OTHER.id, hostId: "host_test", createdAt: s.state.now, startedAt: s.state.now });
+      }
+      return answer;
+    };
+    const checked = await s.check();
+    expect(slipped).toBe(true);
+    expect(probeClones(s)).toBe(0);
+    expect(unblockedStarts(s)).toBe(0);
+    expect(checked.facts.measured).toMatchObject({ hold: "test_pending", "sep.observed": "guests_present" });
+    expect((await createLedger(s.home).read())!.map((entry) => entry.runnerId)).toEqual([OTHER.id]);
+    expect(s.mac.running()).toEqual([guestName(OTHER.id)]);
+  });
+
   test("a test guest of another process of this Mac (the owner's own command) closes the places too, and is cleared once it cannot still be a test", async () => {
     const s = await setup((mac) => (mac.physicalBytes = 64 * GIB));
     await s.check();

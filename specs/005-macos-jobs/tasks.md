@@ -75,11 +75,24 @@ As built; [contracts/worker-cli.md §5](./contracts/worker-cli.md) says where ea
 - [x] T045 Merged onto main: the hold in the view, the dashboard row and its `WithCommands`, `limit --offering` (one command, a ceiling for each kind), `methodsOf`, `MAX_MEASURED_KEYS`, the host's last-check rule, the probe listener, the fleet-wide `label_collision` and the re-check at the claim are main's. Kept: `outlives`, `RunOutcome.left`, the `detached` start, settlement from GitHub's record, and re-sending offerings after a check (`reportsAfterCheck`)
 - [x] T046 Every question in a guest answers with a word (`JOB`, `PROBE`'s `probe=done`); a failed tool or an empty answer is "cannot tell". A guest is ended, listed as gone, swept or deleted only on two listings a pause apart
 - [x] T047 The probe fails closed: control before and after, a completed script, a listener that could receive (main's tri-state `read`, and the worker's own word before and after), a word for each address and start on standard input; the Mac's other addresses "not measured" without their own control
-- [x] T048 The probe's age: in memory, monotonic, made again at 30 minutes, no launch past 60
+- [x] T048 The probe's age: in memory, monotonic, made again at 30 minutes (while no guest holds a runner; T049d), no launch past 60
 - [x] T049 An exact allow list for every `tart` call, fuzzed
 - [x] T049a A listing with an entry of unknown shape is not read; the image's fingerprint is measured at the place and before the clone; `hold_detail` and `sep.observed` are keys of fixed sentences; a guest's own words travel only as plain short values
 - [x] T049b The Mac's free disk, and what the guests allowed need, as figures of the kind's own; the Activity sample unchanged
 - [x] T049c A guest made ready for a claim the server refuses is removed at once (it would outlive the worker)
+
+### After the independent security review (2026-12-30)
+
+As built; [contracts/worker-cli.md §6](./contracts/worker-cli.md) says where earlier sections no longer hold.
+
+- [x] T049d A test guest is never beside a guest that holds a runner: one step under a lock file for both records; `place`/`ready` closed for a test; `test_pending` said plainly; the server makes room without touching the target; `--probe` refused while a guest holds a runner
+- [x] T049e The test sends after the guest's network works, and again; IPv6 and UDP port 53 with controls of their own; the card says exactly what was tried, and how many addresses were not
+- [x] T049f A bound and a stop signal on every `tart` call; a timeout is "no answer"; a frozen agent or a silent Tart costs the loop one bound now and then
+- [x] T049g `TART_HOME` as recorded on every call, in an environment of the worker's making; helper programs by absolute path; `macos enable` through the same function as every other `tart` call
+- [x] T049h What a test stands for (image, Tart's version, the softnet program, paths, flags); cleared on wake and when the clocks disagree; the fingerprint also covers the first and last MiB of the disk
+- [x] T049i The ledger: a lock file across processes; a name is recorded only after a listing showed no machine of it; the ceiling of 2 as one shared constant the server applies too; `MACOS_KEYS` cannot outgrow a report
+- [x] T049j A test for each control the review found unguarded; bounded waits in the method's tests; a stricter stand-in
+- [ ] T049k The reviewer's live questions, rows T-70 to T-89 of [the checklist](./evidence/acceptance-tart-mac.md): all pending
 
 ## Increment D — Live acceptance and polish
 
