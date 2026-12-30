@@ -50,6 +50,24 @@ describe("security", () => {
     expect(kinds(h)).toContain("claim_replayed");
   });
 
+  test("without a signed-in operator every API route answers a JSON 401 with its code, and none redirects", async () => {
+    const h = createHarness();
+    for (const [method, path] of [
+      ["GET", "/api/state"],
+      ["GET", "/api/events"],
+      ["GET", "/api/activity?window=1h"],
+      ["GET", "/api/cloud"],
+      ["PUT", "/api/settings"],
+      ["POST", "/api/pairing"],
+      ["GET", "/api/no-such-route"],
+    ] as const) {
+      const res = await h.app.request(path, { method, headers: { Accept: "text/html,*/*" } });
+      expect([path, res.status, res.headers.get("location")]).toEqual([path, 401, null]);
+      expect(res.headers.get("content-type")).toContain("application/json");
+      expect(await res.json()).toMatchObject({ error: "Unauthorized", code: "signed_out" });
+    }
+  });
+
   test("neither channel's credential works on the other", async () => {
     const { h, token } = await ready();
     for (const [method, path] of [["GET", "/api/state"], ["POST", revokePath(h)], ["POST", retryPath(h)]] as const) {

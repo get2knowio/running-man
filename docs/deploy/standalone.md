@@ -100,6 +100,17 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.10.1
+
+Pull the new image and start it; there is no migration, and going back is
+starting the earlier version on the same data. Then update each worker
+(`running-man-worker update --to 0.10.1`): the fix that matters to jobs is in
+the worker. From 0.10.1 a runner's home directory is closed to group and others
+before the runner starts (GitHub's runner image ships it open to everyone, and
+some tools refuse a cache under such a directory). The dashboard now notices
+when a sign-in proxy in front of it has signed you out: it stops asking, says
+so, and reloads once. See [Behind a sign-in proxy](#behind-a-sign-in-proxy).
+
 ### Upgrading to 0.10.0
 
 Pull the new image and start it. There is no migration; going back to 0.9.2 is
@@ -273,6 +284,56 @@ The repository root has a plain `compose.yaml` and `.env.example` for this case:
 it publishes the app on `127.0.0.1:3000` for a proxy on the same host.
 
 All variables are listed in the [README](../../README.md#environment-variables).
+
+## Behind a sign-in proxy
+
+A proxy that signs the operator in itself (single sign-on, forward
+authentication) lets that sign-in lapse while a dashboard is open, often after
+an hour. What an open dashboard does then depends on what the proxy answers.
+
+**Let `/api/*` answer 401 if the proxy can be set so.** A request made by a
+page in the background cannot follow a redirect to a sign-in page on another
+host: the browser reports it as a failed request, not as "signed out". Set the
+proxy to answer what it does not accept under `/api/` with `401` instead of a
+redirect. Where the proxy decides by the request instead of the path: every
+request of the dashboard sends `Accept: application/json` and
+`X-Requested-With: XMLHttpRequest`. Running Man does the same itself: without
+a signed-in operator every `/api/*` route answers `401` with
+`{"error":"Unauthorized","code":"signed_out",...}` and never a redirect; only
+pages are redirected, to `/login`.
+
+**What the dashboard does when the proxy cannot.** It asks in a way that shows
+a redirect instead of following it. A redirect, a page where JSON was expected,
+a `401`, or a `403` that is a page, each mean signed out. The dashboard then
+
+- stops every request at once, in every part of the page;
+- says "You have been signed out. Sign in again to continue.", with a button;
+- loads the page again, once, so that the proxy can take the browser through
+  sign-in and back to the same address.
+
+Once means once: a page that comes back from that reload still signed out stays
+stopped and shows the notice, and does not load itself again within ten
+minutes. A tab that is not being looked at stops too, and loads itself again
+only when it is looked at. A page with a dialog open, or with something typed
+into a form and not saved, is never loaded again by itself: the notice says so
+and the button is the operator's to press. After the one reload a signed-out
+tab sends the proxy nothing.
+
+**A server that is not reached is not "signed out".** No answer, or `502`,
+`503` or `504` from a gateway, shows "Not reaching the server — retrying" with
+the time of the last good read, and what the page shows is greyed until it is
+kept up again. The whole tab then makes one request per pause, and the pause
+doubles from a second to a minute (between 60 and 120 requests an hour at
+most); it tries at once when the browser is back online or the tab is looked at
+again, and a tab that is not looked at does not try.
+
+**Session length.** Running Man's own session (the `rm_session` cookie) lasts
+seven days and is made again from the identity header whenever it is missing,
+so it is the proxy's sign-in that ends first. The proxy decides when a request
+starts: an event stream that is already open can outlive the sign-in, and the
+dashboard learns of it at its next request (within 15 seconds on the home page,
+whose Activity panel asks that often). A longer sign-in at the proxy means
+fewer reloads; nothing in Running Man depends on its length.
 
 ## Private certificate authority
 

@@ -141,6 +141,16 @@ with the typed confirmation ends it.
 - A Mac that is not Apple Silicon is still refused; that is unchanged, and this
   page is about Linux only.
 
+**By hand, nothing limits a runner's CPUs or memory until you say so.** Without
+`resources`, a job sees every CPU of the machine, and a tool that sizes itself
+from the CPU count starts that many workers in every runner at once. The one
+command above proposes and sets both; by hand, set it after pairing, as the
+user the worker runs as ([what each runner is given](#what-each-runner-is-given)):
+
+```sh
+running-man-worker resources --cpus 4 --memory 8g     # for each runner
+```
+
 ## Prerequisites
 
 - Linux on x86-64 or ARM64 with `systemd` (for the unit below; `run` works
@@ -323,6 +333,11 @@ running-man-worker resources --clear                  # no CPU or memory limit, 
 **With hardening on, `sudo` does not work in a job.** A Linux host's first
 worker is 0.6.0, so this is how it starts. Use an image that already contains
 what your jobs install, or turn hardening off on this host.
+
+The runner's home directory, `/home/runner`, is closed to group and others
+before the runner starts, exactly as on a Mac: GitHub's image leaves it `0777`,
+and tools such as jsii refuse a cache below it
+([the runner's home directory](./mac-worker.md#the-runners-home-directory)).
 
 What differs from a Mac:
 

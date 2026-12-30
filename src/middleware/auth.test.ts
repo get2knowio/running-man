@@ -26,6 +26,21 @@ describe("operator auth", () => {
     expect(page.headers.get("location")).toBe("/login");
   });
 
+  test.each([
+    ["GET", "/api/me"],
+    ["POST", "/api/me"],
+    ["PUT", "/api/hosts/h_1/capacity"],
+    ["GET", "/api/events"],
+    ["GET", "/api/no-such-route"],
+  ])("answers the API with a JSON 401 that names its code, never a redirect: %s %s", async (method, path) => {
+    const res = await app(enabled).request(path, { method, headers: { Accept: "text/html" } });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toEqual({ error: "Unauthorized", code: "signed_out", message: "Not signed in.", loginUrl: "/login" });
+  });
+
   test("accepts the proxy identity and keeps it in a session cookie", async () => {
     const hono = app(enabled);
     const res = await hono.request("/api/me", { headers: { "Remote-User": "alice" } });

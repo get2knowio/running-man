@@ -23,6 +23,12 @@ the Mac itself, follow its [single-machine](./deploy/standalone.md#single-machin
 chapter. An optional recipe for one hosting platform is in
 [deploy/hola.md](./deploy/hola.md); nothing here depends on it.
 
+Where the proxy in front of the server signs operators in itself, and that
+sign-in lapses while a dashboard is open, the dashboard says "You have been
+signed out", stops asking, and loads itself again once. What to set at the
+proxy, and what the dashboard does when the server is merely not reached, is in
+[Behind a sign-in proxy](./deploy/standalone.md#behind-a-sign-in-proxy).
+
 ## 2. Connect GitHub
 
 In the dashboard: **Settings → Create and install GitHub App**, install it on the
@@ -67,6 +73,20 @@ your password once and gives the worker a user of its own in the `docker` group;
 anyone who can use Docker on a machine can take control of it, so use the machine
 for runners only. To move a host to your server's version later:
 `running-man-worker update` on that machine.
+
+**Set what each runner is given.** A host paired by hand has no CPU or memory
+limit: a job sees every CPU of the engine, and a tool that sizes itself from the
+CPU count starts that many workers. On the host:
+`running-man-worker resources --cpus 4 --memory 8g`
+([CPU, memory and processes](./mac-worker.md#cpu-memory-and-processes)). The one
+line above sets both from what the engine has. The host's card shows what is
+set under "Per runner".
+
+**The runner's home directory.** GitHub's runner image leaves `/home/runner`
+writable by everyone, and some tools (jsii, for one) refuse a cache below such a
+directory. The worker closes it to group and others before the runner starts,
+with no added privilege; a job step can `chmod` it back
+([details](./mac-worker.md#the-runners-home-directory)).
 
 Replacing a self-hosted runner you already have? Give the host the label your
 workflows already use — as its own label, or as an extra label that several
@@ -172,6 +192,15 @@ is active and stop the worker with Ctrl-C. After step 3, click **Start**.
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
+
+Coming to 0.10.1 from 0.10.0 or 0.9.2: no migration, either order, and going
+back is starting the earlier version on the same data. **Update the workers
+too**: from 0.10.1 a runner's home directory is closed to group and others
+before the runner starts. GitHub's runner image ships it open to everyone, and
+tools that refuse a cache under such a directory failed in jobs that pass on
+hosted runners. An open dashboard now notices a sign-in that has lapsed at a
+proxy in front of it, stops asking, says so and reloads once; when the server
+cannot be reached it asks less and less often and marks what it shows as old.
 
 Coming to 0.10.0 from 0.9.2: no migration, and going back is starting 0.9.2
 again on the same data. Server and workers go in either order; a worker of

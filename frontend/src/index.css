@@ -179,6 +179,15 @@ h1.card-title { font-size: 15px; }
 /* Yellow, dark text and a sign: a warning must not be missed. Red stays for errors. #3a2a00 on #fde68a is 11:1. */
 .message-warning { color: #3a2a00; background: #fde68a; border-color: #d4a106; }
 .message-warning::before { content: "\26A0\FE0E"; margin-right: 6px; font-weight: 700; }
+/* Signed out, or the server not reached: one line above every page, over a dialog too, and it stays while the page scrolls. */
+.connection { position: sticky; top: 0; z-index: 1000; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 12px; padding: 8px 16px; border-bottom: 1px solid; font-size: 12.5px; line-height: 1.4; }
+.connection p { margin: 0; min-width: 0; }
+.connection-out { color: #3a2a00; background: #fde68a; border-color: #d4a106; }
+.connection-lost { color: var(--ink-2); background: var(--line-2); border-color: var(--line); }
+/* What the page shows is not being kept up: it is not drawn as if it were. */
+html[data-connection="unreachable"] #main, html[data-connection="signed-out"] #main { opacity: .55; filter: grayscale(1); transition: opacity .2s; }
+/* Signed out, nothing is on its way: "Connecting…" would not be true. */
+html[data-connection="signed-out"] #main .loading-state { display: none; }
 /* A warning that is a list: the sign stands at its top left, and each line starts beside it. */
 ul.message-warning { position: relative; padding-left: 28px; list-style: none; }
 ul.message-warning::before { position: absolute; left: 8px; top: 6px; margin: 0; }
