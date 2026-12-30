@@ -53,10 +53,20 @@ jobs:
   registers its engine runners with `rm-studio-engine`.
 
 An engine runner carries **neither `linux` nor the host's own label nor its extra labels**. A job
-that says `runs-on: [self-hosted, linux, ARM64]`, or names a host's label, is never given an engine
-runner, and a job that names `linux-engine` is never given a container. For that to hold, no host's
-own or extra label may be `linux-engine`, `sbx-sandbox`, or end in `-engine`; pairing and renaming
-refuse such a label.
+that says `runs-on: [self-hosted, linux, ARM64]`, or names a host's label, is not given an engine
+runner, and a job that names `linux-engine` is not given one of Running Man's containers. For that
+to hold, no host's own or extra label may be `linux-engine`, `sbx-sandbox`, or end in `-engine`;
+pairing and renaming refuse such a label.
+
+Two things this does **not** cover:
+
+- **A job that asks for less.** `runs-on: self-hosted` and `runs-on: [self-hosted, ARM64]` name
+  nothing an engine runner lacks, so GitHub may give such a job to an engine runner (or to any
+  other self-hosted ARM64 runner). Give every workflow `linux` or a host's label beside
+  `self-hosted`, and `linux-engine` only where an engine runner is meant.
+- **Runners that are not Running Man's.** A self-hosted runner somebody registered by hand with the
+  label `linux-engine` is given these jobs too. Running Man keeps the label apart among its own
+  runners only.
 
 A complete example is [`proof-workflow/running-man-engine.yml`](./proof-workflow/running-man-engine.yml).
 
@@ -125,11 +135,15 @@ running-man-worker check
 - `engine sbx template` saves a template with that runner inside: it makes one sandbox of its own,
   downloads and verifies the runner there, takes the two download rules away again, stops the
   sandbox, saves it as `running-man-runner:<x.y.z>` and removes the sandbox. From then on every
-  sandbox is made from the template in about two seconds (as reported), **downloads nothing, and is
-  never allowed a download host**. `engine sbx template --remove` goes back, and removes both
-  images the tool keeps of it. Without a template each sandbox downloads and verifies the runner
-  itself before anything is registered at GitHub, and the download's rule is taken away again
-  before the runner starts.
+  sandbox is made from the template in about two seconds (as reported) and **the worker downloads
+  nothing into it**. `engine sbx template --remove` goes back and removes the
+  template. The tool was reported to keep a second image of a saved template
+  (`sandbox-kit-assembled:<x.y.z>`); that one is removed only if the command saw itself make it at
+  the save and it is still the same image — otherwise it says so and leaves it to you. A template
+  is used only with the runner it was saved with: record another runner with `enable` and the
+  template goes out of use (the command says so) until you save one again. `engine sbx template`
+  refuses while the tool already holds a template of that name. Without a template each sandbox downloads and verifies the runner
+  itself before anything is registered at GitHub.
 - `--empty-folder` and `--wildcards none` bring back two earlier variants: a sandbox that is given
   an empty folder of its own, and an allow list written out name by name.
 - `limit --offering linux/arm64/sbx-sandbox <0-8>` is the most engine runners at once on this Mac.
@@ -153,7 +167,7 @@ runners are not affected.
 | Shown as | What it means | What you do, on the Mac |
 | --- | --- | --- |
 | `host_agent_forwarded` | SSH agent forwarding is on, a socket path is set, `SBX_SSH_AGENT_SOCK` is in the worker's environment, or a setting could not be read (no output is not "off") | `sbx settings set ssh.agentForwardingEnabled false`, then `sbx daemon restart`; leave `ssh.agentSocketPath` unset |
-| `host_agent_reachable` | an SSH agent was reached from inside a test sandbox although forwarding is off | do not use this kind on this host; report what `check` says |
+| `host_agent_reachable` | inside a test sandbox the agent's variable was set, or a socket was found whose name looks like an agent's, or one that answers as an agent — on any filesystem of the sandbox, `/run`, `/tmp` and `/dev/shm` included | do not use this kind on this host; report what `check` says |
 | `host_credential_injectable` | a credential is stored in the tool — for all sandboxes or for one, which this release cannot tell apart yet — or the list could not be read | `sbx secret ls --global` and `sbx secret ls`; remove each |
 | `separation_not_measured` | the test did not prove anything — its control did not arrive before or again after, an answer from inside a sandbox could not be read, the listener could not have received a test, the rule a test sandbox was given for one port of this Mac could not be seen to be taken away again (or that sandbox is still there) — or the last test is older than fifteen minutes | `running-man-worker check` says which step did not succeed |
 | `separation_failed` | data sent from inside a test sandbox arrived where it must not | do not use this kind on this host; report it |
@@ -161,16 +175,19 @@ runners are not affected.
 | `engine_daemon_down` | the Docker Sandboxes daemon is not running for the worker's account | `sbx daemon start` — the worker never starts it for you |
 | `engine_sign_in_needed` | `sbx` is not signed in | `sbx login` |
 | `engine_policy_not_set` | no network policy is set, or it could not be read | `sbx policy init deny-all` |
-| `engine_egress_not_limited` | the policy does not deny by default, or a name on no list answered from a test sandbox, or that could not be measured | `sbx policy ls`; it must be the preset `sbx policy init deny-all` sets |
+| `engine_egress_not_limited` | the policy does not deny by default; or it holds another rule than `default-deny-all` and those of this host's own sandboxes (a rule of your own for all sandboxes, or one in a shape this release does not know); or a name on no list answered from a test sandbox; or that could not be measured | `sbx policy ls` shows every rule; the preset must be the one `sbx policy init deny-all` sets, and a rule of your own for all sandboxes has to go (`sbx policy --help` gives the command) or the kind stays held |
 | `virtualisation_unavailable` | the account cannot use hardware virtualisation | `sbx diagnose` |
 | `template_missing` | no Actions runner is named, or the recorded template is not among the tool's | `engine sbx enable --runner-sha256 …`; `engine sbx template` |
 | `inner_engine_missing`, `host_engine_reachable`, `host_path_mounted`, `secret_channel_unavailable` | found by the test in a sandbox | `running-man-worker check` says what was seen |
 | `launches_failing` | three launches of an engine runner in a row failed on this host | `running-man-worker service logs` says what the last one met; then `running-man-worker check` |
 | `label_collision` | a host — any host — carries `linux-engine`, `sbx-sandbox`, `proxmox-vm` or a label ending in `-engine`: its ordinary runners would be given jobs that ask for an engine runner. Held on every host until it is gone | drain the host that is named, then edit it: take the label out of its extra labels, or give it another label of its own |
 
+You can run `running-man-worker check` by hand while the service runs: the service leaves a test
+sandbox alone until it is five minutes old, and removes an older one as cut short.
+
 The dashboard and `running-man-worker check` give the reason and the command in full. After you
 change something, `running-man-worker check` measures again at once; otherwise the worker reads the
-settings again about every 30 seconds, and the server asks for a whole new check of the kind
+settings again about every 60 seconds, and the server asks for a whole new check of the kind
 every 5 minutes, held or not: a job is started only on a test that is less than fifteen minutes
 old, and the settings and the network policy are read again at the launch itself. Beside a reason
 the dashboard shows only fixed sentences; what a tool actually printed, and paths of your Mac, stay
@@ -215,22 +232,59 @@ never rounds "not measured" up.
 
 ## What a job may connect to
 
-A job's sandbox may connect only to what is on its allow list — three names and two patterns:
+A job's sandbox is given rules for what is on its allow list and for nothing else — four names,
+one pattern, and one name of log storage:
 
 ```
 github.com
 api.github.com
 codeload.github.com
+release-assets.githubusercontent.com
 *.actions.githubusercontent.com
-productionresultssa*.blob.core.windows.net
+productionresultssa4.blob.core.windows.net
 ```
 
-Everything else is blocked by the tool (a blocked request is answered with 403). That includes the
-registries a build pulls from, and **`release-assets.githubusercontent.com`**, which actions that
-download a tool from GitHub's releases need (`setup-node` and its kind): add it with `engine allow`
-if your jobs use them. It is the host the runner itself is downloaded from, which is why it is not
-on the list by default: with a template no sandbox is ever allowed it, and without one it is
-allowed only while the runner is fetched and is taken away again before the runner starts.
+**What that is worth, and on what conditions.** The worker makes these rules; it is Docker's tool
+that enforces them. A job is kept from everything else only while all of this holds, and the kind
+is held when the worker sees that one of them does not:
+
+- the tool's own policy denies by default, **and holds no other rule**. A rule of your own for all
+  sandboxes — an "allow" you once made with `sbx policy allow network <name>`, a wide preset —
+  applies to a job's sandbox as well, so the kind is held (`engine_egress_not_limited`) while
+  `sbx policy ls` shows any rule that is neither `default-deny-all` nor a rule of one of this
+  host's own sandboxes. How the tool lists a rule of one sandbox was never reported to this
+  project, so a rule in a shape this release does not recognise holds too — say so in an issue if
+  it holds a host that has only its own;
+- a name on no list was seen not to answer from a test sandbox (measured at every check);
+- the tool matches a name as the connection claims it. A job can reach any address that an allowed
+  name shares, and whoever answers under an allowed name; and what it does with other protocols
+  than the ones its proxy carries was not measured by this project.
+
+Whether a job can reach this Mac or its neighbours **past** the tool's proxy is measured by the
+test below for the paths it tries, and no test of this project decides it in general.
+
+**The `*`** stands for one label of a name — the part between two dots — and never for a dot: it
+covers `broker.actions.githubusercontent.com` and not `a.b.actions.githubusercontent.com`. Under
+that domain, which is GitHub's, it matches any such name, also ones GitHub has not made yet.
+
+**Log storage is on the list by one exact name**, the one the first run on a Mac recorded as
+used. GitHub stores job logs, step summaries, artifacts and caches in storage accounts named
+`productionresultssa<number>.blob.core.windows.net`, and which one a job uses is GitHub's choice.
+There is deliberately **no pattern** for them: `productionresultssa*` would also match an account
+that anybody registered under such a name, and a job could send data there. So a job whose log
+goes to another account passes **and has no log** (below). `running-man-worker engine blocked`
+shows the exact name that was blocked, as a plain host; compare it with
+[GitHub's own list](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners#communication-between-self-hosted-runners-and-github)
+and allow it by that exact name if it is there.
+
+**`release-assets.githubusercontent.com` is on the list by the owner's decision**, by its exact
+name. It is the host GitHub serves the files of public releases from, so actions that download a
+tool from a release work (`setup-node` and its kind). What it means: a job can fetch any public
+release file of any repository. It is also where the runner itself comes from when no template is
+saved.
+
+Not on the list, and blocked (a blocked request is answered with 403): the registries a build pulls
+from, package registries, your own network — everything you do not add.
 
 ```sh
 running-man-worker engine allow --list          # every name, and where it comes from
@@ -238,15 +292,21 @@ running-man-worker engine allow registry-1.docker.io
 running-man-worker engine blocked               # what the last jobs were not allowed to reach
 ```
 
-`engine allow` takes whole names only: it refuses anything with a `*`, `localhost`, names of the
-Mac itself and addresses. The only patterns are the two of this release, and a `*` in them stands
-for one label of a name, never for a dot. A rule is always scoped to one sandbox of the worker's own: the worker
+`engine allow` takes whole names only. It refuses anything with a `*`; `localhost`; addresses; a
+name of one label; a name that ends in `.local`, `.localhost`, `.internal`, `.lan`, `.home`,
+`.home.arpa` (anything under `.arpa`), `.corp`, `.intranet`, `.private` or `.localdomain`; and a
+name that leads, **when you run the command**, to an address of this Mac or of a private network.
+That last look is made once: it is not repeated, and whoever runs the name's DNS can point it
+elsewhere afterwards — allow only names whose owner you trust with that. Other names your own
+network gives this Mac are not recognised by the command. A rule is always scoped to one sandbox of the worker's own: the worker
 never adds a rule that applies to your other sandboxes.
 
-**A job can pass and have no log.** If GitHub starts storing logs under a name that is not on the
-list, the tool blocks the upload, the job still succeeds, and its log is missing. The dashboard
-says so on the kind's row — "connections to GitHub's log storage were blocked in the last jobs. A
-job's log may be missing." — and `engine blocked` names what was blocked, so that you can allow it.
+**A job can pass and have no log.** If GitHub stores a job's log under a name that is not on the
+list — likely, with one name on it — the tool blocks the upload, the job still succeeds, and its
+log is missing; so are its artifacts and caches. The dashboard says so on the kind's row —
+"connections to what looks like GitHub's log storage were blocked in the last jobs. A job's log may
+be missing." — and `engine blocked` names what was blocked. It does not call such a name GitHub's
+and does not print the command to allow it: that it is GitHub's is for you to check.
 
 ## What a runner's record says
 
@@ -257,25 +317,36 @@ it. Whether the job passed is what GitHub says, shown as the job's result.
 ## Each job's sandbox
 
 - One sandbox per runner, named `rm-<mark of this host>-<runner id>`, removed when its runner has
-  ended. The worker touches only sandboxes with its own mark; your own are never listed, stopped or
-  removed by it.
+  ended. The worker asks the tool for its list of sandboxes (`sbx ls --json`), which includes
+  yours, and reads from it the names and states only; it runs no other command on a sandbox
+  without its own mark, so yours are never stopped, removed, entered or given a rule by it. The
+  same goes for `sbx policy ls`, `sbx secret ls` and `sbx template ls`: read whole, names and
+  counts used, nothing of yours changed.
+- A sandbox counts as gone only when two listings, a pause apart, both leave it out — one listing
+  that does is also what a daemon that is restarting may print. A runner counts as ended only when
+  its program was seen not to be running twice in a row. Until then nothing of it is removed.
 - A sandbox is made with **no folder of the Mac's**: created with no path, then started (reported
   to share nothing but `/etc/resolv.conf`, read-only). The worker does not take that on trust: at
   every check, and for every job's sandbox before its runner starts, it reads from inside what is
-  shared, and anything else — or that file writable — holds the kind or stops that launch. With
+  shared, and anything else — or that file writable — holds the kind or stops that launch. What this reads
+  is the kind of each mount (a shared folder, a network filesystem, a `fuse` one). A disk of the
+  Mac's attached to the machine as a block device would look like a disk of the machine's own and
+  **cannot be seen this way**. With
   `--empty-folder` each sandbox is instead given one folder made for that runner alone: new,
   empty, readable only by the worker's account, inside the worker's own state directory, deleted
   once the sandbox is seen to be gone.
-- A rule the worker takes away from a sandbox — the download's, and the one rule a check's test
-  sandbox is given for a port of this Mac — is removed with `--force` (without it the tool keeps
+- A rule the worker takes away from a sandbox — the two download rules of the sandbox a template is
+  made in, and the one rule each of a check's two test sandboxes is given for a port of this Mac — is removed with `--force` (without it the tool keeps
   the rule when there is no terminal) and then asked about. Only the tool's explicit "not allowed"
   counts as removed: otherwise that sandbox is not used, and a check holds the kind.
 - The one-job configuration from GitHub is handed to the sandbox on standard input, once. On the
   Mac it is never an argument, an environment variable, a file or a line in a log. **Inside the
   sandbox** the launcher reads it and exports it to the runner's own process as
   `ACTIONS_RUNNER_INPUT_JITCONFIG` — that is how the runner takes it. Whether the runner then keeps
-  it out of the environment of a job's steps has not been observed by Running Man; the
-  configuration is for one job and is spent once the runner has registered.
+  it out of the environment of a job's steps has not been observed by Running Man. The
+  configuration cannot register a second runner, but it holds this runner's own credentials for
+  as long as its job runs: a step that could read it could act as this runner towards GitHub until
+  the job is over.
 - The worker runs `sbx` only in the exact forms it builds itself — reading the installation, making
   one sandbox in one fixed shape, running one of its own fixed scripts in it, allowing a name for
   that sandbox, removing it — and only for sandboxes that carry this host's mark. Any other form is

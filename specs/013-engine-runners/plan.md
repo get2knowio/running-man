@@ -187,7 +187,7 @@ docs/                   # operator guide chapter; the template build script (ope
 
 **What the server learns.** [research.md](./research.md) R6. A redaction test feeds a report with an address, a token-shaped string and a pool name through the path and asserts none is stored.
 
-**What is new on the worker's attack surface.** A second long-lived secret on one host; an HTTPS client to one pinned address; a parser for a hypervisor's JSON and a tool's JSON, both bounded. The worker listens on nothing **except the probe listener**, for seconds, during a check on a host that offers `sbx-sandbox`.
+**What is new on the worker's attack surface.** A second long-lived secret on one host; an HTTPS client to one pinned address; a parser for a hypervisor's JSON and a tool's JSON, both bounded. The worker listens on nothing **except the probe listeners**, during a check on a host that offers `sbx-sandbox`: four of them — three on the loopback address and, unless the owner turned it off (`--no-lan-probe`), **one on the machine's LAN address** — open for as long as the test takes (reported: 35 to 60 seconds by hand) and bounded at 24 minutes, never for a fixed few seconds. Each reads at most a short request line from at most 64 connections, answers nothing, and compares what it read with one-time values in constant time.
 
 ### Towards untrusted code
 

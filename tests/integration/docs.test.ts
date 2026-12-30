@@ -9,7 +9,7 @@ import { labelsOf, LINUX_ARM64, LINUX_ARM64_SBX } from "../../shared/offerings";
 import { ENGINE_HOLDS } from "../../shared/reasons";
 import { DEFAULT_RUNNER_VERSION, LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
 import { PROBE_MAX_AGE_MS } from "../../worker/methods/sbx";
-import { SBX_UNSET, SCRIPTS } from "../../worker/methods/sbx-env";
+import { RELEASE_PATTERNS, SBX_UNSET, SCRIPTS } from "../../worker/methods/sbx-env";
 import { ENGINE_USAGE } from "../../worker/engine-cli";
 
 const ROOT = join(import.meta.dir, "..", "..");
@@ -292,8 +292,8 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect(SCRIPTS.launcher.script).toContain("export ACTIONS_RUNNER_INPUT_JITCONFIG");
     expect(PROBE_MAX_AGE_MS).toBe(15 * 60_000);
     expect(text).toContain("less than fifteen minutes");
-    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(29);
-    expect(releaseAllowList({ wildcards: "all", template: null })).toHaveLength(5);
+    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(11);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(6);
   });
 });
 
@@ -336,8 +336,8 @@ describe("what the operator reported from the Mac is recorded as reported, and t
   });
 
   test("the guide and the security page say the same as the code: the list, the template, the folder, --force, and what is unproven", () => {
-    expect(releaseAllowList({ wildcards: "all", template: null })).toEqual(["github.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", "productionresultssa*.blob.core.windows.net"]);
-    for (const entry of releaseAllowList({ wildcards: "all", template: null })) expect(read("docs/engine-runners.md")).toContain(`\n${entry}\n`);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toEqual(["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"]);
+    for (const entry of releaseAllowList({ wildcards: "actions", template: null })) expect(read("docs/engine-runners.md")).toContain(`\n${entry}\n`);
     expect(guide).toContain("running-man-worker engine sbx template");
     expect(guide).toContain(`another version than ${DEFAULT_RUNNER_VERSION}`);
     expect(guide).toContain("**The digest is always yours to give**");
@@ -352,6 +352,96 @@ describe("what the operator reported from the Mac is recorded as reported, and t
     expect(SCRIPTS.launcher.script).toContain("unset GH_TOKEN GITHUB_TOKEN SSH_AUTH_SOCK");
     expect(SBX_UNSET).toEqual(["SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "DOCKER_*", "SBX_*"]);
     for (const line of ENGINE_USAGE.split("\n")) if (line.includes("engine sbx template")) expect(line).toBe("  running-man-worker engine sbx template [--remove]");
+  });
+});
+
+describe("what the second review corrected in the documents: no sentence promises more than the code does", () => {
+  const guideRaw = read("docs/engine-runners.md");
+  const guide = flat(guideRaw);
+  const hosts = flat(read("docs/hosts.md"));
+  const security = read("SECURITY.md");
+  const method = read("specs/013-engine-runners/contracts/sbx-method.md");
+  const acceptance = read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md");
+
+  test("the sentences the review named are gone, and what stands in their place states its conditions", () => {
+    for (const [where, gone] of [
+      [hosts, "so no other job is ever given one"],
+      [guide, "may connect only to what is on its allow list"],
+      [guide, "Everything else is blocked by the tool"],
+      [guide, "names of the Mac itself"],
+      [guide, "about every 30 seconds"],
+      [guide, "your own are never listed"],
+      [guide, "is spent once the runner has registered"],
+      [guide, "removes both images"],
+      [guide, "is never given a container"],
+      [guide, "never allowed a download host"],
+      [flat(security), "lists anything of any sort"],
+      [flat(security), "the offering is held, a runner is not taken for ended, and nothing is removed on it"],
+      [flat(read("specs/013-engine-runners/plan.md")), "for seconds, during a check"],
+    ] as const) {
+      expect([gone, where.includes(gone)]).toEqual([gone, false]);
+    }
+    // A job that asks for less than `linux` or a host's label matches an engine runner: said, with what to do.
+    for (const page of [hosts, guide]) {
+      expect(page).toContain("`runs-on: self-hosted` and `runs-on: [self-hosted, ARM64]`");
+    }
+    expect(hosts).toContain("Give every workflow at least `linux` or a host's label beside `self-hosted`");
+    expect(guide).toContain("is not given one of Running Man's containers");
+    expect(guide).toContain("**Runners that are not Running Man's.**");
+    // The allow list: who enforces it, and on what conditions.
+    expect(guide).toContain("it is Docker's tool that enforces them");
+    expect(guide).toContain("**and holds no other rule**");
+    expect(guide).toContain("no test of this project decides it in general");
+    expect(guide).toContain("covers `broker.actions.githubusercontent.com` and not `a.b.actions.githubusercontent.com`");
+    expect(guide).toContain("about every 60 seconds");
+    expect(guide).toContain("which includes yours, and reads from it the names and states only");
+    expect(guide).toContain("holds this runner's own credentials for as long as its job runs");
+    expect(guide).toContain("**cannot be seen this way**");
+    expect(guide).toContain("That last look is made once");
+    expect(guide).toContain("the service leaves a test sandbox alone until it is five minutes old");
+    expect(security).toContain("is **not** seen");
+    expect(security).toContain("What no test here decides");
+    expect(security).toContain("is taken at its word");
+    expect(security).toContain("that is checked once and not again");
+    expect(flat(read("specs/013-engine-runners/plan.md"))).toContain("**one on the machine's LAN address**");
+  });
+
+  test("log storage has no pattern anywhere a reader would copy it from; the exact name and the owner's decision are said", () => {
+    expect(RELEASE_PATTERNS).toEqual(["*.actions.githubusercontent.com"]);
+    expect(guideRaw).toContain("\nproductionresultssa4.blob.core.windows.net\n");
+    expect(guideRaw).not.toContain("\nproductionresultssa*.blob.core.windows.net\n");
+    expect(guide).toContain("There is deliberately **no pattern** for them");
+    expect(guide).toContain("It does not call such a name GitHub's and does not print the command to allow it");
+    expect(guide).toContain("**`release-assets.githubusercontent.com` is on the list by the owner's decision**");
+    expect(guide).toContain("a job can fetch any public release file of any repository");
+    expect(security).toContain("is on a job's list by the owner's decision, by its exact name");
+    expect(security).toContain("There is no pattern for log storage on any list");
+    expect(method).toContain("**`release-assets.githubusercontent.com` is on it — the owner's decision**");
+    expect(method).toContain("**There is no pattern for log storage**");
+    expect(read("specs/013-engine-runners/tasks.md")).toContain("30. (Decided by the owner, 2026-12-30: `release-assets.githubusercontent.com` is on the default list, by its exact name.)");
+  });
+
+  test("what could not be checked without a real `sbx` has a row each, pending", () => {
+    const rows = acceptance.split("\n").filter((line) => /^\| [SB]-\d+ \|/.test(line));
+    const row = (id: string) => rows.find((line) => line.startsWith(`| ${id} |`)) ?? "";
+    for (const [id, about] of [
+      ["S-25", "`sbx policy ls --format json` lists a rule of **one sandbox**"],
+      ["S-26", "`sandbox-kit-assembled:<x.y.z>`"],
+      ["S-27", "while the daemon restarts"],
+      ["S-28", "`pgrep`, `nc`"],
+      ["S-29", "Where a forwarded SSH agent's socket appears"],
+      ["S-30", "`--template <name>` on `create`"],
+      ["S-31", "onto a name that already exists"],
+      ["S-32", "also when something is stored"],
+      ["B-53", "A rule of your own for all sandboxes"],
+      ["B-54", "`sbx daemon restart`"],
+      ["B-55", "another digest"],
+      ["B-56", "engine allow nas.lan"],
+      ["B-57", "`runs-on: self-hosted` only"],
+    ] as const) {
+      expect([id, row(id).includes(about), row(id).trimEnd().endsWith("| **LIVE VALIDATION PENDING** |")]).toEqual([id, true, true]);
+    }
+    expect(read("specs/013-engine-runners/tasks.md")).toContain("A deciding test for a route from a sandbox to the host that goes past the tool's proxy: none exists");
   });
 });
 
