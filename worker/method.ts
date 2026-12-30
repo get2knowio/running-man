@@ -101,6 +101,8 @@ export interface LaunchMethod {
    * the next process finds them with `list`. A launch that has not started its runner yet is still taken away.
    */
   readonly outlives?: boolean;
+  /** Whether what a check of this method measured is said with its offering at the very next report (005: a hold cleared on the Mac shows at once). */
+  readonly reportsAfterCheck?: boolean;
   /** Whether it starts this offering on this machine at all. */
   runs(offering: Offering): boolean;
   /**
@@ -164,6 +166,8 @@ export interface MethodContext {
   platform: Platform;
   /** Wall-clock time, as the loop reads it. */
   now: () => number;
+  /** A clock that only goes forward, for an age that a change of the wall clock must not shorten. The process's own where left out. */
+  monotonic?: () => number;
   log: (line: string) => void;
   /** The unit of every wait; tests shorten it. */
   delayMs: number;

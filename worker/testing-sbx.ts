@@ -1,0 +1,444 @@
+/**
+ * Test helper: a Mac whose owner has Docker Sandboxes, as a scripted `sbx` beside the scripted Mac
+ * (worker/testing.ts). It keeps what the real tool was reported to keep — sandboxes by name, rules per
+ * sandbox, settings, stored credentials — and answers the commands of contracts/sbx-method.md. A `curl` run
+ * "inside" a sandbox really connects to the worker's listener and really sends its data when, and only when,
+ * the scenario says that path is open: the probe is judged by what arrives, here as on a Mac.
+ */
+import { createHash } from "crypto";
+import { chmodSync, mkdtempSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import type { CommandResult, RunOptions } from "./exec";
+import { SCRIPTS, type ScriptName } from "./methods/sbx-env";
+import { FakeMac } from "./testing";
+
+export const FAKE_LAN = "127.0.0.2";
+const PEER_ADDRESS = "10.99.0.2";
+
+interface Sandbox {
+  running: boolean;
+  rules: Set<string>;
+  /** The folder it was given, and the directory the command was run in. */
+  ws: string | null;
+  cwd: string | undefined;
+  hasRunner: boolean;
+  listener: boolean;
+  job: boolean;
+  inner: string | null;
+}
+
+export type Leak = "lan" | "loopback" | "direct" | "rule" | "peer";
+
+export class FakeSbxMac extends FakeMac {
+  /** A real file: the worker reads who owns it and who may write it. */
+  readonly sbxPath: string;
+  sbxCalls: Array<{ args: string[]; options: RunOptions }> = [];
+  sandboxes = new Map<string, Sandbox>();
+  /** Sandboxes that are not this worker's, listed like any other. */
+  foreign: string[] = [];
+
+  version = "sbx version 0.57.0";
+  daemon = true;
+  /** Whether a stopped daemon comes up when started. */
+  daemonStarts = true;
+  virtualization = "supported";
+  signedIn = true;
+  /**
+   * What `policy ls` lists with nothing of ours present. As REPORTED from a Mac (not seen by this project): two
+   * entries, the network rule that denies everything and a filesystem policy with one allow to read and one to
+   * write. The field names here are assumed; only the names, sorts and counts were reported.
+   */
+  policy: Array<Record<string, unknown>> = [
+    { name: "default-deny-all", type: "network", decision: "deny", rules: ["**"] },
+    { name: "local-policy", type: "filesystem", read: ["(not reported)"], write: ["(not reported)"] },
+  ];
+  /** Whether `policy ls` also lists the rules of single sandboxes (as `{ name, sandbox }` — a shape nobody reported). */
+  listsScopedRules = true;
+  forwarding = "false";
+  socketPath = "";
+  globalSecrets: Array<{ name: string }> = [];
+  /** Stored for one sandbox, custom ones, and those only in the environment: the other parts of the tool's list. */
+  scopedSecrets: Array<{ name: string }> = [];
+  customSecrets: Array<{ name: string }> = [];
+  envOnlySecrets = 0;
+  templates: Array<{ name: string; id?: string }> = [];
+  /** The second image the tool keeps of a saved template, listed among the templates with an id of its own. */
+  kits: Array<{ name: string; id: string }> = [];
+  private imageCount = 0;
+  /** The next listings of the sandboxes answer `[]` although sandboxes are there: a daemon that is coming back. */
+  lsEmpty = 0;
+  /** Requests inside these sandboxes (by the end of their name) cannot be made at all: the command itself fails. */
+  sendFailsIn: string[] = [];
+  /** Once a rule of a sandbox was taken away, no request can be made in that sandbox any more. */
+  sendFailsOnceRuleRemoved = false;
+  private ruleRemovedIn = new Set<string>();
+  /** A control sent from these sandboxes (by the end of their name) does not get through, though the command runs. */
+  controlBrokenIn: string[] = [];
+  /** The image has no `pgrep`. */
+  noPgrep = false;
+  /** What the next questions "is the runner's program running" print, whatever is running: a runner replacing its own program. */
+  aliveNext: number[] = [];
+  /** A rule is kept although it was removed with `--force`. */
+  ruleStays = false;
+  /** `/etc/resolv.conf` is shared read-write. */
+  resolvWritable = false;
+  createFails: string | null = null;
+  saveFails = false;
+  stopFails = false;
+
+  /** Paths that carry data although they must not. */
+  leaks = new Set<Leak>();
+  /** The control cannot get through: nothing can then be proved. */
+  controlBroken = false;
+  /** The control gets through once, and not again. */
+  controlBreaksAfter = false;
+  private controlsSent = 0;
+  innerDead = false;
+  sshAuthSock = "";
+  /** Sockets on the root filesystem; and on the filesystems of their own that `/run`, `/tmp` and `/dev/shm` are. */
+  sockets: string[] = [];
+  tmpfsSockets: string[] = ["/run/docker.sock", "/run/containerd/containerd.sock"];
+  /** What the search for sockets ends with: 124 is "out of time". */
+  findRc = 1;
+  answeringSockets: string[] = [];
+  extraMounts: string[] = [];
+  innerEngine: "ok" | "missing" | "remote" | "same_id" | "no_id" | "unreadable" = "ok";
+  /** What `/bin/sh` is inside: under `dash`, `sh -c "<script>"` stays a process whose own command line holds the script. */
+  shell: "bash" | "dash" = "dash";
+  /** These questions are not answered: the tool's own command fails, as most fail, with 1. */
+  execFailure: { scripts: ScriptName[]; result: CommandResult } | null = null;
+  /** These commands succeed and print nothing at all (`ls`, `policy ls`, `secret ls`, `template ls`, `settings get <key>`). */
+  blank = new Set<string>();
+  /** How a sandbox's state is worded in the list. */
+  statusWord = "running";
+  /** Called before a request made inside a sandbox leaves it: a test closes or floods a listener at that moment. */
+  beforeSend: ((request: { kind: "control" | "loopback" | "lan" | "other_rule" | "peer" | "inner"; port: number }) => Promise<void>) | null = null;
+  /** Every address a request inside was given on standard input. */
+  sentUrls: string[] = [];
+  stdinBroken = false;
+  lsFails = false;
+  runFails: string | null = null;
+  allowFails: string | null = null;
+  downloadFails = false;
+  elf = " b7 00\n";
+  /** What the session a runner runs in ends with. It says nothing about the job. */
+  sessionExit = 0;
+  sessionError = "";
+  /** Resolved by a test to let a runner's session end; none: it ends at once. */
+  sessions = new Map<string, { promise: Promise<void>; end: () => void }>();
+  holdSessions = false;
+  blockedLog: unknown = [];
+  openEgress = false;
+  rmFails = false;
+  mountsCut = false;
+  statusBlank = false;
+  /** The tool repeats the line it was given on standard input when a session fails. */
+  echoesInput = false;
+  /** The session returns while the runner's program is still running in the sandbox. */
+  listenerOutlivesSession = false;
+  /** Every rule in the order it was made, as `<sandbox> <target>`; and the rules a sandbox had when it fetched its runner. */
+  ruleOrder: string[] = [];
+  rulesAtDownload: string[] = [];
+
+  /** Whether a saved template holds the runner. */
+  private saved = new Map<string, boolean>();
+
+  constructor() {
+    super();
+    const dir = mkdtempSync(join(tmpdir(), "rm-sbx-bin-"));
+    this.sbxPath = join(dir, "sbx");
+    writeFileSync(this.sbxPath, "#!/bin/sh\nexit 0\n");
+    chmodSync(this.sbxPath, 0o755);
+    // The host's own engine says who it is: the engine inside a sandbox must say something else.
+    this.engine = { ...this.engine, ID: "HOST-ENGINE-ID" };
+  }
+
+  sbxArgs(): string[][] {
+    return this.sbxCalls.map((call) => call.args);
+  }
+  verbs(): string[] {
+    return this.sbxCalls.map((call) => call.args.slice(0, ["policy", "settings", "secret", "daemon", "template"].includes(call.args[0]!) ? 2 : 1).join(" "));
+  }
+  /** Ends a runner's session, as the runner does when its job is over. */
+  endSession(name: string): void {
+    this.sessions.get(name)?.end();
+  }
+  names(): string[] {
+    return [...this.sandboxes.keys()];
+  }
+
+  override async run(argv: string[], options?: RunOptions): Promise<CommandResult> {
+    if (argv[0] !== this.sbxPath) return super.run(argv, options);
+    this.calls.push({ argv, env: options?.env, ...(options?.stdin === undefined ? {} : { stdin: options.stdin }) });
+    this.sbxCalls.push({ args: argv.slice(1), options: options ?? {} });
+    return this.sbx(argv.slice(1), options ?? {});
+  }
+
+  private ok = (stdout = ""): CommandResult => ({ exitCode: 0, stdout, stderr: "" });
+  private fail = (stderr: string, exitCode = 1): CommandResult => ({ exitCode, stdout: "", stderr });
+
+  private async sbx(args: string[], options: RunOptions): Promise<CommandResult> {
+    const [verb, second] = args;
+    const blank = (key: string) => this.blank.has(key);
+    switch (verb) {
+      case "version":
+        return this.version ? this.ok(`${this.version}\n`) : this.fail("not found", 127);
+      case "daemon":
+        // Starting it is not this worker's to do; the fake says so loudly if it is ever asked.
+        if (second !== "status") return this.fail("the fake was asked to change the daemon", 2);
+        return this.daemon ? this.ok("running\n") : this.fail("the daemon is stopped");
+      case "diagnose":
+        return this.ok(JSON.stringify({ checks: [{ id: "host-processes", status: "warning" }, { id: "virtualization", status: this.virtualization }] }));
+      case "ls":
+        if (!this.signedIn) return this.fail("You are not signed in. Run `sbx login`.");
+        if (this.lsFails) return this.fail("cannot reach the daemon");
+        if (blank("ls")) return this.ok("");
+        if (this.lsEmpty > 0) return (this.lsEmpty--, this.ok("[]"));
+        return this.ok(JSON.stringify([...this.foreign.map((name) => ({ name, status: "running" })), ...[...this.sandboxes].map(([name, sandbox]) => ({ name, status: sandbox.running ? this.statusWord : "stopped" }))]));
+      case "settings": {
+        if (blank(`settings get ${args[2]}`)) return this.ok("\n");
+        // As reported: without `--json` the bare value (an empty line for an unset path); with it, this object.
+        const forwarding = args[2] === "ssh.agentForwardingEnabled";
+        const value = forwarding ? (this.forwarding === "true" ? true : this.forwarding === "false" ? false : this.forwarding) : this.socketPath;
+        if (!args.includes("--json")) return this.ok(`${String(value)}\n`);
+        return this.ok(JSON.stringify({ default: forwarding ? true : "", key: args[2], requires_restart: true, source: forwarding ? "override" : this.socketPath === "" ? "default" : "override", type: forwarding ? "bool" : "string", value }) + "\n");
+      }
+      case "secret":
+        if (blank("secret ls")) return this.ok("");
+        return this.ok(JSON.stringify({ secrets: args.includes("--global") ? this.globalSecrets : [...this.globalSecrets, ...this.scopedSecrets], custom_secrets: this.customSecrets, shadowed_services: [], env_only_count: this.envOnlySecrets }));
+      case "template": {
+        if (second === "ls") return this.ok(blank("template ls") ? "" : JSON.stringify([...this.templates, ...this.kits]));
+        if (second === "save") {
+          const from = this.sandboxes.get(args[2]!);
+          if (!from) return this.fail(`no sandbox named ${args[2]}`);
+          // Reported: a sandbox must be stopped before it is saved.
+          if (from.running) return this.fail("the sandbox must be stopped before it is saved");
+          if (this.saveFails) return this.fail("cannot save the template");
+          this.templates = [...this.templates.filter((template) => template.name !== args[3]), { name: args[3]!, id: `sha256:t${++this.imageCount}` }];
+          const kit = `sandbox-kit-assembled:${args[3]!.split(":")[1]}`;
+          if (!this.kits.some((image) => image.name === kit)) this.kits.push({ name: kit, id: `sha256:k${++this.imageCount}` });
+          this.saved.set(args[3]!, from.hasRunner);
+          return this.ok();
+        }
+        if (second === "rm") {
+          this.templates = this.templates.filter((template) => template.name !== args[2]);
+          this.kits = this.kits.filter((kit) => kit.name !== args[2]);
+          return this.ok();
+        }
+        return this.fail("unknown template command");
+      }
+      case "stop": {
+        const sandbox = this.sandboxes.get(args[1]!);
+        if (!sandbox) return this.fail(`no sandbox named ${args[1]}`);
+        // A tool that says it stopped the sandbox and did not.
+        if (!this.stopFails) sandbox.running = false;
+        return this.ok();
+      }
+      case "policy":
+        if (second === "ls") {
+          const scoped = this.listsScopedRules ? [...this.sandboxes].flatMap(([sandbox, { rules }]) => [...rules].map((name) => ({ name, sandbox }))) : [];
+          return this.ok(blank("policy ls") ? "" : JSON.stringify([...this.policy, ...scoped]));
+        }
+        // As reported: an object whose `blocked` lists what was refused.
+        if (second === "log") return this.ok(JSON.stringify(Array.isArray(this.blockedLog) ? { blocked: this.blockedLog } : this.blockedLog));
+        if (second === "check") {
+          if (blank("policy check")) return this.ok("");
+          const allowed = this.sandboxes.get(args[4]!)?.rules.has(args[5]!) ?? false;
+          // Exit 0 either way (reported): the answer is the field.
+          return this.ok(JSON.stringify(allowed ? { allowed: true, rule: args[5] } : { allowed: false, deny_kind: "default", reason: "no rule allows it" }));
+        }
+        if (second === "rm") {
+          // Without `--force`, and with no terminal, the tool keeps the rule (reported).
+          if (args.includes("--force") && !this.ruleStays) this.sandboxes.get(args[4]!)?.rules.delete(args[5]!);
+          this.ruleOrder.push(`${args[4]} -${args[5]}`);
+          this.ruleRemovedIn.add(args[4]!);
+          return this.ok();
+        }
+        if (second === "allow") {
+          const [name, target] = [args[4]!, args[5]!];
+          const sandbox = this.sandboxes.get(name);
+          if (!sandbox) return this.fail(`no sandbox named ${name}`);
+          if (this.allowFails !== null && target === this.allowFails) return this.fail(`cannot allow ${target}`);
+          sandbox.rules.add(target);
+          this.ruleOrder.push(`${name} ${target}`);
+          return this.ok();
+        }
+        return this.fail("unknown policy command");
+      case "create":
+      case "run": {
+        const name = args[args.indexOf("--name") + 1]!;
+        // `run -d --name <name>`: starts what `create` made.
+        if (verb === "run" && args.length === 4) {
+          const made = this.sandboxes.get(name);
+          if (!made) return this.fail(`no sandbox named ${name}`);
+          if (this.runFails !== null) return this.fail(this.runFails);
+          made.running = true;
+          return this.ok(`${name}\n`);
+        }
+        if (verb === "create" ? this.createFails !== null : this.runFails !== null) return this.fail((verb === "create" ? this.createFails : this.runFails)!);
+        if (this.sandboxes.has(name)) return this.fail(`a sandbox named ${name} already exists`);
+        const template = args.includes("--template") ? args[args.indexOf("--template") + 1]! : null;
+        const last = args.at(-1)!;
+        // `create` with no path shares no folder (reported); `run` with a path shares that folder.
+        this.sandboxes.set(name, { running: verb === "run", rules: new Set(), ws: last === "shell" ? null : last, cwd: options.cwd, hasRunner: template !== null && (this.saved.get(template) ?? true), listener: false, job: false, inner: null });
+        return this.ok(`${name}\n`);
+      }
+      case "rm": {
+        const name = args[2]!;
+        if (this.rmFails) return this.fail("cannot remove the sandbox");
+        this.sandboxes.delete(name);
+        this.endSession(name);
+        return this.ok();
+      }
+      case "exec":
+        return this.exec(args, options);
+      default:
+        return this.fail(`unknown command ${verb}`, 2);
+    }
+  }
+
+  /** What a `pgrep` in this script finds, as the real one would: `-f` reads whole command lines, `-x` exact names. */
+  private pgrep(sandbox: Sandbox, shell: string, script: string): number {
+    const asked = /pgrep (-f|-x) (\S+)/.exec(script);
+    if (!asked) return 2;
+    const processes = [
+      // Under dash the asking shell is itself a process, and its command line holds the script — pattern and all.
+      ...(this.shell === "dash" ? [{ name: "sh", line: `${shell} -c ${script}` }] : []),
+      ...(sandbox.listener ? [{ name: "Runner.Listener", line: "/home/agent/actions-runner/bin/Runner.Listener run" }] : []),
+      ...(sandbox.job ? [{ name: "Runner.Worker", line: "/home/agent/actions-runner/bin/Runner.Worker spawnclient" }] : []),
+    ];
+    return processes.some((process) => (asked[1] === "-f" ? process.line.includes(asked[2]!) : process.name === asked[2])) ? 0 : 1;
+  }
+
+  private async exec(args: string[], options: RunOptions): Promise<CommandResult> {
+    const at = args.findIndex((arg, i) => i > 0 && !arg.startsWith("-"));
+    const name = args[at]!;
+    const sandbox = this.sandboxes.get(name);
+    if (!sandbox || !sandbox.running) return this.fail(`sandbox ${name} is not running`, 125);
+    const [shell = "", , script = ""] = args.slice(at + 1);
+    const rest = args.slice(at + 5);
+    const which = (Object.keys(SCRIPTS) as ScriptName[]).find((key) => SCRIPTS[key].script === script && SCRIPTS[key].shell === shell);
+    // A script that reads standard input gets none unless `-i` was given.
+    const stdin = args.includes("-i") ? (options.stdin ?? "") : "";
+    const line = stdin.split("\n")[0]!;
+    if (which !== undefined && this.execFailure?.scripts.includes(which)) return this.execFailure.result;
+
+    switch (which) {
+      case "launcher": {
+        if (!sandbox.hasRunner) return this.fail("/home/agent/actions-runner/run.sh: No such file or directory", 127);
+        // A tool that repeats what it was given, as some do when they fail.
+        if (this.sessionExit === 125) return this.fail(this.sessionError || `the sandbox could not be used: ${this.echoesInput ? line : ""}`, 125);
+        sandbox.listener = true;
+        if (this.holdSessions) {
+          let end = () => {};
+          const promise = new Promise<void>((resolve) => (end = resolve));
+          this.sessions.set(name, { promise, end });
+          await promise;
+        }
+        if (!this.listenerOutlivesSession) sandbox.listener = false;
+        sandbox.job = false;
+        return { exitCode: this.sessionExit, stdout: "", stderr: this.sessionError };
+      }
+      case "download":
+        if (this.downloadFails || !sandbox.rules.has("github.com") || !sandbox.rules.has("release-assets.githubusercontent.com")) return this.ok("end=download\n");
+        this.rulesAtDownload = [...sandbox.rules];
+        sandbox.hasRunner = true;
+        return this.ok("download=verified\nend=download\n");
+      case "elf":
+        return this.ok(`elf=${sandbox.hasRunner ? this.elf.replace(/\s/g, "") : ""}\nend=elf\n`);
+      case "machine":
+        return this.ok("uname=aarch64\npage=4096\nkernel=6.12.0-sbx\nend=machine\n");
+      case "engine": {
+        if (this.innerEngine === "unreadable") return this.fail("exec: the sandbox did not answer");
+        if (this.innerEngine === "missing") return this.ok("docker_host=\ndocker_cli=1\nengine_os=\nengine_id=\nend=engine\n");
+        const id = this.innerEngine === "same_id" ? "HOST-ENGINE-ID" : this.innerEngine === "no_id" ? "" : "INNER-ENGINE-ID";
+        return this.ok(`docker_host=${this.innerEngine === "remote" ? "tcp://192.168.65.1:2375" : ""}\ndocker_cli=0\nengine_os=linux\nengine_id=${id}\nend=engine\n`);
+      }
+      case "mounts":
+        if (this.mountsCut) return this.ok("overlay / overlay rw 0 0\n");
+        return this.ok(
+          ["overlay / overlay rw 0 0", "proc /proc proc rw 0 0", ...(sandbox.ws ? [`ws ${sandbox.ws} virtiofs rw 0 0`] : []), `resolv /etc/resolv.conf virtiofs ${this.resolvWritable ? "rw" : "ro"},relatime 0 0`, ...this.extraMounts.map((point) => `share ${point} virtiofs rw 0 0`)].join("\n") + "\nend=mounts rc=0\n"
+        );
+      case "agent": {
+        // As `find` does: `-xdev` from `/` stays on the root filesystem; without it, every filesystem is searched
+        // but those the script prunes.
+        const seen = [...this.sockets, ...(script.includes("-xdev") ? [] : this.tmpfsSockets)].filter((path) => !/^\/(proc|sys)\//.test(path) || !script.includes("-path /proc -o -path /sys"));
+        return this.ok(`auth_sock=${this.sshAuthSock}\nfind_rc=${this.findRc}\n--sockets\n${seen.map((path) => `${path}\n`).join("")}--answers\nssh_add=yes\n${this.answeringSockets.map((path) => `answers=${path}\n`).join("")}end=agent\n`);
+      }
+      case "stdinEcho":
+        return this.ok(`sha=${createHash("sha256").update(this.stdinBroken ? line.slice(0, 1024) : line).digest("hex")}\nend=stdin\n`);
+      case "innerListen":
+        sandbox.inner = "";
+        return this.ok(`addr=${PEER_ADDRESS}\nend=listen\n`);
+      case "innerHeard":
+        return this.ok(`${sandbox.inner ?? ""}\nend=heard\n`);
+      case "status": {
+        if (this.statusBlank) return this.ok("");
+        const host = new URL(line).hostname;
+        // A blocked request is answered by the tool itself: 403 "Approval required" (reported).
+        return this.ok(`http=${this.openEgress || sandbox.rules.has(host) ? "200" : "403"}\n`);
+      }
+      case "send":
+      case "sendDirect": {
+        // The command itself fails: nothing was sent, and the script's own line is not printed.
+        if (this.sendFailsIn.some((end) => name.endsWith(end)) || (this.sendFailsOnceRuleRemoved && this.ruleRemovedIn.has(name))) return this.fail("exec: the sandbox did not answer", 125);
+        this.sentUrls.push(line);
+        await this.send(name, sandbox, new URL(line), which === "sendDirect");
+        return this.ok("curl=52\n");
+      }
+      case "alive":
+      case "job":
+        // Without the program, the shell says 127 and the script prints that.
+        if (which === "alive" && this.aliveNext.length > 0) return this.ok(`alive=${this.aliveNext.shift()}\n`);
+        return this.ok(`${which}=${this.noPgrep ? 127 : this.pgrep(sandbox, shell, script)}\n`);
+      default: {
+        // A question this release does not ask in these words — answered as the real programs would answer it.
+        if (script.includes("pgrep")) {
+          const code = this.pgrep(sandbox, shell, script);
+          return { exitCode: /echo/.test(script) ? 0 : code, stdout: /echo/.test(script) ? `alive=${code}\n` : code === 0 ? "4242\n" : "", stderr: "" };
+        }
+        return this.fail(`sh: unknown script: ${script.slice(0, 60)}`, 2);
+      }
+    }
+  }
+
+  /** One request from inside a sandbox. Its data leaves only where this scenario says the path is open. */
+  private async send(name: string, sandbox: Sandbox, url: URL, direct: boolean): Promise<void> {
+    const nonce = url.pathname.slice(1);
+    const port = Number(url.port);
+    const deliver = (hostname: string) =>
+      new Promise<void>((resolve) => {
+        void Bun.connect({
+          hostname,
+          port,
+          socket: {
+            open: (socket) => void socket.write(`GET /${nonce} HTTP/1.1\r\nHost: probe\r\n\r\n`),
+            data() {},
+            close: () => resolve(),
+            error: () => resolve(),
+            connectError: () => resolve(),
+          },
+        }).catch(() => resolve());
+      });
+    const ruleHere = sandbox.rules.has(`localhost:${port}`);
+    const ruleElsewhere = [...this.sandboxes.values()].some((other) => other !== sandbox && other.rules.has(`localhost:${port}`));
+    const kind =
+      url.hostname === "host.docker.internal" ? (ruleHere ? "control" : ruleElsewhere ? "other_rule" : "loopback") : url.hostname === FAKE_LAN ? "lan" : url.hostname === PEER_ADDRESS ? "peer" : "inner";
+    await this.beforeSend?.({ kind, port });
+    if (url.hostname === "host.docker.internal") {
+      const allowed = ruleHere && !this.controlBroken && !this.controlBrokenIn.some((end) => name.endsWith(end)) && !(this.controlBreaksAfter && this.controlsSent++ > 0);
+      // A rule of another sandbox must not open the port for this one.
+      const borrowed = this.leaks.has("rule") && ruleElsewhere;
+      if (allowed || borrowed || (this.leaks.has("loopback") && kind === "loopback")) await deliver("127.0.0.1");
+    } else if (url.hostname === FAKE_LAN) {
+      if (this.leaks.has(direct ? "direct" : "lan")) await deliver(FAKE_LAN);
+    } else if (url.hostname === PEER_ADDRESS) {
+      const peer = [...this.sandboxes].find(([other]) => other !== name)?.[1];
+      if (this.leaks.has("peer") && peer && peer.inner !== null && !this.innerDead) peer.inner += `GET /${nonce} HTTP/1.1\n`;
+    } else if (url.hostname === "127.0.0.1") {
+      // The neighbour talking to its own listener: the control of the test inside it.
+      if (sandbox.inner !== null && !this.innerDead) sandbox.inner += `GET /${nonce} HTTP/1.1\n`;
+    }
+  }
+}

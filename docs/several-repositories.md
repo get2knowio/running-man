@@ -17,9 +17,53 @@ GitHub accounts, from one pool of hosts.
    GitHub App** adds one beside those you have. Adding an App never changes
    another: each keeps its key, its installations and its runners.
 2. Install the App on the account, and accept the installation as yours.
-3. **Dashboard → Add repositories.** Tick private repositories; save.
+3. **Dashboard → Add repositories.** Tick private repositories; save. The
+   first repository is added here like any other.
 
 That is all. Hosts are not paired again and workers are not changed.
+
+## The dashboard is the whole landscape
+
+The home page shows everything at once, and no repository is named in its
+header:
+
+- **The header** counts hosts, runners, and the repositories and accounts
+  served; beside it, runners busy and idle and jobs waiting.
+- **What needs a look**, in one strip: a host out of contact or held, an
+  account suspended or whose App was removed or lacks a permission, a
+  repository that is not being looked at, a job that has waited more than two
+  minutes (with the labels no host offers, when that is why), a revoked host
+  GitHub still lists, a budget mark, a cloud switch that needs a decision.
+  "Nothing needs a look." when nothing does.
+- **Activity**, as before.
+- **Runners, by host.** Under each host, one line per runner: its state, and
+  which repository its job comes from, or what it is ready for. A host that
+  offers several kinds names the kind above its runners. A runner that has
+  ended but whose cleanup did not finish stays listed: it says first how it
+  ended, in the words of **Recent runners**, then why it is still there, with
+  **Retry cleanup** beside it.
+- **Jobs waiting**, in the header and on each repository, are jobs that wait
+  for your own runners, whether or not a host offers what they name. A job
+  that names a cloud runner is not counted here; the availability card counts
+  those apart. The header reads "at least" when a served repository is not
+  being looked at or has not been looked at in full.
+- **Accounts and repositories.** One block per account, saying how it reaches
+  the pool (an organization's runner group, or each repository on its own) and
+  which App it is reached through; beneath it each repository with jobs
+  waiting, jobs running and where, what was served today (jobs ended on your
+  own runners since midnight by the clock of the browser you read it in) and
+  the runners that serve it. The waiting figures are the
+  same count as the Availability card's and the header's. Pointing at a block,
+  or at a runner, marks its counterpart in the other list.
+- **Cost and cloud**: spend against budget, minutes still on cloud runners,
+  minutes run on your own, where new jobs go.
+
+On a phone each host and each account is one line until you open it; one that
+needs a look, or has jobs waiting, is opened for you.
+
+With more than one repository served, **Show** narrows the page to one account
+or repository; the choice is in the address and remembered in the browser.
+With one repository there is nothing to choose and the page reads as it did.
 
 ## Targets
 
@@ -30,14 +74,13 @@ What you tick decides the **targets**; you do not create them.
 | an organization | one for the organization | the organization, in a runner group Running Man creates | jobs of the ticked repositories of that organization |
 | a personal account | one per repository | that repository | jobs of that repository |
 
-The **primary repository** (the one you connected first, or the one you chose
-in Settings) is served **alone** exactly as 0.6.x served it for as long as it
-is the only repository of its account: registered with the repository, no
-group. From 0.8.2, once its organization has a second repository served, it is
-a member of the organization's runner group like any other. "Primary" then
-says only what the cloud switch, the budgets, reported spend and the heartbeat
-act on; it says nothing about where runners register. A personal account's
-repositories are always one target each.
+A repository that is the only one served of its account is served **alone**
+exactly as 0.6.x served it: registered with the repository, no group. From
+0.8.2, once its organization has a second repository served, every one of
+them is a member of the organization's runner group. A personal account's
+repositories are always one target each. Which repository the cloud switch is
+kept in (see [below](#what-still-acts-on-one-repository)) says nothing about
+where runners register.
 
 **The runner group is the boundary** for an organization. Running Man creates
 it restricted to selected repositories, with public repositories not allowed,
@@ -94,18 +137,19 @@ row is left where it is: resume it first.
 **One way per organization.** Adding a repository of an organization that
 already has some served one by one asks for the group too, and the ones served
 one by one join it together with the new one — the dialog says so before you
-save. An organization with a group and a primary repository beside it (as
-0.7.0 to 0.8.1 left it) offers **Move to a runner group** on the primary
-repository's row.
+save. An organization with a group and one repository served on its own
+beside it (as 0.7.0 to 0.8.1 left it) offers **Move to a runner group** on
+that repository's row.
 
 **From two repositories back to one.** The remaining repository stays in the
 group, which shrinks to it: no runner is exchanged for the sake of tidiness.
-Replacing a lone primary repository in Settings (with the pool drained, as
-always) removes the group.
+Replacing a lone repository in Settings (with the pool drained, as always)
+removes the group.
 
 **Public repositories are never served.** Only private ones can be ticked. A
 served repository that becomes public is stopped, with a notice. The
-**primary repository** is the one exception to "stopped": when it becomes
+repository the cloud switch is kept in is the one exception to "stopped":
+when it becomes
 public, or leaves the App's reach, while it is in a group, it is taken out of
 the group and gets a row of its own that says what is wrong. Nothing is
 registered for it while that lasts. Once it is private and within reach again
@@ -170,14 +214,18 @@ thirty seconds, so its return is noticed within that.
 
 ## What still acts on one repository
 
-The cloud switch, the budget action, GitHub's reported spend and the
-availability heartbeat act on the **primary repository** only: the one you
-connected first, marked **primary**. With several repositories served you can
-make another served repository the primary one in Settings; no runner is
-interrupted or moved, also when both are in one runner group. The primary
-repository's row has a link, **Change the primary repository**, that leads to
-that control. Routing each repository to the cloud by itself is planned, not
-built.
+The cloud switch and its variable, the budget action, GitHub's reported spend
+and the availability heartbeat still act on **one repository** only: the one
+you served first, unless you chose another. The dashboard names it wherever
+that matters ("The cloud switch is kept in …") and says the others are not
+covered yet. With several repositories served you can keep the switch in
+another served repository: **Settings → Where the cloud switch is kept**; no
+runner is interrupted or moved, also when both are in one runner group. That
+repository's block on the dashboard has a link, **Keep the switch elsewhere**,
+that leads there, and it is the one repository **Add repositories** will not
+untick: stop serving it last, or keep the switch elsewhere first. Covering
+every repository with the switch, the billing figures and the heartbeat is
+planned, not built.
 
 ## What counts every repository
 
@@ -186,7 +234,7 @@ Everything that is counted rather than switched:
 - **Waiting jobs.** The Availability card lists the jobs of every served
   repository that have waited more than two minutes, each with its repository,
   and says how many wait in each. The count is the same as the **waiting**
-  figures of the accounts table.
+  figures of the repositories on the dashboard and as its header's.
 - **The spend estimate** and the budgets compared with it: the cloud minutes
   observed in every served repository, each repository's part listed.
 - **Own-runner jobs, minutes and the estimated saving**: the headline and the
@@ -205,9 +253,8 @@ installation suspended, unreachable or being removed — is one of the things
 named, and jobs last seen waiting in it are not listed as waiting; see
 [What is counted](./cloud-runners.md#what-is-counted).
 
-Two things about waiting jobs still follow the primary repository, because the
-switch does: *Jobs the switch did not route* lists the primary repository's
-jobs only, and the hint that switching to a destination would help is given
+Two things about waiting jobs still follow the one repository the switch is
+kept in: *Jobs the switch did not route* lists that repository's jobs only, and the hint that switching to a destination would help is given
 only for a job the switch could move.
 
 ## Removing

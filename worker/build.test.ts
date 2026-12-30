@@ -8,7 +8,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 
 /** Text that only the kind's own modules hold: its method, its scripts, its commands, its reasons. */
-const ONLY_IN_THE_KIND = ["--net-softnet-block=@host", "macos-probe.json", "TART_NO_AUTO_PRUNE", "running-man-runner.log", "licence_not_acknowledged", "macos enable", "vms.json"];
+const ONLY_IN_THE_KIND = ["--net-softnet-block=@host", "probe=done", "job=unknown", "not one of the tart commands", "control_before_missing", "TART_NO_AUTO_PRUNE", "running-man-runner.log", "licence_not_acknowledged", "macos enable", "vms.json"];
 
 async function bundled(platform: string, arch: string): Promise<string> {
   const built = await Bun.build({

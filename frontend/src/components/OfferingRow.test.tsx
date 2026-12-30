@@ -58,10 +58,10 @@ describe('offerings on a host', () => {
 
   it('says why macOS guests are held on a Mac, with the command its owner runs, what was measured, and what the guests may be used for', () => {
     const docker = offeringView({ labels: ['self-hosted', 'linux', 'ARM64', 'docker-container', 'rm-studio'] })
-    const guests = (held: OfferingView['held'], measuredLines: string[] = ['Tart 2.43.0 · Softnet found', 'The Mac from a guest: not measured']) =>
+    const guests = (hold: NonNullable<OfferingView['guest']>['hold'], lines: string[] = ['Tart 2.43.0 · Softnet found', 'The Mac from a guest: not measured']) =>
       offeringView({
         offering: 'macos/arm64/tart-vm', os: 'macos', method: 'tart-vm', labels: ['self-hosted', 'macOS', 'ARM64', 'tart-vm', 'rm-studio'], offeringMax: 0,
-        capacity: capacityView({ enabled: false, target: 1, localMax: 0 }), held, measuredLines,
+        capacity: capacityView({ enabled: false, target: 1, localMax: 0 }), guest: { hold, lines },
       })
     const held = { code: 'licence_not_acknowledged', sentence: 'It was not acknowledged on this Mac that guests are for the owner\u2019s own development and testing only.', fix: 'On the Mac: `running-man-worker macos enable --acknowledge-own-use`.', detail: null }
     const { unmount } = show(snapshot({ hosts: [hostView({ name: 'studio', deploymentLabel: 'rm-studio', offerings: [docker, guests(held)] })] }))
@@ -82,11 +82,14 @@ describe('offerings on a host', () => {
     unmount()
 
     // Nothing holds it: no warning, and the proof is said as measured.
-    show(snapshot({ hosts: [hostView({ name: 'studio', deploymentLabel: 'rm-studio', offerings: [docker, guests(null, ['The Mac from a guest: not reached, proved by data (the control arrived)'])] })] }))
+    show(snapshot({ hosts: [hostView({ name: 'studio', deploymentLabel: 'rm-studio', offerings: [docker, guests(null, ['The Mac from a guest: not reached, proved by data (the control arrived before and after)'])] })] }))
     const free = card('studio').querySelector<HTMLElement>('.offering-row[data-offering="macos/arm64/tart-vm"]')!
     expect(within(free).queryByRole('status', { name: /is held/ })).toBeNull()
-    expect(free).toHaveTextContent('The Mac from a guest: not reached, proved by data (the control arrived)')
+    expect(free).toHaveTextContent('The Mac from a guest: not reached, proved by data (the control arrived before and after)')
     expect(free).toHaveTextContent('own development and testing only')
+    // What a macOS runner carries, and what a workflow must name so that no other kind of runner takes its job.
+    expect(free).toHaveTextContent('name macOS for a macOS job and linux for a Linux one')
+    expect(within(free).getByText('This host only').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, macOS, ARM64, tart-vm, rm-studio]')
   })
 
   it('names the method too for a kind whose system and architecture another kind of the same host shares', () => {

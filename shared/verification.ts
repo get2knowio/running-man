@@ -5,6 +5,8 @@
  * label, tag, name or operator value is consulted. No I/O.
  */
 import type { OfferingArch } from "./offerings";
+import { engineHoldText } from "./reasons";
+import { holdOf, MAX_MEASURED_KEYS } from "./separation";
 
 export const RUNNER_BINARY_PATH = "/home/runner/bin/Runner.Listener";
 /** ELF `e_machine` for AArch64 (bytes 18-19, little-endian). */
@@ -86,7 +88,7 @@ export interface Facts {
   errors: Array<{ check: CheckId; message: string }>;
   /**
    * What a launch method other than a container measured for its offering, as short text (013; the keys are in
-   * shared/separation.ts, and in shared/macos.ts for a macOS guest). Absent for a container offering, whose facts are the fields above: nothing is sent
+   * shared/separation.ts). Absent for a container offering, whose facts are the fields above: nothing is sent
    * or stored for one that was not before.
    */
   measured?: Record<string, string>;
@@ -125,8 +127,6 @@ export const CHECK_TITLES: Record<ContainerCheckId, string> = {
   runner_binary: "Runner program is ARM64",
   emulation: "No emulation",
 };
-/** The most keys a method's own measurements may have (the same number shared/protocol.ts reads of an offering's). */
-export const MAX_MEASURED_KEYS = 32;
 /** The one check of an engine offering that a container has not (013). */
 export const OFFERING_CHECK_TITLE = "A machine of its own for the job, measured";
 /** The title of any check, for a record that may hold either kind. */
@@ -476,6 +476,31 @@ export function evaluateNative(arch: OfferingArch, facts: Facts): Verdict {
     reasons.push({ code: outcome.code, check, observed: outcome.observed, message: outcome.message, ...expected });
   }
 
+  return { pass: reasons.length === 0, checks, reasons };
+}
+
+/**
+ * The verdict on an engine offering (013): the machine and the worker as for any offering, and then what the
+ * method measured for a machine of the job's own — every gate measured true, and no hold. The host's container
+ * engine, the runner image and the program in it are not part of it: an engine runner uses none of them.
+ * Anything that could not be measured, and any error at all, fails it: nothing here passes for lack of an answer.
+ */
+export function evaluateEngineKind(arch: OfferingArch, facts: Facts): Verdict {
+  const machine = evaluateNative(arch, { ...facts, errors: facts.errors.filter((entry) => entry.check === "host" || entry.check === "worker") });
+  const checks = machine.checks.filter((entry) => entry.check === "host" || entry.check === "worker");
+  const reasons = machine.reasons.filter((entry) => entry.check === "host" || entry.check === "worker");
+  const error = facts.errors.find((entry) => entry.check !== "host" && entry.check !== "worker");
+  const hold = error ? { code: "check_incomplete", detail: error.message } : holdOf(facts.measured, arch);
+  if (hold === null) {
+    checks.push({ check: "offering", status: "pass", code: null, observed: "every gate measured true, by data", message: OFFERING_CHECK_TITLE });
+  } else {
+    const code: RefusalCode = error ? "check_incomplete" : "offering_held";
+    const text = error ? `The measurement of this kind of runner could not be completed (${error.message}).` : engineHoldText(hold.code);
+    const message = typeof text === "string" ? text : `${text.sentence} ${text.fix}`;
+    const observed = error ? error.message : `hold=${hold.code}${hold.detail ? `: ${hold.detail}` : ""}`;
+    checks.push({ check: "offering", status: "fail", code, observed, message });
+    reasons.push({ code, check: "offering", observed, message });
+  }
   return { pass: reasons.length === 0, checks, reasons };
 }
 

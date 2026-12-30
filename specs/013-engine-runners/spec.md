@@ -1,0 +1,383 @@
+# Feature Specification: Engine Runners — a Runner Whose Job Has a Container Engine of Its Own
+
+**Feature Branch**: `claude/engine-runners` (feature directory `013-engine-runners`)
+
+**Created**: 2026-12-29
+
+**Status**: Draft — research and design only. No product code. Increment A: the Mac proof was run on 2026-12-29 and is recorded **as reported by the operator, not verified by us** ([evidence/proof-sbx-mac.md](./evidence/proof-sbx-mac.md)); the lab proof has not been run.
+
+**Input**: The spec prompt "Pool 03" (status Draft), and the owner's words of 2026-12-29, relayed by the coordinating session:
+
+- "Let's move '[a job, named]' from blacksmith to our runners as well" — the job's name is withheld here because it belongs to a private repository. It builds container images and starts containers, which an ordinary Running Man runner cannot run.
+- "yes, but let's start with sbx sandboxes"
+- "Should we also create another type of worker that can spin up throwaway proxmox vms? (Or are those too heavyweight for this?)"
+- "yes, update the Pool 03 draft that way" — both methods, on equal footing.
+- They asked for "the sbx/proxmox capabilities" to be worked on in parallel with the macOS work.
+- On record from 2026-12-25: two ordinary runner containers on separate networks of one engine were found able to reach each other; the owner ruled that capacity is not to be limited for it — a warning is enough.
+
+## Standing constraint: Docker's terms are accepted for now, not for good
+
+**The `sbx-sandbox` method stands on a conditional reading of Docker's terms.** As reported on 2026-12-29: the owner read the Docker Subscription Service Agreement and the Platform Services terms, both dated 2026-12-09, and accepts all three uses the proof asked about **"for now", until there are paying customers**.
+
+What follows, and none of it is to be softened:
+
+- The method is cleared for the owner's own use on the owner's own machines, as things stand today. It is **not** cleared for commercial use, and **not** for use on behalf of anyone else.
+- **Before any commercial use or any multi-tenant use — a paying customer, a second organisation's jobs, a hosted offering, a public repository's jobs — the terms MUST be read again**, as they then stand, by the owner, and the answer recorded in this feature's evidence. Until it is, the method MUST NOT be used that way. This is requirement FR-046.
+- The terms can change without Running Man changing. The guide's chapter on this method opens with this constraint and the date of the reading.
+- This design quotes no clause: the terms could not be read where it was written. What is recorded is the owner's answer, as reported.
+- If the answer ever becomes "no", the method is withdrawn for that use and the alternatives of D13 apply; the Proxmox method has no such condition.
+
+## Overview
+
+An ordinary Running Man runner is one container on a host's container engine. Its job gets no engine: no socket is mounted and no privilege is given, on purpose. A job that runs `docker build` or `docker run` therefore cannot run on the owner's hosts, and two jobs on one host are only as far apart as two containers on one engine are.
+
+This feature adds a **second kind of runner**: an **engine runner**. Its job runs inside a small machine of its own — its own kernel, its own container engine, its own network — that the host makes for that one job and removes afterwards. The job can build and start containers there. It cannot reach the host's engine, files or credentials, the hypervisor, another job, or the owner's network.
+
+**Two methods make that machine, on equal footing.**
+
+- **A Docker Sandboxes sandbox** (the `sbx` tool): a small virtual machine with a private engine and an outgoing allow list. For an Apple Silicon Mac and for a Linux machine that is not itself a virtual machine.
+- **A throwaway virtual machine cloned from a prepared template** by the host's hypervisor — on the owner's lab, Proxmox. For a host that is a guest of that hypervisor, or sits beside it.
+
+**Only a job that asks gets one.** An engine runner carries a label of its own and none of the labels an ordinary job names. A job that does not ask for the kind never lands on one, and a job that asks is never given an ordinary container: if the host cannot make the machine, the job waits and the dashboard says what to fix.
+
+**What the operator sees.** On a host's row: that it offers engine runners, by which method, how many at once (the owner's number, set on the machine), and **what separation was measured** — the host, the hypervisor, the local network, another job, each "not reached", "reached" or "not measured" — and whether outgoing connections are limited.
+
+**The first job to serve**: two processors, about three minutes, builds small images `FROM scratch` with no network and runs container isolation tests that **require** an engine. Today it runs on a hosted ARM64 runner.
+
+## Clarifications
+
+### Session 2026-12-29
+
+Entries marked **Owner** are the owner's, in their words. Every other entry is **decided by the design, for the owner to confirm**; each is also in "Decisions" with its alternative.
+
+- Q: Which job comes first, and from where? → A (**Owner**): "Let's move '[a job, named]' from blacksmith to our runners as well" (the name withheld: a private repository's).
+- Q: Which method first? → A (**Owner**): "yes, but let's start with sbx sandboxes".
+- Q: A Proxmox method too, or too heavyweight? → A (**Owner**): asked "Should we also create another type of worker that can spin up throwaway proxmox vms? (Or are those too heavyweight for this?)", then "yes, update the Pool 03 draft that way". Both methods are in scope, on equal footing.
+- Q: Is a throwaway virtual machine too heavyweight for a three-minute job? → A (design): not by what was read — a linked clone is described as nearly instantaneous and the rest is a boot — but no figure is promised. The lab proof measures clone, boot and destroy three times, and the answer is recorded before anything is built ([research.md](./research.md) R2.6).
+- Q: Does a known weakness in separation limit capacity? → A (**Owner**, 2026-12-25, for containers): no; a warning is enough. Applied here unchanged: a measured "reached" is shown and warned about, and limits nothing.
+- Q: What is the kind called, and how does a workflow ask? → A (design): an **engine runner**; `runs-on: [self-hosted, linux-engine, ARM64]` (or `X64`). See FR-004 to FR-008.
+- Q: Does an engine runner also carry `linux`, the host's label and its extra labels? → A (design): **no**. GitHub gives a job to any runner that carries every label the job names, so a runner carrying `linux` and `ARM64` would be handed ordinary jobs. "Only jobs that ask get it" holds only if an engine runner lacks a label that every ordinary request names.
+- Q: Does "start with sbx" hold whatever the proofs show? → A (design): sbx is built first **if** its proof passes its gate rows, the owner's reading of Docker's terms among them. The terms could not be read where this was written. If a gate row fails, the Proxmox method is built first and the Mac waits for an alternative.
+- Q: What must be true for the first job to run on x64? → A (design): listed in "Running the first job on x64" below. Until the owner says those hold, the job is served on ARM64 only.
+- Q: Who installs `sbx`, signs in to Docker, and prepares the Proxmox template, pool, role, network and token? → A (from the brief): the operator. The setup command creates no hypervisor credential and installs no third-party tool.
+- Q: Where does a Proxmox token live? → A (from the brief): on that host only, in a file only the service account can read. It is never sent to the server, shown or logged.
+- Q: Does the worker measure the hypervisor's free memory? → A (design): no. That would need a privilege on the node itself. On a Proxmox host the engine maximum is the owner's number alone.
+- Q: Does a worker restart end a running engine job? → A (design): with Proxmox, no — the machine and the runner in it do not depend on the worker. With sbx: **reported likely not, when the sandbox was made with `run -d`** (a process outlived its client, even killed); not tried with a real worker and a real job, so it is treated as unmeasured. The worker does not update or restart itself while any runner is up; after an unplanned stop it looks for the sandbox and its runner, and records the job as interrupted only if they are gone.
+- Q: Did the Mac proof clear the sbx method? → A (**reported by the operator; not verified by us**): every gate row reported passed; verdict "build the method: yes, on this evidence, subject to row 14 and the untested sleep case". The owner's answer on the terms is conditional — "for now", until there are paying customers: see "Standing constraint" above.
+- Q: What did the proof change in the design? → A (design, from the report): the sandbox is made with `sbx run -d` in an empty folder the worker makes (a `create`d one stops about 32 s after its last session and kills the job); a fresh sandbox per job; no outcome is read from an exit code; separation is measured by data, never by connecting; the path to `sbx` is recorded, not searched for; the allow list is longer; the runner is in a prepared template. Decisions D16 to D21.
+- Q: The report shows SSH agent forwarding on. Can a job reach the owner's SSH agent? → A (design, from Docker's documentation source; **not tried**): forwarding is on by default; there is no switch for one sandbox, only one for the whole installation; the documentation does not say whether the built-in `shell` sandbox is given the socket. So the offering is **held** until the operator has turned forwarding off, the worker also starts the tool without the agent's variable, a probe looks for a socket inside at every check, and proof row P-SBX-18 must pass before any job is served. FR-047.
+- Q: The report shows a token-shaped `GH_TOKEN` inside sandboxes. Is it the owner's? → A (reported): no, a placeholder. (design): the tool's proxy puts a stored credential in a placeholder's place on the way out, so the real question is whether a credential is stored for all sandboxes. The offering is held while one is; the launcher unsets the placeholder; P-SBX-19. FR-048.
+- Q: Is `ready()` still worth having at two seconds? → A (design): yes. It costs nothing at that speed, and it keeps the rule that a sandbox which cannot be made causes no registration at GitHub.
+- Q: Are extra labels, image caching, GPU, macOS jobs and public repositories part of this? → A (from the brief, and design for extra labels): no. See "Out of Scope".
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - Prove both methods on the owner's machines before anything is built (Priority: P1, increment A)
+
+Before any product code, the owner (or a session acting with their consent) runs two written checklists — one on the Mac for sbx, one on the lab for Proxmox — and records what each step showed.
+
+**Why this priority**: every fact the design rests on was read, not observed, and the terms of one tool were not read at all.
+
+**Independent Test**: Each checklist is run from top to bottom on its machine; every row has a recorded result and a pass or fail by its own rule; the list of installs and changes made matches the list stated up front; everything made is removed.
+
+**Acceptance Scenarios**:
+
+1. **Given** the Mac checklist, **When** it is run, **Then** it records: the owner's reading of the terms; the version; native ARM64 inside; a one-job configuration delivered with no trace in any log; a real job with `docker build` and `docker run` finishing; what was and was not reached from inside; start time and memory; what sleep does.
+2. **Given** the lab checklist, **When** it is run, **Then** it records: the token's effective privileges; each API call's result and time; a configuration delivered through the guest agent with no trace at the node; a real job finishing; what was and was not reached from inside; that nothing but its own machines was changed.
+3. **Given** a gate row fails, **When** the result is written, **Then** that method is not built, and the report names what takes its place.
+4. **Given** either checklist, **When** it ends or is abandoned at any step, **Then** its cleanup section removes everything it made, and other guests, containers and sandboxes are as they were.
+
+---
+
+### User Story 2 - A job that asks for an engine gets a machine of its own, once, and it is removed (Priority: P1, increments B and C)
+
+A workflow names the engine kind. A host that offers it makes one machine for that job, runs one disposable runner in it, and removes the machine when the runner ends.
+
+**Independent Test**: Queue the first job with `runs-on: [self-hosted, linux-engine, ARM64]`. It runs on an engine runner, its `docker build` and `docker run` steps pass, and within a minute of its end no sandbox or machine of it remains.
+
+**Acceptance Scenarios**:
+
+1. **Given** a host that offers engine runners with capacity 1, **When** it is serving, **Then** one idle engine runner is registered with exactly the labels of FR-005, inside a machine made for it.
+2. **Given** that runner takes a job, **When** the job builds an image and starts a container from it, **Then** both succeed, on the engine inside the machine.
+3. **Given** the job ends — passed, failed or cancelled — **When** the runner exits, **Then** the machine is removed with everything in it, and a new one is made for the next runner.
+4. **Given** a job that names only `[self-hosted, linux, ARM64]`, **When** the only idle runner is an engine runner, **Then** the job is **not** given to it.
+5. **Given** a job that names the engine kind, **When** no host can make a machine, **Then** the job waits; no ordinary container is ever started for it.
+
+---
+
+### User Story 3 - The job cannot reach what is not its own, and the dashboard shows what was measured (Priority: P1, increments B and C)
+
+**Independent Test**: Run `check` on the host. It makes a probe machine, tries each boundary from inside, and removes it. The dashboard's host row shows each finding. A job that tries the same connections gets the same results.
+
+**Acceptance Scenarios**:
+
+1. **Given** an engine runner's machine, **When** it is made, **Then** no file, directory, socket, credential or address of the host is given to it, and the worker's own credential and the server's address are not in it.
+2. **Given** a probe machine, **When** it tries to connect to the host's addresses, the hypervisor's management address, the local network's gateway and a second probe machine, **Then** each attempt is recorded as "reached" (a refusal included), "not reached" (silence, or no route) or "not measured", with a control connection to the internet that must succeed for silence to count.
+3. **Given** the findings, **When** the operator opens the dashboard, **Then** the host row shows the kind, the method, and each finding with when it was measured; a "reached" carries a warning and limits nothing.
+4. **Given** the method has an outgoing allow list, **When** a job connects to a name not on it, **Then** the connection fails, and the row says "Outgoing: limited to N names"; where the method has none, the row says "Outgoing: not limited by this method".
+5. **Given** the engine inside the machine, **When** it is compared with the host's, **Then** they are measured to be different engines; a machine in which the job would reach the host's engine is never used.
+
+---
+
+### User Story 4 - Nothing is left behind, whatever happened (Priority: P1, increments B and C)
+
+**Independent Test**: Start a job; kill the worker; restart it. Start another; restart the host. In both cases, within two minutes of the worker running again, every machine it made is either still serving its job or removed, and nothing it did not make was touched.
+
+**Acceptance Scenarios**:
+
+1. **Given** a worker killed while a machine exists, **When** it starts again, **Then** it finds the machine by its own record, reports it, and keeps or removes it as the server's record says.
+2. **Given** the host restarted, **When** the worker starts, **Then** machines it made that no longer run a job are removed before any new one is made.
+3. **Given** a machine or sandbox the worker did not make — a person's own sandbox, another guest in the same pool — **When** any cleanup runs, **Then** it is not stopped, changed or removed.
+4. **Given** a job stopped because the machine slept, **When** it wakes and reconciles, **Then** the job is recorded as **interrupted**, not failed, with the link to the run.
+5. **Given** removal is refused (the hypervisor unreachable, the tool failing), **When** the worker retries, **Then** the slot stays held, the dashboard names the leftover and what refused, and nothing new is made in its place beyond the host's maximum.
+
+---
+
+### User Story 5 - When the host cannot make a machine, it holds and says what to fix (Priority: P1, increments B and C)
+
+**Independent Test**: Sign out of Docker on the Mac (or rename the template on the lab). The offering turns to "held" with the reason and the command that fixes it; queued engine jobs wait; ordinary runners of the same host keep serving. Fix it; the offering serves again without anything else being done.
+
+**Acceptance Scenarios**:
+
+1. **Given** each condition of FR-031, **When** it occurs, **Then** the offering is held with that reason and its fix, no launch is issued for it, and no registration is made at GitHub.
+2. **Given** a held engine offering, **When** an ordinary job arrives, **Then** the host's ordinary runners serve it as before.
+3. **Given** the condition is fixed on the machine, **When** the next check runs (at most five minutes, or at once with `check`), **Then** the hold is lifted.
+
+---
+
+### User Story 6 - Capacity is the owner's number, with what it costs shown (Priority: P2, increments B and C)
+
+**Independent Test**: On the Mac, set the engine maximum to 1 with the host's maximum at 2. One engine runner and one ordinary runner serve at once; a third is never started. `check` prints the memory the setting reserves and warns if it passes three quarters of the machine's.
+
+**Acceptance Scenarios**:
+
+1. **Given** a new host, **When** it first reports an engine offering, **Then** that offering's maximum is 0: nothing is made until the owner sets it on the machine.
+2. **Given** an engine maximum and a host maximum, **When** runners are started, **Then** engine runners never exceed the first and all runners together never exceed the second.
+3. **Given** a setting that reserves more than three quarters of the machine's memory, **When** `check` runs, **Then** it warns with the figures, and refuses nothing.
+4. **Given** a Proxmox host, **When** `check` runs, **Then** it says that the memory is the hypervisor's and is not measured.
+
+---
+
+### User Story 7 - Set a host up for the kind in a few commands (Priority: P2, increments B and C)
+
+**Independent Test**: On a set-up host, follow the guide: install `sbx` and sign in (or prepare the Proxmox pool, role, network, template and token), then one worker command. `check` shows the offering as ready, with its measurements, or names the one thing missing.
+
+**Acceptance Scenarios**:
+
+1. **Given** a host where `sbx` is installed and signed in under the worker's account, **When** the operator runs the engine setup command, **Then** the worker records the method and prints what it measured; it installs nothing and signs in to nothing.
+2. **Given** a Proxmox node prepared by the operator, **When** the operator runs the engine setup command and types the token at the prompt, **Then** the token is stored in a file only the service account can read, is never echoed, and the worker prints the token's effective privileges and refuses a token that can act outside its pool.
+3. **Given** the one-command setup of a new host, **When** it runs, **Then** it does nothing about engines beyond saying, if a method's tool is found, which command enables it.
+
+---
+
+### User Story 8 - Accept each method on the real machines, with redacted evidence (Priority: P1, last in increments B and C)
+
+**Acceptance Scenarios**:
+
+1. **Given** the acceptance report of a method, **When** every required row is PASSED from a live run, **Then** and only then its summary may say accepted.
+2. **Given** any evidence file, **When** the credential scan runs, **Then** it finds nothing; no host, account, repository, organisation or person is named.
+
+### Edge Cases
+
+- The same machine has both `sbx` and a Proxmox configuration: both offerings are reported; each has its own maximum; a job that names only `linux-engine` goes to whichever runner GitHub picks.
+- An engine runner's machine is up, but the runner in it never registers (no network to GitHub): after the launch's deadline the machine is removed and the launch recorded as failed with what was seen; the offering is held after three in a row.
+- The template is replaced while a clone of the old one runs: the running job finishes; new clones come from the new template; the operator deletes the old one.
+- The Proxmox node restarts: machines in the pool are gone or stopped; the worker's next listing removes what is stopped and its own; jobs that were running are interrupted.
+- The token expires or is revoked: held with `hypervisor_refused`; nothing else on the host is affected.
+- The node's certificate changes: held with `hypervisor_certificate_changed`; the token is not sent.
+- Two hosts are given the same pool: each acts only on machines whose name carries its own mark and whose record it holds; each lists the other's as "not mine".
+- The id range is exhausted: held with `no_free_id`.
+- The disk of the storage or of the Mac is full: creation fails; held with what the tool or node said; existing jobs are not touched.
+- The owner's `sbx` is also used by a person on the same Mac account: their sandboxes are never listed as ours, never removed, and count against memory only in `check`'s warning.
+- A host's deployment label is 58 characters or longer: the derived host label would pass 64 characters; the engine runner is registered without it and the row says so.
+- A label ending in `-engine` already exists as some host's label: that collision holds the colliding engine offering with `label_collision`.
+- A server older than this release: it does not know the offerings; it shows them and never launches them (008).
+- A worker older than this release: it reports no engine offering; nothing changes for it.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+**The kind and its labels**
+
+- **FR-001**: A host MAY offer, beside ordinary container runners, **engine runners**: runners whose job has a container engine of its own inside a machine made for that one job.
+- **FR-002**: An engine offering is `<os>/<arch>/<method>` as every offering is, with the methods `sbx-sandbox` and `proxmox-vm`. Operating system and architecture MUST be measured inside a machine of that method on that host, never taken from a name, a label or the method.
+- **FR-003**: This release knows `linux/arm64/sbx-sandbox`, `linux/x64/sbx-sandbox` and `linux/x64/proxmox-vm`. Any other is shown and never launched.
+- **FR-004**: The kind's label is `linux-engine`.
+- **FR-005**: An engine runner is registered with exactly: `self-hosted`, `linux-engine`, the measured architecture (`ARM64` or `X64`), the method (`sbx-sandbox` or `proxmox-vm`), and `<the host's deployment label>-engine` where that is at most 64 characters.
+- **FR-006**: An engine runner MUST NOT carry `linux`, the host's deployment label, or any of the host's extra labels.
+- **FR-007**: `linux-engine`, `sbx-sandbox` and `proxmox-vm` are reserved labels. From this release a deployment label or extra label ending in `-engine` is refused; one that exists already and equals another host's derived label holds that host's engine offering (`label_collision`).
+- **FR-008**: The guides MUST give the `runs-on` line for: the kind on any host; of one architecture; by one method; on one named host. They MUST say that `[self-hosted]` alone still matches every runner, and that labels route and do not secure.
+
+**One machine, one runner, one job**
+
+- **FR-009**: For each engine runner the worker MUST make one machine, start one disposable runner in it, and remove the machine when that runner ends — whether the job passed, failed, was cancelled or never arrived.
+- **FR-010**: The worker MUST give the machine nothing of the host: no directory, file, socket, device, agent forwarding, credential store or environment of its own. Where the method shares something by default, the worker MUST turn it off or refuse to use the method.
+- **FR-011**: The host's container engine socket MUST never be mounted into, forwarded to or made reachable from a job, and no privileged container is used anywhere by this feature.
+- **FR-012**: The one-job runner configuration MUST reach the runner by a channel that puts it on no command line, in no file on the host or the hypervisor, in no stored configuration of the machine, and in no log. The channel per method is fixed in its contract; a method with no such channel on a host is not offered there.
+- **FR-013**: The machine's processor and memory MUST be set explicitly by the worker (sbx) or by the template (Proxmox); a method's own default MUST never be used.
+- **FR-014**: The engine inside MUST be usable by the user the runner runs as, without that user being given anything on the host.
+
+**Never silently something else**
+
+- **FR-015**: A runner for an engine offering MUST never be started as an ordinary container, and an ordinary runner never as a machine. What a launch is for is the offering named in it; a worker that cannot launch that offering declines.
+- **FR-016**: When a host cannot make machines, the offering is **held**: no launch is issued for it, no registration is made, queued jobs wait, and the dashboard and `check` show the reason and the fix. Ordinary offerings of the same host are not affected.
+
+**Separation, measured**
+
+- **FR-017**: With each full check the worker MUST measure, from inside a probe machine of the method: the operating system and architecture; the runner program's architecture; an engine inside that builds and runs an image; that this engine is not the host's; that nothing of the host is mounted; and whether the host, the hypervisor (where there is one), the local network and a second probe machine can be reached.
+- **FR-018**: A connection that is refused counts as **reached**. Only silence, or the network reporting no route, counts as not reached, and only when a control connection to the internet succeeded. This rule applies only where a connection to an address on which nothing answers is itself silent; where the method answers such a connection (reported for sbx), FR-050 applies instead.
+- **FR-019**: The findings limit nothing. A "reached" is shown with a warning; capacity stays what the owner set.
+- **FR-020**: A machine in which the job could reach the **host's engine**, or in which a host path is mounted, is the one exception: the offering is held (`host_engine_reachable`, `host_path_mounted`), because the hard rule is broken rather than a boundary weakened.
+- **FR-021**: Where the method has an outgoing allow list, the worker MUST apply a default-deny list scoped to each machine, with a documented minimum for GitHub Actions that the owner may extend on the machine, and MUST measure that a name off the list is refused. Where the method has none, every surface MUST say so in those words.
+- **FR-022**: The documents MUST state plainly what does not work under the default allow list, and that the list is matched by name and is not proof against a job that forges the name it connects to.
+
+**Cleanup and recovery**
+
+- **FR-023**: The worker MUST touch only what it made: a sandbox or machine that matches its own record or the server's. A name, a pool or a prefix alone is never enough.
+- **FR-024**: At start, after a wake, and when contact returns, the worker MUST list what exists, report it, and remove what the server's record says is over, before making anything new.
+- **FR-025**: A machine MUST be removed after: the runner exiting; a launch that failed at any step; the launch deadline passing; the worker being killed and restarted; the host restarting; the offering being drained or the host removed.
+- **FR-026**: A job stopped because its host slept or its machine vanished MUST be recorded as **interrupted**, never as failed, and never re-run by Running Man.
+- **FR-027**: A removal that fails MUST be retried with a growing delay; its slot stays held; the leftover is named in the dashboard.
+- **FR-028**: Removing a host (009) MUST remove its machines and its local method configuration and credential, and MUST NOT remove anything the operator made at the hypervisor or in the tool.
+
+**Capacity**
+
+- **FR-029**: The number of engine runners at once is set by the owner, on the machine, per offering; it defaults to 0. The host's maximum holds across all its offerings.
+- **FR-030**: `check` MUST show what an engine maximum reserves in memory and processors and warn when the machine cannot hold it by its measurements; it MUST refuse nothing on that ground. On a hypervisor host it MUST say that the hypervisor's memory is not measured.
+
+**Holds**
+
+- **FR-031**: The offering is held, each with a reason and a fix, when: the method's tool is missing or older than the pinned version; the tool's daemon does not answer the worker's account; the Docker sign-in is missing or expired; no network policy preset is set; hardware virtualisation is not available to the account; the template image or template machine is missing; the hypervisor is unreachable, refuses the token, or presents a certificate that does not match; the token can act outside its pool; no id is free; the probe finds no usable engine inside, or finds the host's; the secret channel is not available; three launches in a row failed.
+
+**The hypervisor credential**
+
+- **FR-032**: A hypervisor token is the host's own credential. It MUST be stored only on that host, in a file readable by the worker's account alone; entered at a prompt or on standard input, never as an argument; never sent to the server; never printed, logged or put in evidence.
+- **FR-033**: The worker MUST read the token's effective privileges and refuse to use one that has any privilege outside the configured pool, template, storage and network, or more than the documented set inside them.
+- **FR-034**: The worker MUST verify the hypervisor's certificate against what the operator supplied. There is no setting that skips it.
+- **FR-035**: Neither the setup command nor the worker creates, changes or deletes a token, role, pool, network, firewall rule or template at the hypervisor.
+
+**What the server learns and shows**
+
+- **FR-036**: The server learns of an engine offering: its key, its maximum, its measurements as short text, and a hold reason. It MUST NOT receive the hypervisor's address, the token or its id, the pool, the template, the id range, a Docker account, or the allow list's contents.
+- **FR-037**: The dashboard MUST show, per host and engine offering: the kind in words, the method, idle and busy runners against the maximum, each separation finding with its age, whether outgoing is limited, and a hold with its fix.
+- **FR-038**: The server MUST never contact a container engine or a hypervisor. Only a host's worker does.
+
+**Setup and check**
+
+- **FR-039**: The operator installs the method's tool and signs in to it, or prepares the hypervisor. A worker command records the method on the host and measures it. The one-command setup installs no third-party tool and creates no credential.
+- **FR-040**: `check` MUST print, per engine offering: ready or held with the fix; the tool or hypervisor version; every measurement of FR-017 with what was seen; the reservation of FR-030; the count of names on the allow list. It prints no secret, address of the hypervisor, or account.
+
+**Compatibility**
+
+- **FR-041**: This feature MUST need no migration of stored data: new offering keys, new reserved labels, new measurement keys and new reason codes only.
+- **FR-042**: A server or a worker older than this release MUST keep working unchanged beside a newer one; neither launches what it does not know.
+
+**Validation**
+
+- **FR-043**: Increment A MUST be carried out and its verdict recorded before any code of a method is written.
+- **FR-044**: An acceptance report MUST NOT read accepted while a required live row is pending, and no simulated row stands in for a live one.
+- **FR-045**: Deferred work is listed for GitHub issues and appears nowhere as an inline note.
+
+**Added after the Mac proof's report**
+
+- **FR-046**: The `sbx-sandbox` method MUST NOT be used commercially or for more than one tenant until Docker's terms have been read again for that use by the owner and the answer recorded in this feature's evidence. The guide's chapter on the method MUST open with this, and with the date of the last reading.
+- **FR-047**: A job MUST NOT be able to reach an SSH agent of the host's account. The offering MUST be held while the tool would forward one; the worker MUST start the tool with the agent's variable removed; every check MUST look for an agent socket inside a probe and hold the offering if one is found.
+- **FR-048**: A job MUST NOT be lent a credential of the host's account by the tool. The offering MUST be held while the tool stores a credential for all sandboxes. The worker MUST never store one in the tool.
+- **FR-049**: Nothing in Running Man MUST read a runner's or a job's success from the exit code of a method's client program. The outcome comes from the server's record and GitHub, as for containers.
+- **FR-050**: Where a method answers connections on behalf of destinations it blocks, separation MUST be measured by data — a value that must not arrive, with a control that must — and never by whether a connection opened. If the control does not arrive, every finding MUST read "not measured" and the offering MUST be held. A boundary where the worker has nothing listening MUST read "not measured", never "not reached".
+- **FR-051**: Each engine runner MUST get a machine never used by another runner, and any folder of the host's that the method shares with it MUST have been made empty by the worker for that runner alone and MUST be deleted with it.
+- **FR-052**: The worker MUST run a method's tool by an absolute path recorded at setup and checked at every check, never by searching the service's path.
+- **FR-053**: When an outgoing connection of a job was blocked, the host's row MUST say so by kind and count, and MUST say that a job's log may be missing when the kind is GitHub's log storage. No name chosen by a job reaches the server.
+
+### Key Entities
+
+- **Engine runner**: a runner whose job has its own engine, in a machine made for it. One job; then gone.
+- **Method**: how a host makes that machine — `sbx-sandbox` or `proxmox-vm`. Part of the offering.
+- **Machine** (an *instance* in the contracts): one sandbox or one virtual machine, made by a worker for one runner, known by the worker's record of it.
+- **Separation findings**: what a probe machine could reach — host, hypervisor, local network, another job — and whether outgoing is limited. Measured, with an age.
+- **Hold**: why an offering cannot launch now, and what fixes it.
+- **Method configuration** (local to a host): for sbx, sizes and the allow list; for Proxmox, the node's address and trust anchor, the pool, the template, the id range, and the token. Never leaves the host.
+
+## Running the first job on x64
+
+The job expects native ARM64 today. Its workflow's own comment says its images are built from the runner's own Node program, so they are native to whatever runs it. For it to run on an x64 engine runner, all of these must be true — the owner checks them against the workflow; nothing here was checked, because the workflow was not read:
+
+1. Its `runs-on` does not name `ARM64` (it names `linux-engine`, or `linux-engine` and `X64`).
+2. No step asserts the architecture (`uname -m`, `RUNNER_ARCH`, `process.arch`) or passes `--platform linux/arm64`.
+3. No action or tool it downloads is fetched for ARM64 by a fixed name or digest.
+4. The Node program it copies into `FROM scratch` images runs there on x64 as it does on ARM64 — the same question of static linking or copied libraries on both.
+5. No isolation test depends on something that differs between the two: system call numbers in a seccomp profile written by number, the memory page size, or kernel features of one architecture.
+6. The owner accepts what a pass then proves: that the tests hold **on x64**. If the point of the job is to show ARM64 behaviour, x64 does not replace it; run both as a matrix.
+
+A related caution for ARM64 itself: a sandbox on an Apple Silicon Mac may have 16 KB memory pages where a hosted ARM runner has 4 KB. The design asks for 4 KB and reports what was measured.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: The first job passes on an engine runner of the owner's, three times in a row, with every `docker build` and `docker run` step executed on the engine inside its machine.
+- **SC-002**: Across 20 consecutive engine jobs — passed, failed and cancelled — zero machines remain two minutes after each ends, and zero things the worker did not make are changed.
+- **SC-003**: After a worker kill and after a host restart, every machine the worker made is accounted for (serving or removed) within two minutes of the worker running again.
+- **SC-004**: Zero ordinary jobs are served by an engine runner, and zero engine jobs by an ordinary container, in the acceptance run.
+- **SC-005**: A search of the host's logs, the tool's logs, the hypervisor's logs and task history, the machine's stored configuration and the server's data for the one-job configuration of an acceptance job finds nothing.
+- **SC-006**: For each boundary of FR-017 the dashboard shows a finding no older than the last check, and a job attempting the same connection sees the same outcome.
+- **SC-007**: Each hold condition that can be produced safely is produced once: the offering holds within five minutes with the documented reason, ordinary runners keep serving, and the hold lifts within five minutes of the fix.
+- **SC-008**: A job stopped by sleep is recorded as interrupted in every trial.
+- **SC-009**: From queue to the job's first step, the time an engine runner adds over an ordinary runner is measured and published in the acceptance report for each method. No target is set before the proofs.
+- **SC-010**: The Proxmox token's effective privileges, read back by the worker, are exactly the documented set, and every forbidden call tried in the proof is refused.
+- **SC-011**: Upgrading a 0.8.3 installation changes no stored row's meaning and starts nothing; a 0.8.3 worker beside the new server, and the new worker beside a 0.8.3 server, serve ordinary jobs as before.
+- **SC-012**: Nothing of the hypervisor beyond the method's name and the measured findings is found in the server's data or in any evidence export.
+
+## Decisions
+
+Each is **decided by the design, for the owner to confirm**, ranked by how much rests on it.
+
+| # | Decision | Recommended | The alternative, and what it costs |
+| --- | --- | --- | --- |
+| D1 | Which method is built first | **sbx on the Mac — now cleared to build, as reported, and re-ranked below ("Which method first, after the Mac proof")**. It was conditional on its proof's gate rows (terms, secret channel, unattended daemon, a real job), all reported passed; the terms conditionally. It serves the first job as it is (native ARM64) and is also the method for bare-metal Linux hosts to come | Proxmox first: no licence unknown, no nested virtualisation, every call confirmed from source — but x64 only (the first job must then meet "Running the first job on x64"), and it needs a network, firewall rules, a template and a token from the operator before anything runs |
+| D2 | Run both proofs before building either | **Yes** | Build sbx on what was read: risks finding the terms or the secret channel wrong after the work |
+| D3 | An engine runner does not carry `linux`, the host's label or extra labels | **Yes** — it is the only way "only jobs that ask get it" is true at GitHub | Carry them: simpler `runs-on`, but ordinary jobs consume engine machines and the requirement is not met |
+| D4 | The kind's label is `linux-engine`; per host, `<label>-engine` | **Yes** | `engine` alone (shorter, says nothing of the system); or no per-host label (one fewer rule, no way to name a host) |
+| D5 | Proxmox: the configuration goes in through the guest agent's standard-input data | **Yes** — the only channel read that stores nothing and needs no network between worker and job | Cloud-init (stored; rejected), SSH or a callback (a network path; rejected) |
+| D6 | Proxmox: two roles — clone-only on the template outside the pool, the rest on the pool | **Yes** | One role on a pool that holds the template: fewer steps, and the token can then destroy its own template |
+| D7 | Proxmox: no `VM.Config.*`; sizes are the template's | **Yes** | Grant CPU and memory configuration for per-job sizes: more privilege for a need nobody has yet |
+| D8 | The engine maximum defaults to 0 and counts against the host's maximum | **Yes** | A separate budget for engine runners: on a Proxmox host the machines do not use the worker's own memory, so the owner may simply raise that host's maximum |
+| D9 | A measured "reached" warns and limits nothing; only the host's engine or a host mount holds | **Yes**, by the owner's ruling of 2026-12-25 | Refuse to offer the kind unless every boundary is "not reached": safer, and the lab may then never offer it |
+| D10 | Default sizes 2 processors, 4 GiB; 4 KB pages on ARM64 | **Yes** | Larger defaults; or the method's own (all processors, half the memory — unusable) |
+| D11 | The default allow list is GitHub's essentials only | **Yes** | Add Docker Hub and package registries by default: more works, less is limited |
+| D12 | The worker changes no **setting** of sbx, the preset included: the guide tells the operator how (telemetry; agent forwarding, which holds the offering until it is off). The worker **does** set rules scoped to a sandbox it made | **Yes** — a scoped rule exists only for our sandbox and is removed with it; a setting is the person's | The worker sets it: it would be changing a tool's settings for the person who may also use it |
+| D13 | If sbx is ruled out: Tart Linux guests on the Mac; a host-KVM method on bare metal; both designed then | **Yes** | Design them now: work that the proof may make unnecessary |
+| D14 | The worker does not restart itself for an update while an sbx job runs | **Yes, and now simply the seam's rule** (no update or restart while any runner is up). Reported: with `run -d` the sandbox and a process in it outlive their client; not tried with a real worker and job, so `survives_worker` reads "not measured" and an unplanned worker stop is still recorded as interrupted unless the sandbox is found alive with its runner | Restart anyway and interrupt the job |
+| D15 | Where a method answers for destinations it blocks (**reported for sbx: every connection opens**), separation is measured by data with two listeners the worker opens for at most 20 s of a check: loopback and the LAN address, system-chosen ports, reading 256 bytes, writing nothing ([contracts/launch-method.md](./contracts/launch-method.md) §5.2) | **Yes, now required** — otherwise a refusal is counted as reached when it is the tool's own answer, or the finding is never measured | Never listen: every such finding reads "not measured" |
+| D16 | The allow list for log storage | **The twenty numbered names reported**, plus a report of blocked names by kind after every job. *As built after the second security review: one exact name, the account a run recorded as used; never a pattern. Restoring the twenty as exact names waits on checking them against GitHub's published list — [tasks.md](./tasks.md) deferred item 33* | GitHub's documented `*.blob.core.windows.net`: never stale, and a job can then send data to any storage account of that cloud |
+| D17 | Where the runner comes from | **A template the worker builds when the operator runs one command**, runner pinned by version and digest in the worker release; no ICU, `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` | Download per job in the stock image (what the proof did): slower, two more hosts on every job's list. Or a published image: someone must build, sign and host it |
+| D18 | The sandbox's folder | **An empty directory per runner under the worker's state directory, mode 0700, made exclusively, checked empty, deleted after** — until P-SBX-20 shows a sandbox with no folder stays up detached | Wait for that row before building: blocks B on one experiment |
+| D19 | Agent forwarding on | **Hold the offering** until the operator turns it off for the installation | Rely on removing the variable from the worker's environment: unproven, and a fixed socket path defeats it. Or have the worker change the setting: it would change the person's tool |
+| D20 | A credential stored in sbx for all sandboxes | **Hold the offering** | Warn only: a job could then act as the owner at that service |
+| D21 | The boundaries nothing of ours can listen at (the gateway, other machines) | **Shown "not measured"** on an sbx host, with the hand-run proof row as the only evidence | Put a listener elsewhere on the network: a second program on a second machine, for one line of the dashboard |
+
+### Which method first, after the Mac proof
+
+1. **`sbx-sandbox` on the Mac (increment B) — first.** Reported cleared; it serves the first job as it is, natively on ARM64, in about two seconds a start. Three gates remain that cost an afternoon, not a design: P-SBX-18 (the SSH agent), P-SBX-19 (stored credentials), P-SBX-23 (the probe by data). B's first task is those rows; a failure of 18 or 19 with the setting off stops B.
+2. **`proxmox-vm` (increment C) — second, and not blocked on B.** Its proof has not been run; it can be run while B is built. It remains the only method for a host that is a guest, the only one with no licence condition, and the only path to x64 on the lab.
+3. **`sbx-sandbox` on a bare-metal Linux host — third, and unproven in every row.** Nothing reported about the Mac carries over: the hypervisor, the service's environment, the agent socket, the proxy's behaviour and the memory figures all have to be measured there first, with the same checklist.
+
+What would reverse 1 and 2: P-SBX-18 or 19 failing with the setting off; P-SBX-14 showing a sign-in that lapses in days (an unattended host that needs a person weekly); or the owner's condition on the terms coming due.
+
+## Assumptions
+
+- The launch-method seam (issue #59, branch `claude/macos-jobs`) is merged before increment B. It lacks two things B needs and B adds them: a held offering with its measurements, and a maximum per offering ([contracts/launch-method.md](./contracts/launch-method.md) §1a).
+- The first job's repository is already served (010) and trusted; the kind is for the owner's own private repositories.
+- The Mac runs macOS 14 or later; the lab's Proxmox is 8.x or 9.x; the proofs record the exact versions.
+- The operator can create a pool, roles, a token, a network and a template on the Proxmox node, and is willing to.
+- The Actions runner accepts its configuration from `ACTIONS_RUNNER_INPUT_JITCONFIG` (inherited from 002).
+
+## Out of Scope
+
+- macOS jobs (005).
+- GPU.
+- Image caching between jobs.
+- Serving public repositories. The kind is designed so that a throwaway machine could later take untrusted code; what that still needs is in [plan.md](./plan.md) "Towards untrusted code" and issue #26.
+- Extra labels on engine runners; per-job sizes; an allow list for the Proxmox method; more than one Proxmox node. Listed as deferred in [research.md](./research.md) R9.
+- Installing `sbx`, signing in to Docker, or preparing anything at a hypervisor on the operator's behalf.

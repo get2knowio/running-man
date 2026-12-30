@@ -396,6 +396,9 @@ export function settleCountingWidened(core: Core): void {
   const lookedAt = (repo: CountedRepository) => (repo.first ? core.cloud.lookedAt : (core.targets.observers.get(repo.repoId)?.lookedAt ?? null));
   const looked = served.filter((repo) => repo.notLookedAt === null && (lookedAt(repo) ?? -1) >= noticed);
   const awaited = served.filter((repo) => repo.notLookedAt === null).length - looked.length;
+  // Several were counted once and fewer than two are served now: nothing widened that an operator could see. The
+  // record waits until several are served again; what is held meanwhile is worked out afresh, as before any record.
+  if (served.length < 2) return;
   if (awaited > 0 && now - noticed < COUNTING_SETTLES_WITHIN_MS) return;
   const period = periodOf(now);
   const settings = getCloudSettings(core.db);
@@ -413,6 +416,8 @@ export function settleCountingWidened(core: Core): void {
     detail: {
       period,
       repositories,
+      // `repositories` is every repository ever counted; this is how many of them are served now.
+      repositoriesServed: served.length,
       beforeMicros: narrow.total.valueMicros,
       afterMicros: wide.total.valueMicros,
       heldBudgets: held.map(([budget]) => budget),

@@ -6,7 +6,8 @@ import { decide, type RunnerRecordView } from "../../shared/reconcile";
 import { listCovers, listUsable, type ContainerItem, type ReconcileCause, type ReconcileRequest, type ReconcileResponse, type ReconcileResult } from "../../shared/protocol";
 import type { ContactEpisode, InterruptionCause } from "../../shared/snapshot";
 import { supportsReconcile } from "../../shared/version";
-import { LINUX_ARM64, methodOf, usesEngine, type OfferingArch } from "../../shared/offerings";
+import { ENGINE_CHECK_EVERY_MS } from "../../shared/recovery";
+import { hasOwnGates, LINUX_ARM64, methodOf, usesEngine, type OfferingArch } from "../../shared/offerings";
 import { evaluateEngine, evaluateHost, type Verdict } from "../../shared/verification";
 import { appendRunnerEvent, listRunnerEvents } from "../db/events";
 import { appendHostEvent, listHostEvents } from "../db/host-events";
@@ -36,7 +37,7 @@ import type { ListedRunner } from "../github/client";
 import { applyLocalMaximum } from "./capacity";
 import { AppError, securityEvent, type Core } from "./context";
 import { applyVerdict } from "./hold";
-import { archOfOffering, isLaunchable, judge, offeringHold, offeringState, offeringStates, primaryOffering } from "./offerings";
+import { archOfOffering, engineHold, isLaunchable, judge, offeringState, offeringStates, primaryOffering } from "./offerings";
 import { markInterrupted } from "./interrupted";
 import {
   applyWorkerReport,
@@ -56,7 +57,7 @@ export type GateReason =
   | "check_pending"
   /** What runs this kind of runner on the host cannot answer now; the host's other kinds are not held by it. */
   | "method_unable"
-  /** An offering whose gates the host has not measured true, or that it holds itself. Nothing is started for it. */
+  /** An engine offering whose gates the host has not measured true, or that it holds itself (013). Nothing is started for it. */
   | "offering_held"
   /** The host no longer reports the offering, or this release cannot launch it. */
   | "offering_unavailable";
@@ -142,6 +143,10 @@ export function offeringToCheck(core: Core, host: Host): string {
   if (unchecked) return unchecked.key;
   const wanted = checks.find((entry) => core.sent.has(wantedKey(host.id, entry.key)));
   if (wanted) return wanted.key;
+  // A kind whose separation is measured is measured again every few minutes, passing or held: the one longest ago first.
+  const now = core.clock.now();
+  const due = checks.filter((entry) => hasOwnGates(entry.key) && now - entry.at >= ENGINE_CHECK_EVERY_MS).sort((a, b) => a.at - b.at)[0];
+  if (due) return due.key;
   const failed = checks.filter((entry) => !entry.check!.verdict.pass).sort((a, b) => a.at - b.at)[0];
   return failed?.key ?? primaryOffering(core.db, host.id);
 }
@@ -173,8 +178,8 @@ export function launchGate(core: Core, host: Host, offering: string = primaryOff
   const state = offeringState(core.db, host.id, offering);
   if (!state || state.known === null || state.reported.withdrawnAt !== null) return "offering_unavailable";
   if (methodUnable(host, offering)) return "method_unable";
-  // What the host measures now, at every report: something that stopped being true since the check holds at once.
-  if (offeringHold(state) !== null) return "offering_held";
+  // What the host measures now, at every report: a setting turned unsafe since the check holds at once.
+  if (engineHold(core.db, host, state) !== null) return "offering_held";
   const check = preflight(core, host, offering);
   return check?.current && check.verdict.pass ? null : "check_pending";
 }

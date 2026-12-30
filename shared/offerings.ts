@@ -5,6 +5,7 @@
  */
 
 export type OfferingArch = "arm64" | "x64";
+export type OfferingKind = "container" | "engine" | "guest";
 
 /** One of a host's `<os>/<arch>/<method>` triples. */
 export interface Offering {
@@ -18,8 +19,15 @@ export interface KnownOffering extends Offering {
   arch: OfferingArch;
   /** The three labels that follow from the measurement, in the order a runner carries them. */
   labels: readonly [os: string, arch: string, method: string];
-  /** What the engine is asked for when a container of this offering is pulled, checked or run. */
-  platform: string;
+  /** What the engine is asked for when a container of this offering is pulled, checked or run. Null for a kind that asks the host's engine for nothing. */
+  platform: string | null;
+  /**
+   * What a runner of it is: a `container` of the host's own engine, or an `engine` runner, whose job has a
+   * machine of its own with a container engine inside (013). The two carry different labels, on purpose.
+   * A `guest` is a virtual machine of another operating system made for one job (005): it carries the host's
+   * labels as a container does, and the labels of what it was measured to be.
+   */
+  kind: OfferingKind;
   /**
    * How long a launch of this offering may take from the server's `start` to the worker's claim, where two
    * minutes are not enough: a method that must clone and boot a machine before it asks for the launch secret
@@ -42,35 +50,59 @@ export function parseOffering(key: unknown): Offering | null {
 
 export const LINUX_ARM64 = "linux/arm64/docker-container";
 export const LINUX_X64 = "linux/x64/docker-container";
+/** An engine runner in a Docker Sandboxes sandbox, on an Apple Silicon Mac (013, increment B). */
+export const LINUX_ARM64_SBX = "linux/arm64/sbx-sandbox";
+export const SBX_METHOD = "sbx-sandbox";
 /** A macOS job in a virtual machine made for it and destroyed after it, on an Apple Silicon Mac (005). */
 export const MACOS_ARM64_TART = "macos/arm64/tart-vm";
 export const TART_METHOD = "tart-vm";
-
-/**
- * Whether a runner of this kind ends with no exit status to read: a guest that shuts itself down, or is gone,
- * says nothing by a number. What became of its job is then GitHub's record alone (005 FR-030).
- */
-export const endsWithoutStatus = (offering: string): boolean => offering.split("/")[2] === TART_METHOD;
+/** The label every engine runner carries in place of `linux`: an ordinary job names `linux`, and so is never given one. */
+export const ENGINE_KIND_LABEL = "linux-engine";
+/** What follows a host's own label on its engine runners. */
+export const ENGINE_LABEL_SUFFIX = "-engine";
 
 const known = (
   key: string,
   arch: OfferingArch,
   labels: KnownOffering["labels"],
-  platform: string
-): KnownOffering => ({ key, ...parseOffering(key)!, arch, labels, platform });
+  platform: string | null,
+  kind: OfferingKind = "container"
+): KnownOffering => ({ key, ...parseOffering(key)!, arch, labels, platform, kind });
 
 /** What this release can verify and launch. A further row here is the only way a further offering is ever started. */
 const KNOWN = new Map<string, KnownOffering>([
   [LINUX_ARM64, known(LINUX_ARM64, "arm64", ["linux", "ARM64", "docker-container"], "linux/arm64")],
   [LINUX_X64, known(LINUX_X64, "x64", ["linux", "X64", "docker-container"], "linux/amd64")],
   // The ordinary two-minute launch ticket: a guest was reported to answer in about half a minute (005 research R9).
-  [MACOS_ARM64_TART, known(MACOS_ARM64_TART, "arm64", ["macOS", "ARM64", TART_METHOD], "darwin/arm64")],
+  [MACOS_ARM64_TART, known(MACOS_ARM64_TART, "arm64", ["macOS", "ARM64", TART_METHOD], null, "guest")],
+  [LINUX_ARM64_SBX, known(LINUX_ARM64_SBX, "arm64", [ENGINE_KIND_LABEL, "ARM64", SBX_METHOD], null, "engine")],
 ]);
 
 export const KNOWN_OFFERINGS: ReadonlyMap<string, KnownOffering> = KNOWN;
 
 export const knownOffering = (key: string): KnownOffering | null => KNOWN.get(key.toLowerCase()) ?? null;
 export const isKnown = (key: string): boolean => knownOffering(key) !== null;
+/** The kind of a known offering; a container for anything else, which is what every offering was before 013. */
+export const kindOf = (key: string): OfferingKind => knownOffering(key)?.kind ?? "container";
+export const isEngineKind = (key: string): boolean => kindOf(key) === "engine";
+/**
+ * Whether a kind is held by measurements of its own, which its method makes and reports with the offering:
+ * every kind but a container of the host's engine. Such a kind has a check of its own, made again by itself
+ * while it is held, and said with the kind rather than as the host's.
+ */
+export const hasOwnGates = (key: string): boolean => kindOf(key) !== "container";
+/**
+ * Whether a runner of this kind ends with no exit status to read: a guest that shuts itself down, or is gone,
+ * says nothing by a number. What became of its job is then GitHub's record alone (005 FR-030).
+ */
+export const endsWithoutStatus = (key: string): boolean => kindOf(key) === "guest";
+
+/**
+ * The label an engine runner carries for its host: the host's own label and `-engine`. Null where that would
+ * pass GitHub's 64 characters: the runner is then registered without it, and can be named only by its kind.
+ */
+export const engineHostLabel = (deploymentLabel: string): string | null =>
+  deploymentLabel.length + ENGINE_LABEL_SUFFIX.length <= 64 ? `${deploymentLabel}${ENGINE_LABEL_SUFFIX}` : null;
 
 /** The method whose runners are containers of the host's container engine. */
 export const ENGINE_METHOD = "docker-container";
@@ -116,7 +148,13 @@ export function confusable(offerings: readonly string[]): Array<[string, string]
  */
 export function hostOnlyLabels(offering: string, deploymentLabel: string, siblings: readonly string[]): string[] {
   const found = knownOffering(offering);
-  const others = siblings.filter((key) => key.toLowerCase() !== offering.toLowerCase() && isKnown(key));
+  // An engine runner carries a label of its own for its host and none of the host's others: that one names it.
+  if (found?.kind === "engine") {
+    const own = engineHostLabel(deploymentLabel);
+    return own === null ? [] : [SELF_HOSTED, own];
+  }
+  // Only the host's other container kinds carry the host's label: an engine kind is no reason to name more.
+  const others = siblings.filter((key) => key.toLowerCase() !== offering.toLowerCase() && isKnown(key) && !isEngineKind(key));
   return [SELF_HOSTED, ...kindOnHostLabels(found?.labels ?? [], others.length), deploymentLabel];
 }
 
@@ -133,7 +171,14 @@ export const kindOnHostLabels = (kindLabels: readonly string[], otherKinds: numb
  */
 export function labelsOf(offering: string, deploymentLabel: string, extraLabels: readonly string[] = []): string[] {
   const found = knownOffering(offering);
-  return found ? [SELF_HOSTED, ...found.labels, deploymentLabel, ...extraLabels] : [];
+  if (!found) return [];
+  if (found.kind === "engine") {
+    // Not `linux`, not the host's label, not its extra labels: GitHub gives a job to any runner that carries every
+    // label the job names, so an engine runner must lack one that every ordinary request names (013 FR-005, FR-006).
+    const own = engineHostLabel(deploymentLabel);
+    return [SELF_HOSTED, ...found.labels, ...(own === null ? [] : [own])];
+  }
+  return [SELF_HOSTED, ...found.labels, deploymentLabel, ...extraLabels];
 }
 
 /** The engine platform of a known offering, or null. */
@@ -150,9 +195,15 @@ export const RESERVED_LABELS: readonly string[] = [
   "X64",
   "docker-container",
   "tart-vm",
+  "linux-engine",
+  "sbx-sandbox",
+  "proxmox-vm",
 ];
 
 export const isReservedLabel = (label: string): boolean => RESERVED_LABELS.some((reserved) => reserved.toLowerCase() === label.toLowerCase());
+
+/** Whether a label ends as a host's engine label does: from 013 no host's own or extra label may, in any letter case. */
+export const hasEngineSuffix = (label: string): boolean => label.toLowerCase().endsWith(ENGINE_LABEL_SUFFIX);
 
 /** `uname -m` and its relatives, as one of the two architectures this release knows; null for anything else. */
 export function normalizeArch(value: string | null | undefined): OfferingArch | null {
@@ -166,7 +217,8 @@ export function normalizeArch(value: string | null | undefined): OfferingArch | 
  * For tests of "a further offering needs no change to how hosts are stored" (FR-016) only:
  * registers a known offering and returns what takes it away again.
  */
-export function registerOfferingForTest(offering: KnownOffering): () => void {
+export function registerOfferingForTest(given: Omit<KnownOffering, "kind"> & { kind?: OfferingKind }): () => void {
+  const offering: KnownOffering = { kind: "container", ...given };
   const clash = [...KNOWN.values()].find((other) => other.key !== offering.key && (covers(other.labels, offering.labels) || covers(offering.labels, other.labels)));
   if (clash) throw new Error(`The labels of ${offering.key} cannot be told from those of ${clash.key}.`);
   KNOWN.set(offering.key, offering);

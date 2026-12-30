@@ -12,6 +12,10 @@ import OfferingRow from './OfferingRow'
 import RecoveryCard from './RecoveryCard'
 import RevokeDialog from './RevokeDialog'
 import StatusBadge from './StatusBadge'
+import { olderThan } from './activityModel'
+
+/** The first worker that measures its machine's CPU and memory (012). */
+const MEASURES_FROM = '0.9.0'
 
 /** Measured on the host with two throwaway containers; information, not a limit. */
 const ISOLATION_LABELS = {
@@ -45,6 +49,9 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
   const runners = snapshot.runners.filter((runner) => runner.hostId === host.id)
   const noun = hostNoun(host)
   const known = host.offerings.filter((offering) => offering.known)
+  /** The kinds whose runners carry the host's labels; an engine kind's do not (013). */
+  const labelled = known.filter((offering) => offering.engine === undefined)
+  const engines = known.length - labelled.length
   const enabled = known.some((offering) => offering.capacity?.enabled)
   // A silent host may be unpaired although it never confirmed its containers gone.
   const drainFirst = enabled || runners.some((runner) => runner.endedAt === null) || (runners.length > 0 && host.inContact)
@@ -113,10 +120,16 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
     ? `${kinds.map((kind) => `${kind.short} ${kind.capacity.actual.starting + kind.capacity.actual.idle + kind.capacity.actual.busy}`).join(' · ')} of ${host.maximum.value}`
     : held
   const foreign = host.recovery.unrecognised.containers.length + host.recovery.unrecognised.registrations.length
+  // A worker's version is marked on the row only when it costs the operator something: it is too old to be given
+  // runners, or older than the first that measures its machine. Another patch of the same release is not news;
+  // the opened row states both versions.
+  const versionMark = !host.worker.supported
+    ? 'worker too old'
+    : !host.worker.match && olderThan(host.worker.version, MEASURES_FROM) ? `no measurements: worker ${host.worker.version}, needs ${MEASURES_FROM}` : null
   // One word each, most pressing first; the body says the rest.
   const attention = [
     ...(capacities.some((capacity) => capacity.hold?.kind) ? ['held'] : []),
-    ...(host.worker.match ? [] : [host.worker.supported ? 'version differs' : 'worker too old']),
+    ...(versionMark ? [versionMark] : []),
     ...(host.offerings.length === 0 && host.inContact ? ['offers nothing'] : []),
     ...(host.lastCheck && !host.lastCheck.pass ? ['check failed'] : []),
     ...(host.counts.agree === false ? ['counts differ'] : []),
@@ -160,7 +173,7 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
           >
             {host.inContact ? 'in contact' : 'not in contact'}
           </span>
-          <span className={`host-worker ${host.worker.match ? '' : 'host-worker-behind'}`}><span className="sr-only">worker </span>{host.worker.version}</span>
+          <span className={`host-worker ${versionMark ? 'host-worker-behind' : ''}`}><span className="sr-only">worker </span>{host.worker.version}</span>
           <span className={`host-attention ${attention[0] === 'held' || attention[0] === 'worker too old' ? 'host-attention-danger' : ''}`} title={attention.join(', ')}>
             {attention.length > 0 && <>{attention[0]}{attention.length > 1 && ` +${attention.length - 1}`}</>}
           </span>
@@ -210,9 +223,20 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
           {known.length > 1 && (
             <p className="offering-note" role="note" aria-label={`Kinds of runner on ${host.name}`}>
               {host.name} runs {known.length} kinds of runner, which share its maximum of {host.maximum.value}. Each has its own capacity, Drain and
-              Resume below; "Drain this host" drains them all. Every runner here carries the host's label{host.extraLabels.length > 0 ? 's' : ''}, whatever it
-              runs, so a job that names only <code>[self-hosted, {host.deploymentLabel}]</code> can be given to any kind: name the kind too, as
-              "This host only" shows for each.
+              Resume below; "Drain this host" drains them all.{' '}
+              {labelled.length > 1 && (
+                <>
+                  Every {engines > 0 ? 'runner that is not an engine runner' : 'runner here'} carries the host's label{host.extraLabels.length > 0 ? 's' : ''}, whatever it
+                  runs, so a job that names only <code>[self-hosted, {host.deploymentLabel}]</code> can be given to any {engines > 0 ? 'of those kinds' : 'kind'}: name the kind too, as
+                  "This host only" shows for each.{' '}
+                </>
+              )}
+              {engines > 0 && (
+                <>
+                  An engine runner carries none of the host's labels: a job that names <code>[self-hosted, {host.deploymentLabel}]</code> is
+                  never given one, and a job that asks for <code>linux-engine</code> is given nothing else.
+                </>
+              )}
             </p>
           )}
           {host.offerings.map((offering) => <OfferingRow key={offering.offering} host={host} offering={offering} />)}

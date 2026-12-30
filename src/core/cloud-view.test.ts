@@ -49,20 +49,38 @@ describe("whether the own runners can take work", () => {
 describe("jobs nobody is picking up", () => {
   test("a job queued for more than two minutes is listed with what it asked for, how long it has waited and a link", async () => {
     const h = await cloudHarness();
-    const id = await addDestination(h, PROVIDER);
-    const waiting = h.github.queueJob(PROVIDER.labels, { workflowName: "deploy" });
+    await addDestination(h, PROVIDER);
+    const waiting = h.github.queueJob(["self-hosted", "windows"], { workflowName: "deploy" });
     await run(h, 2 * MIN);
     expect((await cloud(h)).unservedJobs).toEqual([]);
     await run(h, MIN);
     const listed = await cloud(h);
     expect(listed.unserved).toBe(1);
     expect(listed.unservedJobs).toEqual([
-      { jobId: waiting, repository: "octo/private-repo", labels: PROVIDER.labels, askedFor: `dst:${id}`, askedForName: PROVIDER.name, workflowName: "deploy", since: expect.any(Number), waitedMs: 3 * MIN, url: expect.stringContaining(`/job/${waiting}`), eligible: [], noHostOffers: false },
+      { jobId: waiting, repository: "octo/private-repo", labels: ["self-hosted", "windows"], askedFor: "other", askedForName: null, workflowName: "deploy", since: expect.any(Number), waitedMs: 3 * MIN, url: expect.stringContaining(`/job/${waiting}`), eligible: [], noHostOffers: true, ask: "no_host", state: "queued" },
     ]);
     // Taken: no longer waiting.
     takeElsewhere(h, waiting);
     await run(h, MIN);
     expect((await cloud(h)).unservedJobs).toEqual([]);
+  });
+
+  test("a job that asks for a destination's runners was never meant for these hosts: it is counted as waiting for cloud runners, and never listed", async () => {
+    const h = await cloudHarness();
+    const id = await addDestination(h, PROVIDER);
+    const waiting = h.github.queueJob(PROVIDER.labels, { workflowName: "deploy" });
+    await run(h, 3 * MIN);
+    const listed = await cloud(h);
+    expect(listed.unserved).toBe(0);
+    expect(listed.unservedJobs).toEqual([]);
+    expect(listed.waitingForCloud).toEqual({ jobs: 1, oldestSince: h.github.workflowJobs.get(waiting)!.createdAt, by: [{ name: PROVIDER.name, destinationId: id, jobs: 1 }] });
+    expect((await view(h)).cloud.waitingForCloud).toEqual(listed.waitingForCloud);
+    // Running on the cloud runner: it waits for nobody, and is in neither.
+    takeElsewhere(h, waiting);
+    await run(h, MIN);
+    const taken = await cloud(h);
+    expect(taken.unservedJobs).toEqual([]);
+    expect(taken.waitingForCloud).toEqual({ jobs: 0, oldestSince: null, by: [] });
   });
 
   test("a destination that is on and has left a job waiting five minutes is said not to be picking up work", async () => {
@@ -168,7 +186,7 @@ describe("the state shown", () => {
     await choose(h, id, { switchBack: { afterMinutes: 60 } });
     const full = await cloud(h);
     const snapshot = await view(h);
-    expect(snapshot.cloud).toEqual({ access: full.access, state: full.state, pending: full.pending, switchBack: full.switchBack, warnings: full.warnings, availability: full.availability, unserved: full.unserved, spend: full.spend });
+    expect(snapshot.cloud).toEqual({ access: full.access, state: full.state, pending: full.pending, switchBack: full.switchBack, warnings: full.warnings, availability: full.availability, unserved: full.unserved, waitingForCloud: full.waitingForCloud, spend: full.spend });
     expect(snapshot.cloud.switchBack).toEqual({ at: h.clock.now() + 60 * MIN, overdueSince: null });
     expect(snapshot.github.installations).toEqual({ count: 1, approvalPending: false });
   });

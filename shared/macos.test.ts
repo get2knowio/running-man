@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { judge, offeringHold, holdText } from "../src/core/offerings";
+import { judge, holdTextOf } from "../src/core/offerings";
 import {
   evaluateMacos,
   GUEST_CEILING,
   holdOfVerdict,
   isMacosHoldCode,
   judgeProbe,
+  MACOS_NOTES,
+  macosNoteText,
+  PROBE_AGAIN_MS,
+  PROBE_MAX_AGE_MS,
+  type ProbeFindings,
   macosHold,
   macosHoldText,
   macosLines,
@@ -18,7 +23,8 @@ import {
   SOFTNET_NOTE,
 } from "./macos";
 import { knownOffering, labelsOf, LINUX_ARM64 } from "./offerings";
-import { MAX_MEASURED_KEYS, type Facts } from "./verification";
+import { MAX_MEASURED_KEYS } from "./separation";
+import type { Facts } from "./verification";
 import { nativeFacts } from "./verification.fixtures";
 
 const HOST_HW = "6".repeat(64);
@@ -117,7 +123,9 @@ describe("the verdict on a macOS guest (005 FR-010 to FR-012): from measurements
   });
 
   test("a guest that reaches the Mac is said outright, whatever else is held", () => {
-    expect(macosHold({ ...good(), hold: "limit_zero", "sep.host": "reached", "sep.observed": "it arrived" })).toEqual({ code: "host_reachable_from_guest", detail: "it arrived" });
+    expect(macosHold({ ...good(), hold: "limit_zero", "sep.host": "reached", "sep.observed": "arrived_blocked" })).toEqual({ code: "host_reachable_from_guest", detail: MACOS_NOTES.arrived_blocked });
+    // One of the Mac's own addresses on its network reached is the Mac reached.
+    expect(macosHold({ ...good(), "sep.own": "reached", "sep.observed": "arrived_blocked_own" })).toEqual({ code: "host_reachable_from_guest", detail: MACOS_NOTES.arrived_blocked_own });
   });
 
   test("no measurements at all, a machine that is not Apple Silicon, a translated worker, an error: each fails", () => {
@@ -136,43 +144,86 @@ describe("the verdict on a macOS guest (005 FR-010 to FR-012): from measurements
     expect(macosHold(reported, true)).toMatchObject({ code: "guest_not_measured" });
     expect(evaluateMacos(facts(reported), { guest: false }).pass).toBe(true);
     expect(evaluateMacos(facts(reported)).pass).toBe(false);
-    // The server's own reading of a stored report.
-    expect(offeringHold({ key: MACOS_OFFERING, reported: { measured: reported } as never })).toBeNull();
-    expect(offeringHold({ key: MACOS_OFFERING, reported: { measured: { ...reported, hold: "disk_low", hold_detail: "3 GB free" } } as never })).toEqual({ code: "disk_low", detail: "3 GB free" });
-    expect(offeringHold({ key: LINUX_ARM64, reported: { measured: { hold: "disk_low" } } as never })).toBeNull();
-    expect(holdText(MACOS_OFFERING, "disk_low")).toEqual(MACOS_HOLDS.disk_low);
+    expect(holdTextOf(MACOS_OFFERING, "disk_low")).toEqual(MACOS_HOLDS.disk_low);
+    expect(holdTextOf(LINUX_ARM64, "disk_low")).not.toEqual(MACOS_HOLDS.disk_low);
+  });
+
+  test("the detail of a hold is a fixed sentence or measured figures, never what a Mac wrote", () => {
+    const reported = good();
+    // A note's key is said as its sentence; the figures of a sum are said only where each is the number it should be.
+    expect(macosHold({ ...reported, hold: "image_changed", hold_detail: "image_fingerprint_differs" })).toEqual({ code: "image_changed", detail: MACOS_NOTES.image_fingerprint_differs });
+    expect(macosHold({ ...reported, hold: "disk_low", disk_free_gb: "3", disk_needed_gb: "40" })).toEqual({ code: "disk_low", detail: "3 GB free on the Mac, 40 GB needed for the guests allowed" });
+    expect(macosHold({ ...reported, hold: "memory_insufficient", memory: "16 + 0 + 24 + 4 = 44 of 36 GB" })).toEqual({ code: "memory_insufficient", detail: "16 + 0 + 24 + 4 = 44 of 36 GB" });
+    // Anything else a Mac puts there is not repeated: not a tool's words, not a path, not markup.
+    for (const written of ["tart: /Users/pat/.tart/vms/x: permission denied", "<img src=x onerror=alert(1)>", "toString", "__proto__", "3 GB free"]) {
+      expect(macosHold({ ...reported, hold: "disk_low", hold_detail: written, disk_free_gb: written, memory: written }), written).toEqual({ code: "disk_low", detail: null });
+      expect(macosHold({ ...reported, "sep.host": "reached", "sep.observed": written }), written).toEqual({ code: "host_reachable_from_guest", detail: null });
+      expect(macosHold({ ...reported, "sep.host": "not_measured", "sep.observed": written })!.detail, written).toBe("sep.control = reached; sep.host = not_measured");
+      expect(macosNoteText(written)).toBeNull();
+      expect(JSON.stringify(macosLines({ ...reported, tart: written, memory: written, disk_free_gb: written, guests_running: written, probed_at: written })), written).not.toContain(written);
+    }
+    expect(macosHold({ ...reported, dns: "/Users/pat" })).toEqual({ code: "guest_dns_unavailable", detail: "dns = something else" });
+    expect(macosHold({ ...reported, "guest.product": "<b>/Users/pat</b>" }, true)!.detail).toBe("product=something else kernel=Darwin version=15.5");
+    // An error of the measurement is said by its note, or not at all.
+    const errored = (message: string) => judge(MACOS_OFFERING, facts(reported, (f) => f.errors.push({ check: "offering", message }))).reasons[0]!;
+    expect(errored("listing_unreadable").observed).toBe(MACOS_NOTES.listing_unreadable);
+    expect(JSON.stringify(errored("ENOENT: /Users/pat/Library/x"))).not.toContain("/Users/pat");
+    for (const sentence of Object.values(MACOS_NOTES)) expect(sentence).not.toMatch(/\/Users\/|\$\{/);
   });
 });
 
 describe("the probe by data (FR-028)", () => {
-  test.each([
-    [{ blocked: false, control: true }, "not_reached", "reached"],
-    [{ blocked: true, control: null }, "reached", "not_reached"],
-    [{ blocked: true, control: true }, "reached", "reached"],
-    [{ blocked: false, control: false }, "not_measured", "not_reached"],
-    [{ blocked: false, control: null }, "not_measured", "not_reached"],
-    [{ blocked: null, control: null }, "not_measured", "not_reached"],
-  ] as const)("%j reads %s (control %s)", (findings, host, control) => {
-    const judged = judgeProbe(findings);
-    expect([judged.host, judged.control]).toEqual([host, control]);
-    expect(judged.observed.length).toBeGreaterThan(20);
+  /** Every part as it must be for "not reached". */
+  const proved: ProbeFindings = { before: true, blocked: false, after: true, sent: true, listener: true, ownBlocked: false, ownControl: true };
+
+  test("'not reached' is said of exactly one outcome: sent, a listener that could receive, both controls arrived, and no word under the block", () => {
+    expect(judgeProbe(proved)).toEqual({ host: "not_reached", own: "not_reached", control: "reached", observed: "proved" });
+    const tri = [true, false, null] as const;
+    const all: ProbeFindings[] = tri.flatMap((before) => tri.flatMap((blocked) => tri.flatMap((after) => [true, false].flatMap((sent) => [true, false].map((listener) => ({ ...proved, before, blocked, after, sent, listener }))))));
+    expect(all).toHaveLength(108);
+    expect(all.filter((f) => judgeProbe(f).host === "not_reached")).toEqual([proved]);
+    // A word that arrived under the block is said whatever else happened.
+    for (const f of all) if (f.blocked === true) expect(judgeProbe(f).host).toBe("reached");
+    for (const f of all) expect(Object.hasOwn(MACOS_NOTES, judgeProbe(f).observed)).toBe(true);
   });
 
-  test("only a control that arrived makes 'not reached' of a word that did not", () => {
-    const outcomes = [true, false, null].flatMap((blocked) => [true, false, null].map((control) => ({ blocked, control, host: judgeProbe({ blocked, control }).host })));
-    expect(outcomes.filter((outcome) => outcome.host === "not_reached")).toEqual([{ blocked: false, control: true, host: "not_reached" }]);
+  test.each([
+    [{ before: false }, "control_before_missing"],
+    [{ after: false }, "control_after_missing"],
+    [{ before: null }, "listener_not_able"],
+    [{ blocked: null }, "listener_not_able"],
+    [{ after: null }, "listener_not_able"],
+    [{ sent: false }, "not_sent"],
+    [{ listener: false }, "listener_deaf"],
+  ] as const)("%j is 'not measured' (%s), which holds", (change, observed) => {
+    const judged = judgeProbe({ ...proved, ...change });
+    expect([judged.host, judged.observed]).toEqual(["not_measured", observed]);
+    expect(macosHold({ "sep.how": "by_data", "sep.control": judged.control, "sep.host": judged.host, "sep.observed": judged.observed, dns: "resolved", github: "reached" })).toEqual({ code: "host_block_not_measured", detail: MACOS_NOTES[observed] });
+  });
+
+  test("the Mac's own addresses on its network: 'not reached' only with their own controls; 'not measured' without; reached holds", () => {
+    expect(judgeProbe({ ...proved, ownControl: false })).toMatchObject({ host: "not_reached", own: "not_measured" });
+    expect(judgeProbe({ ...proved, ownBlocked: null, ownControl: false })).toMatchObject({ host: "not_reached", own: "not_measured" });
+    expect(judgeProbe({ ...proved, ownBlocked: null })).toMatchObject({ own: "not_measured" });
+    expect(judgeProbe({ ...proved, ownBlocked: true })).toEqual({ host: "reached", own: "reached", control: "reached", observed: "arrived_blocked_own" });
+    expect(judgeProbe({ ...proved, ownBlocked: true, ownControl: false, before: false })).toMatchObject({ host: "reached", own: "reached" });
+  });
+
+  test("the age a test may have is more than the period it is made again at", () => {
+    expect(PROBE_AGAIN_MS).toBe(30 * 60_000);
+    expect(PROBE_MAX_AGE_MS).toBe(60 * 60_000);
   });
 });
 
 describe("what is said", () => {
   test("the offering: macOS, ARM64 and the kind, as GitHub's own macOS runners are found", () => {
-    expect(knownOffering(MACOS_OFFERING)).toMatchObject({ os: "macos", arch: "arm64", method: "tart-vm", platform: "darwin/arm64" });
+    expect(knownOffering(MACOS_OFFERING)).toMatchObject({ os: "macos", arch: "arm64", method: "tart-vm", platform: null, kind: "guest" });
     expect(labelsOf(MACOS_OFFERING, "mini")).toEqual(["self-hosted", "macOS", "ARM64", "tart-vm", "mini"]);
     expect(GUEST_CEILING).toBe(2);
   });
 
   test("what a poll carries fits the protocol, and what a check carries fits what the server keeps", () => {
-    expect(MACOS_REPORT_KEYS.length).toBeLessThanOrEqual(20);
+    expect(MACOS_REPORT_KEYS.length).toBeLessThanOrEqual(MAX_MEASURED_KEYS);
     expect(MACOS_KEYS.length).toBeLessThanOrEqual(MAX_MEASURED_KEYS);
     expect(new Set(MACOS_KEYS).size).toBe(MACOS_KEYS.length);
     for (const key of ["hold", "sep.host", "sep.control", "dns", "github"] as const) expect(MACOS_REPORT_KEYS).toContain(key);
@@ -206,11 +257,21 @@ describe("what is said", () => {
       "Last guest measured: macOS 15.5 · runner 2.330.0",
       "Virtual machines running on the Mac: 1 of 2 at most",
       "Memory (engine + guests + one more + reserve): 16 + 8 + 8 + 4 = 36 of 36 GB",
-      "Free disk: 120 GB",
-      "The Mac from a guest: not reached, proved by data (the control arrived)",
+      "Free disk on the Mac, where Tart keeps guests: 120 GB",
+      "The Mac from a guest: not reached, proved by data (the control arrived before and after)",
+      "The Mac's own addresses on its network, from a guest: not measured (no control arrived for them)",
+    ]);
+    expect(macosLines({ ...good(), "sep.own": "not_reached", disk_free_gb: "120", disk_needed_gb: "40", probed_at: "1800000000000" }).slice(-4)).toEqual([
+      "Free disk on the Mac, where Tart keeps guests: 120 GB · 40 GB needed for the guests allowed",
+      "The Mac from a guest: not reached, proved by data (the control arrived before and after)",
+      "The Mac's own addresses on its network, from a guest: not reached",
+      "Tested at 2027-01-15 08:00 UTC; tested again every 30 minutes, and no job is started on a test older than 60",
     ]);
     expect(macosLines({})).toEqual(["The Mac from a guest: not measured"]);
-    expect(macosLines({ "sep.how": "by_data", "sep.host": "not_reached", "sep.control": "not_reached" })).toEqual(["The Mac from a guest: not measured"]);
+    expect(macosLines({ "sep.how": "by_data", "sep.host": "not_reached", "sep.control": "not_reached", "sep.own": "not_reached" })).toEqual([
+      "The Mac from a guest: not measured",
+      "The Mac's own addresses on its network, from a guest: not measured (no control arrived for them)",
+    ]);
     expect(macosLines({ "sep.host": "reached" })).toEqual(["The Mac from a guest: reached"]);
   });
 });

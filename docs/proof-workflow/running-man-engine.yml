@@ -1,0 +1,34 @@
+# Copy to .github/workflows/ on the default branch of the trusted repository.
+#
+# Runs on any of your hosts that offers engine runners: a job gets a virtual
+# machine of its own with a container engine inside, so `docker build` and
+# `docker run` work without the host's engine. The three labels below are
+# carried by every engine runner and by no other runner. An engine runner
+# carries neither `linux` nor a host's own or extra labels, so a job that does
+# not name `linux-engine` is never given one. To run on one particular host:
+#   runs-on: [self-hosted, <that host's label>-engine]
+# See docs/engine-runners.md.
+name: Running Man engine proof
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  proof:
+    runs-on: [self-hosted, linux-engine, ARM64]
+    timeout-minutes: 10
+    steps:
+      - name: Assert native Linux ARM64
+        run: |
+          echo "$RUNNER_NAME $RUNNER_OS $RUNNER_ARCH"
+          test "$RUNNER_OS" = "Linux"
+          test "$RUNNER_ARCH" = "ARM64"
+          test "$(uname -m)" = "aarch64"
+      - name: Build and run a container with the engine inside
+        run: |
+          docker version --format '{{.Server.Version}}'
+          printf 'FROM scratch\nLABEL proof=running-man\n' > Dockerfile
+          docker build -t running-man-engine-proof .
+          docker image inspect running-man-engine-proof --format '{{.Architecture}}'

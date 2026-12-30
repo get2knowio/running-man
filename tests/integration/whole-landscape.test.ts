@@ -114,6 +114,7 @@ describe("the run of the audit: two accounts, three repositories", () => {
     expect(written[0]!.detail).toEqual({
       period: expect.stringMatching(/^\d{4}-\d{2}$/),
       repositories: 3,
+      repositoriesServed: 3,
       beforeMicros: null,
       afterMicros: null,
       heldBudgets: [],

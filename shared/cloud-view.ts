@@ -1,5 +1,5 @@
 /** What the operator API returns for the cloud switch and for spend (contracts/operator-api.md). No secret in any of it. */
-import type { Access, Confirmation, DeclaredArch, DestinationKind, PermissionComparison, UnknownReason } from "./cloud";
+import type { Access, AskKind, Confirmation, DeclaredArch, DestinationKind, PermissionComparison, UnknownReason } from "./cloud";
 import type { AllowanceLeft, BreakdownLine, BudgetStatus, CategoryLine, CountingHold, Estimate, Figure, StoredBasis, Total, UsageFailure, UsageSourceKind } from "./spend";
 
 export type { Confirmation };
@@ -99,7 +99,7 @@ export interface Availability {
   idle: number;
   /** Each host by itself, in pairing order. */
   hosts: HostAvailability[];
-  /** Jobs queued asking for the own-runner labels, in every repository served. */
+  /** Jobs queued that name labels some own runner carries (`ask` is `own`), in every repository served. */
   waiting: number;
   oldestWaitingSince: number | null;
 }
@@ -121,6 +121,21 @@ export interface JobView {
   eligible: EligibleHost[];
   /** No host offers what it names and no destination holds exactly its labels: Running Man can neither serve nor move it. */
   noHostOffers: boolean;
+  /**
+   * Whom it waits for, as things stand now: own runners that a host offers (`own`), own runners that no host
+   * offers (`no_host`), runners that are not the operator's (`cloud`), or a label Running Man does not know (`unknown`).
+   */
+  ask: AskKind;
+  /** Where it stands at GitHub. A job the switch did not route may have started or finished since. */
+  state: "queued" | "in_progress" | "completed";
+}
+
+/** Jobs queued for runners that are not the operator's: counted, never listed as unserved. */
+export interface WaitingForCloud {
+  jobs: number;
+  oldestSince: number | null;
+  /** By whose runners: a declared destination by its name, or `GitHub` with no destination. Most jobs first. */
+  by: Array<{ name: string; destinationId: string | null; jobs: number }>;
 }
 
 export type CloudWarning =
@@ -216,7 +231,10 @@ export interface CloudSummary {
   switchBack: { at: number; overdueSince: number | null } | null;
   warnings: CloudWarning[];
   availability: Availability;
+  /** Jobs waiting more than two minutes that are not waiting for a cloud runner: the length of `unservedJobs`. */
   unserved: number;
+  /** Jobs queued for runners that are not the operator's, in every repository served. */
+  waitingForCloud: WaitingForCloud;
   spend: SpendSummary;
 }
 
@@ -235,11 +253,15 @@ export interface CloudView extends CloudSummary {
   pendingDetail: { target: string; name: string | null; at: number; by: string | null; cause: "operator" | "timer" | "budget" } | null;
   switchBackDetail: { at: number; setBy: string | null; setAt: number | null; overdueSince: number | null } | null;
   destinations: DestinationView[];
-  /** Of every repository served, each naming its repository. */
+  /**
+   * Jobs waiting more than two minutes, of every repository served, each naming its repository. Never one that
+   * waits for a cloud runner (`waitingForCloud` counts those), and never one that has a runner.
+   */
   unservedJobs: JobView[];
+  /** Jobs since the state last changed whose labels were not what the switch held: queued, running or finished (`state`). */
   notRouted: JobView[];
   /**
-   * Jobs that ask for self-hosted runners and have no runner yet, per repository served: the same count as the
+   * Jobs that wait for own runners (`ask` is `own` or `no_host`) and have no runner yet, per repository served: the same count as the
    * rows of the accounts table, so the two agree. A repository with none waiting is listed with zero.
    */
   waitingByRepository: Array<{ repository: string; waiting: number }>;

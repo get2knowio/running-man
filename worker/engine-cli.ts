@@ -1,0 +1,516 @@
+/**
+ * The commands of the machine's owner for engine runners (013, increment B): turning the kind on and off,
+ * its allow list, what its jobs were not allowed to reach, and what `check` and `status` say of it. Everything
+ * here that changes anything changes the worker's own files. No command here, and nothing else in the worker,
+ * changes a setting of Docker Sandboxes: where one holds the kind, the command to run is printed for its owner.
+ */
+import type { OwnerKind } from "./kinds";
+import { realpath } from "fs/promises";
+import { isAbsolute, normalize } from "path";
+import { DEFAULT_SLOTS, MAX_SLOTS } from "../shared/capacity";
+import { parseOffering } from "../shared/offerings";
+import { engineHoldText } from "../shared/reasons";
+import { blockedSentence, parseBlocked, type OfferingHold } from "../shared/separation";
+import {
+  allowList,
+  allowProblem,
+  blockedKind,
+  blockedSummary,
+  DEFAULT_CPUS,
+  DEFAULT_MEMORY_MB,
+  DEFAULT_RUNNER_VERSION,
+  DOWNLOAD_ONLY,
+  engineConfigPath,
+  engineRoot,
+  isRunnerVersion,
+  isSha256,
+  isLocalAddress,
+  isTemplateName,
+  LICENCE_CONSTRAINT,
+  MIN_SBX_VERSION,
+  readBlocked,
+  readSbxConfig,
+  releaseAllowList,
+  SBX_OFFERING,
+  writeSbxConfig,
+  type SbxConfig,
+  type Wildcards,
+} from "./engine-config";
+import { readLimit, writeOfferingLimit } from "./limits";
+import type { Io } from "./main";
+import type { MethodContext } from "./method";
+import { createSbxMethod, markOf, type SbxMeasurement, type SbxOptions } from "./methods/sbx";
+import { listOf, parseSandboxes, staticCheck, type CheckLine, type Held } from "./methods/sbx-check";
+import { createArgs, createSbx, removeRule, said, startArgs, templateKit, templateName, tokens } from "./methods/sbx-env";
+import { DOWNLOAD_RULES, elfOf, sharedMounts } from "./methods/sbx-probe";
+import { makeRoot } from "./methods/sbx-folder";
+import type { Platform } from "./platform";
+import { readResources } from "./resources";
+import { loadState } from "./state";
+import { rm } from "fs/promises";
+import { lookup } from "dns/promises";
+
+/** Every address a name leads to now; null when it cannot be looked up from here. */
+const lookupAll = (name: string): Promise<string[] | null> =>
+  lookup(name, { all: true }).then((found) => found.map((entry) => entry.address), () => null);
+
+const OK = 0;
+const REFUSED = 2;
+
+export interface EngineValues {
+  "sbx-path"?: string;
+  cpus?: string;
+  "memory-mb"?: string;
+  "runner-version"?: string;
+  "runner-sha256"?: string;
+  template?: string;
+  "no-folder"?: boolean;
+  "empty-folder"?: boolean;
+  remove?: boolean;
+  wildcards?: string;
+  "no-lan-probe"?: boolean;
+  list?: boolean;
+  offering?: string;
+  clear?: boolean;
+}
+
+export const ENGINE_USAGE = `  running-man-worker engine sbx enable [--sbx-path <file>] [--cpus <n>] [--memory-mb <n>] [--runner-version <x.y.z>] [--runner-sha256 <hex>]
+  running-man-worker engine sbx template [--remove]
+  running-man-worker engine disable sbx
+  running-man-worker engine allow <name> | --list
+  running-man-worker engine blocked
+  running-man-worker limit --offering <kind> [<0-8> | --clear]`;
+
+const isAppleSilicon = (io: Io, platform: Platform) => platform.name === "darwin" && io.processArch === "arm64";
+
+/**
+ * This host's mark, from its own id. Null where the id cannot be read — not paired, or a state file that does
+ * not open: a mark made from nothing would be the same on every such machine, so no `sbx` command is run at all.
+ */
+async function markHere(io: Io): Promise<string | null> {
+  const hostId = (await loadState(io.home).catch(() => null))?.hostId;
+  if (typeof hostId === "string" && hostId !== "") return markOf(hostId);
+  io.err("This host's own id could not be read: pair it first (`running-man-worker pair`), or see why its state cannot be read (`running-man-worker status`). Nothing was changed.");
+  return null;
+}
+
+const holdLines = (hold: OfferingHold): string[] => {
+  const { sentence, fix } = engineHoldText(hold.code);
+  const observed = [hold.detail, "local" in hold ? (hold as Held).local : null].filter((part) => part).join(" ");
+  return [`Held (${hold.code}): ${sentence}`, ...(observed ? [`  Observed: ${observed}`] : []), `  To put it right: ${fix}`];
+};
+const lineOf = (line: CheckLine) => `${line.ok ? "PASS" : "FAIL"}  ${line.what}: ${line.observed}`;
+
+/** The reserve a maximum of this kind implies: said, and never a refusal (FR-030). */
+const reserve = (config: Pick<SbxConfig, "memoryMb">, max: number) =>
+  max === 0
+    ? `Maximum of this kind: 0 — nothing is started until you raise it: \`running-man-worker limit --offering ${SBX_OFFERING} <n>\`.`
+    : `Maximum of this kind: ${max}. Each sandbox may use up to ${config.memoryMb} MB of this host's memory under load (about 800 MB idle, as reported): ${max} × ${config.memoryMb} MB = ${max * config.memoryMb} MB at most.`;
+
+async function enable(io: Io, platform: Platform, values: EngineValues): Promise<number> {
+  if (!isAppleSilicon(io, platform)) {
+    io.err("Engine runners in Docker Sandboxes are for an Apple Silicon Mac. Nothing was changed.");
+    return REFUSED;
+  }
+  const mark = await markHere(io);
+  if (mark === null) return REFUSED;
+  const before = await readSbxConfig(io.home);
+  const kept = before.state === "set" ? before.config : null;
+  // Where `sbx` is, found once in the owner's own shell: a login service's PATH does not hold it (reported).
+  let asked = values["sbx-path"] ?? null;
+  if (asked === null) {
+    const found = await io.runner.run(["/bin/sh", "-c", "command -v sbx"]);
+    asked = found.exitCode === 0 && found.stdout.trim().startsWith("/") ? found.stdout.trim().split("\n")[0]! : null;
+  }
+  if (asked === null) {
+    io.err("`sbx` was not found in this shell. Install Docker Sandboxes for this account (`brew install docker/tap/sbx`), or name it with --sbx-path <file>. Nothing was changed.");
+    return REFUSED;
+  }
+  // The path as the shell resolved it, not where its links lead today: a package manager moves the target with
+  // every upgrade and keeps this path. It must lead to a program now; what it leads to is looked at at every check.
+  const sbxPath = isAbsolute(asked) && (await realpath(asked).catch(() => null)) !== null ? normalize(asked) : null;
+  if (sbxPath === null || /[\s"'`$\\]/.test(sbxPath)) {
+    io.err(`${asked} is not a file whose path the worker can record. Nothing was changed.`);
+    return REFUSED;
+  }
+  const whole = (text: string | undefined, min: number, max: number, otherwise: number): number | null =>
+    text === undefined ? otherwise : /^\d{1,7}$/.test(text) && Number(text) >= min && Number(text) <= max ? Number(text) : null;
+  const cpus = whole(values.cpus, 1, 64, kept?.cpus ?? DEFAULT_CPUS);
+  const memoryMb = whole(values["memory-mb"], 1024, 1024 * 1024, kept?.memoryMb ?? DEFAULT_MEMORY_MB);
+  if (cpus === null || memoryMb === null) {
+    io.err("--cpus is a whole number from 1 to 64, and --memory-mb a whole number of megabytes, at least 1024. Nothing was changed.");
+    return REFUSED;
+  }
+  // The digest is always the owner's to give: this release pins none. The version defaults to the one reported to work.
+  const sha = values["runner-sha256"]?.toLowerCase();
+  const version = values["runner-version"] ?? (sha === undefined ? undefined : DEFAULT_RUNNER_VERSION);
+  if ((version === undefined) !== (sha === undefined) || (version !== undefined && !(isRunnerVersion(version) && isSha256(sha)))) {
+    io.err(`Give --runner-sha256 <64 hex characters>: the SHA-256 of actions-runner-linux-arm64-<x.y.z>.tar.gz as its release page states it, and --runner-version <x.y.z> if it is not ${DEFAULT_RUNNER_VERSION}. Nothing was changed.`);
+    return REFUSED;
+  }
+  if (values.template !== undefined && !isTemplateName(values.template)) {
+    io.err("That is not a template name. Nothing was changed.");
+    return REFUSED;
+  }
+  const wildcards = values.wildcards ?? kept?.wildcards ?? "actions";
+  if (wildcards !== "none" && wildcards !== "actions") {
+    io.err("--wildcards is actions (the one pattern, for GitHub's Actions service) or none (those names written out). There is no pattern for log storage. Nothing was changed.");
+    return REFUSED;
+  }
+  const runner = version !== undefined ? { version, sha256: sha! } : (kept?.runner ?? null);
+  // A template of the worker's own holds the runner it was saved with. Another runner recorded now is not in it:
+  // the template is no longer what sandboxes are made from, and is saved again by its own command.
+  const savedWith = kept?.templateRunner ?? null;
+  const ownTemplate = values.template === undefined && kept?.template != null && /^running-man-runner:/.test(kept.template);
+  const outdated = ownTemplate && (runner === null || savedWith === null || runner.version !== savedWith.version || runner.sha256 !== savedWith.sha256);
+  const config: SbxConfig = {
+    sbxPath,
+    enabledAt: Date.now(),
+    cpus,
+    memoryMb,
+    runner,
+    template: outdated ? null : (values.template ?? kept?.template ?? null),
+    templateRunner: outdated || values.template !== undefined ? null : savedWith,
+    // What the tool was seen to make at that save stays recorded: `engine sbx template --remove` still knows it.
+    templateKit: kept?.templateKit ?? null,
+    folder: values["empty-folder"] ? "empty" : values["no-folder"] ? "none" : (kept?.folder ?? "none"),
+    wildcards: wildcards as Wildcards,
+    allow: kept?.allow ?? [],
+    probeLan: values["no-lan-probe"] ? false : (kept?.probeLan ?? true),
+  };
+  await writeSbxConfig(io.home, config);
+  await makeRoot(engineRoot(io.home));
+
+  io.out(`Engine runners in Docker Sandboxes are turned on for this Mac (${SBX_OFFERING}).`);
+  io.out(`${LICENCE_CONSTRAINT}.`);
+  io.out(`Recorded in ${engineConfigPath(io.home)}: sbx at ${sbxPath}; ${cpus} CPUs and ${memoryMb} MB per sandbox.`);
+  if (outdated) io.out(`The template ${kept!.template} was saved with another Actions runner than the one recorded now, so sandboxes are no longer made from it. \`running-man-worker engine sbx template\` saves one with this runner; the tool still holds the old one (\`sbx template ls\`).`);
+  io.out(
+    config.template !== null
+      ? `Sandboxes are made from the template ${config.template}.`
+      : config.runner
+        ? `Each sandbox downloads the Actions runner ${config.runner.version} and uses it only if its SHA-256 is the one recorded. \`running-man-worker engine sbx template\` saves a template with it inside, so that no sandbox downloads anything.`
+        : "No Actions runner is named yet: give --runner-sha256."
+  );
+  io.out(
+    config.folder === "none"
+      ? "Sandboxes are made with no folder of this Mac's. Every check, and every sandbox before its runner starts, reads from inside that nothing is shared but /etc/resolv.conf, read-only."
+      : "Sandboxes are each given an empty folder of their own (--empty-folder)."
+  );
+  io.out(config.wildcards === "actions" ? "The allow list uses one pattern, for GitHub's Actions service. Log storage is on it by one exact name only: `running-man-worker engine blocked` shows what a job was not allowed to reach." : "The allow list is written out by name (--wildcards none): a name GitHub adds is not on it.");
+  const fixed = await staticCheck(createSbx(io.runner, { path: sbxPath, mark }), config, "full", io.env);
+  for (const line of fixed.lines) io.out(lineOf(line));
+  if (fixed.hold) for (const line of holdLines(fixed.hold)) io.out(line);
+  else io.out("Nothing read from the tool holds it. `running-man-worker check` makes the test with two sandboxes; until that has passed, nothing is started.");
+  const max = (await readLimit(io.home)).offerings?.[SBX_OFFERING] ?? 0;
+  io.out(reserve(config, max));
+  io.out("Running Man changes no setting of Docker Sandboxes. Restart the worker for the kind to be offered: `running-man-worker service stop`, then `running-man-worker service start`.");
+  io.out(`Workflows ask for it with: runs-on: [self-hosted, linux-engine, ARM64]`);
+  return OK;
+}
+
+/**
+ * `engine sbx template`: saves a template that holds the verified Actions runner, so that a job's sandbox is
+ * made from it in about two seconds and downloads nothing (reported, P-SBX-22). Run by the owner, when they
+ * choose. It makes one sandbox of this host's own, and removes it whatever happens.
+ */
+async function template(io: Io, platform: Platform, values: EngineValues): Promise<number> {
+  const stored = await readSbxConfig(io.home);
+  if (!isAppleSilicon(io, platform) || stored.state !== "set") {
+    io.err(stored.state === "unreadable" ? stored.problem : "Engine runners are not turned on on this host: `running-man-worker engine sbx enable`. Nothing was changed.");
+    return REFUSED;
+  }
+  const { config } = stored;
+  const mark = await markHere(io);
+  if (mark === null) return REFUSED;
+  const root = engineRoot(io.home);
+  const sbx = createSbx(io.runner, { path: config.sbxPath, mark, root, template: null, ...(io.signal ? { ending: io.signal } : {}) });
+  /** What the tool lists as templates: every name an entry goes by, and its id where it gives one. Null: could not be read. */
+  const images = async (): Promise<Array<{ names: string[]; id: string | null }> | null> => {
+    const asked = await sbx.run(["template", "ls", "--format", "json"]);
+    const list = asked.exitCode === 0 ? listOf(asked.stdout, "templates", "items") : null;
+    return list === null
+      ? null
+      : list.map((entry) => {
+          const fields = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
+          const id = [fields.id, fields.ID, fields.image_id, fields.digest].find((value): value is string => typeof value === "string" && /^[A-Za-z0-9:._-]{1,128}$/.test(value));
+          return { names: [fields.name, fields.tag, fields.reference].filter((name): name is string => typeof name === "string"), id: id ?? null };
+        });
+  };
+  const listed = async (): Promise<string[] | null> => (await images())?.flatMap((image) => image.names) ?? null;
+
+  if (values.remove) {
+    const own = config.template !== null && /^running-man-runner:/.test(config.template) ? config.template : null;
+    if (own === null) {
+      io.err("No template saved by this command is recorded on this host. Nothing was changed.");
+      return REFUSED;
+    }
+    const version = own.split(":")[1]!;
+    await sbx.run(["template", "rm", templateName(version)]);
+    // The second image the tool keeps of a saved template (reported). It is removed only if THIS command was seen
+    // to bring it about at the save — it was not there before, and was there after — and, where the tool gave it
+    // an id then, only while it still has that id. Somebody else's image under the same name is not the worker's.
+    const kit = config.templateKit !== null && config.templateKit.name === templateKit(version) ? config.templateKit : null;
+    const now = kit === null ? undefined : (await images())?.find((image) => image.names.includes(kit.name));
+    const ours = kit !== null && now !== undefined && (kit.id === null || now.id === kit.id);
+    if (ours) await sbx.run(["template", "rm", kit!.name]);
+    const left = await listed();
+    await writeSbxConfig(io.home, { ...config, template: null, templateRunner: null, templateKit: null });
+    io.out(`${own} is no longer what sandboxes are made from: each downloads and verifies the runner again.`);
+    io.out(left === null ? "Whether the tool still holds the template could not be read: `sbx template ls`." : left.includes(own) ? `The tool still lists ${own}: \`sbx template rm ${own}\`.` : `Removed from the tool: ${templateName(version)}.`);
+    if (left !== null && !left.includes(own)) {
+      io.out(
+        ours
+          ? left.includes(kit!.name) ? `The tool still lists ${kit!.name}: \`sbx template rm ${kit!.name}\`.` : `Removed as well, because this command was seen to make it: ${kit!.name}.`
+          : `The tool was reported to keep a second image of a saved template, ${templateKit(version)}. This command did not see itself make one (or it is no longer the same image), so it removed none: look with \`sbx template ls\` and your container engine's image list, and remove it yourself if it is there and is not yours.`
+      );
+    }
+    return OK;
+  }
+
+  if (config.runner === null) {
+    io.err("No Actions runner is recorded: `running-man-worker engine sbx enable --runner-sha256 <64 hex characters>` first. Nothing was changed.");
+    return REFUSED;
+  }
+  // No sandbox is made while something read from the tool holds the kind — the owner's SSH agent, a stored credential.
+  const fixed = await staticCheck(sbx, { ...config, template: null }, "full", io.env);
+  if (fixed.hold) {
+    for (const line of holdLines(fixed.hold)) io.err(line);
+    io.err("No sandbox was made. Nothing was changed.");
+    return REFUSED;
+  }
+  const name = `rm-${mark}-template-${(io.clocks?.wall ?? Date.now)()}`;
+  const saved = templateName(config.runner.version);
+  // Before anything is made: a template of that name that is already there is not saved over. Whether the tool
+  // would replace it, refuse, or keep the old one under the new record was not reported.
+  const before = await images();
+  if (before === null || before.some((image) => image.names.includes(saved))) {
+    io.err(before === null ? "The tool's templates could not be listed. Nothing was changed." : `The tool already holds a template named ${saved}. Remove it first (\`running-man-worker engine sbx template --remove\`, or \`sbx template rm ${saved}\`), then run this again. Nothing was changed.`);
+    return REFUSED;
+  }
+  const kitBefore = before.some((image) => image.names.includes(templateKit(config.runner!.version)));
+  const failed = (why: string, seen?: string): number => {
+    io.err(`${why}${seen ? ` (${seen})` : ""}. No template was saved, and nothing was changed.`);
+    return REFUSED;
+  };
+  try {
+    const shape = { ...config, template: null };
+    const created = await sbx.run(createArgs(shape, name), { cwd: root });
+    if (created.exitCode !== 0) return failed("The sandbox to make the template in could not be made", said(created));
+    const started = await sbx.run(startArgs(name), { cwd: root });
+    if (started.exitCode !== 0) return failed("That sandbox could not be started", said(started));
+    const shared = sharedMounts(await sbx.exec(name, "mounts"), null);
+    if (shared === null || shared.shared.length > 0 || shared.resolvWritable) return failed("Something of this Mac's is shared into that sandbox, or what is shared could not be read");
+    for (const rule of DOWNLOAD_RULES) {
+      const allowed = await sbx.run(["policy", "allow", "network", "--sandbox", name, rule]);
+      if (allowed.exitCode !== 0) return failed(`${rule} could not be allowed for that sandbox`, said(allowed));
+    }
+    io.out(`Downloading the Actions runner ${config.runner.version} in a sandbox of this host's own, and checking its SHA-256…`);
+    const fetched = await sbx.exec(name, "download", { args: [config.runner.version, config.runner.sha256], timeoutMs: 15 * 60_000 });
+    if (fetched.exitCode !== 0 || tokens(fetched.stdout).get("download") !== "verified") return failed("The runner could not be downloaded, or its SHA-256 is not the one recorded", said(fetched));
+    const read = await sbx.exec(name, "elf");
+    if (elfOf(read.stdout, read.exitCode) !== "b7 00") return failed("The runner program in that sandbox is not ARM64");
+    // Nothing of the download is to be carried into what is saved: both rules are taken away, and seen to be gone.
+    for (const rule of DOWNLOAD_RULES) if (!(await removeRule(sbx, name, rule))) return failed(`The rule for ${rule} could not be seen to be taken away again`);
+    // The tool saves a stopped sandbox only (reported).
+    const stopped = await sbx.run(["stop", name]);
+    const after = await sbx.run(["ls", "--json"]);
+    const now = after.exitCode === 0 ? parseSandboxes(after.stdout)?.find((sandbox) => sandbox.name === name) : undefined;
+    if (now === undefined || now.running !== false) return failed("That sandbox could not be seen to be stopped", said(stopped));
+    const save = await sbx.run(["template", "save", name, saved], { timeoutMs: 10 * 60_000 });
+    const have = await images();
+    if (save.exitCode !== 0 || have === null || !have.some((image) => image.names.includes(saved))) return failed("The template could not be saved, or is not among the tool's templates afterwards", said(save));
+    // The second image, recorded only if this save was seen to bring it about.
+    const kit = kitBefore ? undefined : have.find((image) => image.names.includes(templateKit(config.runner!.version)));
+    await writeSbxConfig(io.home, { ...config, template: saved, templateRunner: { ...config.runner }, templateKit: kit ? { name: templateKit(config.runner.version), id: kit.id } : null });
+    io.out(`Saved ${saved}: the Actions runner ${config.runner.version}, verified by SHA-256, on the tool's stock image.`);
+    io.out("Sandboxes are made from it from now on, without a pull and without a download. No download host is on a job's allow list.");
+    io.out("`running-man-worker check` tests a sandbox made from it; until that has passed, nothing is started. `running-man-worker engine sbx template --remove` goes back.");
+    return OK;
+  } finally {
+    await sbx.run(["rm", "--force", name]).catch(() => null);
+  }
+}
+
+async function disable(io: Io): Promise<number> {
+  const stored = await readSbxConfig(io.home);
+  if (stored.state === "absent") {
+    io.out("Engine runners were not turned on on this host. Nothing was changed.");
+    return OK;
+  }
+  if (stored.state === "set") {
+    // Sandboxes of this pairing still there are a runner's: they are ended from the dashboard (Drain), not here.
+    const mark = await markHere(io);
+    if (mark === null) return REFUSED;
+    const listed = await createSbx(io.runner, { path: stored.config.sbxPath, mark }).run(["ls", "--json"]).catch(() => null);
+    const here = listed && listed.exitCode === 0 ? parseSandboxes(listed.stdout) : null;
+    // Turned off only when the tool was seen to hold nothing of this host's: a list that cannot be read is not an empty one.
+    if (here === null) {
+      io.err("The sandboxes here could not be listed, so it cannot be seen that none of this host's is left. Nothing was changed. Once `sbx ls` answers for this account, run this again.");
+      return REFUSED;
+    }
+    if (here.some((sandbox) => sandbox.name.startsWith(`rm-${mark}-`))) {
+      io.err("Sandboxes of this host are still there. Drain this kind on the dashboard and wait until none is left, then run this again. Nothing was changed.");
+      return REFUSED;
+    }
+  }
+  await rm(engineConfigPath(io.home), { force: true });
+  io.out("Engine runners are turned off on this host: the kind is no longer offered, and the worker runs no `sbx` command. Nothing of Docker Sandboxes itself was changed.");
+  return OK;
+}
+
+async function allow(io: Io, name: string | undefined, values: EngineValues): Promise<number> {
+  const stored = await readSbxConfig(io.home);
+  if (stored.state !== "set") {
+    io.err(stored.state === "absent" ? "Engine runners are not turned on on this host: `running-man-worker engine sbx enable`." : stored.problem);
+    return REFUSED;
+  }
+  const { config } = stored;
+  if (values.list || name === undefined) {
+    io.out(`A job's sandbox is given rules for these ${allowList(config).length} names and patterns, and for nothing else (the \`*\` stands for one label, never for a dot). That this keeps a job from everything else rests on the tool's own policy denying by default, which every check measures.`);
+    io.out("With this release:");
+    for (const entry of releaseAllowList(config)) io.out(`  ${entry}`);
+    io.out(config.allow.length ? "Added on this host:" : "Added on this host: none");
+    for (const entry of config.allow) io.out(`  ${entry}`);
+    return OK;
+  }
+  const lower = name.toLowerCase();
+  const problem = allowProblem(lower);
+  if (problem) {
+    io.err(`${problem} Nothing was changed.`);
+    return REFUSED;
+  }
+  if (allowList(config).includes(lower)) {
+    io.out(`${lower} is already allowed.`);
+    return OK;
+  }
+  // Once, now: a public-looking name that leads to this machine or to a private network is a way into it.
+  const resolved = await (io.sbx?.lookup ?? lookupAll)(lower);
+  if (resolved !== null && resolved.some(isLocalAddress)) {
+    io.err(`${lower} leads, as looked up just now, to an address of this machine or of a private network. The worker never allows such a name. Nothing was changed.`);
+    return REFUSED;
+  }
+  await writeSbxConfig(io.home, { ...config, allow: [...config.allow, lower] });
+  io.out(`${lower} is allowed for the sandboxes of jobs started from now on. It is a rule of each such sandbox alone, and goes with it.`);
+  io.out(resolved === null ? "Where that name leads could not be looked up from here just now, so it was not checked." : "Where it leads was looked up once, now: none of its addresses is this machine's or a private network's. That is not looked at again, and whoever runs that name's DNS can change it.");
+  return OK;
+}
+
+async function blocked(io: Io): Promise<number> {
+  const jobs = await readBlocked(io.home);
+  const names = new Map<string, number>();
+  for (const job of jobs) for (const [name, count] of Object.entries(job.names)) names.set(name, (names.get(name) ?? 0) + count);
+  if (names.size === 0) {
+    io.out(`No connection of the last ${jobs.length} job(s) here was blocked.`);
+    return OK;
+  }
+  const summary = parseBlocked(blockedSummary(jobs));
+  if (summary) io.out(blockedSentence(summary)!.replace(/ On the host:.*$/, ""));
+  for (const [name, count] of [...names].sort((a, b) => b[1] - a[1])) {
+    const kind = blockedKind(name);
+    // Only a name under GitHub's own domain is called GitHub's. A storage name is shown as what it is: a blocked host.
+    io.out(`  ${name}: ${count}${kind === "actions_service" ? `  — GitHub's Actions service; to allow it: running-man-worker engine allow ${name}` : ""}`);
+  }
+  io.out("A name is allowed only if you decide a job should reach it, by its exact name: `running-man-worker engine allow <name>`.");
+  io.out("GitHub stores job logs, artifacts and caches under names that begin with productionresultssa. Such a name is GitHub's only if GitHub lists it: anybody can register a storage account under a name like it, and a job could send data there. Compare it with GitHub's own list before you allow it.");
+  return OK;
+}
+
+export async function engineCommand(io: Io, platform: Platform, positionals: string[], values: EngineValues): Promise<number | null> {
+  const [, first, second] = positionals;
+  if (first === "sbx" && second === "enable" && positionals.length === 3) return enable(io, platform, values);
+  if (first === "sbx" && second === "template" && positionals.length === 3) return template(io, platform, values);
+  if (first === "disable" && second === "sbx" && positionals.length === 3) return disable(io);
+  if (first === "allow" && positionals.length <= 3) return allow(io, second, values);
+  if (first === "blocked" && positionals.length === 2) return blocked(io);
+  return null;
+}
+
+/**
+ * `limit --offering <kind> [<n> | --clear]`: the maximum of one kind of runner alone, stored beside the host's.
+ * A kind that may never have more than a number of its own at once (`kinds`: macOS guests, 2) is refused above it.
+ */
+export async function limitOffering(io: Io, key: string, value: string | undefined, clear: boolean, kinds: readonly OwnerKind[] = []): Promise<number> {
+  const offering = key.toLowerCase();
+  const kind = kinds.find((candidate) => candidate.offering === offering);
+  const ceiling = kind?.ceiling ?? MAX_SLOTS;
+  if (!parseOffering(offering)) {
+    io.err("That is not a kind of runner (for example linux/arm64/sbx-sandbox). Nothing was changed.");
+    return REFUSED;
+  }
+  const current = await readLimit(io.home);
+  if (value === undefined && !clear) {
+    const own = current.offerings?.[offering];
+    io.out(own === undefined ? `${offering} has no maximum of its own on this host${offering === SBX_OFFERING || kind ? ", so none is started (0)" : `: it may have what the host maximum (${current.maxRunners}) leaves it`}.` : `This host allows at most ${Math.min(own, ceiling)} runner(s) of ${offering} at once.`);
+    return OK;
+  }
+  if (clear) {
+    await writeOfferingLimit(io.home, offering, null);
+    io.out(`${offering} has no maximum of its own on this host any more.`);
+    for (const line of (await kind?.afterLimit(io, null)) ?? []) io.out(line);
+    return OK;
+  }
+  if (!/^[0-8]$/.test(value!) || Number(value) > ceiling) {
+    io.err(`The maximum of ${kind ? offering : "a kind"} is a whole number from 0 to ${ceiling}. Nothing was changed.`);
+    return REFUSED;
+  }
+  const max = Number(value);
+  await writeOfferingLimit(io.home, offering, max);
+  io.out(`This host now allows at most ${max} runner(s) of ${offering} at once.`);
+  if (max > current.maxRunners) io.out(`The host maximum is ${current.maxRunners}, for every kind together: no more than that run at once. \`running-man-worker limit <1-8>\` changes it.`);
+  if (offering === SBX_OFFERING) {
+    const stored = await readSbxConfig(io.home);
+    if (stored.state === "set") io.out(reserve(stored.config, max));
+    else io.out("Engine runners are not turned on on this host yet: `running-man-worker engine sbx enable`.");
+  }
+  for (const line of (await kind?.afterLimit(io, max)) ?? []) io.out(line);
+  return OK;
+}
+
+/** What `check` adds for a host where the kind is turned on. Null where it is not: `check` then says what it always said. */
+export async function engineCheck(io: Io, platform: Platform, imageRef: string, options: SbxOptions = {}): Promise<{ lines: string[]; json: Record<string, unknown> } | null> {
+  if (!isAppleSilicon(io, platform) || (await readSbxConfig(io.home)).state === "absent") return null;
+  const state = await loadState(io.home).catch(() => null);
+  const context: MethodContext = {
+    runner: io.runner,
+    env: io.env,
+    processArch: io.processArch,
+    platform,
+    now: io.clocks?.wall ?? Date.now,
+    ...(io.clocks ? { monotonic: io.clocks.monotonic } : {}),
+    log: () => {},
+    delayMs: io.delayMs ?? 1000,
+    signal: io.signal ?? new AbortController().signal,
+    maxRunners: async () => (await readLimit(io.home)).maxRunners,
+    resources: () => readResources(io.home),
+    home: io.home,
+    hostId: state?.hostId ?? "",
+    offeringMax: async (offering) => (await readLimit(io.home)).offerings?.[offering] ?? null,
+  };
+  const method = createSbxMethod(context, { ...options, probeAlways: true });
+  const measurement = (await method.measure({ offering: SBX_OFFERING, imageRef, purpose: "check" })) as SbxMeasurement;
+  const stored = await readSbxConfig(io.home);
+  const max = (await readLimit(io.home)).offerings?.[SBX_OFFERING] ?? 0;
+  const lines = [`Engine runners (${SBX_OFFERING}): ${measurement.hold ? "HELD — no job is given one" : "every gate measured true"}`, `  ${LICENCE_CONSTRAINT}.`];
+  for (const line of measurement.lines) lines.push(`  ${lineOf(line)}`);
+  if (measurement.hold) for (const line of holdLines(measurement.hold)) lines.push(`  ${line}`);
+  const measured = measurement.facts.measured ?? {};
+  lines.push(`  This host's own network: not measured (this method answers connections itself; reported once, by hand, in the proof).`);
+  const blockedNow = parseBlocked(measured.egress_blocked);
+  if (blockedNow && blockedSentence(blockedNow)) lines.push(`  ${blockedSentence(blockedNow)}`);
+  if (stored.state === "set") lines.push(`  ${reserve(stored.config, max)}`);
+  lines.push(`  Asked for with: runs-on: [self-hosted, linux-engine, ARM64]`);
+  return { lines, json: { offering: SBX_OFFERING, held: measurement.hold !== null, hold: measurement.hold, measured, max, licence: LICENCE_CONSTRAINT } };
+}
+
+/** One line for `status`; null where the kind is not turned on. */
+export async function engineStatus(io: Io): Promise<string | null> {
+  const stored = await readSbxConfig(io.home);
+  if (stored.state === "absent") return null;
+  const max = (await readLimit(io.home)).offerings?.[SBX_OFFERING] ?? 0;
+  return stored.state === "unreadable"
+    ? `Engine runners (sbx-sandbox): turned on, and held: ${stored.problem}`
+    : `Engine runners (sbx-sandbox): turned on; maximum ${max}${max === 0 ? " (nothing is started; `limit --offering` raises it)" : ""}. ${LICENCE_CONSTRAINT}. \`check\` says whether it is held.`;
+}
+
+export { DEFAULT_SLOTS, MIN_SBX_VERSION };

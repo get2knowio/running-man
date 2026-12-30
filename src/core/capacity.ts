@@ -137,7 +137,7 @@ export function setDesired(core: Core, operator: string, hostId: string, offerin
   if (enabled === true) {
     const { repo, runnerImage } = getSettings(core.db);
     if (!repo || !core.credentials.status().installed || !isValidImageRef(runnerImage)) {
-      throw new AppError(409, "repo_not_selected", "Connect GitHub and select a private repository first.");
+      throw new AppError(409, "repo_not_selected", "Connect GitHub and add a private repository to serve first.");
     }
   }
   const occupied = listSlotRunners(core.db, host.id, offering).length;

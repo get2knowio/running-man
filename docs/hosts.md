@@ -191,7 +191,8 @@ served as described is shown against stand-ins only (checks A-20 to A-23 of the
 [acceptance report](../specs/008-runner-host-pool/evidence/acceptance-report-a.md)).
 
 **When no host offers what a job names**, the job waits in GitHub's queue.
-The dashboard lists it under jobs waiting, marked **No host offers this**.
+The dashboard lists it under jobs waiting, as asked for something no host
+offers, with **No host offers this: what it means** below the list.
 Running Man cannot serve it and cannot move it; change the workflow, or pair a
 host that offers it.
 
@@ -201,11 +202,13 @@ A host may offer several kinds of runner at once. Each kind (an *offering*: the
 operating system the job sees, the architecture, and how the runner is run) is
 measured by the worker on the machine, and each has its own card inside the
 host's card: its own number to keep ready, Start, Drain and Resume, its own
-state and its own reason when it is held. A Linux machine has one kind. An
-Apple Silicon Mac may have two: Linux jobs in containers and, once its owner
-turns it on, macOS jobs in virtual machines ([macos-jobs.md](./macos-jobs.md)
-— built, and not yet run on a real Mac). The rules below hold for any two
-kinds, and are tested with a stand-in second kind as well.
+state and its own reason when it is held. A Linux host has one kind; an
+Apple Silicon Mac can have up to three: its containers, its engine runners
+(below, and [engine-runners.md](./engine-runners.md)) and, once its owner
+turns them on, macOS jobs in virtual machines
+([macos-jobs.md](./macos-jobs.md) — built, and not yet run on a real Mac).
+The rules here hold for any number of kinds, and are tested with a stand-in
+second kind as well.
 
 - **One maximum, shared.** The host's maximum (`running-man-worker limit <n>`)
   bounds all its kinds together: the numbers you ask for may not add up to more.
@@ -217,9 +220,11 @@ kinds, and are tested with a stand-in second kind as well.
   below one. If even one each is too many, the kinds are served in the order
   you first set them and the rest wait, saying that the host "allows N in all,
   and its other offerings have the rest". Raising the maximum raises nothing.
-- **A kind may have a maximum of its own**, reported by the host (macOS guests:
-  0 to 2, set with `running-man-worker limit --offering macos/arm64/tart-vm
-  <n>`). It caps that kind only.
+- **A kind may have a maximum of its own**, reported by the host and set
+  there with `running-man-worker limit --offering <kind> <n>` — one command
+  for every kind, each with its own ceiling (macOS guests: 0 to 2, because
+  macOS itself runs no more; `running-man-worker limit --offering
+  macos/arm64/tart-vm <n>`). It caps that kind only.
 - **Drain and Resume on one kind** leave the others serving. **Drain this
   host** drains them all; **Resume this host** resumes those you had started
   and that can be started now.
@@ -254,6 +259,23 @@ kinds, and are tested with a stand-in second kind as well.
 
 A worker older than the kind it is asked for declines the start, without
 taking the launch ticket; nothing is started in another way instead.
+
+## Engine runners: a second kind on a Mac
+
+An Apple Silicon Mac can offer a second kind of runner beside its containers: **engine runners**
+(`linux/arm64/sbx-sandbox`), where a job gets a virtual machine of its own with a container engine
+inside, for jobs that run `docker build` or `docker run`. They are asked for with
+`runs-on: [self-hosted, linux-engine, ARM64]`, or on one host with
+`runs-on: [self-hosted, <host label>-engine]`. An engine runner carries neither `linux` nor the
+host's own or extra labels, so a job that names `linux` or a host's label is not given one. **A
+job that names neither is**: `runs-on: self-hosted` and `runs-on: [self-hosted, ARM64]` match an
+engine runner like any other self-hosted ARM64 runner, because GitHub gives a job to any runner
+that has every label it asks for. Give every workflow at least `linux` or a host's label beside
+`self-hosted`. No host's label may be `linux-engine`, `sbx-sandbox` or end in `-engine`. The kind is off until the Mac's owner turns it
+on, has a maximum of its own that starts at 0, and is **held** — shown with the reason, serving
+nothing — whenever one of its safety checks was not measured true. It uses Docker's `sbx` under
+Docker's terms: accepted for now; not for commercial or multi-tenant use until re-read. It has not
+been validated live. Everything about it: [engine-runners.md](./engine-runners.md).
 
 ## Each host on its own
 

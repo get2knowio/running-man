@@ -23,10 +23,14 @@ Before starting: the Mac is paired and serves Linux jobs as before; Tart and Sof
 
 | Id | Do | Expect | Status | Evidence file |
 | --- | --- | --- | --- | --- |
-| T-10 | `running-man-worker macos status --probe` | a test guest is made and removed; the guest measured as macOS, ARM64, native, a virtual machine, not the Mac's identity, no share, the runner ARM64; `github.com` resolves and answers; **the word sent with the block did not arrive, and the control without the block did**: "not reached, proved by data"; exit 0 | **LIVE VALIDATION PENDING** | `probe.txt` |
+| T-09 | **Before T-10, the owner's decision.** The test starts a test guest (a fresh clone of your image, with no job and nothing of the Mac's) twice WITHOUT the block, as the control. It does so only after `--acknowledge-own-use`. If you do not accept that, do not run T-10 and say so: the kind then stays held as "not measured" | your yes or no, in your words | **AWAITING THE OWNER** | — |
+| T-10 | `running-man-worker macos status --probe` (takes three starts of the test guest: allow five minutes) | a test guest is made and removed; the guest measured as macOS, ARM64, native, a virtual machine, not the Mac's identity, no share, the runner ARM64; `github.com` resolves and answers; **the control without the block arrived before and after, and the word sent with the block did not**: "not reached, proved by data (the control arrived before and after)"; a second line for the Mac's own addresses on its network, "not reached" or "not measured"; exit 0. `tart list` sampled during it shows the test guest started three times, the middle one with `--net-softnet-block=@host` (`ps`) | **LIVE VALIDATION PENDING** | `probe.txt` |
 | T-11 | If T-10 says the control did **not** arrive | the kind stays held as "not measured". Record what the output says and **stop here**: do not change the Mac's firewall or any other protection to make it pass. This is then an open finding for the project, not for you to work around | **LIVE VALIDATION PENDING** | `probe.txt` |
 | T-12 | After T-10, `tart list` | only your image and your own machines: no test guest, no clone left | **LIVE VALIDATION PENDING** | — |
-| T-13 | The card after the next check | not held; the measured lines show Tart's version, the image, the guest's macOS and runner versions, the memory sum, free disk, and the proof | **LIVE VALIDATION PENDING** | screenshot |
+| T-12a | `running-man-worker macos status` (no `--probe`) right after | it says that it made no test of the block and that the running worker makes its own; no test guest appears in `tart list`; exit 0 | **LIVE VALIDATION PENDING** | `status.txt` |
+| T-12b | Restart the worker's service and watch the card | held as "not measured — no test has been made since the worker started" until the worker's first test is done (three starts of a test guest), then free, with nobody typing anything. Time it | **LIVE VALIDATION PENDING** | — |
+| T-12c | Leave the Mac serving for 70 minutes with macOS started and idle; read the card's "Tested at" line twice | the time moves on about every 30 minutes; the kind is never held for age meanwhile | **LIVE VALIDATION PENDING** | screenshots |
+| T-13 | The card after the next check | not held; the measured lines show Tart's version, the image, the guest's macOS and runner versions, the memory sum, **the Mac's free disk where Tart keeps guests, with what the guests allowed need**, the proof, the line for the Mac's own addresses, and when it was tested | **LIVE VALIDATION PENDING** | screenshot |
 
 ## 3. Each hold shown, and cleared
 
@@ -71,12 +75,22 @@ This is the part that no test here could show: that a guest started **by the rea
 
 | Id | Do | Expect | Status | Evidence file |
 | --- | --- | --- | --- | --- |
-| T-50 | During a five-minute macOS job: `tart stop running-man-<runner id>` | the guest is deleted at once; within about a minute the runner is recorded as failed with its job interrupted (no exit status invented); a fresh one replaces it; GitHub fails the job by itself (reported: after about ten minutes) and it is never re-run by Running Man | **LIVE VALIDATION PENDING** | `guest-killed.json` |
+| T-50 | During a five-minute macOS job: `tart stop running-man-<runner id>` | the guest is deleted once the worker has seen it stopped on two looks (seconds); within about a minute the runner is recorded as failed with its job interrupted (no exit status invented); a fresh one replaces it; GitHub fails the job by itself (reported: after about ten minutes) and it is never re-run by Running Man | **LIVE VALIDATION PENDING** | `guest-killed.json` |
 | T-51 | Stop the worker's service in the seconds between Start and the runner going idle | no clone left in `tart list`, no registration left on GitHub | **LIVE VALIDATION PENDING** | — |
 | T-52 | Make a machine named `running-man-lookalike` by hand (a clone of your image); Drain; Resume; restart the worker | it is never stopped or deleted; it is reported as unrecognised and counts toward the two | **LIVE VALIDATION PENDING** | — |
 | T-53 | Search: the worker's log, `ps` sampled during a start, the guest's `/private/tmp/tart-guest-agent.log` (in a guest kept by hand for this), the worker's state directory | no one-job configuration anywhere; the agent log shows the launcher's command text only | **LIVE VALIDATION PENDING** | scan output |
 | T-54 | Drain macOS; when empty: `tart list`, GitHub's runner list, `ls` of the worker's state directory | no `running-man-` guest, no registration, an empty guests ledger; your image and your machines as they were; nothing pruned | **LIVE VALIDATION PENDING** | — |
 | T-55 | `running-man-worker macos disable`; restart the service | the kind is no longer offered; Tart, Softnet and the image untouched; Linux as before | **LIVE VALIDATION PENDING** | — |
+
+## 7. Added after the engine kind's reviews (2026-12-30)
+
+| Id | Do | Expect | Status | Evidence file |
+| --- | --- | --- | --- | --- |
+| T-60 | During a five-minute macOS job, run `tart list` yourself a few times, and once `tart stop` + `tart run` of a machine of YOUR OWN (not a `running-man-` one) | the job's guest is never stopped or deleted by the worker; the job finishes | **LIVE VALIDATION PENDING** | — |
+| T-61 | With macOS idle at 1: start the image once by hand and shut it down (its fingerprint changes), then dispatch a macOS job | no new guest is cloned from the changed image; the card says "not the image that was pinned"; the idle runner that was already up may still take the job | **LIVE VALIDATION PENDING** | — |
+| T-62 | A workflow with `runs-on: [self-hosted, ARM64]` while one Linux and one macOS runner are idle | it is given to either; this is what the guide warns of. Record which, then do not use that line | **LIVE VALIDATION PENDING** | — |
+| T-63 | Read the worker's log on the Mac after T-20 to T-26 | what Tart printed is there; the card shows fixed sentences and figures only, and no path of the Mac | **LIVE VALIDATION PENDING** | `worker.log` |
+| T-64 | Only if the Mac's firewall is on: T-10 | if a control does not arrive, the kind is held as "not measured". **Stop there**; do not change the firewall. This is an open item for the project | **LIVE VALIDATION PENDING** | `probe.txt` |
 
 ## Not in this list
 

@@ -82,9 +82,13 @@ rather than trusting the image's name:
   sudo shutdown -h now
   ```
 
-`macos enable` pins the image as it then is. If the image changes afterwards,
-the kind is held (`image_changed`) until you run `macos enable` again: an
-image is never swapped under a workflow without its owner saying so.
+`macos enable` pins the image as it then is, by a fingerprint of its files
+(not by its name). The fingerprint is measured again at every report, **and
+again each time a guest is about to be cloned**: if it differs, nothing is
+cloned and the kind is held (`image_changed`) until you run `macos enable`
+again. An image is never swapped under a workflow without its owner saying
+so. After you pin a changed image, the worker tests it afresh (below) before
+any job gets a guest: what was proved of the old image says nothing of the new.
 
 ## Turn it on
 
@@ -109,10 +113,17 @@ running-man-worker service stop && running-man-worker service start
 running-man-worker macos status --probe
 ```
 
-The worker reads these settings when it starts, hence the restart. `macos
-status --probe` makes a test guest, measures it, removes it, and says what
-still holds the kind, each with the command that clears it. It exits 3 while
-something holds it.
+The worker reads these settings when it starts, hence the restart.
+
+`macos status` measures the Mac's side (Tart, Softnet, the image, memory, free
+disk) and says what holds the kind, each with the command that clears it. It
+makes **no** test guest, and says so: the test of the block is the running
+worker's own, and its result is on the dashboard and in the worker's log.
+`macos status --probe` makes such a test now, for you to see: it starts a test
+guest three times (below), measures it, removes it, and says which step did
+not succeed. It needs a free place among the Mac's two. Either form exits 3
+while something it measured holds the kind. What `--probe` finds is yours to
+read; the running worker starts guests only on a test it made itself.
 
 On the dashboard the Mac's card now has a second kind, "macOS ARM64 in a
 virtual machine", with its own number to keep ready, Start, Drain and Resume.
@@ -145,13 +156,21 @@ worker. Tart, Softnet and your image are left as they are.
   that sum as the reason. With the engine's limit lowered to 16 GB, the second
   needs 36 of 36 and is placed. Lower the engine's memory limit, or bound each
   Linux runner (`running-man-worker resources --memory <size>`).
-- **Disk.** 20 GB free for each guest allowed; less holds the kind. The worker
-  sets `TART_NO_AUTO_PRUNE` on every call: nothing of yours is pruned.
+- **Disk.** 20 GB free for each guest allowed, on the volume where Tart keeps
+  its machines; less holds the kind, and a single guest is declined below
+  20 GB. The Mac's free disk there is measured by the worker and shown on the
+  kind's card as a figure of its own, "Free disk on the Mac, where Tart keeps
+  guests", with what the guests allowed need. (It is not part of the host's
+  Activity figures.) The 20 GB is provisional until the by-hand checklist has
+  measured what a job really takes. The worker sets `TART_NO_AUTO_PRUNE` on
+  every call: nothing of yours is pruned.
 
 ## What holds the kind
 
 No job is given a guest while any of these is true. The card and `macos
-status` say which, with the command.
+status` say which, with the command. What is shown as "Observed" is a fixed
+sentence or a measured figure; what Tart itself printed, and any path on the
+Mac, stays in the worker's own log on the Mac.
 
 | Held because | Clear it by |
 | --- | --- |
@@ -164,18 +183,55 @@ status` say which, with the command.
 | A test guest cannot resolve `github.com`, or cannot reach it | set DNS in the image (above), then `macos enable`; check the Mac's connection |
 | Not enough memory, or free disk | the sums above |
 | A test guest did not start, did not answer in 90 s, or is not what it should be | `running-man-worker macos status --probe` |
+| Another host carries a label kept for a kind of runner (`macOS`, `tart-vm`, `ARM64`, …) | on the dashboard, take the label out of that host's labels; no macOS guest starts on any Mac while one does |
 
 **Proved by data.** A refused connection proves little, so the worker does not
-rely on one. It listens on the Mac's addresses, starts a test guest with the
-block, and has the guest send a random word to each address: the word must
-**not** arrive. Then it starts the same test guest once *without* the block (a
-test guest only, never a job's) and the word **must** arrive — that control
-shows the test can see an arrival at all. If the control does not arrive, the
-finding is "not measured" and the kind stays held: not measured is not the
-same as safe. The Mac's own firewall can stop the control; the kind then stays
-held, and **this page does not tell you to weaken the Mac's security** to
-change that. What a guest can reach on the rest of your network is not
-measured by this probe.
+rely on one. One test is three starts of one test guest, and the worker
+listens on the Mac for all three:
+
+1. **without** the block — the *control, before*: the guest sends a random
+   word to the worker, and it **must** arrive;
+2. **with** the block, exactly as a job's guest is started: the guest sends
+   another word, and it must **not** arrive;
+3. **without** the block again — the *control, after*: it must arrive again.
+
+"Not reached" is said only when all of this is true: both controls arrived;
+the script in the blocked start ran to its end and said it tried the address;
+the worker's listener could have received a word the whole time (it turned no
+connection away, and a word the worker sent itself arrived before and after).
+Anything else — a control that did not arrive, a script that failed, a
+listener that cannot tell — is "not measured", and the kind stays held: not
+measured is not the same as safe. A word that arrives in step 2 holds the kind
+as "reached", whatever the controls did.
+
+- **A test guest is the only guest ever started without the block**, and only
+  after you gave the own-use acknowledgement (`macos enable
+  --acknowledge-own-use`): before it, no guest of any sort is started. A test
+  guest is a fresh clone of your image; it is given no job, no registration
+  and nothing of the Mac's, and it is deleted after the test. For the length
+  of the two control starts, that clone can reach the Mac as any virtual
+  machine on Tart's network could. *Whether this control start is acceptable
+  on your Mac is an open question for the Mac's owner; see "Open" below.*
+- **Each word is used once**, is sent on the standard input of the command in
+  the guest (never on a command line), and is compared in constant time.
+- **The Mac's other addresses** (its address on your network, for instance)
+  are tried the same way and shown as a line of their own. They read "not
+  reached" only if their own controls arrived; otherwise "not measured", which
+  for these addresses is shown and does **not** hold the kind. A word that
+  arrives at one of them under the block does hold it.
+- **How old a test may be.** The test is kept in the worker's memory only. It
+  is made when the worker first checks the kind after starting, again every
+  30 minutes (the server asks for a check about every 5), again within minutes
+  while it proved nothing, and again whenever the image is pinned anew. No
+  guest is started on a test older than 60 minutes, counted on a clock that
+  does not follow changes to the Mac's date. A test needs a free place among
+  the Mac's two: while two guests run, none can be made, and once the last one
+  is 60 minutes old the kind is held until a place is free. After a restart of
+  the worker the kind is held until its first test is done.
+- The Mac's own firewall can stop the controls; the kind then stays held, and
+  **this page does not tell you to weaken the Mac's security** to change that.
+- What a guest can reach on the rest of your network is **not measured** by
+  this test, and neither is whether two guests can reach each other.
 
 ## How a workflow asks for it
 
@@ -193,15 +249,29 @@ host's label and its extra labels. `macos-latest` and the like are GitHub's own
 runners' names and are in no label set here: a job that asks for `macos-latest`
 goes to GitHub, never to your Mac.
 
-On a Mac with both kinds, `[self-hosted, <host label>]` alone can be given to
-a container **or** a guest, because every runner of the host carries the
-host's label. Name the kind, as the card shows under "This host only".
+**Name the operating system in every `runs-on`.** GitHub gives a job to any
+runner that carries every label the job names, so:
+
+| `runs-on` | can be given to |
+| --- | --- |
+| `[self-hosted]` | any runner you have: a Linux container or a macOS guest |
+| `[self-hosted, ARM64]` | a Linux ARM64 container or a macOS guest |
+| `[self-hosted, <host label>]` or `[self-hosted, <extra label>]` | either kind on that Mac |
+| `[self-hosted, linux, ARM64]` | Linux containers only |
+| `[self-hosted, macOS, ARM64]` | macOS guests only |
+
+A Linux job that lands in a macOS guest fails (or worse, half works), and a
+workflow you did not mean for a guest takes one of the Mac's two places. The
+card shows the exact line under "This host only". Engine runners
+([engine-runners.md](./engine-runners.md)) are different on purpose: they
+carry neither `linux` nor the host's labels.
 
 ## What happens to a job
 
 1. A guest named `running-man-<runner id>` is cloned and started, and must
    **answer** before anything is asked of GitHub: a guest that does not come
-   up is deleted and leaves no registration behind. *Reported:* about 30 s to
+   up is deleted and leaves no registration behind, and so is one whose claim
+   the server refuses. *Reported:* about 30 s to
    answer, about 40 s from clone to a runner listening.
 2. The one-job configuration is written to the **standard input** of one
    command in the guest. It is never part of a command line (the guest's agent
@@ -217,12 +287,24 @@ host's label. Name the kind, as the card shows under "This host only".
    be shown with the real worker under launchd* (row C-16 of the checklist).
    If guests die with the worker on your Mac, `macos enable --own-session
    perl` starts them another way; say so in an issue.
-5. A guest that dies mid-job ends its runner at once; GitHub fails such a job
-   by itself after about ten minutes (*reported*).
+5. A guest that dies mid-job ends its runner once `tart list` has shown it
+   not running twice, a pause apart; GitHub fails such a job by itself after
+   about ten minutes (*reported*). One listing that fails, is empty, or is in
+   a shape this release does not know ends nothing and deletes nothing: it is
+   "cannot tell", and the worker looks again.
 
 Guests that are not the worker's — yours, or one with a look-alike name — are
 never stopped or deleted; they are reported as unrecognised and they count
-toward the two.
+toward the two. Of its own guests the worker stops only one for which the
+server asks (a drain, a stop) and a test guest an interrupted check left; a
+guest's disk is deleted only after the guest was seen not running twice.
+
+The worker runs `tart` with a short, fixed list of command shapes, for the
+recorded image and its own guests' names only (`running-man-<runner id>`,
+`running-man-probe-…`); a command that is not one of them is not run. A job's
+guest is always started with exactly `--no-graphics --no-audio --no-clipboard
+--net-softnet --net-softnet-block=@host`: no shared folder, no extra disk, no
+bridged network.
 
 ## Sleep
 
@@ -235,6 +317,19 @@ keep a Mac that serves jobs awake.
 
 Xcode, signing identities and provisioning; caches kept between jobs; images
 built or updated by Running Man; macOS guests on an Intel Mac; more than two
-guests; whether two guests can reach each other (not measured); a refresh of
-the "cannot reach the Mac" proof on a timer (it is made at each check and
-whenever the image changes).
+guests; whether two guests can reach each other (not measured); what a guest
+can reach on your network (not measured).
+
+## Open
+
+These are not decided, and nothing here pretends they are:
+
+- **The control start without the block.** The test above starts a test guest
+  twice without the block. It is built, and happens only after the own-use
+  acknowledgement; whether the Mac's owner accepts it is awaited. Without it
+  the block cannot be proved by data and the kind would stay held.
+- **The licences of what the base image contains** (beyond macOS itself) have
+  not been read by this project.
+- **A firewall on the Mac that stops the control**: the kind stays held; what
+  an owner should do then is not written, because the only known answer
+  weakens the Mac.

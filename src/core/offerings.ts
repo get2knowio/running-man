@@ -4,11 +4,13 @@
  */
 import type { Database } from "bun:sqlite";
 import { allocate, DEFAULT_SLOTS, effectiveCapacity, type OfferingDemand } from "../../shared/capacity";
-import { evaluateMacos, macosHold, macosHoldText, type OfferingHold } from "../../shared/macos";
-import { knownOffering, LINUX_ARM64, methodOf, normalizeArch, TART_METHOD, type KnownOffering, type OfferingArch } from "../../shared/offerings";
-import { evaluateNative, type Facts, type Verdict } from "../../shared/verification";
+import { evaluateMacos, macosHold, macosHoldText } from "../../shared/macos";
+import { engineHoldText } from "../../shared/reasons";
+import { hasEngineSuffix, hasOwnGates, isEngineKind, isReservedLabel, kindOf, knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
+import { holdOf, type OfferingHold } from "../../shared/separation";
+import { evaluateEngineKind, evaluateNative, type Facts, type Verdict } from "../../shared/verification";
 import { getCapacity, type Capacity } from "../db/capacity";
-import type { Host } from "../db/hosts";
+import { listActiveHosts, type Host } from "../db/hosts";
 import { listOfferings, type HostOffering } from "../db/offerings";
 import { countSlotRunners } from "../db/runners";
 
@@ -81,25 +83,34 @@ export const hostArch = (db: Database, host: Pick<Host, "id">): OfferingArch => 
 /**
  * The verdict on what a host measured for one offering, at a check and at a claim. One function so that a
  * further launch method brings its own judgement here and nowhere else. A container is judged native for the
- * architecture that offering was measured to have; a macOS guest (005) on what was measured of the Mac and
- * inside the guest itself, every gate of which must have been measured true.
+ * architecture that offering was measured to have; an engine runner (013) on what its method measured of a
+ * machine of the job's own, every gate of which must have been measured true.
  */
 export const judge = (offering: string, facts: Facts): Verdict =>
-  methodOf(offering) === TART_METHOD ? evaluateMacos(facts) : evaluateNative(archOfOffering(offering), facts);
+  kindOf(offering) === "guest" ? evaluateMacos(facts) : isEngineKind(offering) ? evaluateEngineKind(archOfOffering(offering), facts) : evaluateNative(archOfOffering(offering), facts);
 
 /**
- * Why an offering of this host may serve no job now although the host reports it, or null: what the host last
- * measured for it — a hold it names, or a gate that was not measured true. Null for a container offering, which
- * has no such gates. The one place a kind brings its own reading of what the host reported.
+ * Why an engine offering of this host may serve no job now, or null (013 FR-018): what the host last measured
+ * for it — a hold it names, or a gate that was not measured true — and, the server's own, that the label its
+ * runners would carry for this host is another host's. Null for a container offering, which has no such gates.
  */
-export function offeringHold(state: Pick<OfferingState, "key" | "reported">): OfferingHold | null {
-  return methodOf(state.key) === TART_METHOD ? macosHold(state.reported.measured) : null;
+export function engineHold(db: Database, host: Pick<Host, "id" | "deploymentLabel">, state: Pick<OfferingState, "key" | "reported">): OfferingHold | null {
+  if (!hasOwnGates(state.key)) return null;
+  const guest = kindOf(state.key) === "guest";
+  // A host paired before these labels were reserved may still carry one. Its ordinary container runners are
+  // registered with it, so a job that asks for an engine runner by that label could be given a plain container.
+  // While any host does, no engine runner is started anywhere: the label must mean one thing in the whole fleet.
+  for (const other of listActiveHosts(db)) {
+    // (A macOS guest carries its host's labels as a container does: only a label with a meaning of its own collides with it.)
+    const label = [other.deploymentLabel, ...other.extraLabels].find((carried) => isReservedLabel(carried) || (!guest && hasEngineSuffix(carried)));
+    if (label !== undefined) return { code: "label_collision", detail: `${other.name} carries ${label}` };
+  }
+  return guest ? macosHold(state.reported.measured) : holdOf(state.reported.measured, archOfOffering(state.key));
 }
 
-/** A hold in words: what it is, and the command that puts it right. */
-export function holdText(offering: string, code: string): { sentence: string; fix: string } {
-  return methodOf(offering) === TART_METHOD ? macosHoldText(code) : { sentence: `The host holds this kind of runner (${code.slice(0, 60)}).`, fix: "On the host: `running-man-worker check` says why." };
-}
+/** A hold in words, as suits the kind it holds: what it is, and the command that puts it right. */
+export const holdTextOf = (offering: string, code: string): { sentence: string; fix: string } =>
+  kindOf(offering) === "guest" ? macosHoldText(code) : engineHoldText(code);
 /** How many runners one offering is asked to keep, given its share of the host's maximum. */
 export const effectiveOf = (state: OfferingState, share: number): number =>
   isLaunchable(state) ? effectiveCapacity(state.capacity.enabled, state.capacity.target, share) : 0;

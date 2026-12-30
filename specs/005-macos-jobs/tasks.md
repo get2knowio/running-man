@@ -68,6 +68,19 @@ Files: `shared/offerings.ts`, `shared/macos.ts`, `src/core/offerings.ts`, `worke
 - [x] T043 `docs/hosts.md`, `docs/mac-worker.md`, `docs/capacity.md` updated; docs test green — **built**
 - [ ] T044 File the issues of [research R14](./research.md) — **not filed** (no GitHub writes in this increment); the list is in the increment's report
 
+## Increment C — Onto main with the engine kind (013), and the lessons of its two security reviews (2026-12-30)
+
+As built; [contracts/worker-cli.md §5](./contracts/worker-cli.md) says where earlier sections no longer hold.
+
+- [x] T045 Merged onto main: the hold in the view, the dashboard row and its `WithCommands`, `limit --offering` (one command, a ceiling for each kind), `methodsOf`, `MAX_MEASURED_KEYS`, the host's last-check rule, the probe listener, the fleet-wide `label_collision` and the re-check at the claim are main's. Kept: `outlives`, `RunOutcome.left`, the `detached` start, settlement from GitHub's record, and re-sending offerings after a check (`reportsAfterCheck`)
+- [x] T046 Every question in a guest answers with a word (`JOB`, `PROBE`'s `probe=done`); a failed tool or an empty answer is "cannot tell". A guest is ended, listed as gone, swept or deleted only on two listings a pause apart
+- [x] T047 The probe fails closed: control before and after, a completed script, a listener that could receive (main's tri-state `read`, and the worker's own word before and after), a word for each address and start on standard input; the Mac's other addresses "not measured" without their own control
+- [x] T048 The probe's age: in memory, monotonic, made again at 30 minutes, no launch past 60
+- [x] T049 An exact allow list for every `tart` call, fuzzed
+- [x] T049a A listing with an entry of unknown shape is not read; the image's fingerprint is measured at the place and before the clone; `hold_detail` and `sep.observed` are keys of fixed sentences; a guest's own words travel only as plain short values
+- [x] T049b The Mac's free disk, and what the guests allowed need, as figures of the kind's own; the Activity sample unchanged
+- [x] T049c A guest made ready for a claim the server refuses is removed at once (it would outlive the worker)
+
 ## Increment D — Live acceptance and polish
 
 - [ ] T050 [quickstart.md](./quickstart.md) section C, C-01 to C-17, with redacted evidence saved and [evidence/README.md](./evidence/README.md) filled

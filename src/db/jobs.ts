@@ -261,6 +261,23 @@ export function ownRunnerTotals(db: Database, repoId: number, period: string): M
     .get(repoId, period)!;
 }
 
+/** A quarter of an hour: every time zone's midnight falls on one, so a page can sum its own day from these. */
+export const QUARTER_MS = 15 * 60_000;
+
+/**
+ * Jobs ended since a moment on runners this server has a record of, by the quarter of an hour they ended in,
+ * oldest first: what a repository was served lately. Quarters with nothing are left out.
+ */
+export function ownRunnerQuarters(db: Database, repoId: number, since: number): Array<MinuteTotals & { at: number }> {
+  return db
+    .query<MinuteTotals & { at: number }, [number, number]>(
+      `SELECT (completed_at / ${QUARTER_MS}) * ${QUARTER_MS} AS at, COUNT(*) AS jobs, COALESCE(SUM(minutes), 0) AS minutes FROM job_observations
+       WHERE repo_id = ? AND completed_at >= ? AND own_runner IS NOT NULL AND status = 'completed' AND minutes IS NOT NULL
+       GROUP BY at ORDER BY at`
+    )
+    .all(repoId, since);
+}
+
 /**
  * The same, for each host: a job belongs to the host whose runner ran it, by the runner's
  * record and never by its labels (FR-040). A host that has since been revoked keeps its jobs.

@@ -4,10 +4,10 @@ import {
   isKnown,
   isReservedLabel,
   KNOWN_OFFERINGS,
-  MACOS_ARM64_TART,
   labelsOf,
   LINUX_ARM64,
   LINUX_X64,
+  MACOS_ARM64_TART,
   normalizeArch,
   offeringKey,
   parseOffering,
@@ -32,9 +32,12 @@ describe("offerings", () => {
     expect(offerings.hostOnlyLabels(LINUX_ARM64, "rm-a", [LINUX_ARM64])).toEqual(["self-hosted", "rm-a"]);
     // An offering this release does not know is not a kind it starts: it changes nothing.
     expect(offerings.hostOnlyLabels(LINUX_ARM64, "rm-a", [LINUX_ARM64, UNKNOWN])).toEqual(["self-hosted", "rm-a"]);
-    // A Mac that also offers macOS guests has two kinds: a job that names the host alone could land in either, so the kind is named.
+    // A Mac that also offers macOS guests has two kinds that carry its label: a job that names the host alone could land in either, so the kind is named.
     expect(offerings.hostOnlyLabels(LINUX_ARM64, "rm-a", [LINUX_ARM64, MACOS_ARM64_TART])).toEqual(["self-hosted", "linux", "ARM64", "docker-container", "rm-a"]);
     expect(offerings.hostOnlyLabels(MACOS_ARM64_TART, "rm-a", [LINUX_ARM64, MACOS_ARM64_TART])).toEqual(["self-hosted", "macOS", "ARM64", "tart-vm", "rm-a"]);
+    // A macOS guest is a kind with gates of its own and no engine runner: it carries the host's labels as a container does.
+    expect([offerings.kindOf(MACOS_ARM64_TART), offerings.hasOwnGates(MACOS_ARM64_TART), offerings.isEngineKind(MACOS_ARM64_TART), offerings.endsWithoutStatus(MACOS_ARM64_TART)]).toEqual(["guest", true, false, true]);
+    expect([offerings.hasOwnGates(LINUX_ARM64), offerings.endsWithoutStatus(LINUX_ARM64), offerings.hasOwnGates("linux/arm64/sbx-sandbox"), offerings.endsWithoutStatus("linux/arm64/sbx-sandbox")]).toEqual([false, false, true, false]);
     expect(offerings.hostOnlyLabels(LINUX_ARM64, "rm-a", [LINUX_ARM64, LINUX_X64])).toEqual(["self-hosted", "linux", "ARM64", "docker-container", "rm-a"]);
   });
 
@@ -46,9 +49,8 @@ describe("offerings", () => {
     }
   });
 
-  test("this release knows exactly three offerings: the two containers, and macOS guests on an Apple Silicon Mac (005)", () => {
-    expect([...KNOWN_OFFERINGS.keys()]).toEqual([LINUX_ARM64, LINUX_X64, MACOS_ARM64_TART]);
-    expect(isKnown(MACOS_ARM64_TART)).toBe(true);
+  test("this release knows exactly four offerings: the two containers, the engine kind of 013, and macOS guests on an Apple Silicon Mac (005)", () => {
+    expect(new Set(KNOWN_OFFERINGS.keys())).toEqual(new Set([LINUX_ARM64, LINUX_X64, "linux/arm64/sbx-sandbox", MACOS_ARM64_TART]));
     expect(isKnown(UNKNOWN)).toBe(false);
     // There is no macOS guest on an Intel machine: Tart runs on Apple Silicon only.
     expect(isKnown("macos/x64/tart-vm")).toBe(false);
@@ -57,8 +59,8 @@ describe("offerings", () => {
   test.each([
     [LINUX_ARM64, ["self-hosted", "linux", "ARM64", "docker-container", "mini"], "linux/arm64"],
     [LINUX_X64, ["self-hosted", "linux", "X64", "docker-container", "mini"], "linux/amd64"],
-    // The labels GitHub's own macOS runners carry, and the kind: `runs-on: [self-hosted, macOS, ARM64]` finds it.
-    [MACOS_ARM64_TART, ["self-hosted", "macOS", "ARM64", "tart-vm", "mini"], "darwin/arm64"],
+    // The labels GitHub's own macOS runners carry, and the kind: `runs-on: [self-hosted, macOS, ARM64]` finds it. It asks the host's engine for nothing.
+    [MACOS_ARM64_TART, ["self-hosted", "macOS", "ARM64", "tart-vm", "mini"], null],
   ])("%s carries the five labels in order and its engine platform", (key, labels, platform) => {
     expect(labelsOf(key, "mini")).toEqual(labels);
     expect(platformOf(key)).toBe(platform);
@@ -76,6 +78,8 @@ describe("offerings", () => {
     expect(labelsOf(LINUX_ARM64, "mini", [])).toEqual(labelsOf(LINUX_ARM64, "mini"));
     // Nothing is registered for an offering this release does not know, whatever extra labels its host has.
     expect(labelsOf(UNKNOWN, "mini", ["team-ci"])).toEqual([]);
+    // A macOS runner carries the host's extra labels too, as a container's does.
+    expect(labelsOf(MACOS_ARM64_TART, "mini", ["team-ci"])).toEqual(["self-hosted", "macOS", "ARM64", "tart-vm", "mini", "team-ci"]);
   });
 
   test("the deployment label never changes the measured labels, whatever it says", () => {
@@ -95,7 +99,7 @@ describe("offerings", () => {
   });
 
   test("reserved labels, in any letter case", () => {
-    expect(RESERVED_LABELS).toEqual(["self-hosted", "linux", "macOS", "windows", "ARM64", "ARM", "X64", "docker-container", "tart-vm"]);
+    expect(RESERVED_LABELS).toEqual(["self-hosted", "linux", "macOS", "windows", "ARM64", "ARM", "X64", "docker-container", "tart-vm", "linux-engine", "sbx-sandbox", "proxmox-vm"]);
     for (const label of ["SELF-HOSTED", "Linux", "macos", "Windows", "arm64", "arm", "x64", "Docker-Container", "TART-VM"]) {
       expect(isReservedLabel(label)).toBe(true);
     }

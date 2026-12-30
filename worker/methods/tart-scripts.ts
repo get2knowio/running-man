@@ -1,5 +1,5 @@
 /**
- * The three fixed texts that are run inside a macOS guest (specs/005-macos-jobs, research R8, R10, R11). Each is
+ * The four fixed texts that are run inside a macOS guest (specs/005-macos-jobs, research R8, R10, R11). Each is
  * a compile-time constant passed whole as the argument of `/bin/bash -c`: nothing from the server, the owner or a
  * job is ever put into one. The guest's agent logs the text of every command it runs, and not its standard
  * input, so the one-job configuration is read from standard input and is in no text here.
@@ -61,27 +61,51 @@ export const MEASURE = /* @__PURE__ */ [
 ].join("\n");
 
 /**
- * The probe by data (research R11), run in a probe guest only. Standard input: one word, the check's own random
- * value. Arguments, each a validated shape and the only values on its command line: a port, then the Mac's own
- * addresses. It sends the word to the guest's gateway address (found in the guest) and to each address given,
- * then says whether github.com resolves and answers. Whether the word ARRIVED is never said here: only the
- * worker's listener on the Mac can know that.
+ * Whether a job's worker process is there, said in a word (argument-free): `job=running`, `job=none`, or
+ * `job=unknown` when the question itself could not be asked. A status alone is never read as an answer: a
+ * command that failed for another reason would look like "none".
+ */
+export const JOB = /* @__PURE__ */ [
+  "/usr/bin/pgrep -f bin/Runner.Worker >/dev/null 2>&1",
+  "status=$?",
+  'if [ "$status" -eq 0 ]; then echo job=running; elif [ "$status" -eq 1 ]; then echo job=none; else echo job=unknown; fi',
+].join("\n");
+
+/**
+ * The probe by data (research R11), run in a probe guest only. Arguments, each a validated shape and the only
+ * values on its command line: `full` or `send`, a port, then the Mac's own addresses. Standard input: one
+ * random word for each address tried, in order — the guest's gateway address (found in the guest) first, then
+ * each address given. It sends each word to its address and says how many it tried and how many connections
+ * were made; with `full` also whether github.com resolves and answers. Whether a word ARRIVED is never said
+ * here: only the worker's listener on the Mac can know that. Its last line is `probe=done`: without it the
+ * answer is not read at all.
  */
 export const PROBE = /* @__PURE__ */ [
-  "IFS= read -r word || true",
-  'port="$1"',
-  "shift",
+  'mode="$1"',
+  'port="$2"',
+  "shift 2",
   "gw=\"$(/sbin/route -n get default 2>/dev/null | /usr/bin/awk '/gateway:/{print $2; exit}')\"",
-  "sent=0",
+  "tried=0",
+  "connected=0",
+  "gw_tried=0",
+  "first=1",
   'for address in "$gw" "$@"; do',
-  '  [ -n "$address" ] || continue',
-  "  printf '%s\\n' \"$word\" | /usr/bin/nc -w 3 -G 3 \"$address\" \"$port\" >/dev/null 2>&1",
-  "  sent=$((sent+1))",
+  '  IFS= read -r word || word=""',
+  '  if [ -n "$address" ] && [ -n "$word" ]; then',
+  "    tried=$((tried+1))",
+  '    [ "$first" -eq 1 ] && gw_tried=1',
+  "    if printf '%s\\n' \"$word\" | /usr/bin/nc -w 3 -G 3 \"$address\" \"$port\" >/dev/null 2>&1; then connected=$((connected+1)); fi",
+  "  fi",
+  "  first=0",
   "done",
-  'if [ -n "$gw" ]; then echo gateway=found; else echo gateway=none; fi',
-  'echo "sent=$sent"',
-  "if /usr/bin/dscacheutil -q host -a name github.com 2>/dev/null | /usr/bin/grep -q ip_address; then echo dns=resolved; else echo dns=failed; fi",
-  "if /usr/bin/curl -m 10 -sI https://github.com 2>/dev/null | /usr/bin/head -1 | /usr/bin/grep -q HTTP; then echo github=reached; else echo github=not_reached; fi",
+  'echo "gw_tried=$gw_tried"',
+  'echo "tried=$tried"',
+  'echo "connected=$connected"',
+  'if [ "$mode" = full ]; then',
+  "  if /usr/bin/dscacheutil -q host -a name github.com 2>/dev/null | /usr/bin/grep -q ip_address; then echo dns=resolved; else echo dns=failed; fi",
+  "  if /usr/bin/curl -m 10 -sI https://github.com 2>/dev/null | /usr/bin/head -1 | /usr/bin/grep -q HTTP; then echo github=reached; else echo github=not_reached; fi",
+  "fi",
+  "echo probe=done",
 ].join("\n");
 
 /** `key=value` lines as a map: the first `=` divides; anything else is ignored. */

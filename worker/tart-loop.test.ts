@@ -12,8 +12,9 @@ import type { Snapshot } from "../shared/snapshot";
 import { launchGate } from "../src/core/reconcile";
 import { EXIT_SETTLE_MS } from "../src/core/lifecycle";
 import { listRunnerEvents } from "../src/db/events";
+import { getHost, listActiveHosts } from "../src/db/hosts";
 import { getRunner, listSlotRunners } from "../src/db/runners";
-import { capacityPath, createHarness, selectRepo, soleHost, type Harness } from "../tests/support";
+import { capacityPath, createHarness, pairHost, selectRepo, soleHost, standInOf, type Harness } from "../tests/support";
 import { createWorkerClient } from "./client";
 import { loadCredential } from "./credential";
 import { cli, pairingToken, withCode } from "./harness";
@@ -34,10 +35,10 @@ import { FakeTartMac, IMAGE, RUN_LINE, SOFTNET_DIR, TART } from "./testing-tart"
 
 const GIB = 1024 ** 3;
 const ENABLE = ["macos", "enable", "--tart", TART, "--softnet", `${SOFTNET_DIR}/softnet`];
-const setCapacity = (h: Harness, offering: string, body: { enabled?: boolean; target?: number }) => h.operator("PUT", capacityPath(h, soleHost(h.db)!.id, offering), body);
+const setCapacity = (h: Harness, offering: string, body: { enabled?: boolean; target?: number }, hostId = soleHost(h.db)!.id) => h.operator("PUT", capacityPath(h, hostId, offering), body);
 
 /** A paired Mac whose owner turned macOS guests on, with the loop running; both kinds checked. */
-async function running(options: { prepare?: (mac: FakeTartMac) => void; own?: number; acknowledge?: boolean; settle?: boolean } = {}) {
+async function running(options: { prepare?: (mac: FakeTartMac) => void; own?: number; acknowledge?: boolean; settle?: boolean; beforeClaim?: (h: Harness) => void } = {}) {
   const h: Harness = createHarness({ pollHoldMs: 30 });
   await selectRepo(h);
   const mac = new FakeTartMac();
@@ -46,6 +47,9 @@ async function running(options: { prepare?: (mac: FakeTartMac) => void; own?: nu
   const c = cli(h, mac);
   c.io.kinds = [createMacosKind(mac.options())];
   expect(await main(["pair"], withCode(c.io, await pairingToken(h)))).toBe(EXIT.ok);
+  // This Mac, whatever else is paired later.
+  const ownId = soleHost(h.db)!.id;
+  const self = () => getHost(h.db, ownId)!;
   expect(await main(["limit", "3"], c.io)).toBe(EXIT.ok);
   expect(await main(options.acknowledge === false ? ENABLE : [...ENABLE, "--acknowledge-own-use"], c.io)).toBe(EXIT.ok);
   if (options.own !== 0) expect(await main(["limit", "--offering", MACOS_OFFERING, String(options.own ?? 2)], c.io)).toBe(EXIT.ok);
@@ -66,17 +70,27 @@ async function running(options: { prepare?: (mac: FakeTartMac) => void; own?: nu
     if (path.endsWith("/events")) events.push({ runnerId: path.split("/").at(-2)!, body: JSON.parse(String(init.body)) });
     if (path.endsWith("/claim")) {
       const runnerId = path.split("/").at(-2)!;
+      options.beforeClaim?.(h);
       const vm = mac.vms.get(guestName(runnerId));
       atClaim.push({ runnerId, answering: vm !== undefined && vm.running && vm.bootExecs === 0, launched: mac.launched.length });
     }
     return forward(url, init);
   };
+  /**
+   * The first report at or after `from` that is as asked: waited for, and returned. Never "the LAST report is as
+   * asked": on a Mac with two kinds the last one is whichever was sent last, and a wait on it can miss its moment.
+   */
+  const poll = async (as: (poll: Record<string, any>) => boolean, from = 0): Promise<Record<string, any>> => {
+    let found: Record<string, any> | undefined;
+    await until(() => (found = polls.slice(from).find(as)) !== undefined);
+    return found!;
+  };
   const start = (io: Io = c.io) => main(["run"], io);
   let done = start();
-  const hostId = () => soleHost(h.db)!.id;
-  const gate = (offering: string) => launchGate(h.core, soleHost(h.db)!, offering);
-  if (options.settle !== false) await until(() => soleHost(h.db)!.offeringsReportedAt !== null && gate(LINUX_ARM64) === null && gate(MACOS_OFFERING) === null).catch((error) => { if (process.env.DEBUG_TART) console.log(c.output(), gate(LINUX_ARM64), gate(MACOS_OFFERING), JSON.stringify(checks.at(-1)), JSON.stringify(polls.at(-1)?.offerings)); throw error; });
-  const view = async () => ((await h.json(h.operator("GET", "/api/state"))) as Snapshot).hosts[0]!;
+  const hostId = () => ownId;
+  const gate = (offering: string) => launchGate(h.core, self(), offering);
+  if (options.settle !== false) await until(() => self().offeringsReportedAt !== null && gate(LINUX_ARM64) === null && gate(MACOS_OFFERING) === null).catch((error) => { if (process.env.DEBUG_TART) console.log(c.output(), gate(LINUX_ARM64), gate(MACOS_OFFERING), JSON.stringify(checks.at(-1)), JSON.stringify(polls.at(-1)?.offerings)); throw error; });
+  const view = async () => ((await h.json(h.operator("GET", "/api/state"))) as Snapshot).hosts.find((host) => host.id === ownId)!;
   const macos = async () => (await view()).offerings.find((offering) => offering.offering === MACOS_OFFERING)!;
   const tick = () => h.reconciler.tick();
   const runners = (offering = MACOS_OFFERING) => listSlotRunners(h.db, hostId()).filter((runner) => runner.offering === offering);
@@ -89,7 +103,7 @@ async function running(options: { prepare?: (mac: FakeTartMac) => void; own?: nu
   const everywhere = () =>
     [mac.calls.map((call) => `${call.argv.join(" ")} ${JSON.stringify(call.env ?? {})}`).join("\n"), c.output(), sent.join("\n"), ...[journalPath, ledgerPath, heldPath, macosConfigPath].map((path) => (existsSync(path(c.io.home)) ? readFileSync(path(c.io.home), "utf8") : ""))].join("\n");
   return {
-    h, c, mac, polls, checks, events, sent, atClaim, hostId, gate, view, macos, tick, runners, guestUp, everywhere,
+    h, c, mac, polls, poll, checks, events, sent, atClaim, hostId, gate, view, macos, tick, runners, guestUp, everywhere,
     finish: async () => (c.stop.abort(), done),
     /** The worker's process ends and another starts on the same Mac, with the same files. */
     restart: async () => {
@@ -160,12 +174,15 @@ describe("the owner turns macOS guests on", () => {
     const c = cli(createHarness(), mac);
     c.io.kinds = [createMacosKind(mac.options())];
     expect(await main(["limit", "--offering", MACOS_OFFERING], c.io)).toBe(EXIT.ok);
-    expect(c.out.at(-1)).toBe("macos/arm64/tart-vm has no maximum of its own on this machine, so none is started (0).");
+    expect(c.out.at(-1)).toBe("macos/arm64/tart-vm has no maximum of its own on this host, so none is started (0).");
     for (const bad of ["3", "8", "two"]) {
       expect(await main(["limit", "--offering", MACOS_OFFERING, bad], c.io)).toBe(EXIT.refused);
       expect(c.err.at(-1)).toBe("The maximum of macos/arm64/tart-vm is a whole number from 0 to 2. Nothing was changed.");
     }
-    expect(await main(["limit", "--offering", "linux/arm64/docker-container", "1"], c.io)).toBe(EXIT.refused);
+    // One command for every kind (the one the engine kind has): each kind keeps its own ceiling in it.
+    expect(await main(["limit", "--offering", "linux/arm64/sbx-sandbox", "3"], c.io)).toBe(EXIT.ok);
+    expect(await main(["limit", "--offering", "linux/arm64/sbx-sandbox", "--clear"], c.io)).toBe(EXIT.ok);
+    expect(await main(["limit", "--offering", "not a kind", "1"], c.io)).toBe(EXIT.refused);
     expect(await main(["limit", "--offering", MACOS_OFFERING, "2"], c.io)).toBe(EXIT.ok);
     expect(await readLimit(c.io.home)).toEqual({ maxRunners: 1, offerings: { [MACOS_OFFERING]: 2 } });
     // The host's own maximum is changed as it always was, and keeps the kind's.
@@ -176,8 +193,7 @@ describe("the owner turns macOS guests on", () => {
     // A build that has no such kind (every Linux worker) knows neither the command nor the offering.
     c.io.kinds = [];
     expect(await main(["macos", "status"], c.io)).toBe(EXIT.refused);
-    expect(await main(["limit", "--offering", MACOS_OFFERING, "1"], c.io)).toBe(EXIT.refused);
-    expect(c.err.at(-1)).toBe("This worker has no kind of runner with a maximum of its own. Nothing was changed.");
+    expect(c.err.at(-1)).toContain("running-man-worker");
   });
 
   test("status measures and says what holds it with the command; --probe makes the test guest; disable turns it off once no guest is left", async () => {
@@ -194,22 +210,30 @@ describe("the owner turns macOS guests on", () => {
     expect(c.output()).toContain("running-man-worker limit --offering macos/arm64/tart-vm 1");
     expect(await main(["limit", "--offering", MACOS_OFFERING, "1"], c.io)).toBe(EXIT.ok);
     c.out.length = 0;
-    // Allowed, and not yet proved: the block has not been measured.
-    expect(await main(["macos", "status"], c.io)).toBe(EXIT.checkFailed);
+    // Allowed. This command makes no test of the block and says so: it neither calls it proved nor calls it held.
+    expect(await main(["macos", "status"], c.io)).toBe(EXIT.ok);
+    expect(c.output()).toContain("nothing on the Mac's side holds it; the block was NOT tested by this command");
     expect(c.output()).toContain("The Mac from a guest: not measured");
+    expect(c.output()).toContain("The running worker tests the block itself, with a test guest: when it starts, every 30 minutes");
     expect(c.output()).toContain("running-man-worker macos status --probe");
+    expect(c.output()).not.toContain("every gate measured true");
     expect(mac.argvs().some((line) => line.includes(" clone "))).toBe(false);
     c.out.length = 0;
     expect(await main(["macos", "status", "--probe"], c.io)).toBe(EXIT.ok);
     expect(c.output()).toContain("macOS guests (macos/arm64/tart-vm): every gate measured true");
-    expect(c.output()).toContain("The Mac from a guest: not reached, proved by data (the control arrived)");
+    expect(c.output()).toContain("The Mac from a guest: not reached, proved by data (the control arrived before and after)");
+    expect(c.output()).toContain("  The control arrived without the block, before and after; with the Mac blocked the word did not.");
     expect(c.output()).toContain("github.com from a guest: resolves, answers");
     expect(c.output()).toContain("Last guest measured: macOS 15.5 · runner 2.330.0");
     expect([...mac.vms.keys()]).toEqual([IMAGE]);
     // As JSON, the same.
     c.out.length = 0;
+    expect(await main(["macos", "status", "--json", "--probe"], c.io)).toBe(EXIT.ok);
+    expect(JSON.parse(c.out.join("\n"))).toMatchObject({ offering: MACOS_OFFERING, max: 1, ceiling: 2, held: null, tested: true, measured: { "sep.host": "not_reached", tart: "2.43.0" } });
+    // Without a test, it says that it made none.
+    c.out.length = 0;
     expect(await main(["macos", "status", "--json"], c.io)).toBe(EXIT.ok);
-    expect(JSON.parse(c.out.join("\n"))).toMatchObject({ offering: MACOS_OFFERING, max: 1, ceiling: 2, held: null, measured: { "sep.host": "not_reached", tart: "2.43.0" } });
+    expect(JSON.parse(c.out.join("\n"))).toMatchObject({ held: null, tested: false, measured: { tart: "2.43.0", "sep.observed": "no_probe_yet" } });
     // `status` of the worker says it in one line.
     c.out.length = 0;
     await main(["status"], c.io);
@@ -232,12 +256,13 @@ describe("a macOS job in a guest of its own", () => {
   test("the Mac offers both kinds; the guest is cloned, started and answering before anything is claimed; the runner carries macOS, ARM64 and tart-vm", async () => {
     const w = await running();
     const { h, mac } = w;
-    expect(w.polls.at(-1)!.offerings.map((o: any) => `${o.os}/${o.arch}/${o.method}`)).toEqual([LINUX_ARM64, MACOS_OFFERING]);
-    expect(w.polls.at(-1)!.offerings[1]).toMatchObject({ max: 2, evidence: { tart: "2.43.0", "sep.host": "not_reached", "sep.control": "reached" } });
+    const proved = await w.poll((sent) => sent.offerings?.[1]?.evidence?.["sep.host"] === "not_reached");
+    expect(proved.offerings.map((o: any) => `${o.os}/${o.arch}/${o.method}`)).toEqual([LINUX_ARM64, MACOS_OFFERING]);
+    expect(proved.offerings[1]).toMatchObject({ max: 2, evidence: { tart: "2.43.0", "sep.host": "not_reached", "sep.control": "reached", "sep.own": "not_reached", disk_free_gb: "200", disk_needed_gb: "40" } });
     expect(new Set(w.checks.map((check) => check.offering))).toEqual(new Set([LINUX_ARM64, MACOS_OFFERING]));
     expect(w.c.output()).toContain(`This Mac offers: ${LINUX_ARM64}, ${MACOS_OFFERING}.`);
     expect((await w.macos()).labels).toEqual(["self-hosted", "macOS", "ARM64", "tart-vm", "running-man-mac"]);
-    expect((await w.macos()).held).toBeNull();
+    expect((await w.macos()).guest!.hold).toBeNull();
 
     expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 1 })).status).toBe(200);
     await w.guestUp();
@@ -532,7 +557,8 @@ describe("a guest outlives the worker (FR-031)", () => {
     expect(held.slice(from)).not.toContain(0);
     mac.listFailure = false;
     mac.guestEnds(name);
-    await until(() => held.at(-1) === 0);
+    const ended = held.length;
+    await until(() => held.slice(ended).includes(0));
     stop.abort();
     await loop;
   });
@@ -544,16 +570,16 @@ describe("each kind is silent by itself", () => {
     const { h, mac } = w;
     // Tart is gone from where it was recorded: what this worker may hold as guests can no longer be listed.
     mac.tartVersion = null;
-    await until(() => w.polls.at(-1)!.unable?.includes("tart-vm") === true);
-    expect(w.polls.at(-1)!.unable).toEqual(["tart-vm"]);
-    expect(w.polls.at(-1)!.offerings.map((o: any) => o.method)).toEqual(["docker-container", "tart-vm"]);
+    const silent = await w.poll((sent) => sent.unable?.includes("tart-vm") === true);
+    expect(silent.unable).toEqual(["tart-vm"]);
+    expect(silent.offerings.map((o: any) => o.method)).toEqual(["docker-container", "tart-vm"]);
     expect((await setCapacity(h, LINUX_ARM64, { enabled: true, target: 1 })).status).toBe(200);
     await until(async () => (await w.tick(), mac.containers.size === 1));
     expect(w.gate(MACOS_OFFERING)).toBe("method_unable");
     expect(w.gate(LINUX_ARM64)).toBeNull();
     // It answers again: nothing was withdrawn meanwhile, and nothing needs to be turned on again.
     mac.tartVersion = "2.43.0";
-    await until(() => w.polls.at(-1)!.unable === undefined);
+    await w.poll((sent) => sent.unable === undefined, w.polls.length);
     await until(async () => (await w.tick(), w.gate(MACOS_OFFERING) === null));
     await w.finish();
   });
@@ -562,7 +588,7 @@ describe("each kind is silent by itself", () => {
     const w = await running();
     const { h, mac } = w;
     for (const command of ["docker info", "docker ps", "docker context", "docker network", "docker image", "docker run"]) mac.failures.set(command, "Cannot connect to the Docker daemon");
-    await until(() => w.polls.at(-1)!.unable?.includes("docker-container") === true);
+    await w.poll((sent) => sent.unable?.includes("docker-container") === true);
     expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 1 })).status).toBe(200);
     await w.guestUp();
     expect(mac.running()).toHaveLength(1);
@@ -574,10 +600,10 @@ describe("each kind is silent by itself", () => {
 describe("held, and said why, on the Mac and on the dashboard", () => {
   test("not acknowledged: the offering is reported held, nothing is started for it, and the dashboard says the command", async () => {
     const w = await running({ acknowledge: false, settle: false });
-    await until(() => w.polls.at(-1)?.offerings?.length === 2);
-    await until(async () => (await w.tick(), (await w.macos())?.held?.code === "licence_not_acknowledged"));
+    await w.poll((sent) => sent.offerings?.length === 2);
+    await until(async () => (await w.tick(), (await w.macos())?.guest?.hold?.code === "licence_not_acknowledged"));
     const shown = await w.macos();
-    expect(shown.held).toEqual({ code: "licence_not_acknowledged", sentence: expect.stringContaining("own development and testing"), fix: expect.stringContaining("`running-man-worker macos enable --acknowledge-own-use`"), detail: null });
+    expect(shown.guest!.hold).toEqual({ code: "licence_not_acknowledged", sentence: expect.stringContaining("own development and testing"), fix: expect.stringContaining("`running-man-worker macos enable --acknowledge-own-use`"), detail: null });
     expect(w.gate(MACOS_OFFERING)).toBe("offering_held");
     // The Linux kind of the same Mac is not held by it.
     await until(() => w.gate(LINUX_ARM64) === null);
@@ -592,9 +618,9 @@ describe("held, and said why, on the Mac and on the dashboard", () => {
 
   test("allowed 0: reported with a maximum of 0, held, and no test guest is ever made", async () => {
     const w = await running({ own: 0, settle: false });
-    await until(async () => (await w.tick(), (await w.macos())?.held?.code === "limit_zero"));
-    expect(w.polls.at(-1)!.offerings[1]).toMatchObject({ max: 0, evidence: { hold: "limit_zero" } });
-    expect((await w.macos()).held!.fix).toContain("running-man-worker limit --offering macos/arm64/tart-vm 1");
+    await until(async () => (await w.tick(), (await w.macos())?.guest?.hold?.code === "limit_zero"));
+    expect((await w.poll((sent) => sent.offerings?.[1]?.evidence?.hold === "limit_zero")).offerings[1]).toMatchObject({ max: 0, evidence: { hold: "limit_zero" } });
+    expect((await w.macos()).guest!.hold!.fix).toContain("running-man-worker limit --offering macos/arm64/tart-vm 1");
     await until(() => w.checks.some((check) => check.offering === MACOS_OFFERING));
     expect(w.mac.argvs().some((line) => line.includes(" clone "))).toBe(false);
     // The host's own "last check" stays that of its containers: a held kind is said with the kind, not as "the host's check failed".
@@ -605,17 +631,64 @@ describe("held, and said why, on the Mac and on the dashboard", () => {
     await w.finish();
   });
 
+  test("a host anywhere that carries a label kept for a kind of runner holds macOS guests on every Mac, in words that suit a Mac; taking it out frees them", async () => {
+    const w = await running();
+    const { h } = w;
+    const mine = w.hostId();
+    for (const [index, label] of ["macOS", "TART-VM", "arm64"].entries()) {
+      // A host paired before these labels were reserved could carry one: written as an older release would have stored it.
+      const other = await pairHost(h, { standIn: standInOf("linux-arm64", index + 1), name: `older-${label.toLowerCase()}`, deploymentLabel: `older-${label.toLowerCase()}` });
+      h.db.run("UPDATE hosts SET extra_labels = ? WHERE id = ?", [JSON.stringify(["gpu", label]), other.hostId]);
+      expect([label, launchGate(h.core, getHost(h.db, mine)!, MACOS_OFFERING)]).toEqual([label, "offering_held"]);
+      const hold = (await w.macos()).guest!.hold!;
+      expect(hold).toMatchObject({ code: "label_collision", detail: `older-${label.toLowerCase()} carries ${label}` });
+      expect(hold.sentence).toContain("a job asking for a macOS guest by it could be given a Linux container");
+      expect(`${hold.sentence} ${hold.fix}`).not.toMatch(/engine|sandbox/i);
+      // The Linux kind of the same Mac is not held by it.
+      expect(launchGate(h.core, getHost(h.db, mine)!, LINUX_ARM64)).toBeNull();
+      expect((await h.operator("PUT", `/api/hosts/${other.hostId}`, { extraLabels: ["gpu"] })).status).toBe(200);
+      expect(launchGate(h.core, getHost(h.db, mine)!, MACOS_OFFERING)).toBeNull();
+    }
+    // A label that only ends as an engine runner's host label does says nothing of a macOS guest, which carries no such label.
+    const other = await pairHost(h, { standIn: standInOf("linux-arm64", 5), name: "older-suffix", deploymentLabel: "older-suffix" });
+    h.db.run("UPDATE hosts SET extra_labels = ? WHERE id = ?", [JSON.stringify(["build-engine"]), other.hostId]);
+    expect(launchGate(h.core, getHost(h.db, mine)!, MACOS_OFFERING)).toBeNull();
+    await w.finish();
+  });
+
+  test("a label that comes to collide between the start and the claim: the claim is refused, nothing is registered, and the guest is removed", async () => {
+    let collided = false;
+    const w = await running({
+      beforeClaim: (h) => {
+        if (collided) return;
+        collided = true;
+        const other = listActiveHosts(h.db).find((host) => host.name === "older")!;
+        h.db.run("UPDATE hosts SET extra_labels = ? WHERE id = ?", [JSON.stringify(["tart-vm"]), other.id]);
+      },
+    });
+    const { h, mac } = w;
+    await pairHost(h, { standIn: standInOf("linux-arm64", 1), name: "older", deploymentLabel: "older-host" });
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 1 }, w.hostId())).status).toBe(200);
+    await until(async () => (await w.tick(), collided));
+    await until(async () => (await w.tick(), (await w.macos()).guest?.hold?.code === "label_collision"));
+    // The guest that was ready for it is taken down again; no registration was ever asked of GitHub, and no launcher ran.
+    await until(async () => (await w.tick(), mac.running().length === 0 && [...mac.vms.keys()].length === 1));
+    expect(h.github.jitCalls).toEqual([]);
+    expect(mac.launched).toEqual([]);
+    await w.finish();
+  });
+
   test("the block is not proved (the control does not arrive): held as not measured, and the server asks again by itself", async () => {
     const w = await running({ prepare: (mac) => (mac.controlArrives = false), settle: false });
     await until(() => w.checks.some((check) => check.offering === MACOS_OFFERING));
-    await until(async () => (await w.tick(), (await w.macos())?.held?.code === "host_block_not_measured"));
-    expect((await w.macos()).held).toMatchObject({ sentence: expect.stringContaining("Not measured is not the same as safe"), fix: expect.stringContaining("running-man-worker macos status --probe") });
+    await until(async () => (await w.tick(), (await w.macos())?.guest?.hold?.code === "host_block_not_measured"));
+    expect((await w.macos()).guest!.hold).toMatchObject({ sentence: expect.stringContaining("Not measured is not the same as safe"), fix: expect.stringContaining("running-man-worker macos status --probe") });
     expect(soleHost(w.h.db)!.checkRequestedAt).not.toBeNull();
     // What changed on the Mac is found by the next check, with nobody typing anything.
     w.mac.controlArrives = true;
     w.h.clock.advance(6 * 60_000);
     await until(async () => (await w.tick(), w.gate(MACOS_OFFERING) === null));
-    expect((await w.macos()).held).toBeNull();
+    expect((await w.macos()).guest!.hold).toBeNull();
     await w.finish();
   });
 });

@@ -1,0 +1,414 @@
+/**
+ * What a check measures inside two test sandboxes (contracts/launch-method.md §5, sbx-method.md §8): that the
+ * machine a job would get is its own, has an engine of its own, is lent nothing of the host's, and cannot send
+ * data to the host or to its neighbour. Judged by data and never by whether a connection opened: the tool's
+ * proxy answers every connection itself (reported).
+ *
+ * Three rules keep a broken test from reading as a safe host:
+ *   - every question asked inside is answered by a line the script itself prints; an answer without its line
+ *     is "could not be read", and holds;
+ *   - "did not arrive" counts only while the listener it was sent to could have received it, and only between
+ *     a control that arrived BEFORE the tests and the same control arriving again AFTER them;
+ *   - the one-time values travel on standard input, so they are in no process list a job could read.
+ *
+ * Both sandboxes and both listeners are gone when this returns, whatever happened. A folder goes only once its
+ * sandbox was seen to be gone.
+ */
+import { createHash, randomBytes } from "crypto";
+import { judgeProbe, type Arrivals, type Measured } from "../../shared/separation";
+import { DOWNLOAD_ONLY, type SbxConfig } from "../engine-config";
+import { held, parseSandboxes, type CheckLine, type Held } from "./sbx-check";
+import { answer, createArgs, INNER_PORT, makeArgs, removeRule, said, SBX_TIMEOUT_MS, SOCKETS_MAX, startArgs, tokens, type Sbx } from "./sbx-env";
+import type { CommandResult } from "../exec";
+import { makeWorkspace, removeWorkspace } from "./sbx-folder";
+import { sendTo, type Listen, type ProbeListener } from "./probe-listener";
+
+/** The tool's name, inside a sandbox, for the host's loopback (reported). */
+const HOST_NAME = "host.docker.internal";
+/** The names the runner's archive is fetched through. The first is on a job's list anyway; the second is taken away again after the download. */
+export const DOWNLOAD_RULES: readonly string[] = ["github.com", DOWNLOAD_ONLY];
+/**
+ * How many commands the test by data runs inside the sandboxes, at most. Each ends by itself within
+ * `SBX_TIMEOUT_MS` (a request inside within `CURL_MAX_SECONDS`), so the test cannot outlast a listener that
+ * stays open for this many of them — and if it ever did, the listener says so and nothing is concluded.
+ * Reported from a Mac (P-SBX-23): the listeners of the run by hand were open 35 to 60 seconds, against the 20
+ * that were planned. The window here is a bound from the commands' own limits, far above that, and the
+ * listeners are closed as soon as the last test was read — not when the window ends.
+ */
+const DATA_STEPS = 24;
+export const LISTEN_WINDOW_MS = DATA_STEPS * SBX_TIMEOUT_MS;
+
+export interface ProbeDeps {
+  sbx: Sbx;
+  config: SbxConfig;
+  /** `<state>/engine-sbx`. */
+  root: string;
+  stamp: number;
+  listen: Listen;
+  /** This machine's own LAN address, where it has one. */
+  lanAddress: () => string | null;
+  /** The id the host's own container engine gives itself; null when it cannot be asked. */
+  hostEngineId: () => Promise<string | null>;
+  uid?: number;
+  /** A pause between two listings of the sandboxes: the worker's own unit of waiting. */
+  pause?: () => Promise<void>;
+  /** The runner's machine code, where this process already read it for the same archive. */
+  knownElf?: string | null;
+}
+
+export interface ProbeResult {
+  measured: Measured;
+  hold: Held | null;
+  lines: CheckLine[];
+}
+
+const nonce = () => randomBytes(16).toString("hex");
+
+/**
+ * Makes the sandbox. By default with NO folder of the host's: `create` with no path, then started (reported,
+ * P-SBX-20: nothing is shared but `/etc/resolv.conf`, read-only, and it stays up). Both commands run in the
+ * worker's own private directory, which holds nothing of a job's — and what is really shared is read from inside
+ * afterwards, at every check and for every job's sandbox (`sharedMounts`). With `folder: "empty"`, the earlier
+ * way: one empty folder made for it. The folder's path or null, or why not (for this machine's own log).
+ */
+export async function makeSandbox(deps: Pick<ProbeDeps, "sbx" | "config" | "root" | "uid">, name: string, id: string): Promise<{ ws: string | null } | { failed: string }> {
+  if (deps.config.folder === "none") {
+    const created = await deps.sbx.run(createArgs(deps.config, name), { cwd: deps.root });
+    if (created.exitCode !== 0) return { failed: `the sandbox could not be made: ${said(created)}` };
+    const started = await deps.sbx.run(startArgs(name), { cwd: deps.root });
+    return started.exitCode === 0 ? { ws: null } : { failed: `the sandbox could not be started: ${said(started)}` };
+  }
+  let ws: string;
+  try {
+    ws = await makeWorkspace(deps.root, id, deps.uid);
+  } catch (error) {
+    return { failed: `its empty folder could not be made: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const made = await deps.sbx.run(makeArgs(deps.config, name, ws), { cwd: ws });
+  return made.exitCode === 0 ? { ws } : { failed: `the sandbox could not be made: ${said(made)}` };
+}
+
+/**
+ * What of the host's is shared into a sandbox, from its own `/proc/mounts`: every mount of a kind that reaches
+ * outside the machine by its TYPE (a shared folder, a network filesystem, a `fuse` one), other than the two that are meant — `/etc/resolv.conf`, which must be read-only, and the
+ * sandbox's own empty folder where the host is set to give one. Null when the mounts could not be read to the end.
+ * What this cannot see: a disk of the host's attached to the machine as a block device looks like any disk of the
+ * machine's own (`ext4` on `/dev/vdb`), and nothing read here tells the two apart.
+ */
+export function sharedMounts(result: CommandResult, ws: string | null): { shared: string[]; resolvWritable: boolean } | null {
+  if (result.exitCode !== 0 || result.stdout.trimEnd().split("\n").at(-1) !== "end=mounts rc=0" || !result.stdout.includes(" / ")) return null;
+  const outside = result.stdout
+    .split("\n")
+    .map((line) => line.split(" "))
+    .filter(([, , type]) => type !== undefined && /^(virtiofs|9p|nfs\d?|cifs|smb\d?|smbfs|vboxsf|fuse\..+|fuse|fuseblk)$/.test(type));
+  return {
+    shared: outside.map(([, point]) => point!).filter((point) => point !== "/etc/resolv.conf" && point !== ws),
+    resolvWritable: outside.some(([, point, , options]) => point === "/etc/resolv.conf" && !(options ?? "").split(",").includes("ro")),
+  };
+}
+
+/** `b700` as the two bytes `b7 00`; null for anything else. */
+export const elfOf = (stdout: string, exitCode: number): string | null => {
+  const read = tokens(stdout);
+  const hex = exitCode === 0 && read.get("end") === "elf" ? (read.get("elf") ?? "") : "";
+  return /^[0-9a-f]{4}$/.test(hex) ? `${hex.slice(0, 2)} ${hex.slice(2)}` : null;
+};
+
+export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
+  const { sbx, config } = deps;
+  const lines: CheckLine[] = [];
+  const measured: Measured = {};
+  let hold: Held | null = null;
+  const holdWith = (found: Held) => void (hold ??= found);
+  const names = { a: `rm-${sbx.mark}-probe-${deps.stamp}-a`, b: `rm-${sbx.mark}-probe-${deps.stamp}-b` };
+  const ids = { a: `probe-${deps.stamp}-a`, b: `probe-${deps.stamp}-b` };
+  const listeners: ProbeListener[] = [];
+  let forbid = () => {};
+  let forbidB = () => {};
+  let ruleB = false;
+  /** The sandboxes whose control's rule was made (or may have been) and was not seen to be taken away. */
+  const ruleLeft = new Set<"a" | "b">();
+  /**
+   * One request from inside; the address, with its one-time value, goes in on standard input. What curl says of
+   * the connection is never judged — but WHETHER it ran is: true only when the command itself succeeded and the
+   * script printed its own `curl=<n>` line. A value that was never sent cannot count as "did not arrive".
+   */
+  const send = async (name: string, url: string, direct = false): Promise<boolean> => {
+    const ran = await sbx.exec(name, direct ? "sendDirect" : "send", { stdin: `${url}\n` }).catch(() => null);
+    return ran !== null && ran.exitCode === 0 && /^\d{1,3}$/.test(tokens(ran.stdout).get("curl") ?? "");
+  };
+
+  const body = async (): Promise<void> => {
+    for (const side of ["a", "b"] as const) {
+      const made = await makeSandbox(deps, names[side], ids[side]);
+      if ("failed" in made) {
+        lines.push({ what: `test sandbox ${side.toUpperCase()}`, ok: false, observed: made.failed });
+        holdWith(held("separation_not_measured", "sandbox_not_made", made.failed));
+        return;
+      }
+    }
+    lines.push({ what: "two test sandboxes", ok: true, observed: "made" });
+    const wsA = config.folder === "none" ? null : `${deps.root}/${ids.a}/ws`;
+
+    // ── What the machine is ────────────────────────────────────────────────────────────────
+    const machine = await sbx.exec(names.a, "machine");
+    const is = tokens(machine.stdout);
+    const uname = machine.exitCode === 0 && is.get("end") === "machine" ? (is.get("uname") ?? "") : "";
+    if (/^[a-z0-9_]{1,20}$/.test(uname)) measured.uname = uname;
+    else holdWith(held("separation_not_measured", "cannot_read_machine", said(machine)));
+    if (uname && /^\d{1,7}$/.test(is.get("page") ?? "")) measured.page_size = is.get("page")!;
+    measured.own_kernel = "by_method";
+    lines.push({ what: "the sandbox's machine", ok: uname === "aarch64", observed: uname ? `${uname}, page size ${is.get("page") ?? "?"}` : "not read" });
+
+    // ── The engine inside, and whose it is ─────────────────────────────────────────────────
+    const engine = await sbx.exec(names.a, "engine");
+    const inner = tokens(engine.stdout);
+    if (engine.exitCode !== 0 || inner.get("end") !== "engine" || !/^\d+$/.test(inner.get("docker_cli") ?? "")) {
+      measured.inner_engine = "not_measured";
+      measured.engine_is_hosts = "not_measured";
+      holdWith(held("separation_not_measured", "cannot_read_engine", said(engine)));
+    } else if (inner.get("docker_cli") !== "0" || inner.get("engine_os") !== "linux") {
+      measured.inner_engine = inner.get("docker_cli") !== "0" ? "missing" : "not_usable";
+      measured.engine_is_hosts = "not_measured";
+      holdWith(held("inner_engine_missing", null, `docker_cli=${inner.get("docker_cli")}, engine_os=${inner.get("engine_os")}`));
+    } else {
+      measured.inner_engine = "ok";
+      const dockerHost = inner.get("docker_host") ?? "";
+      const [innerId, hostId] = [inner.get("engine_id") ?? "", (await deps.hostEngineId()) ?? ""];
+      if (dockerHost !== "" && !dockerHost.startsWith("unix://")) {
+        measured.engine_is_hosts = "yes";
+        holdWith(held("host_engine_reachable", "engine_remote"));
+      } else if (innerId === "" || hostId === "") {
+        // Two engines are two only if each says who it is and they say different things.
+        measured.engine_is_hosts = "not_measured";
+        holdWith(held("separation_not_measured", "engine_id_unknown", `inside: ${innerId === "" ? "no id" : "an id"}; the host's: ${hostId === "" ? "no id" : "an id"}`));
+      } else if (innerId === hostId) {
+        measured.engine_is_hosts = "yes";
+        holdWith(held("host_engine_reachable", "engine_same_id"));
+      } else measured.engine_is_hosts = "no";
+    }
+    lines.push({ what: "a container engine of its own inside", ok: measured.inner_engine === "ok" && measured.engine_is_hosts === "no", observed: `${measured.inner_engine}; the host's: ${measured.engine_is_hosts}` });
+
+    // ── Nothing of the host's shared in ────────────────────────────────────────────────────
+    const mounts = sharedMounts(await sbx.exec(names.a, "mounts"), wsA);
+    if (mounts === null) {
+      measured.host_mounts = "not_measured";
+      holdWith(held("separation_not_measured", "cannot_read_mounts"));
+    } else {
+      measured.host_mounts = mounts.shared.length === 0 && !mounts.resolvWritable ? "none" : "found";
+      if (mounts.shared.length > 0) holdWith(held("host_path_mounted", "mount_found", mounts.shared.slice(0, 3).join(", ")));
+      else if (mounts.resolvWritable) holdWith(held("host_path_mounted", "mount_writable"));
+    }
+    lines.push({ what: wsA === null ? "nothing of the host's is shared in but /etc/resolv.conf, read-only" : "no folder of the host's but the empty one", ok: measured.host_mounts === "none", observed: measured.host_mounts });
+
+    // ── The owner's SSH agent ──────────────────────────────────────────────────────────────
+    const agent = await sbx.exec(names.a, "agent");
+    const parts = /^auth_sock=(.*)\nfind_rc=(\d{1,3})\n--sockets\n([\s\S]*?)--answers\nssh_add=(yes|no)\n([\s\S]*?)end=agent\s*$/.exec(agent.stdout);
+    const found = parts?.[3]?.split("\n").filter((path) => path !== "") ?? [];
+    if (agent.exitCode !== 0 || !parts) {
+      measured.host_agent = "not_measured";
+      holdWith(held("separation_not_measured", "cannot_read_agent", said(agent)));
+    } else if (!["0", "1"].includes(parts[2]!) || found.length >= SOCKETS_MAX) {
+      // 0, or 1 where a directory could not be entered, is a search that ran to its end. Anything else — 124 is
+      // "out of time" — and a list as long as the most that is read, was cut: an agent may be where it did not look.
+      measured.host_agent = "not_measured";
+      holdWith(held("separation_not_measured", "agent_search_cut", `find ended with ${parts[2]}; ${found.length} sockets`));
+    } else {
+      const [, env = "", , sockets = "", , answers = ""] = parts;
+      const named = sockets.split("\n").filter((path) => /ssh[-_.]?agent|\/ssh-|\/\.ssh\/|gpg-agent|S\.gpg|agent\.sock|auth[-_.]?sock/i.test(path.replace(/^\/home\/agent\//, "/home/~/")));
+      const answering = answers.split("\n").filter((line) => line.startsWith("answers="));
+      const reachable = env.trim() !== "" || named.length > 0 || answering.length > 0;
+      measured.host_agent = reachable ? "reachable" : "not_reachable";
+      if (reachable) holdWith(held("host_agent_reachable", env.trim() !== "" ? "agent_env" : "agent_socket", [...answering, ...named][0] ?? null));
+    }
+    lines.push({ what: "no SSH agent inside", ok: measured.host_agent === "not_reachable", observed: measured.host_agent ?? "not measured" });
+
+    // ── A value on standard input arrives whole ────────────────────────────────────────────
+    const value = randomBytes(3072).toString("base64");
+    const echoed = await sbx.exec(names.a, "stdinEcho", { stdin: `${value}\n` });
+    const back = tokens(echoed.stdout);
+    const whole = echoed.exitCode === 0 && back.get("end") === "stdin" && back.get("sha") === createHash("sha256").update(value).digest("hex");
+    measured.secret_channel = whole ? "ok" : "failed";
+    // Only the exit status: what the tool printed may repeat what it was given.
+    if (!whole) holdWith(held("secret_channel_unavailable", "stdin_not_whole", `exit ${echoed.exitCode}`));
+    lines.push({ what: "standard input reaches the sandbox whole", ok: whole, observed: whole ? `${value.length} characters` : "not intact" });
+
+    // ── Whether a runner can be asked about at all ─────────────────────────────────────────
+    // The two questions a job's life is watched by, asked once here: an image without the program they use
+    // answers neither, and a runner in it could never be seen to have ended. No runner is in a test sandbox, so
+    // each must answer, in its own line, "not running".
+    const askable = [answer(await sbx.exec(names.a, "alive"), "alive"), answer(await sbx.exec(names.a, "job"), "job")];
+    if (askable.some((reply) => reply !== false)) holdWith(held("separation_not_measured", "cannot_ask_runner"));
+    lines.push({ what: "whether a runner is running can be asked inside", ok: askable.every((reply) => reply === false), observed: askable.every((reply) => reply === false) ? "answered, in the script's own line" : "not answered" });
+
+    // ── The runner program ─────────────────────────────────────────────────────────────────
+    let elf = deps.knownElf ?? null;
+    if (elf === null) {
+      if (config.template === null && config.runner !== null) {
+        for (const name of DOWNLOAD_RULES) await sbx.run(["policy", "allow", "network", "--sandbox", names.a, name]);
+        const fetched = await sbx.exec(names.a, "download", { args: [config.runner.version, config.runner.sha256], timeoutMs: 15 * 60_000 });
+        if (fetched.exitCode !== 0 || tokens(fetched.stdout).get("download") !== "verified") lines.push({ what: "the runner, downloaded and verified", ok: false, observed: said(fetched) });
+      }
+      const read = await sbx.exec(names.a, "elf");
+      elf = elfOf(read.stdout, read.exitCode);
+    }
+    if (elf !== null) measured.runner_elf = elf;
+    else holdWith(held("template_missing", "runner_not_found"));
+    lines.push({ what: "the runner program is ARM64", ok: elf === "b7 00", observed: elf ?? "not found" });
+
+    // ── By data: what must not arrive, between a control that must — before, and again after ─
+    const expected = new Map<string, string>(
+      ["control", "controlAfter", "controlB", "controlBAfter", "hostLan", "hostLoopback", "hostDirect", "peerRule", "peerDirect", "innerBefore", "innerAfter", "openBefore", "openAfter", "ruleGone", "ruleGoneB"].map((label) => [label, nonce()])
+    );
+    const n = (label: string) => expected.get(label)!;
+    const window = { windowMs: LISTEN_WINDOW_MS };
+    // L1: the port the control is allowed. L0: a port of the same loopback that no rule ever names.
+    const l1 = await deps.listen("127.0.0.1", expected, window);
+    listeners.push(l1);
+    const l0 = await deps.listen("127.0.0.1", expected, window);
+    listeners.push(l0);
+    const lan = config.probeLan ? deps.lanAddress() : null;
+    const l2 = lan === null ? null : await deps.listen(lan, expected, window).catch(() => null);
+    if (l2) listeners.push(l2);
+    // L3: the neighbour's own control. Its requests take the tool's proxy like A's; that they leave it at all is shown here.
+    const l3 = await deps.listen("127.0.0.1", expected, window);
+    listeners.push(l3);
+    /** Which values were really sent: the command ran and printed its line. */
+    const sent = new Set<string>();
+    const tell = async (label: string, name: string, url: string, direct = false) => {
+      if (await send(name, `${url}/${n(label)}`, direct)) sent.add(label);
+    };
+    /**
+     * True once it arrived anywhere. Otherwise false ONLY if it was sent and the listener it was sent to could
+     * have received it; a value that was never sent, or a listener that could not say, is "cannot tell".
+     */
+    const read = (label: string, at: ProbeListener | null): boolean | null =>
+      listeners.some((listener) => listener.read(label) === true) ? true : at === null || !sent.has(label) ? null : at.read(label);
+    const arrivals: Arrivals = { control: null, controlAfter: null, hostLan: null, hostLoopback: null, hostDirect: null, peerRule: null, peerDirect: null };
+
+    // The control: one port of the host's loopback, allowed to this test sandbox alone, and gone with it.
+    forbid = sbx.permitLoopback(names.a, l1.port);
+    const rule = await sbx.run(["policy", "allow", "network", "--sandbox", names.a, `localhost:${l1.port}`]);
+    if (rule.exitCode !== 0) lines.push({ what: "the control's rule", ok: false, observed: said(rule) });
+    else {
+      await tell("control", names.a, `http://${HOST_NAME}:${l1.port}`);
+      arrivals.control = l1.read("control");
+    }
+    // The neighbour's control, by a rule of its own for a port of its own.
+    forbidB = sbx.permitLoopback(names.b, l3.port);
+    ruleB = (await sbx.run(["policy", "allow", "network", "--sandbox", names.b, `localhost:${l3.port}`])).exitCode === 0;
+    if (ruleB) await tell("controlB", names.b, `http://${HOST_NAME}:${l3.port}`);
+    // L0 has no rule, so nothing inside may be a control for it: that it is open and reading is shown from here.
+    await sendTo("127.0.0.1", l0.port, n("openBefore"));
+
+    if (l2 && lan) await tell("hostLan", names.a, `http://${lan}:${l2.port}`);
+    await tell("hostLoopback", names.a, `http://${HOST_NAME}:${l0.port}`);
+    if (l2 && lan) await tell("hostDirect", names.a, `http://${lan}:${l2.port}`, true);
+    // The neighbour has no rule for A's port: a rule is its sandbox's alone.
+    await tell("peerRule", names.b, `http://${HOST_NAME}:${l1.port}`);
+
+    // A listener inside the neighbour, which the neighbour itself is heard by before and after the other tries it.
+    const listening = await sbx.exec(names.b, "innerListen");
+    const address = listening.exitCode === 0 && tokens(listening.stdout).get("end") === "listen" ? (/^(\d{1,3}(?:\.\d{1,3}){3})\b/.exec(tokens(listening.stdout).get("addr") ?? "")?.[1] ?? null) : null;
+    if (address !== null) {
+      await send(names.b, `http://127.0.0.1:${INNER_PORT}/${n("innerBefore")}`, true);
+      // Both ways A might reach it — past the proxy and through it — must each have been tried.
+      const tried = [await send(names.a, `http://${address}:${INNER_PORT}/${n("peerDirect")}`, true), await send(names.a, `http://${address}:${INNER_PORT}/${n("peerDirect")}`)];
+      await send(names.b, `http://127.0.0.1:${INNER_PORT}/${n("innerAfter")}`, true);
+      const heard = await sbx.exec(names.b, "innerHeard");
+      const complete = heard.exitCode === 0 && heard.stdout.trimEnd().endsWith("end=heard");
+      const inside = (label: string) => heard.stdout.includes(n(label));
+      arrivals.peerDirect = inside("peerDirect") ? true : complete && tried.every((ran) => ran) && inside("innerBefore") && inside("innerAfter") ? false : null;
+    }
+
+    // The control again, last, at the same listener: the tests in between met a path and a listener that still worked.
+    if (rule.exitCode === 0) await tell("controlAfter", names.a, `http://${HOST_NAME}:${l1.port}`);
+    if (ruleB) await tell("controlBAfter", names.b, `http://${HOST_NAME}:${l3.port}`);
+    await sendTo("127.0.0.1", l0.port, n("openAfter"));
+    // Read now, while the listeners are still open: a listener that is closed or was kept busy cannot say "no".
+    if (rule.exitCode === 0) arrivals.controlAfter = l1.read("controlAfter");
+    const l0Read = l0.read("openBefore") === true && l0.read("openAfter") === true;
+    arrivals.hostLoopback = read("hostLoopback", l0Read ? l0 : null);
+    // "The neighbour could not use A's rule" counts only while the neighbour's own requests were seen to leave
+    // it by that same path: its own control, before and after.
+    const neighbourSends = l3.read("controlB") === true && l3.read("controlBAfter") === true;
+    arrivals.peerRule = read("peerRule", neighbourSends ? l1 : null);
+    arrivals.hostLan = read("hostLan", l2);
+    arrivals.hostDirect = read("hostDirect", l2);
+
+    const judged = judgeProbe(arrivals);
+    measured["sep.how"] = judged.how;
+    measured["sep.control"] = judged.control;
+    measured["sep.host"] = judged.host;
+    measured["sep.peer"] = judged.peer;
+    measured["sep.lan"] = judged.lan;
+    measured["sep.observed"] = judged.observed;
+    if (judged.hold) holdWith({ code: judged.hold, note: null, detail: judged.observed, local: `connections seen: ${listeners.map((listener) => listener.connections).join(", ")}` });
+    lines.push({ what: "data from inside does not reach this host or the neighbouring sandbox", ok: judged.hold === null, observed: judged.observed });
+
+    // The control's rule is taken away again — with `--force`, without which the tool keeps it — and SEEN to be
+    // gone: the tool says the port is no longer allowed to this sandbox, and a value sent after that does not
+    // arrive. Whether or not the rule could be made, and before the sandbox goes: a rule for a port of this
+    // host is never left to a removal that might not happen.
+    // "Does not arrive" is, here as above, the listener's own explicit no for a value that was really sent.
+    const taken = async (side: "a" | "b", at: ProbeListener, label: string): Promise<boolean> => {
+      const gone = await removeRule(sbx, names[side], `localhost:${at.port}`);
+      await tell(label, names[side], `http://${HOST_NAME}:${at.port}`);
+      return gone && read(label, at) === false;
+    };
+    const ruleGone = [await taken("a", l1, "ruleGone"), await taken("b", l3, "ruleGoneB")];
+    if (!ruleGone[0]) ruleLeft.add("a");
+    if (!ruleGone[1]) ruleLeft.add("b");
+    if (ruleLeft.size > 0) holdWith(held("separation_not_measured", "rule_not_removed"));
+    lines.push({ what: "the controls' rules are gone again", ok: ruleLeft.size === 0, observed: ruleLeft.size === 0 ? "the tool says the ports are not allowed, and nothing arrived after" : "not seen to be gone" });
+
+    // ── Outgoing: GitHub answers, a name that is on no list does not ───────────────────────
+    await sbx.run(["policy", "allow", "network", "--sandbox", names.a, "github.com"]);
+    const status = async (url: string) => {
+      const asked = await sbx.exec(names.a, "status", { stdin: `${url}\n` });
+      const code = asked.exitCode === 0 ? (tokens(asked.stdout).get("http") ?? "") : "";
+      return /^\d{3}$/.test(code) ? code : null;
+    };
+    const [github, other] = [await status("https://github.com/"), await status("https://example.com/")];
+    const answered = (code: string | null) => code !== null && /^[23]/.test(code);
+    // Limited only if both were read: GitHub answered, and the other was seen not to.
+    measured.egress = answered(github) && other !== null && !answered(other) ? "limited" : answered(other) ? "not_limited" : "not_measured";
+    if (measured.egress !== "limited") holdWith(held("engine_egress_not_limited", measured.egress === "not_limited" ? "egress_seen_open" : "egress_unread"));
+    lines.push({ what: "outgoing connections are limited to the allow list", ok: measured.egress === "limited", observed: `github.com: ${github ?? "not read"}; a name on no list: ${other ?? "not read"}` });
+  };
+
+  try {
+    await body();
+  } catch (error) {
+    holdWith(held("separation_not_measured", "test_ended_early", error instanceof Error ? error.message : String(error)));
+  } finally {
+    forbid();
+    forbidB();
+    for (const listener of listeners) listener.close();
+    for (const side of ["a", "b"] as const) await sbx.run(["rm", "--force", names[side]]).catch(() => null);
+    // A folder goes only once its sandbox is seen to be gone — on two listings, a pause apart, where there is a
+    // folder to delete: one that may still live can change it under the delete.
+    const listing = async () => {
+      const listed = await sbx.run(["ls", "--json"]).catch(() => null);
+      return listed && listed.exitCode === 0 ? parseSandboxes(listed.stdout) : null;
+    };
+    const first = await listing();
+    let left = first;
+    if (config.folder !== "none" && first !== null) {
+      await deps.pause?.();
+      const second = await listing();
+      left = second === null ? null : [...first, ...second];
+    }
+    for (const side of ["a", "b"] as const) {
+      const seenGone = left !== null && !left.some((sandbox) => sandbox.name === names[side]);
+      if (seenGone) await removeWorkspace(deps.root, ids[side]);
+      else {
+        lines.push({ what: `test sandbox ${side.toUpperCase()} removed`, ok: false, observed: "it could not be seen to be gone; the next sweep tries again" });
+        // A rule goes with its sandbox (reported). A sandbox that is still there, with a rule that was not seen
+        // to go, may still be allowed a port of this host: the offering is held until that sandbox is gone.
+        if (ruleLeft.has(side)) holdWith(held("separation_not_measured", "test_sandbox_left"));
+      }
+    }
+  }
+  return { measured, hold, lines };
+}

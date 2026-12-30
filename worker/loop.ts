@@ -205,6 +205,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       processArch: deps.processArch,
       platform,
       now,
+      ...(deps.clocks ? { monotonic: deps.clocks.monotonic } : {}),
       log,
       delayMs,
       signal,
@@ -502,6 +503,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       claimed = await client.claim(start.id, { sessionId: deps.sessionId, launchId: start.launchId, verification: facts });
     } catch (error) {
       say(`Claim refused: ${message(error)}`);
+      // What was made ready for a claim that was refused has no job and never will: where it would outlive this
+      // process it is taken down now, so that it does not hold one of the machine's places until someone looks.
+      if (method.ready && method.outlives && placed !== null) self.released = (await removeContainers(start.id, method)).removed;
       return;
     }
     const { jitConfig } = claimed;
@@ -571,12 +575,12 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
 
     const finished = await running;
-    self.containerRunning = false;
     if (finished.left) {
       // The worker is stopping and this runner goes on without it: nothing has ended, so nothing is said or removed.
       say("Left running: the worker is stopping, and its next start finds this runner again.");
       return;
     }
+    self.containerRunning = false;
     if (!containerId && finished.neverStarted !== null && !self.stopRequested) {
       const reason = secrets.scrub(finished.neverStarted);
       say(`The container could not be started: ${reason}`);
@@ -892,9 +896,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       const verification = measurement.facts;
       lastImages.set(method, { ref: imageRef, id: verification.image.id, at: now(), offering });
       await method.checked?.(imageRef, measurement);
-      // A kind with gates of its own says with its offering what its check just measured: said at the next report,
-      // not when the engine is next due. A container's check measures nothing of the kind, and changes nothing here.
-      if (verification.measured !== undefined) engineMeasuredAt = null;
+      // A method may ask that what its check just measured is said with its offering at the next report, not when
+      // the engine is next due. No other method's messages change by it.
+      if (method.reportsAfterCheck && verification.measured !== undefined) engineMeasuredAt = null;
       if (isolation) {
         if (isolation.result !== isolationSaid) log(`${isolationSentences(machine)[isolation.result]} (${isolation.observed})`);
         isolationSaid = isolation.result;

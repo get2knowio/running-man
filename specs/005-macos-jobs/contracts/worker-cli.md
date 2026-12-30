@@ -63,3 +63,23 @@ The network flags are those the evaluation reported as needed (A-12). `tart` is 
 | the image's digest | the worker's own fingerprint of the local image's files (configuration, NVRAM, and the disk's size and modification time); not a registry digest. Whether it is stable on a Mac is row T-22 of the checklist |
 | the seam | `LaunchMethod.outlives` and `RunOutcome.left`: the loop leaves a started runner of such a method when the worker stops (FR-031), and still removes a container. `RunOutcome.exitCode` may be `null`; the server then settles the job from GitHub's record (FR-030), waiting 30 s for it before calling the job lost |
 | the host's "Last check" | stays that of its containers; this kind's check is said with the kind |
+
+## 5. As revised on 2026-12-30 onto main with the engine kind (013), and after its two security reviews
+
+Where this section and an earlier one differ, this one is what is built.
+
+| Earlier | As built now |
+| --- | --- |
+| §2, the argument lists, asserted by tests over a recording runner | an exact **allow list in the worker** (`worker/methods/tart-allow.ts`): every `tart` call the method makes is checked against these shapes before anything is run, and anything else is not run. Fuzzed in `worker/methods/tart-allow.test.ts` |
+| `tart exec <guest> /usr/bin/pgrep -f bin/Runner.Worker` (0 yes, 1 no, else unknown) | `tart exec <runner guest> /bin/bash -c '<fixed job script>'`, which prints `job=running`, `job=none` or `job=unknown`. Only exit 0 with exactly one of the first two is an answer; a failed tool or an empty answer is "unknown", never "none" |
+| the probe: one blocked start, then one control | three starts of one test guest: control (no block), blocked, control again. `tart exec -i <test guest> /bin/bash -c '<fixed probe script>' probe <full\|send> <port> <IPv4…>`, the words (one for each address and start) on standard input. The script ends with `probe=done` and says what it tried; without that its answer is not read. "Not reached" needs both controls, a completed script, and a listener that could have received throughout; else "not measured" |
+| the Mac's other addresses | tried the same way and reported as `sep.own`: `not_reached` only with their own controls, else `not_measured` (shown, not a hold); `reached` holds |
+| what the probe found is kept in `macos-probe.json` | kept in the worker's memory only, with a monotonic time. Made again when 30 minutes old, when it proved nothing, and for a newly pinned image. No guest is started on one older than 60 minutes. `macos status` without `--probe` therefore says that it made no test |
+| a runner has ended when its guest is not running in `tart list` | …on **two** listings a pause apart. One failed, empty or unknown-shaped listing is "cannot tell". The same for `list`, `sweep` and before any `tart delete` |
+| `tart list` entries without a state read as stopped | a listing with any entry of unknown shape is not read at all |
+| the image's fingerprint is compared when the kind is offered | also when a place is given and immediately before `tart clone` |
+| `hold_detail`, `sep.observed`: text | the key of a fixed sentence (`MACOS_NOTES` in `shared/macos.ts`); sums are composed by the server from `memory`, `disk_free_gb`, `disk_needed_gb`, each of a checked shape. What a tool printed is in the worker's log on the Mac only |
+| the view: `held`, `measuredLines` | `guest: { hold, lines }` on the offering, beside main's `engine`; the hold itself is main's `OfferingHold`, read by main's `engineHold` (which now also covers this kind: a kind "with gates of its own" is any that is not a container) |
+| `limit --offering` of this kind | main's one command, with a ceiling for each kind (this one: 2) |
+| free disk | `disk_free_gb` and `disk_needed_gb` in this kind's own measurements, shown on its card. The host's Activity sample is unchanged |
+

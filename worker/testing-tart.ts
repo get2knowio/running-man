@@ -16,7 +16,7 @@ import { PLATFORMS } from "./platform";
 import type { Listen } from "./methods/probe-listener";
 import { writeMacosConfig, type MacosConfig } from "./methods/tart-config";
 import { CONTROL_FLAGS, RUN_FLAGS, type TartOptions } from "./methods/tart-vm";
-import { LAUNCHER, MEASURE, PROBE } from "./methods/tart-scripts";
+import { JOB, LAUNCHER, MEASURE, PROBE } from "./methods/tart-scripts";
 import { DEFAULT_RUNNER_LIMITS } from "../shared/resources";
 import { FAKE_UUID, FakeMac } from "./testing";
 
@@ -94,16 +94,32 @@ export class FakeTartMac extends FakeMac {
   launcherExit: number | null = null;
   /** What Tart prints to standard error when the launcher's `tart exec` fails. */
   launcherStderr = "";
-  /** Guests whose runner is running a job (`pgrep -f bin/Runner.Worker`). */
+  /** Guests whose runner is running a job. */
   jobs = new Set<string>();
-  /** The probe: whether a word sent with the Mac BLOCKED arrives, and whether the control (no block) does. */
+  /** What the question "is a job running" comes back as, where it is not the plain answer: a failed tool, an empty answer, or the guest's own "unknown". */
+  jobAnswer: "plain" | "tool_failed" | "empty" | "unknown" = "plain";
+  /** The test: whether a word sent to the gateway address with the Mac BLOCKED arrives, and whether the controls (no block) do. */
   blockedWordArrives = false;
-  controlArrives = true;
+  controlArrives: boolean | "before_only" | "after_only" = true;
+  /** The same for the Mac's own addresses on its network. */
+  ownBlockedArrives = false;
+  ownControlArrives = true;
+  /** The script in the guest: whether it runs to its end, tries the gateway, and what its `tart exec` exits with. */
+  probeDone = true;
+  probeGatewayTried = true;
+  probeExit = 0;
+  /** The worker's listener: whether it could have received (false: it had to turn something away), and whether the worker's own word reaches it. */
+  listenerAble = true;
+  listenerHears = true;
+  /** `tart list` answers that are played before the true ones: "fail", or a text. */
+  listAnswers: Array<"fail" | string> = [];
   dns: "resolved" | "failed" = "resolved";
   github: "reached" | "not_reached" = "reached";
   /** Words that arrived at the worker's listener. */
   private arrivedWords = new Set<string>();
   listeners = 0;
+  /** Every run of the test script in a guest. */
+  probes: Array<{ name: string; blocked: boolean; mode: string; argv: string[]; stdin: string }> = [];
   /** Every launcher that was run: the guest, and what it was given on standard input. */
   launched: Array<{ name: string; stdin: string }> = [];
 
@@ -118,21 +134,33 @@ export class FakeTartMac extends FakeMac {
   listen: Listen = async (_address, expected) => {
     this.listeners += 1;
     const words = this.arrivedWords;
+    let closed = false;
+    const mac = this;
     return {
       port: 49152,
-      arrived: (label) => words.has(expected.get(label) ?? ""),
+      read: (label) => (words.has(expected.get(label) ?? "") ? true : closed || !mac.listenerAble ? null : false),
+      get able() {
+        return !closed && mac.listenerAble;
+      },
       get connections() {
         return words.size;
       },
       close: () => {
-        this.listeners -= 1;
+        if (!closed) this.listeners -= 1;
+        closed = true;
       },
     };
   };
 
   /** What the method is given in the place of the machine. */
   options(): TartOptions {
-    return { listen: this.listen, addresses: () => ["192.168.1.20"] };
+    return {
+      listen: this.listen,
+      addresses: () => ["192.168.1.20"],
+      sendSelf: async (_address, _port, word) => {
+        if (this.listenerHears) this.arrivedWords.add(word);
+      },
+    };
   }
 
   running(): string[] {
@@ -164,6 +192,15 @@ export class FakeTartMac extends FakeMac {
       for (const [prefix, stderr] of this.failures) if (line.startsWith(prefix)) return failed(stderr);
       if (this.tartVersion === null) return failed(`${TART}: No such file or directory`, 127);
       return this.tart(args, options);
+    }
+    // The other programs the method runs can be made to fail too, each with what it would print.
+    if (program !== undefined && ["test", "shasum", "stat", "df", "tail"].includes(program)) {
+      for (const [prefix, stderr] of this.failures) {
+        if (argv.join(" ").startsWith(prefix)) {
+          this.calls.push({ argv });
+          return failed(stderr);
+        }
+      }
     }
     if (program === "test" && args[0] === "-x") {
       this.calls.push({ argv });
@@ -200,6 +237,9 @@ export class FakeTartMac extends FakeMac {
     if (command === "--version") return ok(`${this.tartVersion}\n`);
     if (command === "list") {
       if (this.listFailure) return failed("tart: could not list");
+      const played = this.listAnswers.shift();
+      if (played === "fail") return failed("tart: could not list");
+      if (played !== undefined) return ok(played);
       return ok(JSON.stringify([...this.vms.values()].map((vm) => ({ Source: "local", Name: vm.name, Disk: 50, Size: 25, Running: vm.running, State: vm.running ? "running" : "stopped" }))));
     }
     if (command === "get") {
@@ -239,8 +279,12 @@ export class FakeTartMac extends FakeMac {
         vm.bootExecs -= 1;
         return failed("Error: connection to the guest agent could not be established", 1);
       }
-      if (inner[0] === "/usr/bin/pgrep") return this.jobs.has(vm.name) ? ok("612\n") : failed("", 1);
       const script = inner[2];
+      if (script === JOB) {
+        if (this.jobAnswer === "tool_failed") return failed("Error: the guest agent did not answer", 1);
+        if (this.jobAnswer === "empty") return ok("");
+        return ok(this.jobAnswer === "unknown" ? "job=unknown\n" : this.jobs.has(vm.name) ? "job=running\n" : "job=none\n");
+      }
       if (script === MEASURE) return ok(Object.entries(this.guest).map(([key, value]) => `${key}=${value}\n`).join(""));
       if (script === LAUNCHER) {
         this.launched.push({ name: vm.name, stdin: options?.stdin ?? "" });
@@ -251,9 +295,18 @@ export class FakeTartMac extends FakeMac {
       }
       if (script === PROBE) {
         const blocked = vm.flags.includes("--net-softnet-block=@host");
-        const word = (options?.stdin ?? "").trim();
-        if (blocked ? this.blockedWordArrives : this.controlArrives) this.arrivedWords.add(word);
-        return ok(`gateway=found\nsent=${inner.length - 4}\ndns=${this.dns}\ngithub=${this.github}\n`);
+        // inner: /bin/bash -c PROBE probe <mode> <port> <addresses…>
+        const [, , , , mode, , ...own] = inner;
+        const words = (options?.stdin ?? "").split("\n").filter(Boolean);
+        this.probes.push({ name: vm.name, blocked, mode: mode ?? "", argv: inner.slice(3), stdin: options?.stdin ?? "" });
+        const controls = this.probes.filter((probe) => probe.name === vm.name && !probe.blocked).length;
+        const control = this.controlArrives === true || (this.controlArrives === "before_only" && controls === 1) || (this.controlArrives === "after_only" && controls === 2);
+        if (this.probeGatewayTried && (blocked ? this.blockedWordArrives : control)) this.arrivedWords.add(words[0] ?? "");
+        if (blocked ? this.ownBlockedArrives : this.ownControlArrives) for (const word of words.slice(1)) this.arrivedWords.add(word);
+        const lines = [`gw_tried=${this.probeGatewayTried ? 1 : 0}`, `tried=${own.length + (this.probeGatewayTried ? 1 : 0)}`, "connected=0"];
+        if (mode === "full") lines.push(`dns=${this.dns}`, `github=${this.github}`);
+        if (this.probeDone) lines.push("probe=done");
+        return { exitCode: this.probeExit, stdout: `${lines.join("\n")}\n`, stderr: "" };
       }
       return failed(`unexpected command in the guest: ${inner.join(" ").slice(0, 60)}`);
     }
@@ -303,13 +356,15 @@ export const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 export function tartContext(mac: FakeTartMac, home = mkdtempSync(join(tmpdir(), "rm-tart-"))) {
   const logs: string[] = [];
   const stop = new AbortController();
-  const state = { now: 1_800_000_000_000, max: 2, hostMax: 2, memoryBytes: null as number | null, waits: 0 };
+  const state = { now: 1_800_000_000_000, mono: 5_000, max: 2, hostMax: 2, memoryBytes: null as number | null, waits: 0 };
   const context: MethodContext = {
     runner: mac,
     env: {},
     processArch: "arm64",
     platform: PLATFORMS.darwin,
     now: () => state.now,
+    // A clock of its own that only goes forward: a test moves the wall clock without it.
+    monotonic: () => state.mono,
     log: (line) => logs.push(line),
     delayMs: 1000,
     signal: stop.signal,
@@ -323,6 +378,7 @@ export function tartContext(mac: FakeTartMac, home = mkdtempSync(join(tmpdir(), 
   const sleep = async (ms: number) => {
     state.waits += 1;
     state.now += ms;
+    state.mono += ms;
     // Gives way to whatever else is under way, as a real wait would; no time passes.
     await turn();
   };

@@ -4,15 +4,16 @@
  * What a real Mac does is the by-hand checklist's (specs/005-macos-jobs/evidence/acceptance-tart-mac.md).
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "fs";
-import { GUEST_CEILING, MACOS_HOLDS, MACOS_OFFERING, macosHold, memoryRule, engineShare, READY_BOUND_MS } from "../../shared/macos";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { GUEST_CEILING, MACOS_HOLDS, MACOS_NOTES, MACOS_OFFERING, macosHold, memoryRule, engineShare, PROBE_AGAIN_MS, PROBE_MAX_AGE_MS, READY_BOUND_MS } from "../../shared/macos";
 import { parseOffering } from "../../shared/offerings";
 import type { Facts } from "../../shared/verification";
 import type { Measurement, Placement, Reservations } from "../method";
+import { directory } from "../state";
 import { CONTROL_LINE, FakeTartMac, IMAGE, RUN_LINE, SOFTNET_DIR, TART, fakeConfig, tartContext, turn } from "../testing-tart";
 import { guestLogPath, guestName, ledgerPath, createLedger } from "./tart-config";
-import { LAUNCHER, MEASURE, PROBE } from "./tart-scripts";
-import { CONTROL_FLAGS, createTartMethod, parseVms, probePath, RUN_FLAGS, startFailure } from "./tart-vm";
+import { JOB, LAUNCHER, MEASURE, PROBE } from "./tart-scripts";
+import { CONTROL_FLAGS, createTartMethod, parseVms, RUN_FLAGS, startFailure } from "./tart-vm";
 
 const GIB = 1024 ** 3;
 const SECRET = "eyJqaXQiOiJvbmUtam9iLWNvbmZpZ3VyYXRpb24tbm90LWEtcmVhbC1vbmUifQ";
@@ -38,14 +39,14 @@ async function setup(prepare: (mac: FakeTartMac) => void = () => {}, config: Par
   const check = () => method.measure({ offering: MACOS_OFFERING, imageRef: "ghcr.io/actions/actions-runner:latest", purpose: "check" });
   const launchMeasure = () => method.measure({ offering: MACOS_OFFERING, imageRef: "ghcr.io/actions/actions-runner:latest", purpose: "launch" });
   /** Everything the worker said or wrote anywhere a secret could be left. */
-  const everywhere = () => [mac.calls.map((call) => call.argv.join(" ")).join("\n"), t.logs.join("\n"), existsSync(ledgerPath(t.home)) ? readFileSync(ledgerPath(t.home), "utf8") : "", existsSync(probePath(t.home)) ? readFileSync(probePath(t.home), "utf8") : ""].join("\n");
+  const everywhere = () => [mac.calls.map((call) => call.argv.join(" ")).join("\n"), t.logs.join("\n"), existsSync(ledgerPath(t.home)) ? readFileSync(ledgerPath(t.home), "utf8") : ""].join("\n");
   return { mac, ...t, method, host, offered, hold, check, launchMeasure, everywhere, argvs: () => mac.argvs() };
 }
 
 /** A launch as the loop makes one: place, measure, ready; then (after the claim, which is the caller's) run. */
 async function makeReady(s: Awaited<ReturnType<typeof setup>>, runner = RUNNER, held = reservations()) {
   const placed = await s.method.place(held);
-  if ("refused" in placed) return { refused: placed.refused, held };
+  if ("refused" in placed) return { refused: placed.refused, why: placed.refused, held };
   const measurement = await s.launchMeasure();
   const why = await s.method.ready!({ runner, hostId: "host_test", measurement, placement: placed.placement, stopped: s.stop.signal, deadline: s.state.now + 10 * 60_000 });
   return { why, measurement, placement: placed.placement, held };
@@ -122,7 +123,9 @@ describe("every reason the offering is held, each from a measurement", () => {
     const s = await setup((mac) => (mac.imageSeed = "image-after-someone-started-it"));
     const hold = await s.hold();
     expect(hold).toMatchObject({ code: "image_changed" });
-    expect(hold!.detail).toMatch(/^pinned sha256:[0-9a-f]{12}, found sha256:[0-9a-f]{12}$/);
+    // A fixed sentence: no fingerprint, no path, nothing a tool said.
+    expect(hold!.detail).toBe(MACOS_NOTES.image_fingerprint_differs);
+    expect((await s.offered())[0]!.evidence.hold_detail).toBe("image_fingerprint_differs");
     // And nothing is started from it: the check makes no test guest.
     await s.check();
     expect(s.argvs().some((line) => line.includes(" clone "))).toBe(false);
@@ -131,7 +134,11 @@ describe("every reason the offering is held, each from a measurement", () => {
   test("the disk has not the room for a guest", async () => {
     const s = await setup((mac) => (mac.freeBytes = 12 * GIB));
     s.state.max = 1;
-    expect(await s.hold()).toEqual({ code: "disk_low", detail: "12 GB free, 20 GB needed for 1 guest(s)" });
+    expect(await s.hold()).toEqual({ code: "disk_low", detail: "12 GB free on the Mac, 20 GB needed for the guests allowed" });
+    // The Mac's own free disk, where Tart keeps guests, is a figure of its own in what this kind measured.
+    expect((await s.offered())[0]!.evidence).toMatchObject({ disk_free_gb: "12", disk_needed_gb: "20" });
+    s.state.max = 2;
+    expect((await s.offered())[0]!.evidence).toMatchObject({ disk_free_gb: "12", disk_needed_gb: "40" });
   });
 
   test("the Mac has not the memory for even one guest", async () => {
@@ -157,12 +164,13 @@ describe("every reason the offering is held, each from a measurement", () => {
     expect((await s.hold())!.detail).toContain("proves nothing");
   });
 
-  test("the word arrived although the Mac was blocked: said outright, and no control is run", async () => {
-    const s = await setup((mac) => (mac.blockedWordArrives = true));
-    const checked = await s.check();
-    expect(checked.facts.measured).toMatchObject({ "sep.host": "reached" });
-    expect(await s.hold()).toMatchObject({ code: "host_reachable_from_guest" });
-    expect(s.argvs().some((line) => line.startsWith(`${TART} run `) && !line.includes("--net-softnet-block=@host"))).toBe(false);
+  test("the word arrived although the Mac was blocked: said outright, whatever became of the controls", async () => {
+    for (const controlArrives of [true, false, "before_only", "after_only"] as const) {
+      const s = await setup((mac) => Object.assign(mac, { blockedWordArrives: true, controlArrives }));
+      const checked = await s.check();
+      expect(checked.facts.measured, String(controlArrives)).toMatchObject({ "sep.host": "reached", "sep.observed": "arrived_blocked" });
+      expect(await s.hold()).toEqual({ code: "host_reachable_from_guest", detail: MACOS_NOTES.arrived_blocked });
+    }
   });
 
   test("github.com does not resolve from the guest (the image has no DNS server of its own)", async () => {
@@ -218,40 +226,93 @@ describe("every reason the offering is held, each from a measurement", () => {
 });
 
 describe("the probe by data", () => {
-  test("with the Mac blocked the word does not arrive, the control without the block does: proved, and the offering is free", async () => {
+  test("control without the block, then the word with it, then the control again: proved only when both controls arrived and the word did not", async () => {
     const s = await setup();
     const checked = await s.check();
     expect(checked.verdict.pass).toBe(true);
-    expect(checked.facts.measured).toMatchObject({ "sep.how": "by_data", "sep.control": "reached", "sep.host": "not_reached", dns: "resolved", github: "reached", "guest.product": "macOS", "guest.uname_m": "arm64", "guest.vmm": "1" });
+    expect(checked.facts.measured).toMatchObject({ "sep.how": "by_data", "sep.control": "reached", "sep.host": "not_reached", "sep.own": "not_reached", "sep.observed": "proved", dns: "resolved", github: "reached", "guest.product": "macOS", "guest.uname_m": "arm64", "guest.vmm": "1" });
     expect(checked.facts.image).toMatchObject({ ref: "ghcr.io/actions/actions-runner:latest", present: true });
     expect(checked.facts.image.id).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(await s.hold()).toBeNull();
-    // The test guest: cloned, started blocked, asked, stopped, started once more without the block, removed.
+    // The test guest: cloned; started WITHOUT the block, asked, stopped; WITH it; without it again; removed.
     const probe = s.argvs().find((line) => line.includes(" clone "))!.split(" ").at(-1)!;
     expect(probe).toMatch(/^running-man-probe-[a-z0-9]+$/);
     const lines = s.argvs().filter((line) => line.includes(probe) && !line.includes(" exec "));
-    expect(lines).toEqual([`${TART} clone ${IMAGE} ${probe}`, RUN_LINE(probe), `${TART} stop ${probe}`, CONTROL_LINE(probe), `${TART} stop ${probe}`, `${TART} delete ${probe}`]);
+    expect(lines).toEqual([`${TART} clone ${IMAGE} ${probe}`, CONTROL_LINE(probe), `${TART} stop ${probe}`, RUN_LINE(probe), `${TART} stop ${probe}`, CONTROL_LINE(probe), `${TART} stop ${probe}`, `${TART} delete ${probe}`]);
+    expect(s.mac.probes.map((run) => [run.blocked, run.mode])).toEqual([[false, "send"], [true, "full"], [false, "send"]]);
+    // What the guest IS was measured in the start that is like a job's.
+    expect(s.mac.tartCalls.filter((call) => call.argv.includes(MEASURE)).every((call) => s.mac.probes.length >= 1)).toBe(true);
     expect([...s.mac.vms.keys()]).toEqual([IMAGE]);
     expect(s.mac.listeners).toBe(0);
     expect(JSON.parse(readFileSync(ledgerPath(s.home), "utf8"))).toEqual({ vms: [] });
   });
 
-  test("the word is the standard input of the command; only a port and addresses of a checked shape are on its command line", async () => {
+  // Each of these would read "not reached" to a test that only looked for a word that did not arrive.
+  test.each([
+    ["no control arrived", { controlArrives: false }, "control_before_missing"],
+    ["the control arrived only before", { controlArrives: "before_only" }, "control_after_missing"],
+    ["the control arrived only after", { controlArrives: "after_only" }, "control_before_missing"],
+    ["the listener had to turn a connection away", { listenerAble: false, controlArrives: false }, "listener_not_able"],
+    // The controls arrived all the same: silence under the block is then still not "did not arrive".
+    ["the listener had to turn a connection away, though both controls arrived", { listenerAble: false }, "listener_not_able"],
+    ["the worker's own word did not reach its listener", { listenerHears: false }, "listener_deaf"],
+    ["the script in the guest did not run to its end", { probeDone: false }, "control_before_missing"],
+    ["tart exec of the script failed", { probeExit: 1 }, "control_before_missing"],
+    ["the guest found no gateway to try", { probeGatewayTried: false }, "control_before_missing"],
+  ] as const)("%s: the finding is 'not measured', never 'not reached', and the kind is held", async (_name, change, observed) => {
+    const s = await setup((mac) => Object.assign(mac, change));
+    const checked = await s.check();
+    expect(checked.facts.measured).toMatchObject({ "sep.how": "by_data", "sep.host": "not_measured", "sep.observed": observed });
+    expect(checked.verdict.pass).toBe(false);
+    expect(await s.hold()).toEqual({ code: "host_block_not_measured", detail: MACOS_NOTES[observed] });
+    // And nothing is started on it.
+    expect(await makeReady(s)).toMatchObject({ why: expect.stringContaining(MACOS_HOLDS.host_block_not_measured.sentence) });
+    expect([...s.mac.vms.keys()]).toEqual([IMAGE]);
+  });
+
+  test("the script ran in the blocked start only as far as a failure: nothing was sent, so nothing was proved", async () => {
+    // The controls are complete; only the start that matters is not.
+    const s = await setup();
+    const run = s.mac.run.bind(s.mac);
+    s.mac.run = async (argv, options) => {
+      const result = await run(argv, options);
+      const blocked = argv.includes(PROBE) && argv.includes("full");
+      return blocked ? { ...result, stdout: result.stdout.replace("probe=done\n", "") } : result;
+    };
+    const checked = await s.check();
+    expect(checked.facts.measured).toMatchObject({ "sep.control": "reached", "sep.host": "not_measured", "sep.observed": "not_sent" });
+    // What it said of DNS and GitHub is not read either: half an answer is no answer.
+    expect(checked.facts.measured!.dns).toBeUndefined();
+  });
+
+  test("the Mac's own addresses on its network: 'not measured' without a control of their own; reached holds the kind", async () => {
+    const without = await setup((mac) => (mac.ownControlArrives = false));
+    const checked = await without.check();
+    expect(checked.facts.measured).toMatchObject({ "sep.host": "not_reached", "sep.own": "not_measured" });
+    const reached = await setup((mac) => (mac.ownBlockedArrives = true));
+    expect((await reached.check()).facts.measured).toMatchObject({ "sep.host": "reached", "sep.own": "reached", "sep.observed": "arrived_blocked_own" });
+    expect(await reached.hold()).toEqual({ code: "host_reachable_from_guest", detail: MACOS_NOTES.arrived_blocked_own });
+  });
+
+  test("the words are the standard input of the command, one for each address and start; only a mode, a port and addresses of a checked shape are on its command line", async () => {
     const s = await setup();
     await s.check();
     const probes = s.mac.tartCalls.filter((call) => call.argv.includes(PROBE));
-    expect(probes).toHaveLength(2);
+    expect(probes).toHaveLength(3);
+    const words: string[] = [];
     for (const call of probes) {
-      expect(call.stdin).toMatch(/^[0-9a-f]{32}\n$/);
-      expect(call.argv.join(" ")).not.toContain(call.stdin!.trim());
+      expect(call.stdin).toMatch(/^([0-9a-f]{32}\n){2}$/);
+      for (const word of call.stdin!.trim().split("\n")) {
+        expect(call.argv.join(" ")).not.toContain(word);
+        words.push(word);
+      }
       expect(call.argv.slice(0, 6)).toEqual([TART, "exec", "-i", call.argv[3]!, "/bin/bash", "-c"]);
-      expect(call.argv[7]).toBe("probe");
-      expect(call.argv[8]).toBe("49152");
-      for (const value of call.argv.slice(9)) expect(value).toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
+      expect(call.argv.slice(7, 10)).toEqual(["probe", call === probes[1] ? "full" : "send", "49152"]);
+      expect(call.argv.slice(10)).toEqual(["192.168.1.20"]);
     }
-    // The blocked run is told the Mac's own addresses; the control only needs the gateway.
-    expect(probes[0]!.argv.slice(9)).toEqual(["192.168.1.20"]);
-    expect(probes[1]!.argv.slice(9)).toEqual([]);
+    // No word is used twice: an arrival says which start and which address it was.
+    expect(new Set(words).size).toBe(6);
+    expect(s.everywhere()).not.toMatch(new RegExp(words.join("|")));
   });
 
   test("only a probe guest is ever started without the block", async () => {
@@ -259,40 +320,170 @@ describe("the probe by data", () => {
     await s.check();
     expect((await makeReady(s)).why).toBeNull();
     const unblocked = s.mac.tartCalls.filter((call) => call.argv[1] === "run" && !call.argv.includes("--net-softnet-block=@host"));
-    expect(unblocked).toHaveLength(1);
-    expect(unblocked[0]!.argv[2]).toStartWith("running-man-probe-");
-    expect(unblocked[0]!.argv.slice(3)).toEqual([...CONTROL_FLAGS]);
+    expect(unblocked).toHaveLength(2);
+    for (const call of unblocked) {
+      expect(call.argv[2]).toStartWith("running-man-probe-");
+      expect(call.argv.slice(3)).toEqual([...CONTROL_FLAGS]);
+    }
+    // And never before the owner acknowledged what guests are for.
+    const not = await setup(() => {}, { acknowledgedOwnUse: false });
+    await not.check();
+    expect(not.mac.tartCalls).toEqual([]);
   });
 
-  test("what the probe found survives a restart of the worker, and counts for the image it was made with only", async () => {
+  test("a test is not kept past the process, and counts for the image it was made with only", async () => {
     const s = await setup();
     await s.check();
-    // Another process, the same Mac.
+    expect(await s.hold()).toBeNull();
+    // Nothing of it is on disk.
+    expect(readdirSync(directory(s.home)).sort()).toEqual(["macos.json", "vms.json"]);
+    // Another process, the same Mac: it has proved nothing yet.
     const again = createTartMethod(s.context, s.options);
-    expect(macosHold((await again.offerings({ host: s.host, engine: ENGINE }))![0]!.evidence)).toBeNull();
+    expect(macosHold((await again.offerings({ host: s.host, engine: ENGINE }))![0]!.evidence)).toEqual({ code: "host_block_not_measured", detail: MACOS_NOTES.no_probe_yet });
     // The owner re-pins a changed image: what was proved of the old one says nothing of it.
     s.mac.imageSeed = "another-image";
     await fakeConfig(s.mac, s.home);
-    expect(macosHold((await again.offerings({ host: s.host, engine: ENGINE }))![0]!.evidence)).toMatchObject({ code: "host_block_not_measured" });
-    expect(await again.imageId!("")).toMatch(/^sha256:/);
+    expect(await s.hold()).toMatchObject({ code: "host_block_not_measured" });
+    expect(await s.method.imageId!("")).toMatch(/^sha256:/);
   });
 
-  test("with two guests running no test guest can be made: what the last probe found stands, and that is said", async () => {
+  test("the age of a test is bounded at the launch, by a clock that only goes forward; a check makes it again at half that age", async () => {
+    const s = await setup();
+    await s.check();
+    const tests = () => s.argvs().filter((line) => line.includes(" clone ") && line.includes("running-man-probe-")).length;
+    expect(tests()).toBe(1);
+    // A check soon after makes no second test guest.
+    s.state.mono += PROBE_AGAIN_MS - 5 * 60_000;
+    await s.check();
+    expect(tests()).toBe(1);
+    // The wall clock set back years does not make it younger, and set forward does not make it older.
+    s.state.now -= 5 * 365 * 86_400_000;
+    expect(await s.hold()).toBeNull();
+    s.state.now += 10 * 365 * 86_400_000;
+    expect(await s.hold()).toBeNull();
+    // Just short of the bound a guest is still started on it …
+    s.state.mono += PROBE_MAX_AGE_MS - PROBE_AGAIN_MS;
+    const stillYoung = await makeReady(s);
+    expect(stillYoung.why).toBeNull();
+    // … and at the bound none is: the kind is held, and the launch itself refuses.
+    s.state.mono += 10 * 60_000;
+    expect(await s.hold()).toEqual({ code: "host_block_not_measured", detail: MACOS_NOTES.probe_too_old });
+    const starts = s.argvs().filter((line) => line.includes(" clone ")).length;
+    expect(await makeReady(s, OTHER)).toMatchObject({ why: `${MACOS_HOLDS.host_block_not_measured.sentence} ${MACOS_NOTES.probe_too_old}` });
+    expect(s.argvs().filter((line) => line.includes(" clone ")).length).toBe(starts);
+    // The next check makes the test again, and the kind is free.
+    await s.check();
+    expect(tests()).toBe(2);
+    expect(await s.hold()).toBeNull();
+  });
+
+  test("with two guests running no test guest can be made: what the last test found stands while it is young enough, and that is said", async () => {
     const s = await setup();
     await s.check();
     s.mac.placeVm("someone-elses-vm-1");
     s.mac.placeVm("someone-elses-vm-2");
+    s.state.mono += PROBE_AGAIN_MS + 1;
     const before = s.argvs().length;
     const checked = await s.check();
     expect(s.argvs().slice(before).some((line) => line.includes(" clone "))).toBe(false);
     expect(checked.facts.measured).toMatchObject({ "sep.host": "not_reached", guests_running: "2" });
-    expect(s.logs.join("\n")).toContain("what the last test found stands");
+    expect(s.logs.join("\n")).toContain("no test guest was made now");
+    // Once it is too old it no longer stands, and the reason says why no new one could be made.
+    s.state.mono += PROBE_MAX_AGE_MS;
+    expect((await s.check()).facts.measured).toMatchObject({ "sep.observed": "probe_too_old" });
+    expect((await s.check()).facts.measured!["sep.host"]).toBeUndefined();
   });
 
   test("a launch measurement makes no test guest", async () => {
     const s = await setup();
     await s.launchMeasure();
     expect(s.argvs().some((line) => line.includes(" clone ") || line.includes(" run "))).toBe(false);
+  });
+});
+
+describe("the image is the one that was pinned and tested, at the launch itself", () => {
+  test("changed after the check passed: no place is given, nothing is cloned, and the kind is held", async () => {
+    const s = await setup();
+    await s.check();
+    expect(await s.hold()).toBeNull();
+    s.mac.imageSeed = "image-after-someone-started-it";
+    const clones = () => s.argvs().filter((line) => line.includes(" clone ")).length;
+    const before = clones();
+    expect(await makeReady(s)).toMatchObject({ refused: `${MACOS_HOLDS.image_changed.sentence} ${MACOS_HOLDS.image_changed.fix}` });
+    expect(clones()).toBe(before);
+    expect(await s.hold()).toEqual({ code: "image_changed", detail: MACOS_NOTES.image_fingerprint_differs });
+  });
+
+  test("changed between the place and the clone: the launch is refused before anything is cloned or recorded", async () => {
+    const s = await setup();
+    await s.check();
+    const held = reservations();
+    const placed = (await s.method.place(held)) as { placement: Placement };
+    const measurement = await s.launchMeasure();
+    s.mac.imageSeed = "image-after-someone-started-it";
+    const before = s.argvs().length;
+    const why = await s.method.ready!({ runner: RUNNER, hostId: "host_test", measurement, placement: placed.placement, stopped: s.stop.signal, deadline: s.state.now + 600_000 });
+    expect(why).toBe(`${MACOS_HOLDS.image_changed.sentence} ${MACOS_HOLDS.image_changed.fix}`);
+    expect(s.argvs().slice(before).filter((line) => line.startsWith(TART))).toEqual([]);
+    expect(await createLedger(s.home).read()).toEqual([]);
+    // The owner pins the image as it is now: what was proved of the old one does not count for it, so still nothing is started.
+    await fakeConfig(s.mac, s.home);
+    expect(await s.method.ready!({ runner: RUNNER, hostId: "host_test", measurement, placement: placed.placement, stopped: s.stop.signal, deadline: s.state.now + 600_000 })).toContain(MACOS_NOTES.no_probe_yet);
+    expect(s.argvs().some((line) => line.includes(` clone ${IMAGE} ${guestName(RUNNER.id)}`))).toBe(false);
+  });
+
+  test("an image whose files cannot be read at the launch is not the pinned image", async () => {
+    const s = await setup();
+    await s.check();
+    s.mac.failures.set("shasum", "shasum: permission denied");
+    expect(await makeReady(s)).toMatchObject({ refused: expect.stringContaining(MACOS_HOLDS.image_changed.sentence) });
+  });
+});
+
+describe("what leaves the Mac is fixed sentences and measured figures", () => {
+  const MARK = "/Users/pat/Library/secret-place SENTINEL-9f3";
+  /** Every way a tool can fail, each saying the marker. */
+  const BREAK: Array<[string, (mac: FakeTartMac) => void]> = [
+    ["tart --version fails", (mac) => mac.failures.set(`${TART} --version`, MARK)],
+    ["tart list fails", (mac) => mac.failures.set(`${TART} list`, MARK)],
+    ["tart get fails", (mac) => mac.failures.set(`${TART} get`, MARK)],
+    ["shasum fails", (mac) => mac.failures.set("shasum", MARK)],
+    ["df fails", (mac) => mac.failures.set("df", MARK)],
+    ["clone fails", (mac) => (mac.cloneFailure = MARK)],
+    ["run fails", (mac) => mac.failures.set(`${TART} run`, MARK)],
+    ["the guest never answers", (mac) => (mac.neverAnswers = true)],
+    ["exec of the test fails", (mac) => ((mac.probeExit = 1), (mac.launcherStderr = MARK))],
+    ["stop fails", (mac) => mac.failures.set(`${TART} stop`, MARK)],
+    ["delete fails", (mac) => mac.failures.set(`${TART} delete`, MARK)],
+    ["the guest says the marker of itself", (mac) => Object.assign(mac.guest, { product: MARK, version: MARK, runner_version: MARK, uname_m: MARK })],
+  ];
+
+  test.each(BREAK)("%s: what Tart or a guest said is in the worker's own log at most, never in a report, a check or a refusal", async (_name, broke) => {
+    const s = await setup();
+    await s.check();
+    broke(s.mac);
+    s.state.mono += PROBE_AGAIN_MS + 1;
+    const sent: unknown[] = [];
+    sent.push(await s.offered().catch((error) => String(error)));
+    const checked = await s.check();
+    sent.push(checked.facts.measured, checked.facts.errors, checked.verdict);
+    sent.push(await s.offered().catch((error) => String(error)));
+    sent.push(await makeReady(s).then((made) => [made.why, made.refused]));
+    sent.push(await s.method.remove(RUNNER.id));
+    const text = JSON.stringify(sent);
+    expect(text).not.toContain("SENTINEL");
+    expect(text).not.toContain("/Users/");
+    // The detail of a hold and what a test observed are KEYS of fixed sentences, each time.
+    for (const measured of [checked.facts.measured!, ...(((await s.offered().catch(() => [])) ?? []).map((offering) => offering.evidence))]) {
+      for (const key of ["hold_detail", "sep.observed"] as const) if (measured[key] !== undefined) expect(Object.hasOwn(MACOS_NOTES, measured[key]!), `${key}=${measured[key]}`).toBe(true);
+    }
+  });
+
+  test("the home directory of the worker and the recorded paths are in nothing that is reported", async () => {
+    const s = await setup();
+    const checked = await s.check();
+    const text = JSON.stringify([await s.offered(), checked.facts, checked.verdict]);
+    for (const local of [s.home, TART, SOFTNET_DIR, ".tart"]) expect(text, local).not.toContain(local);
   });
 });
 
@@ -362,7 +553,9 @@ describe("where one more guest may go", () => {
   });
 
   test("too little free disk declines the guest", async () => {
-    const s = await setup((mac) => (mac.freeBytes = 5 * GIB));
+    const s = await setup();
+    await s.check();
+    s.mac.freeBytes = 5 * GIB;
     expect(await s.method.place(reservations())).toMatchObject({ refused: expect.stringContaining("5 GB free, 20 GB needed") });
   });
 });
@@ -441,7 +634,9 @@ describe("a guest is made ready before anything is claimed", () => {
     await s.check();
     s.mac.cloneFailure = "Error: not enough disk space";
     const made = await makeReady(s);
-    expect(made.why).toBe("tart clone failed: Error: not enough disk space");
+    // What Tart said is in the worker's own log on the Mac, and in nothing that is sent on.
+    expect(made.why).toBe("tart clone failed; the worker's log on the Mac has what Tart said");
+    expect(s.logs.join("\n")).toContain("Error: not enough disk space");
     expect(s.argvs().some((line) => line === RUN_LINE(guestName(RUNNER.id)))).toBe(false);
     expect(await s.method.remove(RUNNER.id)).toEqual({ removed: true });
   });
@@ -544,12 +739,25 @@ describe("a runner's guest, found by its name", () => {
     return { s, running, name: guestName(RUNNER.id) };
   }
 
-  test("whether a job is running is asked in the guest: 0 running, 1 none, anything else unknown", async () => {
+  test("whether a job is running is answered by the guest in a word; a failed tool, an empty answer or anything else is 'unknown', never 'none'", async () => {
     const { s, running, name } = await busy();
     expect(await s.method.job(name)).toBe("none");
     s.mac.jobs.add(name);
     expect(await s.method.job(name)).toBe("running");
-    expect(s.argvs().at(-1)).toBe(`${TART} exec ${name} /usr/bin/pgrep -f bin/Runner.Worker`);
+    expect(s.mac.tartCalls.at(-1)!.argv).toEqual([TART, "exec", name, "/bin/bash", "-c", JOB]);
+    // A job IS running. No way the question fails may read as "none": that would let the guest be taken down under it.
+    for (const jobAnswer of ["tool_failed", "empty", "unknown"] as const) {
+      s.mac.jobAnswer = jobAnswer;
+      expect(await s.method.job(name), jobAnswer).toBe("unknown");
+    }
+    s.mac.jobAnswer = "plain";
+    // An answer with other words around it, or of another shape, is not an answer.
+    const run = s.mac.run.bind(s.mac);
+    for (const said of ["none\n", "job=none please\n", "job=\n", "JOB=NONE\n", "0\n"]) {
+      s.mac.run = async (argv, options) => (argv.includes(JOB) ? { exitCode: 0, stdout: said, stderr: "" } : run(argv, options));
+      expect(await s.method.job(name), said).toBe("unknown");
+    }
+    s.mac.run = run;
     s.mac.guestEnds(name);
     expect(await s.method.job(name)).toBe("unknown");
     // A machine that is merely called like one of ours is not asked about at all.
@@ -557,6 +765,70 @@ describe("a runner's guest, found by its name", () => {
     // (The runner's own wait may look at the list meanwhile: what counts is that nothing names that machine.)
     expect(s.argvs().filter((line) => line.includes("notinourledger"))).toEqual([]);
     await running;
+  });
+
+  test("the text that asks is a constant, and says a word for each of the three answers", () => {
+    expect(JOB).toContain("echo job=running");
+    expect(JOB).toContain("echo job=none");
+    expect(JOB).toContain("echo job=unknown");
+    expect(JOB).not.toContain("$1");
+  });
+
+  test("one listing that does not show a guest running ends nothing: not the runner, not the guest, not its disk", async () => {
+    const { s, running, name } = await busy();
+    s.mac.jobs.add(name);
+    let ended = false;
+    void running.then(() => (ended = true));
+    const stopped = JSON.stringify([{ Source: "local", Name: name, Running: false, State: "stopped" }]);
+    // Each of these once, between true answers: an empty list, a list without the guest, the guest shown stopped, a failure, nonsense.
+    for (const played of ["[]", JSON.stringify([{ Source: "local", Name: IMAGE, Running: false, State: "stopped" }]), stopped, "fail", "", "{}", "[{}]"] as const) {
+      s.mac.listAnswers.push(played);
+      // Until the runner's own wait has read it, and has looked three more times since.
+      const lists = () => s.argvs().filter((line) => line === `${TART} list --format json`).length;
+      while (s.mac.listAnswers.length > 0) await turn();
+      const read = lists();
+      while (lists() < read + 3) await turn();
+      expect(ended, played).toBe(false);
+      expect(s.mac.running(), played).toEqual([name]);
+    }
+    // The same of what the server is told is there, and of a sweep meanwhile.
+    s.mac.listAnswers.push("[]");
+    expect((await s.method.list())!.map((instance) => [instance.containerId, instance.state])).toEqual([[name, "running"]]);
+    s.mac.listAnswers.push("[]");
+    await s.method.sweep!("server_requested");
+    expect(s.mac.running()).toEqual([name]);
+    expect((await createLedger(s.home).read())!.map((entry) => entry.vmName)).toEqual([name]);
+    expect(s.argvs().some((line) => line === `${TART} stop ${name}` || line === `${TART} delete ${name}`)).toBe(false);
+    // Seen not running twice, a pause apart: now it has ended.
+    s.mac.guestEnds(name);
+    expect(await running).toMatchObject({ exitCode: null });
+  });
+
+  test("a guest's disk is deleted only after it was seen not running twice; where that cannot be seen, nothing is deleted", async () => {
+    const { s, running, name } = await busy();
+    // (The worker is stopping: the runner's own wait gives way, so every look below is the removal's.)
+    s.stop.abort();
+    expect(await running).toMatchObject({ exitCode: null, left: true });
+    // Asked to remove while it runs: stopped first, then looked at twice, then deleted.
+    const lines = () => s.argvs().filter((line) => line.includes(name) || line.includes(" list "));
+    const from = lines().length;
+    // The listing fails right after the stop: nothing is deleted.
+    const run = s.mac.run.bind(s.mac);
+    s.mac.run = async (argv, options) => {
+      const result = await run(argv, options);
+      if (argv[1] === "stop") s.mac.listAnswers.push("fail");
+      return result;
+    };
+    expect(await s.method.remove(RUNNER.id)).toEqual({ removed: false, detail: "tart list did not answer the same twice, so nothing was deleted" });
+    expect(s.argvs().some((line) => line === `${TART} delete ${name}`)).toBe(false);
+    expect(s.mac.vms.has(name)).toBe(true);
+    s.mac.run = run;
+    // Now it can be seen: two listings, then the delete, then two more that no longer name it.
+    const before = lines().length;
+    expect(await s.method.remove(RUNNER.id)).toEqual({ removed: true });
+    const after = lines().slice(before).map((line) => line.replace(`${TART} `, ""));
+    expect(after).toEqual(["list --format json", "list --format json", "list --format json", `delete ${name}`, "list --format json", "list --format json"]);
+    expect(from).toBeGreaterThan(0);
   });
 
   test("a new process finds a guest mid-job by its name, waits for it without an exit status, and removes it once", async () => {
@@ -652,14 +924,15 @@ describe("a runner's guest, found by its name", () => {
     expect([...s.mac.vms.keys()]).toEqual([IMAGE]);
     expect(await ledger.read()).toEqual([]);
     // A guest this process is making ready is left alone by a sweep that runs meanwhile.
-    await s.check();
-    s.mac.bootExecs = 3;
-    const held = reservations();
-    const placed = (await s.method.place(held)) as { placement: Placement };
-    const measurement = await s.launchMeasure();
-    let swept = false;
+    let swept = true;
     const original = s.options.sleep;
     const method = createTartMethod(s.context, { ...s.options, sleep: async (ms) => (swept || ((swept = true), await method.sweep!("start")), original(ms)) });
+    await method.measure({ offering: MACOS_OFFERING, imageRef: "ghcr.io/actions/actions-runner:latest", purpose: "check" });
+    s.mac.bootExecs = 3;
+    const held = reservations();
+    const placed = (await method.place(held)) as { placement: Placement };
+    const measurement = await method.measure({ offering: MACOS_OFFERING, imageRef: "ghcr.io/actions/actions-runner:latest", purpose: "launch" });
+    swept = false;
     expect(await method.ready!({ runner: RUNNER, hostId: "host_test", measurement, placement: placed.placement, stopped: s.stop.signal, deadline: s.state.now + 600_000 })).toBeNull();
     expect(swept).toBe(true);
     expect(s.mac.running()).toEqual([guestName(RUNNER.id)]);
@@ -688,14 +961,14 @@ describe("every command line this method ever sends", () => {
       new RegExp(`^run running-man-probe-[a-z0-9]+ ${CONTROL_FLAGS.join(" ")}$`),
       new RegExp(`^exec ${guest} /bin/bash -c MEASURE$`),
       /^exec -i running-man-rnr_[A-Za-z0-9_-]+ \/bin\/bash -c LAUNCHER$/,
-      /^exec -i running-man-probe-[a-z0-9]+ \/bin\/bash -c PROBE probe \d+( \d{1,3}(\.\d{1,3}){3})*$/,
-      new RegExp(`^exec ${guest} /usr/bin/pgrep -f bin/Runner\\.Worker$`),
+      /^exec -i running-man-probe-[a-z0-9]+ \/bin\/bash -c PROBE probe (full|send) \d+( \d{1,3}(\.\d{1,3}){3})*$/,
+      /^exec running-man-rnr_[A-Za-z0-9_-]+ \/bin\/bash -c JOB$/,
       new RegExp(`^stop ${guest}$`),
       new RegExp(`^delete ${guest}$`),
     ];
     for (const call of s.mac.tartCalls) {
       expect(call.argv[0]).toBe(TART);
-      const line = call.argv.slice(1).map((part) => (part === MEASURE ? "MEASURE" : part === LAUNCHER ? "LAUNCHER" : part === PROBE ? "PROBE" : part)).join(" ");
+      const line = call.argv.slice(1).map((part) => (part === MEASURE ? "MEASURE" : part === LAUNCHER ? "LAUNCHER" : part === PROBE ? "PROBE" : part === JOB ? "JOB" : part)).join(" ");
       expect(allowed.some((pattern) => pattern.test(line)), line).toBe(true);
       // Softnet's directory first on the path, and nothing of the owner's images pruned behind their back.
       expect(call.env).toEqual({ PATH: `${SOFTNET_DIR}:/usr/bin:/bin:/usr/sbin:/sbin`, TART_NO_AUTO_PRUNE: "1" });
@@ -712,5 +985,33 @@ describe("every command line this method ever sends", () => {
     expect(parseVms(JSON.stringify([{ Source: "local", Name: "a", State: "running" }, { Source: "OCI", Name: "ghcr.io/x/y:latest", State: "stopped" }, { Source: "local", Name: "b", Running: false }]))).toEqual([{ name: "a", running: true }, { name: "b", running: false }]);
     expect(parseVms("not json")).toBeNull();
     expect(parseVms("{}")).toBeNull();
+  });
+
+  test("a listing in a shape this release does not know is not read at all: never as 'nothing is there', never as 'stopped'", () => {
+    // Empty output is not an empty list.
+    expect(parseVms("")).toBeNull();
+    expect(parseVms("null")).toBeNull();
+    expect(parseVms("[]")).toEqual([]);
+    const good = { Source: "local", Name: "a", Running: true, State: "running" };
+    for (const entry of [
+      {},
+      "a",
+      null,
+      [good],
+      { ...good, Name: undefined },
+      { ...good, Name: "" },
+      { ...good, Name: 7 },
+      { ...good, Source: 7 },
+      // Whether it runs is not said, or said two ways.
+      { Source: "local", Name: "a" },
+      { Source: "local", Name: "a", Running: "true" },
+      { Source: "local", Name: "a", Running: true, State: "stopped" },
+      { Source: "local", Name: "a", Running: false, State: "running" },
+    ]) {
+      expect(parseVms(JSON.stringify([good, entry])), JSON.stringify(entry)).toBeNull();
+    }
+    expect(parseVms(JSON.stringify([good, { Source: "local", Name: "b", State: "hibernating" }]))).toBeNull();
+    // A further field says nothing about whether it runs; Tart's third state is not running.
+    expect(parseVms(JSON.stringify([{ ...good, Arch: "arm64" }, { Source: "local", Name: "b", State: "suspended" }]))).toEqual([{ name: "a", running: true }, { name: "b", running: false }]);
   });
 });

@@ -11,6 +11,9 @@ import {
   macosHold,
   macosHoldText,
   macosLines,
+  macosNoteText,
+  PROBE_AGAIN_MS,
+  PROBE_MAX_AGE_MS,
   MACOS_OFFERING,
   PERMITTED_USE,
   SOFTNET_NOTE,
@@ -175,7 +178,7 @@ async function enable(io: Io, platform: Platform, options: EnableOptions): Promi
   io.out(`A Mac runs at most ${GUEST_CEILING} macOS guests at once. That is a limit of macOS itself, and the worker never asks for more.`);
   const max = Math.min((await readLimit(io.home)).offerings?.[MACOS_OFFERING] ?? 0, GUEST_CEILING);
   if (!config.acknowledgedOwnUse) {
-    io.out(`Held until you say that this is what the guests are for: \`${ACKNOWLEDGE}\`. No guest is started before.`);
+    io.out(`Held until you say that this is what the guests are for: \`${ACKNOWLEDGE}\`. No guest is started before — not even the test guest, which for the test of the block is also started without it.`);
     return OK;
   }
   io.out(
@@ -184,6 +187,7 @@ async function enable(io: Io, platform: Platform, options: EnableOptions): Promi
       : `This Mac allows at most ${max} macOS guest(s) at once.`
   );
   io.out(RESTART);
+  io.out("Before any job, the worker tests with a test guest that a guest cannot reach this Mac. For that test alone the test guest is also started WITHOUT the block (before and after), so that the test is known to be able to see an arrival; a test guest is given no job and no secret. This is done only now that you have acknowledged what guests are for.");
   io.out("Then `running-man-worker macos status --probe` shows what was measured, and what still holds it.");
   return OK;
 }
@@ -239,20 +243,24 @@ async function status(io: Io, platform: Platform, probe: boolean, asJson: boolea
     unable = error instanceof Error ? error.message : String(error);
   }
   const max = Math.min((await readLimit(io.home)).offerings?.[MACOS_OFFERING] ?? 0, GUEST_CEILING);
-  const hold = unable === null ? macosHold(measured) : null;
+  // Without --probe this command makes no test of the block: the running worker makes its own, and keeps what it
+  // found in its own memory only. What this command did not test is said as not tested, not as a hold it found.
+  const untested = !probe && measured["sep.host"] === undefined && measured.hold === undefined;
+  const hold = unable === null && !untested ? macosHold(measured) : null;
   if (asJson) {
-    io.out(JSON.stringify({ offering: MACOS_OFFERING, max, ceiling: GUEST_CEILING, held: hold, unable, measured }, null, 2));
+    io.out(JSON.stringify({ offering: MACOS_OFFERING, max, ceiling: GUEST_CEILING, held: hold, unable, tested: !untested, measured }, null, 2));
     return unable !== null || hold !== null ? HELD : OK;
   }
   for (const line of PERMITTED_USE) io.out(line);
   io.out("");
-  io.out(`macOS guests (${MACOS_OFFERING}): ${unable !== null ? "NOT MEASURED" : hold ? "HELD — no job is given one" : "every gate measured true"}`);
+  io.out(`macOS guests (${MACOS_OFFERING}): ${unable !== null ? "NOT MEASURED" : hold ? "HELD — no job is given one" : untested ? "nothing on the Mac's side holds it; the block was NOT tested by this command" : "every gate measured true"}`);
   io.out(`  Maximum on this Mac: ${max} (${GUEST_CEILING} at most; \`running-man-worker limit --offering ${MACOS_OFFERING} <n>\`)`);
   io.out(`  tart: ${read.config.tart}`);
   io.out(`  softnet directory: ${read.config.softnetDir}`);
   io.out(`  Free disk needed for each guest: ${DISK_PER_GUEST_BYTES / 1024 ** 3} GB`);
   for (const line of macosLines(measured)) io.out(`  ${line}`);
-  if (measured["sep.observed"]) io.out(`  ${measured["sep.observed"]}`);
+  const observed = untested ? null : macosNoteText(measured["sep.observed"]);
+  if (observed) io.out(`  ${observed}`);
   if (measured.dns) io.out(`  github.com from a guest: ${measured.dns === "resolved" ? "resolves" : "does not resolve"}${measured.github ? `, ${measured.github === "reached" ? "answers" : "does not answer"}` : ""}`);
   for (const line of notes) io.out(`  ${line}`);
   if (unable !== null) {
@@ -266,7 +274,10 @@ async function status(io: Io, platform: Platform, probe: boolean, asJson: boolea
     io.out(`  ${text.fix}`);
     return HELD;
   }
-  if (!probe) io.out("`running-man-worker macos status --probe` makes a test guest now and measures again.");
+  if (untested) {
+    io.out(`The running worker tests the block itself, with a test guest: when it starts, every ${PROBE_AGAIN_MS / 60_000} minutes, and again within minutes while it is held. No job is started on a test older than ${PROBE_MAX_AGE_MS / 60_000} minutes. What its test found is on the dashboard and in the worker's log.`);
+    io.out("`running-man-worker macos status --probe` makes such a test now, for you to see (three starts of a test guest; it needs a free place among the Mac's two).");
+  }
   return OK;
 }
 

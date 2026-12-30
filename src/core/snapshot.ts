@@ -6,12 +6,15 @@
 import { githubPage } from "../../shared/github-url";
 import { cloudSummary, type PoolFacts } from "./cloud-view";
 import { heartbeatView } from "./heartbeat";
+import { landscapeView } from "./landscape";
 import { installationsSummary } from "./installations";
 import { heldBack, holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
-import { isReservedLabel, labelsOf, methodOf, TART_METHOD, usesEngine } from "../../shared/offerings";
+import { hasOwnGates, isReservedLabel, labelsOf, methodOf, usesEngine } from "../../shared/offerings";
 import { listCovers } from "../../shared/protocol";
 import { guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
+import { macosLines } from "../../shared/macos";
+import { engineView, type EngineView, type OfferingHold } from "../../shared/separation";
 import { ownsRegistration, looksLikeOurs } from "../../shared/reconcile";
 import { OFFLINE_WITHDRAW_MS } from "../../shared/recovery";
 import type {
@@ -56,8 +59,7 @@ import { listActiveRunners } from "../db/runners";
 import { groupMoveOf, isPrimaryTarget, isSingle, placeOfTarget, targetStatus } from "./targets";
 import { placeOf, repoName } from "./lifecycle";
 import { placeKey, type ListedRunner, type Where } from "../github/client";
-import { holdText, hostMaximum, isLaunchable, offeringHold, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
-import { macosLines } from "../../shared/macos";
+import { engineHold, holdTextOf, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { checkOf, checkOffering, GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
 
 const RECENT_LIMIT = 20;
@@ -153,14 +155,12 @@ function reconcileView(core: Core, host: Host): HostView["reconcile"] {
 
 function lastCheck(core: Core, host: Host): HostView["lastCheck"] {
   if (!host.lastCheck) return null;
-  // The machine's own block shows the check of its containers: their image, its user. The check of a kind with
-  // gates of its own (macOS guests) is of another thing, is shown with that kind, and is made again by itself
-  // while the kind is held: it must not stand here as "the host's last check failed". Only where the host has
-  // no other check is it shown.
-  const ownGates = (offering: string) => methodOf(offering) === TART_METHOD;
+  // The machine's own block shows the check of its containers: their image, its user. An engine kind's check is
+  // of another thing altogether, is shown with that kind, and is made again by itself while the kind is held —
+  // it must not stand here as "the host's last check failed". Only where the host has no other check is it shown.
   const latest = checkOffering(core, host);
-  const others = ownGates(latest) ? Object.entries(host.lastCheck.also ?? {}).filter(([key]) => !ownGates(key)) : [];
-  const offering = others.sort((x, y) => y[1].at - x[1].at)[0]?.[0] ?? latest;
+  const others = hasOwnGates(latest) ? Object.entries(host.lastCheck.also ?? {}).filter(([key]) => !hasOwnGates(key)) : [];
+  const offering = others.sort((a, b) => b[1].at - a[1].at)[0]?.[0] ?? latest;
   const check = preflight(core, host, offering);
   const stored = checkOf(core, host, offering);
   if (!check || !stored) return null;
@@ -271,15 +271,15 @@ function offeringView(core: Core, host: Host, state: OfferingState, share: numbe
     offeringMax: reported.offeringMax,
     source: reported.source,
     capacity: state.known === null ? null : capacityView(core, host, state, share),
-    ...(state.known !== null && methodOf(state.key) === TART_METHOD ? { held: heldView(state), measuredLines: macosLines(reported.measured) } : {}),
+    ...(state.known?.kind === "engine" ? { engine: engineView(reported.measured, heldView(state.key, engineHold(core.db, host, state))) } : {}),
+    ...(state.known?.kind === "guest" ? { guest: { hold: heldView(state.key, engineHold(core.db, host, state)), lines: macosLines(reported.measured) } } : {}),
   };
 }
 
-/** A hold of an offering the host reports, in words: what it is, and the command that puts it right. */
-function heldView(state: OfferingState): NonNullable<OfferingView["held"]> | null {
-  const hold = offeringHold(state);
+/** A hold of an engine offering, in words: what it is, and the command that puts it right. */
+function heldView(offering: string, hold: OfferingHold | null): EngineView["hold"] {
   if (hold === null) return null;
-  const { sentence, fix } = holdText(state.key, hold.code);
+  const { sentence, fix } = holdTextOf(offering, hold.code);
   return { code: hold.code, sentence, fix, detail: hold.detail };
 }
 
@@ -351,7 +351,7 @@ function needsAction(refusal: AccessRefusal, slots: Runner[], remedy: string): s
  * not the account its App is installed on (0.8.1). It names no account: the same words go into redacted records.
  */
 export const OTHER_ACCOUNT_REMEDY =
-  "Its GitHub App is installed on another account than the repository's owner, so it cannot be given access to this repository. On the dashboard, choose repositories the App does reach, make one of them the primary repository in Settings, then stop serving this one.";
+  "Its GitHub App is installed on another account than the repository's owner, so it cannot be given access to this repository. On the dashboard, choose repositories the App does reach, keep the cloud switch in one of them (Settings), then stop serving this one.";
 
 /** What to do about a refusal for the primary repository. */
 function remedyOf(core: Core, refusal: AccessRefusal): string {
@@ -378,8 +378,8 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
   const refusal = core.access.refusal();
   const gate = launchGate(core, host, key);
   const outdated = gate === "worker_update_required";
-  // A kind the host holds: said with its own reason and the command that puts it right, never as "reconciling".
-  const held = gate === "offering_held" ? heldView(state) : null;
+  // An engine kind the host holds: said with its own reason and the command that puts it right, never as "reconciling".
+  const held = gate === "offering_held" ? heldView(key, engineHold(core.db, host, state)) : null;
   const remedy = refusal ? remedyOf(core, refusal) : null;
   const action = refusal
     ? needsAction(refusal, slots, remedy!)
@@ -722,10 +722,14 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
   const hosts = listActiveHosts(core.db).map((host) => hostView(core, host));
   const capacities = hosts.flatMap((host) => host.offerings.flatMap((offering) => (offering.capacity ? [offering.capacity] : [])));
   const sum = (pick: (capacity: CapacityView) => number) => capacities.reduce((total, capacity) => total + pick(capacity), 0);
+  const cloud = cloudSummary(core, { hosts });
+  const runners = hosts.flatMap((host) => listSlotRunners(core.db, host.id).map((runner) => runnerView(core, runner)));
+  const targets = targetsView(core);
+  const revocation = lastRevocation(core);
   return {
     operator,
     versions: { server: VERSION },
-    lastRevocation: lastRevocation(core),
+    lastRevocation: revocation,
     github: {
       appCreated: github.created,
       connected: github.installed,
@@ -733,7 +737,7 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
       ...core.access.current(),
       installations: installationsSummary(core),
     },
-    cloud: cloudSummary(core, { hosts }),
+    cloud,
     heartbeat: heartbeatView(core, { hosts }),
     repo: settings.repo,
     settings: { runnerImage: settings.runnerImage, defaultDeploymentLabel: settings.defaultDeploymentLabel },
@@ -743,10 +747,12 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
       hostCeiling: HOST_CEILING,
       runners: { wanted: sum((c) => c.effective), idle: sum((c) => c.actual.idle), busy: sum((c) => c.actual.busy) },
     },
-    runners: hosts.flatMap((host) => listSlotRunners(core.db, host.id).map((runner) => runnerView(core, runner))),
+    runners,
     recentRunners: listEndedRunners(core.db, RECENT_LIMIT).map((runner) => runnerView(core, runner)),
-    targets: targetsView(core),
+    targets,
     notServed: notServedView(core),
+    // The whole landscape, from the very hosts, runners and targets above: the header and the lists cannot disagree.
+    landscape: landscapeView(core, { hosts, runners, targets, cloud, lastRevocation: revocation, wanted: sum((c) => c.effective) }),
   };
 }
 
