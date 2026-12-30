@@ -100,6 +100,13 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.9.1
+
+Pull the new image and start it. There is no migration; going back to 0.9.0 is
+starting it again on the same data. Workers need no update. The month's spend
+figure can rise, because every repository served is now counted; see the
+operator guide for what happens to budgets.
+
 ### Upgrading to 0.9.0
 
 A minor release with a migration (10). **Copy `DATA_DIR` first**: stop the

@@ -4,7 +4,7 @@ import { compareVersions, MIN_RECONCILING_WORKER, MIN_SELF_UPDATING_WORKER, supp
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.9.0");
+    expect(VERSION).toBe("0.9.1");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -64,7 +64,16 @@ describe("versions", () => {
     expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
-    expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBe(0);
+    expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.9.1 changes the server and the web app only: no migration, and one optional word more on the poll", () => {
+    // Counts cover every served repository, a host may offer several kinds of runner, and the graphs keep late samples.
+    // A worker names what it could not list (`unable`) only when it has more than one kind, which no released worker has.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(supportsReconcile("0.9.0")).toBe(true);
   });
 
   test("0.8.2 is a patch: no migration, nothing on the wire, the least worker served does not move, and server and workers go in either order", () => {
