@@ -270,6 +270,14 @@ describe('the cloud card', () => {
     expect(screen.queryByRole('list', { name: 'Not in the total' })).toBeNull()
   })
 
+  it('names the repository in its heading only when one is connected', async () => {
+    await show(cloudView({ repository: null }))
+    expect(screen.getByText('Cloud switch')).toBeInTheDocument()
+    cleanup()
+    await show(cloudView())
+    expect(screen.getByText('Cloud switch · octo/private-repo')).toBeInTheDocument()
+  })
+
   it('gives the spend so far with its lag, and the record of changes in words', async () => {
     await show(cloudView({
       spend: { period: '2023-11', totalMicros: 4_250_000, budgetMicros: 10_000_000, includesEstimate: true, incomplete: true, readAt: NOW - 600_000, repositoriesCounted: 1, missing: [], unknownDestinations: ['Provider A'] },

@@ -122,14 +122,14 @@ describe('the availability card', () => {
         ...overrides,
       },
     })
-    async function showSeveral(view: Partial<CloudView>) {
+    async function showSeveral(view: Partial<CloudView>, shown = /Jobs are those of every repository served/) {
       const fake = fakeCloudApi({ view: cloudView(view) })
       render(
         <WithState initial={snapshot({ cloud: cloudSummary({ unserved: 3 }) })}>
           <AvailabilityCard api={fake.api} />
         </WithState>
       )
-      await screen.findByText(/Jobs are those of every repository served/)
+      await screen.findByText(shown)
     }
 
     it('lists the waiting jobs of every repository, each named, and counts them as the repositories table does', async () => {
@@ -172,6 +172,20 @@ describe('the availability card', () => {
     it('names the repositories that are not being looked at, with why, and that their waiting jobs are not listed', async () => {
       await showSeveral({ ...several(), notLookedAt: [{ repository: 'octo/private-repo', reason: 'app_not_installed' }] })
       expect(screen.getByLabelText('Not being looked at')).toHaveTextContent('Not being looked at: octo/private-repo (its GitHub App is not installed). Jobs waiting there are not listed here: what was last seen of them says nothing about now.')
+    })
+
+    it('while only one of several is being looked at, a job still names its repository, and the note says whose jobs these are', async () => {
+      const all = several()
+      await showSeveral({ ...all, unservedJobs: all.unservedJobs!.slice(0, 1), waitingByRepository: all.waitingByRepository!.slice(0, 1), observation: { ...all.observation!, repositories: all.observation!.repositories.slice(0, 1) }, notLookedAt: [{ repository: 'acme/api', reason: 'installation_suspended' }, { repository: 'acme/web', reason: 'installation_suspended' }] }, /the one repository being looked at/)
+      expect(within(screen.getByRole('list', { name: 'Jobs waiting more than two minutes' })).getByRole('listitem')).toHaveTextContent(/^octo\/private-repo · /)
+      expect(screen.getByText(/Jobs are those of octo\/private-repo only: the one repository being looked at\./)).toBeInTheDocument()
+    })
+
+    it('with no repository being looked at, says so and gives no "complete since"', async () => {
+      const all = several()
+      await showSeveral({ ...all, repository: null, unservedJobs: [], waitingByRepository: [], observation: { ...all.observation!, repositories: [] }, notLookedAt: [{ repository: 'octo/private-repo', reason: 'app_not_installed' }] }, /No repository is being looked at/)
+      expect(screen.getByText('No repository is being looked at, so no job is listed.')).toBeInTheDocument()
+      expect(screen.queryByText(/Complete since/)).toBeNull()
     })
 
     it('with no first repository connected, shows the waiting jobs of the others', async () => {

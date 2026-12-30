@@ -77,7 +77,7 @@ export default function CloudCard({ api = cloudApi }: { api?: CloudApi }) {
     <section className="card" aria-labelledby="cloud-title">
       <div className="card-head">
         <div>
-          <p className="eyebrow">Cloud switch · {view.repository}</p>
+          <p className="eyebrow">Cloud switch{view.repository && ` · ${view.repository}`}</p>
           <h2 id="cloud-title" className="card-title">New jobs: {stateTitle(state)}</h2>
         </div>
         <span className={`status ${STATUS[state.kind]}`}>{state.stale && state.kind !== 'unknown' ? 'last reading' : state.kind === 'unknown' ? 'not known' : 'as read from GitHub'}</span>

@@ -37,6 +37,8 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
   const waiting = detail?.waitingByRepository ?? []
   const notLookedAt = detail?.notLookedAt ?? []
   const several = repositories.length > 1
+  // A job names its repository whenever more than one is served, also while only one of them is being looked at.
+  const named = repositories.length + notLookedAt.length > 1
   // One count, said once: every job that asks for self-hosted runners and has no runner yet, and how many of those
   // name labels these runners carry. Never "none waiting" beside a count of jobs that are.
   const waitingTotal = Math.max(waiting.reduce((sum, entry) => sum + entry.waiting, 0), availability.waiting)
@@ -107,9 +109,9 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
                 . The same count as the rows of the repositories table.
               </p>
             )}
-            <UnservedJobs jobs={detail.unservedJobs} title="Jobs waiting more than two minutes" empty="None." showRepository={several} />
+            <UnservedJobs jobs={detail.unservedJobs} title="Jobs waiting more than two minutes" empty="None." showRepository={named} />
             {detail.notRouted.length > 0 && (
-              <UnservedJobs jobs={detail.notRouted} title="Jobs the switch did not route" empty="None." showRepository={several} />
+              <UnservedJobs jobs={detail.notRouted} title="Jobs the switch did not route" empty="None." showRepository={named} />
             )}
             {several ? (
               <p className="note">
@@ -118,9 +120,11 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
                 {(detail.observation.installations ?? []).map((entry) => `${entry.account || 'the first installation'} ${entry.requestsThisHour}`).join(', ')}.
                 {' '}The more repositories one installation serves, the less often each is looked at.
               </p>
+            ) : repositories.length === 0 ? (
+              <p className="note">No repository is being looked at, so no job is listed.</p>
             ) : (
               <p className="note">
-                Jobs are those of {detail.repository ?? repositories[0]?.repository ?? 'no repository: none is being looked at'} only. {observationText(detail.observation.completeSince, detail.observation.behindSince)} {detail.observation.requestsThisHour} of at most {detail.observation.requestsLimit} requests to GitHub used this hour.
+                Jobs are those of {repositories[0]?.repository ?? detail.repository} only{notLookedAt.length > 0 && ': the one repository being looked at'}. {observationText(detail.observation.completeSince, detail.observation.behindSince)} {detail.observation.requestsThisHour} of at most {detail.observation.requestsLimit} requests to GitHub used this hour.
               </p>
             )}
           </>
