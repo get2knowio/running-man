@@ -55,7 +55,12 @@ export function UpdateAllButton() {
         <Modal label={plan.order.length > 0 ? `Update ${hostsText(plan.order.length)} to ${plan.targetVersion}?` : 'Nothing can be updated from here'} role="alertdialog" wide onClose={() => setPlan(null)}>
           {plan.order.length > 0 && (
             <>
-              <p>One at a time, in this order. Each is drained first: nothing new starts on it and a job in progress finishes. The next begins only when the one before is back on {plan.targetVersion}. If one fails, the rest are left as they are.</p>
+              <p>
+                One at a time, in this order: {names(plan.order)}. Each is drained for its update and resumed afterwards: nothing new starts on it,
+                its idle runners are withdrawn and a job in progress finishes first, however long it takes. The next begins only when the one before
+                is back on {plan.targetVersion} and has a runner again, so two hosts are never drained at once. If one fails, the rest are left as they
+                are. Your own Drain, Resume and targets are not touched.
+              </p>
               <ol className="plan-list">
                 {plan.order.map((entry) => (
                   <li key={entry.hostId}>
@@ -105,7 +110,7 @@ export function UpdateRunBanner({ run }: { run: UpdateRunView }) {
   return (
     <div className={`message message-${tone} message-flush update-run`} role="status" aria-label="Update of all hosts">
       <p>
-        {run.state === 'running' && <>Updating hosts to {run.targetVersion}, one at a time: {run.done.length} of {total} done{run.current && <>, now <strong>{run.current.name}</strong></>}{run.pending.length > 0 && <>, then {names(run.pending)}</>}.</>}
+        {run.state === 'running' && <>Updating hosts to {run.targetVersion}, one at a time: {run.done.length} of {total} done{run.current && <>, now <strong>{run.current.name}</strong>{run.current.restoring && ' (updated; waiting for it to have a runner again)'}</>}{run.pending.length > 0 && <>, then {names(run.pending)}</>}.</>}
         {run.state === 'done' && <>{hostsText(run.done.length)} updated to {run.targetVersion}{run.done.length > 0 && `: ${names(run.done)}`}.</>}
         {run.state === 'stopped' && <>The update of all hosts stopped at <strong>{run.stoppedBy?.name ?? 'a host'}</strong>. {run.stoppedBy?.message} {run.done.length > 0 ? `Updated before it: ${names(run.done)}.` : 'None was updated before it.'}</>}
         {run.state === 'cancelled' && <>The update of all hosts was cancelled. {run.done.length > 0 ? `Updated before that: ${names(run.done)}.` : 'None had been updated.'}</>}

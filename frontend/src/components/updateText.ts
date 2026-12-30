@@ -1,7 +1,13 @@
 import type { HostUpdateView, HostView } from '../../../shared/snapshot'
 import { formatTime } from './format'
+import { ago } from './landscapeText'
 
 const runnersText = (count: number) => `${count} ${count === 1 ? 'runner' : 'runners'}`
+const jobsText = (count: number) => `${count} ${count === 1 ? 'job' : 'jobs'}`
+
+/** What a drain for an update waits for now: the jobs, or the idle runners that are being withdrawn. */
+export const waitsFor = (update: HostUpdateView): string =>
+  update.waitingFor.length > 0 ? `waiting for ${jobsText(update.waitingFor.length)}` : update.runners > 0 ? `withdrawing ${runnersText(update.runners)}` : 'no runner left'
 
 /** Whether an update is under way, as against one that ended and is still shown. */
 export const underWay = (update: HostUpdateView | null): update is HostUpdateView =>
@@ -12,10 +18,14 @@ export function updateWord(update: HostUpdateView): string {
   switch (update.state) {
     case 'requested': return 'update asked'
     case 'preparing': return update.phase === 'verifying' ? 'verifying' : 'fetching'
-    case 'waiting': return update.runners > 0 ? `waits for ${runnersText(update.runners)}` : 'ready to update'
+    case 'waiting':
+      if (update.contactLost) return 'update: contact lost'
+      if (update.draining) return update.waitingFor.length > 0 ? `draining: ${jobsText(update.waitingFor.length)} left` : 'draining for update'
+      if (update.turn) return 'update waits its turn'
+      return update.runners > 0 ? `waits for ${runnersText(update.runners)}` : 'ready to update'
     case 'applying': return update.phase === 'installing' ? 'installing' : 'restarting'
     case 'not_returned': return 'did not come back'
-    case 'done': return 'updated'
+    case 'done': return update.restoring ? 'updated, resuming' : 'updated'
     case 'failed': return 'update failed'
     case 'rolled_back': return 'update put back'
     case 'cancelled': return 'update cancelled'
@@ -23,7 +33,7 @@ export function updateWord(update: HostUpdateView): string {
 }
 
 /** The sentence for the opened host: what is happening, in full. */
-export function updateSentence(update: HostUpdateView): string {
+export function updateSentence(update: HostUpdateView, now: number): string {
   const to = update.targetVersion
   switch (update.state) {
     case 'requested':
@@ -35,27 +45,42 @@ export function updateSentence(update: HostUpdateView): string {
           ? `Fetching ${to}: the worker downloads it from the project's GitHub release. This server sends it no program.`
           : `The worker was told to fetch ${to} from the project's GitHub release.`
     case 'waiting':
+      if (update.draining) {
+        // The server's doing, for this update only: said as what it is, with how long it has taken.
+        const head = `Draining for an update to ${to} — ${waitsFor(update)}, for ${ago(update.draining.since, now)} (since ${formatTime(update.draining.since)}).`
+        return update.contactLost
+          ? `${head} This host has not been in contact since ${formatTime(update.contactLost.since)}. If it stays away, the update is cancelled at ${formatTime(update.contactLost.cancelAt)} and the host is served as before when it returns.`
+          : `${head} Nothing new is started on this host and a job in progress is left to finish, however long it takes. This is not your Drain: Resume, the target and what you asked for are untouched, and the host is served again as before afterwards.`
+      }
+      if (update.contactLost) {
+        return `${to} is fetched and verified, and this host has not been in contact since ${formatTime(update.contactLost.since)}. If it stays away, the update is cancelled at ${formatTime(update.contactLost.cancelAt)}.`
+      }
+      if (update.turn) {
+        return `${to} is fetched and verified. This host goes on serving until ${update.turn.name} ${update.turn.restoring ? 'has a runner again after its update' : 'is back from its update'}: two hosts are never drained for an update at once.`
+      }
       return update.runners === 0
         ? `${to} is fetched and verified. The worker installs it at its next contact.`
-        : update.hold
-          ? `Waiting for ${runnersText(update.runners)} to finish. Nothing new is started on this host; a job in progress is left to finish.`
-          : `Waiting for ${runnersText(update.runners)} to finish. ${to} is fetched and verified, and this host goes on serving until it has no runner.`
+        : `Waiting for ${runnersText(update.runners)} to finish. ${to} is fetched and verified, and this host goes on serving until it has no runner.`
     case 'applying':
       return `${update.phase === 'installing' ? 'Installing' : 'Restarting on'} ${to}.${update.returnBy ? ` Expected back by ${formatTime(update.returnBy)}.` : ''} Nothing is started on this host until it is.`
     case 'not_returned':
       return update.message ?? `It was told to switch to ${to} and did not come back.`
     case 'done':
-      return `Updated from ${update.fromVersion} to ${to}.`
+      return update.restoring
+        ? `Updated from ${update.fromVersion} to ${to}. The drain for the update is over, and its runners are being started again as you had asked for them.`
+        : `Updated from ${update.fromVersion} to ${to}.`
     case 'failed':
     case 'rolled_back':
-      return update.message ?? 'The update failed.'
+      return `${update.message ?? 'The update failed.'}${update.draining || update.restoring ? RESUMING : ''}`
     case 'cancelled':
-      return update.message ?? 'The update was cancelled. Nothing was installed.'
+      return `${update.message ?? 'The update was cancelled. Nothing was installed.'}${update.restoring ? RESUMING : ''}`
   }
 }
 
+const RESUMING = ' The drain for the update is over, and its runners are being started again as you had asked for them.'
+
 export const updateTone = (update: HostUpdateView): 'info' | 'warning' | 'error' | 'success' =>
-  update.state === 'done' ? 'success' : update.state === 'not_returned' || update.state === 'failed' || update.state === 'rolled_back' ? 'error' : update.state === 'cancelled' ? 'warning' : 'info'
+  update.state === 'done' ? 'success' : update.state === 'not_returned' || update.state === 'failed' || update.state === 'rolled_back' ? 'error' : update.state === 'cancelled' || update.contactLost ? 'warning' : 'info'
 
 /** The chip beside the worker's version in the row; null when there is nothing to say. */
 export function workerChip(host: HostView): { text: string; tone: 'warning' | 'danger' | 'info' | 'muted' } | null {

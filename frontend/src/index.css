@@ -332,13 +332,13 @@ h3.section-title { font-size: 12.5px; }
 
 /* ── Dialogs ───────────────────────────────────────────────────────────────── */
 .modal-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 12px; background: rgba(20, 24, 29, .55); overflow-y: auto; }
-.modal { display: grid; gap: 8px; width: min(440px, 100%); padding: 14px 16px; color: var(--ink); background: var(--surface); border: 1px solid #b4bbc5; border-radius: 8px; box-shadow: 0 16px 48px rgba(20, 24, 29, .28); font-size: 12.5px; }
+.modal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: min(440px, 100%); padding: 14px 16px; color: var(--ink); background: var(--surface); border: 1px solid #b4bbc5; border-radius: 8px; box-shadow: 0 16px 48px rgba(20, 24, 29, .28); font-size: 12.5px; }
 .modal:focus { outline: none; }
 .modal-wide { width: min(600px, 100%); }
 .modal h3 { margin: 0; font-size: 14px; font-weight: 700; }
 .modal p { color: var(--ink-2); }
 .modal form { display: grid; gap: 8px; }
-.modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
 
 /* ── Sign-in ───────────────────────────────────────────────────────────────── */
 .login-page { min-height: 100vh; display: grid; place-items: center; padding: 16px; background: var(--bg); }

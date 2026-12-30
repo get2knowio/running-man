@@ -34,6 +34,8 @@ export default function WorkerUpdate({ host }: { host: HostView }) {
   if (!snapshot) return null
   const { worker } = host
   const server = snapshot.versions.server
+  // Ages are counted from the server's clock, as everywhere on the page: no timer here.
+  const now = snapshot.landscape?.at ?? Date.now()
   const update = worker.update
   const going = underWay(update)
   const runners = snapshot.runners.filter((runner) => runner.hostId === host.id && runner.endedAt === null)
@@ -84,7 +86,7 @@ export default function WorkerUpdate({ host }: { host: HostView }) {
       {update && (
         <div className={`message message-${updateTone(update)} message-flush update-progress`} role="status" aria-label={`Update of ${host.name}`}>
           <p>
-            {updateSentence(update)}
+            {updateSentence(update, now)}
           </p>
           {update.state === 'waiting' && update.waitingFor.length > 0 && (
             <ul>
@@ -98,16 +100,24 @@ export default function WorkerUpdate({ host }: { host: HostView }) {
           )}
           {update.advice && <p className="update-advice">{typed(update.advice)}</p>}
           <p className="update-who">
-            {update.fromVersion} → {update.targetVersion} · asked by {update.requestedBy}, {formatTime(update.requestedAt)}
+            {update.fromVersion} → {update.targetVersion} · {update.origin === 'host' ? <>asked on the machine itself (<code>update --drain</code>)</> : <>asked by {update.requestedBy}</>}, {formatTime(update.requestedAt)}
             {update.runId && ' · part of an update of all hosts'}
           </p>
-          {(update.canHold || update.canCancel || update.canDismiss) && (
+          {(update.canHold || update.canCancel || update.canDismiss || update.canGoOn || update.turn) && (
             <div className="inline-actions">
               {update.canHold && update.runners > 0 && (
                 <button type="button" className="button button-warning" disabled={sending} onClick={() => send(`/api/hosts/${host.id}/update/hold`)}>Drain, then update</button>
               )}
               {update.canCancel && (
-                <button type="button" className="button button-secondary" disabled={sending} onClick={() => send(`/api/hosts/${host.id}/update/cancel`)}>Cancel the update</button>
+                <button type="button" className="button button-secondary" disabled={sending} onClick={() => send(`/api/hosts/${host.id}/update/cancel`)}>
+                  {update.draining ? 'Cancel the update and resume now' : 'Cancel the update'}
+                </button>
+              )}
+              {update.canGoOn && (
+                <button type="button" className="button button-secondary" disabled={sending} onClick={() => send(`/api/hosts/${host.id}/update/go-on`)}>Go on without waiting for its runners</button>
+              )}
+              {update.turn?.restoring && (
+                <button type="button" className="button button-secondary" disabled={sending} onClick={() => send(`/api/hosts/${update.turn!.hostId}/update/go-on`)}>Go on without waiting for {update.turn.name}</button>
               )}
               {update.canDismiss && (
                 <button type="button" className="button button-secondary" disabled={sending} onClick={() => send(`/api/hosts/${host.id}/update/dismiss`)}>
@@ -115,6 +125,20 @@ export default function WorkerUpdate({ host }: { host: HostView }) {
                 </button>
               )}
             </div>
+          )}
+          {update.draining && (
+            <More label="What a drain for an update is, and how to get out of it">
+              It begins only once the new version is fetched, verified and tried, so an update that cannot be installed costs no runner.
+              Idle runners are withdrawn, a job in progress is never ended, and there is no time limit: a long job is waited for. Cancel
+              ends it at once: this {noun} is served again as before, and nothing was installed. If the {noun} goes out of contact for
+              15 minutes while it is drained, the update is cancelled by itself.
+            </More>
+          )}
+          {update.canGoOn && (
+            <More label="What “Go on” does">
+              The next host is not drained for its update until this one has a runner again, so that two are never short at once. Go on
+              ends that wait; nothing changes for this {noun}, which is served as you asked whenever a runner can be started.
+            </More>
           )}
           {update.state === 'not_returned' && (
             <More label="What “Stop waiting” does">
@@ -149,6 +173,8 @@ export default function WorkerUpdate({ host }: { host: HostView }) {
         fetches that version from the project's GitHub release itself, checks it against the release's published checksums and this
         server's, tries it, and only then switches to it and restarts. It never does so while one of its runners would be lost, and it
         keeps the version it ran: a new version that does not start, or does not reach this server, is put back by the {noun} itself.
+        To get there on a {noun} that is serving, this server drains it for the update and serves it again afterwards: your own
+        Drain, Resume and target are not used for that and are not changed by it.
       </More>
 
       {asking && (
@@ -161,21 +187,24 @@ export default function WorkerUpdate({ host }: { host: HostView }) {
           {runners.length > 0 ? (
             <>
               <p>
-                This {noun} has {runners.length} {runners.length === 1 ? 'runner' : 'runners'}{busy > 0 ? `, ${busy} with a job` : ', none with a job'}. No job is ended by an update.
+                <strong>{host.name}</strong> has {runners.length} {runners.length === 1 ? 'runner' : 'runners'}{busy > 0 ? `, ${busy} with a job` : ', none with a job'}. It
+                will be drained for the update and resumed afterwards: once the new version is fetched and verified, nothing new starts on{' '}
+                {host.name}, its idle runners are withdrawn, and {busy > 0 ? `the ${busy === 1 ? 'job' : 'jobs'} in progress ${busy === 1 ? 'finishes' : 'finish'} first, however long ${busy === 1 ? 'it takes' : 'they take'}` : 'a job that starts meanwhile finishes first'}.
+                No job is ended. Then it switches, and it is served again exactly as you have it now. You can cancel until it switches.
               </p>
               <ul className="choice-list">
-                <li><strong>Update when idle</strong>: it goes on serving and updates when it has no runner. With runners kept ready, that may not come soon.</li>
-                <li><strong>Drain, then update</strong>: nothing new starts on it, idle runners are withdrawn, a job in progress finishes. Then it updates and serves again as before.</li>
+                <li><strong>Drain, update and resume</strong>: as above. Your own Drain, Resume and target are not touched.</li>
+                <li><strong>Update when idle</strong>: it goes on serving and updates only if it ever has no runner at all. With runners kept ready, that may never come.</li>
               </ul>
               <div className="modal-actions">
                 <button type="button" className="button button-secondary" onClick={() => setAsking(false)}>Cancel</button>
                 <button type="button" className="button button-secondary" disabled={sending} onClick={() => ask(false)}>Update when idle</button>
-                <button type="button" className="button button-primary" disabled={sending} onClick={() => ask(true)}>Drain, then update</button>
+                <button type="button" className="button button-primary" disabled={sending} onClick={() => ask(true)}>Drain, update and resume</button>
               </div>
             </>
           ) : (
             <>
-              <p>It has no runner now, so it restarts within about a minute. Nothing is started on it until it is back.</p>
+              <p><strong>{host.name}</strong> has no runner now, so it restarts within about a minute. Nothing is started on it until it is back; then it is served again exactly as you have it now.</p>
               <div className="modal-actions">
                 <button type="button" className="button button-secondary" onClick={() => setAsking(false)}>Cancel</button>
                 <button type="button" className="button button-primary" disabled={sending} onClick={() => ask(true)}>{back ? `Take back to ${server}` : `Update to ${server}`}</button>

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import HostList from './HostList'
-import { hostView, linuxHost, runnerView, snapshot, updateView, workerView } from '../test/fixtures'
+import { hostView, linuxHost, NOW, runnerView, snapshot, updateView, workerView } from '../test/fixtures'
+import AttentionStrip from './AttentionStrip'
 import { WithState } from '../test/WithState'
 import type { Snapshot, UpdatePlan } from '../../../shared/snapshot'
 
@@ -68,18 +69,19 @@ describe('a host that is behind', () => {
     expect(worker('rack-01').querySelector('.chip')).toHaveTextContent('updating')
   })
 
-  it('with runners up, offers to wait for them or to drain first, and says no job is ended', async () => {
+  it('with runners up, the confirmation names the host, says it will be drained and resumed and that no job is ended; waiting for idle is the other way', async () => {
     const runners = [runnerView({ id: 'r1', hostId: 'host_2', state: 'busy' }), runnerView({ id: 'r2', name: 'rm-2', hostId: 'host_2', state: 'waiting' })]
     answers['POST /api/hosts/host_2/update'] = { status: 202, body: { snapshot: snapshot({ hosts: [linuxHost({ worker: behind() })], runners }) } }
     show(snapshot({ hosts: [linuxHost({ worker: behind() })], runners }))
     fireEvent.click(within(worker('rack-01')).getByRole('button', { name: 'Update to 0.6.0' }))
     const dialog = screen.getByRole('alertdialog')
-    expect(dialog).toHaveTextContent('This host has 2 runners, 1 with a job. No job is ended by an update.')
+    expect(dialog).toHaveTextContent('rack-01 has 2 runners, 1 with a job. It will be drained for the update and resumed afterwards: once the new version is fetched and verified, nothing new starts on rack-01, its idle runners are withdrawn, and the job in progress finishes first, however long it takes. No job is ended. Then it switches, and it is served again exactly as you have it now. You can cancel until it switches.')
+    expect(dialog).toHaveTextContent('Your own Drain, Resume and target are not touched.')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Update when idle' }))
     await waitFor(() => expect(asked).toHaveLength(1))
     expect(asked[0]!.body).toEqual({ confirm: true })
     fireEvent.click(within(worker('rack-01')).getByRole('button', { name: 'Update to 0.6.0' }))
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Drain, then update' }))
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Drain, update and resume' }))
     await waitFor(() => expect(asked).toHaveLength(2))
     expect(asked[1]!.body).toEqual({ confirm: true, hold: true })
   })
@@ -142,15 +144,114 @@ describe('an update under way', () => {
   })
 
   it('waiting for runners: how many, which have a job, and the offer to drain first', async () => {
-    answers['POST /api/hosts/host_2/update/hold'] = { body: snapshot({ hosts: [linuxHost({ worker: behind({ update: updateView({ state: 'waiting', runners: 2, hold: true, canHold: false }) }) })] }) }
+    answers['POST /api/hosts/host_2/update/hold'] = { body: snapshot({ hosts: [linuxHost({ worker: behind({ update: updateView({ state: 'waiting', runners: 2, hold: true, canHold: false, draining: { since: NOW - 60_000 }, waitingFor: [{ runnerName: 'rm-7', jobUrl: null }] }) }) })] }) }
     shown({ state: 'waiting', runners: 2, canHold: true, waitingFor: [{ runnerName: 'rm-7', jobUrl: 'https://github.com/o/r/actions/runs/1/job/2' }] })
     expect(row('rack-01').querySelector('.host-attention')).toHaveTextContent('waits for 2 runners')
     expect(status()).toHaveTextContent('Waiting for 2 runners to finish. 0.6.0 is fetched and verified, and this host goes on serving until it has no runner.')
     expect(within(status()).getByRole('link', { name: 'open it on GitHub' })).toHaveAttribute('href', 'https://github.com/o/r/actions/runs/1/job/2')
     fireEvent.click(within(status()).getByRole('button', { name: 'Drain, then update' }))
-    await waitFor(() => expect(status()).toHaveTextContent('Waiting for 2 runners to finish. Nothing new is started on this host; a job in progress is left to finish.'))
+    await waitFor(() => expect(status()).toHaveTextContent('Draining for an update to 0.6.0 — waiting for 1 job, for 1 min'))
+    expect(status()).toHaveTextContent('Nothing new is started on this host and a job in progress is left to finish, however long it takes.')
     expect(asked).toEqual([{ method: 'POST', path: '/api/hosts/host_2/update/hold', body: undefined }])
     expect(within(status()).queryByRole('button', { name: 'Drain, then update' })).toBeNull()
+  })
+
+  describe('drained for the update (issue #119)', () => {
+    const MIN = 60_000
+    const job = { runnerName: 'rm-7', jobUrl: 'https://github.com/o/r/actions/runs/1/job/2' }
+    const draining = (minutes: number, extra: Parameters<typeof updateView>[0] = {}): Parameters<typeof updateView>[0] =>
+      ({ state: 'waiting', hold: true, runners: 1, waitingFor: [job], draining: { since: NOW - minutes * MIN }, ...extra })
+
+    it('says what it is, what it waits for and for how long, counted from the server’s clock; and that it is not the operator’s Drain', () => {
+      shown(draining(37))
+      expect(row('rack-01').querySelector('.host-attention')).toHaveTextContent('draining: 1 job left')
+      expect(row('rack-01').querySelector('.host-attention')).toHaveClass('host-attention-info')
+      expect(status()).toHaveTextContent('Draining for an update to 0.6.0 — waiting for 1 job, for 37 min (since ')
+      expect(status()).toHaveTextContent('This is not your Drain: Resume, the target and what you asked for are untouched, and the host is served again as before afterwards.')
+      expect(within(status()).getByRole('link', { name: 'open it on GitHub' })).toHaveAttribute('href', job.jobUrl)
+      expect(status()).toHaveClass('message-info')
+      // No time limit is stated, because there is none; the way out is one button.
+      expect(within(status()).getByRole('button', { name: 'Cancel the update and resume now' })).toBeEnabled()
+      expect(within(status()).queryByRole('button', { name: 'Drain, then update' })).toBeNull()
+    })
+
+    it.each([
+      [{ runners: 2, waitingFor: [job, { runnerName: 'rm-8', jobUrl: null }] }, 'draining: 2 jobs left', 'waiting for 2 jobs, for 5 min'],
+      [{ runners: 2, waitingFor: [] }, 'draining for update', 'withdrawing 2 runners, for 5 min'],
+      [{ runners: 0, waitingFor: [] }, 'draining for update', 'no runner left, for 5 min'],
+    ])('what it waits for: %o', (extra, word, sentence) => {
+      shown(draining(5, extra))
+      expect(row('rack-01').querySelector('.host-attention')).toHaveTextContent(word)
+      expect(status()).toHaveTextContent(sentence)
+    })
+
+    it('cancelling asks the server once and shows what it answers', async () => {
+      answers['POST /api/hosts/host_2/update/cancel'] = { body: snapshot({ hosts: [linuxHost({ worker: behind({ update: updateView({ state: 'cancelled', canCancel: false, canDismiss: true }) }) })] }) }
+      shown(draining(5))
+      fireEvent.click(within(status()).getByRole('button', { name: 'Cancel the update and resume now' }))
+      await waitFor(() => expect(status()).toHaveTextContent('The update was cancelled. Nothing was installed.'))
+      expect(asked).toEqual([{ method: 'POST', path: '/api/hosts/host_2/update/cancel', body: undefined }])
+    })
+
+    it('contact lost while drained: said as a warning with when it ends by itself, and it can be cancelled now', () => {
+      show(snapshot({ hosts: [linuxHost({ inContact: false, worker: behind({ update: updateView(draining(20, { contactLost: { since: NOW - 6 * MIN, cancelAt: NOW + 9 * MIN } })) }) })] }))
+      expect(row('rack-01').querySelector('.host-attention')).toHaveTextContent('update: contact lost')
+      expect(status()).toHaveClass('message-warning')
+      expect(status()).toHaveTextContent('Draining for an update to 0.6.0 — waiting for 1 job, for 20 min')
+      expect(status()).toHaveTextContent('This host has not been in contact since ')
+      expect(status()).toHaveTextContent('If it stays away, the update is cancelled at ')
+      expect(status()).toHaveTextContent('and the host is served as before when it returns.')
+      expect(within(status()).getByRole('button', { name: 'Cancel the update and resume now' })).toBeEnabled()
+    })
+
+    it('staged and waiting its turn behind another host: it goes on serving, and says whom it waits for', () => {
+      shown({ state: 'waiting', hold: true, runners: 2, turn: { hostId: 'host_1', name: 'Build Mac', restoring: false } })
+      expect(row('rack-01').querySelector('.host-attention')).toHaveTextContent('update waits its turn')
+      expect(status()).toHaveTextContent('0.6.0 is fetched and verified. This host goes on serving until Build Mac is back from its update: two hosts are never drained for an update at once.')
+      expect(within(status()).queryByRole('button', { name: /Go on/ })).toBeNull()
+    })
+
+    it('the host before it is back and has no runner yet: an operator may say to go on', async () => {
+      answers['POST /api/hosts/host_1/update/go-on'] = { body: snapshot({ hosts: [linuxHost({ worker: behind({ update: updateView(draining(0, { waitingFor: [], runners: 2 })) }) })] }) }
+      shown({ state: 'waiting', hold: true, runners: 2, turn: { hostId: 'host_1', name: 'Build Mac', restoring: true } })
+      expect(status()).toHaveTextContent('This host goes on serving until Build Mac has a runner again after its update')
+      fireEvent.click(within(status()).getByRole('button', { name: 'Go on without waiting for Build Mac' }))
+      await waitFor(() => expect(status()).toHaveTextContent('Draining for an update to 0.6.0 — withdrawing 2 runners'))
+      expect(asked).toEqual([{ method: 'POST', path: '/api/hosts/host_1/update/go-on', body: undefined }])
+    })
+
+    it('updated and resuming: said in green, with the way to stop waiting for its runners', async () => {
+      const done = { state: 'done', canCancel: false, canDismiss: true } as const
+      answers['POST /api/hosts/host_2/update/go-on'] = { body: snapshot({ hosts: [linuxHost({ worker: workerView({ update: updateView(done) }) })] }) }
+      show(snapshot({ hosts: [linuxHost({ worker: workerView({ update: updateView({ ...done, restoring: true, canGoOn: true }) }) })] }))
+      expect(status()).toHaveClass('message-success')
+      expect(status()).toHaveTextContent('Updated from 0.5.0 to 0.6.0. The drain for the update is over, and its runners are being started again as you had asked for them.')
+      fireEvent.click(within(status()).getByRole('button', { name: 'Go on without waiting for its runners' }))
+      await waitFor(() => expect(within(status()).queryByRole('button', { name: /Go on/ })).toBeNull())
+      expect(status()).toHaveTextContent('Updated from 0.5.0 to 0.6.0.')
+      expect(asked).toEqual([{ method: 'POST', path: '/api/hosts/host_2/update/go-on', body: undefined }])
+    })
+
+    it('cancelled because contact was lost: said as it was, with nothing installed, until it is dismissed', () => {
+      shown({ state: 'cancelled', code: 'contact_lost', canCancel: false, canDismiss: true, message: 'The host stayed out of contact for 15 minutes while its update waited, so the update was cancelled and the host is no longer held for it. Nothing was installed.' })
+      expect(status()).toHaveClass('message-warning')
+      expect(status()).toHaveTextContent('so the update was cancelled and the host is no longer held for it. Nothing was installed.')
+      expect(within(status()).getByRole('button', { name: 'Dismiss' })).toBeInTheDocument()
+    })
+
+    it('started on the machine itself: says so in place of an operator’s name', () => {
+      shown(draining(5, { origin: 'host', requestedBy: "the host's own command" }))
+      expect(status()).toHaveTextContent('0.5.0 → 0.6.0 · asked on the machine itself (update --drain)')
+      expect(status()).not.toHaveTextContent('asked by')
+    })
+
+    it('the home page’s strip says it only when the server says it needs a look', () => {
+      const { rerender } = render(<AttentionStrip entries={[]} />)
+      expect(screen.getByRole('status')).toHaveTextContent('Nothing needs a look.')
+      rerender(<AttentionStrip entries={[{ kind: 'host', ref: 'host_2', name: 'rack-01', line: 'draining for an update to 0.6.0 for 45 min, waiting for 1 job' }]} />)
+      expect(screen.getByRole('status', { name: 'What needs a look' })).toHaveTextContent('1 thing needs a lookrack-01: draining for an update to 0.6.0 for 45 min, waiting for 1 job')
+      expect(screen.getByRole('link', { name: 'rack-01' })).toHaveAttribute('href', expect.stringContaining('host_2'))
+    })
   })
 
   it('one runner is said in the singular', () => {
@@ -227,12 +328,13 @@ describe('update all that are behind', () => {
 
   it('is offered only when a host is behind, and shows what it would do before it does it', async () => {
     answers['GET /api/updates/plan'] = { body: plan }
-    answers['POST /api/updates'] = { status: 202, body: { runId: 'run_1', snapshot: snapshot({ hosts: two(), updateRun: { id: 'run_1', targetVersion: '0.6.0', state: 'running', requestedBy: 'alice', requestedAt: 1, finishedAt: null, current: { hostId: 'host_2', name: 'rack-01' }, done: [], pending: [{ hostId: 'host_1', name: 'Build Mac' }], skipped: [], stoppedBy: null } }) } }
+    answers['POST /api/updates'] = { status: 202, body: { runId: 'run_1', snapshot: snapshot({ hosts: two(), updateRun: { id: 'run_1', targetVersion: '0.6.0', state: 'running', requestedBy: 'alice', requestedAt: 1, finishedAt: null, current: { hostId: 'host_2', name: 'rack-01', restoring: false }, done: [], pending: [{ hostId: 'host_1', name: 'Build Mac' }], skipped: [], stoppedBy: null } }) } }
     show(snapshot({ hosts: two() }))
     fireEvent.click(screen.getByRole('button', { name: 'Update all that are behind (2)' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Update 2 hosts to 0.6.0?' })
     expect(asked).toEqual([{ method: 'GET', path: '/api/updates/plan', body: undefined }])
-    expect(dialog).toHaveTextContent('One at a time, in this order.')
+    expect(dialog).toHaveTextContent('One at a time, in this order: rack-01, Build Mac. Each is drained for its update and resumed afterwards')
+    expect(dialog).toHaveTextContent('The next begins only when the one before is back on 0.6.0 and has a runner again, so two hosts are never drained at once.')
     expect(within(dialog).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       'rack-01 0.5.0 → 0.6.0 · no job now',
       'Build Mac 0.5.0 → 0.6.0 · 1 with a job: waits for it',
