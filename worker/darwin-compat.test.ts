@@ -12,6 +12,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { DEFAULT_RUNNER_IMAGE } from "../shared/runner-image";
 import { darwinTranscript } from "./darwin-transcript";
 
 /** Lines 0.6.0 adds to what a Mac's operator reads. Each says something 0.5.1 had no word for. */
@@ -28,6 +29,10 @@ const ADDED_OUTPUT = [
   /^  running-man-worker (setup|remove|update) /,
   // 0.9.0 (012), the usage text: the command that prints what the machine measures of itself.
   /^  running-man-worker activity \[--json\]$/,
+  // 013 (increment B), the usage text: the engine kind's commands and the maximum of one kind. Nothing else is
+  // said or run on a Mac where engine runners were never turned on.
+  /^  running-man-worker engine (sbx enable|sbx template|disable sbx|allow|blocked)\b/,
+  /^  running-man-worker limit --offering <kind> /,
 ];
 /**
  * Lines 0.8.0 says differently on purpose (009 FR-023): the usage text no longer shows the pairing
@@ -41,6 +46,14 @@ const REWORDED = new Map([
     "  running-man-worker pair [--code-stdin] [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]",
   ],
 ]);
+/**
+ * The one name that changed: the image `check` measures when none is named. Until 0.10.x it was GitHub's
+ * runner image; now it is Running Man's own, of the worker's version. Wherever the worker says or runs
+ * something with that name, it must be word for word what 0.5.1 said or ran with the other.
+ */
+const DEFAULT_IMAGE_WAS = "ghcr.io/actions/actions-runner:latest";
+const withTheNameItHad = (line: string) => line.replaceAll(DEFAULT_RUNNER_IMAGE, DEFAULT_IMAGE_WAS);
+
 /** Commands 0.6.0 may run on a Mac that 0.5.1 did not. */
 const ADDED_COMMANDS = new Set(["uname -s"]);
 
@@ -113,7 +126,14 @@ function firstSections(lines: string[], count: number): string[] {
 
 describe("the worker on macOS, against what 0.5.1 printed and ran", async () => {
   // One printed line may hold several (the usage text): compared as the file holds them.
-  const now = (await darwinTranscript(join(import.meta.dir, ".."))).join("\n").split("\n");
+  const now = (await darwinTranscript(join(import.meta.dir, ".."))).join("\n").split("\n").map(withTheNameItHad);
+
+  test("the default image is named in what was compared, and by its new name only", async () => {
+    const raw = await darwinTranscript(join(import.meta.dir, ".."));
+    expect(DEFAULT_RUNNER_IMAGE).not.toBe(DEFAULT_IMAGE_WAS);
+    expect(raw.some((line) => line.includes(DEFAULT_RUNNER_IMAGE))).toBe(true);
+    expect(raw.some((line) => line.includes(DEFAULT_IMAGE_WAS))).toBe(false);
+  });
 
   test("the recording is the one that was made: eight Macs, twenty-four commands each", () => {
     expect(recorded.filter(isSection)).toHaveLength(8 * COMMANDS);

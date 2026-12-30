@@ -121,7 +121,7 @@ F  src/core/targets.ts, access.ts, listing.ts, reconcile.ts, reconciler.ts, capa
 
 | Risk | Handling |
 | --- | --- |
-| The spend figure rises on the day B is installed, and a budget is crossed | Recorded as `counting_widened`; said in the release notes and on the Spend page for that period; the upgrade switches nothing back by itself |
+| The spend figure rises on the day B is installed, and a budget is crossed | Recorded as `counting_widened` with each such budget's excess; said in the release notes and on the Spend page for that period; the upgrade switches nothing back by itself, and the budget acts once its figure less the excess reaches it (FR-023a to f) |
 | Organization variables do not behave as read (limit to selected repositories; repository wins; the permission) | A live check before C is relied on (quickstart.md, C-L1 to C-L3). The per-repository way needs none of it and is the fallback, as with runner groups |
 | A new permission must be approved by each organization's owner | Asked for only when the operator wants the organization switch; until then one by one; Settings shows granted, awaiting or not requested, as for runner groups |
 | A switch of everything half succeeds | Outcomes per place, each read back; the page shows them and the roll-up counts states, never one state |

@@ -50,7 +50,8 @@ export const targetOf = (h: Harness, account: string): Target => {
 export const state = async (h: Harness): Promise<Snapshot> => h.json(h.operator("GET", "/api/state"));
 
 /** Hosts that do what they are told, and remember what each is running. */
-export function fleet(h: Harness, maximum: number) {
+export function fleet(first: Harness, maximum: number) {
+  let h = first;
   const running = new Map<string, Up[]>();
   let hosts: PairedStandIn[] = [];
   /** Every capacity sample taken: runners that have not ended on each host against what the host may hold. */
@@ -83,6 +84,10 @@ export function fleet(h: Harness, maximum: number) {
     running,
     samples,
     hosts: () => hosts,
+    /** The server was stopped and started: the same hosts go on, against the process that runs now. */
+    onto(next: Harness) {
+      h = next;
+    },
     async pair(kinds: Parameters<typeof pairHosts>[1], target: number) {
       hosts = await pairHosts(h, kinds);
       for (const host of hosts) {

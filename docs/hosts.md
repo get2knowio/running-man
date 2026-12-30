@@ -248,7 +248,8 @@ served as described is shown against stand-ins only (checks A-20 to A-23 of the
 [acceptance report](../specs/008-runner-host-pool/evidence/acceptance-report-a.md)).
 
 **When no host offers what a job names**, the job waits in GitHub's queue.
-The dashboard lists it under jobs waiting, marked **No host offers this**.
+The dashboard lists it under jobs waiting, as asked for something no host
+offers, with **No host offers this: what it means** below the list.
 Running Man cannot serve it and cannot move it; change the workflow, or pair a
 host that offers it.
 
@@ -258,9 +259,10 @@ A host may offer several kinds of runner at once. Each kind (an *offering*: the
 operating system the job sees, the architecture, and how the runner is run) is
 measured by the worker on the machine, and each has its own card inside the
 host's card: its own number to keep ready, Start, Drain and Resume, its own
-state and its own reason when it is held. This release starts one kind per
-machine; the rules below are what a release that adds a second kind relies on,
-and they are tested with a stand-in second kind.
+state and its own reason when it is held. A Linux host has one kind; an
+Apple Silicon Mac can have two, its containers and its engine runners (below,
+and [engine-runners.md](./engine-runners.md)). The rules here hold for any
+number of kinds, and are tested with a stand-in second kind as well.
 
 - **One maximum, shared.** The host's maximum (`running-man-worker limit <n>`)
   bounds all its kinds together: the numbers you ask for may not add up to more.
@@ -309,6 +311,23 @@ and they are tested with a stand-in second kind.
 A worker older than the kind it is asked for declines the start, without
 taking the launch ticket; nothing is started in another way instead.
 
+## Engine runners: a second kind on a Mac
+
+An Apple Silicon Mac can offer a second kind of runner beside its containers: **engine runners**
+(`linux/arm64/sbx-sandbox`), where a job gets a virtual machine of its own with a container engine
+inside, for jobs that run `docker build` or `docker run`. They are asked for with
+`runs-on: [self-hosted, linux-engine, ARM64]`, or on one host with
+`runs-on: [self-hosted, <host label>-engine]`. An engine runner carries neither `linux` nor the
+host's own or extra labels, so a job that names `linux` or a host's label is not given one. **A
+job that names neither is**: `runs-on: self-hosted` and `runs-on: [self-hosted, ARM64]` match an
+engine runner like any other self-hosted ARM64 runner, because GitHub gives a job to any runner
+that has every label it asks for. Give every workflow at least `linux` or a host's label beside
+`self-hosted`. No host's label may be `linux-engine`, `sbx-sandbox` or end in `-engine`. The kind is off until the Mac's owner turns it
+on, has a maximum of its own that starts at 0, and is **held** — shown with the reason, serving
+nothing — whenever one of its safety checks was not measured true. It uses Docker's `sbx` under
+Docker's terms: accepted for now; not for commercial or multi-tenant use until re-read. It has not
+been validated live. Everything about it: [engine-runners.md](./engine-runners.md).
+
 ## Each host on its own
 
 Every rule of [capacity](./capacity.md) and [recovery](./recovery.md) holds for
@@ -328,7 +347,9 @@ each host separately:
 
 Two things are the same for every host: the **repository** and the **runner
 image**. They can be changed only while every host is drained; the refusal names
-the hosts that are not. The image must have a build for each host's
+the hosts that are not. Until you name one, the image is the
+[runner image](./runner-image.md) of the server's own release, which moves with
+the server. The image must have a build for each host's
 architecture: a host it has no build for is held with a reason, and the others
 go on. Losing access to the repository stops every host.
 

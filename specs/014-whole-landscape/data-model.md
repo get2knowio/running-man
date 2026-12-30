@@ -59,9 +59,37 @@ for the group; "served today" is an observation and carries the repository's "co
 `settings.repo_id`. Completeness per repository comes from where it is already kept:
 `cloud_settings.observer_*` for the first repository, `target_repositories.observer_*` for the others.
 
-One event is written at the first start of the release: `cloud_events` type `counting_widened`,
-with the period and the number of repositories now counted, so that a jump in the figure has a
-dated explanation in the record.
+One event is written the first time several repositories are counted: `cloud_events` type
+`counting_widened`, so that a jump in the figure has a dated explanation in the record. It is
+written after every served repository that is being looked at has had its first complete look since
+the server found that several are counted (or after an hour, whichever is first). Its detail, all
+numbers and budget ids, no repository named:
+
+| Key | Meaning |
+| --- | --- |
+| `period`, `repositories` | The month, and how many repositories are counted |
+| `beforeMicros`, `afterMicros` | The month's total as one repository counts it, and as all do |
+| `heldBudgets` | The budgets the wider count alone carried to their amount (`total` or a destination's id) |
+| `heldExcessMicros` | For each of them, what the wider count added to its figure |
+| `heldUntilMicros` | For each of them, the figure at which it acts: its amount and its excess |
+| `noticedAt` | When the server found that several repositories are counted |
+| `afterFirstLook` | Whether every served repository had been looked at completely when this was written |
+| `repositoriesServed` | How many repositories were served when this was written (`repositories` counts every one ever counted); absent in a record of 0.9.1 or earlier. Nothing is written while fewer than two are served |
+| `repositoriesLookedAt`, `repositoriesNotLookedAt` | How many had, and how many had not |
+
+A budget is held while `figure - excess < budget` (spec FR-023a). Before the event exists the
+excess is worked out afresh at each evaluation from what the first repository counts. A record
+of the commit that first wrote this event has `heldBudgets` and no excess: see FR-023e.
+
+`counting_hold_released` (`budget`, `period`, `reason: "budget_changed"`, cause `operator`) is
+written when an operator changes the amount of a budget that is, or may yet be, held: it ends
+that budget's hold for the period. Both events are read from the change record once in the life of
+the server process and kept in memory; no table, column or index is added.
+
+A served repository that is not being looked at is worked out, not stored: the first repository
+while its App is not installed; any other while its target is `suspended`, `unreachable` or
+`removing`. The observer skips it and the pages name it by the same function (`notLookedAt` in
+`src/core/counted.ts`).
 
 ## C. `switch_places` (new)
 

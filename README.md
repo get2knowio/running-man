@@ -1,7 +1,8 @@
 # running-man
 
 Keep disposable, native Linux GitHub Actions runners ready on your own machines
-from a web dashboard, for one trusted private repository.
+from a web dashboard, for the trusted private repositories you choose, of one
+GitHub account or several.
 
 Each machine you pair is a **runner host**. An Apple Silicon Mac or an ARM64
 Linux machine runs **linux/arm64** jobs in Docker; an x86-64 Linux machine runs
@@ -16,9 +17,11 @@ only when you pair it ([runner hosts](docs/hosts.md)).
 - A runner is registered with GitHub only after the measurements for its host pass, takes one job, and is removed. While its host is started, a new one takes its place.
 - Every runner carries five labels — `self-hosted`, the operating system, the architecture, `docker-container` and its host's own label — so a workflow can ask for one host, for a kind of runner on any host, or for any of them. When several runners qualify, GitHub chooses ([labels](docs/hosts.md#labels-how-a-workflow-asks-for-a-host)).
 - Two or more hosts can serve one label: give each the same **extra label** on its card (while it is drained), and a job with `runs-on: [self-hosted, <that label>]` is taken by whichever has an idle runner. That is also how a second machine joins a label an existing runner already serves. If the hosts differ in architecture the job lands on either, so it must not depend on it ([extra labels](docs/hosts.md#extra-labels-several-hosts-under-one-label)).
+- A job that needs a container engine (`docker build`, `docker run`) can be given an **engine runner** on an Apple Silicon Mac: a virtual machine of its own with an engine inside, asked for with `runs-on: [self-hosted, linux-engine, ARM64]`. Off until the Mac's owner turns it on; held, with the reason shown, whenever a safety check was not measured true; not validated live. It uses Docker's `sbx`: Docker's terms accepted for now; not for commercial or multi-tenant use until re-read ([engine runners](docs/engine-runners.md)).
 - For each host you choose how many runners to keep, up to a limit set on that host, and can **Drain** and **Resume** it; the others keep serving ([capacity](docs/capacity.md)).
 - From 0.6.0, optionally, an [availability heartbeat](docs/availability-heartbeat.md): while some host has an idle runner, Running Man dispatches one small workflow you name, about every ten minutes, so that a router in your repository can tell that the self-hosted runners are alive. Off by default; it needs the App permission "Actions: Read and write", which allows more than the heartbeat uses and which no App requests unless its owner adds it.
 - From 0.5.1 each runner container is hardened by default (no new privileges, no capabilities, a process limit), on every host, and a host's owner can give each runner its own CPUs and a memory limit with no swap. It is set on each host, for that host alone, and shown on its card. **`sudo` no longer works in a job unless hardening is turned off on the host** ([what each runner is given](docs/mac-worker.md#what-each-runner-is-given); [on Linux](docs/linux-worker.md#what-each-runner-is-given)).
+- Container runners are started from Running Man's [runner image](docs/runner-image.md): GitHub's own runner image at a pinned digest plus `python3-venv` and `zstd`, published with each release for `linux/amd64` and `linux/arm64`, attested, and named by digest by the server of that release. It is not a copy of a GitHub-hosted runner; what your jobs need beyond it goes into an image you build on top and name in Settings, which no upgrade replaces.
 - After a host sleeps, or anything restarts, the server asks that host what is really there before starting anything on it, and says when a job was interrupted. Nothing is re-run ([recovery](docs/recovery.md)).
 - This release is deliberately small: one operator, one repository, up to 16 hosts.
 - It is for **trusted workflows only**: a container, hardened or not, is not a sandbox for untrusted code.
@@ -48,7 +51,7 @@ From 0.7.0 one Running Man serves several private repositories of several accoun
 
 ## Cloud runners and spend
 
-From 0.5.0 the dashboard can send the new jobs of the connected repository to
+From 0.5.0 the dashboard can send the new jobs of one repository (the one the cloud switch is kept in) to
 GitHub's hosted runners or to another provider's, and back, and reports what
 that cost against a budget. It does so by setting and removing one Actions
 variable that your workflows read in `runs-on`; own runners are the state in

@@ -49,6 +49,7 @@ import { LIST_LOG_EVERY_MS, listPlace, type ListingTrouble, type PlaceListing } 
 import { placeOf, retireRegistration } from "./lifecycle";
 import { errorMessage } from "./log";
 import { createRequestBudget, type RequestBudget } from "./request-budget";
+import type { ObserverMemory } from "./job-observer";
 
 /** A group is read at most this long before a registration into it. */
 export const GROUP_FRESH_MS = 10_000;
@@ -69,7 +70,7 @@ export interface TargetsRuntime {
   /** One request budget for each installation other than the primary repository's. */
   budgets: Map<number, RequestBudget>;
   /** The job observer's memory for each served repository other than the primary one. */
-  observers: Map<number, { observedAt: number | null; sweptAt: number | null; runListedAt: Map<number, number>; sweepBacklog: Set<number> }>;
+  observers: Map<number, ObserverMemory>;
   /** Places whose runner listing GitHub refused or did not answer: when each is asked again (src/core/listing.ts). */
   listings: Map<string, ListingTrouble>;
   /** GitHub's last list of each place but the primary repository, for the counts of a host. */
@@ -559,7 +560,7 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
     const target = targetOfRepo(core.db, repoId);
     if (!target) throw new AppError(404, "not_served", "That repository is not served.");
     if (primary === repoId) {
-      throw new AppError(409, "primary_repository", "This is the primary repository: the cloud switch, the budgets and the heartbeat act on it. Choose another primary repository first.");
+      throw new AppError(409, "primary_repository", "The cloud switch is kept in this repository, and the budgets and the heartbeat still act on it alone. Stop serving it last, or keep the cloud switch in another repository first (Settings).");
     }
     leaving.set(target.id, [...(leaving.get(target.id) ?? []), repoId]);
   }

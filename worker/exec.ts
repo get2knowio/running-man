@@ -13,6 +13,25 @@ export interface RunOptions {
   stdin?: string;
   /** Aborting it kills the child: for a caller that will not wait for ever. */
   signal?: AbortSignal;
+  /**
+   * Taken OUT of the child's environment: for a program that must not be lent what this process was given (an
+   * SSH agent's socket, a token). A name, or a prefix ending in `*`. Applied after `env`, so nothing here can
+   * be put back by it.
+   */
+  unset?: readonly string[];
+  /** The child's working directory. This process's own where nothing is said. */
+  cwd?: string;
+}
+
+/** The environment a child is given: this process's, with `env` added and then everything `unset` names removed. */
+export function childEnv(base: Record<string, string | undefined>, options: Pick<RunOptions, "env" | "unset"> = {}): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries({ ...base, ...options.env })) if (value !== undefined) env[key] = value;
+  for (const pattern of options.unset ?? []) {
+    if (!pattern.endsWith("*")) delete env[pattern];
+    else for (const key of Object.keys(env)) if (key.startsWith(pattern.slice(0, -1))) delete env[key];
+  }
+  return env;
 }
 
 export interface CommandRunner {
@@ -36,7 +55,8 @@ export const bunCommandRunner: CommandRunner = {
   async run(argv, options = {}) {
     try {
       const child = Bun.spawn(argv, {
-        env: { ...process.env, ...options.env },
+        env: options.unset ? childEnv(process.env, options) : { ...process.env, ...options.env },
+        ...(options.cwd ? { cwd: options.cwd } : {}),
         stdin: options.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
         stdout: "pipe",
         stderr: "pipe",

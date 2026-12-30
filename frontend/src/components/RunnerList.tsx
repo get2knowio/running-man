@@ -12,6 +12,10 @@ import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed, OUTCOMES } fr
 import StatusBadge from './StatusBadge'
 import { offeringShort } from './hostText'
 
+/**
+ * A table of runners with how each ended: the Recent runners of the home page. The runners that occupy a slot are
+ * listed under their hosts (`RunnerLines`), where one that has ended but is still listed says how it ended.
+ */
 export default function RunnerList({ title, runners, empty }: { title: string; runners: RunnerView[]; empty?: string }) {
   const { snapshot, apply } = useAppState()
   const [error, setError] = useState<string | null>(null)
@@ -71,14 +75,14 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
                 const unconfirmed = containerUnconfirmed(runner)
                 return (
                   <tr key={runner.id}>
-                    <td className="mono"><Link to={`/runners/${runner.id}`}>{runner.name}</Link></td>
-                    <td className="runner-host"><span title={runner.hostName}>{runner.hostName}</span>{kindOf(runner) && <span className="runner-kind">{kindOf(runner)}</span>}</td>
-                    <td className="runner-for"><RunnerFor runner={runner} /></td>
-                    <td><StatusBadge state={runner.display} /></td>
-                    <td>{formatTime(runner.stateChangedAt)}</td>
-                    <td>{runner.outcome ? OUTCOMES[runner.outcome] : '—'}</td>
-                    <td><JobResult job={runner.job} /></td>
-                    <td>
+                    <td className="mono" data-label="Name"><Link to={`/runners/${runner.id}`}>{runner.name}</Link></td>
+                    <td className="runner-host" data-label="Host"><span title={runner.hostName}>{runner.hostName}</span>{kindOf(runner) && <span className="runner-kind">{kindOf(runner)}</span>}</td>
+                    <td className="runner-for" data-label="For"><RunnerFor runner={runner} /></td>
+                    <td data-label="State"><StatusBadge state={runner.display} /></td>
+                    <td data-label="Since">{formatTime(runner.stateChangedAt)}</td>
+                    <td data-label="Outcome">{runner.outcome ? OUTCOMES[runner.outcome] : '—'}</td>
+                    <td data-label="Job"><JobResult job={runner.job} /></td>
+                    <td data-label="Details">
                       {runner.contactLost && <div>Contact with {runner.hostName} is lost; this may be out of date.</div>}
                       {runner.lastConfirmedAt !== null && runner.endedAt === null && runner.contactLost && (
                         <div>Last known {runner.display}, at {formatTime(runner.lastConfirmedAt)}.</div>
@@ -89,7 +93,7 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
                       {left.length > 0 && <div>Cleanup did not finish. Still there: {left.join(' and ')}.</div>}
                       {unconfirmed && <div>{CONTAINER_UNCONFIRMED}</div>}
                     </td>
-                    <td>
+                    <td data-label="Actions">
                       {runner.endedAt === null && (
                         <button
                           type="button"

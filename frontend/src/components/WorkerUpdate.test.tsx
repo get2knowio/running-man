@@ -15,7 +15,7 @@ beforeEach(() => {
     const method = init.method ?? 'GET'
     asked.push({ method, path, body: init.body ? JSON.parse(String(init.body)) : undefined })
     const answer = answers[`${method} ${path}`] ?? { status: 404, body: { error: 'not_found' } }
-    return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 })
+    return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200, headers: { 'Content-Type': 'application/json' } })
   })
 })
 afterEach(() => {

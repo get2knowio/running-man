@@ -8,17 +8,22 @@ import {
   chooseFigure,
   estimateOf,
   evaluateBudgets,
+  heldByExcess,
   periodBefore,
   periodOf,
   viewablePeriods,
   type BudgetEvaluation,
   type BudgetInput,
+  type BudgetStatus,
+  type CountingHold,
+  type CountingMemory,
+  type CountingWidened,
   type Estimate,
   type Figure,
   type StoredReading,
 } from "../../shared/spend";
 import type { DestinationSpend, SpendMissing, SpendSummary, SpendView } from "../../shared/cloud-view";
-import { appendCloudEvent, firstCloudEvent } from "../db/cloud-events";
+import { appendCloudEvent, cloudEventsOfTypes, type CloudEvent } from "../db/cloud-events";
 import { getCloudSettings, getDestination, listDestinations, type Destination } from "../db/cloud";
 import { accountTypeOf, getAccepted } from "../db/installations";
 import { getHost, pairingOrder } from "../db/hosts";
@@ -30,7 +35,7 @@ import { connectedRepo, currentState } from "./cloud-switch";
 
 import type { AllRepositoriesSpend } from "../../shared/cloud-view";
 import { ownerOf, sameAccount } from "../db/targets";
-import { countedRepositories, type CountedRepository } from "./counted";
+import { countedRepositories, notLookedAt, servedRepositories, type CountedRepository } from "./counted";
 export const READ_USAGE_EVERY_MS = 60 * 60_000;
 /** A source is never asked more often than this, whoever asks. */
 export const READ_USAGE_AT_MOST_EVERY_MS = 60_000;
@@ -102,10 +107,15 @@ function counting(core: Core, period: string, only?: number): Counting {
   const via = getCloudSettings(core.db).githubUsageVia;
   const everyone = countedRepositories(core).filter((entry) => only === undefined || entry.repoId === only);
   const seen = lastObservedAtByRepo(core.db);
-  const account = billingAccount(core);
-  // When a job behind the estimates was last looked at, in any of the repositories.
-  const looked = everyone.map((repo) => seen.get(repo.repoId) ?? null).filter((at): at is number => at !== null);
-  const observedAt = looked.length ? Math.max(...looked) : null;
+  // The account the reported figures were read for: the first repository's owner, whether or not its App is still installed.
+  const first = getSettings(core.db).repo;
+  const account = billingAccount(core) ?? (first ? ownerOf(first.fullName) : null);
+  // When a job behind the estimates was last looked at: the oldest look among the repositories served, since an
+  // estimate over several is only as recent as the one looked at longest ago. One no longer served does not hold it back.
+  const lookedIn = (repositories: readonly CountedRepository[]) => repositories.map((repo) => seen.get(repo.repoId) ?? null).filter((at): at is number => at !== null);
+  const looked = lookedIn(everyone.filter((repo) => repo.served));
+  const lookedBefore = lookedIn(everyone);
+  const observedAt = looked.length ? Math.min(...looked) : lookedBefore.length ? Math.max(...lookedBefore) : null;
   const withJobs = new Set<number>();
   const list = listDestinations(core.db, { includeRemoved: true })
     .map((destination) => {
@@ -138,21 +148,32 @@ function counting(core: Core, period: string, only?: number): Counting {
   // A repository that is no longer served stays for the periods it has figures in.
   const counted = everyone.filter((repo) => repo.served || withJobs.has(repo.repoId) || ownJobs.has(repo.repoId));
 
-  // What belongs in the total and is not in it. With one repository nothing is added here: how far its figures can be
-  // relied on is said beside each of them, as before.
+  // What belongs in the total and is not in it. With one repository that is being looked at nothing is added here: how
+  // far its figures can be relied on is said beside each of them, as before.
   const missing: SpendMissing[] = [];
+  const estimated = list.some((part) => part.figure.basis === "estimate");
+  // A repository served and not being looked at: whatever runs in it now is not in an estimate, however complete
+  // its last look was. Said of one repository too: it is the one case in which its figures stop without a word.
+  const unwatched = current && only === undefined ? notLookedAt(core) : new Map<number, null>();
+  if (estimated) {
+    for (const repo of counted) {
+      const reason = repo.served ? (unwatched.get(repo.repoId) ?? null) : null;
+      if (reason !== null) missing.push({ kind: "not_looked_at", repository: repo.fullName, reason });
+    }
+  }
   if (counted.length > 1) {
-    if (list.some((part) => part.figure.basis === "estimate")) {
+    if (estimated) {
       for (const repo of counted) {
-        if (!repo.served) continue;
+        if (!repo.served || (unwatched.get(repo.repoId) ?? null) !== null) continue;
         if (repo.completeSince === null) missing.push({ kind: "not_observed_yet", repository: repo.fullName });
         else if (current && repo.behindSince !== null) missing.push({ kind: "observation_behind", repository: repo.fullName, since: repo.behindSince });
       }
     }
     for (const part of list) {
-      // GitHub bills an account, and its figures are read for one. Jobs seen in a repository of another account are not in them.
-      if (part.figure.basis !== "reported" || part.figure.source !== "github_billing" || account === null) continue;
-      const others = part.byRepo.filter((line) => !sameAccount(line.repo.account, account));
+      // GitHub bills an account, and its figures are read for one. Jobs seen in a repository of another account are not
+      // in them: nor, when the account they were read for is no longer known, are any.
+      if (part.figure.basis !== "reported" || part.figure.source !== "github_billing") continue;
+      const others = part.byRepo.filter((line) => account === null || !sameAccount(line.repo.account, account));
       if (!others.length) continue;
       const totals = sumOf(others);
       const rate = part.destination.rateMicrosPerMinute;
@@ -185,15 +206,130 @@ function stateForBudgets(core: Core) {
   return known.kind === "destination" ? { kind: "destination" as const, destinationId: known.destinationId } : { kind: known.kind };
 }
 
-/** The current period's budgets as they stand, with no side effect. */
-export function budgetsNow(core: Core): BudgetEvaluation {
+/** How long, at the most, the first complete look at every repository is waited for before the record is written. */
+export const COUNTING_SETTLES_WITHIN_MS = 60 * 60_000;
+
+const numberOr = (value: unknown, otherwise: number) => (typeof value === "number" && Number.isFinite(value) ? value : otherwise);
+
+function widenedOf(event: CloudEvent): CountingWidened {
+  const { heldBudgets, heldExcessMicros, beforeMicros, afterMicros } = event.detail;
+  const rose = typeof afterMicros === "number" && afterMicros !== beforeMicros;
+  const ids = Array.isArray(heldBudgets) ? heldBudgets.map(String) : [];
+  return {
+    at: event.at,
+    period: typeof event.detail.period === "string" ? event.detail.period : periodOf(event.at),
+    // Only an upgrade finds minutes that were stored and not counted: adding a second repository raises nothing.
+    rose,
+    held: ids.map((budget, index) => ({
+      budget,
+      excessMicros: Array.isArray(heldExcessMicros)
+        ? numberOr(heldExcessMicros[index], 0)
+        : // A record written before the excess was kept names the budgets and gives the total before and after. For
+          // the total budget that difference is its excess. For a destination's budget nothing tells it: it is taken
+          // as none, which ends that hold, since a budget that acts is the safer mistake.
+          budget === "total" && rose
+          ? Math.max(0, numberOr(afterMicros, 0) - numberOr(beforeMicros, 0))
+          : 0,
+    })),
+  };
+}
+
+const releasedKey = (period: string, budget: string) => `${period} ${budget}`;
+
+/**
+ * What the change record says of the widening: the record itself, and the holds an operator has ended. Both are
+ * only ever added to, and only by this process, so the change record is read for them once in its life.
+ */
+function countingMemory(core: Pick<Core, "db" | "cloud">): CountingMemory {
+  if (core.cloud.counting) return core.cloud.counting;
+  const events = cloudEventsOfTypes(core.db, ["counting_widened", "counting_hold_released"]);
+  const first = events.find((event) => event.type === "counting_widened");
+  return (core.cloud.counting = {
+    record: first ? widenedOf(first) : null,
+    released: new Set(events.filter((event) => event.type === "counting_hold_released").map((event) => releasedKey(String(event.detail.period), String(event.detail.budget)))),
+  });
+}
+
+/** When every repository began to be counted, and what that added to each budget it alone carried past its amount. */
+export const countingWidened = (core: Pick<Core, "db" | "cloud">): CountingWidened | null => countingMemory(core).record;
+
+const figuresOf = (budgets: readonly BudgetStatus[]) => new Map(budgets.map((budget) => [budget.budget, budget.figureMicros ?? 0]));
+
+/** Each budget's figure as releases before 014 counted it: the first repository's jobs alone. */
+function narrowBudgets(core: Core, period: string): BudgetStatus[] {
+  const first = getSettings(core.db).repo;
+  return evaluateBudgets(inputs(first ? counting(core, period, first.id).list : []), getCloudSettings(core.db), [], { kind: "own" }).budgets;
+}
+
+/**
+ * The budgets whose action waits because counting every repository is what reached them (014 increment B, FR-023).
+ *
+ * The rule: a budget is held only while its figure, less what the wider count added to it without more being spent
+ * (its excess), is under its amount. So it acts when the count of one repository would have reached it at the
+ * latest, and sooner when spend after the widening is in other repositories. A budget an operator has changed since
+ * (`counting_hold_released`) is not held: they set it having seen the wider figure. Only in the period of the widening.
+ *
+ * Until the record is written the excess is worked out afresh each time, from what one repository counts now:
+ * minutes that were stored before the upgrade and are only now being looked at are then excess too, not new spend.
+ */
+function countingHolds(core: Core, period: string, budgets: readonly BudgetStatus[]): Map<string, CountingHold> {
+  const holds = new Map<string, CountingHold>();
+  if (period !== periodOf(core.clock.now())) return holds;
+  const record = countingWidened(core);
+  const noticed = core.cloud.countingNoticedAt;
+  let since: number;
+  let excessOf: (budget: BudgetStatus) => number;
+  if (record) {
+    if (record.period !== period || record.held.length === 0) return holds;
+    const recorded = new Map(record.held.map((held) => [held.budget, held.excessMicros]));
+    since = record.at;
+    excessOf = (budget) => recorded.get(budget.budget) ?? 0;
+  } else {
+    if (noticed === null || !budgets.some((budget) => budget.reached)) return holds;
+    const narrow = figuresOf(narrowBudgets(core, period));
+    since = noticed;
+    excessOf = (budget) => Math.max(0, (budget.figureMicros ?? 0) - (narrow.get(budget.budget) ?? 0));
+  }
+  const { released } = countingMemory(core);
+  for (const budget of budgets) {
+    if (!budget.reached || budget.figureMicros === null || budget.basis === "unknown" || released.has(releasedKey(period, budget.budget))) continue;
+    const excessMicros = excessOf(budget);
+    if (!heldByExcess(budget.figureMicros, budget.budgetMicros, excessMicros)) continue;
+    holds.set(budget.budget, { since, excessMicros, untilMicros: budget.budgetMicros + excessMicros, settled: record !== null });
+  }
+  return holds;
+}
+
+export type BudgetsNow = BudgetEvaluation & { holds: Map<string, CountingHold> };
+
+/** The current period's budgets as they stand, with no side effect. A held budget is passed over; any other that is due acts. */
+export function budgetsNow(core: Core): BudgetsNow {
   const period = periodOf(core.clock.now());
   const settings = getCloudSettings(core.db);
-  return evaluateBudgets(inputs(parts(core, period)), settings, listMarks(core.db, period), stateForBudgets(core));
+  const figures = inputs(parts(core, period));
+  const marks = listMarks(core.db, period);
+  const state = stateForBudgets(core);
+  const open = evaluateBudgets(figures, settings, marks, state);
+  const holds = countingHolds(core, period, open.budgets);
+  return { ...(holds.size ? evaluateBudgets(figures, settings, marks, state, (budget) => holds.has(budget.budget)) : open), holds };
+}
+
+/**
+ * An operator changed a budget's amount: whatever hold it had from the wider count ends for the period, because
+ * they set the amount having seen the wider figure. Recorded only where there is, or may yet be, such a hold.
+ */
+export function releaseCountingHold(core: Core, budget: string, by: string): void {
+  const now = core.clock.now();
+  const period = periodOf(now);
+  const memory = countingMemory(core);
+  if (memory.released.has(releasedKey(period, budget))) return;
+  if (memory.record ? memory.record.period !== period || !memory.record.held.some((held) => held.budget === budget) : countedRepositories(core).length < 2) return;
+  appendCloudEvent(core.db, { at: now, type: "counting_hold_released", cause: "operator", by, detail: { budget, period, reason: "budget_changed" } });
+  memory.released.add(releasedKey(period, budget));
 }
 
 /** Records each threshold newly crossed, once per budget, threshold and period. Returns what the budget action should do. */
-export function evaluateSpend(core: Core): BudgetEvaluation {
+export function evaluateSpend(core: Core): BudgetsNow {
   const now = core.clock.now();
   const period = periodOf(now);
   const evaluation = budgetsNow(core);
@@ -223,58 +359,82 @@ export function spendSummary(core: Core): SpendSummary {
     incomplete: total.incomplete || missing.length > 0,
     readAt: times.length ? Math.min(...times) : null,
     repositoriesCounted: counted.length,
+    missing,
+    unknownDestinations: list.filter((part) => total.unknownParts.includes(part.destination.id)).map((part) => part.destination.name),
   };
 }
 
 /**
- * Written once, the first time more than one repository is counted (014 increment B, FR-023): from here on the
- * estimate, the budgets and the own-runner figures are of every repository served, where earlier releases counted
- * one. A budget that this alone carries past its amount is named in the entry, and the budget action is not taken
- * for it in this period: an upgrade switches nothing. Asks nothing of GitHub.
+ * Before the repositories are looked at in a tick: finds that several are counted and nothing says so yet. From then
+ * the budgets are held as `countingHolds` says, and the record waits for each repository's first complete look.
  */
 export function noteCountingWidened(core: Core): void {
-  if (firstCloudEvent(core.db, "counting_widened")) return;
-  const repositories = countedRepositories(core);
-  if (repositories.length < 2) return;
+  if (countingWidened(core)) return;
+  if (countedRepositories(core).length < 2) {
+    core.cloud.countingNoticedAt = null;
+    return;
+  }
+  core.cloud.countingNoticedAt ??= core.clock.now();
+}
+
+/**
+ * Written once, when more than one repository is counted (014 increment B, FR-023): from here on the estimate, the
+ * budgets and the own-runner figures are of every repository served, where earlier releases counted one.
+ *
+ * It is written after the repositories were looked at in a tick, and only once every repository served and being
+ * looked at has had its first complete look since this was noticed: a job that finished in another repository
+ * before an upgrade and is seen only after it is then part of what the wider count added, not spend that followed.
+ * A repository that is not being looked at is not waited for, and none is waited for longer than an hour; the
+ * record says how many had been looked at and how many had not. Each budget the wider count alone carried past its
+ * amount is named with its excess (see `countingHolds`). Asks nothing of GitHub.
+ */
+export function settleCountingWidened(core: Core): void {
+  const noticed = core.cloud.countingNoticedAt;
+  if (noticed === null || countingWidened(core)) return;
   const now = core.clock.now();
+  const served = servedRepositories(core);
+  const lookedAt = (repo: CountedRepository) => (repo.first ? core.cloud.lookedAt : (core.targets.observers.get(repo.repoId)?.lookedAt ?? null));
+  const looked = served.filter((repo) => repo.notLookedAt === null && (lookedAt(repo) ?? -1) >= noticed);
+  const awaited = served.filter((repo) => repo.notLookedAt === null).length - looked.length;
+  // Several were counted once and fewer than two are served now: nothing widened that an operator could see. The
+  // record waits until several are served again; what is held meanwhile is worked out afresh, as before any record.
+  if (served.length < 2) return;
+  if (awaited > 0 && now - noticed < COUNTING_SETTLES_WITHIN_MS) return;
   const period = periodOf(now);
   const settings = getCloudSettings(core.db);
-  const first = repositories.find((entry) => entry.first);
-  const evaluate = (list: Part[]) => evaluateBudgets(inputs(list), settings, [], { kind: "own" });
-  const wide = evaluate(counting(core, period).list);
+  const wide = evaluateBudgets(inputs(counting(core, period).list), settings, [], { kind: "own" });
   // What the release before would have shown: the first repository's jobs alone.
-  const narrow = evaluate(first ? counting(core, period, first.repoId).list : []);
-  const wasReached = new Set(narrow.budgets.filter((budget) => budget.reached).map((budget) => budget.budget));
-  const held = wide.budgets.filter((budget) => budget.reached && budget.basis !== "unknown" && !wasReached.has(budget.budget)).map((budget) => budget.budget);
+  const first = getSettings(core.db).repo;
+  const narrow = evaluateBudgets(inputs(first ? counting(core, period, first.id).list : []), settings, [], { kind: "own" });
+  const held = [...countingHolds(core, period, wide.budgets)];
+  const repositories = countedRepositories(core).length;
   appendCloudEvent(core.db, {
     at: now,
     type: "counting_widened",
     cause: "system",
-    // Numbers only: no repository is named in the record.
-    detail: { period, repositories: repositories.length, beforeMicros: narrow.total.valueMicros, afterMicros: wide.total.valueMicros, heldBudgets: held },
+    // Numbers and budgets only: no repository is named in the record.
+    detail: {
+      period,
+      repositories,
+      // `repositories` is every repository ever counted; this is how many of them are served now.
+      repositoriesServed: served.length,
+      beforeMicros: narrow.total.valueMicros,
+      afterMicros: wide.total.valueMicros,
+      heldBudgets: held.map(([budget]) => budget),
+      heldExcessMicros: held.map(([, hold]) => hold.excessMicros),
+      heldUntilMicros: held.map(([, hold]) => hold.untilMicros),
+      noticedAt: noticed,
+      // Whether the figures above are after every repository's first complete look, and of how many they are not.
+      afterFirstLook: looked.length === served.length,
+      repositoriesLookedAt: looked.length,
+      repositoriesNotLookedAt: served.length - looked.length,
+    },
   });
-  core.log.info("counting_widened", { repositories: repositories.length, heldBudgets: held.length });
+  // Read back as written, as a later process will read it.
+  core.cloud.counting = undefined;
+  core.cloud.countingNoticedAt = null;
+  core.log.info("counting_widened", { repositories, heldBudgets: held.length, repositoriesNotLookedAt: served.length - looked.length });
   core.bus.publish();
-}
-
-/** When every repository began to be counted, and the budgets that this alone carried past their amount in that period. */
-export function countingWidened(core: Pick<Core, "db">): { at: number; period: string; heldBudgets: string[]; rose: boolean } | null {
-  const event = firstCloudEvent(core.db, "counting_widened");
-  if (!event) return null;
-  const held = event.detail.heldBudgets;
-  return {
-    at: event.at,
-    period: typeof event.detail.period === "string" ? event.detail.period : periodOf(event.at),
-    heldBudgets: Array.isArray(held) ? held.map(String) : [],
-    // Only an upgrade finds minutes that were stored and not counted: adding a second repository raises nothing.
-    rose: typeof event.detail.afterMicros === "number" && event.detail.afterMicros !== event.detail.beforeMicros,
-  };
-}
-
-/** Whether the budget action is withheld for a budget this period because counting more is what reached it. */
-export function heldByCounting(core: Pick<Core, "db" | "clock">, budget: string): number | null {
-  const widened = countingWidened(core);
-  return widened && widened.period === periodOf(core.clock.now()) && widened.heldBudgets.includes(budget) ? widened.at : null;
 }
 
 export function buildSpendView(core: Core, period = periodOf(core.clock.now())): SpendView {
@@ -284,6 +444,8 @@ export function buildSpendView(core: Core, period = periodOf(core.clock.now())):
   const { list, counted, missing, observedAt } = counting(core, period);
   const marks = listMarks(core.db, period);
   const evaluation = evaluateBudgets(inputs(list), settings, marks, { kind: "own" });
+  // Said only where a budget's action is to switch back: with "warn only" there is nothing to wait.
+  const holds = settings.budgetAction === "switch_back" ? countingHolds(core, period, evaluation.budgets) : new Map<string, CountingHold>();
   const account = billingAccount(core);
   const several = counted.length > 1;
 
@@ -393,7 +555,7 @@ export function buildSpendView(core: Core, period = periodOf(core.clock.now())):
     missing,
     destinations,
     total: { ...evaluation.total, incomplete: evaluation.total.incomplete || missing.length > 0 },
-    budgets: evaluation.budgets.map((budget) => ({ ...budget, name: nameOf(core, budget.budget) })),
+    budgets: evaluation.budgets.map((budget) => ({ ...budget, name: nameOf(core, budget.budget), ...(holds.has(budget.budget) ? { held: holds.get(budget.budget)! } : {}) })),
     thresholds: settings.thresholds,
     action: settings.budgetAction,
     crossed: marks.map((mark) => ({ budget: mark.budget, name: nameOf(core, mark.budget), mark: mark.mark, at: mark.at, figureMicros: mark.figureMicros, basis: mark.basis })),

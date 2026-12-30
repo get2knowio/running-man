@@ -13,6 +13,7 @@ import { listJobsSince } from "../db/jobs";
 import type { Core } from "./context";
 import { connectedRepo, currentState } from "./cloud-switch";
 import { permissionsInUse } from "./installations";
+import { countedRepositories } from "./counted";
 import { buildSpendView } from "./spend";
 
 /** What of a change-record entry's detail may leave the server. */
@@ -21,7 +22,11 @@ const DETAIL_KEYS = new Set([
   "threshold", "budget", "figureMicros", "budgetMicros", "basis", "period", "confirmed", "budgets", "first",
   "installationId", "accountType", "fields", "kind", "source", "via", "destinationId", "minutes", "valueMicros", "billedMicros", "leftVariable",
   "enabled", "intervalMinutes", "refIsDefault",
+  // counting_widened: numbers only. The budgets it names are given by their placeholders (`heldBudgets` below).
+  "beforeMicros", "afterMicros", "heldExcessMicros", "heldUntilMicros", "noticedAt", "afterFirstLook", "repositoriesServed", "repositoriesLookedAt", "repositoriesNotLookedAt",
 ]);
+/** Given only where the value is a count: a list under one of these names would be names. */
+const COUNT_KEYS = new Set(["repositories"]);
 // What the variable held is labels: given only when names are asked for.
 const NAME_KEYS = new Set(["labels", "held", "heldBefore", "name", "account", "repository", "value", "previousValue", "workflow", "ref", "label"]);
 
@@ -38,7 +43,16 @@ export function buildCloudEvidence(core: Core, since: number, includeNames: bool
   for (const event of events) if (event.by) identities.add(event.by);
   for (const destination of destinations) for (const who of [destination.createdBy, destination.updatedBy, destination.credentialSavedBy]) if (who) identities.add(who);
   for (const who of [settings.updatedBy, settings.switchBackSetBy, settings.githubTokenSavedBy]) if (who) identities.add(who);
-  const withheld = includeNames ? [] : [repo?.fullName, repo?.fullName.split("/")[0], ...destinations.map((destination) => destination.name)].filter((name): name is string => Boolean(name));
+  // Every repository whose jobs are counted, by a placeholder in the order it was first served: none of their names leaves.
+  const counted = countedRepositories(core);
+  const place = new Map(counted.map((entry, index) => [entry.repoId, includeNames ? entry.fullName : `repository-${index + 1}`]));
+  const withheld = includeNames
+    ? []
+    : [repo?.fullName, repo?.fullName.split("/")[0], ...counted.flatMap((entry) => [entry.fullName, entry.account]), ...destinations.map((destination) => destination.name)]
+        .filter((name): name is string => Boolean(name))
+        // The longer first: a repository's full name before the account that is its first part.
+        .sort((a, b) => b.length - a.length);
+  const budgetAlias = (budget: unknown) => (budget === "total" ? "total" : (alias.get(String(budget)) ?? "destination"));
   const hidden = withheld.map((name) => new RegExp(name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"), "gi"));
 
   const scrub = (value: unknown): unknown => {
@@ -55,8 +69,10 @@ export function buildCloudEvidence(core: Core, since: number, includeNames: bool
   const detail = (source: Record<string, unknown>) =>
     Object.fromEntries([
       ...Object.entries(source)
-        .filter(([key]) => DETAIL_KEYS.has(key) || (includeNames && NAME_KEYS.has(key)))
+        .filter(([key, value]) => DETAIL_KEYS.has(key) || (COUNT_KEYS.has(key) && typeof value === "number") || (includeNames && NAME_KEYS.has(key)))
         .map(([key, value]) => [key, typeof value === "string" ? value.slice(0, VALUE_SHOWN) : value]),
+      // The budgets a record names, each as the total or as its destination's placeholder.
+      ...(Array.isArray(source.heldBudgets) ? [["heldBudgets", source.heldBudgets.map(budgetAlias)]] : []),
       // Without names, a value is told by its length only.
       ...(includeNames ? [] : (["value", "previousValue"] as const).filter((key) => typeof source[key] === "string").map((key) => [`${key}Length`, (source[key] as string).length])),
     ]);
@@ -124,6 +140,9 @@ export function buildCloudEvidence(core: Core, since: number, includeNames: bool
         includesEstimate: spend.total.includesEstimate,
         incomplete: spend.total.incomplete,
       },
+      // How many repositories' jobs the figures count, and what kind of thing is known to be missing from the total.
+      repositoriesCounted: spend.counted.length,
+      missing: spend.missing.map((gap) => gap.kind),
       budgets: spend.budgets.map((budget) => ({ budget: budget.budget === "total" ? "total" : alias.get(budget.budget), budgetMicros: budget.budgetMicros, figureMicros: budget.figureMicros, basis: budget.basis, percent: budget.percent })),
       marks: spend.crossed.map((mark) => ({ budget: mark.budget === "total" ? "total" : alias.get(mark.budget), mark: mark.mark, at: mark.at, figureMicros: mark.figureMicros, basis: mark.basis })),
       action: spend.action,
@@ -137,8 +156,12 @@ export function buildCloudEvidence(core: Core, since: number, includeNames: bool
       completeSince: spend.ownRunners.completeSince,
       behindSince: spend.ownRunners.behindSince,
     },
-    jobs: repo
-      ? listJobsSince(core.db, repo.id, since).map((job) => ({
+    // Of every repository counted, as the spend figures above are: the two add up.
+    jobs: counted
+      .flatMap((entry) => listJobsSince(core.db, entry.repoId, since))
+      .sort((a, b) => a.createdAt - b.createdAt || a.jobId - b.jobId)
+      .map((job) => ({
+          repository: place.get(job.repoId) ?? null,
           status: job.status,
           conclusion: job.conclusion,
           askedFor: job.askedFor.startsWith("dst:") ? (alias.get(job.askedFor.slice(4)) ?? "destination") : job.askedFor,
@@ -150,7 +173,6 @@ export function buildCloudEvidence(core: Core, since: number, includeNames: bool
           minutes: job.minutes,
           ownRunner: job.ownRunner !== null,
           link: link(job.htmlUrl, job.runId),
-        }))
-      : [],
+        })),
   });
 }

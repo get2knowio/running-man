@@ -6,7 +6,7 @@
 import { normalizeArch, offeringKey, type Offering, type OfferingArch } from "../../shared/offerings";
 import { capacityRefusal, cpusetFor, isRootUser, parseCpuset, placeSlot, type RunnerLimits } from "../../shared/resources";
 import { evaluateNative } from "../../shared/verification";
-import { cpusOf, createDocker, jobProcess, parseContainerList, parseCpusets, parseHeldSlots, parseNetworkList } from "../docker";
+import { cpusOf, createDocker, HOME_WRITABLE_MARK, RUNNER_HOME_DIR, jobProcess, parseContainerList, parseCpusets, parseHeldSlots, parseNetworkList } from "../docker";
 import { collectFacts, measureImageId } from "../facts";
 import { measureIsolation } from "../isolation";
 import type { LaunchMethod, Measurement, MethodContext } from "../method";
@@ -152,6 +152,9 @@ export function dockerContainer(context: MethodContext): LaunchMethod {
       const imageId = measurement.facts.image.id!;
       // The platform is the one measured for this launch; the slot and limits are this host's own.
       const result = await docker.runRunner({ name: runner.name, runnerId: runner.id, hostId, imageId, jitConfig, platform: enginePlatform((measurement as DockerMeasurement).arch), slot, limits });
+      // Said by the fixed script the container starts with (worker/docker.ts), and read from the end of its output.
+      if (result.stderr.includes(HOME_WRITABLE_MARK))
+        log(`Note: in the container of ${runner.name}, ${RUNNER_HOME_DIR} was writable by group or others and could not be changed (the image's user does not own it). The runner was started all the same; a tool that refuses a cache there will have failed.`);
       const neverStarted = DOCKER_FAILURE_EXITS.has(result.exitCode) ? result.stderr.trim() || `docker run exited ${result.exitCode}` : null;
       return { exitCode: result.exitCode, neverStarted };
     },

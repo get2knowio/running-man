@@ -15,14 +15,14 @@ import {
   type ParsedActivity,
   type Series,
 } from "../../shared/activity";
-import { addFleetState, addHostSample, addHostState, getHostFacts, listFleet, listPoints, pruneActivity, storeHostFacts, type PointRow } from "../db/activity";
+import { addFleetState, addHostSample, addHostState, getHostFacts, listFleet, listPoints, newestMeasuredPoint, pruneActivity, storeHostFacts, type PointRow } from "../db/activity";
 import { isInContact, listActiveHosts } from "../db/hosts";
 import { queuedJobs } from "../db/jobs";
 import { listActiveRunners } from "../db/runners";
-import { getSettings } from "../db/settings";
-import { listServed } from "../db/targets";
 import type { Core } from "./context";
-import { WAITING_HORIZON_MS } from "./demand";
+import { servedRepositories } from "./counted";
+import { askContext, askFor, WAITING_HORIZON_MS } from "./demand";
+import { asksForOwn } from "../../shared/cloud";
 import { hostWanted } from "./offerings";
 
 const PRUNE_EVERY_MS = 10 * 60_000;
@@ -30,6 +30,24 @@ const PRUNE_EVERY_MS = 10 * 60_000;
 const QUEUE_KNOWN_FOR_MS = 10 * 60_000;
 /** Two samples of one host closer together than this are one sample sent twice. */
 const SAMPLE_SPACING_MS = SAMPLE_EVERY_MS / 2;
+
+/**
+ * The finest point a sample belongs to. A worker takes one sample an interval, and the interval is as wide as a point;
+ * but the moment a sample is placed at is the poll's arrival less the age the worker gave, so it moves with every
+ * poll's time on the wire. Placed by that moment alone, samples near a point's edge fall two into one point and none
+ * into the next, and the line breaks though nothing was missed. So a sample that follows the host's last one by about
+ * a whole number of intervals goes as many points after the point that one went to — as long as it was taken no more
+ * than half a point outside it, so that the record never drifts from the time, and never into a point that has not begun.
+ */
+export function placeSample(at: number, before: { at: number; point: number } | null, now: number): number {
+  const width = TIERS[0]!.bucketMs;
+  const natural = bucketOf(at, width);
+  if (before === null) return natural;
+  const within = (moment: number, point: number) => moment >= point - width / 2 && moment < point + width * 1.5;
+  const steps = Math.round((at - before.at) / width);
+  const point = before.point + steps * width;
+  return steps >= 1 && within(before.at, before.point) && within(at, point) && point <= bucketOf(now, width) ? point : natural;
+}
 
 /**
  * Takes what a host measured of itself. Untrusted: it was parsed and clamped already, and here each sample is placed
@@ -43,35 +61,56 @@ export function recordActivityReport(core: Core, hostId: string, report: ParsedA
     // A newest sample later than now was placed by a clock that has since been set back. It is no bound on anything:
     // believed, it would silently drop this host's measurements until real time passed it.
     if (last !== null && last > now) last = null;
+    let point = last === null ? null : newestMeasuredPoint(core.db, hostId);
     for (const sample of report.samples) {
       const at = now - sample.agoMs;
       if (last !== null && at < last + SAMPLE_SPACING_MS) continue;
-      addHostSample(core.db, hostId, sample, at);
+      point = placeSample(at, last === null || point === null ? null : { at: last, point }, now);
+      // The coarser points are those the finest one lies in, so that every resolution tells of the same samples.
+      addHostSample(core.db, hostId, sample, point);
       last = at;
     }
     storeHostFacts(core.db, hostId, report, last, now);
   })();
 }
 
-/**
- * Jobs queued for a self-hosted runner in the served repositories, as the job observer last listed them. Null when
- * that is not known: nothing is served, a repository has not been looked at lately, or the observer is behind.
- */
-export function waitingJobs(core: Core): number | null {
-  const now = core.clock.now();
-  const served = listServed(core.db);
-  if (served.length === 0) return null;
-  const primary = getSettings(core.db).repo?.id ?? null;
-  let waiting = 0;
-  for (const repo of served) {
-    const observedAt = repo.repoId === primary ? core.cloud.observedAt : (core.targets.observers.get(repo.repoId)?.observedAt ?? null);
-    if (observedAt === null || now - observedAt > QUEUE_KNOWN_FOR_MS || repo.observerBehindSince !== null) return null;
-    waiting += queuedJobs(core.db, repo.repoId).filter(
-      (job) => now - job.createdAt <= WAITING_HORIZON_MS && job.labels.some((label) => label.toLowerCase() === "self-hosted")
-    ).length;
-  }
-  return waiting;
+/** Jobs waiting for own runners, and whether more may be waiting than were counted. */
+export interface WaitingNow {
+  jobs: number;
+  /** Some served repository could not be counted in full: the figure is a lower bound. */
+  atLeast: boolean;
 }
+
+/**
+ * Jobs queued for the operator's own runners in the repositories served now, as the job observer last listed them.
+ * The repositories, and how far each has been looked at, are those of `counted.ts`: the one list the Availability
+ * card and Spend follow, with the first repository's observation read where it is kept.
+ *
+ * A repository that is not being looked at, or was not looked at lately, contributes nothing; one whose jobs have
+ * not all been looked at contributes those already stored. Either makes the figure a lower bound, never unknown.
+ * Null only when there is nothing to count from: nothing is served, or no served repository was looked at lately.
+ */
+export function waitingNow(core: Core): WaitingNow | null {
+  const now = core.clock.now();
+  const context = askContext(core);
+  let jobs = 0;
+  let counted = 0;
+  let atLeast = false;
+  for (const repo of servedRepositories(core)) {
+    const observedAt = repo.first ? core.cloud.observedAt : (core.targets.observers.get(repo.repoId)?.observedAt ?? null);
+    if (repo.notLookedAt !== null || observedAt === null || now - observedAt > QUEUE_KNOWN_FOR_MS) {
+      atLeast = true;
+      continue;
+    }
+    counted += 1;
+    if (repo.behindSince !== null) atLeast = true;
+    jobs += queuedJobs(core.db, repo.repoId).filter((job) => now - job.createdAt <= WAITING_HORIZON_MS && asksForOwn(askFor(job.labels, context))).length;
+  }
+  return counted === 0 ? null : { jobs, atLeast };
+}
+
+/** The count alone; null when it is not known. */
+export const waitingJobs = (core: Core): number | null => waitingNow(core)?.jobs ?? null;
 
 /** Once per finest point: what the server itself knows of every host, and of the queue. Asks nothing of GitHub or of a host. */
 export function recordFleetState(core: Core): void {
@@ -187,5 +226,6 @@ export function buildActivity(core: Core, window: ActivityWindow, after: number 
     fleet.waiting[index(row.at)] = round(row.waitingSum / row.waitingN);
     fleet.waitingPeak[index(row.at)] = row.waitingMax;
   }
-  return { window, from, stepMs: tier.bucketMs, points, generatedAt: now, minWorker: MIN_ACTIVITY_WORKER, fleet, hosts };
+  // Of the count as it stands now: the stored points keep the count alone, so an earlier lower bound is drawn as recorded.
+  return { window, from, stepMs: tier.bucketMs, points, generatedAt: now, minWorker: MIN_ACTIVITY_WORKER, waitingAtLeast: waitingNow(core)?.atLeast ?? false, fleet, hosts };
 }

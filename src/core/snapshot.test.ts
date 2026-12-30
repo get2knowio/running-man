@@ -1,3 +1,4 @@
+import { DEFAULT_RUNNER_IMAGE } from "../../shared/runner-image";
 import { describe, expect, test } from "bun:test";
 import { claim, createHarness, launch, ready, startAndDeliver, capacityPath, hostPath, singleHostView } from "../../tests/support";
 import { createBus } from "./context";
@@ -24,7 +25,7 @@ describe("snapshot", () => {
         },
       ],
       pool: { hosts: 1, hostCeiling: 16 },
-      settings: { runnerImage: "ghcr.io/actions/actions-runner:latest", defaultDeploymentLabel: "running-man-mac" },
+      settings: { runnerImage: DEFAULT_RUNNER_IMAGE, defaultRunnerImage: DEFAULT_RUNNER_IMAGE, defaultDeploymentLabel: "running-man-mac" },
       runners: [{ state: "starting", runnerOs: "linux", runnerArch: "arm64", executionMethod: "docker-container", offering: "linux/arm64/docker-container" }],
       recentRunners: [],
     });

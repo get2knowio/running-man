@@ -358,19 +358,19 @@ describe('the window of time', () => {
 })
 
 describe('keeping up', () => {
-  it('asks every 15 seconds for what is new since the newest point it holds, and joins it on', async () => {
+  it('asks every 15 seconds for what can have changed — from fifteen minutes before the newest point it holds, as old as a measurement may arrive — and joins it on', async () => {
     const first = activityView(FIVE, { waiting: 0 })
     const { fake, clock } = await show(first)
     fake.state.answer = tailOf(first, 1, 2, (tail) => ({ ...tail, fleet: { ...tail.fleet, waiting: [4, 7], waitingPeak: [4, 7] } }))
     await act(async () => clock.advance(REFRESH_MS - 1))
     expect(fake.calls).toHaveLength(1)
     await act(async () => clock.advance(1))
-    expect(fake.calls[1]).toEqual({ window: '1h', after: FROM + 239 * 15_000 })
+    expect(fake.calls[1]).toEqual({ window: '1h', after: FROM + 239 * 15_000 - 15 * 60_000 })
     expect(cap(/^Jobs waiting/)).toBe('Jobs waiting7 now · most 7')
     expect(document.querySelector('.act-ticks')!.textContent).toBe('13:0013:1513:3013:45now')
     // The next question starts from the point that answer brought.
     await act(async () => clock.advance(REFRESH_MS))
-    expect(fake.calls[2]).toEqual({ window: '1h', after: FROM + 240 * 15_000 })
+    expect(fake.calls[2]).toEqual({ window: '1h', after: FROM + 240 * 15_000 - 15 * 60_000 })
   })
 
   it('does not ask again while a question is unanswered, and drops an answer that arrives after the window was changed', async () => {
@@ -478,6 +478,37 @@ describe('the table', () => {
     expect(within(screen.getByRole('table', { name: 'Activity over the last hour, 1 host chosen' })).getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['All hosts', 'vm-x64 Linux x64 Docker'])
     fireEvent.click(screen.getByRole('button', { name: 'Charts' }))
     expect(chart(/^Runners on vm-x64/)).toBeInTheDocument()
+  })
+})
+
+describe('a count of waiting jobs that is a lower bound', () => {
+  // Some served repository is not being looked at, or not in full: the count of the rest is drawn and said to be
+  // "at least", never "not known". Only the newest count is marked: a stored point keeps its number alone.
+  const atLeast = () => ({ ...activityView(FIVE, { waiting: (i) => (i === 100 ? 5 : 3) }), waitingAtLeast: true })
+
+  it('is drawn, and read as "at least N now", in the chart, its label and the table', async () => {
+    await show(atLeast())
+    expect(cap(/^Jobs waiting/)).toBe('Jobs waitingat least 3 now · most 5')
+    expect(chart(/^Jobs waiting for a runner, all hosts: at least 3 now, most 5 over the last hour\./)).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/waiting: not known|not known/)
+    expect(chart(/^Jobs waiting/).querySelectorAll('svg path').length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+    const table = screen.getByRole('table', { name: 'Activity over the last hour, all hosts' })
+    expect(within(table).getAllByRole('row')[1]!.children[1]!.textContent).toBe('at least 3 jobs waiting now · most 5')
+  })
+
+  it('the pop-up says "at least" at the newest point, and gives an earlier point as it was recorded', async () => {
+    await show(atLeast())
+    move(239)
+    expect([...tip().querySelectorAll('.act-tip-fleet')].at(-1)!.textContent).toBe('at least 3 waiting')
+    move(50)
+    expect([...tip().querySelectorAll('.act-tip-fleet')].at(-1)!.textContent).toBe('3 waiting')
+  })
+
+  it('a count that is whole says no such thing', async () => {
+    await show(activityView(FIVE, { waiting: 3 }))
+    expect(cap(/^Jobs waiting/)).toBe('Jobs waiting3 now · most 3')
+    expect(document.body.textContent).not.toContain('at least')
   })
 })
 

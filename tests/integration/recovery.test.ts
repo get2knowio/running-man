@@ -2,6 +2,7 @@
  * Sleep, lost contact, restarts and holds (spec 004, cases a to v), against a
  * fake GitHub and a fake Mac. Simulated: see evidence/qualification-report.md.
  */
+import { DEFAULT_RUNNER_IMAGE } from "../../shared/runner-image";
 import { describe, expect, test } from "bun:test";
 import { getCapacity } from "../../src/db/capacity";
 import { listReconciliations } from "../../src/db/reconciliations";
@@ -325,10 +326,10 @@ async function held(d: Deployment) {
 
 describe("holds and re-checks", () => {
   const amd64 = (d: Deployment) => {
-    d.mac.images["ghcr.io/actions/actions-runner:latest"] = { local: "amd64", remote: ["amd64"] };
+    d.mac.images[DEFAULT_RUNNER_IMAGE] = { local: "amd64", remote: ["amd64"] };
   };
   const native = (d: Deployment) => {
-    d.mac.images["ghcr.io/actions/actions-runner:latest"] = { local: "arm64", remote: ["amd64", "arm64"] };
+    d.mac.images[DEFAULT_RUNNER_IMAGE] = { local: "arm64", remote: ["amd64", "arm64"] };
   };
 
   test("(r, s) an amd64 image holds the pool with no registration, until it is put right and retried", async () => {

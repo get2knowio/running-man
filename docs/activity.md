@@ -26,7 +26,12 @@ in every served repository of every account.
   line, and how many hosts are reporting.
 - **Jobs waiting** is always for all hosts — a job waits for any of them. It
   follows the server's look at each repository, so it moves about once a
-  minute, and reads "not known" while a repository has not been looked at.
+  minute. It counts the jobs that wait for your own runners — not one that
+  names a cloud runner. While a served repository is not being looked at, or
+  has more open runs than one look covers, the count of the rest is shown as
+  "at least N"; it reads "not known" only while no served repository has been
+  looked at in the last ten minutes. "At least" is said of the newest count
+  only: an earlier point keeps its number alone.
 - **Point at a chart** (or tap it, or focus it and use ← →, Shift for ten
   points) for the time, the runners and the queue, and every chosen host's
   CPU, memory and busy runners — the busiest first, eight at most. On a phone
@@ -38,7 +43,13 @@ in every served repository of every account.
   for CPU and memory; a stretch out of contact is hatched. Neither is ever
   drawn as zero.
 - It refreshes every 15 seconds while the page is in front, and asks only for
-  the points it does not have.
+  the last fifteen minutes and what is new: a host's measurements arrive with
+  its next poll and are put back at the moment they were taken, so a point the
+  page already has can still fill in, and nothing older than that can.
+- With all hosts shown, a host whose measurements for a point have not arrived
+  yet is counted with its last ones — for a minute at most, only while it is in
+  contact, and only where another host has reported. The mean and the range do
+  not leap to one machine's level while another's poll is on its way.
 
 ## The numbers
 
@@ -50,7 +61,7 @@ in every served repository of every account.
 | **Engine size** | The CPUs and memory the container engine itself has | The machine's own | The engine's Linux virtual machine's |
 | **Runners** busy / starting / idle, of **slots** | What the server knows of the host's runners; slots are how many the host is asked to keep. A runner being replaced leaves them as they were; a drain, a lower target or a host out of contact lowers them | — | — |
 | **In contact** | Whether the host's worker polled within the last minute | — | — |
-| **Jobs waiting** | Jobs queued for a self-hosted runner in the served repositories | — | — |
+| **Jobs waiting** | Jobs queued for your own runners in the served repositories that are being looked at | — | — |
 
 For the day and week views each point is an average, with the **peak** kept
 beside it for CPU, memory, busy runners and waiting jobs: a machine that spent
@@ -74,6 +85,11 @@ two minutes of thirty at 100 % shows a low average and a peak of 100 %.
 - **A host's newest point can be up to about 40 seconds old.** Samples travel
   with the poll, which the server holds for up to 25 seconds. Runner counts are
   the server's own and are current.
+- **One sample, one point.** A sample is placed by the server's clock at the
+  poll's arrival less the age the worker gave it, so its moment moves with the
+  time each poll spent on the way. A sample that follows the host's last one by
+  a whole number of intervals goes that many points after it, as long as it was
+  taken no more than half a point (7.5 s) outside the point it is put in.
 - **Empty is not zero.** Where nothing was recorded — the server was stopped,
   the host was out of contact, a sample spanned a sleep — the record holds
   nothing, and the API returns `null`.

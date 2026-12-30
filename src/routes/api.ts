@@ -55,7 +55,7 @@ import type { OperatorAuth, OperatorEnv } from "../middleware/auth";
 import { stateKey } from "../../shared/cloud";
 import { currentState, rederive } from "../core/cloud-switch";
 import { acceptInstallation, appsView, installationsView, refreshInstallations, usableInstallations } from "../core/installations";
-import { changeServed, moveToGroup, restoreGroup, serialTargets, syncPrimaryTarget } from "../core/targets";
+import { changeServed, moveToGroup, restoreGroup, serialTargets, syncPrimaryTarget, type ServeResult } from "../core/targets";
 import { appendTargetEvent, getTarget, listServed, ownerOf, SERVED_CEILING, targetOfRepo, updateTarget, type TargetPatch } from "../db/targets";
 import { isValidMax, isValidMin } from "../../shared/targets";
 import { appendCloudEvent } from "../db/cloud-events";
@@ -218,19 +218,21 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     return c.json(repos);
   });
 
-  api.put("/github/repo", async (c) => {
-    const body = await jsonBody(c.req.raw);
+  /**
+   * Connects a repository as the one the cloud switch, the heartbeat and GitHub's billing figures act on: the first
+   * repository ever served, or another one chosen in its place. With several served it only says which of them it is.
+   */
+  async function connectRepository(body: Record<string, unknown>, operator: string): Promise<void> {
     const { repoId } = body;
     if (!Number.isSafeInteger(repoId)) throw new AppError(400, "invalid_request", "repoId must be a number.");
     requireConnection();
-    // With several repositories served, this only says which of them is the primary one: no pool is touched (0.7.0).
+    // With several repositories served, this only says which of them it is: no pool is touched (0.7.0).
     const several = listServed(core.db).length > 1;
     const servedBy = several ? targetOfRepo(core.db, repoId as number) : null;
     if (several && !servedBy) {
-      throw new AppError(409, "not_served", "Several repositories are served. Add this one to the served repositories first; then it can be made the primary one.");
+      throw new AppError(409, "not_served", "Several repositories are served. Add this one to the served repositories first; then the cloud switch can be kept in it.");
     }
     if (!several) assertPoolDrained(core.db);
-    const operator = c.get("session").userId;
     const inUse = core.credentials.installationId()!;
     const installationId = servedBy ? servedBy.installationId : body.installationId === undefined ? inUse : body.installationId;
     if (!Number.isSafeInteger(installationId)) throw new AppError(400, "invalid_request", "installationId must be a number.");
@@ -307,6 +309,12 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     core.access.record(repo.id, access);
     core.log.info("repository_selected", { repoId: repo.id });
     core.bus.publish();
+  }
+
+  // Deprecated (014 increment A): kept for callers of 0.8.x and for Settings, where the repository the cloud switch is kept in is changed.
+  api.put("/github/repo", async (c) => {
+    const operator = c.get("session").userId;
+    await connectRepository(await jsonBody(c.req.raw), operator);
     return c.json(snapshot(operator));
   });
 
@@ -353,13 +361,26 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
       throw new AppError(400, "invalid_request", "add is a list of { installationId, repoId }; remove is a list of repository ids.");
     }
     const operator = c.get("session").userId;
-    // The first repository ever served is connected as 0.6.x connected it: it becomes the primary one.
-    if (!getSettings(core.db).repo && add.length) {
-      throw new AppError(409, "no_primary_repository", "Connect the first repository in Settings; further repositories are added here.");
+    let adding = add as Array<{ installationId: number; repoId: number }>;
+    // The first repository ever served is added here like any other (014 increment A). It is connected as 0.6.x
+    // connected one, and is the repository the cloud switch, the heartbeat and GitHub's billing figures act on.
+    // Nothing is being replaced, and nothing can be running for it yet.
+    let first: ServeResult["added"][number] | null = null;
+    if (!getSettings(core.db).repo && adding.length) {
+      const [head, ...others] = adding;
+      await connectRepository({ repoId: head!.repoId, installationId: head!.installationId }, operator);
+      const repo = getSettings(core.db).repo!;
+      const target = targetOfRepo(core.db, repo.id)!;
+      first = { repoId: repo.id, fullName: repo.fullName, targetId: target.id, kind: target.kind, fallback: target.fallbackReason };
+      adding = others;
     }
-    await refreshInstallations(core);
-    // Removals and additions are decided together and recorded together: a refused request changes nothing.
-    const result = await serialTargets(core, () => changeServed(core, { add: add as Array<{ installationId: number; repoId: number }>, remove: remove as number[] }, operator));
+    let result: ServeResult = { added: [], removed: [], moved: [], refused: [] };
+    if (adding.length + remove.length > 0) {
+      await refreshInstallations(core);
+      // Removals and additions are decided together and recorded together: a refused request changes nothing.
+      result = await serialTargets(core, () => changeServed(core, { add: adding, remove: remove as number[] }, operator));
+    }
+    if (first) result = { ...result, added: [first, ...result.added] };
     return c.json({ ...result, snapshot: snapshot(operator) });
   });
 

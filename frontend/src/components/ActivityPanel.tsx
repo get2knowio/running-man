@@ -2,11 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useSearchParams } from 'react-router-dom'
 import { ACTIVITY_WINDOWS, type ActivityHostView, type ActivityView, type ActivityWindow } from '../../../shared/activity'
 import { activityApi, type ActivityApi } from '../api/activity'
-import { errorText } from '../api/client'
+import { errorText, isConnectionProblem } from '../api/client'
+import { usePolling } from '../api/poll'
 import { useAppState } from '../context/appStateStore'
 import {
-  aggregate, areaPath, assignColours, axisTicks, bandPath, coresOf, endLabels, gaps, gibText, hasPeaks, isEmpty, last, linePath, LINE_COLOURS, liveText, maxOf, meanOf, memGiB,
-  mergeTail, modeOf, nowCount, num, olderThan, pct, readSelection, reports, slotsOf, stackPaths, tailFrom, tipOf, WINDOW_TEXT,
+  aggregate, areaPath, assignColours, axisTicks, bandPath, coresOf, endLabels, gaps, gibText, hasPeaks, isEmpty, last, LINE_COLOURS, liveText, maxOf, meanOf, memGiB,
+  mergeTail, modeOf, nowCount, num, olderThan, pct, readSelection, reports, slotsOf, stackPaths, strokePath, tailFrom, tipOf, WINDOW_TEXT,
   type Aggregate, type Mode, type Selection, type Tip,
 } from './activityModel'
 import { hostRuns } from './hostText'
@@ -24,8 +25,6 @@ type Kept = Pick<Storage, 'getItem' | 'setItem'>
 const browserStorage = (): Kept | null => { try { return window.localStorage } catch { return null } }
 
 export const REFRESH_MS = 15_000
-/** After repeated failures the server is asked at most this many refreshes apart less one: every two minutes. */
-const MOST_RESTS = 7
 const REST_MS = 600
 const KEY = { sel: 'rm.activity.hosts', win: 'rm.activity.window', hidden: 'rm.activity.hidden' }
 const PHONE = '(max-width: 760px)'
@@ -54,7 +53,6 @@ export default function ActivityPanel({ api = activityApi, timers = realTimers, 
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<ActivityView | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden')
   const [hover, setHover] = useState<number | null>(null)
   const [pinned, setPinned] = useState(false)
   const [block, setBlock] = useState(false)
@@ -68,53 +66,32 @@ export default function ActivityPanel({ api = activityApi, timers = realTimers, 
   const coloursRef = useRef<Record<string, number>>({})
   viewRef.current = view
 
-  useEffect(() => {
-    const seen = () => setVisible(document.visibilityState !== 'hidden')
-    document.addEventListener('visibilitychange', seen)
-    return () => document.removeEventListener('visibilitychange', seen)
-  }, [])
-
-  // The whole record when the panel opens, the window changes or the page comes back into view; after that only the newest points.
-  useEffect(() => {
-    if (hidden || !visible) return
-    let current = true
-    // One question at a time: while one is unanswered the next is not put, so a slow server is not asked faster than it
-    // answers and no late answer can land on top of a newer one. After a second failure in a row it is asked less
-    // often — every second time, then every fourth, then every eighth — and as before once it answers.
-    let asking = false
-    let failures = 0
-    let resting = 0
-    const load = (whole: boolean) => {
-      if (asking) return
-      asking = true
-      const held = whole ? null : viewRef.current
+  // The whole record when the panel opens, the window changes or the page comes back into view; after that only
+  // what can still have changed: the last fifteen minutes (`tailFrom`), since a host's measurements arrive after their moment.
+  // When it asks, and when it does not (one question at a time, less often after failures, not at all while the page
+  // is hidden or the operator is signed out), is the poller's business: `api/poll.ts`.
+  usePolling(
+    ({ first, signal }) => {
+      const held = first ? null : viewRef.current
       const asked = held && held.window === win ? api.activity(win, tailFrom(held)) : api.activity(win)
-      asked.then(
+      return asked.then(
         (answer) => {
-          asking = false
           // The window changed, or the panel was folded away, while this was on its way: it answers a question no longer put.
-          if (!current) return
-          failures = 0
+          if (signal.aborted) return
           const before = viewRef.current
           setView(held && before && before.window === win ? mergeTail(before, answer) : answer)
           setError(null)
         },
         (problem) => {
-          asking = false
-          if (!current) return
-          failures += 1
-          resting = Math.min(2 ** (failures - 1), MOST_RESTS + 1) - 1
-          setError(errorText(problem))
+          // Not reaching the server, or signed out, is said once for the whole page, not here.
+          if (!signal.aborted && !isConnectionProblem(problem)) setError(errorText(problem))
+          throw problem
         }
       )
-    }
-    load(true)
-    const stop = timers.every(REFRESH_MS, () => {
-      if (resting > 0) { resting -= 1; return }
-      load(false)
-    })
-    return () => { current = false; stop() }
-  }, [api, timers, win, hidden, visible])
+    },
+    [api, win],
+    { everyMs: REFRESH_MS, timers, enabled: !hidden }
+  )
 
   const ids = useMemo(() => (view ? view.hosts.map((host) => host.id) : []), [view])
   const selection: Selection = useMemo(() => (view ? readSelection(wanted, ids) : null), [view, wanted, ids])
@@ -432,12 +409,12 @@ function Runners({ view, pick, a, empty, guide, onKey }: ChartProps & { a: Aggre
         <path d={areaPath(a.run.cap, top)} fill={ROOM} />
         <path d={busy} style={{ fill: BUSY }} />
         <path d={starting} fill={STARTING} />
-        <path d={linePath(a.run.cap, top)} fill="none" stroke={ROOM_EDGE} strokeWidth="1" />
+        <path d={strokePath(a.run.cap, top)} fill="none" stroke={ROOM_EDGE} strokeWidth="1" />
         {!empty && <line className="act-slots-line" x1="0" x2={n} y1={y(a.run.slots)} y2={y(a.run.slots)} strokeWidth="1.25" strokeDasharray="5 4" />}
         <line x1="0" x2={n} y1="100" y2="100" stroke={BASE} />
         {one && <LostRects host={one} pattern="act-lost-runners" />}
       </Svg>
-      {!empty && <span className="act-ylab" style={{ top: `${y(a.run.slots)}%` }}>{plural(a.run.slots, 'slot')}</span>}
+      {!empty && a.run.slots > 0 && <span className="act-ylab" style={{ top: `${y(a.run.slots)}%` }}>{plural(a.run.slots, 'slot')}</span>}
       {one && <LostWords host={one} n={n} />}
       {empty && <EmptyNote />}
     </Chart>
@@ -450,12 +427,14 @@ function Waiting({ view, pick, empty, guide, onKey }: ChartProps) {
   const most = maxOf(fleet.waitingPeak) ?? maxOf(fleet.waiting)
   const top = Math.max(1, most ?? 1)
   const now = nowCount(fleet.waiting)
+  // A count that leaves a repository out, or part of one, is drawn all the same and said to be a lower bound.
+  const least = view.waitingAtLeast ? 'at least ' : ''
   return (
     <Chart id="waiting" kind="act-waiting" view={view} guide={guide} onKey={onKey}
       title={<>Jobs waiting{!pick.all && <> <span className="act-scope">all hosts</span></>}</>}
       legend={pick.all ? null : <span className="act-lbl">a job waits for any host, so this does not follow the selection</span>}
-      read={empty ? null : now === null ? <span className="act-lbl">not known</span> : <><b>{num(now)}</b> now <span className="act-lbl">· most {num(most)}</span></>}
-      label={now === null ? 'Jobs waiting for a runner, all hosts: not known.' : `Jobs waiting for a runner, all hosts: ${num(now)} now, most ${num(most)} over ${WINDOW_TEXT[view.window].word}.`}>
+      read={empty ? null : now === null ? <span className="act-lbl">not known</span> : <>{least}<b>{num(now)}</b> now <span className="act-lbl">· most {num(most)}</span></>}
+      label={now === null ? 'Jobs waiting for a runner, all hosts: not known.' : `Jobs waiting for a runner, all hosts: ${least}${num(now)} now, most ${num(most)} over ${WINDOW_TEXT[view.window].word}.`}>
       <Svg n={n}>
         {hasPeaks(view) && <path d={areaPath(fleet.waitingPeak, top)} style={{ fill: 'var(--ink-2)' }} opacity=".18" />}
         <path d={areaPath(fleet.waiting, top)} style={{ fill: 'var(--ink-2)' }} opacity=".8" />
@@ -510,8 +489,8 @@ function System({ name, view, pick, a, empty, guide, onKey }: ChartProps & { nam
           <Hatch id={`act-lost-${name}`} />
           {grid}
           <path d={areaPath(series, 1)} style={{ fill: 'var(--ink-2)' }} opacity=".1" />
-          {peaks && <path d={linePath(host.series[peak], 1)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth="1" opacity=".35" />}
-          <path d={linePath(series, 1)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth="1.75" strokeLinejoin="round" />
+          {peaks && <path d={strokePath(host.series[peak], 1)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth="1" opacity=".35" />}
+          <path d={strokePath(series, 1)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth="1.75" strokeLinejoin="round" />
           <LostRects host={host} pattern={`act-lost-${name}`} />
         </Svg>
         {sizeText && <span className="act-ylab" style={{ top: 0 }}>{sizeText}</span>}
@@ -535,8 +514,8 @@ function System({ name, view, pick, a, empty, guide, onKey }: ChartProps & { nam
           {grid}
           {reporting.map((host) => (
             <g key={host.id} data-line={host.id}>
-              <path d={linePath(host.series[name], 1)} fill="none" stroke="#fff" strokeWidth="3.5" strokeLinejoin="round" />
-              <path d={linePath(host.series[name], 1)} fill="none" stroke={colour(host)} strokeWidth="1.75" strokeLinejoin="round" />
+              <path d={strokePath(host.series[name], 1)} fill="none" stroke="#fff" strokeWidth="3.5" strokeLinejoin="round" />
+              <path d={strokePath(host.series[name], 1)} fill="none" stroke={colour(host)} strokeWidth="1.75" strokeLinejoin="round" />
             </g>
           ))}
         </Svg>
@@ -558,8 +537,8 @@ function System({ name, view, pick, a, empty, guide, onKey }: ChartProps & { nam
       <Svg n={n}>
         {grid}
         <path className="act-band" d={bandPath(range.min, range.max)} opacity=".3" />
-        <path className="act-band-edge" d={linePath(range.max, 1)} fill="none" strokeWidth="1" />
-        <path d={linePath(range.mean, 1)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth="1.75" strokeLinejoin="round" />
+        <path className="act-band-edge" d={strokePath(range.max, 1)} fill="none" strokeWidth="1" />
+        <path d={strokePath(range.mean, 1)} fill="none" style={{ stroke: 'var(--ink)' }} strokeWidth="1.75" strokeLinejoin="round" />
       </Svg>
       <span className="act-ylab" style={{ top: 0 }}>100%</span>
     </Chart>
@@ -599,7 +578,7 @@ function TipBody({ tip }: { tip: Tip }) {
       </div>
       <div className="act-tip-fleet">
         {tip.waiting
-          ? <><b>{tip.waiting.now}</b> waiting{tip.waiting.most !== null && <span className="act-lbl">(most {tip.waiting.most})</span>}{tip.waiting.allHosts && <span className="act-lbl">all hosts</span>}</>
+          ? <>{tip.waiting.atLeast && 'at least '}<b>{tip.waiting.now}</b> waiting{tip.waiting.most !== null && <span className="act-lbl">(most {tip.waiting.most})</span>}{tip.waiting.allHosts && <span className="act-lbl">all hosts</span>}</>
           : <span className="act-lbl">waiting: not known</span>}
       </div>
       <table>
@@ -639,7 +618,7 @@ function ActivityTable({ view, pick, kinds }: { view: ActivityView; pick: Pick_;
         <tbody>
           <tr>
             <th scope="row">All hosts</th>
-            <td colSpan={6} className="act-table-words">{waiting === null ? 'jobs waiting: not known' : `${plural(waiting, 'job')} waiting now · most ${num(maxOf(fleet.waitingPeak) ?? maxOf(fleet.waiting))}`}</td>
+            <td colSpan={6} className="act-table-words">{waiting === null ? 'jobs waiting: not known' : `${view.waitingAtLeast ? 'at least ' : ''}${plural(waiting, 'job')} waiting now · most ${num(maxOf(fleet.waitingPeak) ?? maxOf(fleet.waiting))}`}</td>
             <td>{num(nowCount(fleet.busy))} / {slots}</td><td>{num(maxOf(fleet.busyPeak) ?? maxOf(fleet.busy))}</td><td />
           </tr>
           {pick.hosts.map((host) => {

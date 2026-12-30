@@ -31,11 +31,11 @@ describe('the empty pool', () => {
 describe('the list of hosts', () => {
   it('counts what has registered, in the order it was paired', () => {
     show(snapshot({ hosts: [hostView(), linuxHost()] }))
-    expect(screen.getByRole('heading', { name: '2 hosts registered' })).toBeInTheDocument()
-    expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['2 hosts registered', 'Build Mac', 'rack-01'])
+    expect(screen.getByRole('heading', { name: '0 runners on 2 hosts' })).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['0 runners on 2 hosts', 'Build Mac', 'rack-01'])
     cleanup()
     show(snapshot({ hosts: [linuxHost()] }))
-    expect(screen.getByRole('heading', { name: '1 host registered' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '0 runners on 1 host' })).toBeInTheDocument()
   })
 
   it('is refused at the ceiling, with a warning that says what to do', () => {

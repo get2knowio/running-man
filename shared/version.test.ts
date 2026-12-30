@@ -4,7 +4,7 @@ import { compareVersions, MIN_RECONCILING_WORKER, MIN_SELF_UPDATING_WORKER, supp
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.9.0");
+    expect(VERSION).toBe("0.11.0");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -64,7 +64,51 @@ describe("versions", () => {
     expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
-    expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBe(0);
+    expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.11.0 changes the image every host starts runners from: no migration, nothing new on the worker interface, either order", () => {
+    // The server's upgrade is what moves hosts to Running Man's runner image; a worker of 0.9.0 or later needs no update for it.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(compareVersions("0.11.0", "0.10.1")).toBe(1);
+  });
+
+  test("0.10.1 is fixes in the worker and the web app: no migration, nothing new on the worker interface, either order", () => {
+    // The worker closes the runner's home directory to group and others before the runner starts; the dashboard notices a lapsed sign-in.
+    // A worker older than 0.10.1 still serves; its runners keep the image's own mode on the home directory.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(compareVersions("0.10.1", "0.10.0")).toBe(1);
+  });
+
+  test("0.10.0 adds a kind of runner a worker may offer: no migration, the least worker served does not move, server and workers go in either order", () => {
+    // A worker of 0.10.0 on an Apple Silicon Mac may offer engine runners (one sbx sandbox per job), held until its owner enables them.
+    // An older worker offers what it always did; a server older than 0.10.0 does not know the offering and gives it nothing.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(supportsReconcile("0.9.0")).toBe(true);
+    expect(compareVersions("0.10.0", "0.9.2")).toBe(1);
+  });
+
+  test("0.9.2 changes the server and the web app only: no migration, nothing on the worker interface", () => {
+    // The home page is the whole landscape, waiting jobs are told by whom they wait for, and the live runner list says how an ended runner ended.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(supportsReconcile("0.9.0")).toBe(true);
+  });
+
+  test("0.9.1 changes the server and the web app only: no migration, and one optional word more on the poll", () => {
+    // Counts cover every served repository, a host may offer several kinds of runner, and the graphs keep late samples.
+    // A worker names what it could not list (`unable`) only when it has more than one kind, which no released worker has.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(supportsReconcile("0.9.0")).toBe(true);
   });
 
   test("0.8.2 is a patch: no migration, nothing on the wire, the least worker served does not move, and server and workers go in either order", () => {

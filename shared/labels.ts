@@ -1,8 +1,7 @@
 /** Label, image reference and runner name rules (data-model.md). No I/O. */
-import { isReservedLabel } from "./offerings";
+import { hasEngineSuffix, isReservedLabel } from "./offerings";
 
 export const DEFAULT_DEPLOYMENT_LABEL = "running-man-mac";
-export const DEFAULT_RUNNER_IMAGE = "ghcr.io/actions/actions-runner:latest";
 
 export const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // Starts with an alphanumeric so it can never be read as a command-line flag.
@@ -13,7 +12,7 @@ export const isValidLabelForm = (label: unknown): label is string => typeof labe
 
 export function isValidDeploymentLabel(label: unknown): label is string {
   if (typeof label !== "string" || !LABEL_PATTERN.test(label)) return false;
-  return !isReservedLabel(label);
+  return !isReservedLabel(label) && !hasEngineSuffix(label);
 }
 
 /** The most extra labels one host may have. With the five every runner carries: 13, far inside GitHub's limit. */
@@ -39,18 +38,18 @@ export type ExtraLabelProblem = "form" | "reserved" | "github_hosted";
 /** Why one label cannot be an extra label of any host, whatever the other hosts are; null when it can. */
 export function extraLabelProblem(label: unknown): ExtraLabelProblem | null {
   if (typeof label !== "string" || !LABEL_PATTERN.test(label)) return "form";
-  if (isReservedLabel(label)) return "reserved";
+  if (isReservedLabel(label) || hasEngineSuffix(label)) return "reserved";
   if (isGitHubHostedName(label)) return "github_hosted";
   return null;
 }
 
 /** Said wherever an extra label is refused for its form, for being reserved, or for being a name of GitHub's own runners. */
 export const EXTRA_LABEL_RULE =
-  "An extra label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit; not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm); and not a name of GitHub's own runners (ubuntu-…, macos-…, windows-…).";
+  "An extra label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit; not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm, linux-engine, sbx-sandbox, proxmox-vm, or anything ending in -engine); and not a name of GitHub's own runners (ubuntu-…, macos-…, windows-…).";
 
 /** Said wherever a label is refused for its form or for being reserved. */
 export const LABEL_RULE =
-  "The label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm).";
+  "The label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm, linux-engine, sbx-sandbox, proxmox-vm, or anything ending in -engine).";
 
 /** A host's name: 1-64 characters once trimmed, with no control character. */
 export function isValidHostName(name: unknown): name is string {

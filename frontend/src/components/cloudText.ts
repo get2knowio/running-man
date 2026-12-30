@@ -1,6 +1,41 @@
-import type { CloudEventView, CloudWarning, DestinationView, OwnReason, StateView, ValueView } from '../../../shared/cloud-view'
+import type { CloudEventView, CloudWarning, DestinationView, NotLookedAt, OwnReason, SpendMissing, StateView, ValueView } from '../../../shared/cloud-view'
 import { formatTime } from './format'
-import { ARCH, BASIS, formatDuration, formatMoney } from './money'
+import { ARCH, BASIS, formatDuration, formatMinutes, formatMoney } from './money'
+
+/** Why the jobs of a repository served are not being looked at. */
+export const NOT_LOOKED_AT: Record<NotLookedAt, string> = {
+  app_not_installed: 'its GitHub App is not installed',
+  installation_suspended: 'the installation of the App on its account is suspended',
+  installation_unreachable: 'the installation of the App on its account does not answer',
+  being_removed: 'its account is being removed',
+}
+
+/** Repositories not being looked at, each with why, as one phrase. */
+export const notLookedAtText = (repositories: ReadonlyArray<{ repository: string; reason: NotLookedAt }>) =>
+  repositories.map((entry) => `${entry.repository} (${NOT_LOOKED_AT[entry.reason] ?? 'not reachable'})`).join(', ')
+
+/** How many repositories are counted: those served now, and apart from them those no longer served whose jobs of the period stay counted. */
+export function countedText(counted: ReadonlyArray<{ served: boolean }>): string {
+  const served = counted.filter((entry) => entry.served).length
+  const earlier = counted.length - served
+  const now = `${served} ${served === 1 ? 'repository' : 'repositories'} served`
+  return earlier === 0 ? now : `${now} and ${earlier} no longer served`
+}
+
+/** One thing that belongs in the total and is not in it, in words. */
+export function missingText(gap: SpendMissing): string {
+  if (gap.kind === 'observation_behind') return `Jobs of ${gap.repository} have not all been looked at since ${formatTime(gap.since)}: its part of an estimate may be short.`
+  if (gap.kind === 'not_observed_yet') return `${gap.repository} has not been looked at yet: none of its jobs is counted so far.`
+  if (gap.kind === 'not_looked_at') return `${gap.repository} is not being looked at: ${NOT_LOOKED_AT[gap.reason] ?? 'it cannot be reached'}. Whatever runs in it now is not counted.`
+  const where = gap.readFor === null ? 'GitHub’s figures were read for an account that is no longer connected.' : `GitHub’s figures are read for the account ${gap.readFor} only.`
+  return `${gap.name}: ${where} ${formatMinutes(gap.minutes)} observed in ${gap.repositories.join(', ')} ${gap.minutes === 1 ? 'is' : 'are'} not in the figure${gap.valueMicros === null ? '' : ` (about ${formatMoney(gap.valueMicros)} at the rate you declared)`}.`
+}
+
+/** Everything that keeps a total from being complete, one line each: what could not be counted, and destinations whose spend is unknown. */
+export const incompleteLines = (missing: readonly SpendMissing[], unknownDestinations: readonly string[]): string[] => [
+  ...unknownDestinations.map((name) => `${name}: its spend is unknown, so it is not in the total.`),
+  ...missing.map(missingText),
+]
 
 const UNKNOWN: Record<string, string> = {
   permission: 'the GitHub App may not read Actions variables',
@@ -83,14 +118,16 @@ export function warningText(warning: CloudWarning): string {
       return `${formatMoney(warning.figureMicros)} of ${formatMoney(warning.budgetMicros)}: ${budgetName(warning)} is reached (${BASIS[warning.basis]}). ${
         warning.acted
           ? 'New jobs were switched back to your own runners.'
-          : warning.sinceCounting !== undefined
-            ? `It was reached when every repository served began to be counted, at ${formatTime(warning.sinceCounting)}; for that alone Running Man does not switch back this month. Nothing was switched: switch back yourself if new jobs should return to your own runners.`
+          : warning.sinceCounting !== undefined && warning.heldUntilMicros !== undefined
+            ? `It was reached because every repository served is counted since ${formatTime(warning.sinceCounting)}: ${formatMoney(warning.heldExcessMicros ?? 0)} of the figure had been spent in the other repositories before they were counted${warning.holdSettling ? ' (still being worked out, while each repository is looked at for the first time)' : ''}. Nothing was switched for that alone. Running Man switches back when the figure reaches ${formatMoney(warning.heldUntilMicros)}, or at once if you change this budget${warning.canAct ? '' : ' — though for now it may not change the variable'}. Switch back yourself if new jobs should return to your own runners now.`
             : warning.canAct
               ? 'Nothing was switched.'
-              : 'Running Man may not change the variable, so nothing was switched.'
+              : 'Running Man cannot change the variable (its repository is not connected, or the permission is missing), so nothing was switched.'
       } Figures lag: this is not a cap.`
     case 'observation_behind':
       return `Jobs ${warning.repositories?.length ? `of ${warning.repositories.join(', ')} ` : ''}have not been looked at fully since ${formatTime(warning.since)}. Waiting jobs, own-runner minutes and estimates are incomplete until they have been.`
+    case 'not_looked_at':
+      return `Not being looked at: ${notLookedAtText(warning.repositories)}. Jobs waiting there are not listed, and whatever runs there is in no estimate: totals are a lower bound until ${warning.repositories.length === 1 ? 'it is' : 'they are'} looked at again.`
   }
 }
 
@@ -155,14 +192,21 @@ export function eventText(event: CloudEventView, names: (id: string) => string):
       if (detail.followed === 'default_branch') return `Availability heartbeat follows the default branch: ${detail.ref}, was ${detail.from}`
       return withWho(detail.enabled ? `Availability heartbeat on: ${detail.workflow} on ${detail.ref}, every ${detail.intervalMinutes} minutes${detail.label ? `, for hosts that carry ${detail.label}` : ''}` : 'Availability heartbeat turned off')
     case 'counting_widened': {
-      const held = Array.isArray(detail.heldBudgets) && detail.heldBudgets.length > 0
+      const held = Array.isArray(detail.heldBudgets) ? (detail.heldBudgets as unknown[]) : []
+      const until = Array.isArray(detail.heldUntilMicros) ? (detail.heldUntilMicros as unknown[]) : []
+      const budget = (id: unknown) => (id === 'total' ? 'the total budget' : `the budget of ${names(String(id))}`)
       // Nothing rose when a second repository was simply added: only an upgrade finds minutes that were not counted.
       const rose = typeof detail.afterMicros === 'number' && detail.afterMicros !== detail.beforeMicros
       const from = typeof detail.beforeMicros === 'number' ? formatMoney(detail.beforeMicros) : 'unknown'
-      return `Every repository served is counted from here on (${detail.repositories}), where one was before${
+      const waits = held.map((id, index) => (typeof until[index] === 'number' ? `${budget(id)} until the figure reaches ${formatMoney(until[index] as number)}` : budget(id)))
+      return `Every repository served is counted from here on (${detail.repositoriesServed ?? detail.repositories}), where one was before${
         rose ? `: this month's total went from ${from} to ${formatMoney(Number(detail.afterMicros))} without more being spent` : ''
-      }${held ? '. A budget this alone reached is not acted on this month' : ''}`
+      }${held.length ? `. Reached by that alone, so its switch-back waits: ${waits.join('; ')}, or until the budget is changed` : ''}${
+        detail.afterFirstLook === false ? `. Written before ${detail.repositoriesNotLookedAt} of them had been looked at completely` : ''
+      }`
     }
+    case 'counting_hold_released':
+      return withWho(`${detail.budget === 'total' ? 'The total budget' : `The budget of ${names(String(detail.budget))}`} was changed: its switch-back no longer waits on what counting every repository added`)
     default:
       return withWho(event.type.replaceAll('_', ' '))
   }

@@ -1,4 +1,5 @@
 /** A 002 database is opened by this release while its one runner is part-way (FR-040). */
+import { DEFAULT_RUNNER_IMAGE } from "../../shared/runner-image";
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { migrate, SCHEMA_VERSION } from "../../src/db/schema";
@@ -17,7 +18,7 @@ import { createHarness, LINUX_ARM64, pairHosts, pollMac, reconcileMac, record, r
  * from 0.7.0 to 0.8.2 had no migration, and the suites below said so by opening the database each left with this
  * release and finding it unchanged. With migration 10 that reads: unchanged in everything those releases have.
  */
-// Migration 11 (009 increment B) came after: these suites open each earlier database as 0.9.0 does (`migrate(db, 10)`), and
+// Migration 11 (009 increment B) came after: these suites open each earlier database as the releases from 0.9.0 to 0.11.0 do (`migrate(db, 10)`), and
 // "migration 11" at the end of this file shows that the eleventh in turn changes nothing but what it adds.
 const SINCE_0_9_0 = new Set(["activity_fleet", "activity_points", "activity_points_by_age", "host_activity"]);
 const layoutBefore090 = (db: Database) =>
@@ -244,7 +245,7 @@ describe("upgrading from 0.4.0 to the cloud switch (006)", () => {
     expect(Object.keys((await res.json()) as object)).toContain("command");
     expect((await reconcileMac(h, TOKEN, { running: [ID] })).decisions).toMatchObject([{ runnerId: ID, action: "keep" }]);
     const shown = await view(h);
-    expect(shown.versions).toEqual({ server: "0.9.0" });
+    expect(shown.versions).toEqual({ server: "0.11.0" });
     expect(shown.host!.worker).toMatchObject({ version: "0.4.0", supported: true });
   });
 });
@@ -330,7 +331,7 @@ describe("upgrading from 0.5.0 to a pool of hosts (008)", () => {
     };
     const first = await say("/poll", oldPoll([ID]));
     expect(first.body.command).toBe("resync");
-    const facts = nativeFacts("ghcr.io/actions/actions-runner:latest");
+    const facts = nativeFacts(DEFAULT_RUNNER_IMAGE);
     // The reconcile request of 0.5.0's `shared/protocol.ts`, field for field.
     const containers = [{ runnerId: ID, containerId: "c1", state: "running", hostLabel: null }];
     const reconciled = await say("/reconcile", {
@@ -342,7 +343,7 @@ describe("upgrading from 0.5.0 to a pool of hosts (008)", () => {
     const result = { removed: [], inventoryOk: true, containers, networks: [] };
     expect((await say(`/reconcile/${reconciled.body.reconciliationId}/result`, result)).status).toBe(204);
     const check = await say("/poll", oldPoll([ID]));
-    expect(check.body).toMatchObject({ command: "check", imageRef: "ghcr.io/actions/actions-runner:latest" });
+    expect(check.body).toMatchObject({ command: "check", imageRef: DEFAULT_RUNNER_IMAGE });
     // The check as 0.5.0 sends it names no offering: it is taken for the one the host has.
     expect((await say("/checks", { imageRef: check.body.imageRef, verification: facts, trigger: "requested" })).status).toBe(204);
     await h.reconciler.tick();
@@ -397,7 +398,7 @@ describe("upgrading from 0.5.0 to a pool of hosts (008)", () => {
 describe("upgrading from 0.5.1 to a pool of hosts (008)", () => {
   const claimed = { github_runner_id: 50, launch_claimed_at: 1_700_000_000_000 };
   const SESSION_0_5_1 = "session-of-the-0-5-1-worker";
-  const facts = nativeFacts("ghcr.io/actions/actions-runner:latest");
+  const facts = nativeFacts(DEFAULT_RUNNER_IMAGE);
   /** A poll exactly as a 0.5.1 worker sends it: no offerings, and, with its engine report, what each runner is given. */
   const poll = (running: string[], perRunner?: object | null) => ({
     workerVersion: "0.5.1",
@@ -459,7 +460,7 @@ describe("upgrading from 0.5.1 to a pool of hosts (008)", () => {
     // An engine report with new limits changes what is shown, with whatever else that poll is answered.
     const limited = { cpus: 2, memoryBytes: null, pidsLimit: 512, hardened: true };
     const check = await say("/poll", poll([ID], limited));
-    expect(check.body).toMatchObject({ command: "check", imageRef: "ghcr.io/actions/actions-runner:latest" });
+    expect(check.body).toMatchObject({ command: "check", imageRef: DEFAULT_RUNNER_IMAGE });
     expect(await perRunner()).toEqual(limited);
     expect((await say("/checks", { imageRef: check.body.imageRef, verification: facts, trigger: "requested" })).status).toBe(204);
     await h.reconciler.tick();
@@ -585,12 +586,12 @@ describe("upgrading from 0.7.0 to one-command host setup (009, 0.8.0)", () => {
     const res = await h.worker("/poll", poll070, host!.token);
     expect(res.status).toBe(200);
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
-    expect(shown.versions).toEqual({ server: "0.9.0" });
+    expect(shown.versions).toEqual({ server: "0.11.0" });
     expect(shown.hosts[0]!.worker).toMatchObject({ version: "0.7.0", supported: true, match: false });
     // The two requests 0.8.0 adds take the credential that was issued before it.
     const hello = await ask(h, "GET", "/worker/v1/hello", host!.token);
     expect(hello.status).toBe(200);
-    expect(await hello.json()).toMatchObject({ serverVersion: "0.9.0", hostId: host!.hostId, name: "host-a" });
+    expect(await hello.json()).toMatchObject({ serverVersion: "0.11.0", hostId: host!.hostId, name: "host-a" });
     expect(await (await ask(h, "POST", "/worker/v1/leave", host!.token, { action: "drain" })).json()).toEqual({ runners: 0, busy: [] });
     // Draining for a removal is the drain the dashboard has: it is undone there, and the host is still paired.
     expect(((await h.json(h.operator("GET", "/api/state"))) as Snapshot).hosts).toHaveLength(1);
@@ -645,7 +646,7 @@ describe("upgrading from 0.8.0 to 0.8.1: a patch", () => {
     const rows = () => JSON.stringify([h.db.query("SELECT * FROM targets").all(), h.db.query("SELECT * FROM target_repositories").all()]);
     const before = rows();
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
-    expect(shown.versions).toEqual({ server: "0.9.0" });
+    expect(shown.versions).toEqual({ server: "0.11.0" });
     expect(shown.targets.map((target) => [target.account, target.through?.account])).toEqual([[OLD_REPO.fullName.split("/")[0]!, ORG]]);
     expect(rows()).toBe(before);
   });
@@ -717,7 +718,7 @@ describe("upgrading from 0.8.1 to 0.8.2: a patch", () => {
 
       // The server of this release starts on that database.
       const next = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
-      expect(((await next.json(next.operator("GET", "/api/state"))) as Snapshot).versions).toEqual({ server: "0.9.0" });
+      expect(((await next.json(next.operator("GET", "/api/state"))) as Snapshot).versions).toEqual({ server: "0.11.0" });
       for (let tick = 0; tick < 12; tick++) {
         next.clock.advance(15_000);
         await next.reconciler.tick();

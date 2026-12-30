@@ -9,6 +9,7 @@ import { parseActivity, type ActivityReport, type ParsedActivity } from "./activ
 import { isSlotCount } from "./capacity";
 import type { Isolation } from "./isolation";
 import { parseRunnerLimits, type RunnerLimits } from "./resources";
+import { MAX_MEASURED_KEYS } from "./separation";
 import { parseFacts, type Facts, type Reason } from "./verification";
 
 export const PAIRING_TOKEN_PREFIX = "rmpair1.";
@@ -309,7 +310,7 @@ export interface ParsedPoll {
 const ago = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 24 * 60 * 60 * 1000) : 0);
 const OFFERING_PART = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 
-function parseOfferingReport(input: unknown): ParsedOffering | null {
+export function parseOfferingReport(input: unknown): ParsedOffering | null {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
   const value = input as Record<string, unknown>;
   const part = (entry: unknown) => (typeof entry === "string" && OFFERING_PART.test(entry.toLowerCase()) ? entry.toLowerCase() : null);
@@ -318,7 +319,7 @@ function parseOfferingReport(input: unknown): ParsedOffering | null {
   if (value.max !== undefined && !(Number.isInteger(value.max) && (value.max as number) >= 0 && (value.max as number) <= 8)) return null;
   const evidence: Record<string, string> = {};
   if (typeof value.evidence === "object" && value.evidence !== null && !Array.isArray(value.evidence)) {
-    for (const [key, entry] of Object.entries(value.evidence).slice(0, 20)) {
+    for (const [key, entry] of Object.entries(value.evidence).slice(0, MAX_MEASURED_KEYS)) {
       if (typeof entry === "string") evidence[key.slice(0, 60)] = entry.slice(0, 300);
     }
   }

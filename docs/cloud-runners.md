@@ -67,7 +67,7 @@ Things to know before you move a workflow:
   ([the table](./hosts.md#labels-how-a-workflow-asks-for-a-host)). If you change
   a host's label on its card, change the fallback in every workflow that names
   it. A fallback that names labels no host carries leaves jobs waiting in
-  GitHub's queue, listed on the dashboard as **No host offers this**.
+  GitHub's queue, listed on the dashboard as asked for **something no host offers**.
 - **Pull requests from forks use the fallback**, so they run on your own
   runners whatever the switch says. If you do not want fork pull requests on
   your runners at all, exclude them with a job-level condition:
@@ -155,9 +155,26 @@ host, its own measured architecture.
   architecture with every architecture measured on your hosts, and names them
   all when they differ among themselves.
 - **Availability** is shown in all and per host, with the reason a host cannot
-  take a job now. A waiting job is listed with the hosts that could run it, or
-  as **No host offers this** when none carries its labels; Running Man cannot
-  serve or move such a job.
+  take a job now. A waiting job is told by what it asked for:
+  - labels some host's runners carry: listed with the hosts that could run it,
+    and why each is not taking it;
+  - `self-hosted`, or a label only your runners carry, that no host offers in
+    full: listed as asked for **something no host offers**; Running Man cannot
+    serve or move such a job;
+  - a cloud runner — exactly a destination's labels, another label that begins
+    with the same word as a provider destination's (`acme-4vcpu-…` declared,
+    `acme-2vcpu-…` asked for), or a name GitHub gives its own runners
+    (`ubuntu-…`, `macos-…`, `windows-…`): never listed, only counted in one
+    line, "N jobs are waiting for cloud runners", by destination. A job that
+    has a runner is in no list;
+  - any other label: a closed group, "asked for a label Running Man does not
+    know". No provider's labels are built in; declare a destination to have
+    its jobs counted as that provider's.
+
+  The repositories table and the Activity panel count as waiting only the
+  first two kinds. Identical asks are one row with a count; five rows show and
+  the rest open in place. A row that is not about a job your runners should be
+  taking can be hidden in your browser until that finding goes away.
 - **Savings** are counted in total and per host, by the record of the runner
   that ran each job — never by labels. A revoked host keeps its line.
 
@@ -204,8 +221,9 @@ Man contains no Blacksmith-specific code, name, label or price.
 
 A provider's runners must already be set up for your repository or organization
 with that provider. Running Man changes nothing there. If the provider is not
-serving the labels, jobs wait in GitHub's queue; the dashboard lists them and
-says the destination is not picking jobs up.
+serving the labels, jobs wait in GitHub's queue; the dashboard counts them as
+waiting for cloud runners and, while that destination is on, says it is not
+picking jobs up.
 
 ## Switching
 
@@ -283,26 +301,73 @@ without the mark. What can be missing:
   (GitHub did not answer, or the installation's allowance was used up): its
   part of an estimate may be short.
 - **A repository not looked at yet**: none of its jobs is counted so far.
+- **A repository that is not being looked at**, with why: its GitHub App is not
+  installed (the first repository's App was removed), or the installation of
+  the App on its account is suspended, does not answer, or is being removed.
+  Whatever runs in it meanwhile is in no estimate. Jobs last seen waiting in it
+  are **not listed as waiting**: what was last seen says nothing about now. The
+  dashboard warns with the same names and reasons, and the Availability card
+  says which repositories it is not showing jobs for. This is said with one
+  repository too.
 - **An account GitHub's figures are not read for.** GitHub's billing figures
   are read for one account: the one that owns the first repository connected.
   When a GitHub-hosted figure is *reported*, minutes Running Man observed in
   repositories of another account are not in it. They are shown beside it with
   what they would cost at the rate you declared, and are **not added** to the
-  reported figure: an estimate is never added to a reported figure. Reading
-  GitHub's figures for each account is planned, not built.
-- A destination whose spend is unknown, as before.
+  reported figure: an estimate is never added to a reported figure. This stays
+  so when that first repository's App is removed: the figure last read is
+  still that account's. Reading GitHub's figures for each account is planned,
+  not built.
+- **A destination whose spend is unknown**: named in the same list.
 
-**When more began to be counted.** Releases up to 0.8.3 counted the first
+The dashboard's cloud switch card says the same in short: "at least $X", the
+mark, and the list.
+
+**When more began to be counted.** Releases up to 0.9.0 counted the first
 repository only, also when several were served. The first time a later release
 runs with several repositories, the estimate rises by the minutes already
 observed in the others, without more having been spent. Running Man writes
 this once in the cloud switch's *Recent changes* ("Every repository served is
 counted from here on"), with what the month's total was and became, and the
-Spend page says since when. **Nothing is switched because of it**: a budget
-that this alone carries to its amount is recorded and warned about, and the
-budget action is not taken for that budget for the rest of that month — the
-warning says so, and you can switch back yourself. A budget that spend reaches
-afterwards acts as it always did.
+Spend page says since when.
+
+**Nothing is switched back by the rise alone, and no budget is lost by it.**
+For each budget that the wider count alone carried to its amount, Running Man
+keeps how much of the budget's figure had been spent in the other repositories
+before they were counted — the *excess*. That budget's switch-back **waits
+only until the figure, less that excess, reaches the budget**. Example: a
+total budget of $0.06; the first repository had spent $0.025 and the others
+$0.05, so the figure became $0.075 and the excess is $0.05. The budget switches
+back when the figure reaches $0.11 ($0.06 + $0.05). Everything spent after the
+rise counts in full, in whichever repository: so the budget acts when the
+count of releases up to 0.9.0 would have reached it at the latest, and sooner
+when the new spend is in another repository.
+
+- **Changing a budget ends its wait.** Set the budget's amount again (any
+  amount other than the one it has) and it is compared with the whole figure
+  from then on: if the figure is already past the new amount, the next tick
+  switches back. *Recent changes* records who did it.
+- **A waiting budget keeps no other budget from acting.** If the total waits
+  and the budget of the destination that is on is reached by later spend, that
+  budget switches back.
+- **The wait is of the month the rise happened in.** From the next month every
+  budget is compared with the whole figure.
+- The warning on the dashboard and the budget's line on the Spend page give
+  the excess and the figure at which it switches back. They say so only where
+  a switch-back is what would otherwise happen: the action is "switch back",
+  and new jobs are not on your own runners. With "warn only" there is nothing
+  to wait.
+- You can always switch back yourself.
+
+**The excess is settled after each repository has been looked at once,
+completely.** After an upgrade Running Man first looks at every repository
+served: a job that finished in another repository while the server was down is
+then part of the excess, not spend that followed. Until that is done (usually
+the first minute or two) a budget acts exactly as the count of one repository
+says, and the warning says the amount is still being worked out. A repository
+that is not being looked at is not waited for, and none is waited for longer
+than an hour; the entry in *Recent changes* says when it was written before
+every repository had been looked at.
 
 ### Budgets
 
@@ -317,6 +382,12 @@ default). When a budget is reached you choose what happens:
 jobs already queued or running are not stopped; it acts once per budget and
 month, and only for the total budget or for the destination that is on. After
 it has acted you can turn a destination on again, with a confirmation.
+
+**It needs the first repository connected.** The switch is that repository's
+variable. If its GitHub App is removed, nothing can switch back: the warning
+says that Running Man cannot change the variable, the log says once what
+blocks it, and nothing is attempted until the repository is connected again.
+Remove the variable in GitHub if new jobs should return to your own runners.
 
 ### What your own runners saved
 

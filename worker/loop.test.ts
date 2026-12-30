@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
+import { DEFAULT_RUNNER_IMAGE } from "../shared/runner-image";
 import { createHarness, record, selectRepo, setCapacity, startOne, view, type Harness, hostPath, soleHost } from "../tests/support";
 import { cli, pairingToken, withCode } from "./harness";
+import { HOME_WRITABLE_MARK, RUNNER_LAUNCH_SCRIPT } from "./docker";
 import { EXIT, main } from "./main";
 import { launchGate } from "../src/core/reconcile";
 import { loadLastContact, loadLastIsolation, loadState } from "./state";
@@ -73,10 +75,13 @@ describe("run", () => {
       "--cap-drop",
       "ALL",
       "--entrypoint",
-      "/home/runner/run.sh",
+      "/bin/sh",
       "-e",
       "ACTIONS_RUNNER_INPUT_JITCONFIG",
       "sha256:" + "a".repeat(64),
+      "-c",
+      RUNNER_LAUNCH_SCRIPT,
+      "/home/runner",
     ]);
     expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });
 
@@ -216,7 +221,7 @@ describe("run", () => {
     };
     const { h, c, finish } = await running(mac);
     // Gone since the preflight, so the launch has to pull it again.
-    mac.images["ghcr.io/actions/actions-runner:latest"]!.local = null;
+    mac.images[DEFAULT_RUNNER_IMAGE]!.local = null;
     const first = await start(h);
     await until(() => c.output().includes("Start requested"));
     await h.operator("POST", `/api/runners/${first}/stop`, {});
@@ -366,7 +371,7 @@ describe("run with several runners", () => {
         "docker", "run", "--rm", "--name", name, "--platform", "linux/arm64", "--label", `running-man.runner=${id}`,
         "--label", `running-man.host=${soleHost(h.db)!.id}`, "--label", expect.stringMatching(/^running-man\.slot=[01]$/),
         "--network", `rm-${id}`, "--pids-limit", "4096", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
-        "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64),
+        "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64), "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
       ]);
       expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });
       expect(mac.dockerCalls).toContainEqual(["docker", "network", "create", "--label", `running-man.runner=${id}`, `rm-${id}`]);
@@ -459,7 +464,8 @@ describe("run with several runners", () => {
     let checking = false;
     const run = mac.run.bind(mac);
     mac.run = async (argv, options) => {
-      if (argv[1] === "run" && argv[argv.indexOf("--entrypoint") + 1] === "/bin/sh") {
+      // A probe, not the runner itself, which is started with a shell too.
+      if (argv[1] === "run" && argv[argv.indexOf("--entrypoint") + 1] === "/bin/sh" && !argv.includes("--name")) {
         checking = true;
         await held;
       }
@@ -611,7 +617,7 @@ describe("run with per-runner limits", () => {
         "--pids-limit", "4096", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
         "--cpus", "4", "--cpuset-cpus", ["0-3", "4-7"][slot]!,
         "--memory", "8589934592", "--memory-swap", "8589934592",
-        "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64),
+        "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64), "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
       ]);
       expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });
     });
@@ -620,6 +626,26 @@ describe("run with per-runner limits", () => {
     expect(mac.calls.map((call) => call.argv.join(" ")).join("\n")).not.toContain("fake-jit-config");
     expect(c.output()).not.toContain("fake-jit-config");
     expect(events.map((e) => e.body).join("\n")).not.toContain("fake-jit-config");
+    await finish();
+  });
+
+  test("a home the container could not close is said in the worker's log once the runner ends, and changes nothing else", async () => {
+    const mac = new FakeMac();
+    const { h, c, finish } = await pool(1, mac);
+    const first = startOne(h);
+    await until(() => mac.containers.size === 1);
+    expect(c.output()).not.toContain("writable by group or others");
+    mac.exitRunner(0);
+    await until(async () => (await runner(h, first.id)).containerRemoved === true);
+    // The usual case: the home was closed, nothing is said.
+    expect(c.output()).not.toContain("writable by group or others");
+    mac.runnerStderr = `${HOME_WRITABLE_MARK}: /home/runner is writable by group or others and could not be changed\n`;
+    const second = startOne(h);
+    await until(() => mac.containers.size === 1);
+    mac.exitRunner(0);
+    await until(() => c.output().includes("writable by group or others"));
+    expect(c.output()).toContain(`Note: in the container of ${second.name}, /home/runner was writable by group or others and could not be changed`);
+    expect(c.output()).not.toContain(`in the container of ${first.name}`);
     await finish();
   });
 
@@ -640,7 +666,7 @@ describe("run with per-runner limits", () => {
       "docker", "run", "--rm", "--name", name, "--platform", "linux/arm64",
       "--label", `running-man.runner=${id}`, "--label", `running-man.host=${soleHost(h.db)!.id}`, "--label", "running-man.slot=0",
       "--network", `rm-${id}`, "--pids-limit", "4096",
-      "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64),
+      "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64), "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
     ]);
     await finish();
   });
@@ -848,12 +874,12 @@ describe("run with per-runner limits", () => {
 
   test("says in the log which user the image runs as, and warns when that is root", async () => {
     const first = await running();
-    expect(first.c.output()).toContain('ghcr.io/actions/actions-runner:latest runs as the user "runner", not as root.');
+    expect(first.c.output()).toContain(`${DEFAULT_RUNNER_IMAGE} runs as the user "runner", not as root.`);
     await first.finish();
     const mac = new FakeMac();
     mac.imageUser = "";
     const second = await running(mac);
-    expect(second.c.output()).toContain("Warning: ghcr.io/actions/actions-runner:latest is configured to run as root. Hardening takes root's capabilities away in the container.");
+    expect(second.c.output()).toContain(`Warning: ${DEFAULT_RUNNER_IMAGE} is configured to run as root. Hardening takes root's capabilities away in the container.`);
     await second.finish();
   });
 });

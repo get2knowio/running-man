@@ -1,0 +1,206 @@
+/**
+ * The whole landscape, as the home page states it (specs/014-whole-landscape, increment A): every account and
+ * repository that sends jobs to the pool, the totals of the header, and what needs a look.
+ *
+ * Nothing is counted a second way. It is built from the hosts, runners and targets the snapshot already carries,
+ * and from the counted repositories of increment B (`servedRepositories`, `waitingSelfHosted`): a repository's
+ * waiting jobs here are the figure the Availability card and `GET /api/cloud` give for it, and a repository that
+ * is not being looked at has none here as it has none there. Read from what is stored: nothing here asks GitHub.
+ */
+import { UNSERVED_AFTER_MS } from "../../shared/cloud";
+import type { CloudSummary, NotLookedAt } from "../../shared/cloud-view";
+import type { AttentionEntry, HostView, LandscapeRepository, LandscapeSender, LandscapeView, RevocationView, RunnerView, TargetView } from "../../shared/snapshot";
+import { ownRunnerQuarters, queuedJobs } from "../db/jobs";
+import { getSettings } from "../db/settings";
+import { listTargets, sameAccount } from "../db/targets";
+import { waitingNow } from "./activity";
+import type { Core } from "./context";
+import { servedRepositories } from "./counted";
+import { askContext, askFor } from "./demand";
+import { usableInstallations } from "./installations";
+
+export interface LandscapeFacts {
+  hosts: HostView[];
+  runners: RunnerView[];
+  targets: TargetView[];
+  cloud: CloudSummary;
+  lastRevocation: RevocationView | null;
+  wanted: number;
+}
+
+const minutesOf = (ms: number) => Math.max(1, Math.round(ms / 60_000));
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Why a repository is not being looked at, in a phrase for the page: the words the Spend page uses. */
+export const NOT_LOOKED_AT_TEXT: Record<NotLookedAt, string> = {
+  app_not_installed: "its GitHub App is not installed",
+  installation_suspended: "the installation of the App on its account is suspended",
+  installation_unreachable: "the installation of the App on its account does not answer",
+  being_removed: "its account is being removed",
+};
+
+export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView {
+  const now = core.clock.now();
+  // Far enough back for the longest day a clock can have (25 hours, when clocks go back).
+  const lately = now - 25 * 60 * 60_000;
+  const watched = new Map(servedRepositories(core).map((entry) => [entry.repoId, entry]));
+  const context = askContext(core);
+  const stored = new Map(listTargets(core.db).map((target) => [target.id, target]));
+  const apps = new Map(core.credentials.apps().map((app) => [app.id, app.slug]));
+  const hostName = new Map(facts.hosts.map((host) => [host.id, host.name]));
+  const active = facts.runners.filter((runner) => runner.endedAt === null);
+
+  const repositoryOf = (target: TargetView, repo: { id: number; fullName: string }): LandscapeRepository => {
+    const entry = watched.get(repo.id);
+    const reason: NotLookedAt | null = entry ? entry.notLookedAt : null;
+    // The one classification of what a job asked for (`askFor`): a job waits for us when it names own runners,
+    // whether a host offers them (`own`) or none does (`no_host`). One that names a cloud runner is not ours to count.
+    const asked = reason !== null ? [] : queuedJobs(core.db, repo.id).map((job) => ({ job, ask: askFor(job.labels, context).kind }));
+    const waiting = asked.filter((entry) => entry.ask === "own" || entry.ask === "no_host").map((entry) => entry.job);
+    const unoffered = asked.filter((entry) => entry.ask === "no_host").map((entry) => entry.job);
+    const sets = new Map(unoffered.map((job) => [job.labels.map((label) => label.toLowerCase()).sort().join(","), job.labels]));
+    return {
+      id: repo.id,
+      fullName: repo.fullName,
+      waiting: reason !== null ? null : waiting.length,
+      oldestWaitingSince: waiting[0]?.createdAt ?? null,
+      running: active
+        .filter((runner) => runner.state === "busy" && runner.target?.id === target.id && runner.jobFrom?.repository === repo.fullName)
+        .map((runner) => ({ runnerId: runner.id, runnerName: runner.name, hostId: runner.hostId, hostName: runner.hostName, since: runner.stateChangedAt, url: runner.jobFrom?.url ?? null })),
+      servedLately: ownRunnerQuarters(core.db, repo.id, lately),
+      noHostOffers: [...sets.values()],
+      completeSince: entry?.completeSince ?? null,
+      behind: (entry?.behindSince ?? null) !== null,
+      notLookedAt: reason,
+    };
+  };
+
+  const senders: LandscapeSender[] = [];
+  for (const target of facts.targets) {
+    // A row on its way out that serves nothing any more is no sender: it is still listed with the targets.
+    if (target.repositories.length === 0) continue;
+    const record = stored.get(target.id);
+    const mine = active.filter((runner) => runner.target?.id === target.id);
+    const entry = {
+      id: target.id,
+      group: target.group ? { name: target.group.name } : null,
+      runners: target.runners,
+      hosts: [...new Set(mine.map((runner) => runner.hostId))].map((id) => ({ id, name: hostName.get(id) ?? "unknown" })),
+      repositories: target.repositories.map((repo) => repositoryOf(target, repo)),
+    };
+    const sender = senders.find((other) => sameAccount(other.account, target.account));
+    if (sender) {
+      sender.targets.push(entry);
+      continue;
+    }
+    senders.push({
+      account: target.account,
+      accountType: target.accountType,
+      via: target.kind === "organization" ? "runner_group" : "each_repository",
+      fallback: target.fallback,
+      app: { ref: target.appRef, slug: apps.get(target.appRef) ?? "", installedOn: record && !sameAccount(record.installedOn, target.account) ? record.installedOn : null },
+      targets: [entry],
+    });
+  }
+  const repositories = senders.flatMap((sender) => sender.targets.flatMap((target) => target.repositories));
+
+  // Accepted, and nothing of it served: said in one line, so that it is not taken for an account that sends jobs.
+  const serving = new Set(listTargets(core.db).map((target) => target.installationId));
+  const first = getSettings(core.db).repo ? core.credentials.installationId() : null;
+  const nothingServed = usableInstallations(core)
+    .filter((installation) => !serving.has(installation.id) && installation.id !== first && !senders.some((sender) => sameAccount(sender.account, installation.account)))
+    .map((installation) => ({ account: installation.account, app: core.credentials.appOf(installation.id)?.slug ?? "" }));
+
+  const state = (...states: RunnerView["state"][]) => active.filter((runner) => states.includes(runner.state)).length;
+  const busy = state("busy");
+  const idle = state("waiting");
+  const starting = state("requested", "verifying", "starting");
+  return {
+    at: now,
+    totals: {
+      hosts: facts.hosts.length,
+      runners: facts.runners.length,
+      busy,
+      idle,
+      starting,
+      other: facts.runners.length - busy - idle - starting,
+      wanted: facts.wanted,
+      repositories: repositories.length,
+      accounts: senders.length,
+      waiting: repositories.reduce((sum, repo) => sum + (repo.waiting ?? 0), 0),
+      waitingAtLeast: waitingNow(core)?.atLeast ?? repositories.some((repo) => repo.notLookedAt !== null),
+    },
+    attention: attention(facts, senders, now),
+    senders,
+    nothingServed,
+    actsOn: getSettings(core.db).repo?.fullName ?? null,
+  };
+}
+
+/** What needs a look, most pressing first: hosts, then accounts and repositories, then jobs, then money and the switch. */
+function attention(facts: LandscapeFacts, senders: LandscapeSender[], now: number): AttentionEntry[] {
+  const entries: AttentionEntry[] = [];
+  for (const host of facts.hosts) {
+    const mine = facts.runners.filter((runner) => runner.hostId === host.id && runner.endedAt === null).length;
+    if (!host.inContact) {
+      const since = host.lastSeenAt === null ? "has not been in contact yet" : `not in contact for ${minutesOf(now - host.lastSeenAt)} min`;
+      entries.push({ kind: "host", ref: host.id, name: host.name, line: mine ? `${since}, ${count(mine, "runner")} not confirmed` : since });
+      continue;
+    }
+    const held = host.offerings.find((offering) => offering.capacity?.hold?.kind);
+    if (held) entries.push({ kind: "host", ref: host.id, name: host.name, line: `held: ${held.capacity!.hold!.code ?? held.capacity!.hold!.kind}` });
+    else if (!host.worker.supported) entries.push({ kind: "host", ref: host.id, name: host.name, line: "its worker is too old to be given runners" });
+  }
+  for (const target of facts.targets) {
+    if (!target.attention) continue;
+    const repository = target.kind === "repository" ? target.repositories[0]?.fullName : undefined;
+    entries.push({
+      kind: repository ? "repository" : "account",
+      ref: target.id,
+      name: repository ?? target.account,
+      // A label that begins with a name ("App cannot see it") keeps its capital.
+      line: /^App\b/.test(target.label) ? target.label : target.label.charAt(0).toLowerCase() + target.label.slice(1),
+    });
+  }
+  for (const sender of senders) {
+    for (const target of sender.targets) {
+      const troubled = facts.targets.find((entry) => entry.id === target.id)?.attention === true;
+      for (const repo of target.repositories) {
+        // Said once: a target that needs a look has its entry above.
+        if (repo.notLookedAt !== null && !troubled) {
+          entries.push({ kind: "repository", ref: target.id, name: repo.fullName, line: `its jobs are not being looked at: ${NOT_LOOKED_AT_TEXT[repo.notLookedAt]}` });
+        }
+        if (repo.waiting && repo.oldestWaitingSince !== null && now - repo.oldestWaitingSince > UNSERVED_AFTER_MS) {
+          const waited = `${count(repo.waiting, "job")} waiting, the oldest ${minutesOf(now - repo.oldestWaitingSince)} min`;
+          const labels = repo.noHostOffers.map((set) => set.join(", ")).join("; ");
+          entries.push({ kind: "job", ref: target.id, name: repo.fullName, line: labels ? `${waited}; no host offers ${labels}` : waited });
+        }
+      }
+    }
+  }
+  if (facts.lastRevocation?.outstanding.length) {
+    entries.push({
+      kind: "revocation",
+      ref: "revoked",
+      name: facts.lastRevocation.hostName,
+      line: `revoked, and GitHub still lists ${count(facts.lastRevocation.outstanding.length, "registration")} of it`,
+    });
+  }
+  for (const warning of facts.cloud.warnings) {
+    if (warning.code === "over_budget" || warning.code === "threshold") {
+      const name = warning.name ?? "Spend";
+      const line = warning.code === "over_budget" ? "its budget is reached" : `at ${warning.threshold}% of its budget`;
+      // The highest mark of a budget says it all.
+      const index = entries.findIndex((entry) => entry.kind === "budget" && entry.name === name);
+      if (index >= 0) entries[index] = { kind: "budget", ref: "cloud", name, line: warning.code === "over_budget" ? line : entries[index]!.line };
+      else entries.push({ kind: "budget", ref: "cloud", name, line });
+    } else if (warning.code === "switch_back_overdue") {
+      entries.push({ kind: "switch", ref: "cloud", name: "Cloud switch", line: "the switch-back time has passed and new jobs are not on own runners" });
+    } else if (warning.code === "permission_lost") {
+      entries.push({ kind: "switch", ref: "cloud", name: "Cloud switch", line: "new jobs are not on own runners and the variable can no longer be read" });
+    } else if (warning.code === "jobs_will_fail") {
+      entries.push({ kind: "switch", ref: "cloud", name: "Cloud switch", line: "the variable holds something no runner matches: new jobs will not start" });
+    }
+  }
+  return entries;
+}

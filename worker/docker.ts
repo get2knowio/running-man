@@ -26,7 +26,35 @@ export const HOST_LABEL_KEY = "running-man.host";
 export const SLOT_LABEL_KEY = "running-man.slot";
 /** The environment variable the Actions runner reads its just-in-time config from. */
 export const JIT_CONFIG_ENV = "ACTIONS_RUNNER_INPUT_JITCONFIG";
-export const RUNNER_ENTRY_SCRIPT = "/home/runner/run.sh";
+/** Where the image holds the Actions runner, and the home of the user it runs as. */
+export const RUNNER_HOME_DIR = "/home/runner";
+/** What the home-check below prints on the container's standard error when it could not help. Fixed text: it holds nothing of a job. */
+export const HOME_WRITABLE_MARK = "running-man: home-writable";
+/**
+ * What a runner container runs: `/bin/sh -c <this> /home/runner`. A constant — nothing of the server, the
+ * job or the host is put into it; the home is its one argument (`$0`), also a constant, so that a test can
+ * run these same bytes against a directory of its own.
+ *
+ * Why: GitHub's runner image does `chmod 777 /home/runner` in its Dockerfile. It gives no reason; the likely
+ * one is an orchestrator that runs the container as a user id of its own choosing, which must still write
+ * there. Running Man runs the image as the image's own user, who owns that directory, so it is not needed —
+ * and tools that refuse to keep a cache below a directory others may write to (jsii, for one) fail on it.
+ *
+ * So, before the runner: if the home is writable by group or others, take that away (`chmod go-w`: 0777
+ * becomes 0755 — reading and entering stay as they were, for a step that runs as another user), and look
+ * again. Measured, not assumed, with `ls -ld` — in every `ls` (GNU, BusyBox, BSD), where `stat -c` and
+ * `find -perm /022` are not. The owner changing the mode of their own directory needs no capability and no
+ * new privilege. Where it cannot be changed (an image whose user does not own its home) the runner starts
+ * all the same, as it did before, after one line on standard error. A home that is already closed, or that
+ * cannot be read at all, is left alone. A job step can still `chmod` it back.
+ *
+ * `exec`, so the runner's script is the container's first process exactly as when it was the entrypoint:
+ * signals, `docker stop` and the exit status are its own.
+ */
+export const RUNNER_LAUNCH_SCRIPT =
+  `case $(ls -ld "$0/." 2>/dev/null) in ?????w*|????????w*) chmod go-w "$0" 2>/dev/null; ` +
+  `case $(ls -ld "$0/." 2>/dev/null) in ?????w*|????????w*) echo "${HOME_WRITABLE_MARK}: $0 is writable by group or others and could not be changed" >&2;; esac;; esac; ` +
+  `exec "$0/run.sh"`;
 /** The process the Actions runner starts for each job. */
 export const JOB_PROCESS = "Runner.Worker";
 
@@ -128,13 +156,17 @@ export function createDocker(runner: CommandRunner) {
           ...(launch.limits.memoryBytes === null
             ? []
             : ["--memory", String(launch.limits.memoryBytes), "--memory-swap", String(launch.limits.memoryBytes)]),
-          // Named as the entrypoint, not as the command: an image with an
-          // entrypoint of its own would otherwise receive this path as an argument.
+          // The shell is named as the entrypoint, not as the command: an image with an entrypoint of
+          // its own would otherwise receive what follows the image as its arguments. The image has
+          // `/bin/sh`: the probe that verified it ran there. Everything after the image is constant.
           "--entrypoint",
-          RUNNER_ENTRY_SCRIPT,
+          "/bin/sh",
           "-e",
           JIT_CONFIG_ENV,
           launch.imageId,
+          "-c",
+          RUNNER_LAUNCH_SCRIPT,
+          RUNNER_HOME_DIR,
         ],
         { [JIT_CONFIG_ENV]: launch.jitConfig }
       ),

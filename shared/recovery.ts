@@ -13,6 +13,10 @@ export const SLEEP_THRESHOLD_MS = 30_000;
 export const OFFLINE_WITHDRAW_MS = 10 * 60 * 1000;
 /** A preflight that was asked for and not answered is asked for again after this long. */
 export const CHECK_RESEND_MS = 30_000;
+/** How long before a kind of runner the host holds is checked again by itself: its check may make test machines (013). */
+export const HELD_CHECK_RESEND_MS = 5 * 60_000;
+/** How often a kind whose separation is measured is checked again while it passes: its test must stay minutes old (013). */
+export const ENGINE_CHECK_EVERY_MS = 5 * 60_000;
 /** A reconciliation whose result has not arrived after this long is started over. */
 export const RECONCILE_RESULT_MS = 30_000;
 

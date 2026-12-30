@@ -6,12 +6,15 @@
 import { githubPage } from "../../shared/github-url";
 import { cloudSummary, type PoolFacts } from "./cloud-view";
 import { heartbeatView } from "./heartbeat";
+import { landscapeView } from "./landscape";
 import { installationsSummary } from "./installations";
 import { heldBack, holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
-import { isReservedLabel, labelsOf, methodOf, usesEngine } from "../../shared/offerings";
+import { isEngineKind, isReservedLabel, labelsOf, methodOf, usesEngine } from "../../shared/offerings";
 import { listCovers } from "../../shared/protocol";
-import { guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
+import { isPullRefused, PULL_REFUSED_FIX } from "../../shared/runner-image";
+import { engineHoldText, guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
+import { engineView, type EngineView, type OfferingHold } from "../../shared/separation";
 import { ownsRegistration, looksLikeOurs } from "../../shared/reconcile";
 import { OFFLINE_WITHDRAW_MS } from "../../shared/recovery";
 import type {
@@ -56,8 +59,8 @@ import { listActiveRunners } from "../db/runners";
 import { groupMoveOf, isPrimaryTarget, isSingle, placeOfTarget, targetStatus } from "./targets";
 import { placeOf, repoName } from "./lifecycle";
 import { placeKey, type ListedRunner, type Where } from "../github/client";
-import { hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
-import { GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
+import { engineHold, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
+import { checkOf, checkOffering, GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
 import { holdSentenceOf, runView, updateHold, workerView } from "./update";
 
 const RECENT_LIMIT = 20;
@@ -142,7 +145,7 @@ function reconcileView(core: Core, host: Host): HostView["reconcile"] {
   const state = host.reconcileState === "waiting_for_engine" ? "in_progress" : host.reconcileState;
   // The host's own gate first; then that of what it offers, so that a check still under way is said.
   const launchable = offeringStates(core.db, host.id).filter(isLaunchable);
-  const gate = hostGate(host) ?? launchable.map((offering) => launchGate(core, host, offering.key)).find((reason) => reason !== null) ?? null;
+  const gate = hostGate(host) ?? launchable.map((offering) => launchGate(core, host, offering.key)).find((reason) => reason !== null && reason !== "offering_held") ?? null;
   const pending = gate === "check_pending" ? launchable.find((offering) => launchGate(core, host, offering.key) === "check_pending") : undefined;
   return {
     state,
@@ -152,16 +155,24 @@ function reconcileView(core: Core, host: Host): HostView["reconcile"] {
 }
 
 function lastCheck(core: Core, host: Host): HostView["lastCheck"] {
-  const check = preflight(core, host);
-  if (!check) return null;
+  if (!host.lastCheck) return null;
+  // The machine's own block shows the check of its containers: their image, its user. An engine kind's check is
+  // of another thing altogether, is shown with that kind, and is made again by itself while the kind is held —
+  // it must not stand here as "the host's last check failed". Only where the host has no other check is it shown.
+  const latest = checkOffering(core, host);
+  const others = isEngineKind(latest) ? Object.entries(host.lastCheck.also ?? {}).filter(([key]) => !isEngineKind(key)) : [];
+  const offering = others.sort((a, b) => b[1].at - a[1].at)[0]?.[0] ?? latest;
+  const check = preflight(core, host, offering);
+  const stored = checkOf(core, host, offering);
+  if (!check || !stored) return null;
   return {
     pass: check.verdict.pass,
-    imageRef: host.lastCheck!.imageRef,
-    imageId: host.lastCheck!.facts.image.id,
-    imageUser: host.lastCheck!.facts.image.user ?? null,
-    at: host.lastCheckAt!,
+    imageRef: stored.imageRef,
+    imageId: stored.facts.image.id,
+    imageUser: stored.facts.image.user ?? null,
+    at: stored.at,
     reasons: check.verdict.reasons.map((r) => `${r.code}: ${r.message}`),
-    stale: host.lastCheckAt! < (host.reconciledAt ?? Infinity),
+    stale: stored.at < (host.reconciledAt ?? Infinity),
   };
 }
 
@@ -257,7 +268,15 @@ function offeringView(core: Core, host: Host, state: OfferingState, share: numbe
     offeringMax: reported.offeringMax,
     source: reported.source,
     capacity: state.known === null ? null : capacityView(core, host, state, share),
+    ...(state.known?.kind === "engine" ? { engine: engineView(reported.measured, heldView(engineHold(core.db, host, state))) } : {}),
   };
+}
+
+/** A hold of an engine offering, in words: what it is, and the command that puts it right. */
+function heldView(hold: OfferingHold | null): EngineView["hold"] {
+  if (hold === null) return null;
+  const { sentence, fix } = engineHoldText(hold.code);
+  return { code: hold.code, sentence, fix, detail: hold.detail };
 }
 
 /** What a drain has not yet had confirmed, in words (research R6). */
@@ -328,7 +347,7 @@ function needsAction(refusal: AccessRefusal, slots: Runner[], remedy: string): s
  * not the account its App is installed on (0.8.1). It names no account: the same words go into redacted records.
  */
 export const OTHER_ACCOUNT_REMEDY =
-  "Its GitHub App is installed on another account than the repository's owner, so it cannot be given access to this repository. On the dashboard, choose repositories the App does reach, make one of them the primary repository in Settings, then stop serving this one.";
+  "Its GitHub App is installed on another account than the repository's owner, so it cannot be given access to this repository. On the dashboard, choose repositories the App does reach, keep the cloud switch in one of them (Settings), then stop serving this one.";
 
 /** What to do about a refusal for the primary repository. */
 function remedyOf(core: Core, refusal: AccessRefusal): string {
@@ -355,6 +374,8 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
   const refusal = core.access.refusal();
   const gate = launchGate(core, host, key);
   const outdated = gate === "worker_update_required";
+  // An engine kind the host holds: said with its own reason and the command that puts it right, never as "reconciling".
+  const held = gate === "offering_held" ? heldView(engineHold(core.db, host, state)) : null;
   const remedy = refusal ? remedyOf(core, refusal) : null;
   const action = refusal
     ? needsAction(refusal, slots, remedy!)
@@ -362,7 +383,9 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
       ? holdSentence(capacity, host)
       : outdated && capacity.enabled
         ? GATE_SENTENCES.worker_update_required
-        : null;
+        : held && capacity.enabled
+          ? held.sentence
+          : null;
   let hold: CapacityView["hold"] = null;
   if (capacity.enabled && refusal) {
     hold = {
@@ -399,6 +422,8 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
       hold = { reason: verdict ? `${HOLDS[code]} ${verdict.message}` : HOLDS[code] };
     } else if (gate === "updating") {
       hold = { reason: holdSentenceOf(updateHold(core, host.id)!) };
+    } else if (held) {
+      hold = { reason: held.sentence, code: held.code, action: held.fix, detail: held.detail };
     } else if (gate) {
       hold = { reason: gateSentence(gate, key) };
     } else if (waitingOnOthers) {
@@ -419,7 +444,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
 
   // A preflight that is merely under way matters only to a pool that wants to launch.
   const reconciling =
-    gate && !outdated && gate !== "offering_unavailable" && gate !== "updating" && (gate !== "check_pending" || (capacity.enabled && !action))
+    gate && !outdated && gate !== "offering_unavailable" && gate !== "offering_held" && gate !== "updating" && (gate !== "check_pending" || (capacity.enabled && !action))
       ? gateSentence(gate, key)
       : null;
   const offline = host.lastSeenAt === null ? null : host.lastSeenAt + OFFLINE_WITHDRAW_MS;
@@ -478,7 +503,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     },
     agreement: agreement({
       inContact,
-      reconciled: gate === null || gate === "check_pending" || gate === "method_unable" || gate === "worker_update_required" || gate === "offering_unavailable" || gate === "updating",
+      reconciled: gate === null || gate === "check_pending" || gate === "method_unable" || gate === "offering_held" || gate === "worker_update_required" || gate === "offering_unavailable" || gate === "updating",
       desiredChangedAt: capacity.updatedAt,
       inventoryAt: host.inventoryReportedAt,
       containers,
@@ -495,8 +520,10 @@ function isOfOffering(core: Core, host: Host, offering: string, runnerId: string
 
 const running = (host: Host) => (host.inventory?.runners ?? []).filter((r) => r.container === "running");
 
-function recoveryAction(capacity: Pick<Capacity, "holdKind" | "holdCode">, host: Pick<Host, "os">): string {
+function recoveryAction(capacity: Pick<Capacity, "holdKind" | "holdCode" | "holdDetail">, host: Pick<Host, "os">): string {
   if (capacity.holdKind === "too_many_failures") return WHAT_TO_DO.too_many_failures;
+  // The image may be exactly right and the registry not let this host have it: choosing another image is not the fix.
+  if ((capacity.holdCode === "image_missing_native" || capacity.holdCode === "image_missing_arm64") && isPullRefused(capacity.holdDetail)) return PULL_REFUSED_FIX;
   return Object.hasOwn(WHAT_TO_DO, capacity.holdCode!) ? guidanceFor(capacity.holdCode as ReasonCode, host.os) : WHAT_TO_DO.too_many_failures;
 }
 
@@ -695,11 +722,15 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
   const hosts = listActiveHosts(core.db).map((host) => hostView(core, host));
   const capacities = hosts.flatMap((host) => host.offerings.flatMap((offering) => (offering.capacity ? [offering.capacity] : [])));
   const sum = (pick: (capacity: CapacityView) => number) => capacities.reduce((total, capacity) => total + pick(capacity), 0);
+  const cloud = cloudSummary(core, { hosts });
+  const runners = hosts.flatMap((host) => listSlotRunners(core.db, host.id).map((runner) => runnerView(core, runner)));
+  const targets = targetsView(core);
+  const revocation = lastRevocation(core);
   return {
     operator,
     versions: { server: VERSION },
     updateRun: runView(core),
-    lastRevocation: lastRevocation(core),
+    lastRevocation: revocation,
     github: {
       appCreated: github.created,
       connected: github.installed,
@@ -707,20 +738,22 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
       ...core.access.current(),
       installations: installationsSummary(core),
     },
-    cloud: cloudSummary(core, { hosts }),
+    cloud,
     heartbeat: heartbeatView(core, { hosts }),
     repo: settings.repo,
-    settings: { runnerImage: settings.runnerImage, defaultDeploymentLabel: settings.defaultDeploymentLabel },
+    settings: { runnerImage: settings.runnerImage, defaultRunnerImage: settings.defaultRunnerImage, defaultDeploymentLabel: settings.defaultDeploymentLabel },
     hosts,
     pool: {
       hosts: hosts.length,
       hostCeiling: HOST_CEILING,
       runners: { wanted: sum((c) => c.effective), idle: sum((c) => c.actual.idle), busy: sum((c) => c.actual.busy) },
     },
-    runners: hosts.flatMap((host) => listSlotRunners(core.db, host.id).map((runner) => runnerView(core, runner))),
+    runners,
     recentRunners: listEndedRunners(core.db, RECENT_LIMIT).map((runner) => runnerView(core, runner)),
-    targets: targetsView(core),
+    targets,
     notServed: notServedView(core),
+    // The whole landscape, from the very hosts, runners and targets above: the header and the lists cannot disagree.
+    landscape: landscapeView(core, { hosts, runners, targets, cloud, lastRevocation: revocation, wanted: sum((c) => c.effective) }),
   };
 }
 

@@ -11,7 +11,8 @@ import { listServed, listTargets, servedRepository, servesOthers, writeObserver 
 import type { Core } from "./context";
 import { errorMessage } from "./log";
 import type { RequestBudget } from "./request-budget";
-import { budgetOf, targetStatus } from "./targets";
+import { budgetOf } from "./targets";
+import { notLookedAt } from "./counted";
 import { connectedRepo, heldLabels, ownSetsOf } from "./cloud-switch";
 
 export const OBSERVE_EVERY_MS = 60_000;
@@ -54,6 +55,21 @@ function ownRunner(core: Core, repoId: number, githubRunnerId: number | null): s
   );
 }
 
+/** What is remembered of one repository's observation, in memory only. */
+export interface ObserverMemory {
+  observedAt: number | null;
+  sweptAt: number | null;
+  runListedAt: Map<number, number>;
+  sweepBacklog: Set<number>;
+  /**
+   * When this process last looked at the repository completely: its completed runs swept at least once, every run
+   * that is open or was swept listed, and nothing left for a later turn. Null until then.
+   */
+  lookedAt: number | null;
+}
+
+export const freshObserver = (): ObserverMemory => ({ observedAt: null, sweptAt: null, runListedAt: new Map(), sweepBacklog: new Set(), lookedAt: null });
+
 /** One repository to watch: the primary one with the cursors 0.6.x kept, any other served one with its own (0.7.0). */
 interface Site {
   repo: { id: number; fullName: string };
@@ -62,7 +78,7 @@ interface Site {
   primary: boolean;
   budget: RequestBudget;
   every: number;
-  memory: { observedAt: number | null; sweptAt: number | null; runListedAt: Map<number, number>; sweepBacklog: Set<number> };
+  memory: ObserverMemory;
   cursors(): { observerSweptTo: number | null; observerCompleteSince: number | null; observerBehindSince: number | null };
   write(patch: { observerSweptTo?: number | null; observerCompleteSince?: number | null; observerBehindSince?: number | null }): void;
 }
@@ -151,14 +167,15 @@ async function observeServed(core: Core, primaryRepoId: number | null, primaryOb
     if (id !== undefined) perInstallation.set(id, (perInstallation.get(id) ?? 0) + 1);
   }
   for (const id of core.targets.observers.keys()) if (!served.some((entry) => entry.repoId === id)) core.targets.observers.delete(id);
+  const reasons = notLookedAt(core);
   for (const entry of served) {
     const target = targets.get(entry.targetId);
     if (!target) continue;
-    // An account whose App is suspended, or that does not answer, is not asked for its jobs either.
-    const state = targetStatus(core, target).state;
-    if (state === "suspended" || state === "unreachable" || state === "removing") continue;
+    // An account whose App is suspended, or that does not answer, is not asked for its jobs either. The pages say so
+    // of each such repository by the same rule (`notLookedAt`).
+    if (reasons.get(entry.repoId)) continue;
     let memory = core.targets.observers.get(entry.repoId);
-    if (!memory) core.targets.observers.set(entry.repoId, (memory = { observedAt: null, sweptAt: null, runListedAt: new Map(), sweepBacklog: new Set() }));
+    if (!memory) core.targets.observers.set(entry.repoId, (memory = freshObserver()));
     try {
       await observeSite(core, {
         repo: { id: entry.repoId, fullName: entry.fullName },
@@ -263,6 +280,7 @@ async function observeSite(core: Core, site: Site): Promise<void> {
   for (const runId of runtime.runListedAt.keys()) if (!open.has(runId)) runtime.runListedAt.delete(runId);
   if (site.primary) settleRouting(core, repo.id, now);
 
+  if (!behind && runtime.sweptAt !== null) runtime.lookedAt = now;
   const stored = site.cursors().observerBehindSince;
   if (behind && stored === null) site.write({ observerBehindSince: now });
   if (!behind && stored !== null) site.write({ observerBehindSince: null });

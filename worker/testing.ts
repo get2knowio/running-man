@@ -1,4 +1,5 @@
 /** A fake Mac, and a fake Linux machine, each with a fake Docker engine, for worker tests. */
+import { DEFAULT_RUNNER_IMAGE } from "../shared/runner-image";
 import type { JournalEntry } from "../shared/protocol";
 import type { CommandResult, CommandRunner, RunOptions } from "./exec";
 import type { Journal } from "./journal";
@@ -37,8 +38,14 @@ export class FakeMac implements CommandRunner {
   engine: Record<string, unknown> = { OSType: "linux", Architecture: "aarch64", ServerVersion: "29.1.0", NCPU: 10, MemTotal: 16 * 1024 ** 3 };
   /** `Config.User` of every image; undefined for an image built with no USER. */
   imageUser: string | undefined = "runner";
-  images: Record<string, FakeImage> = { "ghcr.io/actions/actions-runner:latest": { local: "arm64", remote: ["amd64", "arm64"] } };
+  /** GitHub's runner image, and this build's default: Running Man's own, which has the same two builds. */
+  images: Record<string, FakeImage> = {
+    "ghcr.io/actions/actions-runner:latest": { local: "arm64", remote: ["amd64", "arm64"] },
+    [DEFAULT_RUNNER_IMAGE]: { local: "arm64", remote: ["amd64", "arm64"] },
+  };
   binary = { uname: "aarch64", elf: " b7 00" };
+  /** What a runner's container wrote on standard error by the time it ended. */
+  runnerStderr = "";
   /** The id of the local image, which a pull of a moved tag changes. */
   imageId = "sha256:" + "a".repeat(64);
   /** Command prefixes (joined argv) that should fail. */
@@ -267,7 +274,8 @@ export class FakeMac implements CommandRunner {
     if (command === "network" && args[1] === "ls" && probeFilter) {
       return ok([...this.probeNetworks].map(([id, stamp]) => `${id}\t${stamp}\n`).join(""));
     }
-    if (command === "run" && args[args.indexOf("--entrypoint") + 1] === "/bin/sh") {
+    // A probe: a shell as the entrypoint, and not marked as a runner (a runner starts with a shell too).
+    if (command === "run" && args[args.indexOf("--entrypoint") + 1] === "/bin/sh" && !args.some((a) => a.startsWith("running-man.runner="))) {
       return ok(`path=/home/runner/bin/Runner.Listener\nuname=${this.binary.uname}\nelf=${this.binary.elf}\n`);
     }
     if (command === "run") {
@@ -283,7 +291,7 @@ export class FakeMac implements CommandRunner {
           hostId: label("running-man.host"),
           slot: label("running-man.slot"),
           ...(args.includes("--cpuset-cpus") ? { cpuset: args[args.indexOf("--cpuset-cpus") + 1]! } : {}),
-          exit: (code) => resolve({ exitCode: code, stdout: "", stderr: "" }),
+          exit: (code) => resolve({ exitCode: code, stdout: "", stderr: this.runnerStderr }),
         });
       });
     }
@@ -366,7 +374,10 @@ export class FakeLinux extends FakeMac {
     this.endpoint = "unix:///var/run/docker.sock";
     this.engine = { OSType: "linux", Architecture: machine.unameM, ServerVersion: "29.1.0", NCPU: 10, MemTotal: 16 * 1024 ** 3 };
     const image = arch === "x64" ? "amd64" : "arm64";
-    this.images = { "ghcr.io/actions/actions-runner:latest": { local: image, remote: ["amd64", "arm64"] } };
+    this.images = {
+      "ghcr.io/actions/actions-runner:latest": { local: image, remote: ["amd64", "arm64"] },
+      [DEFAULT_RUNNER_IMAGE]: { local: image, remote: ["amd64", "arm64"] },
+    };
     this.binary = arch === "x64" ? { uname: "x86_64", elf: " 3e 00" } : { uname: "aarch64", elf: " b7 00" };
     this.imageId = "sha256:" + (arch === "x64" ? "c" : "a").repeat(64);
   }

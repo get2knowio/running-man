@@ -25,8 +25,9 @@ import { sha256 } from "./release";
 import { FakeLinuxHost, FakeMacHost, lifecycle, programBytes } from "./testing";
 import { EXIT_RESTART, readUpdate, restartRequested, rollBack, type UpdateRecord } from "./update";
 
-// A release later than this one, and one before it. NEXT has to be raised when it becomes this release (as in update.test.ts).
-const NEXT = "0.10.0";
+// A release later than this one, worked out from this one (as in update.test.ts), and one before it.
+const [MAJOR, MINOR] = VERSION.split(".").map(Number) as [number, number];
+const NEXT = `${MAJOR}.${MINOR + 1}.0`;
 const OLDER = "0.1.0";
 const PROJECT = "https://github.com/get2knowio/running-man/releases/download";
 const ID = "upd_test0001";

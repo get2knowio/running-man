@@ -51,7 +51,7 @@ describe('RunnerList', () => {
     expect(rows()[0]).not.toHaveTextContent(/stopped/i)
   })
 
-  it('shows the reason, what to do, and outcome and job result apart', () => {
+  it('shows how it ended in its columns, and the reason and what to do under Details', () => {
     show([
       runnerView({
         state: 'failed',
@@ -65,10 +65,11 @@ describe('RunnerList', () => {
       }),
     ])
     const cells = within(rows()[0]!).getAllByRole('cell')
-    // One along since 0.9.0: the "For" column is always there.
+    // This table has the outcome and job columns: how it ended stands there, and Details gives the reason and what to do.
+    // (The list of runners under a host has no such columns and says "Ended: …" first: RunnerLines.test.tsx.)
+    expect(cells).toHaveLength(9)
     expect(cells[5]).toHaveTextContent('failed')
-    expect(cells[6]).toHaveTextContent('unknown')
-    expect(cells[7]).toHaveTextContent('image_not_arm64: nopeChoose another image.')
+    expect([...cells[7]!.children].map((line) => line.textContent)).toEqual(['image_not_arm64: nope', 'Choose another image.'])
     expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument()
   })
 
@@ -132,7 +133,7 @@ describe('RunnerList', () => {
     await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/runners/rnr_1/cleanup', { method: 'POST' }))
   })
 
-  it('updates rows from a snapshot event without a reload', () => {
+  it('updates rows from a snapshot event without a reload', async () => {
     vi.mocked(apiFetch).mockResolvedValue(snapshot())
     function Live() {
       const { snapshot: current } = useAppState()
@@ -145,6 +146,8 @@ describe('RunnerList', () => {
         </AppStateProvider>
       </MemoryRouter>,
     )
+    // The stream is opened once the plain request before it has been answered.
+    await act(async () => {})
     const source = instances[0]!
     act(() => source.emit('snapshot', snapshot({ runners: [runnerView()] })))
     expect(screen.getByText('idle', { selector: '.status' })).toBeInTheDocument()
@@ -165,5 +168,46 @@ describe('RunnerList', () => {
     ])
     expect(screen.getByText(/last known offline, at/i)).toBeInTheDocument()
     expect(screen.getByText('job interrupted')).toBeInTheDocument()
+  })
+})
+
+const RECENT_HEADERS = ['Name', 'Host', 'For', 'State', 'Since', 'Runner outcome', 'Job result', 'Details', 'Actions']
+const headers = () => screen.getAllByRole('columnheader').map((header) => header.textContent)
+const RUN = 'https://github.com/octo/private-repo/actions/runs/11/job/22'
+const ranJob = { known: true, runId: 11, jobId: 22, url: RUN, conclusion: 'success' } as const
+const showRecent = (runners: RunnerView[]) =>
+  render(
+    <WithState initial={snapshot({ recentRunners: runners })}>
+      <RunnerList title="Recent runners" runners={runners} />
+    </WithState>,
+  )
+const ended = (overrides: Partial<RunnerView>) => runnerView({ endedAt: 2, ...overrides })
+
+describe('the Recent runners table', () => {
+  it('keeps "Runner outcome" and "Job result" as columns, and does not repeat them under Details', () => {
+    showRecent([
+      ended({ state: 'finished', display: 'finished', outcome: 'finished_after_job', job: ranJob, containerRemoved: true, registrationRetired: true }),
+      ended({ id: 'rnr_2', name: 'rm-two', state: 'failed', display: 'failed', outcome: 'failed', stateReason: 'exited_before_job: nope', containerRemoved: true, registrationRetired: true }),
+    ])
+    expect(headers()).toEqual(RECENT_HEADERS)
+    expect(rows().map((row) => within(row).getAllByRole('cell').slice(5, 8).map((cell) => cell.textContent))).toEqual([
+      ['finished after a job', 'run 11 · success', ''],
+      ['failed', 'unknown', 'exited_before_job: nope'],
+    ])
+    expect(screen.getByRole('link', { name: 'run 11' })).toHaveAttribute('href', RUN)
+    expect(screen.queryByText(/^Ended:/)).toBeNull()
+  })
+})
+
+describe('the runners table on a phone', () => {
+  // No test here lays a page out: the style rules these classes carry are held in tests/runner-table.test.ts, and were measured in Chromium at 390.
+  it('sits in the wrapper that scrolls inside its own card, and names each cell by its column so that a narrow page can stack them', () => {
+    show([runnerView(), ended({ state: 'finished', display: 'failed', outcome: 'finished_after_job', job: ranJob, containerRemoved: false, registrationRetired: true })])
+    const table = screen.getByRole('table')
+    expect(table).toHaveClass('runner-table')
+    expect(table.parentElement).toHaveClass('runner-wrap')
+    for (const row of rows()) expect(within(row).getAllByRole('cell')[7]).toHaveAttribute('data-label', 'Details')
+    expect(headers().every((header) => header!.trim() !== '')).toBe(true)
+    for (const row of rows()) expect(within(row).getAllByRole('cell')).toHaveLength(headers().length)
   })
 })

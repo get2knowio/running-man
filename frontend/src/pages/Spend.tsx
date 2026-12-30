@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
-import type { SpendMissing, SpendView } from '../../../shared/cloud-view'
-import { errorText } from '../api/client'
+import { useState } from 'react'
+import type { SpendView } from '../../../shared/cloud-view'
+import { countedText, incompleteLines } from '../components/cloudText'
+import { errorText, isConnectionProblem } from '../api/client'
+import { usePolling } from '../api/poll'
 import { cloudApi, isSpendView, type CloudApi } from '../api/cloud'
 import { formatTime } from '../components/format'
-import { BASIS, formatMinutes, formatMoney } from '../components/money'
+import { BASIS, formatMoney } from '../components/money'
 import More from '../components/More'
 import SavingsCard from '../components/SavingsCard'
 import SpendTable from '../components/SpendTable'
@@ -12,13 +14,6 @@ import { useAppState } from '../context/appStateStore'
 
 const periodName = (period: string) =>
   new Date(`${period}-01T00:00:00Z`).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
-
-/** One thing that belongs in the total and is not in it, in words. */
-function missingText(gap: SpendMissing): string {
-  if (gap.kind === 'observation_behind') return `Jobs of ${gap.repository} have not all been looked at since ${formatTime(gap.since)}: its part of an estimate may be short.`
-  if (gap.kind === 'not_observed_yet') return `${gap.repository} has not been looked at yet: none of its jobs is counted so far.`
-  return `${gap.name}: GitHub’s figures are read for the account ${gap.readFor} only. ${formatMinutes(gap.minutes)} observed in ${gap.repositories.join(', ')} ${gap.minutes === 1 ? 'is' : 'are'} not in the figure${gap.valueMicros === null ? '' : ` (about ${formatMoney(gap.valueMicros)} at the rate you declared)`}.`
-}
 
 const MARK: Record<string, string> = { action: 'budget action taken', override: 'turned on again by an operator' }
 
@@ -31,21 +26,21 @@ export default function Spend({ api = cloudApi }: { api?: CloudApi }) {
   // A new reading or a crossed threshold moves the summary on the snapshot: load again then.
   const stamp = JSON.stringify(snapshot?.cloud?.spend ?? null)
 
-  useEffect(() => {
-    let current = true
-    api
-      .getSpend(period)
-      .then((loaded) => {
-        if (current && isSpendView(loaded)) {
+  usePolling(
+    ({ signal }) =>
+      api.getSpend(period).then(
+        (loaded) => {
+          if (signal.aborted || !isSpendView(loaded)) return
           setView(loaded)
           setError(null)
+        },
+        (e) => {
+          if (!signal.aborted && !isConnectionProblem(e)) setError(errorText(e))
+          throw e
         }
-      })
-      .catch((e) => current && setError(errorText(e)))
-    return () => {
-      current = false
-    }
-  }, [api, period, stamp])
+      ),
+    [api, period, stamp]
+  )
 
   async function readNow() {
     setBusy(true)
@@ -60,8 +55,11 @@ export default function Spend({ api = cloudApi }: { api?: CloudApi }) {
     setBusy(false)
   }
 
-  const missing = view?.missing ?? []
   const counted = view?.counted ?? []
+  // Everything that keeps the total from being complete: what could not be counted, and destinations whose spend is unknown.
+  const unknown = view ? view.destinations.filter((entry) => view.total.unknownParts.includes(entry.id)).map((entry) => entry.name) : []
+  const notInIt = incompleteLines(view?.missing ?? [], unknown)
+  const incomplete = Boolean(view?.total.incomplete) || notInIt.length > 0
   const name = (budget: { budget: string; name: string | null }) => (budget.budget === 'total' ? 'Total' : budget.name ?? 'A removed destination')
 
   return (
@@ -85,8 +83,8 @@ export default function Spend({ api = cloudApi }: { api?: CloudApi }) {
                 <div>
                   <p className="eyebrow">{view.current ? 'This period, in UTC' : 'A past period, in UTC'}</p>
                   <h2 id="period-title" className="card-title">
-                    {periodName(view.period)}: {view.total.valueMicros === null ? 'unknown' : `${missing.length > 0 ? 'at least ' : ''}${formatMoney(view.total.valueMicros)}`}
-                    {missing.length > 0 && <> <span className="status status-warning">incomplete</span></>}
+                    {periodName(view.period)}: {view.total.valueMicros === null ? 'unknown' : `${incomplete ? 'at least ' : ''}${formatMoney(view.total.valueMicros)}`}
+                    {incomplete && view.total.valueMicros !== null && <> <span className="status status-warning">incomplete</span></>}
                   </h2>
                 </div>
                 <span className="status status-muted">US dollars</span>
@@ -97,16 +95,16 @@ export default function Spend({ api = cloudApi }: { api?: CloudApi }) {
                     ? 'No part of the total is known.'
                     : `Total across destinations: ${formatMoney(view.total.valueMicros)}.`}
                   {view.total.includesEstimate && ' Part of it is an estimate.'}
-                  {view.total.unknownParts.length > 0 && ' It is incomplete: a destination whose spend is unknown is not in it.'}
-                  {missing.length > 0 && ' It is incomplete: the real total is higher or cannot be told. What is not in it:'}
+                  {incomplete && view.total.valueMicros !== null && ' It is incomplete: the real total is higher or cannot be told. What is not in it:'}
+                  {incomplete && view.total.valueMicros === null && ' It is incomplete. What is missing:'}
                 </p>
-                {missing.length > 0 && (
+                {notInIt.length > 0 && (
                   <ul aria-label="Not in the total" className="message message-warning message-flush">
-                    {missing.map((gap) => <li key={`${gap.kind}-${gap.kind === 'account_not_read' ? gap.destinationId : gap.repository}`}>{missingText(gap)}</li>)}
+                    {notInIt.map((line) => <li key={line}>{line}</li>)}
                   </ul>
                 )}
                 {counted.length > 1 && (
-                  <More label={`What is counted: jobs of ${counted.length} repositories`}>
+                  <More label={`What is counted: jobs of ${countedText(counted)}`}>
                     <p>
                       Estimates and own-runner figures count the jobs Running Man observed in every repository served, each from when it first looked at that repository and no earlier.
                       {view.countingWidenedAt !== null && ` Every repository has been counted since ${formatTime(view.countingWidenedAt)}: before that, the estimate and the thresholds recorded were of one repository, so the figure rose then without more being spent.`}
@@ -134,6 +132,13 @@ export default function Spend({ api = cloudApi }: { api?: CloudApi }) {
                       <li key={budget.budget}>
                         {name(budget)}: {budget.figureMicros === null ? 'unknown' : formatMoney(budget.figureMicros)} of {formatMoney(budget.budgetMicros)}
                         {budget.percent !== null && ` (${budget.percent}%)`} · {BASIS[budget.basis]}{budget.reached ? ' · reached' : ''}
+                        {budget.held && (
+                          <div>
+                            Its switch-back waits: {formatMoney(budget.held.excessMicros)} of this figure had been spent in the other repositories before every repository was counted
+                            {budget.held.settled ? ` (since ${formatTime(budget.held.since)})` : ' (still being worked out, while each repository is looked at for the first time)'}.
+                            {' '}It switches back when the figure reaches {formatMoney(budget.held.untilMicros)}, or at once if you change this budget.
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>

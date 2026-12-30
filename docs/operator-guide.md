@@ -23,10 +23,16 @@ the Mac itself, follow its [single-machine](./deploy/standalone.md#single-machin
 chapter. An optional recipe for one hosting platform is in
 [deploy/hola.md](./deploy/hola.md); nothing here depends on it.
 
+Where the proxy in front of the server signs operators in itself, and that
+sign-in lapses while a dashboard is open, the dashboard says "You have been
+signed out", stops asking, and loads itself again once. What to set at the
+proxy, and what the dashboard does when the server is merely not reached, is in
+[Behind a sign-in proxy](./deploy/standalone.md#behind-a-sign-in-proxy).
+
 ## 2. Connect GitHub
 
 In the dashboard: **Settings → Create and install GitHub App**, install it on the
-private repository, and select that repository.
+private repository, then **Dashboard → Add repositories** and tick it.
 
 **If the repository belongs to an organization**, type the organization's name
 under **Owned by organization** before you click (from 0.6.1). The App is then
@@ -68,6 +74,28 @@ anyone who can use Docker on a machine can take control of it, so use the machin
 for runners only. To move a host to your server's version later:
 **Update** on the host in the dashboard ([Hosts](./hosts.md#update-a-hosts-worker-from-the-dashboard);
 the release after 0.9.0), or `running-man-worker update` on that machine.
+
+**Set what each runner is given.** A host paired by hand has no CPU or memory
+limit: a job sees every CPU of the engine, and a tool that sizes itself from the
+CPU count starts that many workers. On the host:
+`running-man-worker resources --cpus 4 --memory 8g`
+([CPU, memory and processes](./mac-worker.md#cpu-memory-and-processes)). The one
+line above sets both from what the engine has. The host's card shows what is
+set under "Per runner".
+
+**The runner's home directory.** GitHub's runner image leaves `/home/runner`
+writable by everyone, and some tools (jsii, for one) refuse a cache below such a
+directory. The worker closes it to group and others before the runner starts,
+with no added privilege; a job step can `chmod` it back
+([details](./mac-worker.md#the-runners-home-directory)).
+
+**The runner image.** Runners are started from Running Man's
+[runner image](./runner-image.md) of the server's release: GitHub's runner
+image plus `python3-venv` and `zstd`. It is not a copy of a GitHub-hosted
+runner. A job cannot install system packages while runners are hardened, so
+what your jobs need beyond it goes into an image of your own, built on top of
+it and named in **Settings → Runner image**
+([adding to it](./runner-image.md#adding-to-it)).
 
 Replacing a self-hosted runner you already have? Give the host the label your
 workflows already use — as its own label, or as an extra label that several
@@ -173,6 +201,78 @@ is active and stop the worker with Ctrl-C. After step 3, click **Start**.
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
+
+Coming to 0.11.0, the first release that has a [runner image](./runner-image.md),
+from an earlier one: no migration, and going back is starting the earlier
+version on the same data. **The server's upgrade is what changes the image.**
+If no image was ever named in **Settings → Runner image**, every host moves
+from GitHub's runner image to Running Man's, which adds `python3-venv` and
+`zstd`; an image you named stays. Each host pulls the new image (about 466 MB
+for its architecture, less where it has GitHub's image of the same runner
+version) during the check it is asked for after the server restarts, and
+starts nothing until that check has passed. Workers need no update for it.
+To keep GitHub's image as it is, name it by version in Settings while drained,
+before or after: `ghcr.io/actions/actions-runner:2.339.1`.
+
+Coming to 0.10.1 from 0.10.0 or 0.9.2: no migration, either order, and going
+back is starting the earlier version on the same data. **Update the workers
+too**: from 0.10.1 a runner's home directory is closed to group and others
+before the runner starts. GitHub's runner image ships it open to everyone, and
+tools that refuse a cache under such a directory failed in jobs that pass on
+hosted runners. An open dashboard now notices a sign-in that has lapsed at a
+proxy in front of it, stops asking, says so and reloads once; when the server
+cannot be reached it asks less and less often and marks what it shows as old.
+
+Coming to 0.10.0 from 0.9.2: no migration, and going back is starting 0.9.2
+again on the same data. Server and workers go in either order; a worker of
+0.9.0 or later needs no update and nothing about its containers changes. What
+is new is in the worker: on an Apple Silicon Mac, a 0.10.0 worker can offer a
+second kind of runner, an **engine runner**, where each job runs in its own
+`sbx` sandbox with a container engine of its own. It is off until you run
+`running-man-worker engine sbx enable` on that Mac, its maximum starts at 0,
+and it is held, with the reason and the command shown on the host's row, until
+every check passes. It is experimental: nothing of it has been validated
+against a real `sbx` by the project, and the acceptance checklist is pending.
+Host labels `linux-engine`, `sbx-sandbox`, `proxmox-vm` and any label ending in
+`-engine` are now reserved; a host that already carries one holds engine
+runners everywhere until the label is changed. See
+[engine runners](./engine-runners.md).
+
+Coming to 0.9.2 from 0.9.1 (the whole landscape on the home page): no
+migration, nothing on the worker interface, and going back is starting 0.9.1
+again on the same data. Reload the dashboard afterwards. **Nothing changes in
+what is served or where runners register; only the page does.** The dashboard
+no longer shows one repository's name in its header: it counts hosts, runners,
+and the repositories and accounts served, says in one strip what needs a look,
+lists every runner under its host with the repository it works for, and every
+account and repository with its waiting and running jobs. The word "primary"
+is gone. The one repository the cloud switch, the budgets, GitHub's billing
+figures and the heartbeat still act on is named where that matters ("The cloud
+switch is kept in …"), and **Settings → Primary repository** is now
+**Settings → Where the cloud switch is kept**: the same control, and a saved
+link to its old address still opens it. A first repository is added with
+**Add repositories** like any other. The cloud switch and Availability cards
+are under **Cost and cloud** on the same page, opened when something there
+needs a decision. A host's row no longer says "version differs" for a worker
+on another patch of the same release; it still says when a worker is too old
+to be given runners, or too old to measure its machine. See [several repositories](./several-repositories.md#the-dashboard-is-the-whole-landscape).
+The card of waiting jobs is bounded and sorted by whom a job waits for: jobs
+that asked for cloud runners are one line, not findings; identical asks are one
+row; a finding can be hidden in the browser until it changes. The Activity
+"jobs waiting" line says "at least N" where a repository could not be fully
+read, instead of "not known". A runner that has ended but is still listed says
+how it ended, then why it is still there.
+
+Coming to 0.9.1 from 0.9.0: no migration, and going back is starting 0.9.0 again
+on the same data. Reload the dashboard afterwards. Three things change. The
+Activity graphs keep measurements that arrive late, so their lines stay whole on
+a page left open. Spend, waiting jobs and savings now count **every repository
+served**, so the month's figure can rise; a budget that only the wider count
+carried past its amount is held until the count 0.9.0 kept would have reached
+it, and changing the budget's amount ends the hold (see
+[cloud-runners.md](cloud-runners.md)). A total that cannot be complete says "at
+least". A host may now offer several kinds of runner; hosts with one kind, which
+is every host today, behave as before. Workers need no update.
 
 Coming to 0.9.0 from 0.8.x: a minor release **with a migration** (10). **Copy
 `DATA_DIR` before upgrading the server**: the migration only adds three tables
@@ -500,8 +600,17 @@ What to keep in mind:
 - The switch acts on one repository, the first one connected. Waiting jobs,
   the spend estimate and the own-runner figures count **every repository
   served**, each from when it was first looked at; a total that cannot be
-  complete is marked **incomplete** and names what is missing.
+  complete reads "at least", is marked **incomplete** and names what is
+  missing, a repository that is not being looked at included.
   [What is counted](./cloud-runners.md#what-is-counted).
+- After an upgrade from 0.9.0 or earlier with several repositories served, the
+  spend figure can rise without more being spent. A budget reached by that
+  alone does not switch back at once: it waits until the figure, less what was
+  only counted, reaches the budget, or until you change the budget. No other
+  budget waits for it.
+  [When more began to be counted](./cloud-runners.md#what-is-counted).
+- With the first repository's GitHub App removed, no switch-back time and no
+  budget can act: the dashboard says so.
 
 **Status: not yet accepted** — see the
 [acceptance report](../specs/006-cloud-runners/evidence/acceptance-report.md).
@@ -554,6 +663,16 @@ machines; a host's maximum is set on that host.
 **Status: not yet accepted** — see the
 [acceptance report](../specs/008-runner-host-pool/evidence/acceptance-report-a.md).
 No live check has been carried out.
+
+### Jobs that need a container engine
+
+A container runner has no container engine, and Running Man never mounts the host's Docker socket
+into one. For a job that runs `docker build` or `docker run`, an Apple Silicon Mac can offer
+**engine runners** (`runs-on: [self-hosted, linux-engine, ARM64]`): each job gets a virtual machine
+of its own with an engine inside. The kind is turned on on the Mac, by its owner, and is held
+whenever one of its safety checks was not measured true. It uses Docker's `sbx` under Docker's
+terms — accepted for now; not for commercial or multi-tenant use until re-read — and has not been
+validated live. See [engine-runners.md](./engine-runners.md).
 
 ## 14. Availability heartbeat
 

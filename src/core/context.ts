@@ -1,6 +1,7 @@
 /** Everything the use-cases need, injected. */
 import type { Database } from "bun:sqlite";
 import type { HeartbeatReason } from "../../shared/heartbeat";
+import type { CountingMemory } from "../../shared/spend";
 import type { Clock } from "../clock";
 import type { Config } from "../config";
 import type { CredentialStore } from "../github/credentials";
@@ -44,6 +45,17 @@ export interface CloudRuntime {
   runListedAt: Map<number, number>;
   /** Completed runs whose jobs are still to be taken. */
   sweepBacklog: Set<number>;
+  /** When this process last looked at the first repository completely (see `ObserverMemory`). */
+  lookedAt: number | null;
+  /**
+   * The record that every repository began to be counted and the holds since ended, as read from the change record:
+   * undefined before it has been asked for. Both are only ever added to, by this process, so they are read once.
+   */
+  counting: CountingMemory | undefined;
+  /** When this process first found several repositories counted with no such record: what it waits for is looked at from then. */
+  countingNoticedAt: number | null;
+  /** The budget whose action could not be taken for want of a connected first repository: said once, not on every tick. */
+  budgetBlocked: string | null;
   /** The wait before the next attempt at an overdue switch-back. */
   switchBackRetryMs: number;
   /** When a budget action that could not be carried out may be tried again. */
@@ -172,6 +184,10 @@ export function createCore(deps: CoreDeps): Core {
       sweptAt: null,
       runListedAt: new Map(),
       sweepBacklog: new Set(),
+      lookedAt: null,
+      counting: undefined,
+      countingNoticedAt: null,
+      budgetBlocked: null,
       switchBackRetryMs: 0,
       budgetRetryAt: 0,
       accessAskedAt: null,

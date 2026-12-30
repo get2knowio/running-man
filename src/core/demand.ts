@@ -2,11 +2,15 @@
  * Waiting jobs, per target and host offering (specs/010-several-repositories, research R3): what the
  * allocation follows. Read from what the job observer wrote down; nothing here asks GitHub.
  */
-import { labelsOf, SELF_HOSTED } from "../../shared/offerings";
+import { askOf, asksForOwn, type Ask, type KnownDestination, type OwnLabelSets } from "../../shared/cloud";
+import { isGitHubHostedName } from "../../shared/labels";
+import { isReservedLabel, labelsOf, SELF_HOSTED } from "../../shared/offerings";
+import { listDestinations } from "../db/cloud";
 import type { Host } from "../db/hosts";
 import { queuedJobs } from "../db/jobs";
 import { listActiveRunners, type Runner } from "../db/runners";
 import { listRepositories, type Target } from "../db/targets";
+import { ownSetsOf } from "./cloud-switch";
 import type { Core } from "./context";
 
 /** A job that has waited longer than this is not waited for: its record is stale, or nothing here will ever take it. */
@@ -21,12 +25,26 @@ export function canServe(runnerLabels: readonly string[], jobLabels: readonly st
   return asked.includes(SELF_HOSTED) && asked.every((label) => own.has(label));
 }
 
+/** What is known, as things stand now, of whose runners a label set names: the own label sets and the declared destinations. */
+export interface AskContext {
+  own: OwnLabelSets;
+  destinations: readonly KnownDestination[];
+}
+
+export const askContext = (core: Pick<Core, "db">): AskContext => ({ own: ownSetsOf(core), destinations: listDestinations(core.db) });
+
+/** Whom a job with these labels waits for. The one classification behind every list and count of waiting jobs. */
+export const askFor = (labels: readonly string[], context: AskContext): Ask =>
+  askOf(labels, context.own, context.destinations, { isReserved: isReservedLabel, isGitHubHostedName });
+
 /**
- * Jobs of one repository that ask for self-hosted runners and have no runner yet. The one count behind the
- * "waiting" of a row of the accounts table and of the Availability card, so the two cannot disagree.
+ * Jobs of one repository that wait for the operator's own runners and have no runner yet, whether or not a host
+ * offers what they name. A job that names a cloud runner, or a label nobody knows, is not one of them. The one
+ * count behind the "waiting" of a row of the accounts table, of the Availability card and of Activity, so they
+ * cannot disagree.
  */
-export const waitingSelfHosted = (core: Pick<Core, "db">, repoId: number): number =>
-  queuedJobs(core.db, repoId).filter((job) => job.labels.some((label) => label.toLowerCase() === SELF_HOSTED)).length;
+export const waitingSelfHosted = (core: Pick<Core, "db">, repoId: number, context: AskContext = askContext(core)): number =>
+  queuedJobs(core.db, repoId).filter((job) => asksForOwn(askFor(job.labels, context))).length;
 
 export interface Waiting {
   waiting: number;
