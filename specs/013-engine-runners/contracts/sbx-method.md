@@ -88,7 +88,7 @@ both with the child's working directory the worker's own `engine-sbx/` (mode `07
 
 **The template's name** is checked against the pattern of a template's name where the command is built (the wrapper) as well as where the configuration is read: a recorded value that is not one never becomes an argument.
 
-Steps 1–3 are the method's `ready` (before the claim): a sandbox that cannot be made costs no registration at GitHub. At about two seconds they fit any launch ticket; no longer ticket is asked for.
+Steps 1–3 are the method's `ready` (before the claim): a sandbox that cannot be made costs no registration at GitHub. **If the claim is then refused, or cannot be made**, the run loop removes what `ready` made at once (§7: gone is two listings a pause apart) — it holds no runner configuration, none having been handed out — and its place is free in the same pass. A removal that cannot be seen is logged once, keeps its place, and is tried again at every turn of the loop until it is gone. (Before this, such a sandbox stayed until the worker's next start.) At about two seconds they fit any launch ticket; no longer ticket is asked for.
 
 **Step 4 — run** (after the claim):
 
@@ -101,8 +101,10 @@ with the one-job configuration and a newline written to the child's standard inp
 **The fixed launcher** is a constant of the worker, the same bytes for every job, holding no secret:
 
 ```text
-unset GH_TOKEN GITHUB_TOKEN SSH_AUTH_SOCK; export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1; IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG && export ACTIONS_RUNNER_INPUT_JITCONFIG && exec /home/agent/actions-runner/run.sh
+unset GH_TOKEN GITHUB_TOKEN SSH_AUTH_SOCK; export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1; <close /home/agent>; <close /home/agent/actions-runner>; IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG && export ACTIONS_RUNNER_INPUT_JITCONFIG && exec /home/agent/actions-runner/run.sh
 ```
+
+`<close DIR>` is the same fixed text a runner container starts with (`worker/docker.ts`, `closeWritableScript`): if `ls -ld` shows the directory writable by group or others, `chmod go-w`; look again; one fixed line on standard error if it stayed so. It runs before the configuration is read. The modes in a real sandbox were never reported (acceptance row S-36), so this is done without knowing whether it is needed; where it could not be done the runner starts all the same and the worker logs a fixed note, never what the session printed.
 
 - The configuration is never in `argv`, in the `sbx` child's environment, in `sbx run`, or in a file.
 - `GH_TOKEN` in a sandbox is a placeholder of the tool's, not a token (reported). It is unset so that the runner and the job's tools do not present it; that is tidiness, not the control. The control is §3: nothing stored for the proxy to put in its place.

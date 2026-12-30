@@ -454,6 +454,8 @@ describe("what the second review corrected in the documents: no sentence promise
       ["S-33", "allow every path (`**`) to read and to write"],
       ["S-34", "its name was not reported"],
       ["S-35", "`docker.io/library/running-man-runner`"],
+      ["S-36", "ls -ld /home/agent /home/agent/actions-runner"],
+      ["S-37", "python3 -m venv"],
       ["B-53", "A rule of your own for all sandboxes"],
       ["B-54", "`sbx daemon restart`"],
       ["B-55", "another digest"],

@@ -78,7 +78,7 @@ Files are named against the seam as it is on `claude/macos-jobs` (`worker/method
 > - T040: the probes run in `measure` with `purpose: "check"`, not in `isolation`.
 > - T045: the reserve is printed (`max × memory`); it is not compared with the host's memory (no three-quarters warning). Deferred with S11.
 > - The mark in a sandbox's name is the first 8 hexadecimal digits of the SHA-256 of the host id.
-> - T047's report is [evidence/acceptance-sbx-mac.md](./evidence/acceptance-sbx-mac.md): 57 rows, and before them 35 rows of "shapes the build assumes" (S-01…S-35: every output and flag of `sbx` the build relies on without having seen it), every one **LIVE VALIDATION PENDING**.
+> - T047's report is [evidence/acceptance-sbx-mac.md](./evidence/acceptance-sbx-mac.md): 57 rows, and before them 37 rows of "shapes the build assumes" (S-01…S-37: every output and flag of `sbx` the build relies on without having seen it), every one **LIVE VALIDATION PENDING**.
 >
 > **What was reported decides the defaults; what is measured decides whether a job runs.** P-SBX-18 and P-SBX-19 stay gates measured on the host at every check (held until true), reported passed or not; P-SBX-23 is the check itself (a control failing ⇒ held, findings "not measured"). P-SBX-20, 21 and 22, reported passed, are now the defaults (`folder: "none"`, `wildcards: "all"`, and a template once `engine sbx template` has saved one), each with its earlier variant as a switch — and each backed by a measurement that does not rest on the report: the mounts read from inside every sandbox, a name on no list seen not to answer, the runner's machine code read in the sandbox.
 
@@ -188,7 +188,9 @@ From the security review of increment B (2026-12-30):
 36. Whether `sbx ls --json` answers `[]` while the daemon restarts (acceptance row S-27); the worker already needs two listings and a failed question before it takes a sandbox for gone.
 37. A deciding test for a route from a sandbox to the host that goes past the tool's proxy: none exists; the probe tries named routes only.
 38. Whether the stock image has `pgrep`, `nc`, `ssh-add`, `timeout` and `find` (acceptance row S-28): without `pgrep` or `nc` the kind is held at the check; without `ssh-add` an agent's socket under an unusual name is not recognised.
-39. A loop test that failed once in a run and not in sixteen more (`worker/sbx-loop.test.ts`, "while SSH agent forwarding is on…"): find the race.
+39. (Done: the loop test that failed now and then waited for the engine kind's check to be the last one posted; it waits for that check itself.)
+40. Whether a sandbox made from the template lacks `python3-venv` and `zstd` (acceptance row S-37; the container image is being given both). Measure first; if they are missing, decide whether `engine sbx template` installs them before the save — which would mean one more allowed host during the build, taken away again like the download's.
+41. The mode of the sandbox user's home and of the runner's directory, and the `umask` there (row S-36): the launcher closes both to group and others meanwhile, without knowing whether it has to.
 
 
 ## Dependencies
