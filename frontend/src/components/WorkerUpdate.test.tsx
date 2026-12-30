@@ -461,6 +461,8 @@ describe('what the review of the update found (issue #119)', () => {
     withUpdate({ state: 'verifying_twice' as never, message: null })
     expect(status()).toHaveTextContent('This update to 0.6.0 is in a state this page does not know (“verifying_twice”): the server is newer than the page you have open. Reload the page to see it.')
     expect(row('rack-01').querySelector('.host-attention')).toHaveTextContent('update: see the host')
+    // Nothing is offered beside an update this page cannot read.
+    expect(within(worker('rack-01')).queryByRole('button', { name: /^Update to/ })).toBeNull()
     expect(ownReason('quarantined' as never)).toBe('for a reason this page does not know (reload it)')
     cleanup()
     // With the server's own sentence where it sent one.

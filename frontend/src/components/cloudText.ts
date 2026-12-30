@@ -247,7 +247,7 @@ export const POOL_REASON: Record<OwnReason, string> = {
   pool_off: 'nothing is started',
   draining: 'the hosts are draining',
   held: 'launches are held',
-  updating: 'the hosts are draining for an update of their workers',
+  updating: 'a host is draining for an update',
   all_busy: 'every runner is busy or still starting',
   nothing_offered: 'no host offers anything this release can run',
 }

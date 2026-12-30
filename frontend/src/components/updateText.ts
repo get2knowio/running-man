@@ -11,7 +11,8 @@ export const waitsFor = (update: HostUpdateView): string =>
 
 /** Whether an update is under way, as against one that ended and is still shown. */
 export const underWay = (update: HostUpdateView | null): update is HostUpdateView =>
-  update !== null && ['requested', 'preparing', 'waiting', 'applying', 'not_returned'].includes(update.state)
+  // Every state that is not an end: one a newer server knows and this page does not is under way, so nothing is offered beside it.
+  update !== null && !['done', 'failed', 'rolled_back', 'cancelled'].includes(update.state)
 
 /** One short phrase for the row: what the update is doing now. */
 export function updateWord(update: HostUpdateView): string {
