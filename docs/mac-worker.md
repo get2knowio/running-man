@@ -281,6 +281,7 @@ running-man-worker resources                          # show them
 running-man-worker resources --cpus 4 --memory 8g     # for each runner
 running-man-worker resources --pids 8192
 running-man-worker resources --clear                  # no CPU or memory limit, 4096 processes
+running-man-worker resources --cpu-hints off          # see "Jobs that count CPUs" below
 ```
 
 - `--cpus <n>`: whole CPUs. Each runner is started with `--cpus <n>` and
@@ -334,34 +335,107 @@ A container the engine does not answer for is taken to hold its slot's CPUs in
 the present size.
 
 The values are stored in `~/.config/running-man/resources.json`, readable only
-by you. If that file cannot be read, or names anything other than the four
+by you. If that file cannot be read, or names anything other than these
 values, no runner is started until it is set again or deleted: a limit that
 cannot be read is not taken for no limit. `status` and `check` on the Mac say
 so, each start is declined with that reason, and the host card says that the
 worker cannot read its setting.
 
-`status` and `check` print the current values:
+`status` and `check` print the current values, and with a CPU limit whether
+[CPU hints](#jobs-that-count-cpus) are given:
 
 ```
 Per runner: 4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes
+CPU hints: on (4)
 ```
 
 `check` also fails (exit code 3) when the engine cannot carry them.
 
 ### Jobs that count CPUs
 
-A runner pinned to 4 CPUs can still see how many the engine's virtual machine
-has. Tools that size themselves from the machine rather than from the CPUs they
-may use then start too many workers. `nproc` reports the CPUs the container may
-use, so size from it:
+A CPU limit changes what a job may **use**, not what the system says it **has**.
+
+- Changed: the CPUs the job's processes may run on (their affinity) and its
+  share of CPU time. `nproc` says the limit, and so does everything that counts
+  from affinity: Go, Rust's standard library (and so rayon and `uv`), GCC's
+  OpenMP, OpenBLAS, numba, joblib, Node's `os.availableParallelism()` (and so
+  Jest), Python's `os.sched_getaffinity` and, from 3.13,
+  `os.process_cpu_count()`.
+- Not changed: `/proc/cpuinfo`, `getconf _NPROCESSORS_ONLN`, Python's
+  `os.cpu_count()`, `psutil.cpu_count()`, Node's `os.cpus().length`. They count
+  every CPU of the container engine. A tool that sizes itself from those starts
+  more workers than the runner has CPUs — or memory — for.
+
+Measured on a real engine with 4 CPUs and a runner started as above with
+`--cpus 2 --cpuset-cpus 0-1`: `nproc` 2, `os.cpu_count()` 4,
+`psutil.cpu_count()` 4; `pytest -n auto` with psutil installed started 4
+workers, without psutil 2.
+
+**CPU hints.** So, to a runner with a CPU limit, the worker gives the number of
+CPUs in a short, fixed list of variables that tools read as their default
+number of workers:
+
+| Variable | Read by | What it does |
+|----------|---------|--------------|
+| `PYTEST_XDIST_AUTO_NUM_WORKERS` | pytest-xdist | `pytest -n auto` (and `-n logical`) starts that many workers, whether or not psutil is installed. `-n 4` is not affected |
+
+In the same measurement, with the hint: `pytest -n auto` with psutil started 2.
+
+- The value is the runner's CPU limit. A runner with no CPU limit is given
+  nothing, and is started exactly as before.
+- It is in the runner's environment, which every step of a job inherits. **A
+  workflow's own `env:` wins**: a job that sets the variable itself, at any
+  level, gets its own value. A job that runs in a `container:` of its own does
+  not inherit it (and needs a container engine, which these runners do not
+  have).
+- On by default wherever a CPU limit is set. To turn it off, or on again, on
+  this Mac:
+
+  ```sh
+  running-man-worker resources --cpu-hints off
+  running-man-worker resources --cpu-hints on
+  ```
+
+  It applies to runners started from then on, and survives `--clear`.
+  `resources`, `status` and `check` say `CPU hints: on (4)` or `off`, and so
+  does the host's card (from a worker that reports it, to a server that knows
+  it; either one being older shows nothing, and changes nothing else).
+- While it is off, `resources.json` holds `"cpuHints": false`. A worker from
+  before this release does not know that name and starts nothing until it is
+  gone: turn hints on again before going back to one.
+
+The list is short on purpose. A variable is on it only if all it means is "how
+many workers when none was asked for", its tool reads it as a default, and the
+tool would otherwise count the system's CPUs. Left out, and why:
+
+- Already right, because their tools count from affinity (read in each
+  tool's source): `GOMAXPROCS`, `RAYON_NUM_THREADS`, `OMP_NUM_THREADS`,
+  `OPENBLAS_NUM_THREADS`, `NUMBA_NUM_THREADS`, `UV_CONCURRENT_BUILDS`,
+  `UV_CONCURRENT_INSTALLS`, `LOKY_MAX_CPU_COUNT`, and Jest, which has no
+  variable.
+- Would change a job that asked for nothing: `MAKEFLAGS` and
+  `CMAKE_BUILD_PARALLEL_LEVEL` make a serial `make` or `cmake --build`
+  parallel; `VITEST_MAX_WORKERS` overrides what the project configured;
+  `UV_THREADPOOL_SIZE` is not a CPU count at all.
+- More than a default number of workers: `PYTHON_CPU_COUNT` (Python 3.13 and
+  later) changes what `os.cpu_count()` returns to every program.
+- Not verified, so not added: `CARGO_BUILD_JOBS`, `MKL_NUM_THREADS`,
+  `POLARS_MAX_THREADS`, TensorFlow's variables. Playwright counts the system's
+  CPUs and has no such variable.
+
+**For a tool that is not on the list**, say it in the workflow. `nproc` is the
+runner's CPUs here and on a GitHub-hosted runner alike:
 
 ```yaml
-- run: pytest -n "$(nproc)"
 - run: make -j"$(nproc)"
+- run: npx playwright test --workers="$(nproc)"
+- run: echo "PYTHON_CPU_COUNT=$(nproc)" >> "$GITHUB_ENV"   # Python 3.13+: os.cpu_count() for the steps after
 ```
 
-`pytest -n auto` and similar automatic settings can count the machine instead,
-depending on the tool and what is installed with it.
+Memory has the same gap and no hint: a tool that reads total memory from
+`/proc/meminfo` sees the engine's, not the runner's `--memory`. The JVM reads
+the container's limit; not every tool does. Give such a tool its limit in the
+workflow (for Node, `NODE_OPTIONS=--max-old-space-size=<MiB>`).
 
 ## Jobs that need a container engine
 
@@ -524,7 +598,11 @@ measured; the limit is set either way. See
 [capacity.md](capacity.md#can-runners-reach-each-other).
 
 A runner is started with exactly this, and nothing else. The second line is
-there unless hardening is off, and the third and fourth only when set:
+there unless hardening is off, and the third and fourth only when set. The
+second `-e` is there only with a CPU limit and
+[CPU hints](#jobs-that-count-cpus) on; like the first it names a variable, and
+the value (the number of CPUs) is in the environment of the `docker` command,
+never on its command line:
 
 ```
 docker run --rm --name <name> --platform linux/arm64
@@ -534,7 +612,7 @@ docker run --rm --name <name> --platform linux/arm64
   --cpus 4 --cpuset-cpus 0-3
   --memory 8589934592 --memory-swap 8589934592
   --entrypoint /bin/sh
-  -e ACTIONS_RUNNER_INPUT_JITCONFIG <image id>
+  -e ACTIONS_RUNNER_INPUT_JITCONFIG -e PYTEST_XDIST_AUTO_NUM_WORKERS <image id>
   -c '<fixed script>' /home/runner
 ```
 

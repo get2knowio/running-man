@@ -82,6 +82,15 @@ CPU count starts that many workers. On the host:
 line above sets both from what the engine has. The host's card shows what is
 set under "Per runner".
 
+A CPU limit changes what a job may use (`nproc`, CPU affinity), not what the
+system says it has (`/proc/cpuinfo`, Python's `os.cpu_count()`,
+`psutil.cpu_count()`): those still count every CPU of the engine. So a runner
+with a CPU limit is also given the number as `PYTEST_XDIST_AUTO_NUM_WORKERS`,
+which `pytest -n auto` reads first. A workflow's own `env:` wins, and
+`running-man-worker resources --cpu-hints off` turns it off on a host. For any
+other tool, size from `nproc` in the workflow
+([jobs that count CPUs](./mac-worker.md#jobs-that-count-cpus)).
+
 **The runner's home directory.** GitHub's runner image leaves `/home/runner`
 writable by everyone, and some tools (jsii, for one) refuse a cache below such a
 directory. The worker closes it to group and others before the runner starts,
@@ -200,6 +209,19 @@ is active and stop the worker with Ctrl-C. After step 3, click **Start**.
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
+
+Coming to the release after 0.11.0 (CPU hints): no migration, and server and
+workers in either order. A worker of this release gives a runner **that has a
+CPU limit** one more environment variable, `PYTEST_XDIST_AUTO_NUM_WORKERS`, set
+to that limit, so `pytest -n auto` starts as many workers as the runner has
+CPUs instead of as many as the engine has
+([jobs that count CPUs](./mac-worker.md#jobs-that-count-cpus)). A job that set
+the variable itself keeps its own value. A host with no CPU limit starts its
+runners exactly as before. Turn it off on a host with
+`running-man-worker resources --cpu-hints off`; while it is off, turn it on
+again before going back to an older worker, which cannot read the file
+otherwise. An older server ignores what the new worker says of hints, and a
+card shows "CPU hints" only when both know of them.
 
 Coming to 0.11.0, the first release that has a [runner image](./runner-image.md),
 from an earlier one: no migration, and going back is starting the earlier

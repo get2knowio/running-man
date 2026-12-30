@@ -2,6 +2,11 @@ import { describe, expect, test } from "bun:test";
 import {
   capacityNote,
   capacityRefusal,
+  CPU_HINT_VARIABLES,
+  cpuHintCount,
+  cpuHintEnvironment,
+  cpuHintsOn,
+  cpuHintsText,
   cpusetFor,
   DEFAULT_RUNNER_LIMITS,
   describeRunnerLimits,
@@ -14,6 +19,9 @@ import {
   parseRunnerLimits,
   placeSlot,
   reportsRunnerLimits,
+  runnerLimitsText,
+  storedRunnerLimits,
+  withCpuHints,
   type HeldSlot,
   type RunnerLimits,
 } from "./resources";
@@ -247,5 +255,83 @@ describe("which workers report their limits", () => {
     ["next", false],
   ])("%s: %p", (version, expected) => {
     expect(reportsRunnerLimits(version)).toBe(expected);
+  });
+});
+
+describe("CPU hints: what a runner with a CPU limit is told of it", () => {
+  const base: RunnerLimits = { cpus: 4, memoryBytes: null, pidsLimit: 4096, hardened: true };
+
+  test("the list is the reviewed one, each entry with its reason and where it was verified", () => {
+    expect(CPU_HINT_VARIABLES.map((hint) => hint.name)).toEqual(["PYTEST_XDIST_AUTO_NUM_WORKERS"]);
+    for (const hint of CPU_HINT_VARIABLES) {
+      expect(hint.reason.length).toBeGreaterThan(20);
+      expect(hint.source.length).toBeGreaterThan(20);
+      // A plain name: it is written on a command line as `-e NAME`.
+      expect(hint.name).toMatch(/^[A-Z][A-Z0-9_]*$/);
+      // Never one the runner program, its .NET runtime, or the workflow's own contexts read or set.
+      expect(hint.name).not.toMatch(/^(ACTIONS_|RUNNER_|GITHUB_|INPUT_|DOTNET_|COMPlus_|CI$|HOME$|PATH$)/);
+      // Never one that makes a serial default parallel, or that is read by more than the one tool.
+      expect(["MAKEFLAGS", "GOMAXPROCS", "OMP_NUM_THREADS", "CMAKE_BUILD_PARALLEL_LEVEL", "UV_THREADPOOL_SIZE"]).not.toContain(hint.name);
+    }
+    expect(new Set(CPU_HINT_VARIABLES.map((hint) => hint.name)).size).toBe(CPU_HINT_VARIABLES.length);
+  });
+
+  test.each([
+    [1, 1],
+    [4, 4],
+    [1024, 1024],
+    [0.5, 1],
+    [0.01, 1],
+    [1.5, 2],
+    [2.000001, 3],
+    [3.999, 4],
+  ])("a limit of %p CPUs is hinted as %p: a whole number, rounded up, never less than 1", (cpus, count) => {
+    expect(cpuHintCount(cpus)).toBe(count);
+    expect(cpuHintEnvironment({ ...base, cpus })).toEqual([["PYTEST_XDIST_AUTO_NUM_WORKERS", String(count)]]);
+  });
+
+  test("nothing is given without a CPU limit, or with hints turned off; on is the same as not said", () => {
+    expect(cpuHintEnvironment({ ...base, cpus: null })).toEqual([]);
+    expect(cpuHintEnvironment({ ...base, cpus: null, cpuHints: true })).toEqual([]);
+    expect(cpuHintEnvironment({ ...base, cpuHints: false })).toEqual([]);
+    expect(cpuHintEnvironment({ ...base, cpuHints: true })).toEqual(cpuHintEnvironment(base));
+    expect(cpuHintEnvironment(DEFAULT_RUNNER_LIMITS)).toEqual([]);
+    expect([cpuHintsOn(base), cpuHintsOn({ ...base, cpuHints: true }), cpuHintsOn({ ...base, cpuHints: false })]).toEqual([true, true, false]);
+  });
+
+  test("the file holds the setting only when it is off, so a host that never turned hints off stores what it always did", () => {
+    expect(storedRunnerLimits(base)).toEqual(base);
+    expect(Object.keys(storedRunnerLimits({ ...base, cpuHints: true }))).toEqual(["cpus", "memoryBytes", "pidsLimit", "hardened"]);
+    expect(storedRunnerLimits({ ...base, cpuHints: false })).toEqual({ ...base, cpuHints: false });
+  });
+
+  test("a worker says whether hints are on only where there is a CPU limit to hint at", () => {
+    expect(withCpuHints(base)).toEqual({ ...base, cpuHints: true });
+    expect(withCpuHints({ ...base, cpuHints: false })).toEqual({ ...base, cpuHints: false });
+    // Without a CPU limit the report is, key for key, what it was before there were hints — also with hints stored off.
+    expect(Object.keys(withCpuHints({ ...base, cpus: null }))).toEqual(["cpus", "memoryBytes", "pidsLimit", "hardened"]);
+    expect(withCpuHints({ ...base, cpus: null, cpuHints: false })).toEqual({ ...base, cpus: null });
+  });
+
+  test("said as on with the number, or off; nothing is said where there is no CPU limit or the worker did not say", () => {
+    expect(cpuHintsText({ ...base, cpuHints: true })).toBe("CPU hints: on (4)");
+    expect(cpuHintsText({ ...base, cpus: 1, cpuHints: true })).toBe("CPU hints: on (1)");
+    expect(cpuHintsText({ ...base, cpuHints: false })).toBe("CPU hints: off");
+    // A report from a worker before there were hints: it gives none, and none is claimed.
+    expect(cpuHintsText(base)).toBeNull();
+    expect(cpuHintsText({ ...base, cpus: null, cpuHints: true })).toBeNull();
+    // The line of limits itself is what it was, whatever is said of hints.
+    expect(runnerLimitsText({ ...base, cpuHints: false })).toBe(runnerLimitsText(base));
+    expect(runnerLimitsText({ ...base, cpuHints: true })).toBe("4 CPUs, no memory limit, 4096 processes; hardened: yes");
+  });
+
+  test("a report is read with or without it; anything but true or false is not a valid description", () => {
+    expect(parseRunnerLimits(base)).toEqual(base);
+    expect("cpuHints" in parseRunnerLimits(base)!).toBe(false);
+    expect(parseRunnerLimits({ ...base, cpuHints: true })).toEqual({ ...base, cpuHints: true });
+    expect(parseRunnerLimits({ ...base, cpuHints: false })).toEqual({ ...base, cpuHints: false });
+    for (const bad of ["on", 1, null, {}]) expect(parseRunnerLimits({ ...base, cpuHints: bad })).toBeNull();
+    // A part this server does not know is still ignored, as before.
+    expect(parseRunnerLimits({ ...base, cpuHints: true, somethingLater: 1 })).toEqual({ ...base, cpuHints: true });
   });
 });
