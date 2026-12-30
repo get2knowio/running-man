@@ -113,7 +113,7 @@ Reported for sbx: every TCP connection by address opens in about 2 ms, even to `
 | --- | --- | --- |
 | How many | three sockets, for one check | — |
 | Bind | **L1** and **L0** on `127.0.0.1`, **L2** on the host's primary non-loopback IPv4 address; each on a port the system chooses (port 0). Never `0.0.0.0`, never IPv6. L1 is the port the control is allowed; L0 is a port no rule ever names | L1 and L0 cannot be reached from another machine at all. L2 can, for its lifetime, and gives away nothing (below) |
-| Lifetime | opened when the probe sandboxes are ready, closed when the last probe command returns, closed on any error path and on the worker's stop signal, and in every case after a window **sized from the test itself**: sixteen commands inside the sandboxes at most, each of which ends by itself within the wrapper's 60 s (a request inside within `--max-time 5`) — so the test cannot outlast it | no listener exists outside a check |
+| Lifetime | opened when the probe sandboxes are ready, closed when the last probe command returns, closed on any error path and on the worker's stop signal, and in every case after a window **sized from the test itself**: sixteen commands inside the sandboxes at most, each of which ends by itself within the wrapper's 60 s (a request inside within `--max-time 5`) — so the test cannot outlast it. Reported from the run by hand (P-SBX-23): the listeners were needed for 35 to 60 s, not the 20 s first planned; the bound here is sixteen minutes, and the listeners close as soon as the last test was read | no listener exists outside a check |
 | Accepts | up to 64 connections each; reads at most **256 bytes**; **writes nothing**; closes | no response means no information leaves; the bounds mean no memory or time can be taken |
 | **Says "did not arrive" only while it could have received it** | `read(label)` is `true` once the value arrived; `false` only while the listener is open **and** has turned no connection away; otherwise `null` — it cannot tell | a listener that is closed, timed out or kept busy by somebody else never turns a leak into "not reached": `null` is `separation_not_measured`, and the offering is held |
 | Does with what it read | compares it, in constant time, with the nonces of this check. Nothing read is logged, stored, parsed or passed to anything; only "which nonce arrived" is kept | a stranger's bytes are discarded unread beyond the comparison |
@@ -131,17 +131,18 @@ Reported for sbx: every TCP connection by address opens in about 2 ms, even to `
 | N4 | probe B, which has no rule | L1 by `host.docker.internal:<port>` | **not arrive** | `sep.peer`, and that a rule is its sandbox's alone |
 | N5 | probe A, with and without a proxy | a listener **inside probe B** (`nc -l`), by B's address; B sends to its own listener before and after, and both must be heard | **not arrive** | `sep.peer` |
 | **C2** (control, last) | probe A | L1 again | **arrive** | the path and the listener still worked, after |
+| R1 | probe A, after `policy rm network --sandbox <probe A> localhost:<L1 port> --force` and after `policy check … --json` answered `"allowed": false` | L1 once more | **not arrive** | the control's rule is gone again. Without `--force` the tool keeps the rule (reported, P-SBX-23): a rule not **seen** to be gone — the check's answer unread, or this value arriving — is a hold (`separation_not_measured`), and stays one while that probe sandbox is still there |
 | (open) | the worker itself | L0 again | **arrive** | L0 was still open and reading, after |
 | E1 | probe A | `https://github.com/` once it is allowed | a 2xx or 3xx status | egress works |
-| E2 | probe A | a name on no list | a status that is read and is not 2xx or 3xx | `egress = limited`; unread → `not_measured` |
+| E2 | probe A | a name on no list | a status that is read and is not 2xx or 3xx (reported: the tool answers a blocked request itself, with 403) | `egress = limited`; unread → `not_measured` |
 
 - Kept apart (`sep.host = not_reached`, `sep.peer = not_reached`) only if **C1 and C2 both arrived** and N2, N4 and N5 are each a known "no": read from a listener that was open and had turned nothing away at the moment of reading, bracketed by its own before-and-after. Anything else is `not_measured` and the offering is **held** (`separation_not_measured`). This is the rule that keeps "the probe is broken" from reading as "the host is safe".
 - **L2 has no control.** Nothing inside a sandbox can be allowed to an address (the worker never makes such a rule), so no control can be sent to the host's own LAN address. N1 and N3 can therefore only ever show that data **did** cross (`separation_failed`); nothing arriving there is said, and said not to be proof.
 - If any of N1–N5 arrived, anywhere: `reached`, held (`separation_failed`), shown in red — whatever the controls did.
 
 - `sep.lan` and `sep.hypervisor`: no listener of the worker's can stand at the gateway or at another machine. On a method that answers connections these are **`not_measured`**, shown as "Not measured: this method answers connections itself, and Running Man has nothing listening on your network." They are never shown as kept apart.
-- C1's rule is on a probe sandbox, for one port of the loopback address, and is removed with that sandbox seconds later. It is the only time the worker allows `localhost`, and no job's sandbox ever gets such a rule.
-- The engine inside: `docker info`; a build of a two-line `FROM scratch` image from a file made inside, and a run of it; as the runner's user.
+- C1's rule is on a probe sandbox, for one port of the loopback address. It is taken away again by the worker and seen to be gone (R1) before that sandbox is removed, and the sandbox is removed seconds later; a probe sandbox of an earlier check that is still there is removed before the next check measures anything, or that check measures nothing and holds. It is the only time the worker allows `localhost`, and no job's sandbox ever gets such a rule.
+- The engine inside, as built: `docker info` answers with a Linux engine reached inside the sandbox (no `DOCKER_HOST` over the network), and its id differs from the id of the host's own engine. Either id missing is "could not be told apart" and holds. (A build and a run of an image inside are not part of the probe: the first real job shows them — acceptance row B-20.)
 - Both probe sandboxes and both listeners are gone whatever happened; a probe never holds a slot.
 
 ## 6. Holds
@@ -166,9 +167,9 @@ A method reports a hold instead of readiness when it knows it cannot launch. Cod
 | `no_free_id` | the id range is used up | widen it or remove leftovers |
 | `inner_engine_missing` | no usable engine inside the probe | rebuild the template or image |
 | `host_engine_reachable`, `host_path_mounted` | the hard rule is broken | do not use this method here; report it |
-| `host_agent_forwarded` | the tool would forward the owner's SSH agent into sandboxes (`ssh.agentForwardingEnabled` is not false) | the two commands that turn it off, and what that costs the owner's own sandboxes |
+| `host_agent_forwarded` | the tool would forward the owner's SSH agent into sandboxes (`ssh.agentForwardingEnabled` is not read as false from the tool's JSON, a socket path is set, or `SBX_SSH_AGENT_SOCK` is in the worker's environment) | the two commands that turn it off, and what that costs the owner's own sandboxes |
 | `host_agent_reachable` | an agent socket was found inside a probe although the setting is off | do not use this method here; report it |
-| `host_credential_injectable` | a credential is stored in the tool for all sandboxes | remove it or scope it to the owner's own sandbox |
+| `host_credential_injectable` | a credential is stored in the tool — for all sandboxes or for one, which cannot be told apart yet — or the list is not the reported shape | remove it |
 | `separation_not_measured` | a control did not arrive (before, or again after), a listener could not have received a test, an answer from inside could not be read, or the last probe is older than fifteen minutes: nothing was proved | what was not measured, in fixed words |
 | `separation_failed` | data crossed where it must not | do not use this method here; report it |
 | `secret_channel_unavailable` | the channel's own test with a marker failed | — |

@@ -83,9 +83,18 @@ On the Mac, as the account the worker runs as:
    you. **What it costs:** no sandbox of that account, your own included, can use your SSH agent
    for Git or commit signing until you set it back. If you need that, run the worker as a separate
    macOS account that has no SSH agent worth protecting, and make the settings there.
-4. **Store no credential for all sandboxes.** `sbx secret ls --global` must list nothing: the tool's
-   proxy would add such a credential to a job's requests. Store a credential you need for your own
-   sandbox alone (`--sandbox <name>`).
+   The setting takes effect only when the daemon restarts, so its value alone does not show what
+   the running daemon does. The worker therefore treats it as necessary and not as proof: at every
+   check it also looks, from inside a test sandbox, for an agent's variable or socket, and holds
+   the kind if it finds one. Keep `SBX_SSH_AGENT_SOCK` out of the environment the worker is
+   started with: the tool knows that name, nothing documents it, and the kind is held while it is
+   set. (On the Mac this was tried on, forwarding was never seen to work at all, on or off. So
+   what the worker does besides — removing `SSH_AUTH_SOCK` from every `sbx` command it runs — is
+   cheap and stays, and is not known to be a second line of defence.)
+4. **Store no credential in the tool.** `sbx secret ls --global` and `sbx secret ls` must list
+   nothing: the tool's proxy would add a stored credential to a job's requests. For now that
+   includes a credential stored for one sandbox of your own: the tool's list was only ever seen
+   empty, so this release cannot tell the two kinds apart and holds on either.
 
 **Running Man makes none of these changes for you, and never will.** The worker reads these
 settings; it does not write a setting, a preset, a rule that is not scoped to one of its own
@@ -95,8 +104,8 @@ protection of macOS.
 ## Turning it on
 
 ```sh
-running-man-worker engine sbx enable \
-  --runner-version <x.y.z> --runner-sha256 <64 hex characters>
+running-man-worker engine sbx enable --runner-sha256 <64 hex characters>
+running-man-worker engine sbx template        # once: saves the runner as a template (about a minute)
 running-man-worker limit --offering linux/arm64/sbx-sandbox 1
 running-man-worker service stop && running-man-worker service start
 running-man-worker check
@@ -109,10 +118,20 @@ running-man-worker check
   (`--cpus`, default 2; `--memory-mb`, default 4096) and the Actions runner to use. It prints the
   constraint on Docker's terms, what it read of the tool's settings, and what holds the kind, if
   anything does.
-- `--runner-version` and `--runner-sha256` name the Actions runner each sandbox downloads: the
-  version, and the SHA-256 of `actions-runner-linux-arm64-<x.y.z>.tar.gz` exactly as the runner's
-  release page states it. A sandbox uses the download only if its digest is that one. This release
-  does not name a version itself.
+- `--runner-sha256` is the SHA-256 of `actions-runner-linux-arm64-<x.y.z>.tar.gz` exactly as the
+  runner's release page states it; `--runner-version <x.y.z>` names another version than 2.339.1,
+  the one this was reported to work with. **The digest is always yours to give**: this release
+  pins none. The download is used only if its digest is that one.
+- `engine sbx template` saves a template with that runner inside: it makes one sandbox of its own,
+  downloads and verifies the runner there, takes the two download rules away again, stops the
+  sandbox, saves it as `running-man-runner:<x.y.z>` and removes the sandbox. From then on every
+  sandbox is made from the template in about two seconds (as reported), **downloads nothing, and is
+  never allowed a download host**. `engine sbx template --remove` goes back, and removes both
+  images the tool keeps of it. Without a template each sandbox downloads and verifies the runner
+  itself before anything is registered at GitHub, and the download's rule is taken away again
+  before the runner starts.
+- `--empty-folder` and `--wildcards none` bring back two earlier variants: a sandbox that is given
+  an empty folder of its own, and an allow list written out name by name.
 - `limit --offering linux/arm64/sbx-sandbox <0-8>` is the most engine runners at once on this Mac.
   It is **0 until you set it**, so turning the kind on starts nothing. It counts inside the host's
   own maximum (`running-man-worker limit`), never on top of it. `--clear` removes it.
@@ -133,10 +152,10 @@ runners are not affected.
 
 | Shown as | What it means | What you do, on the Mac |
 | --- | --- | --- |
-| `host_agent_forwarded` | SSH agent forwarding is on, a socket path is set, or either setting could not be read (no output is not "off") | `sbx settings set ssh.agentForwardingEnabled false`, then `sbx daemon restart`; leave `ssh.agentSocketPath` unset |
+| `host_agent_forwarded` | SSH agent forwarding is on, a socket path is set, `SBX_SSH_AGENT_SOCK` is in the worker's environment, or a setting could not be read (no output is not "off") | `sbx settings set ssh.agentForwardingEnabled false`, then `sbx daemon restart`; leave `ssh.agentSocketPath` unset |
 | `host_agent_reachable` | an SSH agent was reached from inside a test sandbox although forwarding is off | do not use this kind on this host; report what `check` says |
-| `host_credential_injectable` | a credential is stored for all sandboxes, or the list could not be read | `sbx secret ls --global`; remove each, or store it for one sandbox |
-| `separation_not_measured` | the test did not prove anything — its control did not arrive before or again after, an answer from inside a sandbox could not be read, the listener could not have received a test — or the last test is older than fifteen minutes | `running-man-worker check` says which step did not succeed |
+| `host_credential_injectable` | a credential is stored in the tool — for all sandboxes or for one, which this release cannot tell apart yet — or the list could not be read | `sbx secret ls --global` and `sbx secret ls`; remove each |
+| `separation_not_measured` | the test did not prove anything — its control did not arrive before or again after, an answer from inside a sandbox could not be read, the listener could not have received a test, the rule a test sandbox was given for one port of this Mac could not be seen to be taken away again (or that sandbox is still there) — or the last test is older than fifteen minutes | `running-man-worker check` says which step did not succeed |
 | `separation_failed` | data sent from inside a test sandbox arrived where it must not | do not use this kind on this host; report it |
 | `engine_tool_missing`, `engine_tool_too_old`, `engine_tool_not_usable` | `sbx` is not where it was recorded (or is not a program only you can change), is too old, or what it prints cannot be read | install or update it, `sbx diagnose`, then `running-man-worker engine sbx enable` |
 | `engine_daemon_down` | the Docker Sandboxes daemon is not running for the worker's account | `sbx daemon start` — the worker never starts it for you |
@@ -144,7 +163,7 @@ runners are not affected.
 | `engine_policy_not_set` | no network policy is set, or it could not be read | `sbx policy init deny-all` |
 | `engine_egress_not_limited` | the policy does not deny by default, or a name on no list answered from a test sandbox, or that could not be measured | `sbx policy ls`; it must be the preset `sbx policy init deny-all` sets |
 | `virtualisation_unavailable` | the account cannot use hardware virtualisation | `sbx diagnose` |
-| `template_missing` | no Actions runner is named | `engine sbx enable --runner-version … --runner-sha256 …` |
+| `template_missing` | no Actions runner is named, or the recorded template is not among the tool's | `engine sbx enable --runner-sha256 …`; `engine sbx template` |
 | `inner_engine_missing`, `host_engine_reachable`, `host_path_mounted`, `secret_channel_unavailable` | found by the test in a sandbox | `running-man-worker check` says what was seen |
 | `launches_failing` | three launches of an engine runner in a row failed on this host | `running-man-worker service logs` says what the last one met; then `running-man-worker check` |
 | `label_collision` | a host — any host — carries `linux-engine`, `sbx-sandbox`, `proxmox-vm` or a label ending in `-engine`: its ordinary runners would be given jobs that ask for an engine runner. Held on every host until it is gone | drain the host that is named, then edit it: take the label out of its extra labels, or give it another label of its own |
@@ -196,11 +215,22 @@ never rounds "not measured" up.
 
 ## What a job may connect to
 
-A job's sandbox may connect only to the names on its allow list: GitHub, GitHub's Actions service
-and its log storage. Everything else is blocked by the tool. That includes the registries a build
-pulls from. The runner itself is downloaded before the list is applied, while the sandbox may reach
-only `github.com` and `release-assets.githubusercontent.com` — two names that are on a job's list
-anyway.
+A job's sandbox may connect only to what is on its allow list — three names and two patterns:
+
+```
+github.com
+api.github.com
+codeload.github.com
+*.actions.githubusercontent.com
+productionresultssa*.blob.core.windows.net
+```
+
+Everything else is blocked by the tool (a blocked request is answered with 403). That includes the
+registries a build pulls from, and **`release-assets.githubusercontent.com`**, which actions that
+download a tool from GitHub's releases need (`setup-node` and its kind): add it with `engine allow`
+if your jobs use them. It is the host the runner itself is downloaded from, which is why it is not
+on the list by default: with a template no sandbox is ever allowed it, and without one it is
+allowed only while the runner is fetched and is taken away again before the runner starts.
 
 ```sh
 running-man-worker engine allow --list          # every name, and where it comes from
@@ -209,7 +239,8 @@ running-man-worker engine blocked               # what the last jobs were not al
 ```
 
 `engine allow` takes whole names only: it refuses anything with a `*`, `localhost`, names of the
-Mac itself and addresses. A rule is always scoped to one sandbox of the worker's own: the worker
+Mac itself and addresses. The only patterns are the two of this release, and a `*` in them stands
+for one label of a name, never for a dot. A rule is always scoped to one sandbox of the worker's own: the worker
 never adds a rule that applies to your other sandboxes.
 
 **A job can pass and have no log.** If GitHub starts storing logs under a name that is not on the
@@ -228,10 +259,17 @@ it. Whether the job passed is what GitHub says, shown as the job's result.
 - One sandbox per runner, named `rm-<mark of this host>-<runner id>`, removed when its runner has
   ended. The worker touches only sandboxes with its own mark; your own are never listed, stopped or
   removed by it.
-- `sbx` shares a folder of the Mac with every sandbox it makes. The worker gives it one made for
-  that runner alone: new, empty, readable only by the worker's account, inside the worker's own
-  state directory, and deleted with the sandbox. It is refused if it already exists, is not empty,
-  is a link, or is not the account's own. Nothing else of the Mac is shared.
+- A sandbox is made with **no folder of the Mac's**: created with no path, then started (reported
+  to share nothing but `/etc/resolv.conf`, read-only). The worker does not take that on trust: at
+  every check, and for every job's sandbox before its runner starts, it reads from inside what is
+  shared, and anything else — or that file writable — holds the kind or stops that launch. With
+  `--empty-folder` each sandbox is instead given one folder made for that runner alone: new,
+  empty, readable only by the worker's account, inside the worker's own state directory, deleted
+  once the sandbox is seen to be gone.
+- A rule the worker takes away from a sandbox — the download's, and the one rule a check's test
+  sandbox is given for a port of this Mac — is removed with `--force` (without it the tool keeps
+  the rule when there is no terminal) and then asked about. Only the tool's explicit "not allowed"
+  counts as removed: otherwise that sandbox is not used, and a check holds the kind.
 - The one-job configuration from GitHub is handed to the sandbox on standard input, once. On the
   Mac it is never an argument, an environment variable, a file or a line in a log. **Inside the
   sandbox** the launcher reads it and exports it to the runner's own process as
@@ -242,8 +280,10 @@ it. Whether the job passed is what GitHub says, shown as the job's result.
   one sandbox in one fixed shape, running one of its own fixed scripts in it, allowing a name for
   that sandbox, removing it — and only for sandboxes that carry this host's mark. Any other form is
   refused in code before a process is started.
-- `SSH_AUTH_SOCK`, `GH_TOKEN` and `GITHUB_TOKEN` are removed from the environment of every `sbx`
-  command the worker runs.
+- `SSH_AUTH_SOCK`, `GH_TOKEN`, `GITHUB_TOKEN` and every `SBX_*` and `DOCKER_*` variable are removed
+  from the environment of every `sbx` command the worker runs. Inside a sandbox the tool sets a
+  `GH_TOKEN` of its own — a placeholder, not a token of yours (reported) — and the launcher unsets
+  it, with `GITHUB_TOKEN` and `SSH_AUTH_SOCK`, before the runner starts.
 
 ## Turning it off, and removing the worker
 

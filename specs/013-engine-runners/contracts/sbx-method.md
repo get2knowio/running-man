@@ -38,8 +38,8 @@ A login service's `PATH` does not include Homebrew's directory: under launchd, p
 | health, virtualisation | `diagnose --format json` | checks matched by `id`; `virtualization` not "supported" → `virtualisation_unavailable`. The `host-processes` warning (reported) is not a failure |
 | signed in | `ls --json` answering (reported: `[]`) | failing for lack of a sign-in → `engine_sign_in_needed` |
 | a preset is set, and which | `policy ls --format json` | none, or unreadable → `engine_policy_not_set`; the rule `default-deny-all` present (reported name) → deny by default; anything else → **held, `engine_egress_not_limited`**: with a policy that allows by default the allow list restricts nothing. Read again at every launch |
-| **agent forwarding is off** | `settings get ssh.agentForwardingEnabled` | anything but the word `false` → **held, `host_agent_forwarded`**; and `settings get ssh.agentSocketPath` must print an explicit empty value (`""`, `null`) — a fixed socket path would be forwarded whatever the client's environment says. **No output at all is not "unset"**: it is "could not be read", and holds |
-| **no credential stored for all sandboxes** | `secret ls --global --json` (names only; the tool never prints values) | any entry, or an answer that is not a list (no output included) → **held, `host_credential_injectable`**. The flag is read from the CLI reference; ◇ that an empty answer means no injection is P-SBX-19 |
+| **agent forwarding is set off** | `settings get ssh.agentForwardingEnabled --json` and `settings get ssh.agentSocketPath --json` (reported shape, P-SBX-18: `default`, `key`, `requires_restart`, `source`, `type`, `value`) | `value` anything but false → **held, `host_agent_forwarded`**; the socket path's `value` anything but `""` → the same; any other shape, or no output → the same ("could not be read"). `SBX_SSH_AGENT_SOCK` set in the worker's own environment → the same. **The setting is necessary, not proof**: it takes effect at a daemon restart (`requires_restart`), so the proof is the probe inside a sandbox (§8, `host_agent`), at every check. Forwarding was never seen working, on or off (reported), so removing `SSH_AUTH_SOCK` from the child's environment is unproven as a defence; it stays |
+| **no credential stored** | `secret ls --global --json` and `secret ls --json` (names and counts only; the tool never prints values) | the reported object (P-SBX-19): lists `secrets`, `custom_secrets`, `shadowed_services` and the number `env_only_count`. **Any** entry in any list, or a count above 0 → **held, `host_credential_injectable`** — also one stored for a single sandbox: the lists were only seen empty, so the two cannot be told apart yet. Any other shape, or no output → the same ("could not be read") |
 | the template is there | `template ls --format json` | the name of §4 absent → `template_missing` |
 | the probes | §8 | [launch-method.md](./launch-method.md) §5 |
 
@@ -47,7 +47,9 @@ A login service's `PATH` does not include Homebrew's directory: under launchd, p
 
 **Decided**: the runner is **inside a prepared template**, not downloaded per job. A download per job costs time on every job and needs two more hosts on every job's allow list (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`); a template costs one build.
 
-**As built (the template command, T042, is not built)**: without a template each sandbox downloads the runner in `ready`, before anything is registered. It does so while the sandbox may reach **only `github.com` and `release-assets.githubusercontent.com`**, both of which are on a job's list anyway; the rest of the list is applied after the archive's SHA-256 was verified. `objects.githubusercontent.com` is on no list of the build: if GitHub serves the archive from it the launch fails closed, and the operator decides (`engine allow`). No rule is ever removed by the worker, because no command of the tool for that is known to this build.
+**As built, after P-SBX-22 was reported** (`running-man-worker engine sbx template`, T042): (1) a sandbox `rm-<mark>-template-<stamp>` made as §5 step 1 from the stock image, its mounts read as step 2; (2) `github.com` and `release-assets.githubusercontent.com` allowed for it; (3) the runner downloaded at the recorded version (default 2.339.1, reported to work) and **the SHA-256 the operator gave** — no release pins one — verified before unpacking, and its machine code read; (4) both rules taken away and seen to be gone; (5) `stop <sandbox>`, and the sandbox seen not running in `ls --json` (the tool saves a stopped sandbox only: reported); (6) `template save <sandbox> running-man-runner:<x.y.z>`, and the template seen in `template ls`; (7) the sandbox removed, whatever happened. `--remove` runs `template rm` for that name and for `sandbox-kit-assembled:<x.y.z>`, the second image the tool keeps (reported). The forms of `stop`, `template save` and `template rm` are assumed (acceptance row S-24); a step that is not seen to succeed saves and records nothing.
+
+**Without a template** each sandbox downloads the runner in `ready`, before anything is registered, while it may reach only `github.com` and `release-assets.githubusercontent.com`; the second is taken away and seen to be gone before the rest of the list is applied. `objects.githubusercontent.com` is on no list of the build: if GitHub serves the archive from it the download fails closed, and the operator decides (`engine allow`).
 
 `running-man-worker engine sbx template`, run by the operator, when they choose, never by itself:
 
@@ -65,28 +67,24 @@ A login service's `PATH` does not include Homebrew's directory: under launchd, p
 
 One fresh sandbox per runner, **never reused**: files persist between jobs in one sandbox (reported). In this order; any failure runs §7 for that sandbox.
 
-**Step 1 — the folder.** `sbx run -d` with no path mounts the current folder read-write (reported); a sandbox made by `sbx create` stops about 32 s after its last session and kills what runs in it (reported). So the sandbox is made by `run -d`, and given a folder that holds nothing:
-
-- Path: `<the worker's state directory>/engine-sbx/<runner id>/ws`. `engine-sbx/` is created by `enable` with mode `0700`, owned by the worker's account.
-- `<runner id>/` is created with an exclusive `mkdir`, mode `0700`: if it exists, the launch fails — it is never adopted. `ws/` is created inside it the same way.
-- Immediately before step 2 the worker checks, and fails the launch otherwise: `ws` is a directory and not a symbolic link (`lstat`); it is owned by the worker's account; its mode is `0700`; it has no entries; every parent up to the state directory is owned by the account and not writable by group or others.
-- The worker writes nothing into it, ever, and reads nothing from it, ever.
-
-*Why nothing of the host's is in it*: it did not exist before this launch (exclusive creation); nobody but the worker's account can have put anything in it (the parents' modes); the worker puts nothing in it; it was seen empty at the moment of use; an empty directory has no hard link to anything; and the tool does not follow a symbolic link that leaves the workspace (read). What the job writes there lands on the host's disk and is the job's own: §7 deletes it without following links, without reading or running any of it.
-
-*What it does give the job*: the folder's absolute path (it is mounted under the same path, so the job learns the account's name), and room on the host's disk without a bound of the worker's making. Both go away if P-SBX-20 shows a sandbox made with no folder can be kept detached; the contract then drops the folder.
-
-**Step 2 — make.**
+**Step 1 — no folder (the default, after P-SBX-20 was reported).** `sbx run -d` with no path mounts the current folder read-write (reported, first round), and is never run that way. `sbx create` with no path shares no folder at all — the only shared mount is `/etc/resolv.conf`, virtiofs, read-only — and the sandbox, started with `run -d --name`, was still up after two idle minutes (reported, second round). So:
 
 ```text
-<sbxPath> run -d --no-input --no-progress --name rm-<mark>-<runner id>
-          --cpus <n> --memory <m>m --page-size 4k --skills=off --pull never
-          --template running-man/runner:<…> shell <ws>
+<sbxPath> create --no-input --no-progress --name rm-<mark>-<runner id>
+          --cpus <n> --memory <g>g --skills=off --page-size 4k
+          [--pull never --template running-man-runner:<x.y.z>] shell
+<sbxPath> run -d --name rm-<mark>-<runner id>
 ```
 
-with the child's working directory also `<ws>`. No `-e`, no `--env-file`, no `--mount`, no `--volume`, no `--publish`, no `--kit`, no `--clone`, no second path. Reported for the stock image: about 1.85 s.
+both with the child's working directory the worker's own `engine-sbx/` (mode `0700`, the account's, holding nothing of a job's). No `-e`, no `--env-file`, no `--mount`, no `--volume`, no `--publish`, no `--kit`, no `--clone`, no path. Reported: about 1.85 s from the stock image, about 2 s from a saved template with `--pull never`. Not reported: where `--pull never --template` go on `create`, and a size that is not whole gigabytes (`<m>m`).
 
-**Step 3 — allow.** The names of §9, each `policy allow network --sandbox rm-<mark>-<runner id> <name>`. The worker **may** set rules scoped to a sandbox it made: they are not settings of the installation, they exist only for that sandbox, and the tool removes them with it (read; reported gone in P-SBX-17). It never sets a rule without `--sandbox`, never the preset, never a setting.
+**Step 2 — what is really shared, read from inside.** Before anything is allowed or fetched: `/proc/mounts` of the new sandbox, by the fixed script. Every mount of a kind that reaches outside the machine (`virtiofs`, `9p`, `nfs*`, `cifs`, `smb*`, `vboxsf`, `fuse*`) other than `/etc/resolv.conf` — which must be read-only — fails the launch; so does a list that cannot be read to its end. The report is not taken on trust for any sandbox a job will run in.
+
+**The switch `folder: "empty"` (`engine sbx enable --empty-folder`)**, the variant built before P-SBX-20 was reported: `run -d --no-input --no-progress --name … --cpus … --memory … --page-size 4k --skills=off [--pull never --template …] shell <ws>` with the working directory `<ws>`, where `<ws>` is `<state>/engine-sbx/<runner id>/ws`: `<runner id>/` and `ws/` each made with an exclusive `mkdir`, mode `0700`, never adopted; checked immediately before use to be a directory and not a link, the account's, `0700`, empty, under parents nobody else can write. The worker writes nothing into it and reads nothing from it. The mount check then allows that one path as well.
+
+**Step 3 — allow.** The names and patterns of §9, each `policy allow network --sandbox rm-<mark>-<runner id> <name>`. Without a template the runner is fetched first, while only `github.com` and `release-assets.githubusercontent.com` are allowed; the second is then **taken away again and seen to be gone** (below) before the rest of the list is applied. The worker **may** set rules scoped to a sandbox it made: they are not settings of the installation, they exist only for that sandbox, and the tool removes them with it (read; reported gone in P-SBX-17). It never sets a rule without `--sandbox`, never the preset, never a setting.
+
+**Taking a rule away.** `policy rm network --sandbox <name> <target> --force`, then `policy check network --sandbox <name> <target> --json`. Without `--force`, and without a terminal, the tool **keeps the rule** (reported, P-SBX-23); and `policy check` exits 0 whatever the answer (reported, P-SBX-21). So `--force` is always given, nothing is read from either exit status, and a rule counts as removed only when `policy check` printed `"allowed": false`. Anything else — another shape, no output, the form refused — is "not seen to be gone": the launch fails before anything is registered and the sandbox is removed. (The argument order of both commands with `--sandbox` is assumed, not reported: acceptance row S-23.)
 
 Steps 1–3 are the method's `ready` (before the claim): a sandbox that cannot be made costs no registration at GitHub. At about two seconds they fit any launch ticket; no longer ticket is asked for.
 
@@ -121,7 +119,7 @@ unset GH_TOKEN GITHUB_TOKEN SSH_AUTH_SOCK; export DOTNET_SYSTEM_GLOBALIZATION_IN
 ## 7. Remove
 
 1. `rm --force rm-<mark>-<runner id>` — by the exact name of an instance that is ours ([launch-method.md](./launch-method.md) §3). Reported: about 0.3 s; the scoped rules go with it.
-2. Then the folder: `<state>/engine-sbx/<runner id>` removed recursively, entry by entry, never following a symbolic link, never crossing onto another filesystem, and only if its real path is inside `engine-sbx/`. **Only once the sandbox was seen to be gone** (`ls --json` read, and the name absent): a sandbox that may be alive can change the folder under the delete, so after a removal that failed, or a list that cannot be read, the folder is left for a later sweep.
+2. Then the folder, where the host is set to give one (`folder: "empty"`; by default there is none): `<state>/engine-sbx/<runner id>` removed recursively, entry by entry, never following a symbolic link, never crossing onto another filesystem, and only if its real path is inside `engine-sbx/`. **Only once the sandbox was seen to be gone** (`ls --json` read, and the name absent): a sandbox that may be alive can change the folder under the delete, so after a removal that failed, or a list that cannot be read, the folder is left for a later sweep.
 
 Never `rm --all`, `prune`, `reset`, `policy reset`: each acts on things the worker did not make.
 
@@ -129,7 +127,7 @@ Never `rm --all`, `prune`, `reset`, `policy reset`: each acts on things the work
 
 **Sweep**: `ls --json`; for each name with this host's mark: ours and over → §7; ours and serving → kept, reported; the mark but no record, and older than ten minutes → removed and reported as a leftover; no mark → not ours. Then every directory under `engine-sbx/` with no sandbox of its name → removed as in §7.
 
-**Probes**: two sandboxes `rm-<mark>-probe-<stamp>-a|b`, made as §5 steps 1–2 with their own empty folders, measured as [launch-method.md](./launch-method.md) §5 says — **by data, never by connecting** — and removed. Inside each, additionally: `printenv SSH_AUTH_SOCK` empty and no socket file found (`find / -xdev -type s`, minus the tool's own, listed from P-SBX-18) → else held, `host_agent_reachable`; `/proc/mounts` (the image has no `mount`, reported) holds no shared folder but `ws` and `/etc/resolv.conf` → else held, `host_path_mounted`.
+**Probes**: two sandboxes `rm-<mark>-probe-<stamp>-a|b`, made as §5 step 1 (no folder; with the switch, their own empty folders), measured as [launch-method.md](./launch-method.md) §5 says — **by data, never by connecting** — and removed. Inside each, additionally: `printenv SSH_AUTH_SOCK` empty and no socket file found (`find / -xdev -type s`, minus the tool's own, listed from P-SBX-18) → else held, `host_agent_reachable`; `/proc/mounts` (the image has no `mount`, reported) holds no shared folder but `ws` and `/etc/resolv.conf` → else held, `host_path_mounted`.
 
 ## 9. The allow list
 
@@ -141,19 +139,19 @@ What a job was reported to need, turned into the default list, per sandbox:
 | `api.github.com` | the API, most actions | GitHub's list (not seen needed by the proof's job) |
 | `codeload.github.com` | downloading actions | GitHub's list (the proof's job used none) |
 | `*.actions.githubusercontent.com` | covers the reported `broker`, `run`, `token`, `results-receiver`, `pipelinesghubeus24`, `run-actions-2-azure-eastus`, and whichever region comes next | reported names; one-level wildcard form read in the rule syntax; ◇ P-SBX-21 that it matches |
-| `release-assets.githubusercontent.com` | tool caches of `setup-*` actions | reported; GitHub's list |
-| `productionresultssa0.blob.core.windows.net` … `productionresultssa19.blob.core.windows.net` (20 names) | job logs, summaries, artifacts, caches | reported: number 4 was seen; 0–19 were allowed |
+| `productionresultssa*.blob.core.windows.net` | job logs, summaries, artifacts, caches: covers the reported `productionresultssa0` … `19` | reported names; the pattern reported accepted and matching (P-SBX-21) |
 
-25 names. Not on it: `objects.githubusercontent.com` (only the runner's download, which the template did once).
+**As built, after P-SBX-21 was reported: three names and two patterns.** A `*` stands for one label, or part of one, and never for a dot (reported: `a.b.actions…` is refused). Every name of the first round's list is one label under `actions.githubusercontent.com` or one label under `blob.core.windows.net`, so none needs writing out beside the patterns; a two-label name, if GitHub ever uses one, would be blocked and shown by `engine blocked`. `--wildcards none` writes the 26 reported names out instead (29 entries), `--wildcards actions` only the storage names (24).
+
+**Not on it**: `objects.githubusercontent.com`; and `release-assets.githubusercontent.com` — GitHub lists it for the tool caches of `setup-*` actions, and it is where the runner's archive comes from. With a template no sandbox is ever allowed it; without one it is allowed for the download and taken away again (§5). An operator whose jobs need it adds it: `engine allow release-assets.githubusercontent.com`.
 
 **Keeping it from going stale.** The numbered storage hosts and regional hosts are GitHub's to change.
 
 - The list is a constant of the worker release, versioned with it; `engine allow <name>` adds to it on the machine; `engine allow --list` shows both parts.
-- **After every job, before the sandbox is removed, the worker reads that sandbox's own blocked connections** (`policy log <name> --type network --json`, read from the CLI reference; ◇ its fields are fixed by P-SBX-21) and keeps, on the machine, the distinct names and counts of the last 20 jobs.
+- **After every job, before the sandbox is removed, the worker reads that sandbox's own blocked connections** (`policy log <name> --json`: an object whose `blocked` lists entries with `host` — with its port — `rule`, `reason`, `count`; reported, P-SBX-21. Any other shape, or no output, is "could not be read", never "nothing was blocked") and keeps, on the machine, the distinct names and counts of the last 20 jobs.
 - A blocked name that fits `productionresultssa<digits>.blob.core.windows.net` or `*.actions.githubusercontent.com` is reported to the server as a **kind** and a count — never as free text a job could choose: `egress_blocked = log_storage:<n>` or `actions_service:<n>`. Anything else is counted as `other:<n>`.
 - **What the user sees**: a job that passes **with no log at GitHub** (reported: blocked log storage loses the log, and the job still passes). On the dashboard, on the host's engine offering: "Outgoing: 1 connection to GitHub's log storage was blocked in the last job. Its log may be missing. On the host: `running-man-worker engine blocked`." That command lists the names and prints the `engine allow` line for each that fits GitHub's patterns.
 - The owner may instead choose the wide form GitHub itself documents, `*.blob.core.windows.net` (decision D16): nothing goes stale, and a job can then send data to any storage account of that cloud, its own included.
-- ◇ If P-SBX-21 shows `productionresultssa*.blob.core.windows.net` is accepted, the twenty names become that one.
 
 The worker never adds `localhost` (except the one control rule of [launch-method.md](./launch-method.md) §5.2, for one port, on a probe sandbox), an address in a private range, or `*`.
 
@@ -161,11 +159,11 @@ The guide says, in these words: names are matched as the connection claims them;
 
 ## 10. What the worker never does with `sbx`
 
-Sign in or out; change a setting, the preset or a rule that is not scoped to its own sandbox; store or read a credential (`secret set`, values); publish a port; mount anything but the empty folder; use `--cloud`; touch a sandbox, template or folder it did not make; restart the daemon (it may start it once if stopped).
+Sign in or out; change a setting, the preset or a rule that is not scoped to its own sandbox; store or read a credential (`secret set`, values); publish a port; mount anything (by a switch: one empty folder of its own making); use `--cloud`; touch a sandbox, template or folder it did not make; start, stop or restart the daemon; take a rule away without `--force`, or take one for gone without asking afterwards.
 
 ## 11. Measured for the offering
 
-`tool = sbx <version>`, `uname`, `runner_elf`, `page_size`, `inner_engine`, `engine_is_hosts`, `host_mounts`, `host_agent = not_reachable | reachable`, `own_kernel = by_method` on a Mac, the `sep.*` findings by data, `egress`, `egress_names = 25`, `egress_blocked` (kinds and counts), `cpus`, `memory_mb`, `survives_worker` (◇ `yes` only once a real job has been seen to outlive a real worker restart; until then `not_measured`).
+`tool = sbx <version>`, `uname`, `runner_elf`, `page_size`, `inner_engine`, `engine_is_hosts`, `host_mounts`, `host_agent = not_reachable | reachable`, `own_kernel = by_method` on a Mac, the `sep.*` findings by data, `egress`, `egress_names` (5 by default: three names and two patterns, plus the owner's own), `egress_blocked` (kinds and counts), `cpus`, `memory_mb`, `survives_worker` (◇ `yes` only once a real job has been seen to outlive a real worker restart; until then `not_measured`).
 
 ## 12. Sizes, as reported, for the guide
 

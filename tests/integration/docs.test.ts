@@ -7,9 +7,9 @@ import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { labelsOf, LINUX_ARM64, LINUX_ARM64_SBX } from "../../shared/offerings";
 import { ENGINE_HOLDS } from "../../shared/reasons";
-import { LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
+import { DEFAULT_RUNNER_VERSION, LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
 import { PROBE_MAX_AGE_MS } from "../../worker/methods/sbx";
-import { SCRIPTS } from "../../worker/methods/sbx-env";
+import { SBX_UNSET, SCRIPTS } from "../../worker/methods/sbx-env";
 import { ENGINE_USAGE } from "../../worker/engine-cli";
 
 const ROOT = join(import.meta.dir, "..", "..");
@@ -294,6 +294,64 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect(text).toContain("less than fifteen minutes");
     expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(29);
     expect(releaseAllowList({ wildcards: "all", template: null })).toHaveLength(5);
+  });
+});
+
+describe("what the operator reported from the Mac is recorded as reported, and the documents say what the build does with it", () => {
+  const proof = read("specs/013-engine-runners/evidence/proof-sbx-mac.md");
+  const acceptance = read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md");
+  const guide = flat(read("docs/engine-runners.md"));
+  const security = read("SECURITY.md");
+
+  test("rows P-SBX-18 to 23 read \"reported, not verified by us\"; 14 stays pending and 16 blocked; nothing reads as verified", () => {
+    const row = (id: string) => proof.split("\n").find((line) => line.startsWith(`| ${id} |`))!;
+    for (const id of ["P-SBX-18", "P-SBX-19", "P-SBX-20", "P-SBX-21", "P-SBX-22", "P-SBX-23"]) {
+      expect([id, row(id).trimEnd().endsWith("**REPORTED by the operator; not verified by us.** |"), row(id).includes("LIVE VALIDATION PENDING")]).toEqual([id, true, false]);
+    }
+    expect(row("P-SBX-14")).toContain("**LIVE VALIDATION PENDING**");
+    expect(row("P-SBX-16")).toContain("BLOCKED");
+    expect(proof).toMatch(/^> \*\*Summary: RUN ON 2026-12-29, AS REPORTED BY THE OPERATOR; NOT VERIFIED BY US\.\*\*/m);
+    const reported = proof.slice(proof.indexOf("### Reported for P-SBX-18 to P-SBX-23"), proof.indexOf("Additional change these rows make"));
+    expect(reported).toContain("**REPORTED by the operator; not verified by us.**");
+    // What the report said it did NOT show is kept.
+    expect(reported).toContain("never seen working");
+    expect(reported).toContain("is **not** recorded");
+    expect(reported).toContain("without it the rule STAYS");
+    // Placeholders only: no account, no repository, nothing token-shaped.
+    expect(reported).not.toMatch(/gh[opsu]_[A-Za-z0-9]{4,}|github\.com\/[a-z0-9-]+\/[a-z0-9-]+\/actions/i);
+  });
+
+  test("every assumed shape says whether it was reported or is still unseen, and stays pending either way", () => {
+    const section = acceptance.slice(acceptance.indexOf("## 0. Shapes the build assumes"), acceptance.indexOf("\n## 1. "));
+    const rows = section.split("\n").filter((line) => /^\| S-\d+ \|/.test(line));
+    expect(rows.length).toBeGreaterThanOrEqual(24);
+    for (const row of rows) {
+      const cells = row.split(/(?<!\\) \| /);
+      expect([cells[0], /^(Reported by the operator \(|Partly reported \(|Still unseen)/.test(cells[4] ?? ""), /not verified by us|still unseen|Still unseen|was not said/.test(cells[4] ?? "")]).toEqual([cells[0], true, true]);
+    }
+    for (const named of ["--force", "policy check network --sandbox", "`allowed`", "requires_restart", "SBX_SSH_AGENT_SOCK", "env_only_count", "`blocked`", "sandbox-kit-assembled", "template save", "sbx stop", "403"]) {
+      expect([named, section.includes(named)]).toEqual([named, true]);
+    }
+    expect(section).toContain("every row stays pending until it is run here");
+  });
+
+  test("the guide and the security page say the same as the code: the list, the template, the folder, --force, and what is unproven", () => {
+    expect(releaseAllowList({ wildcards: "all", template: null })).toEqual(["github.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", "productionresultssa*.blob.core.windows.net"]);
+    for (const entry of releaseAllowList({ wildcards: "all", template: null })) expect(read("docs/engine-runners.md")).toContain(`\n${entry}\n`);
+    expect(guide).toContain("running-man-worker engine sbx template");
+    expect(guide).toContain(`another version than ${DEFAULT_RUNNER_VERSION}`);
+    expect(guide).toContain("**The digest is always yours to give**");
+    expect(guide).toContain("made with **no folder of the Mac's**");
+    expect(guide).toContain("is removed with `--force`");
+    expect(guide).toContain("is not known to be a second line of defence");
+    expect(guide).toContain("cannot tell the two kinds apart");
+    expect(security).toContain("Every removal carries `--force`");
+    expect(security).toContain("is necessary and is not proof");
+    expect(security).toContain("is **unproven**");
+    expect(security).toContain("the two cannot be told apart yet");
+    expect(SCRIPTS.launcher.script).toContain("unset GH_TOKEN GITHUB_TOKEN SSH_AUTH_SOCK");
+    expect(SBX_UNSET).toEqual(["SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "DOCKER_*", "SBX_*"]);
+    for (const line of ENGINE_USAGE.split("\n")) if (line.includes("engine sbx template")) expect(line).toBe("  running-man-worker engine sbx template [--remove]");
   });
 });
 

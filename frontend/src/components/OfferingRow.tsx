@@ -76,7 +76,7 @@ function EngineOffering({ host, offering, engine }: { host: HostView; offering: 
   const blocked = engine.egressBlocked ? blockedSentence(engine.egressBlocked) : null
   const outgoing =
     engine.egress === 'limited'
-      ? `limited to ${engine.egressNames ?? 'the'} allowed names`
+      ? `limited to ${engine.egressNames ?? 'the'} allowed names and patterns`
       : engine.egress === 'not_limited'
         ? 'not limited: a job can connect anywhere'
         : 'not measured'
