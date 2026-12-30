@@ -100,6 +100,21 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.11.0
+
+Pull the new image and start it; there is no migration, and going back is
+starting the earlier version on the same data. Workers need no update.
+**This upgrade changes the image runners are started from.** If no image was
+ever named in **Settings → Runner image**, every host moves from GitHub's
+runner image to Running Man's [runner image](../runner-image.md), which is
+GitHub's plus `python3-venv` and `zstd`; an image you named stays. After the
+server restarts each host is asked to check the new image and pulls it (about
+466 MB for its architecture, much less where it already has GitHub's image of
+the same runner version); it starts nothing new until that check has passed,
+and running jobs finish on the image they started with. To keep GitHub's image
+as it is, name it by version in Settings while drained:
+`ghcr.io/actions/actions-runner:2.339.1`.
+
 ### Upgrading to 0.10.1
 
 Pull the new image and start it; there is no migration, and going back is

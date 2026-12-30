@@ -89,6 +89,24 @@ describe('what each runner is given', () => {
     expect(row()).toHaveTextContent(text)
   })
 
+  it.each([
+    [{ cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true, cpuHints: true }, '4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes · CPU hints: on (4)'],
+    [{ cpus: 2, memoryBytes: null, pidsLimit: 4096, hardened: true, cpuHints: false }, '2 CPUs, no memory limit, 4096 processes; hardened: yes · CPU hints: off'],
+  ])('says whether a runner with a CPU limit is given the CPU hints, as the worker reported it', (perRunner, text) => {
+    show(snapshot({ hosts: [hostView({ perRunner })] }))
+    expect(row()).toHaveTextContent(text)
+  })
+
+  it.each([
+    // A worker from before there were hints reports a CPU limit and nothing more: it gives none, and none is claimed.
+    { cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true },
+    // No CPU limit: there is nothing to hint at.
+    { cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: true },
+  ])('says nothing of CPU hints where the worker did not', (perRunner) => {
+    show(snapshot({ hosts: [hostView({ perRunner })] }))
+    expect(row()).not.toHaveTextContent('CPU hints')
+  })
+
   it('says when an older worker did not report it', () => {
     show(snapshot({ hosts: [hostView({ perRunner: null, ...worker('0.5.0') })] }))
     expect(row()).toHaveTextContent('not reported by the worker (one before 0.5.1 never does)')

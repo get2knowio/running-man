@@ -11,6 +11,8 @@ import { isolationNotMeasured, isolationNotice, isolationSentences, type Isolati
 import {
   capacityNote,
   capacityRefusal,
+  cpuHintEnvironment,
+  cpuHintsText,
   DEFAULT_PIDS_LIMIT,
   describeRunnerLimits,
   isCpuCount,
@@ -20,6 +22,7 @@ import {
   MAX_PIDS_LIMIT,
   MIN_PIDS_LIMIT,
   parseMemory,
+  withCpuHints,
   type EngineCapacity,
   type RunnerLimits,
 } from "../shared/resources";
@@ -161,6 +164,7 @@ const USAGE = `Usage:
   running-man-worker limit [<1-8>]
 ${ENGINE_USAGE}
   running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]
+  running-man-worker resources --cpu-hints on|off
   running-man-worker resources --clear
   running-man-worker hardening [on|off]
   running-man-worker service install|uninstall|start|stop|status
@@ -364,7 +368,7 @@ async function check(io: Io, measured: Measured, imageRef: string, asJson: boole
     const offerings = offered === null ? {} : { offerings: offered.map((offering) => offeringKey(offering)) };
     io.out(
       JSON.stringify(
-        { ...facts, ...(isolation ? { isolation } : {}), ...offerings, imageUser, perRunner: stored.problem ? null : stored.limits, limitsRefusal, ...(engineRunners ? { engineRunners: engineRunners.json } : {}) },
+        { ...facts, ...(isolation ? { isolation } : {}), ...offerings, imageUser, perRunner: stored.problem ? null : withCpuHints(stored.limits), limitsRefusal, ...(engineRunners ? { engineRunners: engineRunners.json } : {}) },
         null,
         2
       )
@@ -385,6 +389,8 @@ async function check(io: Io, measured: Measured, imageRef: string, asJson: boole
       } else io.out(`INFO  Image user: ${imageUser} (not root)`);
     }
     io.out(limitsRefusal ? `FAIL  Per-runner limits: ${limitsRefusal}` : `INFO  ${describeRunnerLimits(stored.limits)}`);
+    const hinted = stored.problem ? null : cpuHintsText(withCpuHints(stored.limits));
+    if (hinted) io.out(`INFO  ${hinted}`);
     if (fit?.unasked) io.out(`Note: ${UNASKED}`);
     if (!limitsRefusal && !stored.limits.hardened) io.out(`Note: ${HARDENING_OFF}`);
     if (fit?.note && !limitsRefusal) io.out(`Note: ${fit.note}`);
@@ -736,14 +742,34 @@ async function showResources(io: Io): Promise<boolean> {
     return false;
   }
   io.out(describeRunnerLimits(stored.limits));
+  const hints = cpuHintLine(stored.limits);
+  if (hints) io.out(hints);
   if (!stored.limits.hardened) io.out(HARDENING_OFF);
   return true;
 }
 
-async function resources(io: Io, given: { cpus?: string; memory?: string; pids?: string; clear: boolean }): Promise<number> {
-  const setting = given.cpus !== undefined || given.memory !== undefined || given.pids !== undefined;
+/**
+ * What a runner's environment is given because of its CPU limit, as one line; null where there is no CPU
+ * limit to speak of. Names and a number only: nothing of a job.
+ */
+function cpuHintLine(limits: RunnerLimits): string | null {
+  const said = cpuHintsText(withCpuHints(limits));
+  if (said === null) return limits.cpuHints === false ? "CPU hints: off. There is no CPU limit, so there would be nothing to hint at." : null;
+  const given = cpuHintEnvironment(limits);
+  return given.length === 0
+    ? `${said}. Tools that count the system's CPUs see the container engine's, not the runner's. Turn them on with \`running-man-worker resources --cpu-hints on\`.`
+    : `${said}. Each runner's environment is given ${given.map(([name, value]) => `${name}=${value}`).join(" ")}; a job's own \`env:\` wins. Turn them off with \`running-man-worker resources --cpu-hints off\`.`;
+}
+
+async function resources(io: Io, given: { cpus?: string; memory?: string; pids?: string; cpuHints?: string; clear: boolean }): Promise<number> {
+  const limiting = given.cpus !== undefined || given.memory !== undefined || given.pids !== undefined;
+  const setting = limiting || given.cpuHints !== undefined;
   if (given.clear && setting) {
-    io.err("`--clear` removes the limits; it does not go with `--cpus`, `--memory` or `--pids`. Nothing was changed.");
+    io.err("`--clear` removes the limits; it does not go with `--cpus`, `--memory`, `--pids` or `--cpu-hints`. Nothing was changed.");
+    return EXIT.refused;
+  }
+  if (given.cpuHints !== undefined && given.cpuHints !== "on" && given.cpuHints !== "off") {
+    io.err("`--cpu-hints` is `on` or `off`. Nothing was changed.");
     return EXIT.refused;
   }
   const stored = await readResources(io.home);
@@ -779,14 +805,18 @@ async function resources(io: Io, given: { cpus?: string; memory?: string; pids?:
     }
     next.pidsLimit = pids;
   }
-  const slots = (await readLimit(io.home)).maxRunners;
-  const fit = await limitsVerdict(io, next, slots);
+  // Kept by `--clear`, as hardening is: it is not a limit, and what the owner turned off stays off.
+  if (given.cpuHints !== undefined) next.cpuHints = given.cpuHints === "on";
+  // Turning hints on or off asks nothing more of the engine: only a limit that was changed is measured against it.
+  const fit = limiting || given.clear ? await limitsVerdict(io, next, (await readLimit(io.home)).maxRunners) : { refusal: null, note: null, unasked: false };
   if (fit.refusal) {
     io.err(`${fit.refusal} Nothing was changed.`);
     return EXIT.refused;
   }
   await writeResources(io.home, next);
   io.out(describeRunnerLimits(next));
+  const hints = cpuHintLine(next);
+  if (hints) io.out(hints);
   io.out("It applies to runners started from now on; those already running keep what they were started with.");
   if (fit.unasked) io.err(`Note: ${UNASKED}`);
   if (fit.note) io.err(`Note: ${fit.note}`);
@@ -820,6 +850,8 @@ async function localState(io: Io, noun: MachineNoun): Promise<void> {
   for (const kind of kindsOf(io)) for (const line of await kind.status(io)) io.out(line);
   const stored = await readResources(io.home);
   io.out(stored.problem ? `Per runner: unknown (${stored.problem})` : describeRunnerLimits(stored.limits));
+  const hints = stored.problem ? null : cpuHintsText(withCpuHints(stored.limits));
+  if (hints) io.out(hints);
   const isolation = await loadLastIsolation(io.home);
   io.out(
     isolation
@@ -919,6 +951,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         memory: { type: "string" },
         pids: { type: "string" },
         clear: { type: "boolean" },
+        "cpu-hints": { type: "string" },
         // The host lifecycle (009).
         account: { type: "string" },
         max: { type: "string" },
@@ -1098,7 +1131,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
       // and on Linux: neither command asks the machine or its engine which it is.
       case "resources":
         if (positionals.length > 1) break;
-        return await resources(io, { cpus: values.cpus, memory: values.memory, pids: values.pids, clear: values.clear ?? false });
+        return await resources(io, { cpus: values.cpus, memory: values.memory, pids: values.pids, cpuHints: values["cpu-hints"], clear: values.clear ?? false });
       case "hardening":
         if (positionals.length > 2) break;
         return await hardening(io, argument);

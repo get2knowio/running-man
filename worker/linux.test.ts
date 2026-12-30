@@ -156,12 +156,14 @@ describe.each(["x64", "arm64"] as Array<"x64" | "arm64">)("what each runner is g
     expect(tails).toEqual(
       ["0-3", "4-7"].map((cpuset) => [
         "--pids-limit", "512", "--cpus", "4", "--cpuset-cpus", cpuset, "--memory", "8589934592", "--memory-swap", "8589934592",
-        "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", imageId, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
+        "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "-e", "PYTEST_XDIST_AUTO_NUM_WORKERS", imageId, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
       ])
     );
+    // The number each hint carries is in the child's environment, beside the launch secret, and nowhere else.
+    for (const run of machine.runnerRuns) expect(run.env).toMatchObject({ PYTEST_XDIST_AUTO_NUM_WORKERS: "4" });
     for (const run of machine.runnerRuns) expect(run.argv[run.argv.indexOf("--platform") + 1]).toBe(platform);
     expect(machine.runnerRuns.map((run) => run.argv.find((argument) => argument.startsWith("running-man.slot=")))).toEqual(["running-man.slot=0", "running-man.slot=1"]);
-    expect((await view(h)).host!.perRunner).toEqual({ cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 512, hardened: false });
+    expect((await view(h)).host!.perRunner).toEqual({ cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 512, hardened: false, cpuHints: true });
     c.stop.abort();
     expect(await done).toBe(EXIT.ok);
   });
@@ -208,6 +210,7 @@ describe("a Linux host, where it differs from a Mac", () => {
     expect(await main(["resources"], c.io)).toBe(EXIT.ok);
     expect(c.out).toEqual([
       "Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no",
+      "CPU hints: on (2). Each runner's environment is given PYTEST_XDIST_AUTO_NUM_WORKERS=2; a job's own `env:` wins. Turn them off with `running-man-worker resources --cpu-hints off`.",
       "Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.",
       `Stored in: ${stored}`,
     ]);
@@ -229,15 +232,17 @@ describe("a Linux host, where it differs from a Mac", () => {
     expect(await main(["resources", "--cpus", "4"], c.io)).toBe(EXIT.ok);
     c.out.length = 0;
     expect(await main(["check"], c.io)).toBe(EXIT.ok);
-    expect(c.out.slice(-4)).toEqual([
+    expect(c.out.slice(-5)).toEqual([
       "INFO  Image user: runner (not root)",
       "INFO  Per runner: 4 CPUs, no memory limit, 4096 processes; hardened: yes",
+      "INFO  CPU hints: on (4)",
       "Offers: linux/x64/docker-container",
       "Ready: this host can run a native linux/amd64 runner.",
     ]);
     c.out.length = 0;
     expect(await main(["status"], c.io)).toBe(EXIT.ok);
     expect(c.out).toContain("Per runner: 4 CPUs, no memory limit, 4096 processes; hardened: yes");
+    expect(c.out[c.out.indexOf("Per runner: 4 CPUs, no memory limit, 4096 processes; hardened: yes") + 1]).toBe("CPU hints: on (4)");
     // An engine with fewer CPUs than one runner is given fails the check, and the host is told why.
     machine.engine.NCPU = 2;
     c.out.length = 0;
