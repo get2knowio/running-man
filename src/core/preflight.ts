@@ -2,7 +2,7 @@
  * The early native check of one offering: measured on the host, judged here for that offering's
  * architecture (004 research R10; 008 FR-019). Never a substitute for a launch's own.
  */
-import { CHECK_RESEND_MS, classify } from "../../shared/recovery";
+import { CHECK_RESEND_MS, classify, HELD_CHECK_RESEND_MS } from "../../shared/recovery";
 import type { ChecksRequest } from "../../shared/protocol";
 import { parseIsolation } from "../../shared/isolation";
 import { parseFacts } from "../../shared/verification";
@@ -45,6 +45,8 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
   const reason = verdict.reasons[0];
   let again: number | null = null;
   if (reason && isImageUnread(reason) && offered) again = noteUnreadImage(core, host.id, offering, reason, facts.image.id);
+  // A held kind is measured again by itself, seldom: its check may make and remove test machines.
+  else if (reason && reason.code === "offering_held") again = now + HELD_CHECK_RESEND_MS;
   else if (reason && classify(reason.code) === "transient") again = now + CHECK_RESEND_MS;
   // The latest check of each other offering is kept beside this one; of what the host has never offered, nothing is.
   const also = { ...(host.lastCheck?.also ?? {}) };

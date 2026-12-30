@@ -25,6 +25,12 @@ import type { StoredResources } from "./resources";
 
 /** One thing the machine offers, as a method measured it. The loop adds how long ago. */
 export type Offered = Omit<OfferingReport, "measuredAgoMs">;
+/**
+ * An offering may be reported **held** (013, S3): present, with what was measured of it, and a reason nothing is
+ * started for it. It goes in `evidence` — `hold` (a code), `hold_detail` (what was seen) and the measurements
+ * (shared/separation.ts) — so that the operator sees the kind and why it serves nothing, instead of no kind at all.
+ * The server refuses to start a held offering, and judges the same measurements again at every check and claim.
+ */
 
 /**
  * Something a method started for a runner, as it is there now: a container, a virtual machine. The wire
@@ -154,6 +160,15 @@ export interface MethodContext {
   resources: () => Promise<StoredResources>;
   /** A runner image this worker verified for use, by id. */
   onImage?: (imageId: string) => void | Promise<void>;
+  /** The account's home, under which the worker keeps its state: for a method that keeps files of its own there (013). */
+  home?: string;
+  /** The pairing this worker speaks for: a method marks what it makes with it, also what is not a runner's (a probe). */
+  hostId?: string;
+  /**
+   * The machine owner's maximum for one kind of runner alone (`limit --offering`); null where none is set. A kind
+   * that must be asked for before it serves anything reports 0 until one is, and refuses in `place` at its own maximum.
+   */
+  offeringMax?: (offering: string) => Promise<number | null>;
 }
 
 export type MethodFactory = (context: MethodContext) => LaunchMethod;

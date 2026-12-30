@@ -1,0 +1,396 @@
+/**
+ * Engine runners in the real run loop (013, increment B): the worker's own container method beside
+ * `sbx-sandbox`, against an in-process server, the fake GitHub and a scripted `sbx` (worker/testing-sbx.ts).
+ * Nothing here is a real sandbox; what a Mac does is specs/013-engine-runners/evidence/acceptance-sbx-mac.md.
+ */
+import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { LINUX_ARM64, LINUX_ARM64_SBX } from "../shared/offerings";
+import { HELD_CHECK_RESEND_MS } from "../shared/recovery";
+import type { Snapshot } from "../shared/snapshot";
+import { launchGate } from "../src/core/reconcile";
+import { listSlotRunners } from "../src/db/runners";
+import { capacityPath, createHarness, selectRepo, soleHost, type Harness } from "../tests/support";
+import { LICENCE_CONSTRAINT, engineRoot } from "./engine-config";
+import { cli, pairingToken, withCode } from "./harness";
+import { journalPath } from "./journal";
+import { ENGINE_EVERY_MS } from "./loop";
+import { EXIT, main } from "./main";
+import { LAUNCHER, markOf, sandboxName } from "./methods/sbx";
+import { until } from "./testing";
+import { VERSION } from "../shared/version";
+import { makeWorkspace } from "./methods/sbx-folder";
+import { FAKE_LAN, FakeSbxMac } from "./testing-sbx";
+
+const SHA = "b".repeat(64);
+const setCapacity = (h: Harness, offering: string, body: { enabled?: boolean; target?: number }) => h.operator("PUT", capacityPath(h, soleHost(h.db)!.id, offering), body);
+
+async function paired(prepare: (mac: FakeSbxMac) => void = () => {}) {
+  const h: Harness = createHarness({ pollHoldMs: 30 });
+  await selectRepo(h);
+  const mac = new FakeSbxMac();
+  prepare(mac);
+  const c = cli(h, mac);
+  c.io.sbx = { lanAddress: () => FAKE_LAN };
+  expect(await main(["pair"], withCode(c.io, await pairingToken(h)))).toBe(EXIT.ok);
+  expect(await main(["limit", "2"], c.io)).toBe(EXIT.ok);
+  return { h, mac, c };
+}
+
+/** A Mac whose owner turned engine runners on, running the loop. */
+async function running(prepare: (mac: FakeSbxMac) => void = () => {}, max: number | null = 1) {
+  const { h, mac, c } = await paired(prepare);
+  expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-version", "2.330.0", "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
+  if (max !== null) expect(await main(["limit", "--offering", LINUX_ARM64_SBX, String(max)], c.io)).toBe(EXIT.ok);
+  const enabledOutput = c.output();
+  mac.sbxCalls.length = 0;
+  const polls: Array<Record<string, any>> = [];
+  const checks: Array<Record<string, any>> = [];
+  const events: Array<{ runnerId: string; body: Record<string, any> }> = [];
+  const bodies: string[] = [];
+  const forward = c.io.fetch!;
+  c.io.fetch = (url, init) => {
+    const path = new URL(url).pathname;
+    bodies.push(String(init.body ?? ""));
+    if (path.endsWith("/poll")) polls.push(JSON.parse(String(init.body)));
+    if (path.endsWith("/checks")) checks.push(JSON.parse(String(init.body)));
+    if (path.endsWith("/events")) events.push({ runnerId: path.split("/").at(-2)!, body: JSON.parse(String(init.body)) });
+    return forward(url, init);
+  };
+  const start = () => main(["run"], c.io);
+  const done = start();
+  const host = () => soleHost(h.db)!;
+  const view = async () => ((await h.json(h.operator("GET", "/api/state"))) as Snapshot).hosts[0]!;
+  const engineOffering = async () => (await view()).offerings.find((o) => o.offering === LINUX_ARM64_SBX)!;
+  const tick = () => h.reconciler.tick();
+  /** The next report of what the machine offers, and the server's look at it. */
+  const report = async () => {
+    const before = polls.length;
+    mac.elapse(ENGINE_EVERY_MS + 1);
+    await until(() => polls.length > before + 1);
+    await tick();
+  };
+  const online = () => {
+    for (const runner of listSlotRunners(h.db, host().id)) if (runner.state === "starting") h.github.goOnline(runner.name);
+  };
+  await until(() => host().offeringsReportedAt !== null && launchGate(h.core, host(), LINUX_ARM64) === null);
+  return {
+    h, mac, c, polls, checks, events, bodies, view, engineOffering, tick, report, online, host, enabledOutput,
+    gate: () => launchGate(h.core, host(), LINUX_ARM64_SBX),
+    finish: async () => (c.stop.abort(), done),
+  };
+}
+
+describe("013 increment B in the run loop: a Mac with containers and engine runners", () => {
+  test("held until its gates are measured true, then one job in one new sandbox, the secret on standard input only", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    // Both kinds are said; the engine kind is there from the first report, held, with the reason.
+    expect(w.polls.at(-1)!.offerings.map((o: any) => `${o.os}/${o.arch}/${o.method}`)).toEqual([LINUX_ARM64, LINUX_ARM64_SBX]);
+    expect(w.polls[0]!.offerings[1]).toMatchObject({ max: 1, evidence: { kind: "engine", hold: "separation_not_measured" } });
+    expect(w.c.output()).toContain(`This Mac offers: ${LINUX_ARM64}, ${LINUX_ARM64_SBX}.`);
+
+    // Its check is asked for and made: two test sandboxes, by data. Then the next report says what was measured.
+    await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+    const check = w.checks.find((entry) => entry.offering === LINUX_ARM64_SBX)!;
+    expect(check.verification.measured).toMatchObject({ kind: "engine", "sep.control": "reached", "sep.host": "not_reached", "sep.peer": "not_reached", "sep.lan": "not_measured" });
+    expect(check.isolation).toBeUndefined();
+    await w.report();
+    await until(() => w.gate() === null);
+    const offering = await w.engineOffering();
+    expect(offering.labels).toEqual(["self-hosted", "linux-engine", "ARM64", "sbx-sandbox", "running-man-mac-engine"]);
+    expect(offering.engine).toMatchObject({ tool: "sbx 0.57.0", hold: null, separation: { host: "not_reached", peer: "not_reached", lan: "not_measured" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 31, survivesWorker: null });
+    expect(offering.offeringMax).toBe(1);
+
+    expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
+    mac.holdSessions = true;
+    const name = () => sandboxName(markOf(w.host().id), listSlotRunners(h.db, w.host().id, LINUX_ARM64_SBX)[0]!.id);
+    await until(async () => (await w.tick(), mac.sessions.size === 1));
+    w.online();
+    await w.tick();
+    const runner = listSlotRunners(h.db, w.host().id, LINUX_ARM64_SBX)[0]!;
+    // Registered with the engine kind's labels: not `linux`, not the host's own label.
+    expect(h.github.jitCalls.at(-1)!.labels).toEqual(["self-hosted", "linux-engine", "ARM64", "sbx-sandbox", "running-man-mac-engine"]);
+    expect(runner.labels).not.toContain("linux");
+    expect(runner.labels).not.toContain("running-man-mac");
+
+    // The one-job configuration: on the session's standard input, and nowhere else at all.
+    const session = mac.sbxCalls.find((call) => call.args.includes(LAUNCHER))!;
+    const secret = session.options.stdin!.trimEnd();
+    expect(secret.length).toBeGreaterThan(10);
+    expect(session.args).toEqual(["exec", "-i", "--no-progress", name(), "/bin/bash", "-c", LAUNCHER]);
+    expect(mac.calls.map((call) => call.argv.join(" ")).join("\n")).not.toContain(secret);
+    expect(mac.calls.map((call) => JSON.stringify(call.env ?? {})).join("\n")).not.toContain(secret);
+    expect(w.c.output()).not.toContain(secret);
+    expect(w.bodies.filter((body) => body.includes(secret))).toEqual([]);
+    expect(existsSync(journalPath(w.c.io.home)) ? readFileSync(journalPath(w.c.io.home), "utf8") : "").not.toContain(secret);
+    await until(async () => (await w.engineOffering()).capacity!.actual.idle === 1);
+    expect(w.polls.at(-1)!.runners.map((entry: any) => entry.runnerId)).toContain(runner.id);
+
+    // The runner ends when its job is over. The session's 0 is reported as what it is; the sandbox and its folder go.
+    mac.endSession(name());
+    await until(() => w.events.some((event) => event.runnerId === runner.id && event.body.type === "cleanup"));
+    expect(w.events.filter((event) => event.runnerId === runner.id).map((event) => event.body.type)).toEqual(["container_started", "container_exited", "cleanup"]);
+    expect(mac.names().filter((sandbox) => sandbox.includes(runner.id))).toEqual([]);
+    expect(readdirSync(engineRoot(w.c.io.home))).not.toContain(runner.id);
+    // Never the host's engine: no docker command was run for this runner.
+    expect(mac.calls.filter((call) => call.argv[0] === "docker" && call.argv.join(" ").includes(runner.id))).toEqual([]);
+    await w.finish();
+  });
+
+  test("while SSH agent forwarding is on nothing is made or started, the dashboard says why and what to run; turned off, it opens by itself", async () => {
+    const w = await running((mac) => (mac.forwarding = "true"));
+    const { h, mac } = w;
+    await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+    await w.report();
+    expect(w.gate()).toBe("offering_held");
+    const held = await w.engineOffering();
+    expect(held.engine!.hold).toMatchObject({ code: "host_agent_forwarded", detail: "ssh.agentForwardingEnabled = true" });
+    expect(held.engine!.hold!.fix).toContain("sbx settings set ssh.agentForwardingEnabled false");
+    expect(held.engine!.hold!.fix).toContain("Running Man does not change this setting for you");
+    // The operator may ask for it; nothing starts, and the reason is the sentence they read.
+    expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
+    for (let round = 0; round < 3; round++) (h.clock.advance(1000), await w.tick());
+    expect(listSlotRunners(h.db, w.host().id, LINUX_ARM64_SBX)).toEqual([]);
+    const asked = await w.engineOffering();
+    expect(asked.capacity).toMatchObject({ status: "needs_action" });
+    expect(asked.capacity!.sentence).toContain("sbx settings set ssh.agentForwardingEnabled false");
+    // No sandbox was ever made, and the worker changed nothing of the tool.
+    expect(mac.verbs().filter((verb) => verb === "run" || verb === "exec")).toEqual([]);
+    expect(mac.sbxArgs().filter((args) => args[0] === "settings" && args[1] !== "get")).toEqual([]);
+    expect(mac.forwarding).toBe("true");
+    // The host's containers are not held by it.
+    expect(launchGate(h.core, w.host(), LINUX_ARM64)).toBeNull();
+    expect((await w.view()).reconcile.reason).toBeNull();
+
+    // The owner turns it off. The next report lifts the first hold; the check, asked again by itself, measures the rest.
+    mac.forwarding = "false";
+    mac.holdSessions = true;
+    h.clock.advance(HELD_CHECK_RESEND_MS + 1000);
+    const before = w.checks.length;
+    await w.report();
+    await until(async () => (await w.tick(), w.checks.length > before && w.checks.at(-1)!.offering === LINUX_ARM64_SBX));
+    await w.report();
+    await until(async () => (await w.tick(), mac.sessions.size === 1));
+    expect(w.gate()).toBeNull();
+    await w.finish();
+  });
+
+  test("the default maximum is 0: turned on and measured, and still nothing can be asked of it", async () => {
+    const w = await running(() => {}, null);
+    await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+    await w.report();
+    expect(w.polls.at(-1)!.offerings[1].max).toBe(0);
+    expect((await w.engineOffering()).offeringMax).toBe(0);
+    const refused = await setCapacity(w.h, LINUX_ARM64_SBX, { enabled: true, target: 1 });
+    expect(refused.status).toBe(409);
+    expect((await w.h.json(refused)).error).toBe("over_offering_maximum");
+    // The container kind has no maximum of its own, as before.
+    expect(w.polls.at(-1)!.offerings[0].max).toBeUndefined();
+    await w.finish();
+  });
+
+  test("a tool that stops answering is said as that kind being unable; the host's containers go on being started", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+    await w.report();
+    mac.lsFails = true;
+    await until(async () => (mac.elapse(1000), await w.tick(), w.polls.at(-1)!.unable !== undefined), 6000);
+    expect(w.polls.at(-1)!.unable).toEqual(["sbx-sandbox"]);
+    await until(async () => (mac.elapse(1000), await w.tick(), w.gate() === "method_unable"), 6000);
+    expect((await setCapacity(h, LINUX_ARM64, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), mac.containers.size === 1));
+    expect(launchGate(h.core, w.host(), LINUX_ARM64)).toBeNull();
+    await w.finish();
+  });
+
+  test("when the tool fails and prints the secret itself, it is in no log line, no report and no journal entry", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+    await w.report();
+    await until(() => w.gate() === null);
+    // The session is refused, and the tool's own message repeats what it was given.
+    mac.sessionExit = 125;
+    const original = mac.run.bind(mac);
+    let secret = "";
+    mac.run = async (argv, options) => {
+      if (argv.includes(LAUNCHER)) {
+        secret = options!.stdin!.trimEnd();
+        mac.sessionError = `Error: could not start with input ${secret}`;
+      }
+      return original(argv, options);
+    };
+    expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), w.events.some((event) => event.body.type === "cleanup")));
+    expect(secret.length).toBeGreaterThan(10);
+    // The sandbox was there, so it is reported as started and ended: that it never came online is GitHub's to say.
+    expect(w.events.find((event) => event.body.type === "container_exited")!.body.exitCode).toBe(125);
+    expect(w.c.output()).toContain("could not be started in its sandbox");
+    expect(JSON.stringify(w.events)).not.toContain(secret);
+    expect(w.bodies.filter((body) => body.includes(secret))).toEqual([]);
+    expect(w.c.output()).not.toContain(secret);
+    expect(existsSync(journalPath(w.c.io.home)) ? readFileSync(journalPath(w.c.io.home), "utf8") : "").not.toContain(secret);
+    for (const file of readdirSync(join(w.c.io.home, ".config", "running-man"))) {
+      const path = join(w.c.io.home, ".config", "running-man", file);
+      if (!readdirSync(join(path, ".."), { withFileTypes: true }).find((entry) => entry.name === file)!.isFile()) continue;
+      expect(readFileSync(path, "utf8")).not.toContain(secret);
+    }
+    expect(mac.calls.map((call) => call.argv.join(" ")).join("\n")).not.toContain(secret);
+    await w.finish();
+  });
+
+  test("a job across a restart of the worker: its sandbox is found by name, kept, and ended and removed when the job is over", async () => {
+    // An earlier process pairs, says what the machine offers and is checked; then it is gone.
+    const w = await running();
+    const { h, mac, c } = w;
+    await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+    await w.report();
+    await until(() => w.gate() === null);
+    const session = w.host().reconcileSession!;
+    await w.finish();
+    // What it had started before it went: an engine runner, claimed and up — by the same calls a worker makes.
+    const token = [...mac.keychain.values()][0]!;
+    expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
+    await w.tick();
+    const command = await h.json(h.worker("/poll", { workerVersion: VERSION, sessionId: session, maxRunners: 2, inventoryOk: true, runners: [], offerings: w.polls.at(-1)!.offerings }, token));
+    expect(command).toMatchObject({ command: "start", runner: { offering: LINUX_ARM64_SBX } });
+    const verification = w.checks.findLast((check) => check.offering === LINUX_ARM64_SBX)!.verification;
+    expect((await h.worker(`/runners/${command.runner.id}/claim`, { sessionId: session, launchId: command.runner.launchId, verification }, token)).status).toBe(200);
+    const name = sandboxName(markOf(w.host().id), command.runner.id);
+    await makeWorkspace(engineRoot(c.io.home), command.runner.id);
+    const sandbox = { running: true, rules: new Set<string>(), ws: null, cwd: undefined, hasRunner: true, listener: true, job: true, inner: null };
+    mac.sandboxes.set(name, sandbox);
+    expect((await h.worker(`/runners/${command.runner.id}/events`, { type: "container_started", containerId: name }, token)).status).toBe(204);
+    h.github.takeJob(command.runner.name);
+
+    // The next process finds it by its name, is told to keep it, and waits where the runner is.
+    const again = new AbortController();
+    const out: string[] = [];
+    const events: Array<Record<string, any>> = [];
+    const forward = c.io.fetch!;
+    const io = {
+      ...c.io,
+      signal: again.signal,
+      out: (line: string) => out.push(line),
+      fetch: ((url, init) => {
+        if (new URL(url).pathname.endsWith(`/runners/${command.runner.id}/events`)) events.push(JSON.parse(String(init.body)));
+        return forward(url, init);
+      }) as typeof forward,
+    };
+    mac.sbxCalls.length = 0;
+    const done = main(["run"], io);
+    await until(() => out.includes(`${command.runner.id}: Keeping the container that is already running.`));
+    await until(() => events.some((event) => event.type === "adopted" && event.containerId === name));
+    expect(mac.names()).toContain(name);
+    expect(mac.sbxArgs().filter((args) => args[0] === "rm" && args[2] === name)).toEqual([]);
+    expect(existsSync(join(engineRoot(c.io.home), command.runner.id, "ws"))).toBe(true);
+    // The job ends: no runner program is left in the sandbox. Its sandbox and its folder go, and nothing else.
+    sandbox.listener = false;
+    sandbox.job = false;
+    await until(() => events.some((event) => event.type === "cleanup" && event.containerRemoved === true));
+    expect(events.map((event) => event.type)).toEqual(["adopted", "container_exited", "cleanup"]);
+    expect(mac.names()).not.toContain(name);
+    expect(readdirSync(engineRoot(c.io.home))).not.toContain(command.runner.id);
+    again.abort();
+    await done;
+  });
+});
+
+describe("the owner's commands", () => {
+  test("`engine sbx enable` records the path, says the licence constraint, changes nothing of the tool and prints what holds it with the command to run", async () => {
+    const { mac, c } = await paired((m) => ((m.forwarding = "true"), (m.globalSecrets = [{ name: "GH_TOKEN" }])));
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath], c.io)).toBe(EXIT.ok);
+    const said = c.output();
+    expect(said).toContain(`${LICENCE_CONSTRAINT}.`);
+    expect(said).toContain(`sbx at ${mac.sbxPath}`);
+    expect(said).toContain("Held (host_agent_forwarded)");
+    expect(said).toContain("sbx settings set ssh.agentForwardingEnabled false");
+    expect(said).toContain("Maximum of this kind: 0");
+    expect(said).toContain("runs-on: [self-hosted, linux-engine, ARM64]");
+    expect(said).toContain("Running Man changes no setting of Docker Sandboxes.");
+    expect(mac.sbxArgs().every((args) => ["version", "daemon", "diagnose", "ls", "policy", "settings", "secret"].includes(args[0]!))).toBe(true);
+    expect(mac.sbxArgs().filter((args) => args[1] === "set" || args[1] === "init" || args[1] === "allow")).toEqual([]);
+    expect(JSON.parse(readFileSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"), "utf8"))).toMatchObject({ sbxPath: mac.sbxPath, cpus: 2, memoryMb: 4096, runner: null, template: null, folder: "empty", wildcards: "none", allow: [] });
+
+    // `status` and `check` say it where it is on, and `check` names each hold with its command.
+    c.out.length = 0;
+    expect(await main(["status"], c.io)).toBe(EXIT.ok);
+    expect(c.output()).toContain("Engine runners (sbx-sandbox): turned on; maximum 0");
+    c.out.length = 0;
+    await main(["check"], c.io);
+    expect(c.output()).toContain(`Engine runners (${LINUX_ARM64_SBX}): HELD — no job is given one`);
+    expect(c.output()).toContain("FAIL  SSH agent forwarding is off: true");
+    expect(c.output()).toContain("FAIL  no credential is stored for all sandboxes: 1 stored");
+    expect(c.output()).toContain("not measured (this method answers connections itself");
+    expect(mac.verbs()).not.toContain("run");
+  });
+
+  test("`check` by hand makes the test with two sandboxes and says every gate; refusals of `enable` change nothing", async () => {
+    const { mac, c } = await paired();
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-version", "2.330.0"], c.io)).toBe(EXIT.refused);
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", "/nonexistent/sbx"], c.io)).toBe(EXIT.refused);
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--memory-mb", "12"], c.io)).toBe(EXIT.refused);
+    expect(existsSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"))).toBe(false);
+    expect(mac.sbxCalls).toEqual([]);
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-version", "2.330.0", "--runner-sha256", SHA, "--cpus", "4", "--memory-mb", "8192"], c.io)).toBe(EXIT.ok);
+    c.out.length = 0;
+    await main(["check", "--json"], c.io);
+    const json = JSON.parse(c.out.join("\n"));
+    expect(json.engineRunners).toMatchObject({ offering: LINUX_ARM64_SBX, held: false, hold: null, max: 0, licence: LICENCE_CONSTRAINT, measured: { "sep.control": "reached", cpus: "4", memory_mb: "8192" } });
+    expect(mac.verbs().filter((verb) => verb === "run")).toHaveLength(2);
+    expect(mac.names()).toEqual([]);
+    c.out.length = 0;
+    await main(["check"], c.io);
+    expect(c.output()).toContain(`Engine runners (${LINUX_ARM64_SBX}): every gate measured true`);
+    expect(c.output()).toContain("PASS  data from inside does not reach this host or the neighbouring sandbox");
+  });
+
+  test("`limit --offering` sets the maximum of the one kind, beside the host maximum and without touching it", async () => {
+    const { c } = await paired();
+    const limits = () => JSON.parse(readFileSync(join(c.io.home, ".config", "running-man", "limits.json"), "utf8"));
+    expect(limits()).toEqual({ maxRunners: 2 });
+    expect(await main(["limit", "--offering", LINUX_ARM64_SBX], c.io)).toBe(EXIT.ok);
+    expect(c.output()).toContain("has no maximum of its own on this host, so none is started (0)");
+    expect(await main(["limit", "--offering", LINUX_ARM64_SBX, "3"], c.io)).toBe(EXIT.ok);
+    expect(limits()).toEqual({ maxRunners: 2, offerings: { [LINUX_ARM64_SBX]: 3 } });
+    expect(c.output()).toContain("The host maximum is 2, for every kind together");
+    for (const bad of ["9", "-1", "x", "1.5"]) expect(await main(["limit", "--offering", LINUX_ARM64_SBX, bad], c.io)).toBe(EXIT.refused);
+    expect(await main(["limit", "--offering", "nonsense", "1"], c.io)).toBe(EXIT.refused);
+    // The host maximum is changed as before, and the kind's own is kept.
+    expect(await main(["limit", "1"], c.io)).toBe(EXIT.ok);
+    expect(limits()).toEqual({ maxRunners: 1, offerings: { [LINUX_ARM64_SBX]: 3 } });
+    expect(await main(["limit", "--offering", LINUX_ARM64_SBX, "0"], c.io)).toBe(EXIT.ok);
+    expect(limits().offerings[LINUX_ARM64_SBX]).toBe(0);
+    expect(await main(["limit", "--offering", LINUX_ARM64_SBX, "--clear"], c.io)).toBe(EXIT.ok);
+    expect(limits()).toEqual({ maxRunners: 1 });
+  });
+
+  test("`engine allow` adds a name for this host's sandboxes and refuses an address, localhost and `*`; `engine blocked` says what jobs could not reach", async () => {
+    const { mac, c } = await paired();
+    expect(await main(["engine", "allow", "example.org"], c.io)).toBe(EXIT.refused);
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-version", "2.330.0", "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
+    for (const bad of ["*", "localhost", "127.0.0.1", "10.1.2.3", "192.168.0.1:80", "host.docker.internal", "UPPER case", "*.com"]) {
+      expect([bad, await main(["engine", "allow", bad], c.io)]).toEqual([bad, EXIT.refused]);
+    }
+    expect(await main(["engine", "allow", "Registry.Example.org"], c.io)).toBe(EXIT.ok);
+    c.out.length = 0;
+    expect(await main(["engine", "allow", "--list"], c.io)).toBe(EXIT.ok);
+    expect(c.output()).toContain("may connect to these 32 names");
+    expect(c.output()).toContain("  registry.example.org");
+    expect(await main(["engine", "blocked"], c.io)).toBe(EXIT.ok);
+    expect(c.output()).toContain("No connection of the last 0 job(s) here was blocked.");
+    expect(await main(["engine", "disable", "sbx"], c.io)).toBe(EXIT.ok);
+    expect(existsSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"))).toBe(false);
+  });
+
+  test("on a Linux host the commands refuse, and its worker has no such method", async () => {
+    const { FakeLinux } = await import("./testing");
+    const h = createHarness({ pollHoldMs: 30 });
+    const c = cli(h, new FakeLinux());
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", "/usr/bin/true"], c.io)).toBe(EXIT.refused);
+    expect(c.output()).toContain("for an Apple Silicon Mac");
+  });
+});

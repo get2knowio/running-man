@@ -246,7 +246,7 @@ export function assertLabelFree(db: Database, label: string, except: string | nu
   if (!isValidDeploymentLabel(label)) {
     throw new HostConflictError(
       "label_invalid",
-      "The label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm)."
+      "The label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm, linux-engine, sbx-sandbox, proxmox-vm, or anything ending in -engine)."
     );
   }
   const holder = holderOf(db, "deployment_label", label, except);

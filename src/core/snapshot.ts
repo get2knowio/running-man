@@ -11,7 +11,8 @@ import { heldBack, holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
 import { isReservedLabel, labelsOf, methodOf, usesEngine } from "../../shared/offerings";
 import { listCovers } from "../../shared/protocol";
-import { guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
+import { engineHoldText, guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
+import { engineView, type EngineView, type OfferingHold } from "../../shared/separation";
 import { ownsRegistration, looksLikeOurs } from "../../shared/reconcile";
 import { OFFLINE_WITHDRAW_MS } from "../../shared/recovery";
 import type {
@@ -56,7 +57,7 @@ import { listActiveRunners } from "../db/runners";
 import { groupMoveOf, isPrimaryTarget, isSingle, placeOfTarget, targetStatus } from "./targets";
 import { placeOf, repoName } from "./lifecycle";
 import { placeKey, type ListedRunner, type Where } from "../github/client";
-import { hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
+import { engineHold, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
 
 const RECENT_LIMIT = 20;
@@ -141,7 +142,7 @@ function reconcileView(core: Core, host: Host): HostView["reconcile"] {
   const state = host.reconcileState === "waiting_for_engine" ? "in_progress" : host.reconcileState;
   // The host's own gate first; then that of what it offers, so that a check still under way is said.
   const launchable = offeringStates(core.db, host.id).filter(isLaunchable);
-  const gate = hostGate(host) ?? launchable.map((offering) => launchGate(core, host, offering.key)).find((reason) => reason !== null) ?? null;
+  const gate = hostGate(host) ?? launchable.map((offering) => launchGate(core, host, offering.key)).find((reason) => reason !== null && reason !== "offering_held") ?? null;
   const pending = gate === "check_pending" ? launchable.find((offering) => launchGate(core, host, offering.key) === "check_pending") : undefined;
   return {
     state,
@@ -260,7 +261,15 @@ function offeringView(core: Core, host: Host, state: OfferingState, share: numbe
     offeringMax: reported.offeringMax,
     source: reported.source,
     capacity: state.known === null ? null : capacityView(core, host, state, share),
+    ...(state.known?.kind === "engine" ? { engine: engineView(reported.measured, heldView(engineHold(core.db, host, state))) } : {}),
   };
+}
+
+/** A hold of an engine offering, in words: what it is, and the command that puts it right. */
+function heldView(hold: OfferingHold | null): EngineView["hold"] {
+  if (hold === null) return null;
+  const { sentence, fix } = engineHoldText(hold.code);
+  return { code: hold.code, sentence, fix, detail: hold.detail };
 }
 
 /** What a drain has not yet had confirmed, in words (research R6). */
@@ -358,6 +367,8 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
   const refusal = core.access.refusal();
   const gate = launchGate(core, host, key);
   const outdated = gate === "worker_update_required";
+  // An engine kind the host holds: said with its own reason and the command that puts it right, never as "reconciling".
+  const held = gate === "offering_held" ? heldView(engineHold(core.db, host, state)) : null;
   const remedy = refusal ? remedyOf(core, refusal) : null;
   const action = refusal
     ? needsAction(refusal, slots, remedy!)
@@ -365,7 +376,9 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
       ? holdSentence(capacity, host)
       : outdated && capacity.enabled
         ? GATE_SENTENCES.worker_update_required
-        : null;
+        : held && capacity.enabled
+          ? `${held.sentence} ${held.fix}`
+          : null;
   let hold: CapacityView["hold"] = null;
   if (capacity.enabled && refusal) {
     hold = {
@@ -400,6 +413,8 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     } else if (code) {
       const verdict = code === "engine_unavailable" ? engineVerdict(core, host) : null;
       hold = { reason: verdict ? `${HOLDS[code]} ${verdict.message}` : HOLDS[code] };
+    } else if (held) {
+      hold = { reason: held.sentence, code: held.code, action: held.fix, detail: held.detail };
     } else if (gate) {
       hold = { reason: gateSentence(gate, key) };
     } else if (waitingOnOthers) {
@@ -420,7 +435,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
 
   // A preflight that is merely under way matters only to a pool that wants to launch.
   const reconciling =
-    gate && !outdated && gate !== "offering_unavailable" && (gate !== "check_pending" || (capacity.enabled && !action))
+    gate && !outdated && gate !== "offering_unavailable" && gate !== "offering_held" && (gate !== "check_pending" || (capacity.enabled && !action))
       ? gateSentence(gate, key)
       : null;
   const offline = host.lastSeenAt === null ? null : host.lastSeenAt + OFFLINE_WITHDRAW_MS;
@@ -479,7 +494,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     },
     agreement: agreement({
       inContact,
-      reconciled: gate === null || gate === "check_pending" || gate === "method_unable" || gate === "worker_update_required" || gate === "offering_unavailable",
+      reconciled: gate === null || gate === "check_pending" || gate === "method_unable" || gate === "offering_held" || gate === "worker_update_required" || gate === "offering_unavailable",
       desiredChangedAt: capacity.updatedAt,
       inventoryAt: host.inventoryReportedAt,
       containers,

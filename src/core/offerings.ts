@@ -4,10 +4,11 @@
  */
 import type { Database } from "bun:sqlite";
 import { allocate, DEFAULT_SLOTS, effectiveCapacity, type OfferingDemand } from "../../shared/capacity";
-import { knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
-import { evaluateNative, type Facts, type Verdict } from "../../shared/verification";
+import { engineHostLabel, isEngineKind, knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
+import { holdOf, type OfferingHold } from "../../shared/separation";
+import { evaluateEngineKind, evaluateNative, type Facts, type Verdict } from "../../shared/verification";
 import { getCapacity, type Capacity } from "../db/capacity";
-import type { Host } from "../db/hosts";
+import { listActiveHosts, type Host } from "../db/hosts";
 import { listOfferings, type HostOffering } from "../db/offerings";
 import { countSlotRunners } from "../db/runners";
 
@@ -79,10 +80,27 @@ export const hostArch = (db: Database, host: Pick<Host, "id">): OfferingArch => 
 
 /**
  * The verdict on what a host measured for one offering, at a check and at a claim. One function so that a
- * further launch method brings its own judgement here and nowhere else; every offering this release knows
- * is a container, judged native for the architecture that offering was measured to have.
+ * further launch method brings its own judgement here and nowhere else. A container is judged native for the
+ * architecture that offering was measured to have; an engine runner (013) on what its method measured of a
+ * machine of the job's own, every gate of which must have been measured true.
  */
-export const judge = (offering: string, facts: Facts): Verdict => evaluateNative(archOfOffering(offering), facts);
+export const judge = (offering: string, facts: Facts): Verdict =>
+  isEngineKind(offering) ? evaluateEngineKind(archOfOffering(offering), facts) : evaluateNative(archOfOffering(offering), facts);
+
+/**
+ * Why an engine offering of this host may serve no job now, or null (013 FR-018): what the host last measured
+ * for it — a hold it names, or a gate that was not measured true — and, the server's own, that the label its
+ * runners would carry for this host is another host's. Null for a container offering, which has no such gates.
+ */
+export function engineHold(db: Database, host: Pick<Host, "id" | "deploymentLabel">, state: Pick<OfferingState, "key" | "reported">): OfferingHold | null {
+  if (!isEngineKind(state.key)) return null;
+  const own = engineHostLabel(host.deploymentLabel)?.toLowerCase();
+  const holder = own === undefined ? undefined : listActiveHosts(db).find(
+    (other) => other.id !== host.id && [other.deploymentLabel, ...other.extraLabels].some((label) => label.toLowerCase() === own)
+  );
+  if (holder) return { code: "label_collision", detail: `${holder.name} carries ${engineHostLabel(host.deploymentLabel)}` };
+  return holdOf(state.reported.measured, archOfOffering(state.key));
+}
 /** How many runners one offering is asked to keep, given its share of the host's maximum. */
 export const effectiveOf = (state: OfferingState, share: number): number =>
   isLaunchable(state) ? effectiveCapacity(state.capacity.enabled, state.capacity.target, share) : 0;

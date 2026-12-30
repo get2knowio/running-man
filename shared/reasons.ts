@@ -39,6 +39,117 @@ export type ReasonCode =
   | "unreachable"
   | "target_unreachable";
 
+/**
+ * Why an engine offering is held (013, contracts/launch-method.md §6): the codes the `sbx-sandbox` method can
+ * say, and `label_collision`, which the server says. One sentence and one fix each, the same on the machine
+ * and on the dashboard. A fix names the exact command where there is one, and it is the operator who runs it:
+ * the worker changes no setting of the tool.
+ */
+export type EngineHoldCode =
+  | "host_agent_forwarded"
+  | "host_agent_reachable"
+  | "host_credential_injectable"
+  | "separation_not_measured"
+  | "separation_failed"
+  | "engine_tool_missing"
+  | "engine_tool_too_old"
+  | "engine_tool_not_usable"
+  | "engine_sign_in_needed"
+  | "engine_policy_not_set"
+  | "virtualisation_unavailable"
+  | "template_missing"
+  | "inner_engine_missing"
+  | "host_engine_reachable"
+  | "host_path_mounted"
+  | "secret_channel_unavailable"
+  | "launches_failing"
+  | "label_collision";
+
+const CHECK_AGAIN = "Then `running-man-worker check` on the host measures it again at once; otherwise it is looked at again within a few minutes.";
+
+export const ENGINE_HOLDS: Record<EngineHoldCode, { sentence: string; fix: string }> = {
+  host_agent_forwarded: {
+    sentence: "Docker Sandboxes would forward this account's SSH agent into sandboxes, so a job could have it sign as you. No engine runner is started while it would.",
+    fix: `On the host, as the account the worker runs as: \`sbx settings set ssh.agentForwardingEnabled false\`, then \`sbx daemon restart\`, and leave \`ssh.agentSocketPath\` unset. What it costs: no sandbox of that account, your own included, can use your SSH agent for Git or commit signing until it is set back. Running Man does not change this setting for you. ${CHECK_AGAIN}`,
+  },
+  host_agent_reachable: {
+    sentence: "An SSH agent could be reached from inside a test sandbox although forwarding is set off.",
+    fix: "Do not use this kind on this host. `running-man-worker check` there says what was found; report it.",
+  },
+  host_credential_injectable: {
+    sentence: "A credential is stored in Docker Sandboxes for all sandboxes, and its proxy would add it to a job's requests. No engine runner is started while one is, or while the list cannot be read.",
+    fix: `On the host, as the account the worker runs as: \`sbx secret ls --global\` lists them. Remove each, or store it for your own sandbox alone (\`--sandbox <name>\`). ${CHECK_AGAIN}`,
+  },
+  separation_not_measured: {
+    sentence: "It has not been measured that a job here is kept apart from the host: the test did not get as far as proving anything. Not measured is not the same as safe, so no engine runner is started.",
+    fix: "On the host: `running-man-worker check` runs the test again and says which step did not succeed.",
+  },
+  separation_failed: {
+    sentence: "Data sent from inside a test sandbox arrived where it must not.",
+    fix: "Do not use this kind on this host. `running-man-worker check` there says what arrived; report it.",
+  },
+  engine_tool_missing: {
+    sentence: "The `sbx` program is not where it was recorded for this host, or is no longer a program only its owner can change.",
+    fix: "Install Docker Sandboxes for the account the worker runs as (`brew install docker/tap/sbx`), then on the host: `running-man-worker engine sbx enable`.",
+  },
+  engine_tool_too_old: {
+    sentence: "The `sbx` program on the host is older than this release was written for.",
+    fix: "Update it to 0.57.0 or later the way you installed it, then on the host: `running-man-worker engine sbx enable`.",
+  },
+  engine_tool_not_usable: {
+    sentence: "Docker Sandboxes does not answer the account the worker runs as, or answered in a way that could not be read.",
+    fix: `On the host, as that account: \`sbx diagnose\`. ${CHECK_AGAIN}`,
+  },
+  engine_sign_in_needed: {
+    sentence: "Docker Sandboxes is not signed in for the account the worker runs as.",
+    fix: `On the host, as that account: \`sbx login\`. ${CHECK_AGAIN}`,
+  },
+  engine_policy_not_set: {
+    sentence: "Docker Sandboxes has no network policy set, so nothing limits what a sandbox may connect to.",
+    fix: `On the host, as the account the worker runs as: \`sbx policy init deny-all\`. Running Man does not set it for you. ${CHECK_AGAIN}`,
+  },
+  virtualisation_unavailable: {
+    sentence: "Docker Sandboxes says this account cannot use hardware virtualisation here.",
+    fix: "On the host, as the account the worker runs as: `sbx diagnose` says why.",
+  },
+  template_missing: {
+    sentence: "The runner program that goes into each sandbox is not prepared on this host.",
+    fix: "On the host: `running-man-worker engine sbx enable --runner-version <x.y.z> --runner-sha256 <digest>`, with the version and the SHA-256 of `actions-runner-linux-arm64-<x.y.z>.tar.gz` as its release page gives them.",
+  },
+  inner_engine_missing: {
+    sentence: "No container engine that can build and run an image was found inside a test sandbox.",
+    fix: "On the host: `running-man-worker check` says what the engine inside answered. Update `sbx`, or prepare the runner again.",
+  },
+  host_engine_reachable: {
+    sentence: "The container engine inside a test sandbox is the host's own.",
+    fix: "Do not use this kind on this host: a job must never reach the host's engine. `running-man-worker check` says what was seen; report it.",
+  },
+  host_path_mounted: {
+    sentence: "A folder of the host's, other than the empty one made for it, is shared into a test sandbox.",
+    fix: "Do not use this kind on this host. `running-man-worker check` names the mount; report it.",
+  },
+  secret_channel_unavailable: {
+    sentence: "A test value handed to a sandbox on standard input did not arrive intact, so a one-job configuration could not be handed over that way.",
+    fix: "On the host: `running-man-worker check` says what arrived. Nothing is started until it passes.",
+  },
+  launches_failing: {
+    sentence: "Three launches of an engine runner in a row failed on the host.",
+    fix: "On the host: `running-man-worker service logs` says what the last one met. Once it is put right, `running-man-worker check`.",
+  },
+  label_collision: {
+    sentence: "Another host carries the label this host's engine runners would be registered with.",
+    fix: "Rename one of them (Rename or relabel, while it is drained): a host's engine runners carry its own label followed by `-engine`.",
+  },
+};
+
+export const isEngineHoldCode = (code: string): code is EngineHoldCode => Object.hasOwn(ENGINE_HOLDS, code);
+
+/** The sentence and the fix of a hold; a code this release does not know is still said, with what to run. */
+export function engineHoldText(code: string): { sentence: string; fix: string } {
+  if (isEngineHoldCode(code)) return ENGINE_HOLDS[code];
+  return { sentence: `The host holds this kind of runner (${code.slice(0, 60)}).`, fix: "On the host: `running-man-worker check` says why." };
+}
+
 const WORKER = "Check that `running-man-worker run` is running on the host and can reach the server.";
 const NOTHING = "Nothing to do.";
 
@@ -52,6 +163,7 @@ export const WHAT_TO_DO: Record<ReasonCode, string> = {
   runner_binary_not_arm64: "Drain the pool, choose a runner image whose runner program is ARM64, then Resume.",
   emulation_required: "Drain the pool, choose a native linux/arm64 runner image, then Resume.",
   check_incomplete: "Run `running-man-worker check` on the host to see which measurement fails.",
+  offering_held: "Read the reason on the host's row for this kind of runner, or run `running-man-worker check` on the host: it names what holds it and the command that puts it right.",
   host_arch_unsupported: "Pair a host that measures the architecture wanted; a host offers only what it measures.",
   engine_not_native: "Use a container engine on the host that runs Linux natively at the host's own architecture.",
   engine_not_permitted:

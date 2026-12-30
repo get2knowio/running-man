@@ -4,7 +4,22 @@
  */
 import type { MethodFactory } from "../method";
 import { dockerContainer } from "./docker-container";
+import { sbxSandbox } from "./sbx";
 
-export const METHODS: readonly MethodFactory[] = [dockerContainer];
+/**
+ * The methods a build for this operating system and architecture has. A container of the machine's own engine
+ * everywhere; an engine runner in a Docker Sandboxes sandbox on an Apple Silicon Mac and nowhere else (013).
+ */
+export const methodsOf = (platform: string, arch: string): readonly MethodFactory[] =>
+  platform === "darwin" && arch === "arm64" ? [dockerContainer, sbxSandbox] : [dockerContainer];
 
-export { dockerContainer };
+/** What this build can start runners with. A Linux build has no `sbx-sandbox`. */
+export const METHODS: readonly MethodFactory[] = methodsOf(process.platform, process.arch);
+
+/**
+ * What a run loop uses when its caller names no methods: the one every machine has. A method that has to be
+ * turned on by the machine's owner is added by whoever read that it was (worker/main.ts), never by default.
+ */
+export const DEFAULT_METHODS: readonly MethodFactory[] = [dockerContainer];
+
+export { dockerContainer, sbxSandbox };
