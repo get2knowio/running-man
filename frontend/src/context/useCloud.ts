@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { CloudView } from '../../../shared/cloud-view'
-import { errorText } from '../api/client'
+import { errorText, isConnectionProblem } from '../api/client'
 import { isCloudView, type CloudApi } from '../api/cloud'
+import { usePolling } from '../api/poll'
 
 export interface CloudState {
   view: CloudView | null
@@ -20,22 +21,21 @@ export function useCloud(api: CloudApi, stamp: string): CloudState {
   const [error, setError] = useState<string | null>(null)
   const [turn, setTurn] = useState(0)
 
-  useEffect(() => {
-    let current = true
-    api
-      .getCloud()
-      .then((loaded) => {
-        if (!current) return
-        if (isCloudView(loaded)) {
+  usePolling(
+    ({ signal }) =>
+      api.getCloud().then(
+        (loaded) => {
+          if (signal.aborted || !isCloudView(loaded)) return
           setView(loaded)
           setError(null)
+        },
+        (e) => {
+          if (!signal.aborted && !isConnectionProblem(e)) setError(errorText(e))
+          throw e
         }
-      })
-      .catch((e) => current && setError(errorText(e)))
-    return () => {
-      current = false
-    }
-  }, [api, stamp, turn])
+      ),
+    [api, stamp, turn]
+  )
 
   const show = useCallback((next: unknown) => {
     if (isCloudView(next)) {

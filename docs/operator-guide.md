@@ -23,6 +23,12 @@ the Mac itself, follow its [single-machine](./deploy/standalone.md#single-machin
 chapter. An optional recipe for one hosting platform is in
 [deploy/hola.md](./deploy/hola.md); nothing here depends on it.
 
+Where the proxy in front of the server signs operators in itself, and that
+sign-in lapses while a dashboard is open, the dashboard says "You have been
+signed out", stops asking, and loads itself again once. What to set at the
+proxy, and what the dashboard does when the server is merely not reached, is in
+[Behind a sign-in proxy](./deploy/standalone.md#behind-a-sign-in-proxy).
+
 ## 2. Connect GitHub
 
 In the dashboard: **Settings → Create and install GitHub App**, install it on the

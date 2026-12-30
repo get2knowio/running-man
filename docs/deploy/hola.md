@@ -39,6 +39,10 @@ the worker channel:
 }
 ```
 
+What an open dashboard does when that sign-in lapses, and how to have `/api/*`
+answer `401` instead of a redirect where the proxy can be set so, is in
+[Behind a sign-in proxy](./standalone.md#behind-a-sign-in-proxy).
+
 ## Environment
 
 | Running Man variable | Value on Hola |
