@@ -18,11 +18,37 @@ import { createHarness, LINUX_ARM64, pairHosts, pollMac, reconcileMac, record, r
  * release and finding it unchanged. With migration 10 that reads: unchanged in everything those releases have.
  */
 const SINCE_0_9_0 = new Set(["activity_fleet", "activity_points", "activity_points_by_age", "host_activity"]);
+/**
+ * What migration 13 added (specs/011-scale-sets; 11 and 12 are kept free for two features not merged yet and do
+ * nothing): three tables of its own with their indexes, one index on `runners`, and columns at the end of three
+ * tables older releases have, each of them null or with a default. So "unchanged in everything those releases
+ * have" reads, for those three tables: every column they had, with the value it had.
+ */
+const SINCE_011 = new Set(["scale_sets", "scale_set_jobs", "scale_set_events"]);
+const COLUMNS_SINCE_011: Record<string, { columns: string[]; sql: string }> = {
+  targets: {
+    columns: ["mode", "mode_changed_at", "mode_changed_by"],
+    sql: ", mode TEXT NOT NULL DEFAULT 'registration' CHECK (mode IN ('registration','beside','scale_set')), mode_changed_at INTEGER, mode_changed_by TEXT",
+  },
+  github_installations: { columns: ["max_runners", "paused_at", "paused_by"], sql: ", max_runners INTEGER CHECK (max_runners IS NULL OR max_runners BETWEEN 1 AND 64), paused_at INTEGER, paused_by TEXT" },
+  runners: { columns: ["scale_set_id", "job_workflow", "job_name"], sql: ", scale_set_id TEXT, job_workflow TEXT, job_name TEXT" },
+};
 const layoutBefore090 = (db: Database) =>
   db
     .query<{ type: string; name: string; tbl_name: string; sql: string | null }, []>("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
     .all()
-    .filter((row) => !SINCE_0_9_0.has(row.tbl_name));
+    .filter((row) => !SINCE_0_9_0.has(row.tbl_name) && !SINCE_011.has(row.tbl_name) && row.name !== "runners_by_scale_set_active")
+    .map((row) => {
+      const added = row.type === "table" ? COLUMNS_SINCE_011[row.name] : undefined;
+      // Exactly the text the migration appended, and only where it is: anything else that changed still shows.
+      return added && row.sql?.endsWith(`${added.sql})`) ? { ...row, sql: `${row.sql.slice(0, -added.sql.length - 1)})` } : row;
+    });
+/** Every row of a table, in the columns releases before migration 13 have. */
+const rowsBefore011 = (db: Database, table: string) =>
+  db
+    .query<Record<string, unknown>, []>(`SELECT * FROM ${table}`)
+    .all()
+    .map((row) => Object.fromEntries(Object.entries(row).filter(([column]) => !COLUMNS_SINCE_011[table]?.columns.includes(column))));
 
 const TOKEN = "token-issued-by-002";
 const ID = "rnr_from002";
@@ -558,8 +584,8 @@ describe("upgrading from 0.7.0 to one-command host setup (009, 0.8.0)", () => {
     h.app.request(path, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
   test("there is no migration: the database 0.7.0 left is opened as it is, and 0.7.0 opens it again", () => {
-    // 0.7.0 left the database at migration 9, which stayed the last one until 0.9.0 added the tenth.
-    expect(SCHEMA_VERSION).toBe(10);
+    // 0.7.0 left the database at migration 9, which stayed the last one until 0.9.0 added the tenth; 13 is 011's.
+    expect(SCHEMA_VERSION).toBe(13);
     const db = new Database(":memory:");
     db.run("PRAGMA foreign_keys=ON");
     migrate(db, 9);
@@ -573,7 +599,7 @@ describe("upgrading from 0.7.0 to one-command host setup (009, 0.8.0)", () => {
     expect(everything()).toBe(before);
     // Going back from 0.8.x needed no copy of the data. From 0.9.0 it does: the database is then at migration 10, which
     // a server before 0.9.0 refuses to open ("upgrading from 0.8.2 to 0.9.0" below).
-    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 13 });
   });
 
   test("a host paired under 0.7.0 stays paired and is served as before by its unchanged worker; what is new is there for it without pairing again", async () => {
@@ -626,16 +652,18 @@ describe("upgrading from 0.8.0 to 0.8.1: a patch", () => {
   const poll080 = { workerVersion: "0.8.0", sessionId: "session-of-the-0-8-0-worker", maxRunners: 1, inventoryOk: true, runners: [] };
 
   test("there is no migration: the database 0.8.0 left is opened as it is, and 0.8.0 opens it again, also where the first target was written with another account than its repository's", () => {
-    expect(SCHEMA_VERSION).toBe(10);
+    expect(SCHEMA_VERSION).toBe(13);
     // What 0.7.0 made of a 0.6.x database whose App had been replaced, and 0.8.0 left: the account written is the installation's.
     const db = database061();
     migrate(db, 9);
     expect(db.query("SELECT t.account_login, r.repo_full_name AS full_name FROM targets t JOIN target_repositories r ON r.target_id = t.id").all()).toEqual([{ account_login: ORG, full_name: OLD_REPO.fullName }]);
-    const everything = () => JSON.stringify([layoutBefore090(db), db.query("SELECT * FROM targets").all(), db.query("SELECT * FROM target_repositories").all(), db.query("SELECT * FROM settings").all()]);
+    const everything = () => JSON.stringify([layoutBefore090(db), rowsBefore011(db, "targets"), db.query("SELECT * FROM target_repositories").all(), db.query("SELECT * FROM settings").all()]);
     const before = everything();
     migrate(db);
     expect(everything()).toBe(before);
-    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    // What migration 13 added to the row says what was true before it: served by registration.
+    expect(db.query("SELECT mode, mode_changed_at, mode_changed_by FROM targets").all()).toEqual([{ mode: "registration", mode_changed_at: null, mode_changed_by: null }]);
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 13 });
   });
 
   test("reading that database changes nothing in it: the owner is worked out when it is shown, so going back to 0.8.0 finds every row as it left it", async () => {
@@ -694,7 +722,7 @@ describe("upgrading from 0.8.1 to 0.8.2: a patch", () => {
   } as const;
 
   test("there is no migration: the schema is the one 0.8.1 has, and nothing this release adds is a table, a column or an index", () => {
-    expect(SCHEMA_VERSION).toBe(10);
+    expect(SCHEMA_VERSION).toBe(13);
     const db = database061();
     migrate(db, 9);
     const before = JSON.stringify([layoutBefore090(db)]);
@@ -810,7 +838,8 @@ describe("upgrading from 0.8.2 to 0.9.0: migration 10, and a poll that may say m
     const [layout, rows] = [JSON.stringify(layoutBefore090(db)), rowsOf()];
     const names = () => db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all().map((row) => row.name);
     const before = names();
-    migrate(db);
+    // Migration 10 alone: what later ones add is theirs to answer for (13: src/db/schema.test.ts).
+    migrate(db, 10);
     expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
     expect(names().filter((name) => !before.includes(name))).toEqual(["activity_fleet", "activity_points", "activity_points_by_age", "host_activity"]);
     expect(JSON.stringify(layoutBefore090(db))).toBe(layout);
@@ -819,7 +848,8 @@ describe("upgrading from 0.8.2 to 0.9.0: migration 10, and a poll that may say m
     for (const table of ["activity_points", "activity_fleet", "host_activity"]) expect(db.query(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
     // Going back needs the copy of the data taken before upgrading: 0.8.2 knows migration 9 and refuses to open
     // a database at 10 (src/db/schema.test.ts, "a database newer than the server").
-    expect(SCHEMA_VERSION).toBe(10);
+    // This release is three further on: 11 and 12 are kept free, 13 is 011.
+    expect(SCHEMA_VERSION).toBe(13);
   });
 
   test("server first, workers whenever: a 0.8.2 worker is served as before, and its host shows as not reporting rather than as idle", async () => {
