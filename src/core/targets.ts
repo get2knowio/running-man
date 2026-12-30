@@ -560,7 +560,7 @@ export async function changeServed(core: Core, change: ServedChange, by: string)
     const target = targetOfRepo(core.db, repoId);
     if (!target) throw new AppError(404, "not_served", "That repository is not served.");
     if (primary === repoId) {
-      throw new AppError(409, "primary_repository", "This is the primary repository: the cloud switch, the budgets and the heartbeat act on it. Choose another primary repository first.");
+      throw new AppError(409, "primary_repository", "The cloud switch is kept in this repository, and the budgets and the heartbeat still act on it alone. Stop serving it last, or keep the cloud switch in another repository first (Settings).");
     }
     leaving.set(target.id, [...(leaving.get(target.id) ?? []), repoId]);
   }

@@ -2,7 +2,7 @@
 import type { Isolation } from "./isolation";
 import type { RunnerLimits } from "./resources";
 import type { CheckResult, Facts, Reason } from "./verification";
-import type { CloudSummary } from "./cloud-view";
+import type { CloudSummary, NotLookedAt } from "./cloud-view";
 import type { HeartbeatView } from "./heartbeat";
 
 export type RunnerState = "requested" | "verifying" | "starting" | "waiting" | "busy" | "finished" | "failed";
@@ -366,6 +366,12 @@ export interface Snapshot {
   lastRevocation: RevocationView | null;
   /** Runner scale sets (011). Absent unless `SCALE_SETS` is on. Experimental: not validated live. */
   scaleSets?: ScaleSetView[];
+  /**
+   * The whole landscape (014 increment A): every account and repository that sends jobs to the pool, the totals
+   * the home page states, and what needs a look. Derived from the same hosts, runners and targets as the fields
+   * above, so the header and the lists cannot disagree. Absent from a server before this release.
+   */
+  landscape?: LandscapeView;
 }
 
 export type TargetModeView = "registration" | "beside" | "scale_set";
@@ -396,6 +402,87 @@ export interface ScaleSetView {
   runners: { starting: number; idle: number; busy: number };
   canRecreate: boolean;
   canClear: boolean;
+}
+
+
+/** One repository that is served, as the home page lists it. */
+export interface LandscapeRepository {
+  id: number;
+  fullName: string;
+  /**
+   * Jobs that ask for self-hosted runners and have no runner yet: the count the Availability card and
+   * `GET /api/cloud` give for the repository. Null while the repository is not being looked at: what was last
+   * seen says nothing about now.
+   */
+  waiting: number | null;
+  oldestWaitingSince: number | null;
+  /** Jobs running on own runners now, by the runner that has each. */
+  running: Array<{ runnerId: string; runnerName: string; hostId: string; hostName: string; since: number; url: string | null }>;
+  /**
+   * Jobs that ended on own runners in the last 25 hours and their minutes (each job rounded up as savings are), by the
+   * quarter of an hour they ended in, oldest first. The page sums those since its own midnight: "served today".
+   */
+  servedLately: Array<{ at: number; jobs: number; minutes: number }>;
+  /** A waiting job asks for labels no host's kind carries: the labels, once per distinct set. */
+  noHostOffers: string[][];
+  /** Figures before this time are not complete; null when never looked at. */
+  completeSince: number | null;
+  behind: boolean;
+  /** Why its jobs are not being looked at; null while they are. */
+  notLookedAt: NotLookedAt | null;
+}
+
+/** Where runners are registered for an account: its runner group, or one repository. As `targets[]`, by the same id. */
+export interface LandscapeTarget {
+  id: string;
+  group: { name: string } | null;
+  runners: { idle: number; busy: number; starting: number };
+  /** The hosts that hold a runner for it now. */
+  hosts: Array<{ id: string; name: string }>;
+  repositories: LandscapeRepository[];
+}
+
+/** An account with served repositories, and how they reach the pool. */
+export interface LandscapeSender {
+  account: string;
+  accountType: "User" | "Organization" | null;
+  via: "runner_group" | "each_repository";
+  /** Why an organization is not served from a group; null otherwise. */
+  fallback: "group_refused" | "permission_missing" | null;
+  app: { ref: string; slug: string; installedOn: string | null };
+  targets: LandscapeTarget[];
+}
+
+export interface AttentionEntry {
+  kind: "host" | "account" | "repository" | "job" | "budget" | "switch" | "revocation";
+  /** A host id, a target id, "<owner>/<name>", or "cloud". */
+  ref: string;
+  /** What to show: the host's name, the account, the repository. */
+  name: string;
+  /** One phrase. */
+  line: string;
+}
+
+export interface LandscapeView {
+  /** The server's clock when this was built: ages on the page are counted from it, not from the browser's clock. */
+  at: number;
+  /** What the header says. `runners` is every runner occupying a slot; `other` those of them that have ended and are not yet confirmed gone. */
+  /**
+   * `waiting` is the sum of the repositories' own: jobs that wait for own runners (`ask` is `own` or `no_host`), never one that
+   * names a cloud runner. `waitingAtLeast`: it is a lower bound, as Activity's newest count is (`ActivityView.waitingAtLeast`).
+   */
+  totals: { hosts: number; runners: number; busy: number; idle: number; starting: number; other: number; wanted: number; repositories: number; accounts: number; waiting: number; waitingAtLeast?: boolean };
+  /** Everything that needs a look, most pressing first. */
+  attention: AttentionEntry[];
+  /** Every account that has a served repository, in the stable order of its first target. */
+  senders: LandscapeSender[];
+  /** Accounts whose App installation was accepted here and that have nothing served. */
+  nothingServed: Array<{ account: string; app: string }>;
+  /**
+   * The one repository the cloud switch and its variable, the heartbeat and GitHub's billing figures still act
+   * on, until each is made to cover every repository (014 increments C, D, E). Null when none is connected.
+   */
+  actsOn: string | null;
 }
 
 export interface RunnerEventView {

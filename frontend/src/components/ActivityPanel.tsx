@@ -438,7 +438,7 @@ function Runners({ view, pick, a, empty, guide, onKey }: ChartProps & { a: Aggre
         <line x1="0" x2={n} y1="100" y2="100" stroke={BASE} />
         {one && <LostRects host={one} pattern="act-lost-runners" />}
       </Svg>
-      {!empty && <span className="act-ylab" style={{ top: `${y(a.run.slots)}%` }}>{plural(a.run.slots, 'slot')}</span>}
+      {!empty && a.run.slots > 0 && <span className="act-ylab" style={{ top: `${y(a.run.slots)}%` }}>{plural(a.run.slots, 'slot')}</span>}
       {one && <LostWords host={one} n={n} />}
       {empty && <EmptyNote />}
     </Chart>

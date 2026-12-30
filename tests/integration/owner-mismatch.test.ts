@@ -110,13 +110,13 @@ describe("a first target whose account is not its repository's owner", () => {
     expect(await (await h.operator("GET", evidencePath(h, host!.hostId))).text()).toContain("target-1");
   });
 
-  test("refusals on the way say what to do: the primary repository is not removed before another is chosen", async () => {
+  test("refusals on the way say what to do: the repository the cloud switch is kept in is not removed before another is chosen", async () => {
     const h = mismatched();
     const refused = await serve(h, [], [OLD_REPO.id]);
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({
       error: "primary_repository",
-      message: "This is the primary repository: the cloud switch, the budgets and the heartbeat act on it. Choose another primary repository first.",
+      message: "The cloud switch is kept in this repository, and the budgets and the heartbeat still act on it alone. Stop serving it last, or keep the cloud switch in another repository first (Settings).",
     });
     expect(rows(h)).toHaveLength(1);
   });

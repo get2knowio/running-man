@@ -1,16 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import JobResult from './JobResult'
 import RunnerList from './RunnerList'
-import { howItEnded, OUTCOMES } from './runnerState'
 import { ApiError, apiFetch } from '../api/client'
 import { AppStateProvider } from '../context/AppStateContext'
 import { useAppState } from '../context/appStateStore'
 import { installFakeEventSource, instances } from '../test/fakeEventSource'
 import { capacityView, hostView, linuxHost, runnerView, snapshot, x64Offering } from '../test/fixtures'
 import { WithState } from '../test/WithState'
-import type { RunnerDisplay, RunnerOutcome, RunnerView, Snapshot } from '../../../shared/snapshot'
+import type { RunnerDisplay, RunnerView, Snapshot } from '../../../shared/snapshot'
 
 vi.mock('../api/client', async (original) => ({ ...(await original<typeof import('../api/client')>()), apiFetch: vi.fn() }))
 
@@ -53,7 +51,7 @@ describe('RunnerList', () => {
     expect(rows()[0]).not.toHaveTextContent(/stopped/i)
   })
 
-  it('shows how it ended, then the reason and what to do, under Details', () => {
+  it('shows how it ended in its columns, and the reason and what to do under Details', () => {
     show([
       runnerView({
         state: 'failed',
@@ -67,9 +65,11 @@ describe('RunnerList', () => {
       }),
     ])
     const cells = within(rows()[0]!).getAllByRole('cell')
-    // Name, Host, For, State, Since, Details, Actions: the outcome and job columns are the recent list's alone.
-    expect(cells).toHaveLength(7)
-    expect([...cells[5]!.children].map((line) => line.textContent)).toEqual(['Ended: failed.', 'image_not_arm64: nope', 'Choose another image.'])
+    // This table has the outcome and job columns: how it ended stands there, and Details gives the reason and what to do.
+    // (The list of runners under a host has no such columns and says "Ended: …" first: RunnerLines.test.tsx.)
+    expect(cells).toHaveLength(9)
+    expect(cells[5]).toHaveTextContent('failed')
+    expect([...cells[7]!.children].map((line) => line.textContent)).toEqual(['image_not_arm64: nope', 'Choose another image.'])
     expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument()
   })
 
@@ -169,7 +169,6 @@ describe('RunnerList', () => {
   })
 })
 
-const LIVE_HEADERS = ['Name', 'Host', 'For', 'State', 'Since', 'Details', 'Actions']
 const RECENT_HEADERS = ['Name', 'Host', 'For', 'State', 'Since', 'Runner outcome', 'Job result', 'Details', 'Actions']
 const headers = () => screen.getAllByRole('columnheader').map((header) => header.textContent)
 const RUN = 'https://github.com/octo/private-repo/actions/runs/11/job/22'
@@ -177,129 +176,10 @@ const ranJob = { known: true, runId: 11, jobId: 22, url: RUN, conclusion: 'succe
 const showRecent = (runners: RunnerView[]) =>
   render(
     <WithState initial={snapshot({ recentRunners: runners })}>
-      <RunnerList title="Recent runners" runners={runners} recent />
+      <RunnerList title="Recent runners" runners={runners} />
     </WithState>,
   )
-/** The text a component draws, alone on a page. */
-const textOf = (node: React.ReactElement) => {
-  const { container, unmount } = render(<MemoryRouter>{node}</MemoryRouter>)
-  const text = container.textContent
-  unmount()
-  return text
-}
-
-/**
- * Every way a runner can have ended and still occupy a slot. The server lists a runner among the live ones while
- * it has not ended, or has ended (finished or failed) without its container confirmed removed: `containerRemoved`
- * false (known to be there) or null (its host never said). The registration may be left behind as well.
- */
-const ENDED_BUT_LISTED: Array<[string, Partial<RunnerView>]> = [
-  ['finished after a job, container still there', { state: 'finished', display: 'failed', outcome: 'finished_after_job', job: ranJob, containerRemoved: false, registrationRetired: true }],
-  ['finished after a job that was never matched, container unconfirmed', { state: 'finished', display: 'finished', outcome: 'finished_after_job', containerRemoved: null, registrationRetired: true }],
-  ['failed before a job, container unconfirmed', { state: 'failed', display: 'failed', outcome: 'failed', stateReason: 'exited_before_job: The runner exited (code 1) before taking a job.', whatToDo: 'Look at the worker\'s output on the host.', containerRemoved: null, registrationRetired: true }],
-  ['failed during a job, container and registration still there', { state: 'failed', display: 'failed', outcome: 'failed', job: { ...ranJob, conclusion: null }, containerRemoved: false, registrationRetired: false }],
-  ['retired before a job, container still there', { state: 'finished', display: 'failed', outcome: 'retired', stateReason: 'retired_drain', containerRemoved: false, registrationRetired: true }],
-  ['stopped by the operator during a job, container unconfirmed', { state: 'failed', display: 'failed', outcome: 'stopped', stateReason: 'stopped_by_operator', job: { ...ranJob, url: null, conclusion: 'cancelled' }, containerRemoved: null, registrationRetired: null }],
-]
 const ended = (overrides: Partial<RunnerView>) => runnerView({ endedAt: 2, ...overrides })
-
-describe('the Runners table, which lists the runners occupying a slot', () => {
-  it.each<[RunnerDisplay, Partial<RunnerView>]>([
-    ['starting', { state: 'starting' }],
-    ['idle', {}],
-    ['busy', { state: 'busy', job: ranJob }],
-    ['draining', { retireRequestedAt: 1 }],
-    ['offline', { contactLost: true }],
-    ...ENDED_BUT_LISTED.map(([, runner]): [RunnerDisplay, Partial<RunnerView>] => [runner.display!, { endedAt: 2, ...runner }]),
-  ])('has no "Runner outcome" or "Job result" column (%s %o)', (display, overrides) => {
-    show([runnerView({ display, ...overrides })])
-    expect(headers()).toEqual(LIVE_HEADERS)
-    expect(within(rows()[0]!).getAllByRole('cell')).toHaveLength(LIVE_HEADERS.length)
-    expect(screen.queryByRole('columnheader', { name: /runner outcome|job result/i })).toBeNull()
-  })
-
-  it('has no empty header, and as many cells in each row as headers', () => {
-    show([runnerView(), ended(ENDED_BUT_LISTED[0]![1])])
-    expect(headers().every((header) => header!.trim() !== '')).toBe(true)
-    for (const row of rows()) expect(within(row).getAllByRole('cell')).toHaveLength(headers().length)
-  })
-
-  it.each<[RunnerDisplay, Partial<RunnerView>]>([
-    ['starting', { state: 'starting' }],
-    ['idle', {}],
-    ['busy', { state: 'busy', job: ranJob }],
-    ['draining', { retireRequestedAt: 1 }],
-  ])('says nothing under Details for a %s runner: it has not ended', (display, overrides) => {
-    show([runnerView({ display, ...overrides })])
-    const details = within(rows()[0]!).getAllByRole('cell')[5]!
-    expect(details).toBeEmptyDOMElement()
-    expect(rows()[0]).not.toHaveTextContent(/Ended|Job result/)
-    expect(howItEnded(runnerView({ display, ...overrides }))).toBeNull()
-  })
-
-  it.each(ENDED_BUT_LISTED)('says under Details how a runner ended that is still listed: %s', (_, overrides) => {
-    const runner = ended(overrides)
-    // What the recent list says of the same runner, in its two columns.
-    showRecent([runner])
-    const recent = within(rows()[0]!).getAllByRole('cell')
-    const [outcome, job] = [recent[5]!.textContent!, recent[6]!.textContent!]
-    cleanup()
-
-    show([runner])
-    const details = within(rows()[0]!).getAllByRole('cell')[5]!
-    const first = details.firstElementChild!
-    const said = howItEnded(runner)!
-    // The same words, through the one helper and against the recent list's own cells.
-    expect(said.outcome).toBe(OUTCOMES[runner.outcome as RunnerOutcome])
-    expect(said.outcome).toBe(outcome)
-    const jobSaid = said.job ? textOf(<JobResult job={said.job} />) : null
-    if (jobSaid !== null) expect(jobSaid).toBe(job)
-    expect(first.textContent).toBe(jobSaid === null ? `Ended: ${outcome}.` : `Ended: ${outcome}. Job result: ${job}.`)
-    // A job is spoken of when one is known, or when the runner finished after one; never for a runner that took none.
-    expect(said.job !== null).toBe(runner.job.known || runner.outcome === 'finished_after_job')
-    // How it ended comes first; why it is still listed comes after, with everything Details already said.
-    const lines = [...details.children].map((line) => line.textContent!)
-    const why = lines.findIndex((line) => /Cleanup did not finish|has not confirmed that the container is gone/.test(line))
-    expect(why).toBeGreaterThan(0)
-    expect(why).toBe(lines.length - 1)
-    if (runner.stateReason) expect(lines).toContain(runner.stateReason)
-    if (runner.whatToDo) expect(lines).toContain(runner.whatToDo)
-    expect(screen.getByRole('button', { name: `Retry cleanup of ${runner.name}` })).toBeInTheDocument()
-  })
-
-  it('in so many words: a runner that finished after a job whose container is still there', () => {
-    show([ended(ENDED_BUT_LISTED[0]![1])])
-    const details = within(rows()[0]!).getAllByRole('cell')[5]!
-    expect([...details.children].map((line) => line.textContent)).toEqual([
-      'Ended: finished after a job. Job result: run 11 · success.',
-      'Cleanup did not finish. Still there: container on its host.',
-    ])
-    const link = within(details).getByRole('link', { name: 'run 11' })
-    expect([link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel')]).toEqual([RUN, '_blank', 'noreferrer'])
-  })
-
-  it('in so many words: a runner that failed before a job, whose host never confirmed its container gone', () => {
-    show([ended(ENDED_BUT_LISTED[2]![1])])
-    const details = within(rows()[0]!).getAllByRole('cell')[5]!
-    expect([...details.children].map((line) => line.textContent)).toEqual([
-      'Ended: failed.',
-      'exited_before_job: The runner exited (code 1) before taking a job.',
-      "Look at the worker's output on the host.",
-      'Its host has not confirmed that the container is gone.',
-    ])
-    expect(within(details).queryByRole('link')).toBeNull()
-  })
-
-  it('a run with no page is words, not a link; a lost job keeps its own line after how the runner ended', () => {
-    show([ended({ ...ENDED_BUT_LISTED[5]![1], interruption: { interrupted: true, cause: 'operator_stop', at: 2, run: { known: false, runsUrl: 'https://github.com/octo/private-repo/actions' } } })])
-    const details = within(rows()[0]!).getAllByRole('cell')[5]!
-    const lines = [...details.children].map((line) => line.textContent!)
-    expect(lines[0]).toBe('Ended: stopped by operator. Job result: run 11 · cancelled.')
-    expect(within(details.firstElementChild as HTMLElement).queryByRole('link')).toBeNull()
-    expect(lines[1]).toMatch(/^job interrupted/)
-    expect(lines.at(-1)).toBe('Its host has not confirmed that the container is gone.')
-  })
-})
 
 describe('the Recent runners table', () => {
   it('keeps "Runner outcome" and "Job result" as columns, and does not repeat them under Details', () => {
@@ -319,11 +199,13 @@ describe('the Recent runners table', () => {
 
 describe('the runners table on a phone', () => {
   // No test here lays a page out: the style rules these classes carry are held in tests/runner-table.test.ts, and were measured in Chromium at 390.
-  it('sits in the wrapper that scrolls inside its own card, and marks the Details cell that is kept wide enough to read', () => {
-    show([runnerView(), ended(ENDED_BUT_LISTED[0]![1])])
+  it('sits in the wrapper that scrolls inside its own card, and names each cell by its column so that a narrow page can stack them', () => {
+    show([runnerView(), ended({ state: 'finished', display: 'failed', outcome: 'finished_after_job', job: ranJob, containerRemoved: false, registrationRetired: true })])
     const table = screen.getByRole('table')
     expect(table).toHaveClass('runner-table')
     expect(table.parentElement).toHaveClass('runner-wrap')
-    for (const row of rows()) expect(within(row).getAllByRole('cell')[5]).toHaveClass('runner-details')
+    for (const row of rows()) expect(within(row).getAllByRole('cell')[7]).toHaveAttribute('data-label', 'Details')
+    expect(headers().every((header) => header!.trim() !== '')).toBe(true)
+    for (const row of rows()) expect(within(row).getAllByRole('cell')).toHaveLength(headers().length)
   })
 })

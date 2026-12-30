@@ -101,4 +101,4 @@ export function listPlace<T>(core: Core, where: Where, map?: (answer: PlaceListi
   );
 }
 
-const placeLabel = (where: Where): string => (typeof where === "string" ? "primary repository" : where.kind === "organization" ? `organization installation ${where.installationId}` : `repository installation ${where.installationId}`);
+const placeLabel = (where: Where): string => (typeof where === "string" ? "first repository" : where.kind === "organization" ? `organization installation ${where.installationId}` : `repository installation ${where.installationId}`);

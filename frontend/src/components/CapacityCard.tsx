@@ -10,7 +10,7 @@ import StatusBadge from './StatusBadge'
 
 /** Why Start is unavailable, or null. A host out of contact is not a reason: the wish is saved. */
 function blockedReason({ repo, github }: Snapshot): string | null {
-  if (!github.connected || !repo) return 'Connect GitHub and select a repository first.'
+  if (!github.connected || !repo) return 'Connect GitHub and add a repository to serve first.'
   return null
 }
 
