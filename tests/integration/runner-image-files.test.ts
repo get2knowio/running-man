@@ -39,7 +39,7 @@ describe("runner-image/Dockerfile", () => {
   });
 
   test("installs a short list, without recommended packages, and leaves no package lists behind", () => {
-    expect(installed).toEqual(["python3-venv", "zstd"]);
+    expect(installed).toEqual(["python3-venv", "zstd", "build-essential", "xz-utils"]);
     const run = instructions.find((line) => line.startsWith("RUN "))!;
     expect(run).toContain("apt-get update");
     expect(run).toContain("rm -rf /var/lib/apt/lists/*");
