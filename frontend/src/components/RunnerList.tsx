@@ -5,6 +5,7 @@ import { ApiError, apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
 import ConfirmDialog from './ConfirmDialog'
 import { formatTime } from './format'
+import HowItEnded from './HowItEnded'
 import Interruption from './Interruption'
 import JobResult from './JobResult'
 import RunnerFor from './RunnerFor'
@@ -12,7 +13,12 @@ import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed, OUTCOMES } fr
 import StatusBadge from './StatusBadge'
 import { offeringShort } from './hostText'
 
-export default function RunnerList({ title, runners, empty }: { title: string; runners: RunnerView[]; empty?: string }) {
+/**
+ * The runners that occupy a slot, or (`recent`) the ones that have ended. Only the recent list has the "Runner
+ * outcome" and "Job result" columns: a runner occupying a slot has usually not ended, and one that has ended but is
+ * still listed because its cleanup did not finish says how it ended under Details.
+ */
+export default function RunnerList({ title, runners, empty, recent = false }: { title: string; runners: RunnerView[]; empty?: string; recent?: boolean }) {
   const { snapshot, apply } = useAppState()
   const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
@@ -63,7 +69,7 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
         <div className="runner-wrap">
           <table className="runner-table">
             <thead>
-              <tr><th>Name</th><th>Host</th><th>For</th><th>State</th><th>Since</th><th>Runner outcome</th><th>Job result</th><th>Details</th><th>Actions</th></tr>
+              <tr><th>Name</th><th>Host</th><th>For</th><th>State</th><th>Since</th>{recent && <><th>Runner outcome</th><th>Job result</th></>}<th>Details</th><th>Actions</th></tr>
             </thead>
             <tbody>
               {runners.map((runner) => {
@@ -76,9 +82,14 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
                     <td className="runner-for"><RunnerFor runner={runner} /></td>
                     <td><StatusBadge state={runner.display} /></td>
                     <td>{formatTime(runner.stateChangedAt)}</td>
-                    <td>{runner.outcome ? OUTCOMES[runner.outcome] : '—'}</td>
-                    <td><JobResult job={runner.job} /></td>
-                    <td>
+                    {recent && (
+                      <>
+                        <td>{runner.outcome ? OUTCOMES[runner.outcome] : '—'}</td>
+                        <td><JobResult job={runner.job} /></td>
+                      </>
+                    )}
+                    <td className={recent ? undefined : 'runner-details'}>
+                      {!recent && <HowItEnded runner={runner} />}
                       {runner.contactLost && <div>Contact with {runner.hostName} is lost; this may be out of date.</div>}
                       {runner.lastConfirmedAt !== null && runner.endedAt === null && runner.contactLost && (
                         <div>Last known {runner.display}, at {formatTime(runner.lastConfirmedAt)}.</div>

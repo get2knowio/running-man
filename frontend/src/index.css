@@ -393,6 +393,8 @@ details[open] > .target-row { background: var(--surface-2); border-bottom: 1px s
 /* A host's name is never broken inside: whole on one line, cut with an ellipsis (and a title) past 160 px. */
 .runner-host .runner-kind { color: var(--ink-2); font-size: 11.5px; }
 .runner-host span { display: block; max-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Details says how an ended runner ended and why it is still listed: wide enough to read on a phone, where the table scrolls inside its card. */
+.runner-details { min-width: 220px; }
 .runner-for { max-width: 220px; }
 .runner-for-line { display: block; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .runner-for-repo { color: var(--ink); font-weight: 600; }
