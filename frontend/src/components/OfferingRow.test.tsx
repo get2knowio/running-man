@@ -58,7 +58,7 @@ describe('offerings on a host', () => {
 
   it('says why macOS guests are held on a Mac, with the command its owner runs, what was measured, and what the guests may be used for', () => {
     const docker = offeringView({ labels: ['self-hosted', 'linux', 'ARM64', 'docker-container', 'rm-studio'] })
-    const guests = (hold: NonNullable<OfferingView['guest']>['hold'], lines: string[] = ['Tart 2.43.0 · Softnet found', 'The Mac from a guest: not measured']) =>
+    const guests = (hold: NonNullable<OfferingView['guest']>['hold'], lines: string[] = ['Tart 2.43.0', "TCP to the Mac at the guest's gateway address: not measured"]) =>
       offeringView({
         offering: 'macos/arm64/tart-vm', os: 'macos', method: 'tart-vm', labels: ['self-hosted', 'macOS', 'ARM64', 'tart-vm', 'rm-studio'], offeringMax: 0,
         capacity: capacityView({ enabled: false, target: 1, localMax: 0 }), guest: { hold, lines },
@@ -73,7 +73,7 @@ describe('offerings on a host', () => {
     expect(why).toHaveTextContent('It was not acknowledged on this Mac')
     // The command stands by itself, to be copied.
     expect(within(why).getByText('running-man-worker macos enable --acknowledge-own-use').tagName).toBe('CODE')
-    expect(within(row).getByRole('list', { name: 'What studio measured of macOS ARM64 in a virtual machine' })).toHaveTextContent('The Mac from a guest: not measured')
+    expect(within(row).getByRole('list', { name: 'What studio measured of macOS ARM64 in a virtual machine' })).toHaveTextContent("TCP to the Mac at the guest's gateway address: not measured")
     // The Linux kind of the same Mac says none of it.
     const linux = card('studio').querySelector<HTMLElement>('.offering-row[data-offering="linux/arm64/docker-container"]')!
     expect(linux).not.toHaveAttribute('data-kind')
@@ -81,11 +81,25 @@ describe('offerings on a host', () => {
     expect(linux).not.toHaveTextContent('own development and testing')
     unmount()
 
+    // A test that is due is not a fault: said plainly, as waiting, with nothing for anyone to do — never as "held".
+    const pending = { code: 'test_pending', sentence: 'Nothing is wrong: the test that a guest cannot reach this Mac is due, and a test guest is never started beside a guest that holds a runner.', fix: 'Nothing to do. Guests without a job are retired, running jobs finish first.', detail: 'A guest of this Mac holds a runner now, so no test guest is started.' }
+    const waitingView = show(snapshot({ hosts: [hostView({ name: 'studio', deploymentLabel: 'rm-studio', offerings: [docker, guests(pending)] })] }))
+    const waitingRow = card('studio').querySelector<HTMLElement>('.offering-row[data-offering="macos/arm64/tart-vm"]')!
+    const waiting = within(waitingRow).getByRole('status', { name: 'Why macOS ARM64 in a virtual machine waits on studio' })
+    expect(waiting).toHaveTextContent('Waiting for a test: no new guest is started until it has been made.')
+    expect(waiting).toHaveTextContent('Nothing is wrong')
+    expect(waiting).toHaveTextContent('A guest of this Mac holds a runner now')
+    expect(waiting).not.toHaveClass('message-warning')
+    expect(waitingRow).not.toHaveTextContent('Held: no job is given one.')
+    expect(waitingRow).not.toHaveTextContent('Observed:')
+    expect(within(waitingRow).queryByRole('status', { name: /is held/ })).toBeNull()
+    waitingView.unmount()
+
     // Nothing holds it: no warning, and the proof is said as measured.
-    show(snapshot({ hosts: [hostView({ name: 'studio', deploymentLabel: 'rm-studio', offerings: [docker, guests(null, ['The Mac from a guest: not reached, proved by data (the control arrived before and after)'])] })] }))
+    show(snapshot({ hosts: [hostView({ name: 'studio', deploymentLabel: 'rm-studio', offerings: [docker, guests(null, ["TCP to the Mac at the guest's gateway address: not reached (one connection over IPv4 from a test guest, another clone of the image; the control arrived before and after)"])] })] }))
     const free = card('studio').querySelector<HTMLElement>('.offering-row[data-offering="macos/arm64/tart-vm"]')!
     expect(within(free).queryByRole('status', { name: /is held/ })).toBeNull()
-    expect(free).toHaveTextContent('The Mac from a guest: not reached, proved by data (the control arrived before and after)')
+    expect(free).toHaveTextContent("TCP to the Mac at the guest's gateway address: not reached (one connection over IPv4")
     expect(free).toHaveTextContent('own development and testing only')
     // What a macOS runner carries, and what a workflow must name so that no other kind of runner takes its job.
     expect(free).toHaveTextContent('name macOS for a macOS job and linux for a Linux one')

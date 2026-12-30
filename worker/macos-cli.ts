@@ -13,6 +13,7 @@ import {
   macosLines,
   macosNoteText,
   PROBE_AGAIN_MS,
+  PROBE_CLOSE_MS,
   PROBE_MAX_AGE_MS,
   MACOS_OFFERING,
   PERMITTED_USE,
@@ -30,11 +31,11 @@ import {
   measureImageDigest,
   readMacosConfig,
   removeMacosConfig,
-  tartEnv,
+  TEST,
   writeMacosConfig,
   type MacosConfig,
 } from "./methods/tart-config";
-import { createTartMethod, parseVms, type TartOptions } from "./methods/tart-vm";
+import { createTart, createTartMethod, parseVms, type TartOptions } from "./methods/tart-vm";
 import type { Platform } from "./platform";
 import { readResources } from "./resources";
 import { findOnPath } from "./service";
@@ -91,7 +92,7 @@ interface EnableOptions {
   ownSession?: string;
 }
 
-async function enable(io: Io, platform: Platform, options: EnableOptions): Promise<number> {
+async function enable(io: Io, platform: Platform, options: EnableOptions, tartOptions: TartOptions): Promise<number> {
   for (const line of PERMITTED_USE) io.out(line);
   io.out("");
   if (!(await isAppleSilicon(io, platform))) {
@@ -127,18 +128,20 @@ async function enable(io: Io, platform: Platform, options: EnableOptions): Promi
   }
   const softnetDir = softnet.slice(0, softnet.lastIndexOf("/")) || "/";
   const tartHome = io.env.TART_HOME && isAbsolute(io.env.TART_HOME) ? io.env.TART_HOME : join(io.home, ".tart");
-  const env = tartEnv({ softnetDir });
-  const tool = await io.runner.run([tart, "--version"], { env });
+  // Through the same door as every other `tart` call of this worker: one of its allowed shapes, its environment, its bound.
+  const call = createTart(io.runner, (line) => io.err(line), io.env, tartOptions.bound);
+  const where = { tart, softnetDir, tartHome, image };
+  const tool = await call(where, ["--version"]);
   if (tool.exitCode !== 0 || version(tool.stdout) === null) {
     io.err(`${tart} did not answer \`--version\` (exit code ${tool.exitCode}). Nothing was changed.`);
     return REFUSED;
   }
   // Only that it is there and can be run. It is Tart that runs it, with the rights its owner gave it.
-  if ((await io.runner.run(["test", "-x", softnet])).exitCode !== 0) {
+  if ((await io.runner.run([TEST, "-x", softnet])).exitCode !== 0) {
     io.err(`${softnet} is not a program that can be run. Nothing was changed.`);
     return REFUSED;
   }
-  const listed = await io.runner.run([tart, "list", "--format", "json"], { env });
+  const listed = await call(where, ["list", "--format", "json"]);
   const vms = listed.exitCode === 0 ? parseVms(listed.stdout) : null;
   if (vms === null) {
     io.err("`tart list` did not answer, so the image could not be looked for. Nothing was changed.");
@@ -187,7 +190,7 @@ async function enable(io: Io, platform: Platform, options: EnableOptions): Promi
       : `This Mac allows at most ${max} macOS guest(s) at once.`
   );
   io.out(RESTART);
-  io.out("Before any job, the worker tests with a test guest that a guest cannot reach this Mac. For that test alone the test guest is also started WITHOUT the block (before and after), so that the test is known to be able to see an arrival; a test guest is given no job and no secret. This is done only now that you have acknowledged what guests are for.");
+  io.out("Before any job, the worker tests with a test guest that a guest cannot reach this Mac. For that test alone the test guest is also started WITHOUT the block (before and after), so that the test is known to be able to see an arrival; a test guest is given no job and no secret. This is done only now that you have acknowledged what guests are for, and never while a guest of this Mac holds a runner: the kind is closed for the minutes a test takes.");
   io.out("Then `running-man-worker macos status --probe` shows what was measured, and what still holds it.");
   return OK;
 }
@@ -245,7 +248,19 @@ async function status(io: Io, platform: Platform, probe: boolean, asJson: boolea
   const max = Math.min((await readLimit(io.home)).offerings?.[MACOS_OFFERING] ?? 0, GUEST_CEILING);
   // Without --probe this command makes no test of the block: the running worker makes its own, and keeps what it
   // found in its own memory only. What this command did not test is said as not tested, not as a hold it found.
-  const untested = !probe && measured["sep.host"] === undefined && measured.hold === undefined;
+  // A test guest is never started beside a guest that holds a runner, or beside another test: typed by the owner
+  // it is refused, with the reason, and nothing was started.
+  const inTheWay = probe && unable === null && measured["sep.host"] === undefined && (measured["sep.observed"] === "guests_present" || measured["sep.observed"] === "test_under_way") ? measured["sep.observed"] : null;
+  if (inTheWay !== null) {
+    io.err(`No test was made. ${macosNoteText(inTheWay)}`);
+    io.err(
+      inTheWay === "guests_present"
+        ? "For its control a test guest is started WITHOUT the block, so none is started beside a guest that a job may be in. Run this again once those guests are gone (`running-man-worker status` lists them); the running worker makes the test itself as soon as they are."
+        : "Run this again in a few minutes."
+    );
+    return REFUSED;
+  }
+  const untested = !probe && measured["sep.host"] === undefined && (measured.hold === undefined || measured.hold === "test_pending");
   const hold = unable === null && !untested ? macosHold(measured) : null;
   if (asJson) {
     io.out(JSON.stringify({ offering: MACOS_OFFERING, max, ceiling: GUEST_CEILING, held: hold, unable, tested: !untested, measured }, null, 2));
@@ -275,8 +290,8 @@ async function status(io: Io, platform: Platform, probe: boolean, asJson: boolea
     return HELD;
   }
   if (untested) {
-    io.out(`The running worker tests the block itself, with a test guest: when it starts, every ${PROBE_AGAIN_MS / 60_000} minutes, and again within minutes while it is held. No job is started on a test older than ${PROBE_MAX_AGE_MS / 60_000} minutes. What its test found is on the dashboard and in the worker's log.`);
-    io.out("`running-man-worker macos status --probe` makes such a test now, for you to see (three starts of a test guest; it needs a free place among the Mac's two).");
+    io.out(`The running worker tests the block itself, with a test guest: when it starts, every ${PROBE_AGAIN_MS / 60_000} minutes while no guest holds a runner, and again within minutes while it is held. A test guest is never started beside a guest that holds a runner: once a test is ${PROBE_CLOSE_MS / 60_000} minutes old no new guest is started until it has been made again, and none is ever started on a test older than ${PROBE_MAX_AGE_MS / 60_000} minutes. What its test found is on the dashboard and in the worker's log.`);
+    io.out("`running-man-worker macos status --probe` makes such a test now, for you to see (three starts of a test guest; it needs a free place among the Mac's two, and it is refused while a guest of this Mac holds a runner).");
   }
   return OK;
 }
@@ -293,13 +308,18 @@ export const createMacosKind = (options: TartOptions = {}): OwnerKind => ({
     const text = (value: unknown) => (typeof value === "string" ? value : undefined);
     switch (positionals[1]) {
       case "enable":
-        return enable(io, platform, {
-          tart: text(values.tart),
-          softnet: text(values.softnet),
-          image: text(values.image),
-          acknowledge: values["acknowledge-own-use"] === true,
-          ownSession: text(values["own-session"]),
-        });
+        return enable(
+          io,
+          platform,
+          {
+            tart: text(values.tart),
+            softnet: text(values.softnet),
+            image: text(values.image),
+            acknowledge: values["acknowledge-own-use"] === true,
+            ownSession: text(values["own-session"]),
+          },
+          options
+        );
       case "disable":
         return disable(io);
       case "status":

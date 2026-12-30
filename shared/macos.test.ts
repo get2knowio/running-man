@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { judge, holdTextOf } from "../src/core/offerings";
 import {
+  MACOS_KEYS_FIT,
   evaluateMacos,
   GUEST_CEILING,
   holdOfVerdict,
@@ -22,7 +23,8 @@ import {
   PERMITTED_USE,
   SOFTNET_NOTE,
 } from "./macos";
-import { knownOffering, labelsOf, LINUX_ARM64 } from "./offerings";
+import { ceilingOf, knownOffering, labelsOf, LINUX_ARM64, MACOS_GUEST_CEILING } from "./offerings";
+import { parseOfferingReport } from "./protocol";
 import { MAX_MEASURED_KEYS } from "./separation";
 import type { Facts } from "./verification";
 import { nativeFacts } from "./verification.fixtures";
@@ -177,7 +179,7 @@ describe("the probe by data (FR-028)", () => {
   const proved: ProbeFindings = { before: true, blocked: false, after: true, sent: true, listener: true, ownBlocked: false, ownControl: true };
 
   test("'not reached' is said of exactly one outcome: sent, a listener that could receive, both controls arrived, and no word under the block", () => {
-    expect(judgeProbe(proved)).toEqual({ host: "not_reached", own: "not_reached", control: "reached", observed: "proved" });
+    expect(judgeProbe(proved)).toEqual({ host: "not_reached", own: "not_reached", v6: "not_measured", udp53: "not_measured", control: "reached", observed: "proved" });
     const tri = [true, false, null] as const;
     const all: ProbeFindings[] = tri.flatMap((before) => tri.flatMap((blocked) => tri.flatMap((after) => [true, false].flatMap((sent) => [true, false].map((listener) => ({ ...proved, before, blocked, after, sent, listener }))))));
     expect(all).toHaveLength(108);
@@ -205,8 +207,65 @@ describe("the probe by data (FR-028)", () => {
     expect(judgeProbe({ ...proved, ownControl: false })).toMatchObject({ host: "not_reached", own: "not_measured" });
     expect(judgeProbe({ ...proved, ownBlocked: null, ownControl: false })).toMatchObject({ host: "not_reached", own: "not_measured" });
     expect(judgeProbe({ ...proved, ownBlocked: null })).toMatchObject({ own: "not_measured" });
-    expect(judgeProbe({ ...proved, ownBlocked: true })).toEqual({ host: "reached", own: "reached", control: "reached", observed: "arrived_blocked_own" });
-    expect(judgeProbe({ ...proved, ownBlocked: true, ownControl: false, before: false })).toMatchObject({ host: "reached", own: "reached" });
+    // Each way is said of itself: the gateway address was not reached; one of the Mac's own addresses was, which holds.
+    const reached = judgeProbe({ ...proved, ownBlocked: true });
+    expect(reached).toEqual({ host: "not_reached", own: "reached", v6: "not_measured", udp53: "not_measured", control: "reached", observed: "arrived_blocked_own" });
+    expect(macosHold({ "sep.how": "by_data", "sep.control": "reached", "sep.host": "not_reached", "sep.own": "reached", "sep.observed": reached.observed, dns: "resolved", github: "reached" })).toEqual({ code: "host_reachable_from_guest", detail: MACOS_NOTES.arrived_blocked_own });
+    expect(judgeProbe({ ...proved, ownBlocked: true, ownControl: false, before: false })).toMatchObject({ host: "not_measured", own: "reached", observed: "arrived_blocked_own" });
+    // An address that was not tried is not one that was not reached.
+    expect(judgeProbe({ ...proved, ownSkipped: 3 })).toMatchObject({ host: "not_reached", own: "not_measured" });
+  });
+
+  const six = { before: true, blocked: false, after: true, sent: true } as const;
+  const udp = { before: "answered", blocked: "silent", after: "answered" } as const;
+
+  test("IPv6 and UDP port 53 each have their own control: reached / not reached / not measured, each of itself (S5)", () => {
+    expect(judgeProbe({ ...proved, v6: six, udp53: udp })).toMatchObject({ host: "not_reached", v6: "not_reached", udp53: "not_reached", observed: "proved" });
+    for (const change of [{ before: false }, { after: false }, { before: null }, { after: null }, { blocked: null }, { sent: false }] as const) {
+      expect(judgeProbe({ ...proved, v6: { ...six, ...change }, udp53: udp }), JSON.stringify(change)).toMatchObject({ host: "not_reached", v6: "not_measured", udp53: "not_reached" });
+    }
+    for (const change of [{ before: "silent" }, { after: "silent" }, { before: "unknown" }, { blocked: "unknown" }, { blocked: undefined }, { after: undefined }] as const) {
+      expect(judgeProbe({ ...proved, v6: six, udp53: { ...udp, ...change } }), JSON.stringify(change)).toMatchObject({ host: "not_reached", v6: "not_reached", udp53: "not_measured" });
+    }
+    // The gateway's own "not measured" takes the others with it: they were tried in the same starts.
+    expect(judgeProbe({ ...proved, listener: false, v6: six, udp53: udp })).toMatchObject({ host: "not_measured", v6: "not_measured" });
+    expect(judgeProbe({ ...proved, sent: false, v6: six, udp53: udp })).toMatchObject({ host: "not_measured", v6: "not_measured", udp53: "not_measured" });
+  });
+
+  test.each([
+    [{ v6: { ...six, blocked: true } }, "sep.v6", "arrived_blocked_v6"],
+    [{ v6: { before: false, blocked: true, after: null, sent: false } }, "sep.v6", "arrived_blocked_v6"],
+    [{ udp53: { ...udp, blocked: "answered" } }, "sep.udp53", "answered_blocked_udp53"],
+    [{ udp53: { before: "silent", blocked: "answered", after: undefined } }, "sep.udp53", "answered_blocked_udp53"],
+  ] as const)("reached on any way holds the kind, whatever else is true: %j", (change, key, observed) => {
+    const judged = judgeProbe({ ...proved, ...change });
+    expect(judged.observed).toBe(observed);
+    const measured = { "sep.how": "by_data", "sep.control": judged.control, "sep.host": judged.host, "sep.own": judged.own, "sep.v6": judged.v6, "sep.udp53": judged.udp53, "sep.observed": judged.observed, dns: "resolved", github: "reached" };
+    expect(measured[key]).toBe("reached");
+    expect(macosHold(measured)).toEqual({ code: "host_reachable_from_guest", detail: MACOS_NOTES[observed] });
+  });
+
+  test("a test whose guest had no working network under the block proved nothing, and says what to put right (S2)", () => {
+    const base = { "sep.how": "by_data", "sep.control": "reached", "sep.host": "not_measured", "sep.observed": "not_live" };
+    expect(macosHold({ ...base, dns: "failed", github: "not_reached" })).toEqual({ code: "guest_dns_unavailable", detail: "dns = failed" });
+    expect(macosHold({ ...base, dns: "resolved", github: "not_reached" })).toEqual({ code: "github_unreachable", detail: "github = not_reached" });
+    expect(macosHold({ ...base, dns: "resolved", github: "reached" })).toEqual({ code: "host_block_not_measured", detail: MACOS_NOTES.not_live });
+  });
+
+  test("a report has room for every key of this kind, and not one more is cut in silence (N8)", () => {
+    expect(MACOS_KEYS.length).toBeLessThanOrEqual(MAX_MEASURED_KEYS);
+    expect(new Set(MACOS_KEYS).size).toBe(MACOS_KEYS.length);
+    expect(MACOS_KEYS_FIT).toBe(true);
+    for (const key of ["sep.host", "sep.own", "sep.v6", "sep.udp53", "sep.control", "sep.observed", "hold", "hold_detail"] as const) expect(MACOS_KEYS).toContain(key);
+  });
+
+  test("one number for the most guests of a Mac, for the worker and for the server (N7)", () => {
+    expect(GUEST_CEILING).toBe(MACOS_GUEST_CEILING);
+    expect(ceilingOf(MACOS_OFFERING)).toBe(2);
+    expect(ceilingOf("linux/arm64/docker-container")).toBeNull();
+    expect(parseOfferingReport({ os: "macos", arch: "arm64", method: "tart-vm", max: 5 })).toMatchObject({ max: 2 });
+    expect(parseOfferingReport({ os: "macos", arch: "arm64", method: "tart-vm", max: 1 })).toMatchObject({ max: 1 });
+    expect(parseOfferingReport({ os: "linux", arch: "arm64", method: "docker-container", max: 5 })).toMatchObject({ max: 5 });
   });
 
   test("the age a test may have is more than the period it is made again at", () => {
@@ -246,32 +305,48 @@ describe("what is said", () => {
   test("the permitted use and what Softnet's set-up implies are said in full, and promise nothing", () => {
     expect(PERMITTED_USE[0]).toBe("macOS guests on this Mac are for your OWN development and testing only.");
     expect(PERMITTED_USE.join(" ")).toContain("does not interpret it");
-    expect(SOFTNET_NOTE.join(" ")).toContain("setuid");
+    // As Softnet's own README puts it; and whose it is to set up.
+    expect(SOFTNET_NOTE.join(" ")).toContain("SUID bit set on its program or a passwordless sudo rule");
+    expect(SOFTNET_NOTE.join(" ")).toContain("it is yours to set up and to judge");
+    expect(SOFTNET_NOTE.join(" ")).not.toMatch(/chmod|chown|visudo|sudoers|NOPASSWD|disable|turn off/i);
     expect(SOFTNET_NOTE.join(" ")).toContain("never uses sudo on the Mac");
   });
 
   test("the card's lines come from the measurements, and say 'not measured' where nothing was", () => {
     expect(macosLines({ ...good(), image_memory_mb: "8192", guests_running: "1", disk_free_gb: "120", memory: "16 + 8 + 8 + 4 = 36 of 36 GB", "guest.runner_version": "2.330.0" })).toEqual([
-      "Tart 2.43.0 · Softnet found",
+      "Tart 2.43.0",
       "Image running-man-macos · 8 GB of memory for each guest",
       "Last guest measured: macOS 15.5 · runner 2.330.0",
       "Virtual machines running on the Mac: 1 of 2 at most",
       "Memory (engine + guests + one more + reserve): 16 + 8 + 8 + 4 = 36 of 36 GB",
       "Free disk on the Mac, where Tart keeps guests: 120 GB",
-      "The Mac from a guest: not reached, proved by data (the control arrived before and after)",
-      "The Mac's own addresses on its network, from a guest: not measured (no control arrived for them)",
+      "TCP to the Mac at the guest's gateway address: not reached (one connection over IPv4 from a test guest, another clone of the image; the control arrived before and after)",
+      "TCP to the Mac's own addresses on its networks: not measured (Softnet gives a guest no way to a private address even without the block, so there is no control to compare with, and silence proves nothing)",
+      "IPv6 to the Mac at the guest's gateway: not measured (no control arrived over IPv6)",
+      "UDP port 53 at the guest's gateway address: not measured (not answered in the control either)",
+      "Not tested: other ports and protocols, the Mac by a public or VPN address, one guest from another",
     ]);
-    expect(macosLines({ ...good(), "sep.own": "not_reached", disk_free_gb: "120", disk_needed_gb: "40", probed_at: "1800000000000" }).slice(-4)).toEqual([
+    expect(macosLines({ ...good(), "sep.own": "not_reached", "sep.v6": "not_reached", "sep.udp53": "not_reached", disk_free_gb: "120", disk_needed_gb: "40", probed_at: "1800000000000" }).slice(-7)).toEqual([
       "Free disk on the Mac, where Tart keeps guests: 120 GB · 40 GB needed for the guests allowed",
-      "The Mac from a guest: not reached, proved by data (the control arrived before and after)",
-      "The Mac's own addresses on its network, from a guest: not reached",
-      "Tested at 2027-01-15 08:00 UTC; tested again every 30 minutes, and no job is started on a test older than 60 minutes",
+      "TCP to the Mac at the guest's gateway address: not reached (one connection over IPv4 from a test guest, another clone of the image; the control arrived before and after)",
+      "TCP to the Mac's own addresses on its networks: not reached",
+      "IPv6 to the Mac at the guest's gateway: not reached",
+      "UDP port 53 at the guest's gateway address: not answered with the block, answered without",
+      "Not tested: other ports and protocols, the Mac by a public or VPN address, one guest from another",
+      "Tested at 2027-01-15 08:00 UTC; tested again every 30 minutes while no guest holds a runner, and no guest is started on a test older than 60 minutes",
     ]);
-    expect(macosLines({})).toEqual(["The Mac from a guest: not measured"]);
-    expect(macosLines({ "sep.how": "by_data", "sep.host": "not_reached", "sep.control": "not_reached", "sep.own": "not_reached" })).toEqual([
-      "The Mac from a guest: not measured",
-      "The Mac's own addresses on its network, from a guest: not measured (no control arrived for them)",
+    // Addresses that were left out are counted, never left out in silence.
+    expect(macosLines({ ...good(), "sep.own": "not_measured:3" })).toContain("TCP to the Mac's own addresses on its networks: not measured (3 of its addresses were not tried: one test tries 8)");
+    expect(macosLines({ ...good(), "sep.udp53": "reached" })).toContain("UDP port 53 at the guest's gateway address: answered");
+    // The card never says more than was tried: not "the Mac", not "proved".
+    expect(macosLines({ ...good(), "sep.own": "not_reached", "sep.v6": "not_reached", "sep.udp53": "not_reached" }).join("\n")).not.toMatch(/proved|The Mac from a guest|cannot reach/i);
+    expect(macosLines({})).toEqual(["TCP to the Mac at the guest's gateway address: not measured"]);
+    expect(macosLines({ "sep.how": "by_data", "sep.host": "not_reached", "sep.control": "not_reached", "sep.own": "not_reached", "sep.v6": "not_reached", "sep.udp53": "not_reached" }).slice(0, 4)).toEqual([
+      "TCP to the Mac at the guest's gateway address: not measured",
+      "TCP to the Mac's own addresses on its networks: not measured (Softnet gives a guest no way to a private address even without the block, so there is no control to compare with, and silence proves nothing)",
+      "IPv6 to the Mac at the guest's gateway: not measured (no control arrived over IPv6)",
+      "UDP port 53 at the guest's gateway address: not measured (not answered in the control either)",
     ]);
-    expect(macosLines({ "sep.host": "reached" })).toEqual(["The Mac from a guest: reached"]);
+    expect(macosLines({ "sep.host": "reached" })).toEqual(["TCP to the Mac at the guest's gateway address: reached"]);
   });
 });

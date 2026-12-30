@@ -17,6 +17,11 @@ export interface CommandResult {
 export interface RunOptions {
   /** Added to the child's environment only: the way secrets reach a process. */
   env?: Record<string, string>;
+  /**
+   * The child's environment is `env` and NOTHING of this process's: for a program that is to be given the few
+   * variables it needs and none of what the worker itself was started with.
+   */
+  envOnly?: boolean;
   /** Written to the child's standard input: how a secret reaches a program that would otherwise need it on its command line. */
   stdin?: string;
   /** Aborting it kills the child: for a caller that will not wait for ever. */
@@ -84,9 +89,9 @@ function startDetached(argv: string[], options: RunOptions): Promise<CommandResu
 }
 
 /** The environment a child is given: this process's, with `env` added and then everything `unset` names removed. */
-export function childEnv(base: Record<string, string | undefined>, options: Pick<RunOptions, "env" | "unset"> = {}): Record<string, string> {
+export function childEnv(base: Record<string, string | undefined>, options: Pick<RunOptions, "env" | "unset" | "envOnly"> = {}): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries({ ...base, ...options.env })) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(options.envOnly ? { ...options.env } : { ...base, ...options.env })) if (value !== undefined) env[key] = value;
   for (const pattern of options.unset ?? []) {
     if (!pattern.endsWith("*")) delete env[pattern];
     else for (const key of Object.keys(env)) if (key.startsWith(pattern.slice(0, -1))) delete env[key];
@@ -116,7 +121,7 @@ export const bunCommandRunner: CommandRunner = {
     if (options.detached) return startDetached(argv, options);
     try {
       const child = Bun.spawn(argv, {
-        env: options.unset ? childEnv(process.env, options) : { ...process.env, ...options.env },
+        env: options.unset || options.envOnly ? childEnv(process.env, options) : { ...process.env, ...options.env },
         ...(options.cwd ? { cwd: options.cwd } : {}),
         stdin: options.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
         stdout: "pipe",

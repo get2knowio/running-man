@@ -45,7 +45,15 @@ export default function OfferingRow({ host, offering }: { host: HostView; offeri
               A job on this kind gets a macOS virtual machine of its own on {host.name}, cloned for that one job and deleted
               after it. {MACOS_OWN_USE}
             </p>
-            {guest.hold && (
+            {guest.hold && guest.hold.code === 'test_pending' && (
+              // Not a fault and nothing to do: the Mac is making room for its own test, and opens the kind again by itself.
+              <div className="message message-info message-flush" role="status" aria-label={`Why ${title} waits on ${host.name}`}>
+                <p><strong>Waiting for a test: no new guest is started until it has been made.</strong> <WithCommands text={guest.hold.sentence} /></p>
+                <p><WithCommands text={guest.hold.fix} /></p>
+                {guest.hold.detail && <p>{guest.hold.detail}</p>}
+              </div>
+            )}
+            {guest.hold && guest.hold.code !== 'test_pending' && (
               <div className="message message-warning message-flush" role="status" aria-label={`Why ${title} is held on ${host.name}`}>
                 <p><strong>Held: no job is given one.</strong> <WithCommands text={guest.hold.sentence} /></p>
                 <p><WithCommands text={guest.hold.fix} /></p>

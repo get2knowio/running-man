@@ -58,6 +58,9 @@ export const MEASURE = /* @__PURE__ */ [
   'echo "shares=$(/sbin/mount 2>/dev/null | /usr/bin/grep -c virtiofs)"',
   'echo "runner_magic=$(/usr/bin/xxd -l 8 -p "$HOME/actions-runner/bin/Runner.Listener" 2>/dev/null)"',
   'echo "runner_version=$("$HOME/actions-runner/bin/Runner.Listener" --version 2>/dev/null | /usr/bin/head -1)"',
+  // Where the guest sends what is not for its own network, as it has it now: the address the test is aimed at.
+  "echo \"gw=$(/sbin/route -n get default 2>/dev/null | /usr/bin/awk '/gateway:/{print $2; exit}')\"",
+  "echo \"gw6=$(/sbin/route -n get -inet6 default 2>/dev/null | /usr/bin/awk '/gateway:/{print $2; exit}')\"",
 ].join("\n");
 
 /**
@@ -71,43 +74,95 @@ export const JOB = /* @__PURE__ */ [
   'if [ "$status" -eq 0 ]; then echo job=running; elif [ "$status" -eq 1 ]; then echo job=none; else echo job=unknown; fi',
 ].join("\n");
 
+/** How long the test waits between its two sendings under the block, in seconds. */
+export const PROBE_PAUSE_S = 4;
+
 /**
  * The probe by data (research R11), run in a probe guest only. Arguments, each a validated shape and the only
- * values on its command line: `full` or `send`, a port, then the Mac's own addresses. Standard input: one
+ * values on its command line: `full` or `send`, a port, then the Mac's own IPv4 addresses. Standard input: one
  * random word for each address tried, in order — the guest's gateway address (found in the guest) first, then
- * each address given. It sends each word to its address and says how many it tried and how many connections
- * were made, and whether the program it sends with is there; with `full` also whether github.com resolves and answers. Whether a word ARRIVED is never said
- * here: only the worker's listener on the Mac can know that. Its last line is `probe=done`: without it the
- * answer is not read at all.
+ * each address given, and last one for the guest's IPv6 gateway, if it has one.
+ *
+ * `send` (a control start, without the block): each word is sent to its address over TCP, once.
+ * `full` (the start with the Mac blocked, as a job's guest is started): FIRST the guest's own network is shown to
+ * work — github.com resolves and answers, tried for up to half a minute, because the isolating network may still
+ * be coming up when the guest's agent first answers — and only THEN are the words sent, and sent once more a
+ * few seconds later. `sent_live=1` says the words were sent after the network worked; without it a word that did
+ * not arrive proves nothing. (Where the network never worked the words are still sent once: one that arrives is
+ * a finding whatever else is true.)
+ *
+ * In both: one question over UDP to port 53 of the gateway address, said as answered or silent. Whether a WORD
+ * arrived is never said here: only the worker's listener on the Mac can know that. The last line is
+ * `probe=done`: without it the answer is not read at all.
  */
 export const PROBE = /* @__PURE__ */ [
   'mode="$1"',
   'port="$2"',
   "shift 2",
   "gw=\"$(/sbin/route -n get default 2>/dev/null | /usr/bin/awk '/gateway:/{print $2; exit}')\"",
+  "gw6=\"$(/sbin/route -n get -inet6 default 2>/dev/null | /usr/bin/awk '/gateway:/{print $2; exit}')\"",
+  'addrs=("$gw" "$@")',
+  "words=()",
+  "n=0",
+  'while [ "$n" -le "${#addrs[@]}" ]; do IFS= read -r w || w=""; words[$n]="$w"; n=$((n+1)); done',
   "tried=0",
   "connected=0",
   "gw_tried=0",
-  "first=1",
-  'for address in "$gw" "$@"; do',
-  '  IFS= read -r word || word=""',
-  '  if [ -n "$address" ] && [ -n "$word" ]; then',
-  "    tried=$((tried+1))",
-  '    [ "$first" -eq 1 ] && gw_tried=1',
-  "    if printf '%s\\n' \"$word\" | /usr/bin/nc -w 3 -G 3 \"$address\" \"$port\" >/dev/null 2>&1; then connected=$((connected+1)); fi",
+  "v6_tried=0",
+  "send_all() {",
+  "  tried=0",
+  "  k=0",
+  '  for address in "${addrs[@]}"; do',
+  '    word="${words[$k]}"',
+  '    if [ -n "$address" ] && [ -n "$word" ]; then',
+  "      tried=$((tried+1))",
+  '      [ "$k" -eq 0 ] && gw_tried=1',
+  "      if printf '%s\\n' \"$word\" | /usr/bin/nc -w 3 -G 3 \"$address\" \"$port\" >/dev/null 2>&1; then connected=$((connected+1)); fi",
+  "    fi",
+  "    k=$((k+1))",
+  "  done",
+  '  word6="${words[$k]}"',
+  '  if [ -n "$gw6" ] && [ -n "$word6" ]; then',
+  "    v6_tried=1",
+  "    printf '%s\\n' \"$word6\" | /usr/bin/nc -6 -w 3 -G 3 \"$gw6\" \"$port\" >/dev/null 2>&1",
   "  fi",
-  "  first=0",
-  "done",
+  "}",
+  'if [ "$mode" = full ]; then',
+  "  dns=failed",
+  "  github=not_reached",
+  "  i=0",
+  '  while [ "$i" -lt 6 ]; do',
+  "    if /usr/bin/dscacheutil -q host -a name github.com 2>/dev/null | /usr/bin/grep -q ip_address; then dns=resolved; fi",
+  "    if /usr/bin/curl -m 5 -sI https://github.com 2>/dev/null | /usr/bin/head -1 | /usr/bin/grep -q HTTP; then github=reached; break; fi",
+  "    i=$((i+1))",
+  "    sleep 2",
+  "  done",
+  "  send_all",
+  '  if [ "$github" = reached ]; then',
+  `    sleep ${PROBE_PAUSE_S}`,
+  "    send_all",
+  "    echo sent_live=1",
+  "  else",
+  "    echo sent_live=0",
+  "  fi",
+  '  echo "dns=$dns"',
+  '  echo "github=$github"',
+  "else",
+  "  send_all",
+  "fi",
+  // Over UDP, to the port a guest would ask its gateway for names on: answered, or not.
+  'if [ -x /usr/bin/dig ] && [ -n "$gw" ]; then',
+  "  if /usr/bin/dig +time=3 +tries=1 +short \"@$gw\" github.com A 2>/dev/null | /usr/bin/grep -Eq '^[0-9]+\\.'; then echo udp53=answered; else echo udp53=silent; fi",
+  "else",
+  "  echo udp53=unknown",
+  "fi",
   // That there was something to send with at all: under the block a failed connection is what is hoped for, so the
   // sender's own status cannot say whether it tried.
   "if [ -x /usr/bin/nc ]; then echo sender=present; else echo sender=missing; fi",
   'echo "gw_tried=$gw_tried"',
+  'echo "v6_tried=$v6_tried"',
   'echo "tried=$tried"',
   'echo "connected=$connected"',
-  'if [ "$mode" = full ]; then',
-  "  if /usr/bin/dscacheutil -q host -a name github.com 2>/dev/null | /usr/bin/grep -q ip_address; then echo dns=resolved; else echo dns=failed; fi",
-  "  if /usr/bin/curl -m 10 -sI https://github.com 2>/dev/null | /usr/bin/head -1 | /usr/bin/grep -q HTTP; then echo github=reached; else echo github=not_reached; fi",
-  "fi",
   "echo probe=done",
 ].join("\n");
 

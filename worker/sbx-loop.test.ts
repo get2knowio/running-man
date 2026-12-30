@@ -11,8 +11,9 @@ import { LINUX_ARM64, LINUX_ARM64_SBX } from "../shared/offerings";
 import { HELD_CHECK_RESEND_MS } from "../shared/recovery";
 import type { Snapshot } from "../shared/snapshot";
 import { launchGate } from "../src/core/reconcile";
+import { listActiveHosts } from "../src/db/hosts";
 import { listSlotRunners } from "../src/db/runners";
-import { capacityPath, createHarness, selectRepo, soleHost, type Harness } from "../tests/support";
+import { capacityPath, createHarness, pairHost, selectRepo, soleHost, standInOf, type Harness } from "../tests/support";
 import { LICENCE_CONSTRAINT, engineRoot, noteBlocked } from "./engine-config";
 import { cli, pairingToken, withCode } from "./harness";
 import { journalPath } from "./journal";
@@ -666,5 +667,65 @@ describe("the owner's commands", () => {
     const c = cli(h, new FakeLinux());
     expect(await main(["engine", "sbx", "enable", "--sbx-path", "/usr/bin/true"], c.io)).toBe(EXIT.refused);
     expect(c.output()).toContain("for an Apple Silicon Mac");
+  });
+});
+
+describe("a claim the server refuses", () => {
+  // What this pins is a boundary, not a virtue: where a kind's runner would outlive the worker (a macOS guest),
+  // what was made ready for a refused claim is taken down at once (worker/loop.ts, tart-loop.test.ts). For a
+  // kind that does not, the worker does at that moment exactly what it did before that was added — nothing —
+  // and the sandbox is removed by the next reconciliation at a start. Whether it should be removed sooner is a
+  // question of its own, and is not answered by widening the other kind's rule in passing.
+  test("the engine kind is left as it was: no removal is issued at the refusal, and the next start removes the sandbox", async () => {
+    const { h, mac, c } = await paired();
+    const own = soleHost(h.db)!.id;
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-version", "2.330.0", "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
+    expect(await main(["limit", "--offering", LINUX_ARM64_SBX, "1"], c.io)).toBe(EXIT.ok);
+    mac.sbxCalls.length = 0;
+    const polls: unknown[] = [];
+    let refused: { status: number; sandboxes: string[] } | null = null;
+    const forward = c.io.fetch!;
+    c.io.fetch = async (url, init) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/poll")) polls.push(null);
+      if (!path.endsWith("/claim") || refused !== null) return forward(url, init);
+      // Between the start and the claim something changes on the server's side that makes it refuse.
+      const other = listActiveHosts(h.db).find((host) => host.name === "older")!;
+      h.db.run("UPDATE hosts SET extra_labels = ? WHERE id = ?", [JSON.stringify(["sbx-sandbox"]), other.id]);
+      const answer = await forward(url, init);
+      refused = { status: answer.status, sandboxes: mac.names() };
+      return answer;
+    };
+    const done = main(["run"], c.io);
+    const host = () => listActiveHosts(h.db).find((entry) => entry.id === own)!;
+    await until(() => host().offeringsReportedAt !== null && launchGate(h.core, host(), LINUX_ARM64) === null);
+    await until(async () => {
+      const before = polls.length;
+      mac.elapse(ENGINE_EVERY_MS + 1);
+      await until(() => polls.length > before + 1);
+      await h.reconciler.tick();
+      return launchGate(h.core, host(), LINUX_ARM64_SBX) === null;
+    });
+    await pairHost(h, { standIn: standInOf("linux-arm64", 1), name: "older", deploymentLabel: "older-host" });
+    expect((await h.operator("PUT", capacityPath(h, own, LINUX_ARM64_SBX), { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await h.reconciler.tick(), refused !== null));
+    expect(refused!.status).toBe(409);
+    // A sandbox had been made ready for it.
+    expect(refused!.sandboxes).toHaveLength(1);
+    const [name] = refused!.sandboxes;
+    await until(() => c.output().includes("Claim refused:"));
+    const removals = () => mac.sbxArgs().filter((args) => args[0] === "rm" && args.includes(name!));
+    for (let i = 0; i < 10; i++) await h.reconciler.tick();
+    expect(removals()).toEqual([]);
+    expect(mac.names()).toContain(name!);
+    c.stop.abort();
+    await done;
+    // The next start finds it, a sandbox of no runner the server knows, and removes it.
+    const again = new AbortController();
+    const next = main(["run"], { ...c.io, signal: again.signal });
+    await until(() => !mac.names().includes(name!));
+    expect(removals()).toHaveLength(1);
+    again.abort();
+    await next;
   });
 });

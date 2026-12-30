@@ -10,6 +10,7 @@
  * be read as an option and no other machine can be named by accident.
  */
 import { RUNNER_ID_PATTERN } from "../../shared/labels";
+import { PROBE_OWN_ADDRESSES } from "../../shared/macos";
 import { GUEST_PREFIX, IMAGE_NAME, PROBE_PREFIX } from "./tart-config";
 import { JOB, LAUNCHER, MEASURE, PROBE } from "./tart-scripts";
 
@@ -62,7 +63,7 @@ export function allowedTart(args: readonly string[], image: string): boolean {
       if (script === LAUNCHER) return isRunnerGuestName(name) && more.length === 0;
       if (script !== PROBE || !isProbeName(name)) return false;
       const [zero, mode, port, ...addresses] = more;
-      return zero === "probe" && (mode === "full" || mode === "send") && port !== undefined && PORT.test(port) && addresses.length <= 4 && addresses.every((address) => IPV4.test(address));
+      return zero === "probe" && (mode === "full" || mode === "send") && port !== undefined && PORT.test(port) && addresses.length <= PROBE_OWN_ADDRESSES && addresses.every((address) => IPV4.test(address));
     }
     default:
       return false;

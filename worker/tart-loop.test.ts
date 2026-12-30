@@ -6,7 +6,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { MACOS_OFFERING } from "../shared/macos";
+import { MACOS_NOTES, MACOS_OFFERING } from "../shared/macos";
 import { LINUX_ARM64 } from "../shared/offerings";
 import type { Snapshot } from "../shared/snapshot";
 import { launchGate } from "../src/core/reconcile";
@@ -19,13 +19,13 @@ import { createWorkerClient } from "./client";
 import { loadCredential } from "./credential";
 import { cli, pairingToken, withCode } from "./harness";
 import { journalPath } from "./journal";
-import { readLimit } from "./limits";
+import { limitPath, readLimit } from "./limits";
 import { runLoop } from "./loop";
 import { createMacosKind } from "./macos-cli";
 import { EXIT, main, type Io } from "./main";
 import { dockerContainer } from "./methods";
 import { guestName, ledgerPath, macosConfigPath } from "./methods/tart-config";
-import { LAUNCHER } from "./methods/tart-scripts";
+import { JOB, LAUNCHER } from "./methods/tart-scripts";
 import { createTartMethod } from "./methods/tart-vm";
 import { PLATFORMS } from "./platform";
 import { readResources } from "./resources";
@@ -36,7 +36,14 @@ import { FakeTartMac, IMAGE, RUN_LINE, SOFTNET_DIR, TART } from "./testing-tart"
 // Every wait here is on a condition that stays true once it is; the bound is only how long a busy machine is given.
 const WAIT_MS = 20_000;
 setDefaultTimeout(60_000);
-const until = (condition: () => boolean | Promise<boolean>, timeoutMs = WAIT_MS): Promise<void> => untilWithin(condition, timeoutMs);
+const until = (condition: () => boolean | Promise<boolean>, timeoutMs = WAIT_MS): Promise<void> => {
+  // Where it was waited for: a wait that runs out says which one it was.
+  const from = new Error("waited for here");
+  return untilWithin(condition, timeoutMs).catch((error: Error) => {
+    error.message += `\n${(from.stack ?? "").split("\n").slice(2, 5).join("\n")}`;
+    throw error;
+  });
+};
 
 const GIB = 1024 ** 3;
 const ENABLE = ["macos", "enable", "--tart", TART, "--softnet", `${SOFTNET_DIR}/softnet`];
@@ -141,10 +148,14 @@ describe("the owner turns macOS guests on", () => {
     expect(text).toContain("Held until you say that this is what the guests are for: `running-man-worker macos enable --acknowledge-own-use`.");
     expect(JSON.parse(readFileSync(macosConfigPath(c.io.home), "utf8"))).toMatchObject({ tart: TART, softnetDir: SOFTNET_DIR, image: IMAGE, acknowledgedOwnUse: false, ownSession: "runtime" });
     // Only looked: a version, whether a file can be run, a list, and the image's files.
-    expect(mac.calls.map((call) => call.argv.slice(0, 2).join(" ")).filter((line) => !/^(uname|sysctl|hostname|sw_vers|ioreg)/.test(line))).toEqual([`${TART} --version`, "test -x", `${TART} list`, "shasum -a", "stat -f"]);
+    expect(mac.calls.map((call) => call.argv.slice(0, 2).join(" ")).filter((line) => !/^(uname|sysctl|hostname|sw_vers|ioreg)/.test(line))).toEqual([`${TART} --version`, "/bin/test -x", `${TART} list`, "/usr/bin/shasum -a", "/usr/bin/stat -f", "/bin/sh -c"]);
+    // Both `tart` calls went through the one door every `tart` call of the worker goes through (N5): its environment, and nothing else.
+    for (const call of mac.tartCalls) expect([call.envOnly, call.env?.TART_HOME, call.env?.TART_NO_AUTO_PRUNE]).toEqual([true, `${c.io.home}/.tart`, "1"]);
+    expect(mac.tartCalls).toHaveLength(2);
     expect(mac.calls.map((call) => call.argv.join(" ")).join("\n")).not.toMatch(/sudo|brew|pmset|caffeinate|defaults/);
     // It says what Softnet's own set-up implies, and that the worker never runs it.
-    expect(text).toContain("Running Man never installs Softnet or Tart, never runs that set-up, and never uses sudo on the Mac.");
+    expect(text).toContain("Running Man never installs Softnet or Tart, never runs that set-up, never uses sudo on");
+    expect(text).toContain("Whichever of the two it is,\nit is yours to set up and to judge.");
 
     // Acknowledged: the default maximum is still 0, and that is said with the command.
     c.out.length = 0;
@@ -221,16 +232,17 @@ describe("the owner turns macOS guests on", () => {
     // Allowed. This command makes no test of the block and says so: it neither calls it proved nor calls it held.
     expect(await main(["macos", "status"], c.io)).toBe(EXIT.ok);
     expect(c.output()).toContain("nothing on the Mac's side holds it; the block was NOT tested by this command");
-    expect(c.output()).toContain("The Mac from a guest: not measured");
-    expect(c.output()).toContain("The running worker tests the block itself, with a test guest: when it starts, every 30 minutes");
+    expect(c.output()).toContain("TCP to the Mac at the guest's gateway address: not measured");
+    expect(c.output()).toContain("The running worker tests the block itself, with a test guest: when it starts, every 30 minutes while no guest holds a runner");
     expect(c.output()).toContain("running-man-worker macos status --probe");
     expect(c.output()).not.toContain("every gate measured true");
     expect(mac.argvs().some((line) => line.includes(" clone "))).toBe(false);
     c.out.length = 0;
     expect(await main(["macos", "status", "--probe"], c.io)).toBe(EXIT.ok);
     expect(c.output()).toContain("macOS guests (macos/arm64/tart-vm): every gate measured true");
-    expect(c.output()).toContain("The Mac from a guest: not reached, proved by data (the control arrived before and after)");
-    expect(c.output()).toContain("  The control arrived without the block, before and after; with the Mac blocked the word did not.");
+    expect(c.output()).toContain("TCP to the Mac at the guest's gateway address: not reached (one connection over IPv4 from a test guest, another clone of the image; the control arrived before and after)");
+    expect(c.output()).toContain(`  ${MACOS_NOTES.proved}`);
+    expect(c.output()).toContain("UDP port 53 at the guest's gateway address: not answered with the block, answered without");
     expect(c.output()).toContain("github.com from a guest: resolves, answers");
     expect(c.output()).toContain("Last guest measured: macOS 15.5 · runner 2.330.0");
     expect([...mac.vms.keys()]).toEqual([IMAGE]);
@@ -249,6 +261,16 @@ describe("the owner turns macOS guests on", () => {
 
     // A guest of this worker is still recorded: disable allows no further one and keeps what is needed to remove it.
     await writePrivate(c.io.home, ledgerPath(c.io.home), { vms: [{ vmName: guestName("rnr_stillrunning001"), runnerId: "rnr_stillrunning001", hostId: null, createdAt: 1, startedAt: 2 }] });
+    // And while it holds a runner, a test typed by the owner is refused, with the reason: no test guest is started beside it (S1).
+    const clones = mac.argvs().filter((line) => line.includes(" clone ")).length;
+    c.out.length = 0;
+    expect(await main(["macos", "status", "--probe"], c.io)).toBe(EXIT.refused);
+    expect(c.err.slice(-2).join("\n")).toContain(`No test was made. ${MACOS_NOTES.guests_present}`);
+    expect(c.err.slice(-2).join("\n")).toContain("started WITHOUT the block, so none is started beside a guest that a job may be in");
+    expect(mac.argvs().filter((line) => line.includes(" clone ")).length).toBe(clones);
+    // Without --probe, the same Mac is simply not tested by this command: a test that is due is not a fault.
+    expect(await main(["macos", "status"], c.io)).toBe(EXIT.ok);
+    expect(c.output()).toContain("the block was NOT tested by this command");
     expect(await main(["macos", "disable"], c.io)).toBe(EXIT.refused);
     expect(c.err.at(-1)).toContain("1 guest(s) of this worker are still recorded");
     expect(await readLimit(c.io.home)).toEqual({ maxRunners: 1 });
@@ -602,6 +624,134 @@ describe("each kind is silent by itself", () => {
     expect(mac.running()).toHaveLength(1);
     expect(h.github.jitCalls.map((call) => call.labels)).toEqual([["self-hosted", "macOS", "ARM64", "tart-vm", "running-man-mac"]]);
     await w.finish();
+  });
+});
+
+describe("a test guest is never started beside a guest that holds a runner (S1)", () => {
+  test("the test falls due while two guests hold runners: nothing new is started, the one without a job is taken back the server's way, the one with a job finishes, then the test is made and the kind opens again", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 2 })).status).toBe(200);
+    await w.guestUp(2);
+    await until(async () => (await w.macos()).capacity!.actual.idle === 2);
+    // One of them is given a job.
+    const jobId = h.github.queueJob(["self-hosted", "macOS", "ARM64"]);
+    const [matched] = h.github.matchJobs();
+    const busy = w.runners().find((runner) => runner.name === matched!.runnerName)!;
+    const idle = w.runners().find((runner) => runner.id !== busy.id)!;
+    mac.jobs.add(guestName(busy.id));
+    await w.tick();
+    expect(getRunner(h.db, busy.id)!.state).toBe("busy");
+    const probes = () => mac.argvs().filter((line) => line.includes(" clone ") && line.includes("running-man-probe-")).length;
+    const unblocked = () => mac.tartCalls.filter((call) => call.argv[1] === "run" && !call.argv.includes("--net-softnet-block=@host")).length;
+    const [tested, controls, launched] = [probes(), unblocked(), mac.launched.length];
+    expect(tested).toBe(1);
+
+    // 46 minutes on. A test is due; two guests are in its way.
+    const from = w.polls.length;
+    mac.elapse(46 * 60_000);
+    h.clock.advance(46 * 60_000);
+    const closed = await w.poll((sent) => sent.offerings?.some((o: any) => o.method === "tart-vm" && o.evidence.hold === "test_pending"), from);
+    // What the Mac's owner allows is not changed by it.
+    expect(closed.offerings.find((o: any) => o.method === "tart-vm")).toMatchObject({ max: 2, evidence: { hold: "test_pending", hold_detail: "guests_present" } });
+    // Said plainly on the dashboard: waiting for a test, not a fault.
+    await until(async () => (await w.tick(), (await w.macos()).guest?.hold?.code === "test_pending"));
+    expect((await w.macos()).guest!.hold).toMatchObject({ sentence: expect.stringContaining("Nothing is wrong"), fix: expect.stringContaining("Nothing to do"), detail: MACOS_NOTES.guests_present });
+    // The guest without a job is taken back the way the server always does it; the one with a job is left to it.
+    await until(async () => (await w.tick(), !mac.vms.has(guestName(idle.id))));
+    for (let i = 0; i < 5; i++) await w.tick();
+    expect(mac.running()).toEqual([guestName(busy.id)]);
+    expect(getRunner(h.db, busy.id)!.state).toBe("busy");
+    // Nothing new was started meanwhile, and no test guest: none is ever up beside the guest with the job.
+    expect([probes(), unblocked(), mac.launched.length]).toEqual([tested, controls, launched]);
+    expect(w.events.filter((event) => event.body.type === "declined")).toEqual([]);
+
+    // The job ends, its guest shuts itself down and is cleaned up.
+    h.github.finishJob(jobId, "success");
+    mac.guestEnds(guestName(busy.id));
+    await until(() => w.events.some((event) => event.runnerId === busy.id && event.body.type === "cleanup"));
+    // Now the test can be made: at the worker's next check, with nobody typing anything. Then the kind is open again.
+    h.clock.advance(6 * 60_000);
+    mac.elapse(6 * 60_000);
+    await until(async () => (await w.tick(), probes() === tested + 1));
+    await until(async () => (await w.tick(), w.gate(MACOS_OFFERING) === null && (await w.macos()).guest?.hold === null));
+    // What the operator asked for was never lowered for it: guests are started again, up to two.
+    expect((await w.macos()).capacity).toMatchObject({ enabled: true, target: 2, localMax: 2 });
+    expect((await w.macos()).capacity!.recentChanges.map((change: any) => change.type)).not.toContain("limit_lowered_target");
+    await w.guestUp(launched + 2);
+    expect(mac.running().filter((name) => name.startsWith("running-man-rnr_"))).toHaveLength(2);
+    await w.finish();
+  });
+});
+
+describe("a guest whose agent is frozen does not stop the worker (S3)", () => {
+  test("`tart exec` never returns for one guest: the worker keeps polling, a container runner of the same Mac is still started and retired, the guest is never called idle, and it is still taken down when asked", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    expect((await setCapacity(h, LINUX_ARM64, { enabled: true, target: 1 })).status).toBe(200);
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), mac.containers.size === 1));
+    await w.guestUp();
+    for (const runner of listSlotRunners(h.db, w.hostId())) if (runner.state === "starting") h.github.goOnline(runner.name);
+    await w.tick();
+    const [guest] = w.runners();
+    const name = guestName(guest!.id);
+    // A job with root in the guest froze its agent: every `tart exec` into it hangs from now on, and ignores being told to stop.
+    mac.jobs.add(name);
+    mac.boundMs = 150;
+    mac.hangs.add(`exec ${name}`);
+
+    // The server takes the guest's registration back and asks the Mac to retire it.
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: false })).status).toBe(200);
+    await until(async () => (await w.tick(), w.events.some((event) => event.runnerId === guest!.id && event.body.type === "retire_declined")));
+    // Not known is not idle: the guest was not taken down under a job that may be running in it.
+    expect(w.events.find((event) => event.runnerId === guest!.id && event.body.type === "retire_declined")!.body).toEqual({ type: "retire_declined", reason: "cannot_tell" });
+    expect(mac.running()).toContain(name);
+    expect(w.c.output()).toContain("`tart job` did not answer within");
+
+    // The loop goes on: it polls …
+    const polled = w.polls.length;
+    await until(() => w.polls.length >= polled + 3);
+    // … the container runner of the same Mac is retired when asked …
+    const [container] = w.runners(LINUX_ARM64);
+    expect((await setCapacity(h, LINUX_ARM64, { enabled: false })).status).toBe(200);
+    await until(async () => (await w.tick(), mac.containers.size === 0));
+    await until(async () => (await w.tick(), w.events.some((event) => event.runnerId === container!.id && event.body.type === "cleanup")));
+    // … and another one is started and served.
+    expect((await setCapacity(h, LINUX_ARM64, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), mac.containers.size === 1));
+    await until(async () => (await w.tick(), w.runners(LINUX_ARM64).some((runner) => runner.id !== container!.id && w.events.some((event) => event.runnerId === runner.id && event.body.type === "container_started"))));
+    // The frozen guest was asked once, not once for every look at it.
+    expect(mac.tartCalls.filter((call) => call.argv[1] === "exec" && call.argv[2] === name && call.argv.includes(JOB)).length).toBe(1);
+    expect(mac.running()).toContain(name);
+
+    // Taking it down needs no word from its agent: Tart stops it, two listings confirm it, and it is deleted.
+    // (The server took "cannot tell" for "a job may be running", so the operator confirms.)
+    expect((await h.operator("POST", `/api/runners/${guest!.id}/stop`, { confirmBusy: true })).status).toBe(202);
+    await until(async () => (await w.tick(), !mac.vms.has(name)));
+    expect(mac.argvs().filter((line) => line === `${TART} stop ${name}` || line === `${TART} delete ${name}`)).toEqual([`${TART} stop ${name}`, `${TART} delete ${name}`]);
+    expect(mac.containers.size).toBe(1);
+    await w.finish();
+  });
+});
+
+describe("the kind's ceiling is not the file's to raise", () => {
+  test("a limits file that says more than a Mac may ever run is read as the ceiling: by the worker, and again by the server", async () => {
+    const w = await running({ settle: false });
+    await w.finish();
+    // Written by hand, past what `limit --offering` accepts.
+    const path = limitPath(w.c.io.home);
+    await writePrivate(w.c.io.home, path, { ...(await readJson<Record<string, unknown>>(path)), offerings: { [MACOS_OFFERING]: 7 } });
+    const from = w.polls.length;
+    const again = new AbortController();
+    const done = main(["run"], { ...w.c.io, signal: again.signal });
+    const said = await w.poll((sent) => sent.offerings?.some((o: any) => o.method === "tart-vm"), from);
+    expect(said.offerings.find((o: any) => o.method === "tart-vm").max).toBe(2);
+    // The server keeps the same number for itself: a report that says more is read as the ceiling.
+    await until(async () => (await w.macos())?.offeringMax === 2);
+    expect((await setCapacity(w.h, MACOS_OFFERING, { enabled: true, target: 3 })).status).toBe(409);
+    again.abort();
+    await done;
   });
 });
 

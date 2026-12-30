@@ -95,6 +95,13 @@ export const hasOwnGates = (key: string): boolean => kindOf(key) !== "container"
  * Whether a runner of this kind ends with no exit status to read: a guest that shuts itself down, or is gone,
  * says nothing by a number. What became of its job is then GitHub's record alone (005 FR-030).
  */
+/**
+ * The most runners one host may ever hold of a kind, where the kind itself has such a number: a constant of the
+ * kind, the same for the worker that reports a maximum and for the server that reads one. Null: the kind has none.
+ */
+export const MACOS_GUEST_CEILING = 2;
+export const ceilingOf = (key: string): number | null => (kindOf(key) === "guest" ? MACOS_GUEST_CEILING : null);
+
 export const endsWithoutStatus = (key: string): boolean => kindOf(key) === "guest";
 
 /**

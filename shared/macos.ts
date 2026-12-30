@@ -4,13 +4,16 @@
  * to say why it starts nothing, the server to decide. Nothing here reads a name or a label for meaning, and
  * nothing passes for lack of an answer: a value that was not measured holds the offering.
  */
-import type { OfferingHold } from "./separation";
-import { MACOS_ARM64_TART } from "./offerings";
+import { MAX_MEASURED_KEYS, type OfferingHold } from "./separation";
+import { MACOS_ARM64_TART, MACOS_GUEST_CEILING } from "./offerings";
 import { evaluateNative, OFFERING_CHECK_TITLE, type Facts, type Verdict } from "./verification";
 
 export const MACOS_OFFERING = MACOS_ARM64_TART;
-/** The most macOS guests one Mac runs at once: a constant of the method (FR-008), raised by no flag, file or server value. */
-export const GUEST_CEILING = 2;
+/**
+ * The most macOS guests one Mac runs at once: a constant of the method (FR-008), raised by no flag, file or server
+ * value. One number, in shared/offerings.ts, for the worker that reports a maximum and the server that reads one.
+ */
+export const GUEST_CEILING = MACOS_GUEST_CEILING;
 /** Left for the owner's own session by the memory rule (research R6). */
 export const RESERVE_BYTES = 4 * 1024 ** 3;
 /** Free disk a guest must find, for each guest allowed (research R4; provisional until the acceptance measures it). */
@@ -19,8 +22,16 @@ export const DISK_PER_GUEST_BYTES = 20 * 1024 ** 3;
 export const READY_BOUND_MS = 90_000;
 /** No job is started on a test of the block older than this, by a clock that only goes forward (three starts of a test guest make one test). */
 export const PROBE_MAX_AGE_MS = 60 * 60_000;
-/** A check makes the test again once the last one is this old. */
+/** A check makes the test again once the last one is this old, where no guest of this Mac holds a runner then. */
 export const PROBE_AGAIN_MS = 30 * 60_000;
+/**
+ * Once the last test is this old the kind's places are closed until a new one is made: no new guest is started,
+ * the guests without a job are retired by the server and the running ones finish. A test guest is never started
+ * beside a guest that holds a runner, so this is what makes room for the test before the bound above.
+ */
+export const PROBE_CLOSE_MS = 45 * 60_000;
+/** The most of the Mac's own IPv4 addresses one test tries. More than that are counted and said, never left out in silence. */
+export const PROBE_OWN_ADDRESSES = 8;
 /** The local image guests are cloned from, where the owner names no other. */
 export const DEFAULT_MACOS_IMAGE = "running-man-macos";
 /** The first eight bytes of a thin 64-bit ARM64 Mach-O program, as `xxd -p` prints them. */
@@ -41,9 +52,11 @@ export const PERMITTED_USE = [
 /** What turning the offering on implies of the isolating network tool, said before the owner is asked to do anything. */
 export const SOFTNET_NOTE = [
   "Every guest runs on Softnet with the Mac blocked (`--net-softnet --net-softnet-block=@host`), never on the default network.",
-  "Softnet's own one-time set-up, which you run with your password, was reported to make its program root-owned and setuid",
-  "(any process of your account can then run that one program as root), and running it to set the Mac's DHCP lease time to",
-  "600 seconds. Running Man never installs Softnet or Tart, never runs that set-up, and never uses sudo on the Mac.",
+  "Softnet itself needs root to make its network. Its own README says it needs either the SUID bit set on its program or a",
+  "passwordless sudo rule for it, which effectively gives that one program root privileges (it says it drops them once it has",
+  "started), and that it shortens the lease time of the Mac's built-in DHCP server to 600 seconds. Whichever of the two it is,",
+  "it is yours to set up and to judge. Running Man never installs Softnet or Tart, never runs that set-up, never uses sudo on",
+  "the Mac, and never changes a setting of it.",
 ] as const;
 
 export type MacosHoldCode =
@@ -56,6 +69,7 @@ export type MacosHoldCode =
   | "limit_zero"
   | "disk_low"
   | "memory_insufficient"
+  | "test_pending"
   | "host_block_not_measured"
   | "host_reachable_from_guest"
   | "guest_dns_unavailable"
@@ -81,11 +95,11 @@ export const MACOS_HOLDS: Record<MacosHoldCode, { sentence: string; fix: string 
   },
   tart_missing: {
     sentence: "Tart does not answer at the path recorded for this Mac.",
-    fix: "Install or repair Tart yourself (`brew install openai/tools/tart`), then on the Mac: `running-man-worker macos enable`, which records where it is. Running Man does not install it.",
+    fix: "Install or repair Tart yourself, as Tart's own documentation says (https://tart.run), then on the Mac: `running-man-worker macos enable`, which records where it is. Running Man does not install it.",
   },
   softnet_missing: {
     sentence: "Softnet, the tool that keeps a guest away from the Mac's own network, does not answer in the directory recorded for this Mac. No guest is started without it.",
-    fix: "Tart's Homebrew formula installs it; its one-time set-up is yours to run, and docs/macos-jobs.md says what that grants. Then on the Mac: `running-man-worker macos enable`. Running Man does not install it.",
+    fix: "Install it yourself, as Softnet's own README says; the root rights it needs are yours to give, and docs/macos-jobs.md says what that grants. Then on the Mac: `running-man-worker macos enable`. Running Man does not install it.",
   },
   image_missing: {
     sentence: "The local image that guests are cloned from is not on this Mac.",
@@ -107,12 +121,16 @@ export const MACOS_HOLDS: Record<MacosHoldCode, { sentence: string; fix: string 
     sentence: "The Mac has not the memory for a guest beside what the container engine may take and the reserve kept for its owner.",
     fix: "Lower the container engine's memory limit, or bound each Linux runner (`running-man-worker resources --memory <size>`); `running-man-worker macos status` on the Mac shows the sum.",
   },
+  test_pending: {
+    sentence: "Nothing is wrong: the test that a guest cannot reach this Mac is due, and a test guest is never started beside a guest that holds a runner. No new guest is started until the test has been made.",
+    fix: "Nothing to do. Guests without a job are retired, running jobs finish first, then the worker makes the test at its next check and this kind opens again by itself.",
+  },
   host_block_not_measured: {
     sentence: "It has not been measured that a guest cannot reach this Mac: the test did not get as far as proving anything. Not measured is not the same as safe, so no guest is started.",
     fix: "On the Mac: `running-man-worker macos status --probe` makes a test now and says which step did not succeed. The running worker makes its own test again within a few minutes by itself, and a guest is started only on that one.",
   },
   host_reachable_from_guest: {
-    sentence: "A word sent from inside a test guest arrived at the worker on this Mac, although the Mac is blocked for guests.",
+    sentence: "Something sent from inside a test guest reached this Mac, although the Mac is blocked for guests.",
     fix: "Do not use this kind on this Mac until that is understood: `running-man-worker macos status --probe` there says what arrived. Check that Softnet is current and its set-up complete.",
   },
   guest_dns_unavailable: {
@@ -194,12 +212,12 @@ export const MACOS_KEYS = [
   "sep.control",
   "sep.host",
   "sep.own",
+  "sep.v6",
+  "sep.udp53",
   "dns",
   "github",
   "tart",
-  "softnet",
   "image",
-  "image_id",
   "image_memory_mb",
   "guests_running",
   "disk_free_gb",
@@ -222,6 +240,13 @@ export const MACOS_KEYS = [
   "guest.runner_magic",
 ] as const;
 export type MacosKey = (typeof MACOS_KEYS)[number];
+
+/**
+ * Checked where this file is compiled: a report carries at most `MAX_MEASURED_KEYS` keys, and whatever is past
+ * that is cut by whoever reads it. A key added here without one taken away does not build.
+ */
+type UpTo<N extends number, A extends unknown[] = []> = A["length"] extends N ? A["length"] : A["length"] | UpTo<N, [...A, unknown]>;
+export const MACOS_KEYS_FIT: (typeof MACOS_KEYS)["length"] extends UpTo<typeof MAX_MEASURED_KEYS> ? true : never = true;
 export type MacosMeasured = Partial<Record<MacosKey, string>>;
 
 /** The keys an offering's report carries: the host's side, and the last guest's versions. */
@@ -260,12 +285,22 @@ export const MACOS_NOTES = {
   listener_not_able: "The worker's listener could not have received a word during the whole test (it was closed, or had to turn a connection away), so a word that did not arrive proves nothing.",
   listener_deaf: "A word the worker sent to its own listener on this Mac did not arrive, so the listener proves nothing.",
   script_incomplete: "The test in the guest did not run to its end, or its answer could not be read.",
-  not_sent: "The test guest tried no address at all, so nothing was proved.",
+  not_sent: "With the Mac blocked, the test in the guest did not run to its end, had nothing to send with, or did not try the Mac's address, so nothing was proved.",
+  not_live: "With the Mac blocked, the test guest's own network was not shown to work (github.com did not answer from it), so a word that did not arrive proves nothing.",
+  gateway_not_ours: "The address the test guest has for its gateway is not an address of this Mac, so the worker could not listen where the word would arrive.",
+  softnet_unreadable: "The softnet program could not be read, so it cannot be told which one a test was made with.",
+  guests_present: "A guest of this Mac holds a runner now, so no test guest is started. Guests without a job are retired, and running jobs finish first.",
+  test_under_way: "A test is being made now.",
+  test_due: "The test is made at the Mac's next check, within a few minutes.",
+  name_taken: "A virtual machine with the name the worker would give its guest is already on this Mac and is not the worker's. It was not touched, and no guest was made.",
+  tool_timeout: "Tart did not answer within the time the worker gives it.",
   control_before_missing: "Before the test, a word sent from the test guest WITHOUT the block did not arrive: a test that cannot get through when it should proves nothing when it does not.",
   control_after_missing: "After the test, a word sent from the test guest WITHOUT the block did not arrive any more: the test could not be shown to have been able to see an arrival.",
   arrived_blocked: "A word sent from a test guest arrived at the worker although the Mac was blocked for it.",
   arrived_blocked_own: "A word sent from a test guest to one of the Mac's own addresses on its network arrived at the worker although the Mac was blocked for it.",
-  proved: "The control arrived without the block, before and after; with the Mac blocked the word did not.",
+  arrived_blocked_v6: "A word sent from a test guest over IPv6 arrived at the worker although the Mac was blocked for it.",
+  answered_blocked_udp53: "A question sent from a test guest over UDP to port 53 of its gateway address was answered although the Mac was blocked for it.",
+  proved: "One TCP connection over IPv4 to the Mac at the guest's gateway address: the control arrived without the block, before and after; with the Mac blocked, after the guest's network was shown to work, the word did not.",
   probe_too_old: "The last test is too old to start a job on, and a new one could not be made yet.",
   no_probe_yet: "No test has been made since the worker started.",
   no_room_for_probe: "No test guest could be made now: the Mac is running as many virtual machines as it can.",
@@ -281,16 +316,20 @@ const plain = (value: string | undefined): string => (value === undefined || val
 /**
  * What one test by data found. Three starts of one test guest: WITHOUT the block (the control, before), WITH
  * it, and without it again (the control, after). Each of `before`, `blocked`, `after` is what the worker's
- * listener says of the word sent to the guest's gateway address in that start: true arrived, false did not
- * while the listener could have received it, null it cannot tell.
+ * listener says of the word sent over TCP and IPv4 to the guest's gateway address in that start: true arrived,
+ * false did not while the listener could have received it, null it cannot tell.
  */
 export interface ProbeFindings {
   before: boolean | null;
   blocked: boolean | null;
   after: boolean | null;
-  /** The script in the guest ran to its end in the blocked start and tried at least one address. */
+  /**
+   * In the blocked start the script ran to its end, had something to send with, and tried the gateway address
+   * AFTER the guest's own network was shown to work: a word that is sent before the network is up does not
+   * arrive either, and proves nothing.
+   */
   sent: boolean;
-  /** The worker's own word reached its listener before and after: the listener was reading. */
+  /** The worker's own word reached its listener on that address, before and after, in every start: the listener was reading. */
   listener: boolean;
   /**
    * The Mac's own addresses on its networks, tried the same way: whether any word arrived with the block, and
@@ -298,27 +337,42 @@ export interface ProbeFindings {
    */
   ownBlocked: boolean | null;
   ownControl: boolean;
+  /** How many of the Mac's own addresses were NOT tried, because it has more than one test tries. */
+  ownSkipped?: number;
+  /** The same over IPv6, to the gateway the guest has for it: its own words, its own controls, its own listener. */
+  v6?: { before: boolean | null; blocked: boolean | null; after: boolean | null; sent: boolean };
+  /** A question over UDP to port 53 of the gateway address, as the guest saw it answered or not: in the controls and with the block. */
+  udp53?: { before: string | undefined; blocked: string | undefined; after: string | undefined };
 }
 
 export type Finding = "reached" | "not_reached" | "not_measured";
 
 /**
- * The findings of one test. A word that arrived although the Mac was blocked is known whatever else happened.
- * "Not reached" is said only when the word was really sent, the listener could have received it the whole
- * time, and the control arrived both before and after: otherwise the finding is "not measured", which holds.
+ * The findings of one test. Something that arrived although the Mac was blocked is known whatever else happened.
+ * "Not reached" is said, of each way separately, only when it was really tried after the guest's network worked,
+ * the listener could have received it the whole time, and its own control arrived both before and after:
+ * otherwise the finding is "not measured". `host` is one TCP connection over IPv4 to the gateway address, and
+ * nothing more; it is the one that must be "not reached" before a guest is started. "Reached" on any holds.
  */
-export function judgeProbe(f: ProbeFindings): { host: Finding; own: Finding; control: "reached" | "not_reached"; observed: MacosNote } {
+export function judgeProbe(f: ProbeFindings): { host: Finding; own: Finding; v6: Finding; udp53: Finding; control: "reached" | "not_reached"; observed: MacosNote } {
   const control = f.before === true && f.after === true ? "reached" : "not_reached";
-  const own: Finding = f.ownBlocked === true ? "reached" : f.ownBlocked === false && f.ownControl && control === "reached" && f.sent && f.listener ? "not_reached" : "not_measured";
-  const out = (host: Finding, observed: MacosNote) => ({ host, own, control, observed }) as const;
-  if (f.blocked === true) return out("reached", "arrived_blocked");
-  if (f.ownBlocked === true) return out("reached", "arrived_blocked_own");
-  if (!f.listener) return out("not_measured", "listener_deaf");
-  if (f.before !== true) return out("not_measured", f.before === null ? "listener_not_able" : "control_before_missing");
-  if (!f.sent) return out("not_measured", "not_sent");
-  if (f.blocked === null) return out("not_measured", "listener_not_able");
-  if (f.after !== true) return out("not_measured", f.after === null ? "listener_not_able" : "control_after_missing");
-  return out("not_reached", "proved");
+  const tried = f.sent && f.listener;
+  const own: Finding = f.ownBlocked === true ? "reached" : f.ownBlocked === false && f.ownControl && (f.ownSkipped ?? 0) === 0 && tried ? "not_reached" : "not_measured";
+  const v6: Finding = f.v6?.blocked === true ? "reached" : f.v6 && f.v6.blocked === false && f.v6.before === true && f.v6.after === true && f.v6.sent && tried ? "not_reached" : "not_measured";
+  const u = f.udp53;
+  const udp53: Finding = u?.blocked === "answered" ? "reached" : u && u.blocked === "silent" && u.before === "answered" && u.after === "answered" && f.sent ? "not_reached" : "not_measured";
+  const host: Finding = f.blocked === true ? "reached" : tried && control === "reached" && f.blocked === false ? "not_reached" : "not_measured";
+  const out = (observed: MacosNote) => ({ host, own, v6, udp53, control, observed }) as const;
+  if (f.blocked === true) return out("arrived_blocked");
+  if (own === "reached") return out("arrived_blocked_own");
+  if (v6 === "reached") return out("arrived_blocked_v6");
+  if (udp53 === "reached") return out("answered_blocked_udp53");
+  if (!f.listener) return out("listener_deaf");
+  if (f.before !== true) return out(f.before === null ? "listener_not_able" : "control_before_missing");
+  if (!f.sent) return out("not_sent");
+  if (f.blocked === null) return out("listener_not_able");
+  if (f.after !== true) return out(f.after === null ? "listener_not_able" : "control_after_missing");
+  return out("proved");
 }
 
 const EMPTY_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -350,9 +404,14 @@ export function macosHold(measured: Record<string, string> | null | undefined, g
   if (!measured || Object.keys(measured).length === 0) return { code: "host_block_not_measured", detail: MACOS_NOTES.no_measurements };
   const observed = macosNoteText(measured["sep.observed"]);
   // Said outright, whatever else was measured or held.
-  if (measured["sep.host"] === "reached" || measured["sep.own"] === "reached") return { code: "host_reachable_from_guest", detail: observed };
+  for (const key of ["sep.host", "sep.own", "sep.v6", "sep.udp53"]) if (measured[key] === "reached") return { code: "host_reachable_from_guest", detail: observed };
   if (measured.hold) return { code: /^[a-z_]{1,60}$/.test(measured.hold) ? measured.hold : "host_block_not_measured", detail: detailOf(measured) };
   if (measured["sep.how"] !== "by_data" || measured["sep.control"] !== "reached" || measured["sep.host"] !== "not_reached") {
+    // The guest's own network did not work under the block: what to do about THAT is the more useful thing to say.
+    if (measured["sep.observed"] === "not_live" && measured["sep.control"] === "reached") {
+      if (measured.dns === "failed") return { code: "guest_dns_unavailable", detail: "dns = failed" };
+      if (measured.github === "not_reached") return { code: "github_unreachable", detail: "github = not_reached" };
+    }
     return { code: "host_block_not_measured", detail: observed ?? `sep.control = ${plain(measured["sep.control"])}; sep.host = ${plain(measured["sep.host"])}` };
   }
   if (measured.dns !== "resolved") return { code: "guest_dns_unavailable", detail: `dns = ${plain(measured.dns)}` };
@@ -418,8 +477,7 @@ const FINDING_WORDS: Record<Finding, string> = { not_reached: "not reached", rea
 export function macosLines(measured: Record<string, string> | null | undefined): string[] {
   const m = measured ?? {};
   const lines: string[] = [];
-  const tools = [m.tart && /^\d+(\.\d+){1,2}$/.test(m.tart) ? `Tart ${m.tart}` : null, m.softnet ? "Softnet found" : null].filter(Boolean);
-  if (tools.length) lines.push(tools.join(" · "));
+  if (m.tart && /^\d+(\.\d+){1,2}$/.test(m.tart)) lines.push(`Tart ${m.tart}`);
   if (m.image && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(m.image)) lines.push(`Image ${m.image}${m.image_memory_mb && /^\d+$/.test(m.image_memory_mb) ? ` · ${gb(Number(m.image_memory_mb) * 1024 ** 2)} GB of memory for each guest` : ""}`);
   if (m["guest.version"]) lines.push(`Last guest measured: macOS ${plain(m["guest.version"])}${m["guest.runner_version"] ? ` · runner ${plain(m["guest.runner_version"])}` : ""}`);
   if (m.guests_running && /^\d{1,2}$/.test(m.guests_running)) lines.push(`Virtual machines running on the Mac: ${m.guests_running} of ${GUEST_CEILING} at most`);
@@ -427,15 +485,30 @@ export function macosLines(measured: Record<string, string> | null | undefined):
   if (m.disk_free_gb && /^\d{1,6}$/.test(m.disk_free_gb)) {
     lines.push(`Free disk on the Mac, where Tart keeps guests: ${m.disk_free_gb} GB${m.disk_needed_gb && /^\d{1,4}$/.test(m.disk_needed_gb) ? ` · ${m.disk_needed_gb} GB needed for the guests allowed` : ""}`);
   }
-  // "Not reached" is only ever said of a word that did not arrive while the control did.
+  // "Not reached" is only ever said of a word that did not arrive while the control did, and of exactly what was tried.
   const proved = m["sep.how"] === "by_data" && m["sep.control"] === "reached" && m["sep.host"] === "not_reached";
   const host: Finding = m["sep.host"] === "reached" ? "reached" : proved ? "not_reached" : "not_measured";
-  lines.push(`The Mac from a guest: ${FINDING_WORDS[host]}${proved ? ", proved by data (the control arrived before and after)" : ""}`);
+  lines.push(`TCP to the Mac at the guest's gateway address: ${FINDING_WORDS[host]}${proved ? " (one connection over IPv4 from a test guest, another clone of the image; the control arrived before and after)" : ""}`);
   if (m["sep.how"] === "by_data") {
-    const own: Finding = m["sep.own"] === "reached" ? "reached" : proved && m["sep.own"] === "not_reached" ? "not_reached" : "not_measured";
-    lines.push(`The Mac's own addresses on its network, from a guest: ${FINDING_WORDS[own]}${own === "not_measured" ? " (no control arrived for them)" : ""}`);
+    const of = (key: "sep.own" | "sep.v6" | "sep.udp53"): Finding => (m[key] === "reached" ? "reached" : proved && m[key] === "not_reached" ? "not_reached" : "not_measured");
+    const skipped = /^not_measured:(\d{1,3})$/.exec(m["sep.own"] ?? "")?.[1];
+    const own = of("sep.own");
+    lines.push(
+      `TCP to the Mac's own addresses on its networks: ${FINDING_WORDS[own]}${
+        own !== "not_measured"
+          ? ""
+          : skipped
+            ? ` (${skipped} of its addresses were not tried: one test tries ${PROBE_OWN_ADDRESSES})`
+            : " (Softnet gives a guest no way to a private address even without the block, so there is no control to compare with, and silence proves nothing)"
+      }`
+    );
+    const v6 = of("sep.v6");
+    lines.push(`IPv6 to the Mac at the guest's gateway: ${FINDING_WORDS[v6]}${v6 === "not_measured" ? " (no control arrived over IPv6)" : ""}`);
+    const udp = of("sep.udp53");
+    lines.push(`UDP port 53 at the guest's gateway address: ${udp === "reached" ? "answered" : udp === "not_reached" ? "not answered with the block, answered without" : "not measured (not answered in the control either)"}`);
+    lines.push("Not tested: other ports and protocols, the Mac by a public or VPN address, one guest from another");
   }
-  if (m.probed_at && /^\d{10,15}$/.test(m.probed_at)) lines.push(`Tested at ${new Date(Number(m.probed_at)).toISOString().slice(0, 16).replace("T", " ")} UTC; tested again every ${PROBE_AGAIN_MS / 60_000} minutes, and no job is started on a test older than ${PROBE_MAX_AGE_MS / 60_000} minutes`);
+  if (m.probed_at && /^\d{10,15}$/.test(m.probed_at)) lines.push(`Tested at ${new Date(Number(m.probed_at)).toISOString().slice(0, 16).replace("T", " ")} UTC; tested again every ${PROBE_AGAIN_MS / 60_000} minutes while no guest holds a runner, and no guest is started on a test older than ${PROBE_MAX_AGE_MS / 60_000} minutes`);
   return lines;
 }
 

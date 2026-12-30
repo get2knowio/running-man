@@ -58,6 +58,15 @@ export const toDemand = (state: OfferingState): OfferingDemand => ({
   occupied: state.occupied,
 });
 
+/**
+ * A Mac that says a test of its own is due and guests are in its way (`test_pending`, `guests_present`): no test
+ * guest is ever started beside a guest that holds a runner, so the Mac needs them gone before it can test. The
+ * offering then has room for none for now — the runners without a job are withdrawn the usual way (their
+ * registration first), the busy ones finish, none is started — and what the operator asked for is left as it is.
+ */
+export const makesRoomForTest = (state: OfferingState): boolean =>
+  kindOf(state.key) === "guest" && state.reported.measured?.hold === "test_pending" && state.reported.measured.hold_detail === "guests_present";
+
 /** The most each offering of the host may hold now: its share of the host's maximum. */
 export const sharesOf = (host: Pick<Host, "maxRunners">, states: OfferingState[]): Map<string, number> =>
   allocate(hostMaximum(host), states.map(toDemand));
