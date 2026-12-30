@@ -41,10 +41,9 @@ const OK = 0;
 const REFUSED = 2;
 const HELD = 3;
 
-export const MACOS_USAGE = `  running-man-worker macos enable [--tart <path>] [--softnet <path>] [--image <name>] [--acknowledge-own-use] [--own-session runtime|perl]
-  running-man-worker macos status [--probe] [--json]
-  running-man-worker macos disable
-  running-man-worker limit --offering ${MACOS_OFFERING} [<0-${GUEST_CEILING}>]`;
+/** Written out, not put together, so that a build without this kind carries none of it. */
+export const MACOS_USAGE =
+  "  running-man-worker macos enable [--tart <path>] [--softnet <path>] [--image <name>] [--acknowledge-own-use] [--own-session runtime|perl]\n  running-man-worker macos status [--probe] [--json]\n  running-man-worker macos disable\n  running-man-worker limit --offering macos/arm64/tart-vm [<0-2>]";
 
 const ACKNOWLEDGE = "running-man-worker macos enable --acknowledge-own-use";
 const RESTART = "The running worker reads this when it starts: `running-man-worker service stop`, then `running-man-worker service start` (a worker in a terminal: stop it and run it again).";
@@ -316,5 +315,3 @@ export const createMacosKind = (options: TartOptions = {}): OwnerKind => ({
     return max ? ["Before each guest is started the worker checks that the Mac has the memory and the disk for it, and starts none where it has not."] : [];
   },
 });
-
-export const macosKind: OwnerKind = createMacosKind();

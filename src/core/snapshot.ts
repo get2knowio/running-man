@@ -58,7 +58,7 @@ import { placeOf, repoName } from "./lifecycle";
 import { placeKey, type ListedRunner, type Where } from "../github/client";
 import { holdText, hostMaximum, isLaunchable, offeringHold, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { macosLines } from "../../shared/macos";
-import { GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
+import { checkOf, checkOffering, GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
 
 const RECENT_LIMIT = 20;
 const RECENT_CHANGES = 10;
@@ -152,16 +152,26 @@ function reconcileView(core: Core, host: Host): HostView["reconcile"] {
 }
 
 function lastCheck(core: Core, host: Host): HostView["lastCheck"] {
-  const check = preflight(core, host);
-  if (!check) return null;
+  if (!host.lastCheck) return null;
+  // The machine's own block shows the check of its containers: their image, its user. The check of a kind with
+  // gates of its own (macOS guests) is of another thing, is shown with that kind, and is made again by itself
+  // while the kind is held: it must not stand here as "the host's last check failed". Only where the host has
+  // no other check is it shown.
+  const ownGates = (offering: string) => methodOf(offering) === TART_METHOD;
+  const latest = checkOffering(core, host);
+  const others = ownGates(latest) ? Object.entries(host.lastCheck.also ?? {}).filter(([key]) => !ownGates(key)) : [];
+  const offering = others.sort((x, y) => y[1].at - x[1].at)[0]?.[0] ?? latest;
+  const check = preflight(core, host, offering);
+  const stored = checkOf(core, host, offering);
+  if (!check || !stored) return null;
   return {
     pass: check.verdict.pass,
-    imageRef: host.lastCheck!.imageRef,
-    imageId: host.lastCheck!.facts.image.id,
-    imageUser: host.lastCheck!.facts.image.user ?? null,
-    at: host.lastCheckAt!,
+    imageRef: stored.imageRef,
+    imageId: stored.facts.image.id,
+    imageUser: stored.facts.image.user ?? null,
+    at: stored.at,
     reasons: check.verdict.reasons.map((r) => `${r.code}: ${r.message}`),
-    stale: host.lastCheckAt! < (host.reconciledAt ?? Infinity),
+    stale: stored.at < (host.reconciledAt ?? Infinity),
   };
 }
 
@@ -378,7 +388,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
       : outdated && capacity.enabled
         ? GATE_SENTENCES.worker_update_required
         : held && capacity.enabled
-          ? `${held.sentence} ${held.fix}`
+          ? held.sentence
           : null;
   let hold: CapacityView["hold"] = null;
   if (capacity.enabled && refusal) {

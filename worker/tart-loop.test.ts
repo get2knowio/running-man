@@ -10,7 +10,9 @@ import { MACOS_OFFERING } from "../shared/macos";
 import { LINUX_ARM64 } from "../shared/offerings";
 import type { Snapshot } from "../shared/snapshot";
 import { launchGate } from "../src/core/reconcile";
-import { listSlotRunners } from "../src/db/runners";
+import { EXIT_SETTLE_MS } from "../src/core/lifecycle";
+import { listRunnerEvents } from "../src/db/events";
+import { getRunner, listSlotRunners } from "../src/db/runners";
 import { capacityPath, createHarness, selectRepo, soleHost, type Harness } from "../tests/support";
 import { createWorkerClient } from "./client";
 import { loadCredential } from "./credential";
@@ -441,6 +443,53 @@ describe("a guest outlives the worker (FR-031)", () => {
     await w.finish();
   });
 
+  test.each([
+    ["succeeded", "success"],
+    ["failed", "failure"],
+    ["was cancelled", "cancelled"],
+  ])("a job that %s is recorded as GitHub says: the guest's end carries no exit status, and none is made up or read (FR-030)", async (_name, conclusion) => {
+    const w = await running();
+    const { h, mac } = w;
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 1 })).status).toBe(200);
+    await w.guestUp();
+    const [runner] = w.runners();
+    const jobId = h.github.queueJob(["self-hosted", "macOS", "ARM64"]);
+    expect(h.github.matchJobs()).toEqual([expect.objectContaining({ jobId, runnerName: runner!.name })]);
+    await w.tick();
+    expect(getRunner(h.db, runner!.id)!.state).toBe("busy");
+    // The job ends as it ends; the guest then shuts itself down, as it does after every job.
+    h.github.finishJob(jobId, conclusion);
+    mac.guestEnds(guestName(runner!.id));
+    await until(() => w.events.some((event) => event.runnerId === runner!.id && event.body.type === "cleanup"));
+    await until(async () => (await w.tick(), getRunner(h.db, runner!.id)!.state === "finished"));
+    const ended = getRunner(h.db, runner!.id)!;
+    expect(ended).toMatchObject({ state: "finished", jobConclusion: conclusion, jobInterruptedAt: null, processExitCode: null });
+    expect(listRunnerEvents(h.db, runner!.id).map((event) => event.type)).not.toContain("job_interrupted");
+    await w.finish();
+  });
+
+  test("a guest gone while GitHub still shows its job running: called lost only once GitHub has had its moment", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 1 })).status).toBe(200);
+    await w.guestUp();
+    const [runner] = w.runners();
+    const jobId = h.github.queueJob(["self-hosted", "macOS", "ARM64"]);
+    expect(h.github.matchJobs()).toHaveLength(1);
+    await w.tick();
+    mac.guestEnds(guestName(runner!.id));
+    await until(() => w.events.some((event) => event.runnerId === runner!.id && event.body.type === "container_exited"));
+    await w.tick();
+    // Not yet: no number says it failed, and GitHub has not said how it ended.
+    expect(getRunner(h.db, runner!.id)!.state).toBe("busy");
+    h.clock.advance(EXIT_SETTLE_MS + 1000);
+    await until(async () => (await w.tick(), getRunner(h.db, runner!.id)!.state === "failed"));
+    expect(getRunner(h.db, runner!.id)).toMatchObject({ state: "failed", jobConclusion: null, jobInterruptedAt: expect.any(Number) });
+    expect(listRunnerEvents(h.db, runner!.id).map((event) => event.type)).toContain("job_interrupted");
+    void jobId;
+    await w.finish();
+  });
+
   test("what an update or a restart of the worker waits on counts a guest as a runner held", async () => {
     const w = await running();
     const { h, mac, c } = w;
@@ -548,6 +597,11 @@ describe("held, and said why, on the Mac and on the dashboard", () => {
     expect((await w.macos()).held!.fix).toContain("running-man-worker limit --offering macos/arm64/tart-vm 1");
     await until(() => w.checks.some((check) => check.offering === MACOS_OFFERING));
     expect(w.mac.argvs().some((line) => line.includes(" clone "))).toBe(false);
+    // The host's own "last check" stays that of its containers: a held kind is said with the kind, not as "the host's check failed".
+    await until(() => w.gate(LINUX_ARM64) === null);
+    await until(async () => (await w.tick(), w.gate(MACOS_OFFERING) === "offering_held"));
+    const host = await w.view();
+    expect(host.lastCheck).toMatchObject({ pass: true, reasons: [] });
     await w.finish();
   });
 

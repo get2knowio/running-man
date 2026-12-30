@@ -1,7 +1,7 @@
 import type { HostView, OfferingView } from '../../../shared/snapshot'
 import CapacityCard from './CapacityCard'
 import { formatTime } from './format'
-import { kindLabels, kindOnHost, offeringTitle, runsOn, siblings } from './hostText'
+import { kindLabels, kindOnHost, MACOS_OWN_USE, offeringTitle, runsOn, siblings } from './hostText'
 
 /**
  * One thing a host reports it can run: what it is, the labels its runners carry, how a workflow
@@ -31,10 +31,32 @@ export default function OfferingRow({ host, offering }: { host: HostView; offeri
       </section>
     )
   }
+  // A kind with gates of its own (macOS guests): what holds it, with the command its owner runs, and what was measured.
+  const gated = offering.held !== undefined
   return (
-    <div className="offering-row" data-offering={offering.offering}>
+    <div className="offering-row" data-offering={offering.offering} {...(gated ? { 'data-kind': 'guest' } : {})}>
       <CapacityCard host={host} offering={offering} />
       <div className="card-body">
+        {gated && (
+          <>
+            <p className="offering-note">
+              A job on this kind gets a macOS virtual machine of its own on {host.name}, cloned for that one job and deleted
+              after it. {MACOS_OWN_USE}
+            </p>
+            {offering.held && (
+              <div className="message message-warning message-flush" role="status" aria-label={`Why ${title} is held on ${host.name}`}>
+                <p><strong>Held: no job is given one.</strong> <WithCommands text={offering.held.sentence} /></p>
+                <p><WithCommands text={offering.held.fix} /></p>
+                {offering.held.detail && <p className="mono">Observed: {offering.held.detail}</p>}
+              </div>
+            )}
+            {(offering.measuredLines?.length ?? 0) > 0 && (
+              <ul className="measured" aria-label={`What ${host.name} measured of ${title}`}>
+                {offering.measuredLines!.map((line) => <li key={line}>{line}</li>)}
+              </ul>
+            )}
+          </>
+        )}
         <dl className="facts facts-mono" aria-label={`How a workflow reaches ${title} on ${host.name}`}>
           <div><dt>Runner labels</dt><dd>{offering.labels.join(', ')}</dd></div>
           <div><dt>This host only</dt><dd>{runsOn(['self-hosted', ...here, host.deploymentLabel])}</dd></div>
@@ -49,4 +71,9 @@ export default function OfferingRow({ host, offering }: { host: HostView; offeri
       </div>
     </div>
   )
+}
+
+/** A sentence in which what stands between backticks is a command to copy. */
+function WithCommands({ text }: { text: string }) {
+  return <>{text.split('`').map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part))}</>
 }

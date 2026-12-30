@@ -4,7 +4,7 @@ import HostList from './HostList'
 import { apiFetch } from '../api/client'
 import { capacityView, hostView, offeringView, snapshot } from '../test/fixtures'
 import { WithState } from '../test/WithState'
-import type { Snapshot } from '../../../shared/snapshot'
+import type { OfferingView, Snapshot } from '../../../shared/snapshot'
 
 vi.mock('../api/client', async (original) => ({ ...(await original<typeof import('../api/client')>()), apiFetch: vi.fn() }))
 
@@ -54,6 +54,39 @@ describe('offerings on a host', () => {
     expect(screen.getByText('Of this kind').nextElementSibling).toHaveTextContent('at most 2')
     expect(mac.getByRole('button', { name: 'Resume with 1' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Drain this host' })).toBeInTheDocument()
+  })
+
+  it('says why macOS guests are held on a Mac, with the command its owner runs, what was measured, and what the guests may be used for', () => {
+    const docker = offeringView({ labels: ['self-hosted', 'linux', 'ARM64', 'docker-container', 'rm-studio'] })
+    const guests = (held: OfferingView['held'], measuredLines: string[] = ['Tart 2.43.0 · Softnet found', 'The Mac from a guest: not measured']) =>
+      offeringView({
+        offering: 'macos/arm64/tart-vm', os: 'macos', method: 'tart-vm', labels: ['self-hosted', 'macOS', 'ARM64', 'tart-vm', 'rm-studio'], offeringMax: 0,
+        capacity: capacityView({ enabled: false, target: 1, localMax: 0 }), held, measuredLines,
+      })
+    const held = { code: 'licence_not_acknowledged', sentence: 'It was not acknowledged on this Mac that guests are for the owner\u2019s own development and testing only.', fix: 'On the Mac: `running-man-worker macos enable --acknowledge-own-use`.', detail: null }
+    const { unmount } = show(snapshot({ hosts: [hostView({ name: 'studio', deploymentLabel: 'rm-studio', offerings: [docker, guests(held)] })] }))
+    const row = card('studio').querySelector<HTMLElement>('.offering-row[data-offering="macos/arm64/tart-vm"]')!
+    expect(row).toHaveAttribute('data-kind', 'guest')
+    expect(row).toHaveTextContent("For the Mac owner's own development and testing only; at most two guests on one Mac.")
+    const why = within(row).getByRole('status', { name: 'Why macOS ARM64 in a virtual machine is held on studio' })
+    expect(why).toHaveTextContent('Held: no job is given one.')
+    expect(why).toHaveTextContent('It was not acknowledged on this Mac')
+    // The command stands by itself, to be copied.
+    expect(within(why).getByText('running-man-worker macos enable --acknowledge-own-use').tagName).toBe('CODE')
+    expect(within(row).getByRole('list', { name: 'What studio measured of macOS ARM64 in a virtual machine' })).toHaveTextContent('The Mac from a guest: not measured')
+    // The Linux kind of the same Mac says none of it.
+    const linux = card('studio').querySelector<HTMLElement>('.offering-row[data-offering="linux/arm64/docker-container"]')!
+    expect(linux).not.toHaveAttribute('data-kind')
+    expect(within(linux).queryByRole('status', { name: /is held/ })).toBeNull()
+    expect(linux).not.toHaveTextContent('own development and testing')
+    unmount()
+
+    // Nothing holds it: no warning, and the proof is said as measured.
+    show(snapshot({ hosts: [hostView({ name: 'studio', deploymentLabel: 'rm-studio', offerings: [docker, guests(null, ['The Mac from a guest: not reached, proved by data (the control arrived)'])] })] }))
+    const free = card('studio').querySelector<HTMLElement>('.offering-row[data-offering="macos/arm64/tart-vm"]')!
+    expect(within(free).queryByRole('status', { name: /is held/ })).toBeNull()
+    expect(free).toHaveTextContent('The Mac from a guest: not reached, proved by data (the control arrived)')
+    expect(free).toHaveTextContent('own development and testing only')
   })
 
   it('names the method too for a kind whose system and architecture another kind of the same host shares', () => {

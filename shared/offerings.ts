@@ -46,6 +46,12 @@ export const LINUX_X64 = "linux/x64/docker-container";
 export const MACOS_ARM64_TART = "macos/arm64/tart-vm";
 export const TART_METHOD = "tart-vm";
 
+/**
+ * Whether a runner of this kind ends with no exit status to read: a guest that shuts itself down, or is gone,
+ * says nothing by a number. What became of its job is then GitHub's record alone (005 FR-030).
+ */
+export const endsWithoutStatus = (offering: string): boolean => offering.split("/")[2] === TART_METHOD;
+
 const known = (
   key: string,
   arch: OfferingArch,

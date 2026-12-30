@@ -76,7 +76,7 @@ export const probePath = (home: string) => join(directory(home), "macos-probe.js
 
 /** A probe guest left by an interrupted check is removed once it is this old. */
 const PROBE_STALE_MS = 5 * 60_000;
-const AT_CEILING = `the Mac is running as many virtual machines as it can (${GUEST_CEILING})`;
+const atCeiling = () => `the Mac is running as many virtual machines as it can (${GUEST_CEILING})`;
 
 /** What a test, or the owner's own command, puts in the place of the machine. */
 export interface TartOptions {
@@ -156,7 +156,7 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 /** What Tart said when a guest did not come up, as the reason the operator reads. */
 export function startFailure(log: string): string {
-  if (/exceeds the system limit|limit exceeded/i.test(log)) return AT_CEILING;
+  if (/exceeds the system limit|limit exceeded/i.test(log)) return atCeiling();
   if (/softnet not found/i.test(log)) return "Tart could not find Softnet in the directory recorded for it; run `running-man-worker macos enable` on the Mac";
   const line = log.trim().split("\n").at(-1)?.slice(0, 200);
   return line ? `the guest did not start: ${line}` : "the guest did not start, and Tart said nothing";
@@ -612,7 +612,7 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
     async place(reservations) {
       const held = reservations.held() as TartPlacement[];
       // Before anything is asked of Tart: this process alone already holds as many as a Mac may run.
-      if (held.length >= GUEST_CEILING) return { refused: AT_CEILING };
+      if (held.length >= GUEST_CEILING) return { refused: atCeiling() };
       const own = await ownMaximum();
       if (own === 0) return { refused: `${macosHoldText("limit_zero").sentence} ${macosHoldText("limit_zero").fix}` };
       const read = await readConfig();
@@ -623,7 +623,7 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
       const running = vms.filter((vm) => vm.running);
       // A place held by a launch whose guest already runs is that guest: counted once.
       const unlisted = held.filter((placement) => placement.vmName === null || !running.some((vm) => vm.name === placement.vmName));
-      if (running.length + unlisted.length >= GUEST_CEILING) return { refused: AT_CEILING };
+      if (running.length + unlisted.length >= GUEST_CEILING) return { refused: atCeiling() };
       const mine = running.filter((vm) => entries.some((entry) => entry.vmName === vm.name && entry.runnerId !== null)).length + unlisted.length;
       if (mine >= own) return { refused: `this Mac allows at most ${own} macOS guest(s) at once (\`running-man-worker limit --offering ${MACOS_OFFERING} <n>\`, 2 at most)` };
       const image = await configured(config, config.image);

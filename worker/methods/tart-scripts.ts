@@ -19,7 +19,7 @@ export const GUEST_RUNNER_LOG = "/tmp/running-man-runner.log";
  *   3. this shell forgets the variable, waits until the runner's listener is there, says one word, and ends.
  * The runner then has parent 1 and a session of its own: it does not end with this command or with the worker.
  */
-export const LAUNCHER = [
+export const LAUNCHER = /* @__PURE__ */ [
   "IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG || true",
   'if [ -z "$ACTIONS_RUNNER_INPUT_JITCONFIG" ]; then echo failed; exit 1; fi',
   "export ACTIONS_RUNNER_INPUT_JITCONFIG",
@@ -45,7 +45,7 @@ export const LAUNCHER = [
  * What the guest is, measured inside it (research R10): one `key=value` line each. Argument-free. The hardware
  * identity is hashed in the guest, the same way the worker hashes the Mac's own, and never leaves it otherwise.
  */
-export const MEASURE = [
+export const MEASURE = /* @__PURE__ */ [
   'echo "product=$(/usr/bin/sw_vers -productName 2>/dev/null)"',
   'echo "version=$(/usr/bin/sw_vers -productVersion 2>/dev/null)"',
   'echo "build=$(/usr/bin/sw_vers -buildVersion 2>/dev/null)"',
@@ -67,7 +67,7 @@ export const MEASURE = [
  * then says whether github.com resolves and answers. Whether the word ARRIVED is never said here: only the
  * worker's listener on the Mac can know that.
  */
-export const PROBE = [
+export const PROBE = /* @__PURE__ */ [
   "IFS= read -r word || true",
   'port="$1"',
   "shift",

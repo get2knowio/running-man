@@ -51,3 +51,15 @@ The network flags are those the evaluation reported as needed (A-12). `tart` is 
 | `ready` | clone, run in its own session, wait until the guest answers (at most 90 s), measure inside — all before any claim |
 | `run` | the launcher with the configuration on standard input; it returns `started` or `failed`; the runner's exit is then the guest no longer running, reported with an unknown exit code |
 | `list`, `remove`, `removeInstance`, `wait`, `job` | `tart list`; stop and delete; the guest no longer running; whether `Runner.Worker` exists in the guest (no answer: unknown) |
+
+## 4. As built on 2026-12-30 (increment B): where the build differs from the sections above
+
+| Above | As built |
+| --- | --- |
+| `check --probe`, `check --macos-image`, `macos image` | `running-man-worker macos status [--probe] [--json]` measures and, with `--probe`, makes the test guest; `macos enable [--image <name>]` pins the image as it is. The other three are not built |
+| `macos enable` | also `--acknowledge-own-use` (FR-027: nothing is started before it) and `--own-session runtime\|perl` (how a guest is started in a session of its own; `runtime` is the default, `perl` the one fallback built) |
+| the default maximum of the kind | 0 until the owner sets it with `limit --offering macos/arm64/tart-vm <0-2>` |
+| §2, the argument lists | one more: the **test** guest only is started once without `--net-softnet-block=@host` (still on Softnet), as the control that shows the probe can see an arrival. A job's guest is never started that way. Also `shasum`, `stat` and `test -x` on the image's files and on `softnet`, and `df`, `sysctl` for disk and memory |
+| the image's digest | the worker's own fingerprint of the local image's files (configuration, NVRAM, and the disk's size and modification time); not a registry digest. Whether it is stable on a Mac is row T-22 of the checklist |
+| the seam | `LaunchMethod.outlives` and `RunOutcome.left`: the loop leaves a started runner of such a method when the worker stops (FR-031), and still removes a container. `RunOutcome.exitCode` may be `null`; the server then settles the job from GitHub's record (FR-030), waiting 30 s for it before calling the job lost |
+| the host's "Last check" | stays that of its containers; this kind's check is said with the kind |

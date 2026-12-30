@@ -408,6 +408,16 @@ This is the one permission the worker needs for this, for itself alone. Leave
 macOS's protections as they are otherwise: nothing has to be turned off, and no
 other program needs the permission on the worker's behalf.
 
+## macOS jobs on the same Mac
+
+An Apple Silicon Mac can also run macOS jobs, each in a virtual machine of its
+own, beside its Linux containers. It is off until you turn it on, needs Tart
+and Softnet installed by you, and is for your own development and testing
+only: read [macos-jobs.md](./macos-jobs.md) first. In short:
+`running-man-worker macos enable`, then `macos enable --acknowledge-own-use`,
+`limit --offering macos/arm64/tart-vm 1`, restart the worker, and
+`macos status --probe`. Not yet run on a real Mac.
+
 ## What it does with Docker
 
 Only `context inspect`, `info`, `image inspect`, `pull --platform linux/arm64`,

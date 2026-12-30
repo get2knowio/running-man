@@ -45,6 +45,9 @@ type Kind = Pick<OfferingView, 'offering' | 'labels' | 'known'>
 export const siblings = (host: Pick<HostView, 'offerings'>, offering: Pick<OfferingView, 'offering'>): OfferingView[] =>
   host.offerings.filter((other) => other.known && other.offering !== offering.offering)
 
+/** What macOS guests may be used for, said wherever the kind is shown (005 FR-027). */
+export const MACOS_OWN_USE = "For the Mac owner's own development and testing only; at most two guests on one Mac."
+
 /**
  * The labels that name a kind of runner on any host: `self-hosted`, the operating system and the architecture — and the
  * method too where the same host has another kind with that system and architecture, which those three would not tell apart.

@@ -66,9 +66,6 @@ export type MacosHoldCode =
   | "runner_binary_missing"
   | "runner_binary_not_arm64";
 
-const ENABLE = "`running-man-worker macos enable`";
-const STATUS = "`running-man-worker macos status --probe`";
-const LOOKED_AGAIN = "It is looked at again within a few minutes by itself.";
 
 /** One sentence and one thing to do for each hold: the same on the Mac and on the dashboard. The operator runs the command; the worker changes nothing for them. */
 export const MACOS_HOLDS: Record<MacosHoldCode, { sentence: string; fix: string }> = {
@@ -78,19 +75,19 @@ export const MACOS_HOLDS: Record<MacosHoldCode, { sentence: string; fix: string 
   },
   tart_missing: {
     sentence: "Tart does not answer at the path recorded for this Mac.",
-    fix: `Install or repair Tart yourself (\`brew install openai/tools/tart\`), then on the Mac: ${ENABLE}, which records where it is. Running Man does not install it.`,
+    fix: "Install or repair Tart yourself (`brew install openai/tools/tart`), then on the Mac: `running-man-worker macos enable`, which records where it is. Running Man does not install it.",
   },
   softnet_missing: {
     sentence: "Softnet, the tool that keeps a guest away from the Mac's own network, does not answer in the directory recorded for this Mac. No guest is started without it.",
-    fix: `Tart's Homebrew formula installs it; its one-time set-up is yours to run, and docs/macos-jobs.md says what that grants. Then on the Mac: ${ENABLE}. Running Man does not install it.`,
+    fix: "Tart's Homebrew formula installs it; its one-time set-up is yours to run, and docs/macos-jobs.md says what that grants. Then on the Mac: `running-man-worker macos enable`. Running Man does not install it.",
   },
   image_missing: {
     sentence: "The local image that guests are cloned from is not on this Mac.",
-    fix: `Prepare it as docs/macos-jobs.md says (\`tart clone <the pinned reference> ${DEFAULT_MACOS_IMAGE}\`, then set a DNS server in it), then on the Mac: ${ENABLE}.`,
+    fix: "Prepare it as docs/macos-jobs.md says (`tart clone <the pinned reference> running-man-macos`, then set a DNS server in it), then on the Mac: `running-man-worker macos enable`.",
   },
   image_changed: {
     sentence: "The local image is not the one that was pinned when macOS guests were turned on: its digest differs.",
-    fix: `If you replaced or changed it on purpose, pin it as it is now, on the Mac: ${ENABLE}. If you did not, look at what changed it before you do.`,
+    fix: "If you replaced or changed it on purpose, pin it as it is now, on the Mac: `running-man-worker macos enable`. If you did not, look at what changed it before you do.",
   },
   limit_zero: {
     sentence: "This Mac allows no macOS guest yet: the maximum of this kind is 0 until its owner sets one.",
@@ -98,7 +95,7 @@ export const MACOS_HOLDS: Record<MacosHoldCode, { sentence: string; fix: string 
   },
   disk_low: {
     sentence: "The Mac has less free disk than one guest needs (20 GB for each guest allowed).",
-    fix: `Free disk space on the Mac (\`df -h ~/.tart\` shows it). ${LOOKED_AGAIN}`,
+    fix: "Free disk space on the Mac (`df -h ~/.tart` shows it). It is looked at again within a few minutes by itself.",
   },
   memory_insufficient: {
     sentence: "The Mac has not the memory for a guest beside what the container engine may take and the reserve kept for its owner.",
@@ -106,35 +103,35 @@ export const MACOS_HOLDS: Record<MacosHoldCode, { sentence: string; fix: string 
   },
   host_block_not_measured: {
     sentence: "It has not been measured that a guest cannot reach this Mac: the test did not get as far as proving anything. Not measured is not the same as safe, so no guest is started.",
-    fix: `On the Mac: ${STATUS} runs the test again and says which step did not succeed. ${LOOKED_AGAIN}`,
+    fix: "On the Mac: `running-man-worker macos status --probe` runs the test again and says which step did not succeed. It is looked at again within a few minutes by itself.",
   },
   host_reachable_from_guest: {
     sentence: "A word sent from inside a test guest arrived at the worker on this Mac, although the Mac is blocked for guests.",
-    fix: `Do not use this kind on this Mac until that is understood: ${STATUS} there says what arrived. Check that Softnet is current and its set-up complete.`,
+    fix: "Do not use this kind on this Mac until that is understood: `running-man-worker macos status --probe` there says what arrived. Check that Softnet is current and its set-up complete.",
   },
   guest_dns_unavailable: {
     sentence: "A test guest could not resolve github.com: with the Mac blocked, a guest needs a public DNS server set in the image.",
-    fix: `Start the image once by hand, set its DNS servers (\`networksetup -setdnsservers <service> <servers>\`), shut it down, then on the Mac: ${ENABLE} to pin it as it is now.`,
+    fix: "Start the image once by hand, set its DNS servers (`networksetup -setdnsservers <service> <servers>`), shut it down, then on the Mac: `running-man-worker macos enable` to pin it as it is now.",
   },
   github_unreachable: {
     sentence: "A test guest resolved github.com and could not reach it.",
-    fix: `Check the Mac's own connection to GitHub; on the Mac: ${STATUS}. ${LOOKED_AGAIN}`,
+    fix: "Check the Mac's own connection to GitHub; on the Mac: `running-man-worker macos status --probe`. It is looked at again within a few minutes by itself.",
   },
   guest_start_failed: {
     sentence: "A guest could not be cloned or started on this Mac.",
-    fix: `On the Mac: ${STATUS} says what Tart answered. Somebody must be logged in there with the login keychain unlocked.`,
+    fix: "On the Mac: `running-man-worker macos status --probe` says what Tart answered. Somebody must be logged in there with the login keychain unlocked.",
   },
   guest_unreachable: {
     sentence: "A guest was started and did not answer within 90 seconds.",
-    fix: `The image may lack Tart's guest agent, or the Mac is too busy; on the Mac: ${STATUS}.`,
+    fix: "The image may lack Tart's guest agent, or the Mac is too busy; on the Mac: `running-man-worker macos status --probe`.",
   },
   guest_not_measured: {
     sentence: "What a guest is was not measured from inside it, so nothing is registered for it.",
-    fix: `On the Mac: ${STATUS} says which measurement is missing.`,
+    fix: "On the Mac: `running-man-worker macos status --probe` says which measurement is missing.",
   },
   guest_not_macos: {
     sentence: "The guest does not report macOS on a Darwin kernel.",
-    fix: `Use a macOS image; on the Mac: ${ENABLE} after replacing it.`,
+    fix: "Use a macOS image; on the Mac: `running-man-worker macos enable` after replacing it.",
   },
   guest_not_arm64: {
     sentence: "The guest does not report an ARM64 machine.",
@@ -146,11 +143,11 @@ export const MACOS_HOLDS: Record<MacosHoldCode, { sentence: string; fix: string 
   },
   guest_not_vm: {
     sentence: "What answered as the guest does not report that it runs in a virtual machine.",
-    fix: `Nothing is started outside a guest. On the Mac: ${STATUS}; report what it shows.`,
+    fix: "Nothing is started outside a guest. On the Mac: `running-man-worker macos status --probe`; report what it shows.",
   },
   guest_is_host: {
     sentence: "What answered as the guest has the hardware identity of the Mac itself, or none.",
-    fix: `Nothing is started in the owner's own session. On the Mac: ${STATUS}; report what it shows.`,
+    fix: "Nothing is started in the owner's own session. On the Mac: `running-man-worker macos status --probe`; report what it shows.",
   },
   guest_host_share: {
     sentence: "A folder of the Mac is shared into the guest.",
@@ -158,11 +155,11 @@ export const MACOS_HOLDS: Record<MacosHoldCode, { sentence: string; fix: string 
   },
   runner_binary_missing: {
     sentence: "The Actions runner program was not found in the guest (`~/actions-runner/bin/Runner.Listener`).",
-    fix: `Use the base image, which carries it, or install the runner in your image; then on the Mac: ${ENABLE}.`,
+    fix: "Use the base image, which carries it, or install the runner in your image; then on the Mac: `running-man-worker macos enable`.",
   },
   runner_binary_not_arm64: {
     sentence: "The Actions runner program in the guest is not a thin ARM64 program: it would register as another architecture.",
-    fix: `Install the osx-arm64 runner in the image; then on the Mac: ${ENABLE}.`,
+    fix: "Install the osx-arm64 runner in the image; then on the Mac: `running-man-worker macos enable`.",
   },
 };
 
@@ -219,7 +216,7 @@ export type MacosKey = (typeof MACOS_KEYS)[number];
 export type MacosMeasured = Partial<Record<MacosKey, string>>;
 
 /** The keys an offering's report carries (shared/protocol.ts reads twenty): the host's side, and the last guest's versions. */
-export const MACOS_REPORT_KEYS: readonly MacosKey[] = MACOS_KEYS.slice(0, MACOS_KEYS.indexOf("guest.name"));
+export const MACOS_REPORT_KEYS: readonly MacosKey[] = /* @__PURE__ */ MACOS_KEYS.slice(0, /* @__PURE__ */ MACOS_KEYS.indexOf("guest.name"));
 
 /** In the order of `MACOS_KEYS`, without what is absent: what goes on the wire. */
 export function orderedMacos(measured: MacosMeasured, keys: readonly MacosKey[] = MACOS_KEYS): Record<string, string> {
@@ -253,7 +250,7 @@ export function judgeProbe(findings: ProbeFindings): { host: Finding; control: "
       observed:
         findings.control === null
           ? "The word did not arrive with the Mac blocked, and the control was not run: nothing was proved."
-          : "The word did not arrive with the Mac blocked, and neither did the control without the block: a test that cannot get through when it should says nothing when it does not.",
+          : "The word did not arrive with the Mac blocked, and neither did the control without the block: a test that cannot get through when it should proves nothing when it does not.",
     };
   }
   return { host: "not_reached", control, observed: "The control arrived without the block; with the Mac blocked the word did not." };
@@ -345,8 +342,10 @@ export function macosLines(measured: Record<string, string> | null | undefined):
   if (m.guests_running) lines.push(`Virtual machines running on the Mac: ${m.guests_running} of ${GUEST_CEILING} at most`);
   if (m.memory) lines.push(`Memory (engine + guests + one more + reserve): ${m.memory}`);
   if (m.disk_free_gb) lines.push(`Free disk: ${m.disk_free_gb} GB`);
-  const host: Finding = m["sep.host"] === "reached" || m["sep.host"] === "not_reached" ? m["sep.host"] : "not_measured";
-  lines.push(`The Mac from a guest: ${FINDING_WORDS[host]}${host === "not_reached" && m["sep.control"] === "reached" ? ", proved by data (the control arrived)" : ""}`);
+  // "Not reached" is only ever said of a word that did not arrive while the control did.
+  const proved = m["sep.how"] === "by_data" && m["sep.control"] === "reached" && m["sep.host"] === "not_reached";
+  const host: Finding = m["sep.host"] === "reached" ? "reached" : proved ? "not_reached" : "not_measured";
+  lines.push(`The Mac from a guest: ${FINDING_WORDS[host]}${proved ? ", proved by data (the control arrived)" : ""}`);
   return lines;
 }
 
