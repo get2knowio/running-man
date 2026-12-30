@@ -63,6 +63,22 @@ describe('the dashboard of a pool', () => {
     expect(within(table).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[1]!.textContent)).toEqual(['Build Mac', 'rack-01'])
   })
 
+  it('drops "Runner outcome" and "Job result" from the Runners table, which says under Details how a still-listed runner ended, and keeps both among Recent runners', async () => {
+    const job = { known: true, runId: 11, jobId: 22, url: 'https://github.com/octo/private-repo/actions/runs/11/job/22', conclusion: 'success' } as const
+    const stuck = runnerView({ id: 'rnr_2', name: 'rm-stuck', state: 'finished', display: 'failed', outcome: 'finished_after_job', endedAt: 2, job, containerRemoved: false, registrationRetired: true })
+    await show(snapshot({ runners: [runnerView(), stuck], recentRunners: [stuck] }))
+    const tableOf = (name: string) => within(screen.getByRole('heading', { name }).closest('section')!)
+    const headers = (name: string) => tableOf(name).getAllByRole('columnheader').map((header) => header.textContent)
+    const cells = (name: string, row: number) => within(tableOf(name).getAllByRole('row')[row]!).getAllByRole('cell').map((cell) => cell.textContent)
+    expect(headers('Runners')).toEqual(['Name', 'Host', 'For', 'State', 'Since', 'Details', 'Actions'])
+    expect(headers('Recent runners')).toEqual(['Name', 'Host', 'For', 'State', 'Since', 'Runner outcome', 'Job result', 'Details', 'Actions'])
+    // The idle runner says nothing new; the one whose cleanup did not finish says how it ended, then why it is still listed.
+    expect(cells('Runners', 1)[5]).toBe('')
+    expect(cells('Runners', 2)[5]).toBe('Ended: finished after a job. Job result: run 11 · success.Cleanup did not finish. Still there: container on its host.')
+    // The same words as its row among the recent runners.
+    expect(cells('Recent runners', 1).slice(5, 8)).toEqual(['finished after a job', 'run 11 · success', 'Cleanup did not finish. Still there: container on its host.'])
+  })
+
   it('shows what the last revocation left, apart from the hosts that remain', async () => {
     await show(snapshot({ hosts: [linuxHost()], lastRevocation: { at: 0, hostName: 'Build Mac', withdrawn: 1, outstanding: [], hostSteps: ['running-man-worker cleanup'] } }))
     expect(screen.getByRole('heading', { name: 'Revoked: Build Mac' })).toBeInTheDocument()
