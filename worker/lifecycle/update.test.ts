@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { VERSION } from "../../shared/version";
 import { createHarness, selectRepo, setCapacity, view } from "../../tests/support";
@@ -9,7 +9,7 @@ import { directory, heldPath } from "../state";
 import { sha256 } from "./release";
 import { until } from "../testing";
 import { FakeMacHost, lifecycle, programBytes } from "./testing";
-import { confirmUpdate, EXIT_RESTART, guard, installReport, overdue, readUpdate, restartRequested, type UpdateRecord } from "./update";
+import { confirmUpdate, EXIT_RESTART, guard, installReport, overdue, readUpdate, restartRequested, WAIT_UNANSWERED_MAX, type UpdateRecord } from "./update";
 
 // A release later than this one, worked out from this one so that no release has to raise it by hand.
 // The same holds for tests/integration/host-lifecycle.test.ts.
@@ -55,6 +55,7 @@ describe("update on a managed host", () => {
     expect(readlinkSync(join(root, "known-good"))).toBe(`versions/${VERSION}`);
     expect(existsSync(join(root, "versions", NEXT))).toBe(false);
     expect(existsSync(join(root, "staging"))).toBe(false);
+    expect(readdirSync(join(root, "versions")).filter((name) => name.endsWith(".staging"))).toEqual([]);
     expect(await readUpdate(l.serviceHome)).toBeNull();
     expect(await restartRequested(l.serviceHome)).toBe(false);
   };
@@ -184,6 +185,42 @@ describe("update on a managed host", () => {
       expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain", "--wait"], { as: "service" })).toBe(EXIT.error);
       expect(l.err.join("\n")).toContain("The update was cancelled in the dashboard.");
       expect(failing).toHaveLength(2);
+    });
+
+    test("--wait ends when the host did not come back: not zero, with what to look at, and nothing asked of the server but how it goes", async () => {
+      const { l, root } = await installed();
+      const asked = server(l, [status("requested"), status("applying"), status("not_returned"), status("not_returned")]);
+      expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain", "--wait"], { as: "service" })).toBe(EXIT.error);
+      expect(l.err.join("\n")).toContain(`The service was told to switch to ${NEXT} and the server has not heard of it on that version in time.`);
+      expect(l.err.join("\n")).toContain("`running-man-worker update status`");
+      // It stopped at the first answer that said so, and asked for nothing to be changed.
+      expect(asked.map((request) => `${request.method} ${request.path}`)).toEqual(["POST /worker/v1/updates", "GET /worker/v1/updates/upd_test0001", "GET /worker/v1/updates/upd_test0001"]);
+      await unchanged(l, root);
+    });
+
+    test("--wait ends on every way an update fails, with the server's sentence", async () => {
+      for (const state of ["failed", "rolled_back", "cancelled", "skipped"]) {
+        const { l } = await installed();
+        const asked = server(l, [status("requested"), status(state, { message: `It ended as ${state}, said the server.` })]);
+        expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain", "--wait"], { as: "service" })).toBe(EXIT.error);
+        expect(l.err.join("\n")).toContain(`It ended as ${state}, said the server.`);
+        expect(asked).toHaveLength(2);
+      }
+    });
+
+    test("--wait gives up after a bounded run of answers that did not come, shows the last one, and changes nothing on the server", async () => {
+      const { l, root } = await installed();
+      const unreachable = (n: number) => Array.from({ length: n }, (_, index) => new Response(`Bad Gateway ${index + 1}`, { status: 502 }));
+      // One short of the bound, then an answer: the count is of answers in a row, and starts again.
+      const asked = server(l, [status("requested"), ...unreachable(WAIT_UNANSWERED_MAX - 1), status("waiting", { runners: 1, busy: 1 }), ...unreachable(WAIT_UNANSWERED_MAX), status("done")]);
+      expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain", "--wait"], { as: "service" })).toBe(EXIT.error);
+      expect(l.err.join("\n")).toContain(`The server did not say how the update goes ${WAIT_UNANSWERED_MAX} times in a row, over 2 minutes (last: `);
+      expect(l.err.join("\n")).toContain("502");
+      expect(l.err.join("\n")).toContain("asked the server to change nothing");
+      // Every request after the first only asked; the answer that would have said "done" was never fetched.
+      expect(asked.map((request) => request.method)).toEqual(["POST", ...Array(2 * WAIT_UNANSWERED_MAX).fill("GET")]);
+      expect(new Set(asked.slice(1).map((request) => request.path))).toEqual(new Set(["/worker/v1/updates/upd_test0001"]));
+      await unchanged(l, root);
     });
 
     test("without the flag nothing is asked of the server about an update, and the command does what it did", async () => {

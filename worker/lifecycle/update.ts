@@ -22,7 +22,7 @@ import type { Platform } from "../platform";
 import { plistPath } from "../service";
 import { systemPaths } from "../service-systemd";
 import { directory, readJson, writePrivate } from "../state";
-import { discardStaging, installedVersions, PROGRAM, point, pointed, promote, prune, readInstall, stage, stagingDir } from "./layout";
+import { discardStaging, installedVersions, PROGRAM, point, pointed, promote, prune, readInstall, stage, stagingDir, type Stager } from "./layout";
 import { directorySource, httpSource, ReleaseRefusal, verify } from "./release";
 import { createReporter, type Reporter } from "./report";
 import { measureMachine, programRootOf } from "./setup";
@@ -101,6 +101,25 @@ export interface Prepared {
   root: string;
   running: string;
   target: string;
+  /** Who staged it: the name of its staging directory, and the only staging this stager ever removes. */
+  by: Stager;
+  /** The SHA-256 of the program as it was verified against the release's checksums (and the expected one, where one was given). */
+  sha256: string;
+}
+
+/** The staged program of a prepared version. */
+export const stagedProgram = (prepared: Pick<Prepared, "root" | "target" | "by">) => join(stagingDir(prepared.root, prepared.target, prepared.by), PROGRAM);
+
+/**
+ * Whether what was staged is still there and still the program that was verified: asked again just before the
+ * switch, because between staging and switching hours may pass (a drain waits for jobs) and the directory is a
+ * directory like any other. `expected` is a checksum that must hold besides the one it was verified by.
+ */
+export async function stagedIntact(prepared: Prepared, expected?: string): Promise<boolean> {
+  const bytes = await readFile(stagedProgram(prepared)).catch(() => null);
+  if (bytes === null) return false;
+  const actual = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+  return actual === prepared.sha256 && (expected === undefined || actual === expected);
 }
 
 export interface PrepareOptions {
@@ -125,6 +144,8 @@ export interface PrepareOptions {
  */
 export async function prepareUpdate(io: Io, platform: Platform, options: PrepareOptions, report: Reporter): Promise<Prepared | null> {
   const root = programRootOf(platform, io);
+  /** The service stages for the server's instruction, the command for whoever typed it: neither ever removes the other's. */
+  const by: Stager = options.remote ? "service" : "cli";
   /** The version being staged, once it is known to be one: the only name a staging directory is ever removed by. */
   let staging: string | null = null;
   try {
@@ -197,12 +218,14 @@ export async function prepareUpdate(io: Io, platform: Platform, options: Prepare
       report.refuse(verifying ? "verify" : "fetch", error.code, error.measured);
       return null;
     }
-    const staged = await stage(root, target);
+    // What an earlier attempt of this same stager left, of whatever version, goes now; the other stager's stays.
+    await discardStaging(root, by);
+    const staged = await stage(root, target, by);
     try {
       await writeFile(join(staged, PROGRAM), fetched.bytes, { mode: 0o755 });
       await chmod(join(staged, PROGRAM), 0o755);
     } catch (error) {
-      await discardStaging(root);
+      await discardStaging(root, by);
       if ((error as NodeJS.ErrnoException).code !== "ENOSPC") throw error;
       report.refuse("fetch", "no_space", { path: root });
       return null;
@@ -216,7 +239,7 @@ export async function prepareUpdate(io: Io, platform: Platform, options: Prepare
         : `${choice.asset} matches SHA256SUMS of v${target} and the expected checksum`
     );
     if (options.cancelled?.()) {
-      await discardStaging(root);
+      await discardStaging(root, by);
       return null;
     }
 
@@ -225,14 +248,14 @@ export async function prepareUpdate(io: Io, platform: Platform, options: Prepare
     if (tested.exitCode !== 0) {
       const said = tested.stdout.trim().split("\n").at(-1) ?? "";
       const code = (["wrong_version", "credential_unreadable", "refused_by_server", "server_unreachable"] as const).find((known) => said.startsWith(known));
-      await discardStaging(root);
+      await discardStaging(root, by);
       report.refuse("selftest", code ?? "not_runnable", { message: (tested.stderr.trim() || said || `exit code ${tested.exitCode}`).split("\n").at(-1), actual: said.split(" ")[1], expected: target, url: "the server" });
       return null;
     }
     report.step("selftest", "done", `${target} runs here, reads the pairing and is accepted by the server`);
-    return { root, running, target };
+    return { root, running, target, by, sha256: fetched.sha256 };
   } catch (error) {
-    if (staging !== null) await rm(stagingDir(root, staging), { recursive: true, force: true }).catch(() => {});
+    if (staging !== null) await rm(stagingDir(root, staging, by), { recursive: true, force: true }).catch(() => {});
     throw error;
   }
 }
@@ -244,7 +267,7 @@ export async function prepareUpdate(io: Io, platform: Platform, options: Prepare
 export async function switchUpdate(io: Io, prepared: Prepared, id: string, report: Reporter): Promise<void> {
   const { root, running, target } = prepared;
   await writeUpdate(io.home, { id, from: running, to: target, state: "switched", switchedAt: now(io), starts: 0 });
-  await promote(root, target);
+  await promote(root, target, prepared.by);
   await point(root, "current", target);
   report.step("switch", "done", `current is ${target}; ${running} is kept as known-good`);
   await requestRestart(io.home, now(io));
@@ -252,6 +275,10 @@ export async function switchUpdate(io: Io, prepared: Prepared, id: string, repor
 }
 
 const ENDED_STATES = new Set(["done", "failed", "rolled_back", "cancelled", "skipped"]);
+/** How often `update --drain --wait` asks the server how the update goes. */
+export const WAIT_EVERY_MS = 5000;
+/** After this many answers in a row that did not come (two minutes of them), `--wait` gives up waiting; it cancels nothing. */
+export const WAIT_UNANSWERED_MAX = 24;
 
 /**
  * `--drain`: this command has fetched, verified and tried the version (U1 to U4); it now asks the server to do
@@ -262,8 +289,9 @@ const ENDED_STATES = new Set(["done", "failed", "rolled_back", "cancelled", "ski
  */
 async function handOver(io: Io, prepared: Prepared, options: UpdateOptions, report: Reporter): Promise<number> {
   const sleep = io.sleep ?? Bun.sleep;
-  const checksum = new Bun.CryptoHasher("sha256").update(await readFile(join(stagingDir(prepared.root, prepared.target), PROGRAM))).digest("hex");
-  await discardStaging(prepared.root);
+  const checksum = new Bun.CryptoHasher("sha256").update(await readFile(stagedProgram(prepared))).digest("hex");
+  // Only what this command staged: the service may already hold this very version staged for the server's update.
+  await discardStaging(prepared.root, prepared.by);
   const credential = await loadCredential(io.home, io.runner);
   if (!credential) throw new Error("This host is not paired, so there is no server to ask. Without `--drain`, the update is this machine's alone.");
   const ca = credential.caCertPath ? await readFile(credential.caCertPath, "utf8") : undefined;
@@ -283,6 +311,9 @@ async function handOver(io: Io, prepared: Prepared, options: UpdateOptions, repo
   report.note("The service then switches to the new version, and the server serves the host again as before. It can be followed, and cancelled, in the dashboard.");
   if (!options.wait) return report.exitCode();
   let said = "";
+  /** Answers that did not come, one after the other, and what the last one was. */
+  let unanswered = 0;
+  let lastError = "";
   for (;;) {
     const line =
       status.state === "waiting"
@@ -293,17 +324,30 @@ async function handOver(io: Io, prepared: Prepared, options: UpdateOptions, repo
             : "Waiting: the host holds no runner; it is told to switch at its next contact."
         : status.state === "applying"
           ? "Switching to the new version."
-          : status.state === "not_returned"
-            ? "The service was told to switch and has not been heard of on the new version."
-            : null;
+          : null;
     if (line && line !== said) report.note((said = line));
     if (ENDED_STATES.has(status.state)) break;
-    await sleep(5000);
+    // Not an end at the server, which waits for someone to look; it is the end of what this command can wait for.
+    if (status.state === "not_returned") {
+      io.err(
+        `The service was told to switch to ${status.version} and the server has not heard of it on that version in time. The server keeps this host held until someone has looked: \`running-man-worker update status\` says which version runs here and why, and the host's card in the dashboard has "Stop waiting for it". This command stops waiting and changed nothing.`
+      );
+      return 1;
+    }
+    await sleep(WAIT_EVERY_MS);
     try {
       status = await client.updateStatus(status.updateId);
+      unanswered = 0;
     } catch (error) {
       if (error instanceof WorkerApiError && error.status >= 400 && error.status < 500 && error.status !== 429) throw new Error(`The server no longer says how the update goes: ${message(error)}`);
-      // Not reached just now (the service restarting is not this command's contact): asked again.
+      // Not reached just now: asked again, but not for ever. Giving up asks nothing of the server and cancels nothing.
+      lastError = message(error);
+      if (++unanswered >= WAIT_UNANSWERED_MAX) {
+        io.err(
+          `The server did not say how the update goes ${unanswered} times in a row, over ${Math.round((unanswered * WAIT_EVERY_MS) / 60_000)} minutes (last: ${lastError}). This command stops waiting. It changed nothing here and asked the server to change nothing: the update goes on there, and can be followed and cancelled in the dashboard.`
+        );
+        return 1;
+      }
     }
   }
   if (status.state === "done") {
@@ -332,7 +376,7 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
       const held = listed.exitCode === 0 ? parseContainerList(listed.stdout).length : 0;
       if (held === 0) break;
       if (!options.wait) {
-        await discardStaging(root);
+        await discardStaging(root, prepared.by);
         report.refuse("quiesce", "busy", { job: `${held} runner container(s)` });
         report.note("Drain the host in the dashboard first, or add `--wait`.");
         return report.exitCode();
@@ -348,7 +392,7 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
     report.note("It is confirmed at its first accepted contact with the server, or put back. `running-man-worker update status` says which.");
     return report.exitCode();
   } catch (error) {
-    if (prepared) await rm(stagingDir(prepared.root, prepared.target), { recursive: true, force: true }).catch(() => {});
+    if (prepared) await rm(stagingDir(prepared.root, prepared.target, prepared.by), { recursive: true, force: true }).catch(() => {});
     io.err(message(error));
     return 1;
   }

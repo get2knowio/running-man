@@ -4,7 +4,7 @@
  * runs on a real host or reaches the network.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readlinkSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { SCRIPT_ASSET, WORKER_ASSETS } from "../../shared/release";
@@ -333,6 +333,110 @@ describe("an update asked for by the server: cancelled, repeated, and told later
   });
 });
 
+describe("what the service staged for the server's update is the service's own", () => {
+  const staged = (root: string) => join(root, "versions", `${NEXT}.staging`, "running-man-worker");
+  /** The server answers the command's request with the update it already has, as it does for the same version and checksum. */
+  const sameUpdate = (l: Lifecycle) =>
+    (l.between.answer = (path, init) =>
+      path === "/worker/v1/updates" && init.method === "POST" ? Response.json({ updateId: ID, version: NEXT, state: "waiting", draining: true, waitsItsTurn: false, runners: 1, busy: 1, message: null }, { status: 202 }) : null);
+
+  test("`update --drain` typed again while the service holds that version staged does not take the service's copy: told to switch, the service switches", async () => {
+    const { l, root, handle, remote, said } = await host();
+    await handle(instruction("prepare"));
+    await remote.settled();
+    expect(existsSync(staged(root))).toBe(true);
+    sameUpdate(l);
+    expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain"], { as: "service" })).toBe(EXIT.ok);
+    l.between.answer = null;
+    // The command staged under a name of its own and removed that, and only that.
+    expect(readdirSync(join(root, "versions")).sort()).toEqual([VERSION, `${NEXT}.staging`].sort());
+    expect(readFileSync(staged(root), "utf8")).toBe(programBytes(NEXT));
+    await handle(instruction("apply"));
+    expect(said().slice(3)).toEqual(["progress:installing", "progress:restarting"]);
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${NEXT}`);
+    expect(await readUpdate(l.serviceHome)).toMatchObject({ id: ID, to: NEXT, state: "switched" });
+  });
+
+  test("`update --to` the same version, refused because the host holds a runner, leaves the service's copy as well", async () => {
+    const { l, root, handle, remote } = await host();
+    await handle(instruction("prepare"));
+    await remote.settled();
+    l.machine.containers.set("c1", { id: "c1", name: "rm-a-b", runnerId: "rnr_a", hostId: "host_a", exit: () => {} });
+    expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT)], { as: "service" })).toBe(EXIT.refused);
+    expect(l.output()).toContain("No runner held: refused [busy]");
+    expect(readdirSync(join(root, "versions")).sort()).toEqual([VERSION, `${NEXT}.staging`].sort());
+  });
+
+  test("an update typed on the machine that fails leaves nothing of its own staged, and what the service staged is not its to remove", async () => {
+    const { l, root, handle, remote } = await host();
+    await handle(instruction("prepare"));
+    await remote.settled();
+    expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT, { asset: "tampered\n" })], { as: "service" })).toBe(EXIT.refused);
+    expect(readdirSync(join(root, "versions")).sort()).toEqual([VERSION, `${NEXT}.staging`].sort());
+  });
+
+  for (const [what, spoil] of [
+    ["is gone", (file: string) => rmSync(join(file, ".."), { recursive: true })],
+    ["is no longer the program that was verified", (file: string) => writeFileSync(file, programBytes(NEXT) + "# changed after it was verified\n")],
+  ] as const) {
+    test(`told to switch when what it staged ${what}: nothing is switched, nothing is recorded, and the server is told that nothing is prepared`, async () => {
+      const { root, handle, remote, said, logs, unchanged } = await host();
+      await handle(instruction("prepare"));
+      await remote.settled();
+      spoil(staged(root));
+      await handle(instruction("apply"));
+      expect(said().slice(3)).toEqual(["apply_refused:not_prepared"]);
+      expect(logs.at(-1)).toContain("is no longer here as it was verified");
+      await unchanged();
+      // Asked to fetch it again, it does, and then switches.
+      await handle(instruction("prepare"));
+      await remote.settled();
+      await handle(instruction("apply"));
+      expect(said().slice(4)).toEqual(["progress:fetching", "progress:verifying", "prepared", "progress:installing", "progress:restarting"]);
+      expect(readlinkSync(join(root, "current"))).toBe(`versions/${NEXT}`);
+    });
+  }
+
+  test("told to switch with a checksum other than the one of what it staged: both are asked again at the switch, and nothing is switched", async () => {
+    const { handle, remote, said, unchanged } = await host();
+    await handle(instruction("prepare"));
+    await remote.settled();
+    await handle(instruction("apply", { sha256: "0".repeat(64) }));
+    expect(said().slice(3)).toEqual(["apply_refused:not_prepared"]);
+    await unchanged();
+  });
+
+  test("told to switch for another update than the one it staged: refused as not prepared, and what it staged stays for its own", async () => {
+    const { root, handle, remote, events, said } = await host();
+    await handle(instruction("prepare"));
+    await remote.settled();
+    await handle(instruction("apply", { updateId: "upd_test0002" }));
+    expect(events.at(-1)).toEqual({ id: "upd_test0002", type: "apply_refused", code: "not_prepared" });
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${VERSION}`);
+    expect(existsSync(staged(root))).toBe(true);
+    // Its own update is still switched in when it is told to.
+    await handle(instruction("apply"));
+    expect(said().slice(-2)).toEqual(["progress:installing", "progress:restarting"]);
+    expect(events.filter((event) => event.id === ID && event.type === "apply_refused")).toEqual([]);
+  });
+
+  test("an update typed on the machine switched meanwhile: the server's instruction installs nothing over it and records nothing of its own", async () => {
+    const { l, root, handle, remote, said } = await host();
+    await handle(instruction("prepare"));
+    await remote.settled();
+    expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT)], { as: "service" })).toBe(EXIT.ok);
+    const record = await readUpdate(l.serviceHome);
+    expect(record).toMatchObject({ to: NEXT, state: "switched" });
+    expect(record!.id).toMatch(/^local_/);
+    await handle(instruction("apply"));
+    expect(said().slice(3)).toEqual(["apply_refused:not_prepared"]);
+    // The switch that was made is the command's, untouched: its record, its version directory.
+    expect(await readUpdate(l.serviceHome)).toEqual(record);
+    expect(readFileSync(join(root, "versions", NEXT, "running-man-worker"), "utf8")).toBe(programBytes(NEXT));
+    expect(readdirSync(join(root, "versions")).filter((name) => name.endsWith(".staging"))).toEqual([]);
+  });
+});
+
 describe("the running service and the server, end to end over the wire", () => {
   /** A managed Linux host whose service runs its real loop against the in-process server, and a release of NEXT at the project's address. */
   async function serving() {
@@ -347,6 +451,7 @@ describe("the running service and the server, end to end over the wire", () => {
     const asked: string[] = [];
     const wire: Array<{ path: string; body: any; answer?: any }> = [];
     const credential = { token: "" };
+    const instead = { next: null as unknown };
     const base = l.io(l.installed());
     const release = withRelease(l, base.fetch!, { [NEXT]: l.release(NEXT) }, asked);
     const fetch: FetchLike = async (url, init) => {
@@ -357,6 +462,12 @@ describe("the running service and the server, end to end over the wire", () => {
         const entry = { path, body: init.body ? JSON.parse(String(init.body)) : null, answer: undefined as any };
         wire.push(entry);
         entry.answer = await response.clone().json().catch(() => null);
+        // A server that is mistaken about what this host holds: its answer to a poll it had nothing for is this one.
+        if (path.endsWith("/poll") && instead.next !== null && entry.answer?.command === "none") {
+          entry.answer = instead.next;
+          instead.next = null;
+          return Response.json(entry.answer);
+        }
       }
       return response;
     };
@@ -367,7 +478,7 @@ describe("the running service and the server, end to end over the wire", () => {
     /** As the dashboard's request leaves it, for a release later than this server's own: a version and that release's checksum. */
     const ask = (sum = checksum(NEXT), hold = false) =>
       createUpdate(h.db, { hostId, fromVersion: VERSION, targetVersion: NEXT, sha256: sum, asset: "running-man-worker-linux-x64", hold, state: "requested", requestedBy: "alice" }, h.clock.now());
-    return { h, l, io, run, wire, asked, hostId, ask, credential, root: join(l.root, "opt/running-man") };
+    return { h, l, io, run, wire, asked, hostId, ask, credential, instead, root: join(l.root, "opt/running-man") };
   }
   const instructions = (wire: Array<{ path: string; answer?: any }>) => wire.filter((entry) => entry.path.endsWith("/poll") && entry.answer?.command === "update").map((entry) => entry.answer);
   const tick = (h: Harness) => h.reconciler.tick();
@@ -428,6 +539,27 @@ describe("the running service and the server, end to end over the wire", () => {
     expect(readlinkSync(join(root, "current"))).toBe(`versions/${NEXT}`);
     expect((await view(h)).hosts[0]!.offerings[0]!.capacity).toMatchObject({ enabled: true, target: 1 });
     expect(instructions(wire).map((entry) => entry.action)).toEqual(["prepare", "apply"]);
+  });
+
+  test("told to switch by a server that is mistaken about what it holds: what the updater is told is what the loop itself counts, nothing is switched, and the server is told how many", async () => {
+    const { h, l, run, wire, ask, root, instead } = await serving();
+    expect((await setCapacity(h, { enabled: true })).status).toBe(200);
+    await until(async () => (await h.reconciler.tick(), l.machine.containers.size === 1));
+    const update = ask();
+    h.core.bus.publish();
+    await until(() => getUpdate(h.db, update.id)!.state === "waiting");
+    // The server of this suite sends no `apply` while it knows of the runner. One that did would be answered like this.
+    instead.next = { command: "update", updateId: update.id, action: "apply", version: NEXT, sha256: checksum(NEXT) };
+    h.core.bus.publish();
+    const refusal = () => wire.find((entry) => entry.path.endsWith(`/updates/${update.id}/events`) && entry.body?.type === "apply_refused");
+    await until(() => refusal() !== undefined);
+    expect(refusal()!.body).toEqual({ type: "apply_refused", code: "busy", runners: 1 });
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${VERSION}`);
+    expect(await readUpdate(l.serviceHome)).toBeNull();
+    expect(l.machine.containers.size).toBe(1);
+    expect(l.out.join("\n")).toContain("holds 1 runner(s). It is installed when it holds none; none is ended for it.");
+    l.stop.abort();
+    expect(await run).toBe(EXIT.ok);
   });
 });
 

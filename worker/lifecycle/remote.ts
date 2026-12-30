@@ -16,7 +16,7 @@ import type { Platform } from "../platform";
 import type { Secrets } from "../secrets";
 import { discardStaging, stagingDir } from "./layout";
 import { createReporter } from "./report";
-import { prepareUpdate, readUpdate, rollBack, switchUpdate, writeUpdate, type Prepared } from "./update";
+import { prepareUpdate, readUpdate, rollBack, stagedIntact, switchUpdate, writeUpdate, type Prepared } from "./update";
 
 export interface RemoteUpdaterDeps {
   io: Io;
@@ -119,7 +119,7 @@ export function createRemoteUpdater(deps: RemoteUpdaterDeps): RemoteUpdater {
       failure = error instanceof Error ? error.message : String(error);
     }
     if (current.cancelled) {
-      if (prepared) await rm(stagingDir(prepared.root, prepared.target), { recursive: true, force: true }).catch(() => {});
+      if (prepared) await rm(stagingDir(prepared.root, prepared.target, prepared.by), { recursive: true, force: true }).catch(() => {});
       if (job === current) job = null;
       say(current.id, { type: "cancelled" });
       log(`Update to ${current.version}: cancelled before it was installed. Nothing changed.`);
@@ -166,7 +166,7 @@ export function createRemoteUpdater(deps: RemoteUpdaterDeps): RemoteUpdater {
           return flush();
         }
         // What an earlier instruction staged and nobody came back for is dropped for this one.
-        if (job?.prepared) await rm(stagingDir(job.prepared.root, job.prepared.target), { recursive: true, force: true }).catch(() => {});
+        if (job?.prepared) await rm(stagingDir(job.prepared.root, job.prepared.target, job.prepared.by), { recursive: true, force: true }).catch(() => {});
         const current: Job = { id, version, state: "preparing", cancelled: false, prepared: null, done: Promise.resolve() };
         job = current;
         log(`Update to ${version} asked for by the server. Fetching it from the project's release.`);
@@ -182,7 +182,7 @@ export function createRemoteUpdater(deps: RemoteUpdaterDeps): RemoteUpdater {
           return;
         }
         if (job?.id === id) {
-          if (job.prepared) await rm(stagingDir(job.prepared.root, job.prepared.target), { recursive: true, force: true }).catch(() => {});
+          if (job.prepared) await rm(stagingDir(job.prepared.root, job.prepared.target, job.prepared.by), { recursive: true, force: true }).catch(() => {});
           log(`Update to ${job.version}: cancelled. What was fetched is removed; nothing changed.`);
           job = null;
         }
@@ -208,6 +208,21 @@ export function createRemoteUpdater(deps: RemoteUpdaterDeps): RemoteUpdater {
         );
         return flush();
       }
+      // Staged hours ago, perhaps: it is switched in only if it is still there and still the program that was
+      // verified, by the release's checksum and by the one this very instruction states. Otherwise nothing is
+      // switched and the server is told that nothing is prepared here; it may ask for it to be fetched again.
+      const other = await readUpdate(io.home).catch(() => null);
+      if (other?.state === "switched" || !(await stagedIntact(job.prepared, sha256))) {
+        await rm(stagingDir(job.prepared.root, job.prepared.target, job.prepared.by), { recursive: true, force: true }).catch(() => {});
+        job = null;
+        say(id, { type: "apply_refused", code: "not_prepared" });
+        log(
+          other?.state === "switched"
+            ? `Update to ${version}: not installed by this instruction — an update typed on this ${platform.noun} has switched to ${other.to} and is not yet confirmed. Nothing else was changed.`
+            : `Update to ${version}: what was fetched and verified is no longer here as it was verified, so it is not installed. Nothing changed; the server is told, and may ask for it to be fetched again.`
+        );
+        return flush();
+      }
       say(id, { type: "progress", phase: "installing" });
       await flush();
       const report = createReporter("update", () => {}, true);
@@ -215,7 +230,7 @@ export function createRemoteUpdater(deps: RemoteUpdaterDeps): RemoteUpdater {
         await switchUpdate(io, job.prepared, id, report);
       } catch (error) {
         // Cut short between recording the switch and making it: settled as never switched, and said as that by `flush`.
-        await discardStaging(job.prepared.root).catch(() => {});
+        await discardStaging(job.prepared.root, job.prepared.by).catch(() => {});
         await rollBack(io, platform, "did_not_start").catch(() => null);
         job = null;
         log(`Update to ${version}: could not be installed — ${scrubText(error instanceof Error ? error.message : String(error)).slice(0, UPDATE_DETAIL_MAX)}`);

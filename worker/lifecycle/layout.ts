@@ -31,7 +31,15 @@ export interface InstallRecord {
 export const versionsDir = (root: string) => join(root, "versions");
 export const versionDir = (root: string, version: string) => join(versionsDir(root), version);
 export const programIn = (root: string, version: string) => join(versionDir(root, version), PROGRAM);
-export const stagingDir = (root: string, version: string) => join(versionsDir(root), `${version}.staging`);
+/**
+ * Who stages a version. The running service (an update the server asked for) and the `update` command typed on
+ * the machine each stage under a name of their own, and each removes only its own: a command typed while the
+ * service has a version staged for the server's update does not take that copy away (issue #119).
+ */
+export type Stager = "service" | "cli";
+const STAGING_SUFFIX: Record<Stager, string> = { service: ".staging", cli: ".cli.staging" };
+const stagerOf = (name: string): Stager | null => (name.endsWith(STAGING_SUFFIX.cli) ? "cli" : name.endsWith(STAGING_SUFFIX.service) ? "service" : null);
+export const stagingDir = (root: string, version: string, by: Stager = "service") => join(versionsDir(root), `${version}${STAGING_SUFFIX[by]}`);
 export const linkPath = (root: string, link: Link) => join(root, link);
 export const programOf = (root: string, link: Link) => join(root, link, PROGRAM);
 export const installPath = (root: string) => join(root, "install.json");
@@ -83,25 +91,26 @@ export async function place(root: string, version: string, source: string): Prom
 }
 
 /** An empty staging directory for a version; what an earlier attempt left there is removed. */
-export async function stage(root: string, version: string): Promise<string> {
-  const staged = stagingDir(root, version);
+export async function stage(root: string, version: string, by: Stager = "service"): Promise<string> {
+  const staged = stagingDir(root, version, by);
   await rm(staged, { recursive: true, force: true });
   await mkdir(staged, { recursive: true, mode: 0o755 });
   return staged;
 }
 
 /** The staged version takes its place. A version already there is replaced. */
-export async function promote(root: string, version: string): Promise<string> {
+export async function promote(root: string, version: string, by: Stager = "service"): Promise<string> {
   const target = versionDir(root, version);
   await rm(target, { recursive: true, force: true });
-  await rename(stagingDir(root, version), target);
+  await rename(stagingDir(root, version, by), target);
   return join(target, PROGRAM);
 }
 
-export async function discardStaging(root: string): Promise<string[]> {
+/** Removes what one stager left staged, of every version, and nothing of the other's. */
+export async function discardStaging(root: string, by: Stager): Promise<string[]> {
   const removed: string[] = [];
   for (const name of await versions(root, true)) {
-    if (!name.endsWith(".staging")) continue;
+    if (stagerOf(name) !== by) continue;
     await rm(join(versionsDir(root), name), { recursive: true, force: true });
     removed.push(name);
   }

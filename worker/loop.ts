@@ -63,7 +63,7 @@ export interface LoopDeps {
   signal: AbortSignal;
   /** Delay between retries and while waiting for the container to appear. */
   delayMs?: number;
-  /** `running` counts the runners that are up here now, of every method; null when one of them cannot be listed. */
+  /** `running` counts the runners that are up here now, of every method, and what a method holds that is no runner (a test guest); null when one of them cannot be listed. */
   onContact?: (ok: boolean, message: string, running: () => Promise<number | null>) => void | Promise<void>;
   onReconciled?: (cause: ReconcileCause) => void | Promise<void>;
   /** Whether runners here can reach each other, each time it has been measured. */
@@ -1050,11 +1050,37 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return ids.size;
   }
 
-  /** As `runningNow`, and counting a runner that is being started and has not ended: none of either may be lost to an update. */
+  /**
+   * What a method holds that is no runner (a test guest under way): counted like a runner wherever the worker
+   * would end or be replaced. Null when one of them cannot tell.
+   */
+  async function othersNow(): Promise<number | null> {
+    let count = 0;
+    for (const method of methods) {
+      const others = method.others ? await method.others() : 0;
+      if (others === null) return null;
+      count += others;
+    }
+    return count;
+  }
+
+  /** As `runningNow`, with what is no runner and must not be cut short either: what a restart of this worker waits for. */
+  async function occupiedNow(): Promise<number | null> {
+    const up = await runningNow();
+    const others = up === null ? null : await othersNow();
+    return up === null || others === null ? null : up + others;
+  }
+
+  /**
+   * As `runningNow`, and counting a runner that is being started and has not ended, and whatever a method holds
+   * that is no runner (a test guest): none of these may be lost to an update.
+   */
   async function heldNow(): Promise<number | null> {
     const up = await runningNow();
     if (up === null) return null;
-    return Math.max(up, [...launches.values()].filter((launch) => !launch.released).length);
+    const others = await othersNow();
+    if (others === null) return null;
+    return Math.max(up, [...launches.values()].filter((launch) => !launch.released).length) + others;
   }
 
   /** At most every 30 seconds; observations only, the server decides. */
@@ -1102,7 +1128,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
   /** Contact is gone, or the credential is: the only two ways a request here matters. */
   async function failed(error: unknown): Promise<void> {
-    await deps.onContact?.(false, message(error), runningNow);
+    await deps.onContact?.(false, message(error), occupiedNow);
     if (error instanceof WorkerApiError && error.status === 401) {
       await stopAll();
       throw new CredentialRefused(machine);
@@ -1176,7 +1202,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       // The server has them: they are not sent again.
       if (activity) deps.activity?.accepted(activity);
       if (contact === false) log("Back in contact.");
-      await deps.onContact?.(true, "connected", runningNow);
+      await deps.onContact?.(true, "connected", occupiedNow);
       contact = true;
       backoff.reset();
       const outage = lostAt === null ? 0 : now() - lostAt;

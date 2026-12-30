@@ -146,6 +146,13 @@ export interface LaunchMethod {
   run(input: RunInput): Promise<RunOutcome>;
   /** What of this method is here now, for one runner or for all. Null when it cannot be listed. */
   list(runnerId?: string): Promise<Instance[] | null>;
+  /**
+   * How many things of this method are on the machine now that are NOT a runner's and must not be cut short or
+   * left behind by the worker ending (a test guest under way, which is no runner and is in no list of runners).
+   * The worker's own update and restart wait for these as they wait for runners. Null when it cannot be told,
+   * which is never "none". Absent: the method makes nothing but runners.
+   */
+  others?(): Promise<number | null>;
   /** Other things made for runners that are here now (networks). Null when they cannot be listed. */
   leftovers?(): Promise<NetworkItem[] | null>;
   /** Takes away everything of one runner, and confirms nothing of it is left. */
