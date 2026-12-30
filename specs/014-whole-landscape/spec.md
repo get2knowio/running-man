@@ -141,7 +141,9 @@ Waiting jobs, jobs nobody is picking up, the estimate of cloud spend, and own-ru
 **Acceptance Scenarios**:
 
 1. **Given** cloud minutes observed in three repositories, **When** spend is estimated, **Then** the figure is their sum, and each repository's part is listed.
-2. **Given** a budget that the larger figure crosses, **When** the upgrade is done, **Then** the threshold is recorded once, the change in what is counted is in the record, and no switch-back is made by the upgrade itself.
+2. **Given** a budget that the larger figure crosses, **When** the upgrade is done, **Then** the threshold is recorded once, the change in what is counted is in the record with that budget's excess, and no switch-back is made by the upgrade itself.
+   - **Given** that budget, **When** later spend brings the figure less the excess to the budget, **Then** it switches back; **When** an operator changes the budget's amount, **Then** it is compared with the whole figure at once.
+   - **Given** that budget withheld, **When** another budget is reached by later spend, **Then** that other budget switches back.
 3. **Given** a repository whose observation is behind, **Then** the figure is marked incomplete and the repository is named.
 
 ### User Story 8 - Send new jobs of everything, an account or one repository to the cloud, and back (Priority: P2, increment C)
@@ -234,6 +236,14 @@ Any repository can stop being served, the first one included; the last one too. 
 - **FR-021**: Own-runner jobs, minutes and saving MUST have the total over every repository as their headline; "by host" MUST count every repository.
 - **FR-022**: "Observation is behind" and "complete since" MUST be said per repository and rolled up; a figure that includes a repository that is behind MUST be marked incomplete.
 - **FR-023**: The upgrade to B MUST record that more is counted from then on, MUST NOT itself switch anything back, and the release notes MUST say that the spend figure can rise.
+  - **FR-023a (the hold rule)**: For each budget that the wider count alone carries to its amount, the record MUST keep what the wider count added to that budget's figure (its *excess*: the figure of every repository less the figure of the first repository alone). The budget's action MUST be withheld only while its figure less that excess is under its amount; it MUST act as soon as that is no longer so. A budget protection is therefore never lost: the budget acts when the count of one repository would have reached it at the latest.
+  - **FR-023b**: A withheld budget MUST NOT keep any other budget from acting.
+  - **FR-023c**: Changing a budget's amount MUST end its hold for the period, and MUST be recorded. The hold is of the period the count widened in only.
+  - **FR-023d**: The excess MUST be settled only after every served repository that is being looked at has had its first complete look; until then a budget MUST act exactly as the first repository's count says. A repository that is not being looked at MUST NOT be waited for, none MUST be waited for longer than an hour, and the record MUST say how many repositories had not been looked at when it was written.
+  - **FR-023e**: A record without an excess (written before this rule) MUST be read as: the total budget's excess is the difference between its two totals; a destination's budget has none, and its hold ends.
+  - **FR-023f**: The hold MUST be said only where a switch-back is what would otherwise happen (the action is "switch back", new jobs are not on own runners, the budget is the total or that of the destination that is on).
+- **FR-022a**: A served repository that is not being looked at (the first repository's App is not installed; an account's installation is suspended, unreachable or being removed) MUST be named with its reason as missing from any total that includes an estimate, with one repository too; jobs last seen waiting in it MUST NOT be listed as waiting. A reported figure read for an account that is no longer connected MUST still name other accounts' minutes as not in it.
+- **FR-022b**: A total that is incomplete for any reason, a destination of unknown spend included, MUST read "at least", carry the mark, and list what is not in it, on the Spend page and on the dashboard.
 - **FR-024**: Registrations that look like Running Man's and are not MUST be looked for in every place runners are registered, each with a link to that place.
 
 **The cloud switch (C)**

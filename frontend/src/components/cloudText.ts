@@ -14,6 +14,14 @@ export const NOT_LOOKED_AT: Record<NotLookedAt, string> = {
 export const notLookedAtText = (repositories: ReadonlyArray<{ repository: string; reason: NotLookedAt }>) =>
   repositories.map((entry) => `${entry.repository} (${NOT_LOOKED_AT[entry.reason] ?? 'not reachable'})`).join(', ')
 
+/** How many repositories are counted: those served now, and apart from them those no longer served whose jobs of the period stay counted. */
+export function countedText(counted: ReadonlyArray<{ served: boolean }>): string {
+  const served = counted.filter((entry) => entry.served).length
+  const earlier = counted.length - served
+  const now = `${served} ${served === 1 ? 'repository' : 'repositories'} served`
+  return earlier === 0 ? now : `${now} and ${earlier} no longer served`
+}
+
 /** One thing that belongs in the total and is not in it, in words. */
 export function missingText(gap: SpendMissing): string {
   if (gap.kind === 'observation_behind') return `Jobs of ${gap.repository} have not all been looked at since ${formatTime(gap.since)}: its part of an estimate may be short.`

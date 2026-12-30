@@ -26,14 +26,6 @@ const TO_KNOW: Record<string, string> = {
   choose_how_github_figures_are_read: "To know it: choose how GitHub's figures are read, in Settings → Usage sources.",
 }
 
-/** How many repositories are counted: those served now, and apart from them those no longer served whose jobs of the period stay counted. */
-export function countedText(counted: SpendView['counted']): string {
-  const served = counted.filter((entry) => entry.served).length
-  const earlier = counted.length - served
-  const now = `${served} ${served === 1 ? 'repository' : 'repositories'} served`
-  return earlier === 0 ? now : `${now} and ${earlier} no longer served`
-}
-
 /** Where the observed jobs come from: the one repository counted, or every one served. */
 const observedIn = (view: SpendView) => {
   if (!view.counted || view.counted.length <= 1) return `${view.repository ?? 'the connected repository'} only`

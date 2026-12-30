@@ -199,7 +199,10 @@ Everything that is counted rather than switched:
 
 Each repository is observed within its own installation's request allowance,
 and counted from when it was first looked at. A total that cannot be complete
-is marked **incomplete** and names what is missing; see
+reads "at least", is marked **incomplete** and names what is missing. A
+repository that is not being looked at — its App removed, or its account's
+installation suspended, unreachable or being removed — is one of the things
+named, and jobs last seen waiting in it are not listed as waiting; see
 [What is counted](./cloud-runners.md#what-is-counted).
 
 Two things about waiting jobs still follow the primary repository, because the
