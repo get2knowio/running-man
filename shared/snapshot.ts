@@ -431,7 +431,11 @@ export interface LandscapeView {
   /** The server's clock when this was built: ages on the page are counted from it, not from the browser's clock. */
   at: number;
   /** What the header says. `runners` is every runner occupying a slot; `other` those of them that have ended and are not yet confirmed gone. */
-  totals: { hosts: number; runners: number; busy: number; idle: number; starting: number; other: number; wanted: number; repositories: number; accounts: number; waiting: number };
+  /**
+   * `waiting` is the sum of the repositories' own: jobs that wait for own runners (`ask` is `own` or `no_host`), never one that
+   * names a cloud runner. `waitingAtLeast`: it is a lower bound, as Activity's newest count is (`ActivityView.waitingAtLeast`).
+   */
+  totals: { hosts: number; runners: number; busy: number; idle: number; starting: number; other: number; wanted: number; repositories: number; accounts: number; waiting: number; waitingAtLeast?: boolean };
   /** Everything that needs a look, most pressing first. */
   attention: AttentionEntry[];
   /** Every account that has a served repository, in the stable order of its first target. */

@@ -38,7 +38,15 @@ header:
 - **Activity**, as before.
 - **Runners, by host.** Under each host, one line per runner: its state, and
   which repository its job comes from, or what it is ready for. A host that
-  offers several kinds names the kind above its runners.
+  offers several kinds names the kind above its runners. A runner that has
+  ended but whose cleanup did not finish stays listed: it says first how it
+  ended, in the words of **Recent runners**, then why it is still there, with
+  **Retry cleanup** beside it.
+- **Jobs waiting**, in the header and on each repository, are jobs that wait
+  for your own runners, whether or not a host offers what they name. A job
+  that names a cloud runner is not counted here; the availability card counts
+  those apart. The header reads "at least" when a served repository is not
+  being looked at or has not been looked at in full.
 - **Accounts and repositories.** One block per account, saying how it reaches
   the pool (an organization's runner group, or each repository on its own) and
   which App it is reached through; beneath it each repository with jobs

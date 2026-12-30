@@ -7,16 +7,16 @@
  * waiting jobs here are the figure the Availability card and `GET /api/cloud` give for it, and a repository that
  * is not being looked at has none here as it has none there. Read from what is stored: nothing here asks GitHub.
  */
-import { containsLabels, UNSERVED_AFTER_MS } from "../../shared/cloud";
+import { UNSERVED_AFTER_MS } from "../../shared/cloud";
 import type { CloudSummary, NotLookedAt } from "../../shared/cloud-view";
-import { SELF_HOSTED } from "../../shared/offerings";
 import type { AttentionEntry, HostView, LandscapeRepository, LandscapeSender, LandscapeView, RevocationView, RunnerView, TargetView } from "../../shared/snapshot";
 import { ownRunnerQuarters, queuedJobs } from "../db/jobs";
 import { getSettings } from "../db/settings";
 import { listTargets, sameAccount } from "../db/targets";
-import { ownSetsOf } from "./cloud-switch";
+import { waitingNow } from "./activity";
 import type { Core } from "./context";
 import { servedRepositories } from "./counted";
+import { askContext, askFor } from "./demand";
 import { usableInstallations } from "./installations";
 
 export interface LandscapeFacts {
@@ -44,7 +44,7 @@ export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView 
   // Far enough back for the longest day a clock can have (25 hours, when clocks go back).
   const lately = now - 25 * 60 * 60_000;
   const watched = new Map(servedRepositories(core).map((entry) => [entry.repoId, entry]));
-  const ownSets = ownSetsOf(core);
+  const context = askContext(core);
   const stored = new Map(listTargets(core.db).map((target) => [target.id, target]));
   const apps = new Map(core.credentials.apps().map((app) => [app.id, app.slug]));
   const hostName = new Map(facts.hosts.map((host) => [host.id, host.name]));
@@ -53,9 +53,11 @@ export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView 
   const repositoryOf = (target: TargetView, repo: { id: number; fullName: string }): LandscapeRepository => {
     const entry = watched.get(repo.id);
     const reason: NotLookedAt | null = entry ? entry.notLookedAt : null;
-    // The one count of increment B: jobs that ask for self-hosted runners and have no runner yet.
-    const waiting = reason !== null ? [] : queuedJobs(core.db, repo.id).filter((job) => job.labels.some((label) => label.toLowerCase() === SELF_HOSTED));
-    const unoffered = waiting.filter((job) => !ownSets.some((set) => containsLabels(set, job.labels)));
+    // The one classification of what a job asked for (`askFor`): a job waits for us when it names own runners,
+    // whether a host offers them (`own`) or none does (`no_host`). One that names a cloud runner is not ours to count.
+    const asked = reason !== null ? [] : queuedJobs(core.db, repo.id).map((job) => ({ job, ask: askFor(job.labels, context).kind }));
+    const waiting = asked.filter((entry) => entry.ask === "own" || entry.ask === "no_host").map((entry) => entry.job);
+    const unoffered = asked.filter((entry) => entry.ask === "no_host").map((entry) => entry.job);
     const sets = new Map(unoffered.map((job) => [job.labels.map((label) => label.toLowerCase()).sort().join(","), job.labels]));
     return {
       id: repo.id,
@@ -126,6 +128,7 @@ export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView 
       repositories: repositories.length,
       accounts: senders.length,
       waiting: repositories.reduce((sum, repo) => sum + (repo.waiting ?? 0), 0),
+      waitingAtLeast: waitingNow(core)?.atLeast ?? repositories.some((repo) => repo.notLookedAt !== null),
     },
     attention: attention(facts, senders, now),
     senders,

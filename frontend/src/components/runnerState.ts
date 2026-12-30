@@ -1,4 +1,4 @@
-import type { RunnerOutcome, RunnerView } from '../../../shared/snapshot'
+import type { JobResult, RunnerOutcome, RunnerView } from '../../../shared/snapshot'
 
 /** What is known not to have been cleaned up after an ended runner. */
 export function cleanupLeft(runner: Pick<RunnerView, 'containerRemoved' | 'registrationRetired' | 'endedAt'>): string[] {
@@ -22,6 +22,17 @@ export const OUTCOMES: Record<RunnerOutcome, string> = {
   retired: 'retired',
   stopped: 'stopped by operator',
   failed: 'failed',
+}
+
+/**
+ * How an ended runner ended, in the words of the "Runner outcome" and "Job result" columns: the one place a list
+ * without those columns takes them from. Null while the runner has not ended. The job's result is given when a job
+ * is known, or when the runner finished after one that was never matched (then it reads "unknown"); a runner that
+ * took no job says nothing of one. `job` is drawn with the `JobResult` component, which owns its words and its link.
+ */
+export function howItEnded(runner: Pick<RunnerView, 'outcome' | 'job'>): { outcome: string; job: JobResult | null } | null {
+  if (runner.outcome === null) return null
+  return { outcome: OUTCOMES[runner.outcome], job: runner.job.known || runner.outcome === 'finished_after_job' ? runner.job : null }
 }
 
 /** What a runner is registered for: a repository, or an organization's runner group. */

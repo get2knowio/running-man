@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { githubPage } from '../../../shared/github-url'
 import type { HostView, RunnerView } from '../../../shared/snapshot'
 import Interruption from './Interruption'
+import HowItEnded from './HowItEnded'
 import { offeringTitle } from './hostText'
 import { ago } from './landscapeText'
 import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed } from './runnerState'
@@ -67,7 +68,8 @@ export default function RunnerLines({ host, runners, hidden, now, marked, onMark
             const left = cleanupLeft(runner)
             const unconfirmed = containerUnconfirmed(runner)
             const isMarked = marked !== null && marked !== undefined && runner.target?.id === marked
-            const details = runner.interruption || runner.stateReason || runner.whatToDo || left.length > 0 || unconfirmed
+            // One that has ended is listed only while something of it is left: it says first how it ended, then why it is still here.
+            const details = runner.outcome !== null || runner.interruption || runner.stateReason || runner.whatToDo || left.length > 0 || unconfirmed
             return (
               <li
                 key={runner.id}
@@ -86,11 +88,12 @@ export default function RunnerLines({ host, runners, hidden, now, marked, onMark
                 </span>
                 {details && (
                   <div className="runner-line-detail">
+                    <HowItEnded runner={runner} />
                     <Interruption interruption={runner.interruption} />
-                    {runner.stateReason && <span>{runner.stateReason} </span>}
-                    {runner.whatToDo && <span>{runner.whatToDo} </span>}
-                    {left.length > 0 && <span>Cleanup did not finish. Still there: {left.join(' and ')}. </span>}
-                    {unconfirmed && <span>{CONTAINER_UNCONFIRMED}</span>}
+                    {runner.stateReason && <div>{runner.stateReason}</div>}
+                    {runner.whatToDo && <div>{runner.whatToDo}</div>}
+                    {left.length > 0 && <div>Cleanup did not finish. Still there: {left.join(' and ')}.</div>}
+                    {unconfirmed && <div>{CONTAINER_UNCONFIRMED}</div>}
                   </div>
                 )}
               </li>

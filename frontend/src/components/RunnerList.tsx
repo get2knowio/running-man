@@ -12,6 +12,10 @@ import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed, OUTCOMES } fr
 import StatusBadge from './StatusBadge'
 import { offeringShort } from './hostText'
 
+/**
+ * A table of runners with how each ended: the Recent runners of the home page. The runners that occupy a slot are
+ * listed under their hosts (`RunnerLines`), where one that has ended but is still listed says how it ended.
+ */
 export default function RunnerList({ title, runners, empty }: { title: string; runners: RunnerView[]; empty?: string }) {
   const { snapshot, apply } = useAppState()
   const [error, setError] = useState<string | null>(null)

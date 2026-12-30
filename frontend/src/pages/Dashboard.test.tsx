@@ -67,6 +67,25 @@ describe('the dashboard of a pool', () => {
     expect([under('Build Mac'), under('rack-01')]).toEqual([['rm-build-mac-abc123'], ['rm-rack-01-zzz999']])
   })
 
+  it('has no "Runner outcome" or "Job result" among the runners under a host, where a still-listed runner says how it ended, and keeps both among Recent runners', async () => {
+    const job = { known: true, runId: 11, jobId: 22, url: 'https://github.com/octo/private-repo/actions/runs/11/job/22', conclusion: 'success' } as const
+    const stuck = runnerView({ id: 'rnr_2', name: 'rm-stuck', state: 'finished', display: 'failed', outcome: 'finished_after_job', endedAt: 2, job, containerRemoved: false, registrationRetired: true })
+    await show(snapshot({ runners: [runnerView(), stuck], recentRunners: [stuck] }))
+    const live = screen.getByRole('list', { name: 'Runners on Build Mac' })
+    const recent = within(screen.getByRole('heading', { name: 'Recent runners' }).closest('section')!)
+    // The only table of runners on the page is the recent one, and it alone has the two columns.
+    expect(screen.getAllByRole('columnheader', { name: /^(Runner outcome|Job result)$/ })).toHaveLength(2)
+    expect(recent.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['Name', 'Host', 'For', 'State', 'Since', 'Runner outcome', 'Job result', 'Details', 'Actions'])
+    expect(within(live).queryByText(/Runner outcome/)).toBeNull()
+    // The idle runner says nothing new; the one whose cleanup did not finish says how it ended, then why it is still listed.
+    const [idle, ended] = within(live).getAllByRole('listitem')
+    expect(idle!.querySelector('.runner-line-detail')).toBeNull()
+    expect(ended!.querySelector('.runner-line-detail')!.textContent).toBe('Ended: finished after a job. Job result: run 11 · success.Cleanup did not finish. Still there: container on its host.')
+    expect(within(ended!).getByRole('button', { name: 'Retry cleanup of rm-stuck' })).toBeInTheDocument()
+    // The same words as its row among the recent runners.
+    expect(within(recent.getAllByRole('row')[1]!).getAllByRole('cell').map((cell) => cell.textContent).slice(5, 8)).toEqual(['finished after a job', 'run 11 · success', 'Cleanup did not finish. Still there: container on its host.'])
+  })
+
   it('shows what the last revocation left, apart from the hosts that remain', async () => {
     await show(snapshot({ hosts: [linuxHost()], lastRevocation: { at: 0, hostName: 'Build Mac', withdrawn: 1, outstanding: [], hostSteps: ['running-man-worker cleanup'] } }))
     expect(screen.getByRole('heading', { name: 'Revoked: Build Mac' })).toBeInTheDocument()

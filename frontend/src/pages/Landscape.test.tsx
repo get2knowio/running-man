@@ -331,6 +331,29 @@ describe('accounts and repositories', () => {
   })
 })
 
+describe('jobs waiting, as the merged classification counts them', () => {
+  it('says "at least" before the header\'s count when the server says it is a lower bound, and not otherwise', async () => {
+    const made = several()
+    await show(made)
+    expect(rail()[3]).toBe('2jobs waiting')
+    cleanup()
+    const view = landscapeFor(made)
+    view.totals.waitingAtLeast = true
+    await show({ ...made, landscape: view })
+    expect(rail()[3]).toBe('at least 2jobs waiting')
+  })
+
+  it('counts what the server counted and nothing of its own: jobs for cloud runners are said in the card alone, once', async () => {
+    const made = several({ cloud: cloudSummary({ waitingForCloud: { jobs: 4, oldestSince: NOW - 60_000, by: [{ name: 'GitHub', destinationId: null, jobs: 4 }] } }) })
+    await show(made)
+    // The header and the rows are the landscape's figures; the four cloud jobs are in neither.
+    expect(rail()[3]).toBe('2jobs waiting')
+    const waiting = screen.getAllByRole('table', { name: /^Repositories of / }).flatMap((table) => within(table).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]!.textContent))
+    expect(waiting.map((cell) => Number.parseInt(cell ?? '', 10) || 0).reduce((sum, n) => sum + n, 0)).toBe(made.landscape!.totals.waiting)
+    expect(text().match(/cloud runners/g)?.length ?? 0).toBeLessThanOrEqual(1)
+  })
+})
+
 describe('one block per account', () => {
   const labs = (id: string, repo: string, overrides: Partial<TargetView> = {}) =>
     target({ id, account: 'labs', primary: false, fallback: 'permission_missing', repositories: [{ id: Number(id.slice(4)) + 40, fullName: `labs/${repo}`, primary: false }], runners: { idle: 0, busy: 0, starting: 0 }, ...overrides })

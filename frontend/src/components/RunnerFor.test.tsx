@@ -15,6 +15,7 @@ const busy = (overrides: Partial<RunnerView>) => runnerView({ state: 'busy', dis
 function show(runners: RunnerView[], title = 'Runners') {
   render(<WithState initial={snapshot({ runners })}><RunnerList title={title} runners={runners} /></WithState>)
   const rows = screen.getAllByRole('row')
+  // The table always has the outcome and job columns: it is the recent list's. Runners occupying a slot are listed under their hosts.
   expect(within(rows[0]!).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['Name', 'Host', 'For', 'State', 'Since', 'Runner outcome', 'Job result', 'Details', 'Actions'])
   return rows.slice(1).map((row) => within(row).getAllByRole('cell')[2]!)
 }

@@ -189,6 +189,7 @@
 23. From A: walk quickstart.md A-1 to A-13 item by item, and the live checks L-A1 and L-A2 (T024, T025): nothing in A was run against GitHub.
 24. From A: on a phone, opening an account that has jobs waiting also opens its settings (pause, minimum, maximum); the repositories alone would do.
 25. From A: the opened host row still warns in a yellow box when worker and server are on different patches of one release.
+26. From A: the availability card's job rows still say "asked for something no host offers" for a job the strip and its repository's row have named; on the home page the cards could stay folded at wide widths too unless something cannot wait.
 
 - 010's tasks T050 to T055 and its deferred item 17 are replaced by increments B to F here.
 - Issues that this feature answers in part: #47 (organization-wide cloud switch) by C; #48 by A and B; #54 (GitHub's own budgets) is not touched.

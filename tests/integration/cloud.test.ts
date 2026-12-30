@@ -352,6 +352,8 @@ describe("several hosts (008 US4)", () => {
         url: expect.stringContaining(`/job/${nobody}`),
         eligible: [],
         noHostOffers: true,
+        ask: "no_host",
+        state: "queued",
       },
     ]);
     expect(listed[0]!.waitedMs).toBeGreaterThanOrEqual(2 * MIN);

@@ -4,6 +4,7 @@
  * SIMULATED against the in-memory GitHub: it shows what the logic does, and nothing about GitHub.
  */
 import { describe, expect, test } from "bun:test";
+import type { ActivityView } from "../../shared/activity";
 import type { CloudView } from "../../shared/cloud-view";
 import type { LandscapeView, Snapshot } from "../../shared/snapshot";
 import { MIN, X64, landscape, ownJob } from "../landscape-support";
@@ -34,6 +35,22 @@ async function expectOneCount(h: Harness) {
   const byRepository = new Map((cloud.waitingByRepository ?? []).map((entry) => [entry.repository, entry.waiting]));
   for (const repo of listed) expect([repo.fullName, repo.waiting]).toEqual([repo.fullName, repo.notLookedAt === null ? (byRepository.get(repo.fullName) ?? 0) : null]);
   expect(totals.waiting).toBe([...byRepository.values()].reduce((sum, n) => sum + n, 0));
+  // The merged classification, one source of truth: a job that names a cloud runner waits for nobody here. It is in
+  // no repository's figure, in no entry of the strip, and never among the jobs listed as unserved.
+  expect(cloud.unservedJobs.every((job) => job.ask !== "cloud")).toBe(true);
+  const key = (labels: readonly string[]) => labels.map((label) => label.toLowerCase()).sort().join(",");
+  for (const job of cloud.unservedJobs.filter((entry) => entry.ask === "no_host")) {
+    const repo = listed.find((entry) => entry.fullName === job.repository)!;
+    expect(repo.waiting).toBeGreaterThanOrEqual(1);
+    expect(repo.noHostOffers.map(key)).toContain(key(job.labels));
+  }
+  for (const repo of listed) expect(repo.noHostOffers.length).toBeLessThanOrEqual(repo.waiting ?? 0);
+  const strip = view.attention.filter((entry) => entry.kind === "job");
+  expect(strip.map((entry) => entry.name).sort()).toEqual(listed.filter((repo) => repo.waiting && repo.oldestWaitingSince !== null && view.at - repo.oldestWaitingSince > 2 * MIN).map((repo) => repo.fullName).sort());
+  // A lower bound is said as one, as Activity says it.
+  const activity = (await h.json(h.operator("GET", "/api/activity?window=1h"))) as ActivityView;
+  if (activity.waitingAtLeast || listed.some((repo) => repo.notLookedAt !== null)) expect(totals.waitingAtLeast).toBe(true);
+  if (totals.waitingAtLeast) expect(activity.waitingAtLeast || listed.some((repo) => repo.notLookedAt !== null)).toBe(true);
   // Every runner that is registered for a target is counted once under it, and no target's runners exceed the header's.
   for (const sender of view.senders) {
     for (const target of sender.targets) {
@@ -51,7 +68,7 @@ describe("nothing yet", () => {
   test("nothing connected at all: every figure is nought and nothing is made up", async () => {
     const h = createHarness({ connected: false });
     const view = await land(h);
-    expect(view.totals).toEqual({ hosts: 0, runners: 0, busy: 0, idle: 0, starting: 0, other: 0, wanted: 0, repositories: 0, accounts: 0, waiting: 0 });
+    expect(view.totals).toEqual({ hosts: 0, runners: 0, busy: 0, idle: 0, starting: 0, other: 0, wanted: 0, repositories: 0, accounts: 0, waiting: 0, waitingAtLeast: false });
     expect([view.senders, view.attention, view.nothingServed, view.actsOn]).toEqual([[], [], [], null]);
   });
 
@@ -152,6 +169,37 @@ describe("two accounts, three repositories, two hosts", () => {
   });
 });
 
+describe("whom a job waits for", () => {
+  test("a job for a cloud runner is in no figure of the home page; one for own runners that no host offers is, and is named", async () => {
+    const { h, hosts } = await landscape();
+    h.github.queueJob(["ubuntu-latest"], { repoFullName: "acme/api", workflowName: "lint" });
+    h.github.queueJob(["macos-15"], { repoFullName: "octo/private-repo", workflowName: "ios" });
+    h.github.queueJob(X64, { repoFullName: "acme/web", workflowName: "x64 tests" });
+    await hosts.pass(3 * MIN);
+    const view = await expectOneCount(h);
+    expect(repositories(view).map((repo) => [repo.fullName, repo.waiting, repo.noHostOffers])).toEqual([
+      ["octo/private-repo", 0, []],
+      ["acme/api", 0, []],
+      ["acme/web", 1, [X64]],
+    ]);
+    expect([view.totals.waiting, view.totals.waitingAtLeast]).toEqual([1, false]);
+    expect(view.attention.filter((entry) => entry.kind === "job").map((entry) => entry.name)).toEqual(["acme/web"]);
+    // The cloud view counts the two apart, and lists neither as unserved.
+    const cloud: CloudView = await h.json(h.operator("GET", "/api/cloud"));
+    expect(cloud.waitingForCloud.jobs).toBe(2);
+    expect(cloud.unservedJobs.map((job) => [job.repository, job.ask])).toEqual([["acme/web", "no_host"]]);
+  });
+
+  test("with a repository not looked at, the header's count is a lower bound", async () => {
+    const { h, hosts } = await landscape();
+    h.github.installations.find((installation) => installation.id === ACME)!.suspended = true;
+    await hosts.pass(15 * MIN);
+    const view = await expectOneCount(h);
+    expect(repositories(view).some((repo) => repo.notLookedAt !== null)).toBe(true);
+    expect(view.totals.waitingAtLeast).toBe(true);
+  });
+});
+
 describe("an organization served repository by repository, and a personal account", () => {
   test("two repositories of one organization, each on its own, are one account with two places; a person's repository is its own", async () => {
     const { h } = await severalAccounts();
@@ -199,6 +247,9 @@ describe("one way of counting, over generated landscapes", () => {
     let queued = 0;
     for (const repoId of served) {
       for (let n = Math.floor(next() * 3); n > 0; n--, queued++) h.github.queueJob(next() < 0.5 ? JOB_LABELS : X64, { repoFullName: NAMES[repoId]!, workflowName: "tests" });
+      // A job for GitHub's own runners, and one for a label nobody knows: neither waits for these hosts.
+      if (next() < 0.4) h.github.queueJob(["ubuntu-latest"], { repoFullName: NAMES[repoId]!, workflowName: "lint" });
+      if (next() < 0.2) h.github.queueJob(["gpu-box"], { repoFullName: NAMES[repoId]!, workflowName: "train" });
     }
     await hosts.pass(70_000);
     const waitingAtFirst = await expectOneCount(h);

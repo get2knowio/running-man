@@ -213,6 +213,7 @@ export function landscapeFor(made: Snapshot, overrides: Partial<LandscapeView> =
       hosts: made.hosts.length, runners: live.length, busy, idle, starting,
       other: live.length - busy - idle - starting, wanted: live.length, repositories: repositories.length, accounts: senders.length,
       waiting: repositories.reduce((sum, repo) => sum + (repo.waiting ?? 0), 0),
+      waitingAtLeast: repositories.some((repo) => repo.notLookedAt !== null),
     },
     attention: [], senders, nothingServed: [], actsOn: made.repo?.fullName ?? null,
     ...overrides,
@@ -263,6 +264,7 @@ export function cloudSummary(overrides: Partial<CloudSummary> = {}): CloudSummar
       oldestWaitingSince: null,
     },
     unserved: 0,
+    waitingForCloud: { jobs: 0, oldestSince: null, by: [] },
     spend: { period: '2023-11', totalMicros: null, budgetMicros: null, includesEstimate: false, incomplete: false, readAt: null, repositoriesCounted: 1, missing: [], unknownDestinations: [] },
     ...overrides,
   }
