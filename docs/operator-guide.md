@@ -173,7 +173,7 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
-Coming to the release after 0.9.1 (the whole landscape on the home page): no
+Coming to 0.9.2 from 0.9.1 (the whole landscape on the home page): no
 migration, nothing on the worker interface, and going back is starting 0.9.1
 again on the same data. Reload the dashboard afterwards. **Nothing changes in
 what is served or where runners register; only the page does.** The dashboard
@@ -191,6 +191,12 @@ are under **Cost and cloud** on the same page, opened when something there
 needs a decision. A host's row no longer says "version differs" for a worker
 on another patch of the same release; it still says when a worker is too old
 to be given runners, or too old to measure its machine. See [several repositories](./several-repositories.md#the-dashboard-is-the-whole-landscape).
+The card of waiting jobs is bounded and sorted by whom a job waits for: jobs
+that asked for cloud runners are one line, not findings; identical asks are one
+row; a finding can be hidden in the browser until it changes. The Activity
+"jobs waiting" line says "at least N" where a repository could not be fully
+read, instead of "not known". A runner that has ended but is still listed says
+how it ended, then why it is still there.
 
 Coming to 0.9.1 from 0.9.0: no migration, and going back is starting 0.9.0 again
 on the same data. Reload the dashboard afterwards. Three things change. The
