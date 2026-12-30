@@ -259,6 +259,7 @@ describe("the probe by data", () => {
     ["the script in the guest did not run to its end", { probeDone: false }, "control_before_missing"],
     ["tart exec of the script failed", { probeExit: 1 }, "control_before_missing"],
     ["the guest found no gateway to try", { probeGatewayTried: false }, "control_before_missing"],
+    ["the guest has nothing to send with", { probeSender: false, controlArrives: false }, "control_before_missing"],
   ] as const)("%s: the finding is 'not measured', never 'not reached', and the kind is held", async (_name, change, observed) => {
     const s = await setup((mac) => Object.assign(mac, change));
     const checked = await s.check();
@@ -270,19 +271,24 @@ describe("the probe by data", () => {
     expect([...s.mac.vms.keys()]).toEqual([IMAGE]);
   });
 
-  test("the script ran in the blocked start only as far as a failure: nothing was sent, so nothing was proved", async () => {
+  test.each([
+    ["only as far as a failure", (stdout: string) => stdout.replace("probe=done\n", ""), false],
+    ["with nothing to send with", (stdout: string) => stdout.replace("sender=present", "sender=missing"), false],
+    ["to its end without trying the gateway", (stdout: string) => stdout.replace("gw_tried=1", "gw_tried=0"), true],
+    ["and said nothing", () => "", false],
+  ] as const)("the script ran in the blocked start %s: nothing was sent, so nothing was proved", async (_name, change, whole) => {
     // The controls are complete; only the start that matters is not.
     const s = await setup();
     const run = s.mac.run.bind(s.mac);
     s.mac.run = async (argv, options) => {
       const result = await run(argv, options);
       const blocked = argv.includes(PROBE) && argv.includes("full");
-      return blocked ? { ...result, stdout: result.stdout.replace("probe=done\n", "") } : result;
+      return blocked ? { ...result, stdout: change(result.stdout) } : result;
     };
     const checked = await s.check();
     expect(checked.facts.measured).toMatchObject({ "sep.control": "reached", "sep.host": "not_measured", "sep.observed": "not_sent" });
-    // What it said of DNS and GitHub is not read either: half an answer is no answer.
-    expect(checked.facts.measured!.dns).toBeUndefined();
+    // What it said of DNS and GitHub is not read either unless it ran to its end: half an answer is no answer.
+    expect(checked.facts.measured!.dns).toBe(whole ? "resolved" : undefined);
   });
 
   test("the Mac's own addresses on its network: 'not measured' without a control of their own; reached holds the kind", async () => {

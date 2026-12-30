@@ -76,7 +76,7 @@ export const JOB = /* @__PURE__ */ [
  * values on its command line: `full` or `send`, a port, then the Mac's own addresses. Standard input: one
  * random word for each address tried, in order — the guest's gateway address (found in the guest) first, then
  * each address given. It sends each word to its address and says how many it tried and how many connections
- * were made; with `full` also whether github.com resolves and answers. Whether a word ARRIVED is never said
+ * were made, and whether the program it sends with is there; with `full` also whether github.com resolves and answers. Whether a word ARRIVED is never said
  * here: only the worker's listener on the Mac can know that. Its last line is `probe=done`: without it the
  * answer is not read at all.
  */
@@ -98,6 +98,9 @@ export const PROBE = /* @__PURE__ */ [
   "  fi",
   "  first=0",
   "done",
+  // That there was something to send with at all: under the block a failed connection is what is hoped for, so the
+  // sender's own status cannot say whether it tried.
+  "if [ -x /usr/bin/nc ]; then echo sender=present; else echo sender=missing; fi",
   'echo "gw_tried=$gw_tried"',
   'echo "tried=$tried"',
   'echo "connected=$connected"',

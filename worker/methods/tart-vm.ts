@@ -579,7 +579,7 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
         const sent = await tart(config, ["exec", "-i", name, "/bin/bash", "-c", PROBE, "probe", blocked ? "full" : "send", port, ...own], { stdin: `${targets.map((target) => words.get(`${phase}.${target}`)).join("\n")}\n` });
         const said = sent.exitCode === 0 ? parseLines(sent.stdout) : {};
         // Read only when it ran to its end and every count is a number: half an answer is no answer.
-        const done = said.probe === "done" && DIGITS.test(said.tried ?? "") && DIGITS.test(said.connected ?? "") && (said.gw_tried === "0" || said.gw_tried === "1");
+        const done = said.probe === "done" && said.sender === "present" && DIGITS.test(said.tried ?? "") && DIGITS.test(said.connected ?? "") && (said.gw_tried === "0" || said.gw_tried === "1");
         await tart(config, ["stop", name]);
         // Down before it is started again: seen stopped on two looks, within the bound of a start.
         const until = context.now() + READY_BOUND_MS;

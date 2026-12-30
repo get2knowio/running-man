@@ -107,6 +107,8 @@ export class FakeTartMac extends FakeMac {
   /** The script in the guest: whether it runs to its end, tries the gateway, and what its `tart exec` exits with. */
   probeDone = true;
   probeGatewayTried = true;
+  /** The program the guest sends with is there. */
+  probeSender = true;
   probeExit = 0;
   /** The worker's listener: whether it could have received (false: it had to turn something away), and whether the worker's own word reaches it. */
   listenerAble = true;
@@ -303,7 +305,7 @@ export class FakeTartMac extends FakeMac {
         const control = this.controlArrives === true || (this.controlArrives === "before_only" && controls === 1) || (this.controlArrives === "after_only" && controls === 2);
         if (this.probeGatewayTried && (blocked ? this.blockedWordArrives : control)) this.arrivedWords.add(words[0] ?? "");
         if (blocked ? this.ownBlockedArrives : this.ownControlArrives) for (const word of words.slice(1)) this.arrivedWords.add(word);
-        const lines = [`gw_tried=${this.probeGatewayTried ? 1 : 0}`, `tried=${own.length + (this.probeGatewayTried ? 1 : 0)}`, "connected=0"];
+        const lines = [`sender=${this.probeSender ? "present" : "missing"}`, `gw_tried=${this.probeGatewayTried ? 1 : 0}`, `tried=${own.length + (this.probeGatewayTried ? 1 : 0)}`, "connected=0"];
         if (mode === "full") lines.push(`dns=${this.dns}`, `github=${this.github}`);
         if (this.probeDone) lines.push("probe=done");
         return { exitCode: this.probeExit, stdout: `${lines.join("\n")}\n`, stderr: "" };

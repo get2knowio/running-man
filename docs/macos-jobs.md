@@ -196,7 +196,8 @@ listens on the Mac for all three:
 3. **without** the block again — the *control, after*: it must arrive again.
 
 "Not reached" is said only when all of this is true: both controls arrived;
-the script in the blocked start ran to its end and said it tried the address;
+the script in the blocked start ran to its end, found the program it sends
+with, and said it tried the address;
 the worker's listener could have received a word the whole time (it turned no
 connection away, and a word the worker sent itself arrived before and after).
 Anything else — a control that did not arrive, a script that failed, a
@@ -295,9 +296,11 @@ carry neither `linux` nor the host's labels.
 
 Guests that are not the worker's — yours, or one with a look-alike name — are
 never stopped or deleted; they are reported as unrecognised and they count
-toward the two. Of its own guests the worker stops only one for which the
-server asks (a drain, a stop) and a test guest an interrupted check left; a
-guest's disk is deleted only after the guest was seen not running twice.
+toward the two. Of its own guests the worker stops only: one the server asks
+it to (a drain, a stop); one that was made ready and never got a job (its
+start failed, or the server refused its claim); and a test guest, after its
+test or left by an interrupted check. A guest's disk is deleted only after
+the guest was seen not running twice.
 
 The worker runs `tart` with a short, fixed list of command shapes, for the
 recorded image and its own guests' names only (`running-man-<runner id>`,

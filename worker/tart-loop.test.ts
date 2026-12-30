@@ -3,7 +3,7 @@
  * fake GitHub, and a scripted stand-in for `tart` on a fake Mac (worker/testing-tart.ts). Nothing here is a
  * virtual machine; what a real Mac does is specs/005-macos-jobs/evidence/acceptance-tart-mac.md, by hand.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { MACOS_OFFERING } from "../shared/macos";
@@ -30,8 +30,13 @@ import { createTartMethod } from "./methods/tart-vm";
 import { PLATFORMS } from "./platform";
 import { readResources } from "./resources";
 import { heldPath, readJson, writePrivate } from "./state";
-import { memoryJournal, until } from "./testing";
+import { memoryJournal, until as untilWithin } from "./testing";
 import { FakeTartMac, IMAGE, RUN_LINE, SOFTNET_DIR, TART } from "./testing-tart";
+
+// Every wait here is on a condition that stays true once it is; the bound is only how long a busy machine is given.
+const WAIT_MS = 20_000;
+setDefaultTimeout(60_000);
+const until = (condition: () => boolean | Promise<boolean>, timeoutMs = WAIT_MS): Promise<void> => untilWithin(condition, timeoutMs);
 
 const GIB = 1024 ** 3;
 const ENABLE = ["macos", "enable", "--tart", TART, "--softnet", `${SOFTNET_DIR}/softnet`];
@@ -68,6 +73,9 @@ async function running(options: { prepare?: (mac: FakeTartMac) => void; own?: nu
     if (path.endsWith("/poll")) polls.push(JSON.parse(String(init.body)));
     if (path.endsWith("/checks")) checks.push(JSON.parse(String(init.body)));
     if (path.endsWith("/events")) events.push({ runnerId: path.split("/").at(-2)!, body: JSON.parse(String(init.body)) });
+    // A fact that was kept while the worker was telling the server everything travels with that instead: it was
+    // said all the same, and a wait on "said by itself" would never end.
+    if (path.endsWith("/reconcile")) for (const entry of (JSON.parse(String(init.body)).journal ?? []) as Array<{ runnerId: string; event: Record<string, any> }>) events.push({ runnerId: entry.runnerId, body: entry.event });
     if (path.endsWith("/claim")) {
       const runnerId = path.split("/").at(-2)!;
       options.beforeClaim?.(h);

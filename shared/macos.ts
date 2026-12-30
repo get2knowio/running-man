@@ -100,7 +100,7 @@ export const MACOS_HOLDS: Record<MacosHoldCode, { sentence: string; fix: string 
     fix: "On the Mac: `running-man-worker limit --offering macos/arm64/tart-vm 1` (2 at most).",
   },
   disk_low: {
-    sentence: "The Mac has less free disk than one guest needs (20 GB for each guest allowed).",
+    sentence: "The Mac has less free disk than the guests allowed here need (20 GB for each).",
     fix: "Free disk space on the Mac (`df -h ~/.tart` shows it). It is looked at again within a few minutes by itself.",
   },
   memory_insufficient: {
@@ -435,7 +435,7 @@ export function macosLines(measured: Record<string, string> | null | undefined):
     const own: Finding = m["sep.own"] === "reached" ? "reached" : proved && m["sep.own"] === "not_reached" ? "not_reached" : "not_measured";
     lines.push(`The Mac's own addresses on its network, from a guest: ${FINDING_WORDS[own]}${own === "not_measured" ? " (no control arrived for them)" : ""}`);
   }
-  if (m.probed_at && /^\d{10,15}$/.test(m.probed_at)) lines.push(`Tested at ${new Date(Number(m.probed_at)).toISOString().slice(0, 16).replace("T", " ")} UTC; tested again every ${PROBE_AGAIN_MS / 60_000} minutes, and no job is started on a test older than ${PROBE_MAX_AGE_MS / 60_000}`);
+  if (m.probed_at && /^\d{10,15}$/.test(m.probed_at)) lines.push(`Tested at ${new Date(Number(m.probed_at)).toISOString().slice(0, 16).replace("T", " ")} UTC; tested again every ${PROBE_AGAIN_MS / 60_000} minutes, and no job is started on a test older than ${PROBE_MAX_AGE_MS / 60_000} minutes`);
   return lines;
 }
 

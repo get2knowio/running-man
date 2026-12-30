@@ -265,7 +265,7 @@ describe("what is said", () => {
       "Free disk on the Mac, where Tart keeps guests: 120 GB · 40 GB needed for the guests allowed",
       "The Mac from a guest: not reached, proved by data (the control arrived before and after)",
       "The Mac's own addresses on its network, from a guest: not reached",
-      "Tested at 2027-01-15 08:00 UTC; tested again every 30 minutes, and no job is started on a test older than 60",
+      "Tested at 2027-01-15 08:00 UTC; tested again every 30 minutes, and no job is started on a test older than 60 minutes",
     ]);
     expect(macosLines({})).toEqual(["The Mac from a guest: not measured"]);
     expect(macosLines({ "sep.how": "by_data", "sep.host": "not_reached", "sep.control": "not_reached", "sep.own": "not_reached" })).toEqual([
