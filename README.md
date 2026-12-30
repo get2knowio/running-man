@@ -6,7 +6,7 @@ GitHub account or several.
 
 Each machine you pair is a **runner host**. An Apple Silicon Mac or an ARM64
 Linux machine runs **linux/arm64** jobs in Docker; an x86-64 Linux machine runs
-**linux/x64** jobs. Nothing is run under emulation, and macOS jobs are not run.
+**linux/x64** jobs. Nothing is run under emulation, and no macOS job is run unless a Mac's owner turns that on (below).
 The dashboard manages whatever has registered with it — and a machine registers
 only when you pair it ([runner hosts](docs/hosts.md)).
 

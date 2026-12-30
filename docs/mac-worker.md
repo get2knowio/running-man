@@ -4,8 +4,10 @@ The worker is one program on the Mac. Run it in a terminal, or install it as a
 login service. It only makes outbound HTTPS calls to your Running Man server;
 nothing needs to reach the Mac.
 
-A paired Mac is a runner host for **Linux ARM64 jobs in Docker**. It does not
-run macOS jobs: a workflow that asks for `macos-*` will not be picked up.
+A paired Mac is a runner host for **Linux ARM64 jobs in Docker**. It runs no
+macOS job unless you turn that on ([macOS jobs on the same Mac](#macos-jobs-on-the-same-mac)),
+and a workflow that asks for GitHub's own `macos-*` labels is never picked up:
+a macOS job here asks for `[self-hosted, macOS, ARM64]`.
 
 A Mac is one kind of host. You can pair several Macs, and Linux machines beside
 them ([runner hosts](./hosts.md), [Linux worker](./linux-worker.md)): one worker
