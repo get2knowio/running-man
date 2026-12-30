@@ -377,7 +377,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
       : outdated && capacity.enabled
         ? GATE_SENTENCES.worker_update_required
         : held && capacity.enabled
-          ? `${held.sentence} ${held.fix}`
+          ? held.sentence
           : null;
   let hold: CapacityView["hold"] = null;
   if (capacity.enabled && refusal) {

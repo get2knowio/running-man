@@ -18,10 +18,13 @@ import { journalPath } from "./journal";
 import { ENGINE_EVERY_MS } from "./loop";
 import { EXIT, main } from "./main";
 import { LAUNCHER, markOf, sandboxName } from "./methods/sbx";
-import { until } from "./testing";
+import { until as untilWithin } from "./testing";
 import { VERSION } from "../shared/version";
 import { makeWorkspace } from "./methods/sbx-folder";
 import { FAKE_LAN, FakeSbxMac } from "./testing-sbx";
+
+/** These tests open real listeners and run whole checks; on a busy machine that takes longer than the default allows. */
+const until = (condition: () => boolean | Promise<boolean>) => untilWithin(condition, 20_000);
 
 const SHA = "b".repeat(64);
 const setCapacity = (h: Harness, offering: string, body: { enabled?: boolean; target?: number }) => h.operator("PUT", capacityPath(h, soleHost(h.db)!.id, offering), body);
@@ -155,7 +158,9 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     expect(listSlotRunners(h.db, w.host().id, LINUX_ARM64_SBX)).toEqual([]);
     const asked = await w.engineOffering();
     expect(asked.capacity).toMatchObject({ status: "needs_action" });
-    expect(asked.capacity!.sentence).toContain("sbx settings set ssh.agentForwardingEnabled false");
+    expect(asked.capacity!.sentence).toContain("No engine runner is started while it would");
+    expect(asked.capacity!.hold).toMatchObject({ code: "host_agent_forwarded" });
+    expect(asked.capacity!.hold!.action).toContain("sbx settings set ssh.agentForwardingEnabled false");
     // No sandbox was ever made, and the worker changed nothing of the tool.
     expect(mac.verbs().filter((verb) => verb === "run" || verb === "exec")).toEqual([]);
     expect(mac.sbxArgs().filter((args) => args[0] === "settings" && args[1] !== "get")).toEqual([]);
@@ -197,9 +202,9 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
     await w.report();
     mac.lsFails = true;
-    await until(async () => (mac.elapse(1000), await w.tick(), w.polls.at(-1)!.unable !== undefined), 6000);
+    await until(async () => (mac.elapse(1000), await w.tick(), w.polls.at(-1)!.unable !== undefined));
     expect(w.polls.at(-1)!.unable).toEqual(["sbx-sandbox"]);
-    await until(async () => (mac.elapse(1000), await w.tick(), w.gate() === "method_unable"), 6000);
+    await until(async () => (mac.elapse(1000), await w.tick(), w.gate() === "method_unable"));
     expect((await setCapacity(h, LINUX_ARM64, { enabled: true, target: 1 })).status).toBe(200);
     await until(async () => (await w.tick(), mac.containers.size === 1));
     expect(launchGate(h.core, w.host(), LINUX_ARM64)).toBeNull();

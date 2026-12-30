@@ -5,6 +5,10 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
+import { labelsOf, LINUX_ARM64, LINUX_ARM64_SBX } from "../../shared/offerings";
+import { ENGINE_HOLDS } from "../../shared/reasons";
+import { LICENCE_CONSTRAINT } from "../../worker/engine-config";
+import { ENGINE_USAGE } from "../../worker/engine-cli";
 
 const ROOT = join(import.meta.dir, "..", "..");
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
@@ -114,6 +118,102 @@ describe("the documents say how a workflow asks for a host, and who chooses (FR-
     }
     // And each of the guides written for one Mac now says that everything in it is per host.
     for (const path of ["docs/capacity.md", "docs/recovery.md"]) expect(flat(read(path))).toMatch(/per host/);
+  });
+});
+
+describe("engine runners in the documents (013, increment B)", () => {
+  const guide = read("docs/engine-runners.md");
+  const text = flat(guide);
+  const CONSTRAINT = /accepted for now; not for commercial or multi-tenant use until re-read/;
+
+  test("the chapter opens with the constraint on Docker's terms and the date of the reading, before anything else", () => {
+    const first = guide.split("\n").filter((line) => line.trim() !== "");
+    expect(first[0]).toMatch(/^# Engine runners/);
+    expect(first[1]).toBe("> **Docker's terms are accepted for now; not for commercial or multi-tenant use until re-read.**");
+    const opening = flat(guide.slice(0, guide.indexOf("## What it is")));
+    expect(opening).toMatch(/reported on 2026-12-29/);
+    expect(opening).toMatch(/both dated 2026-12-09/);
+    expect(opening).toMatch(/Before any commercial use or any multi-tenant use/);
+  });
+
+  test("every place that names the kind says the constraint, and that it was not validated live", () => {
+    for (const path of ["docs/engine-runners.md", "docs/hosts.md", "docs/operator-guide.md", "docs/mac-worker.md", "README.md", "SECURITY.md"]) {
+      const page = flat(read(path));
+      expect([path, page.includes("linux-engine") || page.includes("sbx")]).toEqual([path, true]);
+      expect([path, (CONSTRAINT.test(page) && page.includes("Docker's terms")) || page.includes("opens with the constraint on Docker's terms")]).toEqual([path, true]);
+      expect([path, /not (been )?validated live|Not validated live/.test(page)]).toEqual([path, true]);
+    }
+    // The words are the worker's own, which prints them when the kind is turned on.
+    expect(LICENCE_CONSTRAINT).toMatch(CONSTRAINT);
+  });
+
+  test("no document claims a live result for it", () => {
+    for (const path of ["docs/engine-runners.md", "SECURITY.md", "specs/013-engine-runners/evidence/acceptance-sbx-mac.md"]) {
+      expect([path, /validated live on|was validated live|\bLIVE VALIDATED\b/i.test(read(path))]).toEqual([path, false]);
+    }
+  });
+
+  test("the routing example is the labels an engine runner registers with, and no container runner has them all", () => {
+    expect(text).toContain("runs-on: [self-hosted, linux-engine, ARM64]");
+    expect(text).toContain("runs-on: [self-hosted, <host label>-engine]");
+    const workflow = Bun.YAML.parse(read("docs/proof-workflow/running-man-engine.yml")) as { on: Record<string, unknown>; permissions: Record<string, string>; jobs: Record<string, { "runs-on": string[] }> };
+    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+    expect(workflow.permissions).toEqual({});
+    const asked = Object.values(workflow.jobs)[0]!["runs-on"];
+    expect(asked).toEqual(["self-hosted", "linux-engine", "ARM64"]);
+    const has = (labels: string[]) => asked.every((label) => labels.some((own) => own.toLowerCase() === label.toLowerCase()));
+    expect(has(labelsOf(LINUX_ARM64_SBX, "rm-studio", ["fleet"]))).toBe(true);
+    expect(has(labelsOf(LINUX_ARM64, "rm-studio", ["fleet"]))).toBe(false);
+  });
+
+  test("what the operator must do is given as the exact commands, and the guide says that the worker does none of it", () => {
+    for (const command of [
+      "sbx settings set ssh.agentForwardingEnabled false",
+      "sbx daemon restart",
+      "sbx secret ls --global",
+      "sbx policy init deny-all",
+      "running-man-worker engine sbx enable",
+      "running-man-worker limit --offering linux/arm64/sbx-sandbox 1",
+      "running-man-worker engine disable sbx",
+      "running-man-worker engine blocked",
+    ]) {
+      expect([command, guide.includes(command)]).toEqual([command, true]);
+    }
+    expect(text).toMatch(/Running Man makes none of these changes for you, and never will/);
+    expect(text).toMatch(/What it costs:/);
+    expect(text).toMatch(/0 until you set it/);
+    // Nothing tells anyone to weaken the machine.
+    expect(guide).not.toMatch(/csrutil|spctl|sudo |--privileged|docker\.sock/);
+  });
+
+  test("every hold the server can show is in the guide's table, and every command the worker's usage names is in the guide", () => {
+    for (const code of Object.keys(ENGINE_HOLDS)) expect([code, guide.includes(`\`${code}\``)]).toEqual([code, true]);
+    for (const verb of ["engine sbx enable", "engine disable sbx", "engine allow", "engine blocked", "limit --offering"]) {
+      expect([verb, ENGINE_USAGE.includes(`running-man-worker ${verb}`) && guide.includes(`running-man-worker ${verb}`)]).toEqual([verb, true]);
+    }
+  });
+
+  test("what is not measured is said as that: the local network, a worker restart, sleep", () => {
+    expect(text).toMatch(/Your local network\.\*\* The worker has nothing listening/);
+    expect(text).toMatch(/shown as "not measured", never as "not reached"/);
+    expect(text).toMatch(/has not been observed on a Mac/);
+    expect(text).toMatch(/A job can pass and have no log/);
+  });
+
+  test("SECURITY.md has the section with the seven findings", () => {
+    const security = read("SECURITY.md");
+    const section = security.slice(security.indexOf("### Engine runners"), security.indexOf("### Where secrets and credentials live"));
+    for (const finding of ["F1", "F2", "F3", "F4", "F5", "F6", "F7"]) expect([finding, section.includes(`| ${finding} |`)]).toEqual([finding, true]);
+    expect(section).toMatch(/has not been validated live/);
+    expect(section).toMatch(/mounts neither, for any kind of runner/);
+  });
+
+  test("the by-hand checklist exists, every row of it is pending, and it does not read accepted", () => {
+    const report = read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md");
+    const rows = report.split("\n").filter((line) => /^\| B-\d+ \|/.test(line));
+    expect(rows.length).toBeGreaterThanOrEqual(30);
+    for (const row of rows) expect([row.slice(0, 8), row.trimEnd().endsWith("| **LIVE VALIDATION PENDING** |")]).toEqual([row.slice(0, 8), true]);
+    expect(report).toMatch(/^> \*\*Summary: NOT YET ACCEPTED/m);
   });
 });
 

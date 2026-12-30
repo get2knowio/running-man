@@ -7,11 +7,17 @@
 | Increment A, the Mac: Docker Sandboxes (`sbx`) as a method | [proof-sbx-mac.md](./proof-sbx-mac.md) | **REPORTED by the operator; not verified by us**: gates reported passed; the terms accepted **conditionally** ("for now", until there are paying customers); P-SBX-14 **LIVE VALIDATION PENDING** (read on or after 2027-01-05); P-SBX-16 **BLOCKED** (no sleep test); six rows added afterwards (P-SBX-18 to 23) **LIVE VALIDATION PENDING** |
 | Increment A, the lab: a throwaway Proxmox machine as a method | [proof-proxmox-lab.md](./proof-proxmox-lab.md) | Every row **LIVE VALIDATION PENDING** |
 | Verdict of increment A | sbx: reported "build, subject to row 14 and the untested sleep case"; the design adds P-SBX-18, 19 and 23 as gates before any job is served. Proxmox: not run | sbx **REPORTED**; Proxmox **LIVE VALIDATION PENDING** |
-| Acceptance report, increment B (the first method) | written when B is planned | not yet written |
+| Acceptance checklist, increment B (`sbx-sandbox` on a Mac), by hand | [acceptance-sbx-mac.md](./acceptance-sbx-mac.md) | **NOT YET ACCEPTED**: built and tested against a scripted stand-in only; all 44 live rows **LIVE VALIDATION PENDING** |
 | Acceptance report, increment C (the second method) | written when C is planned | not yet written |
 | Procedure | [quickstart.md](../quickstart.md) | — |
 
 No simulated row may stand in for a live one. When methods are built, their automated suites will drive a scripted `sbx` and an in-memory Proxmox node; those show that the worker does what the contracts say. They do not show that `sbx` or Proxmox behave as the contracts read them.
+
+## Increment B: what was built, and the differential for a host with one kind
+
+Increment B (the `sbx-sandbox` method) was built on 2026-12-30. **This project still has observed no real `sbx`.** Its suites drive a scripted stand-in (`worker/testing-sbx.ts`) written from the operator's report; they show that the worker does what the contracts say, not that `sbx` behaves as reported. That is why the offering is held on any host until that host's own check has measured every gate true.
+
+**Unchanged for a host that offers only containers.** One scenario — pair, `limit`, `check`, `status`, `resources`, the run loop, two runners started, one given a job, drain — was run against `origin/main` (`ace1894`) and against this branch, for a Mac, a Linux ARM64 host and a Linux x64 host, five times each. Compared were every request the worker sent with the server's answer, everything the commands printed, the operator's whole state (`/api/state`) at four moments, and every command run on the machine, with random ids named by order of appearance. Result: **15 of 15 pairs identical as sets of messages** (about 1,770 lines each); 11 of 15 identical line for line as well, the other 4 differing only in where one repeated, identical poll fell relative to a snapshot — a difference that also appears between two runs of the same tree. The Mac transcript comparison in `worker/darwin-compat.test.ts` agrees: the only new lines on a Mac that never turned the kind on are five lines of usage text.
 
 ## What the design read but could not try
 

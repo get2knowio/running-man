@@ -554,6 +554,16 @@ machines; a host's maximum is set on that host.
 [acceptance report](../specs/008-runner-host-pool/evidence/acceptance-report-a.md).
 No live check has been carried out.
 
+### Jobs that need a container engine
+
+A container runner has no container engine, and Running Man never mounts the host's Docker socket
+into one. For a job that runs `docker build` or `docker run`, an Apple Silicon Mac can offer
+**engine runners** (`runs-on: [self-hosted, linux-engine, ARM64]`): each job gets a virtual machine
+of its own with an engine inside. The kind is turned on on the Mac, by its owner, and is held
+whenever one of its safety checks was not measured true. It uses Docker's `sbx` under Docker's
+terms — accepted for now; not for commercial or multi-tenant use until re-read — and has not been
+validated live. See [engine-runners.md](./engine-runners.md).
+
 ## 14. Availability heartbeat
 
 Optional, and off unless you turn it on. If a workflow of yours decides between

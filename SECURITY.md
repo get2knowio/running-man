@@ -86,6 +86,32 @@ None of this has been observed on a real fleet: see the [validation evidence](sp
 
 None of this has been observed against GitHub: see the [acceptance report](specs/010-several-repositories/evidence/acceptance-report-a.md). That a runner in a restricted group is offered only its repositories' jobs is the fact the model rests on, and it is unverified.
 
+### Engine runners
+
+An engine runner (the offering `linux/arm64/sbx-sandbox`, on an Apple Silicon Mac) gives a job a virtual machine of its own with a container engine inside, made by Docker's `sbx` program. It exists so that a job that needs `docker build` never needs the host's Docker socket or a privileged container: Running Man mounts neither, for any kind of runner. The guide is [docs/engine-runners.md](docs/engine-runners.md), which opens with the constraint on Docker's terms.
+
+**This kind has not been validated live.** It was built against a scripted stand-in for `sbx`; what the real program does is taken from one operator's report (version 0.57.0, one Mac). The design answer to that is that nothing is assumed: every gate below is measured on the host at each check, and an offering whose gates were not all measured true is **held** — shown with its reason, and never given a job.
+
+What this adds to what is trusted: **the `sbx` program and its daemon**, run as the worker's account, by an absolute path recorded when the kind was turned on and checked again at every check (owned by that account or by root, writable by nobody else). The server still talks to no engine and no `sbx`.
+
+Seven things were found in the design and the report, and this is what stands against each:
+
+| | Finding | What stands against it |
+| --- | --- | --- |
+| F1 | `sbx` forwards the account's SSH agent into sandboxes by default, with no switch per sandbox | Held (`host_agent_forwarded`) while `ssh.agentForwardingEnabled` is not read as `false` or a socket path is set. Held (`host_agent_reachable`) if a test sandbox finds an agent anyway. `SSH_AUTH_SOCK` is removed from every `sbx` command the worker runs. The worker never changes the setting: the operator does, and is told what it costs |
+| F2 | The tool's proxy adds credentials stored for all sandboxes to a sandbox's requests | Held (`host_credential_injectable`) while `sbx secret ls --global` lists anything or cannot be read. `GH_TOKEN` and `GITHUB_TOKEN` are removed from every `sbx` command's environment |
+| F3 | A sandbox made without a path is given the current folder, read-write | Every sandbox is made with a folder the worker made for that runner alone: created exclusively, mode 0700, empty, the account's own, not a link, inside the worker's state directory; the command runs with that folder as its working directory as well; it is deleted, without following links, with the sandbox |
+| F4 | The tool answers every TCP connection, so a probe by connecting proves nothing | Separation is measured by data: a value that must arrive (the control) and values that must not. Without the control, every finding is "not measured" and the offering is held (`separation_not_measured`). The local network, where the worker has nothing listening, is always shown as not measured |
+| F5 | The client can end with 0 when the runner was refused or the job failed | No result is read from it. The runner's record says "Launcher ended"; the job's result is GitHub's |
+| F6 | A blocked connection to log storage loses the log while the job passes | Blocked connections are read per job and shown by kind and count, with the sentence that a log may be missing; `engine blocked` names them |
+| F7 | Sandboxes are reused unless removed | One sandbox per runner, named with a mark of this host and the runner's id, removed when the runner ends; leftovers are found by name after a restart and removed once the server says so |
+
+The one-job configuration reaches a sandbox on the standard input of one `sbx exec -i` and nowhere else: not an argument, not an environment variable, not a file. The worker removes it from anything the tool prints before that text is cut, logged or reported.
+
+The worker runs only a fixed list of `sbx` commands, and refuses in code any that would change a setting, a preset, a stored credential or a rule not scoped to one of its own sandboxes, and any that names a sandbox without this host's mark. It never uses `sudo`.
+
+What is **not** claimed: that a job cannot reach the operator's local network (not measured); that a job survives a restart of the worker or a sleep of the Mac (not measured); that the virtual machine boundary holds against an attack on the hypervisor or on `sbx` itself; and that the allow list is complete — a name GitHub adds is blocked until the operator allows it.
+
 ### Where secrets and credentials live
 
 | Secret | Where | Protection |

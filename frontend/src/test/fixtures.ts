@@ -1,4 +1,6 @@
 import type { CloudSummary, CloudView, DestinationView, SpendView, DestinationSpend, StateView } from '../../../shared/cloud-view'
+import { engineHoldText } from '../../../shared/reasons'
+import type { EngineView } from '../../../shared/separation'
 import { PERMISSIONS_NEEDED, type PermissionComparison } from '../../../shared/cloud'
 import type { HeartbeatSetting, HeartbeatView } from '../../../shared/heartbeat'
 import type { Figure } from '../../../shared/spend'
@@ -84,6 +86,38 @@ export function offeringView(overrides: Partial<OfferingView> = {}): OfferingVie
     ...overrides,
   }
 }
+
+/** What a host measured of an engine kind with every gate true (013). */
+export const engineView = (overrides: Partial<EngineView> = {}): EngineView => ({
+  tool: 'sbx 0.57.0',
+  ownKernel: 'by_method',
+  separation: { host: 'not_reached', lan: 'not_measured', peer: 'not_reached' },
+  hostAgent: 'not_reachable',
+  innerEngine: 'ok',
+  observed: 'The control arrived; nothing else did (5 tests).',
+  egress: 'limited',
+  egressNames: 31,
+  egressBlocked: null,
+  machine: { cpus: 2, memoryMb: 4096 },
+  survivesWorker: null,
+  measuredAt: 1_800_000_000_000,
+  hold: null,
+  ...overrides,
+})
+
+/** A hold of an engine kind, with the words the server sends for it. */
+export const engineHold = (code: string, detail: string | null = null): NonNullable<EngineView['hold']> => ({ code, ...engineHoldText(code), detail })
+
+/** An engine runner's kind on a Mac, beside its containers. */
+export const engineOffering = (overrides: Partial<OfferingView> = {}): OfferingView =>
+  offeringView({
+    offering: 'linux/arm64/sbx-sandbox',
+    method: 'sbx-sandbox',
+    labels: ['self-hosted', 'linux-engine', 'ARM64', 'sbx-sandbox', 'running-man-mac-engine'],
+    offeringMax: 1,
+    engine: engineView(),
+    ...overrides,
+  })
 
 /** A Linux x64 offering, as a second host reports it. */
 export const x64Offering = (overrides: Partial<OfferingView> = {}): OfferingView =>

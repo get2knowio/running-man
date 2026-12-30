@@ -287,7 +287,7 @@ export interface ParsedPoll {
 const ago = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, 24 * 60 * 60 * 1000) : 0);
 const OFFERING_PART = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 
-function parseOfferingReport(input: unknown): ParsedOffering | null {
+export function parseOfferingReport(input: unknown): ParsedOffering | null {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
   const value = input as Record<string, unknown>;
   const part = (entry: unknown) => (typeof entry === "string" && OFFERING_PART.test(entry.toLowerCase()) ? entry.toLowerCase() : null);
