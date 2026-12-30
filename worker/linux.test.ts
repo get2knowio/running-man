@@ -8,6 +8,7 @@ import { launchGate } from "../src/core/reconcile";
 import { listSecurityEvents } from "../src/db/events";
 import { VERSION } from "../shared/version";
 import { cli, pairingToken, withCode } from "./harness";
+import { RUNNER_LAUNCH_SCRIPT } from "./docker";
 import { EXIT, main } from "./main";
 import { resourcesPath } from "./resources";
 import { loadState, statePath } from "./state";
@@ -133,7 +134,7 @@ describe.each(["x64", "arm64"] as Array<"x64" | "arm64">)("what each runner is g
       "docker", "run", "--rm", "--name", name, "--platform", platform,
       "--label", `running-man.runner=${id}`, "--label", `running-man.host=${soleHost(h.db)!.id}`, "--label", "running-man.slot=0",
       "--network", `rm-${id}`, "--pids-limit", "4096", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
-      "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", imageId,
+      "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", imageId, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
     ]);
     expect(machine.dockerCalls.flat()).not.toContain(other);
     // The host says what it gives each runner, and its card shows it.
@@ -155,7 +156,7 @@ describe.each(["x64", "arm64"] as Array<"x64" | "arm64">)("what each runner is g
     expect(tails).toEqual(
       ["0-3", "4-7"].map((cpuset) => [
         "--pids-limit", "512", "--cpus", "4", "--cpuset-cpus", cpuset, "--memory", "8589934592", "--memory-swap", "8589934592",
-        "--entrypoint", "/home/runner/run.sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", imageId,
+        "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", imageId, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
       ])
     );
     for (const run of machine.runnerRuns) expect(run.argv[run.argv.indexOf("--platform") + 1]).toBe(platform);
