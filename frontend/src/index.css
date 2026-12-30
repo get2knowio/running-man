@@ -215,7 +215,10 @@ details[open] > .host-row { background: var(--surface-2); border-bottom: 1px sol
 /* The meter and its count stay on one line: with many slots it is the meter's segments that narrow, not the count that drops below. */
 .host-capacity { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px 8px; }
 .host-capacity-text { color: var(--ink-2); white-space: nowrap; }
-.host-state { display: flex; flex-wrap: wrap; gap: 2px; }
+.host-state { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.host-state-kind { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.host-state-name { color: var(--ink-2); }
+.offering-note { margin: 0; color: var(--ink-2); max-width: 88ch; }
 .host-attention { color: var(--warning); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .host-attention-danger { color: var(--danger); }
 .host-contact { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--ink-2); }
@@ -324,6 +327,9 @@ h3.section-title { font-size: 12.5px; }
   .host-row > .host-capacity { grid-column: 2 / -1; grid-row: 3; }
   .host-row > .host-state { grid-column: 3; grid-row: 1; justify-content: flex-end; }
   .host-row > .host-contact { grid-column: 4; grid-row: 1; }
+  /* Several kinds have a state each: beside the name they left it no room, so they go under the meter (issue #59). */
+  .host-row > .host-state-several { grid-column: 2 / -1; grid-row: 4; justify-content: flex-start; }
+  .host-row:has(> .host-state-several) > .host-attention { grid-row: 5; }
   .host-row > .host-attention { grid-column: 2 / -1; grid-row: 4; }
   .host-row > .host-attention:empty { display: none; }
   .host-body { padding: 10px 12px 12px; }
@@ -379,6 +385,7 @@ details[open] > .target-row { background: var(--surface-2); border-bottom: 1px s
 .serve-account legend { padding: 0 4px; font-size: 12px; font-weight: 650; }
 /* Where a runner's job comes from, or what it is registered for: one column, no wider than a repository's name needs. */
 /* A host's name is never broken inside: whole on one line, cut with an ellipsis (and a title) past 160 px. */
+.runner-host .runner-kind { color: var(--ink-2); font-size: 11.5px; }
 .runner-host span { display: block; max-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .runner-for { max-width: 220px; }
 .runner-for-line { display: block; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

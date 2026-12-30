@@ -1,5 +1,7 @@
 # Ownership — addendum for virtual machines
 
+> **Revised on 2026-12-29 onto hosts and offerings** ([spec.md](../spec.md)): "the paired Mac" is any Apple Silicon host, "the macOS target" is the offering `macos/arm64/tart-vm`, gate items G-nn are now items A-nn of [quickstart.md](../quickstart.md) section A, and requirement numbers are those of the revised spec. The rules themselves are unchanged.
+
 An addendum to `specs/004-sleep-recovery-qualification/contracts/ownership.md`. Sections 1 (GitHub registrations), 2 (containers and networks) and 3 (in-flight launches) of that contract are unchanged and apply to runners of both offerings. This addendum adds the Mac-side rule for Tart virtual machines (FR-033) and the extra rows of the decision table.
 
 ## 2a. Virtual machines on the Mac
@@ -7,7 +9,7 @@ An addendum to `specs/004-sleep-recovery-qualification/contracts/ownership.md`. 
 A virtual machine is **Running Man's own** only if **both** hold:
 
 - **M1v — the worker recorded creating it.** The VM ledger (`~/.config/running-man/vms.json`) contains an entry whose `vmName` equals the VM's name exactly, and that name equals `running-man-` + the entry's `runnerId`. The entry is written before `tart clone` and by nothing else.
-- **M2 — the server knows the runner** (004's M2, unchanged): the server holds a runner record with that id, with `offering = macos`, for the calling host or for an earlier pairing of the same machine (`hardware_id_hash`).
+- **M2 — the server knows the runner** (004's M2, unchanged): the server holds a runner record with that id, with the offering `macos/arm64/tart-vm`, for the calling host or for an earlier pairing of the same machine (`hardware_id_hash`).
 
 Consequences:
 

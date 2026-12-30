@@ -1,5 +1,7 @@
 # macOS verification — facts, checks and refusal codes
 
+> **Revised on 2026-12-29 onto hosts and offerings** ([spec.md](../spec.md)): "the paired Mac" is any Apple Silicon host, "the macOS target" is the offering `macos/arm64/tart-vm`, gate items G-nn are now items A-nn of [quickstart.md](../quickstart.md) section A, and requirement numbers are those of the revised spec. The rules themselves are unchanged.
+
 The contract between what the Mac measures and what the server decides for the macOS offering (FR-022 to FR-026). It sits beside 002's verification (`shared/verification.ts`), which is unchanged for the Linux offering. The Mac reports **observations**; the server computes every verdict with the pure functions `evaluateMacosHost` and `evaluateMacos` in `shared/macos.ts`. A verdict computed on the Mac is used only to avoid pointless work there and is never trusted by the server.
 
 Thresholds marked *(gate)* are provisional constants until [evidence/tart-evaluation.md](../evidence/tart-evaluation.md) is recorded; nothing here has been observed on a real Mac.

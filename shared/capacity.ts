@@ -139,6 +139,8 @@ export interface OfferingDemand {
   offeringMax: number | null;
   /** When the desired state last changed. */
   updatedAt: number;
+  /** How many slots its runners hold now, wanted or not: those of a draining offering are there until they finish. */
+  occupied?: number;
 }
 
 /** How many runners the operator wants of one offering. Nothing is ever wanted of one that is withdrawn or not known. */
@@ -204,10 +206,32 @@ export function allocate(hostMax: number, offerings: OfferingDemand[]): Map<stri
   const shares = new Map<string, number>();
   let remaining = Math.max(0, hostMax);
   const earliestFirst = [...offerings].sort((a, b) => a.updatedAt - b.updatedAt || a.offering.localeCompare(b.offering));
+  // Slots held by runners nobody wants any more — those of an offering that is draining, or was lowered — are
+  // still held: the machine has them until they finish. Another offering is given no slot one of them is in.
+  const beyond = (o: OfferingDemand) => Math.max(0, (o.occupied ?? 0) - wanted(o));
+  const heldBeyond = offerings.reduce((sum, o) => sum + beyond(o), 0);
   for (const o of earliestFirst) {
-    const cap = Math.min(remaining, o.offeringMax ?? MAX_SLOTS);
+    const own = Math.min(remaining, o.offeringMax ?? MAX_SLOTS);
+    // Its own runners beyond what is wanted do not count against itself, so that one offering alone has the
+    // whole maximum as it always had; and it is never given less than it already holds of what is wanted.
+    const free = Math.max(0, own - (heldBeyond - beyond(o)));
+    const cap = Math.max(free, Math.min(own, wanted(o), o.occupied ?? 0));
     shares.set(o.offering, cap);
-    remaining -= Math.min(wanted(o), cap);
+    remaining -= Math.min(wanted(o), own);
   }
   return shares;
+}
+
+/**
+ * How many of an offering's wanted runners are not started for now because runners of the host's other
+ * offerings, no longer wanted, still hold slots; and how many slots those are. Null when none is.
+ */
+export function heldBack(hostMax: number, offerings: OfferingDemand[], offering: string): { runners: number; slots: number } | null {
+  const mine = offerings.find((o) => o.offering === offering);
+  if (!mine) return null;
+  const now = allocate(hostMax, offerings).get(offering) ?? 0;
+  const freed = allocate(hostMax, offerings.map((o) => (o.offering === offering ? o : { ...o, occupied: 0 }))).get(offering) ?? 0;
+  const runners = Math.min(wanted(mine), freed) - Math.min(wanted(mine), now);
+  const slots = offerings.filter((o) => o.offering !== offering).reduce((sum, o) => sum + Math.max(0, (o.occupied ?? 0) - wanted(o)), 0);
+  return runners > 0 ? { runners, slots } : null;
 }

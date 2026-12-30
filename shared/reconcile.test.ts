@@ -224,3 +224,15 @@ describe("the decision table", () => {
     }
   });
 });
+
+describe("a list that is whole for some launch methods only", () => {
+  test("a record whose method was listed and is not there has gone; one whose method could not be listed is neither kept as seen nor ended", () => {
+    const partial = { containers: [], ok: false };
+    expect(run({ ...partial, records: [record({ listed: true })] }).end).toEqual([{ runnerId: "rnr_a", why: "container_gone" }]);
+    expect(run({ ...partial, records: [record({ listed: false })] }).end).toEqual([]);
+    // With nothing said per record, the whole list decides, as it always did.
+    expect(run({ ...partial }).end).toEqual([]);
+    expect(run({ containers: [], ok: true }).end).toEqual([{ runnerId: "rnr_a", why: "container_gone" }]);
+  });
+});
+

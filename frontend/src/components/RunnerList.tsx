@@ -10,6 +10,7 @@ import JobResult from './JobResult'
 import RunnerFor from './RunnerFor'
 import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed, OUTCOMES } from './runnerState'
 import StatusBadge from './StatusBadge'
+import { offeringShort } from './hostText'
 
 export default function RunnerList({ title, runners, empty }: { title: string; runners: RunnerView[]; empty?: string }) {
   const { snapshot, apply } = useAppState()
@@ -44,6 +45,12 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
   const started = new Set(
     (snapshot?.hosts ?? []).filter((host) => host.offerings.some((offering) => offering.capacity?.enabled)).map((host) => host.id),
   )
+  /** Which kind a runner is, said only where its host has several this release can start (issue #59): elsewhere the host says it all. */
+  const kindOf = (runner: RunnerView): string | null => {
+    const known = (snapshot?.hosts.find((host) => host.id === runner.hostId)?.offerings ?? []).filter((offering) => offering.known)
+    const own = known.find((offering) => offering.offering === runner.offering)
+    return known.length > 1 && own ? offeringShort(own, known) : null
+  }
   const replaced = runners.some((runner) => runner.endedAt === null && started.has(runner.hostId))
 
   return (
@@ -65,7 +72,7 @@ export default function RunnerList({ title, runners, empty }: { title: string; r
                 return (
                   <tr key={runner.id}>
                     <td className="mono"><Link to={`/runners/${runner.id}`}>{runner.name}</Link></td>
-                    <td className="runner-host"><span title={runner.hostName}>{runner.hostName}</span></td>
+                    <td className="runner-host"><span title={runner.hostName}>{runner.hostName}</span>{kindOf(runner) && <span className="runner-kind">{kindOf(runner)}</span>}</td>
                     <td className="runner-for"><RunnerFor runner={runner} /></td>
                     <td><StatusBadge state={runner.display} /></td>
                     <td>{formatTime(runner.stateChangedAt)}</td>

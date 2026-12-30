@@ -95,6 +95,8 @@ export default function CapacityCard({ host, offering }: { host: HostView; offer
   const blocked = blockedReason(snapshot)
   const { actual } = capacity
   // The most this offering may be asked for: the host's maximum, and its own where the host reports one.
+  /** Every kind of runner this release can start on the host: they share its one maximum. */
+  const shared = host.offerings.filter((other) => other.known && other.capacity !== null)
   const most = Math.max(1, Math.min(capacity.localMax, offering.offeringMax ?? capacity.localMax))
   const target = choice ?? Math.min(capacity.target, most)
 
@@ -194,11 +196,18 @@ export default function CapacityCard({ host, offering }: { host: HostView; offer
             </dd>
           </div>
           <div><dt>Actual</dt><dd>{actual.starting} starting · {actual.idle} idle · {actual.busy} busy</dd></div>
-          <div><dt>Slots occupied</dt><dd>{capacity.occupied} of {capacity.localMax}</dd></div>
+          <div>
+            <dt>Slots occupied</dt>
+            <dd>
+              {capacity.occupied} of {capacity.localMax}
+              {/* The host's one maximum is shared by every kind of runner on it (issue #59). */}
+              {shared.length > 1 && ` · ${shared.reduce((sum, other) => sum + other.capacity!.occupied, 0)} of ${host.maximum.value} on ${host.name} in all`}
+            </dd>
+          </div>
           <div>
             <dt>Host maximum</dt>
             <dd>
-              {capacity.localMax}{host.maximum.known ? '' : ' (not reported)'}. Set on this host: run{' '}
+              {host.maximum.value}{shared.length > 1 && ', shared by every kind of runner on it'}{host.maximum.known ? '' : ' (not reported)'}. Set on this host: run{' '}
               <code>running-man-worker limit &lt;n&gt;</code> on the {noun}.
             </dd>
           </div>

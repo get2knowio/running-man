@@ -7,6 +7,8 @@
  */
 import { effectiveCapacity, isSlotCount, loweredTargets, planCapacity, wanted, type PlanRunner } from "../../shared/capacity";
 import { isValidImageRef } from "../../shared/labels";
+import { methodOf, usesEngine } from "../../shared/offerings";
+import { listCovers } from "../../shared/protocol";
 import { ownsRegistration } from "../../shared/reconcile";
 import type { RetireReason, StartCause } from "../../shared/snapshot";
 import { evaluateEngine, type EngineVerdict } from "../../shared/verification";
@@ -353,10 +355,11 @@ async function confirmDrain(core: Core, host: Host, offering: string, listing: L
   const inventory = reported.inventory;
   const ours = new Set(runners.map((r) => r.id));
   const hostSaysEmpty =
-    inventory?.ok === true &&
+    // The list must speak for this offering's own method; another method that cannot answer does not hold this drain.
+    listCovers(inventory, methodOf(offering)) &&
     (reported.inventoryReportedAt ?? 0) > lastEnded &&
     // A container of another offering of the same host says nothing about this one.
-    inventory.runners.every((entry) => entry.container !== "running" || !isOfThisOffering(core, entry.runnerId, ours, host.id, offering));
+    inventory!.runners.every((entry) => entry.container !== "running" || !isOfThisOffering(core, entry.runnerId, ours, host.id, offering));
 
   if (current.drainedConfirmedAt !== null) {
     if (!allEnded || !allCleaned || !hostSaysEmpty) {
@@ -469,7 +472,8 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
       target: capacity.target,
       localMax: shares.get(key) ?? 0,
       hostInContact: inContact,
-      engineOk,
+      // An engine that is away holds the offerings that are started with it, and no other.
+      engineOk: usesEngine(key) ? engineOk : null,
       accessOk,
       nextLaunchAt: capacity.nextLaunchAt,
       now: core.clock.now(),
