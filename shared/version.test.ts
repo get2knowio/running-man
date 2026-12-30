@@ -4,7 +4,7 @@ import { compareVersions, MIN_RECONCILING_WORKER, MIN_SELF_UPDATING_WORKER, supp
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.11.0");
+    expect(VERSION).toBe("0.11.1");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -65,6 +65,14 @@ describe("versions", () => {
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
     expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.11.1 adds CPU hints in the worker: no migration, one optional field a peer may ignore, either order", () => {
+    // A runner with a CPU limit is told how many CPUs it has; an older server drops the report's optional field, an older worker sends none.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(compareVersions("0.11.1", "0.11.0")).toBe(1);
   });
 
   test("0.11.0 changes the image every host starts runners from: no migration, nothing new on the worker interface, either order", () => {
