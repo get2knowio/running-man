@@ -199,7 +199,7 @@ export function eventText(event: CloudEventView, names: (id: string) => string):
       const rose = typeof detail.afterMicros === 'number' && detail.afterMicros !== detail.beforeMicros
       const from = typeof detail.beforeMicros === 'number' ? formatMoney(detail.beforeMicros) : 'unknown'
       const waits = held.map((id, index) => (typeof until[index] === 'number' ? `${budget(id)} until the figure reaches ${formatMoney(until[index] as number)}` : budget(id)))
-      return `Every repository served is counted from here on (${detail.repositories}), where one was before${
+      return `Every repository served is counted from here on (${detail.repositoriesServed ?? detail.repositories}), where one was before${
         rose ? `: this month's total went from ${from} to ${formatMoney(Number(detail.afterMicros))} without more being spent` : ''
       }${held.length ? `. Reached by that alone, so its switch-back waits: ${waits.join('; ')}, or until the budget is changed` : ''}${
         detail.afterFirstLook === false ? `. Written before ${detail.repositoriesNotLookedAt} of them had been looked at completely` : ''

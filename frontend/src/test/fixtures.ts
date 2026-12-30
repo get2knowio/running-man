@@ -252,6 +252,7 @@ export function cloudSummary(overrides: Partial<CloudSummary> = {}): CloudSummar
       oldestWaitingSince: null,
     },
     unserved: 0,
+    waitingForCloud: { jobs: 0, oldestSince: null, by: [] },
     spend: { period: '2023-11', totalMicros: null, budgetMicros: null, includesEstimate: false, incomplete: false, readAt: null, repositoriesCounted: 1, missing: [], unknownDestinations: [] },
     ...overrides,
   }

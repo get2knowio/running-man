@@ -67,7 +67,7 @@ Things to know before you move a workflow:
   ([the table](./hosts.md#labels-how-a-workflow-asks-for-a-host)). If you change
   a host's label on its card, change the fallback in every workflow that names
   it. A fallback that names labels no host carries leaves jobs waiting in
-  GitHub's queue, listed on the dashboard as **No host offers this**.
+  GitHub's queue, listed on the dashboard as asked for **something no host offers**.
 - **Pull requests from forks use the fallback**, so they run on your own
   runners whatever the switch says. If you do not want fork pull requests on
   your runners at all, exclude them with a job-level condition:
@@ -155,9 +155,26 @@ host, its own measured architecture.
   architecture with every architecture measured on your hosts, and names them
   all when they differ among themselves.
 - **Availability** is shown in all and per host, with the reason a host cannot
-  take a job now. A waiting job is listed with the hosts that could run it, or
-  as **No host offers this** when none carries its labels; Running Man cannot
-  serve or move such a job.
+  take a job now. A waiting job is told by what it asked for:
+  - labels some host's runners carry: listed with the hosts that could run it,
+    and why each is not taking it;
+  - `self-hosted`, or a label only your runners carry, that no host offers in
+    full: listed as asked for **something no host offers**; Running Man cannot
+    serve or move such a job;
+  - a cloud runner — exactly a destination's labels, another label that begins
+    with the same word as a provider destination's (`acme-4vcpu-…` declared,
+    `acme-2vcpu-…` asked for), or a name GitHub gives its own runners
+    (`ubuntu-…`, `macos-…`, `windows-…`): never listed, only counted in one
+    line, "N jobs are waiting for cloud runners", by destination. A job that
+    has a runner is in no list;
+  - any other label: a closed group, "asked for a label Running Man does not
+    know". No provider's labels are built in; declare a destination to have
+    its jobs counted as that provider's.
+
+  The repositories table and the Activity panel count as waiting only the
+  first two kinds. Identical asks are one row with a count; five rows show and
+  the rest open in place. A row that is not about a job your runners should be
+  taking can be hidden in your browser until that finding goes away.
 - **Savings** are counted in total and per host, by the record of the runner
   that ran each job — never by labels. A revoked host keeps its line.
 
@@ -204,8 +221,9 @@ Man contains no Blacksmith-specific code, name, label or price.
 
 A provider's runners must already be set up for your repository or organization
 with that provider. Running Man changes nothing there. If the provider is not
-serving the labels, jobs wait in GitHub's queue; the dashboard lists them and
-says the destination is not picking jobs up.
+serving the labels, jobs wait in GitHub's queue; the dashboard counts them as
+waiting for cloud runners and, while that destination is on, says it is not
+picking jobs up.
 
 ## Switching
 

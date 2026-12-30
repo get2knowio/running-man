@@ -451,12 +451,14 @@ function Waiting({ view, pick, empty, guide, onKey }: ChartProps) {
   const most = maxOf(fleet.waitingPeak) ?? maxOf(fleet.waiting)
   const top = Math.max(1, most ?? 1)
   const now = nowCount(fleet.waiting)
+  // A count that leaves a repository out, or part of one, is drawn all the same and said to be a lower bound.
+  const least = view.waitingAtLeast ? 'at least ' : ''
   return (
     <Chart id="waiting" kind="act-waiting" view={view} guide={guide} onKey={onKey}
       title={<>Jobs waiting{!pick.all && <> <span className="act-scope">all hosts</span></>}</>}
       legend={pick.all ? null : <span className="act-lbl">a job waits for any host, so this does not follow the selection</span>}
-      read={empty ? null : now === null ? <span className="act-lbl">not known</span> : <><b>{num(now)}</b> now <span className="act-lbl">· most {num(most)}</span></>}
-      label={now === null ? 'Jobs waiting for a runner, all hosts: not known.' : `Jobs waiting for a runner, all hosts: ${num(now)} now, most ${num(most)} over ${WINDOW_TEXT[view.window].word}.`}>
+      read={empty ? null : now === null ? <span className="act-lbl">not known</span> : <>{least}<b>{num(now)}</b> now <span className="act-lbl">· most {num(most)}</span></>}
+      label={now === null ? 'Jobs waiting for a runner, all hosts: not known.' : `Jobs waiting for a runner, all hosts: ${least}${num(now)} now, most ${num(most)} over ${WINDOW_TEXT[view.window].word}.`}>
       <Svg n={n}>
         {hasPeaks(view) && <path d={areaPath(fleet.waitingPeak, top)} style={{ fill: 'var(--ink-2)' }} opacity=".18" />}
         <path d={areaPath(fleet.waiting, top)} style={{ fill: 'var(--ink-2)' }} opacity=".8" />
@@ -600,7 +602,7 @@ function TipBody({ tip }: { tip: Tip }) {
       </div>
       <div className="act-tip-fleet">
         {tip.waiting
-          ? <><b>{tip.waiting.now}</b> waiting{tip.waiting.most !== null && <span className="act-lbl">(most {tip.waiting.most})</span>}{tip.waiting.allHosts && <span className="act-lbl">all hosts</span>}</>
+          ? <>{tip.waiting.atLeast && 'at least '}<b>{tip.waiting.now}</b> waiting{tip.waiting.most !== null && <span className="act-lbl">(most {tip.waiting.most})</span>}{tip.waiting.allHosts && <span className="act-lbl">all hosts</span>}</>
           : <span className="act-lbl">waiting: not known</span>}
       </div>
       <table>
@@ -640,7 +642,7 @@ function ActivityTable({ view, pick, kinds }: { view: ActivityView; pick: Pick_;
         <tbody>
           <tr>
             <th scope="row">All hosts</th>
-            <td colSpan={6} className="act-table-words">{waiting === null ? 'jobs waiting: not known' : `${plural(waiting, 'job')} waiting now · most ${num(maxOf(fleet.waitingPeak) ?? maxOf(fleet.waiting))}`}</td>
+            <td colSpan={6} className="act-table-words">{waiting === null ? 'jobs waiting: not known' : `${view.waitingAtLeast ? 'at least ' : ''}${plural(waiting, 'job')} waiting now · most ${num(maxOf(fleet.waitingPeak) ?? maxOf(fleet.waiting))}`}</td>
             <td>{num(nowCount(fleet.busy))} / {slots}</td><td>{num(maxOf(fleet.busyPeak) ?? maxOf(fleet.busy))}</td><td />
           </tr>
           {pick.hosts.map((host) => {

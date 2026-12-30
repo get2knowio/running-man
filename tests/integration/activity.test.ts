@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ActivityView } from "../../shared/activity";
 import { parseActivity, TIERS } from "../../shared/activity";
-import { placeSample, recordActivityReport, recordFleetState, waitingJobs } from "../../src/core/activity";
+import { placeSample, recordActivityReport, recordFleetState, waitingJobs, waitingNow } from "../../src/core/activity";
 import { addFleetState, addHostState } from "../../src/db/activity";
 import { upsertJob, type ListedJob } from "../../src/db/jobs";
 import { ACME, ALICE, JOB_LABELS, serve, severalAccounts } from "../targets-support";
@@ -246,8 +246,13 @@ describe("the server's own record", () => {
     expect(view.fleet.waiting.at(-1)).toBe(4);
     // And the answer names no repository, the first included.
     expect(/octo|acme|alice|private-repo|dotfiles/.test(JSON.stringify(view))).toBe(false);
-    // One repository not looked at lately makes the whole count unknown, rather than a count that leaves it out.
+    // One repository not looked at lately is left out, and the count says it is a lower bound: never a count that
+    // leaves it out silently, and never "not known" while the others are known.
     h.core.targets.observers.get(31)!.observedAt = h.clock.time - 11 * 60_000;
+    expect(waitingNow(h.core)).toEqual({ jobs: 3, atLeast: true });
+    expect((await activity(h)).waitingAtLeast).toBe(true);
+    // None looked at lately: there is nothing to count from.
+    h.clock.advance(11 * 60_000);
     expect(waitingJobs(h.core)).toBeNull();
   });
 
@@ -587,7 +592,7 @@ describe("GET /api/activity", () => {
     expect(text.includes(hosts[0]!.token)).toBe(false);
     expect(/octo|rmh_|jit|repositor|token|secret/i.test(text)).toBe(false);
     const view = JSON.parse(text) as ActivityView;
-    expect(Object.keys(view).sort()).toEqual(["fleet", "from", "generatedAt", "hosts", "minWorker", "points", "stepMs", "window"]);
+    expect(Object.keys(view).sort()).toEqual(["fleet", "from", "generatedAt", "hosts", "minWorker", "points", "stepMs", "waitingAtLeast", "window"]);
     expect(Object.keys(view.hosts[0]!).sort()).toEqual(["facts", "id", "inContact", "name", "os", "reporting", "series", "workerVersion"]);
   });
 });
