@@ -312,15 +312,54 @@ const status = (budget: string, budgetMicros: number, figureMicros: number | nul
 });
 
 /**
+ * Whether a budget's action is still withheld because counting every repository is what reached it (014 increment B).
+ * `excessMicros` is what the wider count added to the budget's figure when it began: the action waits only until
+ * the figure less that excess reaches the budget, which is when the count of one repository would have reached it
+ * at the latest. Never longer: spend after the count widened always counts in full.
+ */
+export const heldByExcess = (figureMicros: number, budgetMicros: number, excessMicros: number): boolean => excessMicros > 0 && figureMicros - excessMicros < budgetMicros;
+
+/** The record that every repository served began to be counted, as the server reads it back. */
+export interface CountingWidened {
+  at: number;
+  period: string;
+  /** The period's figure rose by it: an upgrade found minutes that were stored and not counted. */
+  rose: boolean;
+  /** Each budget the wider count alone carried past its amount, with what that count had added to its figure. */
+  held: Array<{ budget: string; excessMicros: number }>;
+}
+
+/** What the server remembers of the widening: the record, and the budgets whose hold an operator has ended, by period. */
+export interface CountingMemory {
+  record: CountingWidened | null;
+  /** `period budget`, for each budget an operator changed while it was, or could yet be, held. */
+  released: Set<string>;
+}
+
+/** A budget whose switch-back waits because counting every repository is what reached it. */
+export interface CountingHold {
+  /** When every repository began to be counted; while that is still being settled, when it was first found so. */
+  since: number;
+  /** What the wider count added to this budget's figure, without more being spent. */
+  excessMicros: number;
+  /** The figure at which the budget acts: its amount and that excess. */
+  untilMicros: number;
+  /** False while each repository is still having its first complete look: the excess may still change. */
+  settled: boolean;
+}
+
+/**
  * Each budget's use, the thresholds newly crossed, and whether the action fires:
  * only when it is set to switch back, the state is not own runners, the budget is
  * the total or that of the destination that is on, and it has not fired this period.
+ * `withheld`: budgets whose action is held back; they are passed over, and any other budget that is due acts.
  */
 export function evaluateBudgets(
   figures: readonly BudgetInput[],
   settings: { budgetTotalMicros: number | null; thresholds: readonly number[]; budgetAction: "warn" | "switch_back" },
   marks: readonly BudgetMark[],
-  state: { kind: "own" | "destination" | "unrecognised" | "unknown"; destinationId?: string }
+  state: { kind: "own" | "destination" | "unrecognised" | "unknown"; destinationId?: string },
+  withheld: (budget: BudgetStatus) => boolean = () => false
 ): BudgetEvaluation {
   const total = totalOf(figures);
   const budgets: BudgetStatus[] = [];
@@ -340,7 +379,7 @@ export function evaluateBudgets(
   let act: BudgetEvaluation["act"] = null;
   if (settings.budgetAction === "switch_back" && (state.kind === "destination" || state.kind === "unrecognised")) {
     const applies = (budget: BudgetStatus) => budget.budget === "total" || (state.kind === "destination" && budget.budget === state.destinationId);
-    const due = budgets.find((budget) => applies(budget) && budget.reached && budget.basis !== "unknown" && !marked(budget.budget, "action"));
+    const due = budgets.find((budget) => applies(budget) && budget.reached && budget.basis !== "unknown" && !marked(budget.budget, "action") && !withheld(budget));
     if (due) act = { budget: due.budget, figureMicros: due.figureMicros!, budgetMicros: due.budgetMicros, basis: due.basis as StoredBasis | "estimate" };
   }
   return { total, budgets, crossed, act };

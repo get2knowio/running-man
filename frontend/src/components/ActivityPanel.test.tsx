@@ -358,19 +358,19 @@ describe('the window of time', () => {
 })
 
 describe('keeping up', () => {
-  it('asks every 15 seconds for what is new since the newest point it holds, and joins it on', async () => {
+  it('asks every 15 seconds for what can have changed — from fifteen minutes before the newest point it holds, as old as a measurement may arrive — and joins it on', async () => {
     const first = activityView(FIVE, { waiting: 0 })
     const { fake, clock } = await show(first)
     fake.state.answer = tailOf(first, 1, 2, (tail) => ({ ...tail, fleet: { ...tail.fleet, waiting: [4, 7], waitingPeak: [4, 7] } }))
     await act(async () => clock.advance(REFRESH_MS - 1))
     expect(fake.calls).toHaveLength(1)
     await act(async () => clock.advance(1))
-    expect(fake.calls[1]).toEqual({ window: '1h', after: FROM + 239 * 15_000 })
+    expect(fake.calls[1]).toEqual({ window: '1h', after: FROM + 239 * 15_000 - 15 * 60_000 })
     expect(cap(/^Jobs waiting/)).toBe('Jobs waiting7 now · most 7')
     expect(document.querySelector('.act-ticks')!.textContent).toBe('13:0013:1513:3013:45now')
     // The next question starts from the point that answer brought.
     await act(async () => clock.advance(REFRESH_MS))
-    expect(fake.calls[2]).toEqual({ window: '1h', after: FROM + 240 * 15_000 })
+    expect(fake.calls[2]).toEqual({ window: '1h', after: FROM + 240 * 15_000 - 15 * 60_000 })
   })
 
   it('does not ask again while a question is unanswered, and drops an answer that arrives after the window was changed', async () => {

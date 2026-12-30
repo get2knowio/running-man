@@ -499,8 +499,17 @@ What to keep in mind:
 - The switch acts on one repository, the first one connected. Waiting jobs,
   the spend estimate and the own-runner figures count **every repository
   served**, each from when it was first looked at; a total that cannot be
-  complete is marked **incomplete** and names what is missing.
+  complete reads "at least", is marked **incomplete** and names what is
+  missing, a repository that is not being looked at included.
   [What is counted](./cloud-runners.md#what-is-counted).
+- After an upgrade from 0.9.0 or earlier with several repositories served, the
+  spend figure can rise without more being spent. A budget reached by that
+  alone does not switch back at once: it waits until the figure, less what was
+  only counted, reaches the budget, or until you change the budget. No other
+  budget waits for it.
+  [When more began to be counted](./cloud-runners.md#what-is-counted).
+- With the first repository's GitHub App removed, no switch-back time and no
+  budget can act: the dashboard says so.
 
 **Status: not yet accepted** — see the
 [acceptance report](../specs/006-cloud-runners/evidence/acceptance-report.md).

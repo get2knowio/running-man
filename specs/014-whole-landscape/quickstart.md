@@ -55,8 +55,13 @@ a group repository is named on its runner's line within a minute of being taken.
 | B-1 | The run of research.md R1 | Spend estimate 15 minutes, not 5; each repository's part listed |
 | B-2 | Same | Three jobs waiting more than two minutes, each with its repository |
 | B-3 | Same | Own runners: 2 jobs, 6 minutes as the headline; by host counts both |
-| B-4 | Start the release on a database where the wider figure crosses a threshold | One `counting_widened` entry; the threshold recorded once; nothing switched back |
+| B-4 | Start the release on a database where the wider figure crosses a threshold | One `counting_widened` entry, with the budget's excess; the threshold recorded once; nothing switched back |
+| B-4a | Then spend until the figure less the excess reaches the budget | Switched back, once; before that figure, not |
+| B-4b | Instead, change the budget's amount | The hold ends (`counting_hold_released`); the budget is compared with the whole figure |
+| B-4c | With the total held, let the on destination's own budget be reached by later spend | That budget switches back |
+| B-4d | A job finishes in a second repository while the server is down for the upgrade | Its minutes are in the excess; nothing switched back |
 | B-5 | Put one repository's observation behind | The figure is marked incomplete and names it |
+| B-5a | Remove the first repository's App; or suspend an account's installation | "At least", incomplete, the repository named with why; its waiting jobs not listed; a warning on the dashboard |
 | B-6 | Register a look-alike runner in the organization | Listed as "not ours, not touched", with a link to the organization's runners |
 
 ## Increment C — the cloud switch
