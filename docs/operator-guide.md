@@ -210,6 +210,17 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.11.2 from 0.11.1: no migration, and server and workers in either
+order. **The server's upgrade changes the runner image again**: it gains
+`build-essential` (a C and C++ compiler and `make`) and `xz-utils`, for jobs
+that build a package from source or unpack an xz archive. Each host pulls it at
+its next image check (about 561 MB for linux/amd64, of which about
+110 MB is new where it has the 0.11.1 image) and starts nothing new until that check
+passes; an image you named in **Settings → Runner image** stays. A worker of
+this release on a Mac can also offer macOS guests. That kind is off, with a
+maximum of 0, until you turn it on on that Mac, and nothing changes on a host
+where you do not.
+
 Coming to 0.11.1 from 0.11.0 (CPU hints): no migration, and server and
 workers in either order. A worker of this release gives a runner **that has a
 CPU limit** one more environment variable, `PYTEST_XDIST_AUTO_NUM_WORKERS`, set

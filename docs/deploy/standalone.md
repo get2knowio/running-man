@@ -100,6 +100,18 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.11.2
+
+Pull the new image and start it; there is no migration, and going back is
+starting the earlier version on the same data. The runner image of this release
+adds `build-essential` and `xz-utils` to the one before. If no image was ever
+named in **Settings → Runner image**, each host is asked to check the new image
+after the server restarts and pulls it; it starts nothing new until its check
+passes, and running jobs finish on the image they started with. An image you
+named stays. Workers need no update for this. A worker of this release on a Mac
+can also offer macOS guests, off until you turn the kind on there. See
+[the runner image](../runner-image.md).
+
 ### Upgrading to 0.11.1
 
 Pull the new image and start it; there is no migration, and going back is

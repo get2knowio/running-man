@@ -4,7 +4,7 @@ import { compareVersions, MIN_RECONCILING_WORKER, MIN_SELF_UPDATING_WORKER, supp
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.11.1");
+    expect(VERSION).toBe("0.11.2");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -65,6 +65,14 @@ describe("versions", () => {
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
     expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.11.2 adds a compiler and xz to the runner image and a macOS guest kind that is off until a host turns it on: no migration, either order", () => {
+    // The image changes with the server's upgrade; the new kind is offered only by a worker of this release on a Mac where the operator enabled it.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(compareVersions("0.11.2", "0.11.1")).toBe(1);
   });
 
   test("0.11.1 adds CPU hints in the worker: no migration, one optional field a peer may ignore, either order", () => {

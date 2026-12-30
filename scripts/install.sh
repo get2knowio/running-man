@@ -14,7 +14,7 @@
 #
 # POSIX sh. The whole body is one function called on the last line: a file cut off in transit does nothing.
 
-VERSION="0.11.1"
+VERSION="0.11.2"
 RELEASES="https://github.com/get2knowio/running-man/releases/download"
 
 main() {
