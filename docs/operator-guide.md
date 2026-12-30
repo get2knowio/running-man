@@ -173,6 +173,17 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.9.1 from 0.9.0: no migration, and going back is starting 0.9.0 again
+on the same data. Reload the dashboard afterwards. Three things change. The
+Activity graphs keep measurements that arrive late, so their lines stay whole on
+a page left open. Spend, waiting jobs and savings now count **every repository
+served**, so the month's figure can rise; a budget that only the wider count
+carried past its amount is held until the count 0.9.0 kept would have reached
+it, and changing the budget's amount ends the hold (see
+[cloud-runners.md](cloud-runners.md)). A total that cannot be complete says "at
+least". A host may now offer several kinds of runner; hosts with one kind, which
+is every host today, behave as before. Workers need no update.
+
 Coming to 0.9.0 from 0.8.x: a minor release **with a migration** (10). **Copy
 `DATA_DIR` before upgrading the server**: the migration only adds three tables
 and changes nothing that was there, but once it has run, 0.8.x refuses to open
@@ -499,8 +510,17 @@ What to keep in mind:
 - The switch acts on one repository, the first one connected. Waiting jobs,
   the spend estimate and the own-runner figures count **every repository
   served**, each from when it was first looked at; a total that cannot be
-  complete is marked **incomplete** and names what is missing.
+  complete reads "at least", is marked **incomplete** and names what is
+  missing, a repository that is not being looked at included.
   [What is counted](./cloud-runners.md#what-is-counted).
+- After an upgrade from 0.9.0 or earlier with several repositories served, the
+  spend figure can rise without more being spent. A budget reached by that
+  alone does not switch back at once: it waits until the figure, less what was
+  only counted, reaches the budget, or until you change the budget. No other
+  budget waits for it.
+  [When more began to be counted](./cloud-runners.md#what-is-counted).
+- With the first repository's GitHub App removed, no switch-back time and no
+  budget can act: the dashboard says so.
 
 **Status: not yet accepted** — see the
 [acceptance report](../specs/006-cloud-runners/evidence/acceptance-report.md).

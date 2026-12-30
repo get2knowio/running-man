@@ -4,7 +4,7 @@
  *
  * A value that was not recorded is null and stays null: it is never drawn, summed or said as zero.
  */
-import type { ActivityHostView, ActivityView, ActivityWindow, Series } from '../../../shared/activity'
+import { MAX_SAMPLE_AGE_MS, type ActivityHostView, type ActivityView, type ActivityWindow, type Series } from '../../../shared/activity'
 
 export const WINDOW_TEXT: Record<ActivityWindow, { label: string; word: string; step: string; point: string | null }> = {
   '1h': { label: '1 h', word: 'the last hour', step: 'one point = 15 s', point: null },
@@ -89,10 +89,18 @@ export interface Aggregate {
 /** Whether a window's points are averages of many measurements, with a peak beside each. */
 export const hasPeaks = (view: Pick<ActivityView, 'window'>): boolean => view.window !== '1h'
 
+/** For how many points a host's last measurement stands for it among the others: a minute, and one point at least. */
+export const standsFor = (view: Pick<ActivityView, 'stepMs'>): number => Math.max(1, Math.ceil(60_000 / view.stepMs))
+
 /**
  * Sums over the hosts shown and, for CPU and memory, the least, the most and the mean over those that reported.
  * The mean is weighted by the machines' sizes (CPUs, memory), so it is the share of the whole that is in use;
  * the top of the range is the hosts' peak where a point covers more than one measurement.
+ *
+ * Hosts' measurements do not arrive together: each comes with its host's own poll, up to most of a minute after it
+ * was taken. A mean over whichever hosts happen to have arrived at a point would leap between one machine's level and
+ * another's. So at a point where some host has a measurement, a host in contact that has none there yet is counted
+ * with its last one, for a minute at most; where no host has one the range has nothing, and is not drawn.
  */
 export function aggregate(view: ActivityView, hosts: ActivityHostView[]): Aggregate {
   const n = view.points
@@ -119,6 +127,8 @@ export function aggregate(view: ActivityView, hosts: ActivityHostView[]): Aggreg
   })
   const system = (name: 'cpu' | 'mem', weight: (host: ActivityHostView) => number | null): SystemRange => {
     const out: SystemRange = { min: [], max: [], mean: [], hot: [], count: [] }
+    const held = hosts.map((): { i: number; v: number; top: number } | null => null)
+    const reach = standsFor(view)
     for (let i = 0; i < n; i++) {
       let lo: number | null = null
       let hi: number | null = null
@@ -126,17 +136,25 @@ export function aggregate(view: ActivityView, hosts: ActivityHostView[]): Aggreg
       let weights = 0
       let total = 0
       let count = 0
-      for (const host of hosts) {
-        const v = host.series[name][i] ?? null
-        if (v === null) continue
-        const top = peaks ? (host.series[`${name}Peak`][i] ?? v) : v
+      const any = hosts.some((host) => (host.series[name][i] ?? null) !== null)
+      hosts.forEach((host, k) => {
+        let v = host.series[name][i] ?? null
+        let top = v === null ? null : peaks ? (host.series[`${name}Peak`][i] ?? v) : v
+        if (v !== null && top !== null) held[k] = { i, v, top }
+        else {
+          const before = held[k] ?? null
+          const contact = host.series.contact[i] ?? null
+          if (!any || before === null || i - before.i > reach || contact === null || contact < 0.5) return
+          ;({ v, top } = before)
+        }
+        if (v === null || top === null) return
         const w = weight(host) ?? 1
         count++
         weights += w
         total += v * w
         if (lo === null || v < lo) lo = v
         if (hi === null || top > hi) { hi = top; hot = host.name }
-      }
+      })
       out.min.push(lo)
       out.max.push(hi)
       out.mean.push(count ? total / weights : null)
@@ -162,6 +180,21 @@ export function linePath(series: Series, top: number): string {
   })
   return d
 }
+
+/**
+ * A short stroke for each value that has nothing on either side. A line needs two points: without this a measurement
+ * that stands alone — the first after a gap, the only one of a host just paired — would be in the record and not on the page.
+ */
+export function lonePath(series: Series, top: number): string {
+  let d = ''
+  series.forEach((v, i) => {
+    if (v !== null && (series[i - 1] ?? null) === null && (series[i + 1] ?? null) === null) d += `M${i + 0.1} ${y(v, top)}H${i + 0.9}`
+  })
+  return d
+}
+
+/** The line as it is drawn: through the values, and a stroke for each that stands alone. */
+export const strokePath = (series: Series, top: number): string => linePath(series, top) + lonePath(series, top)
 
 export function areaPath(series: Series, top: number): string {
   let d = ''
@@ -370,8 +403,13 @@ export function mergeTail(view: ActivityView, tail: ActivityView): ActivityView 
   }
 }
 
-/** Where the next answer should begin: the start of the newest point held, which may still be filling. */
-export const tailFrom = (view: ActivityView): number => view.from + (view.points - 1) * view.stepMs
+/**
+ * Where the next answer should begin: as far before the newest point held as a measurement can still arrive for.
+ * A host's samples come with its next poll, tens of seconds after they were taken and minutes after an outage, and
+ * the server places them at the moment they were taken — in points this page already holds as empty. Asking only for
+ * the newest point would leave every one of them empty for as long as the page stays open.
+ */
+export const tailFrom = (view: ActivityView): number => view.from + (view.points - 1) * view.stepMs - MAX_SAMPLE_AGE_MS
 
 /** Whether a worker is older than the first that measures its machine. Unknown versions are not called old. */
 export function olderThan(version: string, least: string): boolean {

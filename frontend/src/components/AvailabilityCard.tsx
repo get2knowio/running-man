@@ -2,7 +2,7 @@ import type { CloudView } from '../../../shared/cloud-view'
 import { cloudApi, type CloudApi } from '../api/cloud'
 import { useAppState } from '../context/appStateStore'
 import { useCloud } from '../context/useCloud'
-import { observationText, OWN_REASON, POOL_REASON } from './cloudText'
+import { notLookedAtText, observationText, OWN_REASON, POOL_REASON } from './cloudText'
 import { formatTime } from './format'
 import HeartbeatLine from './HeartbeatLine'
 import More from './More'
@@ -28,14 +28,32 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
   const { snapshot } = useAppState()
   const summary = snapshot?.cloud
   const { view } = useCloud(api, JSON.stringify([summary?.unserved, summary?.availability, snapshot?.repo?.id]))
-  if (!snapshot || !summary || !snapshot.repo) return null
+  // With no first repository connected there may still be others served: their waiting jobs are shown all the same.
+  if (!snapshot || !summary || (!snapshot.repo && snapshot.targets.length === 0)) return null
   const { availability } = summary
   const detail: CloudView | null = view
   // Every repository served (014 increment B); one repository reads exactly as before.
   const repositories = detail?.observation.repositories ?? []
   const waiting = detail?.waitingByRepository ?? []
+  const notLookedAt = detail?.notLookedAt ?? []
   const several = repositories.length > 1
-  const waitingTotal = waiting.reduce((sum, entry) => sum + entry.waiting, 0)
+  // A job names its repository whenever more than one is served, also while only one of them is being looked at.
+  const named = repositories.length + notLookedAt.length > 1
+  // One count, said once: every job that asks for self-hosted runners and has no runner yet, and how many of those
+  // name labels these runners carry. Never "none waiting" beside a count of jobs that are.
+  const waitingTotal = Math.max(waiting.reduce((sum, entry) => sum + entry.waiting, 0), availability.waiting)
+  const oldest = availability.oldestWaitingSince ? `, the oldest since ${formatTime(availability.oldestWaitingSince)}` : ''
+  const waitingText = !several
+    ? availability.waiting === 0
+      ? 'No job is waiting for them.'
+      : `${availability.waiting} ${availability.waiting === 1 ? 'job is' : 'jobs are'} waiting for them${oldest}.`
+    : waitingTotal === 0
+      ? 'No job is waiting for them.'
+      : `${waitingTotal} ${waitingTotal === 1 ? 'job asks' : 'jobs ask'} for self-hosted runners and ${waitingTotal === 1 ? 'has' : 'have'} no runner yet; ${
+          availability.waiting === 0
+            ? `${waitingTotal === 1 ? 'it does not name' : 'none of them names'} labels your runners carry`
+            : `${availability.waiting === waitingTotal ? (waitingTotal === 1 ? 'it names' : 'all of them name') : `${availability.waiting} of them ${availability.waiting === 1 ? 'names' : 'name'}`} labels your runners carry${oldest}`
+        }.`
 
   return (
     <section className="card" aria-labelledby="availability-title">
@@ -54,9 +72,7 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
           {availability.ownCanTakeWork
             ? `${availability.idle} ${availability.idle === 1 ? 'runner is' : 'runners are'} idle.`
             : `Not now: ${POOL_REASON[availability.reason ?? 'all_busy']}.`}{' '}
-          {availability.waiting === 0
-            ? 'No job is waiting for them.'
-            : `${availability.waiting} ${availability.waiting === 1 ? 'job is' : 'jobs are'} waiting for them${availability.oldestWaitingSince ? `, the oldest since ${formatTime(availability.oldestWaitingSince)}` : ''}.`}
+          {waitingText}
         </p>
         {availability.hosts.length > 1 && (
           <More label="Each host">
@@ -79,7 +95,12 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
         <HeartbeatLine heartbeat={snapshot.heartbeat} />
         {detail && (
           <>
-            {several && waitingTotal > 0 && (
+            {notLookedAt.length > 0 && (
+              <p className="message message-warning message-flush" aria-label="Not being looked at">
+                Not being looked at: {notLookedAtText(notLookedAt)}. Jobs waiting there are not listed here: what was last seen of them says nothing about now.
+              </p>
+            )}
+            {several && waiting.some((entry) => entry.waiting > 0) && (
               <p aria-label="Waiting by repository">
                 {waitingTotal} {waitingTotal === 1 ? 'job asks' : 'jobs ask'} for self-hosted runners and {waitingTotal === 1 ? 'has' : 'have'} no runner yet:{' '}
                 {waiting.filter((entry) => entry.waiting > 0).map((entry, index) => (
@@ -88,9 +109,9 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
                 . The same count as the rows of the repositories table.
               </p>
             )}
-            <UnservedJobs jobs={detail.unservedJobs} title="Jobs waiting more than two minutes" empty="None." showRepository={several} />
+            <UnservedJobs jobs={detail.unservedJobs} title="Jobs waiting more than two minutes" empty="None." showRepository={named} />
             {detail.notRouted.length > 0 && (
-              <UnservedJobs jobs={detail.notRouted} title="Jobs the switch did not route" empty="None." showRepository={several} />
+              <UnservedJobs jobs={detail.notRouted} title="Jobs the switch did not route" empty="None." showRepository={named} />
             )}
             {several ? (
               <p className="note">
@@ -99,9 +120,11 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
                 {(detail.observation.installations ?? []).map((entry) => `${entry.account || 'the first installation'} ${entry.requestsThisHour}`).join(', ')}.
                 {' '}The more repositories one installation serves, the less often each is looked at.
               </p>
+            ) : repositories.length === 0 ? (
+              <p className="note">No repository is being looked at, so no job is listed.</p>
             ) : (
               <p className="note">
-                Jobs are those of {detail.repository} only. {observationText(detail.observation.completeSince, detail.observation.behindSince)} {detail.observation.requestsThisHour} of at most {detail.observation.requestsLimit} requests to GitHub used this hour.
+                Jobs are those of {repositories[0]?.repository ?? detail.repository} only{notLookedAt.length > 0 && ': the one repository being looked at'}. {observationText(detail.observation.completeSince, detail.observation.behindSince)} {detail.observation.requestsThisHour} of at most {detail.observation.requestsLimit} requests to GitHub used this hour.
               </p>
             )}
           </>

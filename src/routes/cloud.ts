@@ -8,7 +8,7 @@ import { buildCloudView, measuredArchs } from "../core/cloud-view";
 import { AppError, type Core } from "../core/context";
 import { permissionsInUse, refreshInstallations } from "../core/installations";
 import { poolFacts } from "../core/snapshot";
-import { accountTypeInUse, buildSpendView, evaluateSpend, readUsage } from "../core/spend";
+import { accountTypeInUse, buildSpendView, evaluateSpend, readUsage, releaseCountingHold } from "../core/spend";
 import { appendCloudEvent, listCloudEvents } from "../db/cloud-events";
 import {
   createDestination,
@@ -150,7 +150,10 @@ export function registerCloudRoutes(api: Hono<OperatorEnv>, core: Core): void {
       (field) => JSON.stringify(before[field]) !== JSON.stringify(after[field])
     );
     // A budget whose amount changed is a new budget: what was warned about it no longer stands.
-    if (fields.includes("budgetMicros")) clearMarks(core.db, periodOf(now), existing.id);
+    if (fields.includes("budgetMicros")) {
+      clearMarks(core.db, periodOf(now), existing.id);
+      releaseCountingHold(core, existing.id, who(c));
+    }
     record("destination_updated", who(c), {
       destinationId: existing.id,
       name: after.name,
@@ -249,7 +252,10 @@ export function registerCloudRoutes(api: Hono<OperatorEnv>, core: Core): void {
     const now = core.clock.now();
     const { before, after } = setBudget(core.db, body, who(c), now);
     const fields = (Object.keys(after) as Array<keyof typeof after>).filter((field) => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
-    if (fields.includes("totalMicros")) clearMarks(core.db, periodOf(now), "total");
+    if (fields.includes("totalMicros")) {
+      clearMarks(core.db, periodOf(now), "total");
+      releaseCountingHold(core, "total", who(c));
+    }
     record("budget_changed", who(c), { fields, budgetMicros: after.totalMicros, was: before.totalMicros, thresholds: after.thresholds, action: after.action });
     evaluateSpend(core);
     core.bus.publish();

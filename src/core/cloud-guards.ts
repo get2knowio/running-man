@@ -16,7 +16,7 @@ import { refreshInstallations } from "./installations";
 import { observeJobs } from "./job-observer";
 import { errorMessage } from "./log";
 import { poolFacts } from "./snapshot";
-import { evaluateSpend, heldByCounting, noteCountingWidened, readUsage } from "./spend";
+import { evaluateSpend, noteCountingWidened, readUsage, settleCountingWidened } from "./spend";
 import { listServed } from "../db/targets";
 
 /** A failed switch-back is tried again no sooner than this, doubling to the longest wait. */
@@ -67,14 +67,27 @@ async function switchBackIfDue(core: Core): Promise<void> {
   }
 }
 
-/** Thresholds are recorded as they are crossed; the action fires once per budget per period. */
+/**
+ * Thresholds are recorded as they are crossed; the action fires once per budget per period. A budget held because
+ * counting every repository is what reached it is passed over (`countingHolds`): any other budget that is due acts.
+ */
 async function budgetAction(core: Core): Promise<void> {
   const evaluation = evaluateSpend(core);
   const act = evaluation.act;
-  if (!act) return;
-  // Reached only because every repository began to be counted (an upgrade): that alone switches nothing this period.
-  // The warning stays, and says so; the operator decides.
-  if (heldByCounting(core, act.budget) !== null) return;
+  if (!act) {
+    core.cloud.budgetBlocked = null;
+    return;
+  }
+  // The switch is the first repository's variable. With no such repository connected there is nothing to delete and
+  // nobody to ask: it is said once, in the log, and not tried again on every tick. The warning on the page says the same.
+  if (!connectedRepo(core)) {
+    if (core.cloud.budgetBlocked !== act.budget) {
+      core.cloud.budgetBlocked = act.budget;
+      core.log.warn("cloud_budget_action_blocked", { budget: act.budget === "total" ? "total" : "destination", reason: "no_repository_connected" });
+    }
+    return;
+  }
+  core.cloud.budgetBlocked = null;
   const now = core.clock.now();
   if (now < core.cloud.budgetRetryAt) return;
   const outcome = await switchBackNow(core, "budget", act);
@@ -119,7 +132,19 @@ export async function cloudTick(core: Core): Promise<void> {
     ["switch_back", () => (connectedRepo(core) ? switchBackIfDue(core) : undefined)],
     ["observe", () => observeJobs(core)],
     ["usage", () => readUsage(core)],
-    ["budget", () => budgetAction(core)],
+    [
+      "budget",
+      () => {
+        // After the look, and before the budgets are compared: the record that every repository is counted waits for
+        // each one's first complete look. Not a step of its own: it asks nobody and waits for nothing.
+        try {
+          settleCountingWidened(core);
+        } catch (error) {
+          core.log.error("cloud_tick_failed", { step: "counting", error: errorMessage(error) });
+        }
+        return budgetAction(core);
+      },
+    ],
     // The availability heartbeat: last, with the pool as this tick left it.
     ["heartbeat", () => heartbeatTick(core, () => poolFacts(core))],
     ["maintain", () => maintain(core)],

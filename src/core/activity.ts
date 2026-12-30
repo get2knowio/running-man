@@ -15,7 +15,7 @@ import {
   type ParsedActivity,
   type Series,
 } from "../../shared/activity";
-import { addFleetState, addHostSample, addHostState, getHostFacts, listFleet, listPoints, pruneActivity, storeHostFacts, type PointRow } from "../db/activity";
+import { addFleetState, addHostSample, addHostState, getHostFacts, listFleet, listPoints, newestMeasuredPoint, pruneActivity, storeHostFacts, type PointRow } from "../db/activity";
 import { isInContact, listActiveHosts } from "../db/hosts";
 import { queuedJobs } from "../db/jobs";
 import { listActiveRunners } from "../db/runners";
@@ -32,6 +32,24 @@ const QUEUE_KNOWN_FOR_MS = 10 * 60_000;
 const SAMPLE_SPACING_MS = SAMPLE_EVERY_MS / 2;
 
 /**
+ * The finest point a sample belongs to. A worker takes one sample an interval, and the interval is as wide as a point;
+ * but the moment a sample is placed at is the poll's arrival less the age the worker gave, so it moves with every
+ * poll's time on the wire. Placed by that moment alone, samples near a point's edge fall two into one point and none
+ * into the next, and the line breaks though nothing was missed. So a sample that follows the host's last one by about
+ * a whole number of intervals goes as many points after the point that one went to — as long as it was taken no more
+ * than half a point outside it, so that the record never drifts from the time, and never into a point that has not begun.
+ */
+export function placeSample(at: number, before: { at: number; point: number } | null, now: number): number {
+  const width = TIERS[0]!.bucketMs;
+  const natural = bucketOf(at, width);
+  if (before === null) return natural;
+  const within = (moment: number, point: number) => moment >= point - width / 2 && moment < point + width * 1.5;
+  const steps = Math.round((at - before.at) / width);
+  const point = before.point + steps * width;
+  return steps >= 1 && within(before.at, before.point) && within(at, point) && point <= bucketOf(now, width) ? point : natural;
+}
+
+/**
  * Takes what a host measured of itself. Untrusted: it was parsed and clamped already, and here each sample is placed
  * by the server's clock, never the host's, and only after the newest one already taken from that host, so that a
  * report sent twice counts once and a host cannot write into what is already recorded. It says nothing of any other host.
@@ -43,10 +61,13 @@ export function recordActivityReport(core: Core, hostId: string, report: ParsedA
     // A newest sample later than now was placed by a clock that has since been set back. It is no bound on anything:
     // believed, it would silently drop this host's measurements until real time passed it.
     if (last !== null && last > now) last = null;
+    let point = last === null ? null : newestMeasuredPoint(core.db, hostId);
     for (const sample of report.samples) {
       const at = now - sample.agoMs;
       if (last !== null && at < last + SAMPLE_SPACING_MS) continue;
-      addHostSample(core.db, hostId, sample, at);
+      point = placeSample(at, last === null || point === null ? null : { at: last, point }, now);
+      // The coarser points are those the finest one lies in, so that every resolution tells of the same samples.
+      addHostSample(core.db, hostId, sample, point);
       last = at;
     }
     storeHostFacts(core.db, hostId, report, last, now);

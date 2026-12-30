@@ -51,22 +51,24 @@ describe("the switch-back time", () => {
     expect(eventTypes(h).slice(-2)).toEqual(["external_change", "auto_switch_back"]);
   });
 
-  test("a value that already means own runners when the time falls due is left exactly as it is", async () => {
-    for (const value of [JSON.stringify(OWN_LABELS), "  "]) {
-      // With a host paired: the labels mean own runners because its runners carry them.
-      const { h } = await on(undefined, true);
-      // Set outside since the last reading: the stored state still says the destination is on.
-      h.github.changeOutside(VARIABLE, value);
-      expect(await switchBackNow(h.core, "timer")).toBe("already_own");
-      expect(h.github.variable()).toBe(value);
-      expect(h.github.writes().filter((entry) => entry.method === "deleteVariable")).toEqual([]);
-      expect(currentState(h.core).kind).toBe("own");
-      expect(eventTypes(h)).not.toContain("auto_switch_back");
-      // And the time is cleared, as for any change to own runners.
-      expect(getCloudSettings(h.db).switchBackAt).toBeNull();
-      await run(h, 2 * HOUR);
-      expect(h.github.variable()).toBe(value);
-    }
+  // One value a test: each pairs a host of its own, and a tick with a host paired does the pool's work as well.
+  test.each([JSON.stringify(OWN_LABELS), "  "])("a value that already means own runners when the time falls due is left exactly as it is: %j", async (value) => {
+    // With a host paired: the labels mean own runners because its runners carry them.
+    const { h } = await on(undefined, true);
+    // Set outside since the last reading: the stored state still says the destination is on.
+    h.github.changeOutside(VARIABLE, value);
+    expect(await switchBackNow(h.core, "timer")).toBe("already_own");
+    expect(h.github.variable()).toBe(value);
+    expect(h.github.writes().filter((entry) => entry.method === "deleteVariable")).toEqual([]);
+    expect(currentState(h.core).kind).toBe("own");
+    expect(eventTypes(h)).not.toContain("auto_switch_back");
+    // And the time is cleared, as for any change to own runners.
+    expect(getCloudSettings(h.db).switchBackAt).toBeNull();
+    // Two hours on, well past the time that was set: a tick each minute, which is as often as the variable is read
+    // and takes in the minute the time would have fallen due. Twelve times as many ticks would show nothing more.
+    await run(h, 2 * HOUR, MIN);
+    expect(h.github.variable()).toBe(value);
+    expect(h.github.writes().filter((entry) => entry.method === "deleteVariable")).toEqual([]);
   });
 
   test("while GitHub cannot be reached it tries again no more often than every 15 s and no less often than every 60 s, and says since when it is overdue", async () => {
@@ -136,7 +138,7 @@ describe("the switch-back time", () => {
     expect(h.github.variable()).not.toBeNull();
   });
 
-  test("with no switch-back time, a warning appears once the state has lasted 24 hours, also for a value set outside", async () => {
+  test("with no switch-back time, a warning appears once the state has lasted 24 hours", async () => {
     const { h } = await on(null);
     await run(h, 23 * HOUR, MIN);
     expect(await codes(h)).not.toContain("on_without_switch_back");
@@ -145,7 +147,10 @@ describe("the switch-back time", () => {
     // Setting a time takes the warning away.
     expect((await h.operator("PUT", "/api/cloud/switch-back", { afterMinutes: 10 })).status).toBe(200);
     expect(await codes(h)).not.toContain("on_without_switch_back");
+  });
 
+  // A day of ticks of its own, so a test of its own.
+  test("the same warning appears for a value set outside", async () => {
     const other = await cloudHarness();
     other.github.changeOutside(VARIABLE, '["set","outside"]');
     await run(other, 25 * HOUR, MIN);
