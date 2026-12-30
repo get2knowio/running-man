@@ -22,7 +22,8 @@ import { listActiveRunners } from "../db/runners";
 import { getSettings } from "../db/settings";
 import { listServed } from "../db/targets";
 import type { Core } from "./context";
-import { WAITING_HORIZON_MS } from "./demand";
+import { askContext, askFor, WAITING_HORIZON_MS } from "./demand";
+import { asksForOwn } from "../../shared/cloud";
 import { hostWanted } from "./offerings";
 
 const PRUNE_EVERY_MS = 10 * 60_000;
@@ -84,12 +85,11 @@ export function waitingJobs(core: Core): number | null {
   if (served.length === 0) return null;
   const primary = getSettings(core.db).repo?.id ?? null;
   let waiting = 0;
+  const context = askContext(core);
   for (const repo of served) {
     const observedAt = repo.repoId === primary ? core.cloud.observedAt : (core.targets.observers.get(repo.repoId)?.observedAt ?? null);
     if (observedAt === null || now - observedAt > QUEUE_KNOWN_FOR_MS || repo.observerBehindSince !== null) return null;
-    waiting += queuedJobs(core.db, repo.repoId).filter(
-      (job) => now - job.createdAt <= WAITING_HORIZON_MS && job.labels.some((label) => label.toLowerCase() === "self-hosted")
-    ).length;
+    waiting += queuedJobs(core.db, repo.repoId).filter((job) => now - job.createdAt <= WAITING_HORIZON_MS && asksForOwn(askFor(job.labels, context))).length;
   }
   return waiting;
 }
