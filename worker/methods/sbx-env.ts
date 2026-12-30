@@ -203,9 +203,10 @@ export const makeArgs = (shape: SandboxShape, name: string, ws: string): string[
 
 /** A saved template of this worker's: `running-man-runner:<runner version>`; and the second image the tool keeps of it (reported). */
 export const templateName = (version: string): string => `running-man-runner:${version}`;
-export const templateKit = (version: string): string => `sandbox-kit-assembled:${version}`;
 const OUR_TEMPLATE = /^running-man-runner:\d{1,3}\.\d{1,4}\.\d{1,4}$/;
-const OUR_KIT = /^sandbox-kit-assembled:\d{1,3}\.\d{1,4}\.\d{1,4}$/;
+// The tag is of the tool's own choosing (reported: sixteen hex characters). WHICH such image is the worker's is
+// decided where the command is made (engine-cli.ts: the one this host saw its own save make, by id).
+const OUR_KIT = /^sandbox-kit-assembled:[A-Za-z0-9._-]{1,64}$/;
 
 export const execArgs = (name: string, which: ScriptName, args: readonly string[] = []): string[] => {
   const { shell, script: text, stdin } = SCRIPTS[which];

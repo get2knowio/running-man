@@ -126,7 +126,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
     return stored.state === "unreadable" ? { problem: stored.problem } : stored.config;
   };
   const tool = (set: SbxConfig): Sbx => createSbx(context.runner, { path: set.sbxPath, mark, root, template: set.template, ending: context.signal, log: context.log });
-  const keyOf = (set: SbxConfig) => JSON.stringify([set.sbxPath, set.template, set.templateRunner, set.runner, set.folder, set.cpus, set.memoryMb]);
+  const keyOf = (set: SbxConfig) => JSON.stringify([set.sbxPath, set.template, set.templateRunner, set.templateImage, set.runner, set.folder, set.cpus, set.memoryMb]);
   /** The last probe of these settings, if it is young enough to start a job on — by a clock that only goes forward. */
   const usable = (set: SbxConfig): Probed | "too_old" | null => {
     if (lastProbe === null || lastProbe.key !== keyOf(set)) return null;
