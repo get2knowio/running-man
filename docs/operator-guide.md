@@ -201,8 +201,8 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
-Coming to the first release that has a [runner image](./runner-image.md)
-from one that has not: no migration, and going back is starting the earlier
+Coming to 0.11.0, the first release that has a [runner image](./runner-image.md),
+from an earlier one: no migration, and going back is starting the earlier
 version on the same data. **The server's upgrade is what changes the image.**
 If no image was ever named in **Settings → Runner image**, every host moves
 from GitHub's runner image to Running Man's, which adds `python3-venv` and
