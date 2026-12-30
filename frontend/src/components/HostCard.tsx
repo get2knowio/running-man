@@ -45,6 +45,9 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
   const runners = snapshot.runners.filter((runner) => runner.hostId === host.id)
   const noun = hostNoun(host)
   const known = host.offerings.filter((offering) => offering.known)
+  /** The kinds whose runners carry the host's labels; an engine kind's do not (013). */
+  const labelled = known.filter((offering) => offering.engine === undefined)
+  const engines = known.length - labelled.length
   const enabled = known.some((offering) => offering.capacity?.enabled)
   // A silent host may be unpaired although it never confirmed its containers gone.
   const drainFirst = enabled || runners.some((runner) => runner.endedAt === null) || (runners.length > 0 && host.inContact)
@@ -210,9 +213,20 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
           {known.length > 1 && (
             <p className="offering-note" role="note" aria-label={`Kinds of runner on ${host.name}`}>
               {host.name} runs {known.length} kinds of runner, which share its maximum of {host.maximum.value}. Each has its own capacity, Drain and
-              Resume below; "Drain this host" drains them all. Every runner here carries the host's label{host.extraLabels.length > 0 ? 's' : ''}, whatever it
-              runs, so a job that names only <code>[self-hosted, {host.deploymentLabel}]</code> can be given to any kind: name the kind too, as
-              "This host only" shows for each.
+              Resume below; "Drain this host" drains them all.{' '}
+              {labelled.length > 1 && (
+                <>
+                  Every {engines > 0 ? 'runner that is not an engine runner' : 'runner here'} carries the host's label{host.extraLabels.length > 0 ? 's' : ''}, whatever it
+                  runs, so a job that names only <code>[self-hosted, {host.deploymentLabel}]</code> can be given to any {engines > 0 ? 'of those kinds' : 'kind'}: name the kind too, as
+                  "This host only" shows for each.{' '}
+                </>
+              )}
+              {engines > 0 && (
+                <>
+                  An engine runner carries none of the host's labels: a job that names <code>[self-hosted, {host.deploymentLabel}]</code> is
+                  never given one, and a job that asks for <code>linux-engine</code> is given nothing else.
+                </>
+              )}
             </p>
           )}
           {host.offerings.map((offering) => <OfferingRow key={offering.offering} host={host} offering={offering} />)}

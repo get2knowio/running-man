@@ -271,6 +271,17 @@ describe("a host that offers the engine kind", () => {
     }
   });
 
+  test("the machine's own last check stays its containers': the engine kind's check, made again while it is held, does not replace it", async () => {
+    const m = await mac(HELD);
+    await m.poll();
+    const { lastCheck } = await m.view();
+    expect(lastCheck).toMatchObject({ pass: true, reasons: [] });
+    expect(lastCheck!.imageId).toBe(nativeFacts(lastCheck!.imageRef).image.id);
+    // And the engine kind's own check is what holds that kind, shown with it.
+    expect(getHost(m.h.db, m.hostId)!.lastCheck!.offering).toBe(LINUX_ARM64_SBX);
+    expect((await m.engineOffering()).engine!.hold!.code).toBe("host_agent_forwarded");
+  });
+
   test("not yet measured is held as not measured; and the maximum of its own bounds what can be asked", async () => {
     const m = await mac({ kind: "engine", tool: "sbx 0.57.0" }, 0);
     await m.poll();

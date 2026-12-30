@@ -82,6 +82,14 @@ describe('an engine kind on a host (013)', () => {
     expect(engineRow()).toHaveTextContent("Outgoing: 1 connection to GitHub's log storage, 2 connections to other names were blocked in the last jobs. A job's log may be missing. On the host: running-man-worker engine blocked.")
   })
 
+  it('does not say that every runner of the host carries its label: an engine runner does not', () => {
+    show(mac(docker(), engine()))
+    const note = within(card('studio')).getByRole('note', { name: 'Kinds of runner on studio' })
+    expect(note).toHaveTextContent('studio runs 2 kinds of runner, which share its maximum of 2.')
+    expect(note).not.toHaveTextContent('Every runner')
+    expect(note).toHaveTextContent("An engine runner carries none of the host's labels: a job that names [self-hosted, rm-studio] is never given one, and a job that asks for linux-engine is given nothing else.")
+  })
+
   it('names both kinds in the host row', () => {
     show(mac(docker(), engine({ capacity: capacityView({ enabled: true, target: 1, localMax: 1, occupied: 1, status: 'busy', sentence: 'Busy — 1 of 1 running a job.', actual: { starting: 0, idle: 0, busy: 1 } }) })))
     expect(card('studio').querySelector('summary')).toHaveTextContent('Docker 1 · engine 1 of 2')

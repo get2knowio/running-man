@@ -111,7 +111,7 @@ export const FINDING_WORDS: Record<Finding, string> = { not_reached: "not reache
 
 /** Said wherever the local network's finding is shown for a method judged by data. It is never shown as kept apart. */
 export const LAN_NOT_MEASURED =
-  "Not measured: this method answers connections itself, and Running Man has nothing listening on your network. Reported once, by hand, in the proof.";
+  "Not measured: this method answers connections itself, and Running Man has nothing listening on your network.";
 
 // ── The measurements of an engine offering, as short text (data-model.md) ───────────────────
 
