@@ -26,7 +26,7 @@ chapter. An optional recipe for one hosting platform is in
 ## 2. Connect GitHub
 
 In the dashboard: **Settings → Create and install GitHub App**, install it on the
-private repository, and select that repository.
+private repository, then **Dashboard → Add repositories** and tick it.
 
 **If the repository belongs to an organization**, type the organization's name
 under **Owned by organization** before you click (from 0.6.1). The App is then
@@ -172,6 +172,23 @@ is active and stop the worker with Ctrl-C. After step 3, click **Start**.
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
+
+Coming to the release after 0.9.1 (the whole landscape on the home page): no
+migration, nothing on the worker interface, and going back is starting 0.9.1
+again on the same data. Reload the dashboard afterwards. **Nothing changes in
+what is served or where runners register; only the page does.** The dashboard
+no longer shows one repository's name in its header: it counts hosts, runners,
+and the repositories and accounts served, says in one strip what needs a look,
+lists every runner under its host with the repository it works for, and every
+account and repository with its waiting and running jobs. The word "primary"
+is gone. The one repository the cloud switch, the budgets, GitHub's billing
+figures and the heartbeat still act on is named where that matters ("The cloud
+switch is kept in …"), and **Settings → Primary repository** is now
+**Settings → Where the cloud switch is kept**: the same control, and a saved
+link to its old address still opens it. A first repository is added with
+**Add repositories** like any other. The cloud switch and Availability cards
+are under **Cost and cloud** on the same page, opened when something there
+needs a decision. See [several repositories](./several-repositories.md#the-dashboard-is-the-whole-landscape).
 
 Coming to 0.9.1 from 0.9.0: no migration, and going back is starting 0.9.0 again
 on the same data. Reload the dashboard afterwards. Three things change. The

@@ -26,10 +26,12 @@ describe('the dashboard of a pool', () => {
   it('with nothing registered, says so once and offers the pairing; no host, capacity or count is made up', async () => {
     await show(snapshot({ hosts: [], pool: { hosts: 0, hostCeiling: 16, runners: { wanted: 0, idle: 0, busy: 0 } } }))
     expect(screen.getByRole('heading', { name: 'Nothing has registered yet' })).toBeInTheDocument()
-    expect(rail()).toEqual(['0hosts', '0wanted', '0idle', '0busy'])
+    // 014: the header states the landscape; hosts and repositories are in its line, runners and waiting jobs in the rail.
+    expect(screen.getByText('0 hosts · 0 runners · no repository served')).toBeInTheDocument()
+    expect(rail()).toEqual(['0runners', '0busy', '0idle', '0jobs waiting'])
     expect(screen.queryByText(/^Capacity ·/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
-    expect(screen.getByText('No runner is occupying a slot.')).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: /^Runners on/ })).toBeNull()
   })
 
   it('with two hosts, shows each with its own capacity, the totals of the pool, and whose runner is whose', async () => {
@@ -47,8 +49,9 @@ describe('the dashboard of a pool', () => {
         ],
       })
     )
-    expect(screen.getByRole('heading', { name: '2 hosts registered' })).toBeInTheDocument()
-    expect(rail()).toEqual(['2hosts', '1wanted', '1idle', '1busy'])
+    expect(screen.getByRole('heading', { name: '2 runners on 2 hosts' })).toBeInTheDocument()
+    expect(screen.getByText('2 hosts · 2 runners · no repository served')).toBeInTheDocument()
+    expect(rail()).toEqual(['2runners', '1busy', '1idle', '0jobs waiting'])
     // One is drained while the other serves: each says its own state.
     const [first, second] = [screen.getByRole('heading', { name: 'Build Mac', level: 2 }).closest('section')!, screen.getByRole('heading', { name: 'rack-01', level: 2 }).closest('section')!]
     expect(within(first).getByRole('status')).toHaveTextContent('Ready — 1 idle.')
@@ -58,15 +61,16 @@ describe('the dashboard of a pool', () => {
     // Hosts come first, in the order they were paired; the runners name their host.
     const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)
     // The activity of the pool stands above them (0.9.0).
-    expect(headings.slice(0, 4)).toEqual(['Activity', '2 hosts registered', 'Build Mac', 'rack-01'])
-    const table = screen.getByRole('heading', { name: 'Runners' }).closest('section')!
-    expect(within(table).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[1]!.textContent)).toEqual(['Build Mac', 'rack-01'])
+    expect(headings.slice(0, 4)).toEqual(['Activity', '2 runners on 2 hosts', 'Build Mac', 'rack-01'])
+    // 014: each runner stands under its host instead of naming it in a table.
+    const under = (host: string) => within(screen.getByRole('list', { name: `Runners on ${host}` })).getAllByRole('link').map((link) => link.textContent)
+    expect([under('Build Mac'), under('rack-01')]).toEqual([['rm-build-mac-abc123'], ['rm-rack-01-zzz999']])
   })
 
   it('shows what the last revocation left, apart from the hosts that remain', async () => {
     await show(snapshot({ hosts: [linuxHost()], lastRevocation: { at: 0, hostName: 'Build Mac', withdrawn: 1, outstanding: [], hostSteps: ['running-man-worker cleanup'] } }))
     expect(screen.getByRole('heading', { name: 'Revoked: Build Mac' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '1 host registered' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '0 runners on 1 host' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Build Mac', level: 2 })).toBeNull()
   })
 })

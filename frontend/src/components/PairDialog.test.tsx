@@ -138,7 +138,7 @@ describe('pairing', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     act(() => apply(snapshot({ hosts: [hostView(), linuxHost()] })))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(screen.getByRole('heading', { name: '2 hosts registered' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '0 runners on 2 hosts' })).toBeInTheDocument()
   })
 
   describe('the setup command (009)', () => {

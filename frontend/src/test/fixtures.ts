@@ -2,7 +2,7 @@ import type { CloudSummary, CloudView, DestinationView, SpendView, DestinationSp
 import { PERMISSIONS_NEEDED, type PermissionComparison } from '../../../shared/cloud'
 import type { HeartbeatSetting, HeartbeatView } from '../../../shared/heartbeat'
 import type { Figure } from '../../../shared/spend'
-import type { CapacityView, HostView, OfferingView, RunnerView, Snapshot } from '../../../shared/snapshot'
+import type { CapacityView, HostView, LandscapeSender, LandscapeView, OfferingView, RunnerView, Snapshot } from '../../../shared/snapshot'
 import type { CloudApi, InstallationsView } from '../api/cloud'
 
 export function capacityView(overrides: Partial<CapacityView> = {}): CapacityView {
@@ -155,7 +155,7 @@ export const linuxHost = (overrides: Partial<HostView> & { capacity?: CapacityVi
 
 export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
   const hosts = overrides.hosts ?? [hostView()]
-  return {
+  const made: Snapshot = {
     operator: 'alice',
     github: { appCreated: true, connected: true, owner: 'octo', accessOk: true, missing: [], installations: { count: 1, approvalPending: false } },
     repo: { id: 1, fullName: 'octo/private-repo' },
@@ -170,6 +170,51 @@ export function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     lastRevocation: null,
     cloud: cloudSummary(),
     heartbeat: heartbeatView(),
+    ...overrides,
+  }
+  return { ...made, landscape: overrides.landscape ?? landscapeFor(made) }
+}
+
+/**
+ * The landscape as the server would state it for a snapshot of these fixtures: its accounts from the targets, a
+ * target's waiting jobs on its first repository, a busy runner under the repository of its job. A test that is
+ * about the landscape gives its own.
+ */
+export function landscapeFor(made: Snapshot, overrides: Partial<LandscapeView> = {}): LandscapeView {
+  const senders: LandscapeSender[] = []
+  for (const target of made.targets.filter((entry) => (entry.repositories?.length ?? 0) > 0)) {
+    const mine = made.runners.filter((runner) => runner.target?.id === target.id)
+    const sent = {
+      id: target.id,
+      group: target.group ? { name: target.group.name } : null,
+      runners: target.runners,
+      hosts: [...new Map(mine.map((runner) => [runner.hostId, { id: runner.hostId, name: runner.hostName }])).values()],
+      repositories: target.repositories.map((repo, index) => ({
+        id: repo.id, fullName: repo.fullName, waiting: index === 0 ? target.waiting : 0, oldestWaitingSince: null,
+        running: mine.filter((runner) => runner.state === 'busy' && runner.jobFrom?.repository === repo.fullName)
+          .map((runner) => ({ runnerId: runner.id, runnerName: runner.name, hostId: runner.hostId, hostName: runner.hostName, since: runner.stateChangedAt, url: runner.jobFrom?.url ?? null })),
+        servedToday: { jobs: 0, minutes: 0 }, noHostOffers: [], completeSince: null, behind: false, notLookedAt: null,
+      })),
+    }
+    const sender = senders.find((entry) => entry.account.toLowerCase() === target.account.toLowerCase())
+    if (sender) sender.targets.push(sent)
+    else senders.push({
+      account: target.account, accountType: target.accountType, via: target.kind === 'organization' ? 'runner_group' : 'each_repository', fallback: target.fallback,
+      app: { ref: target.appRef ?? 'app_1', slug: 'running-man-test', installedOn: target.through?.account ?? target.account }, targets: [sent],
+    })
+  }
+  const live = made.runners.filter((runner) => runner.endedAt === null)
+  const of = (...states: string[]) => live.filter((runner) => states.includes(runner.state)).length
+  const [busy, idle, starting] = [of('busy'), of('waiting'), of('requested', 'verifying', 'starting')]
+  const repositories = senders.flatMap((sender) => sender.targets.flatMap((target) => target.repositories))
+  return {
+    at: NOW,
+    totals: {
+      hosts: made.hosts.length, runners: live.length, busy, idle, starting,
+      other: live.length - busy - idle - starting, wanted: live.length, repositories: repositories.length, accounts: senders.length,
+      waiting: repositories.reduce((sum, repo) => sum + (repo.waiting ?? 0), 0),
+    },
+    attention: [], senders, nothingServed: [], actsOn: made.repo?.fullName ?? null,
     ...overrides,
   }
 }

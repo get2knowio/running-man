@@ -6,6 +6,7 @@ import {
   minutesAskedFor,
   minutesByWorkflow,
   notRoutedJobs,
+  ownRunnerSince,
   ownRunnerTotals,
   pruneJobs,
   queuedJobs,
@@ -101,6 +102,21 @@ describe("observed jobs", () => {
     expect(ownRunnerTotals(db, REPO, "2026-12")).toEqual({ jobs: 1, minutes: 5 });
     expect(getJob(db, 1)!.ownRunner).toBe("rnr_1");
     expect(getJob(db, 2)!.ownRunner).toBeNull();
+  });
+
+  test("served since a moment: jobs ended on own runners from then on, of this repository only", () => {
+    const db = openDatabase(":memory:");
+    const ended = (at: number) => ({ status: "completed" as const, conclusion: "success", runnerId: 9, runnerName: "rm-a", startedAt: at - 5 * MIN, completedAt: at });
+    upsertJob(db, REPO, job(1, ended(T0 - MIN)), T0, own, "rnr_1");
+    upsertJob(db, REPO, job(2, ended(T0)), T0, own, "rnr_1");
+    upsertJob(db, REPO, job(3, ended(T0 + MIN)), T0 + MIN, own, "rnr_2");
+    // Not on a runner of ours, still running, and another repository's: none of them is counted.
+    upsertJob(db, REPO, job(4, ended(T0 + MIN)), T0 + MIN, own, null);
+    upsertJob(db, REPO, job(5, { status: "in_progress", runnerId: 9, startedAt: T0 }), T0, own, "rnr_1");
+    upsertJob(db, 2, job(6, ended(T0 + MIN)), T0 + MIN, own, "rnr_1");
+    expect(ownRunnerSince(db, REPO, T0)).toEqual({ jobs: 2, minutes: 10 });
+    expect(ownRunnerSince(db, REPO, T0 + 2 * MIN)).toEqual({ jobs: 0, minutes: 0 });
+    expect(ownRunnerSince(db, 2, T0)).toEqual({ jobs: 1, minutes: 5 });
   });
 
   test("queued jobs are those with no runner, oldest first, of this repository only", () => {

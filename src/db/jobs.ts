@@ -261,6 +261,16 @@ export function ownRunnerTotals(db: Database, repoId: number, period: string): M
     .get(repoId, period)!;
 }
 
+/** Ended since a moment on a runner this server has a record of: what a repository was served today. */
+export function ownRunnerSince(db: Database, repoId: number, since: number): MinuteTotals {
+  return db
+    .query<MinuteTotals, [number, number]>(
+      `SELECT COUNT(*) AS jobs, COALESCE(SUM(minutes), 0) AS minutes FROM job_observations
+       WHERE repo_id = ? AND completed_at >= ? AND own_runner IS NOT NULL AND status = 'completed' AND minutes IS NOT NULL`
+    )
+    .get(repoId, since)!;
+}
+
 /**
  * The same, for each host: a job belongs to the host whose runner ran it, by the runner's
  * record and never by its labels (FR-040). A host that has since been revoked keeps its jobs.

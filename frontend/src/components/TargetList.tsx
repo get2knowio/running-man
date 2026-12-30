@@ -1,9 +1,11 @@
-import { Fragment, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import type { Snapshot, TargetView } from '../../../shared/snapshot'
+import type { LandscapeSender, LandscapeTarget, Snapshot, TargetView } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
+import { NOT_LOOKED_AT } from './cloudText'
 import { formatTime } from './format'
+import { ago, count, howReached, runnersText } from './landscapeText'
 import More from './More'
 import ServeDialog from './ServeDialog'
 
@@ -86,14 +88,81 @@ function GroupMove({ target, granted, sending, onMove }: { target: TargetView; /
   )
 }
 
-/** One account's runners: a row that says what is served there and whether it needs a look; opened, what may be done. */
-function TargetRow({ target, granted, onChoose, request }: { target: TargetView; granted: boolean; onChoose: () => void; request: typeof apiFetch }) {
-  const { apply } = useAppState()
+/** What marks a block and its runners for each other, and which blocks a chosen scope leaves. */
+export interface Linking {
+  /** The target whose runners are pointed at, or that is pointed at itself. */
+  marked?: string | null
+  onMark?: (targetId: string | null) => void
+  /** The targets to show; all of them when absent. */
+  only?: ReadonlySet<string> | null
+}
+
+/** The repositories of one target, each with what is waiting, running and served, as a table. */
+function Repositories({ target, sent, full, now }: { target: TargetView; sent: LandscapeTarget; full: boolean; now: number }) {
+  const group = target.kind === 'organization'
+  const runners = runnersText(sent.runners)
+  const where = sent.hosts.length > 0 ? ` on ${sent.hosts.map((host) => host.name).join(', ')}` : ''
+  return (
+    <>
+      {group && (
+        <p className="src-group">
+          The group’s runners, shared by its {count(sent.repositories.length, 'repository', 'repositories')}: <strong>{runners}</strong>{where}
+        </p>
+      )}
+      <table className="src-table" aria-label={`Repositories of ${target.account}`}>
+        <thead className="sr-only">
+          <tr><th scope="col">Repository</th><th scope="col">Waiting</th><th scope="col">Running</th><th scope="col">Served today</th><th scope="col">Runners now</th></tr>
+        </thead>
+        <tbody>
+          {sent.repositories.map((repo, index) => {
+            const notes = [
+              ...(repo.notLookedAt !== null ? [`Its jobs are not being looked at: ${NOT_LOOKED_AT[repo.notLookedAt]}. What is waiting there is not known.`] : []),
+              ...repo.noHostOffers.map((labels) => `A job waits for labels no host offers: ${labels.join(', ')}.`),
+              // A repository that is not looked at at all has said the stronger thing already.
+              ...(repo.behind && repo.notLookedAt === null ? ['Its jobs have not all been looked at lately: these figures may be short.'] : []),
+            ]
+            return (
+              <tr key={repo.id} className={repo.notLookedAt !== null ? 'src-row src-row-quiet' : 'src-row'}>
+                <th scope="row" className="mono" title={repo.fullName}>{full ? repo.fullName : repo.fullName.split('/')[1]}</th>
+                <td data-label="Waiting" className={repo.waiting ? 'src-waiting' : 'src-none'}>
+                  {repo.waiting === null ? 'not looked at' : repo.waiting === 0 ? 'none' : `${repo.waiting}${repo.oldestWaitingSince !== null ? ` · oldest ${ago(repo.oldestWaitingSince, now)}` : ''}`}
+                </td>
+                <td data-label="Running" className={repo.running.length ? undefined : 'src-none'}>
+                  {repo.running.length === 0 ? 'none' : repo.running.map((job) => `${ago(job.since, now)} on ${job.hostName}`).join(', ')}
+                </td>
+                <td data-label="Today" className={repo.servedToday.jobs ? undefined : 'src-none'}>
+                  {repo.servedToday.jobs === 0 ? 'none yet' : `${count(repo.servedToday.jobs, 'job')} · ${repo.servedToday.minutes} min`}
+                </td>
+                <td data-label="Runners" className={group ? 'src-none' : undefined}>{group ? 'the group’s' : `${runners}${where}`}</td>
+                {notes.length > 0 && (
+                  // The same reason for the next repository of a group is said once: "as above".
+                  <td className="src-note">{index > 0 && sent.repositories[index - 1]!.notLookedAt !== null && sent.repositories[index - 1]!.notLookedAt === repo.notLookedAt && notes.length === 1 ? 'Not looked at either, for the same reason.' : notes.join(' ')}</td>
+                )}
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </>
+  )
+}
+
+/**
+ * One place runners are registered for an account — its runner group, or one repository: a row that says whose it
+ * is, how it reaches the pool and whether it needs a look; beneath it, its repositories; opened, what may be done.
+ */
+function TargetRow({ target, sender, sent, full, granted, onChoose, request, linking }: {
+  target: TargetView; sender: LandscapeSender | null; sent: LandscapeTarget | null; full: boolean; granted: boolean; onChoose: () => void; request: typeof apiFetch; linking: Linking
+}) {
+  const { apply, snapshot } = useAppState()
   const [min, setMin] = useState(String(target.min))
   const [max, setMax] = useState(target.max === null ? '' : String(target.max))
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const organization = target.kind === 'organization'
+  // The one repository the cloud switch, the heartbeat and GitHub's billing figures still act on.
+  const actsOn = snapshot?.landscape?.actsOn ?? snapshot?.repo?.fullName ?? null
+  const kept = target.repositories.find((entry) => entry.fullName === actsOn) ?? null
 
   async function send(path: string, init: RequestInit) {
     setError(null)
@@ -115,37 +184,29 @@ function TargetRow({ target, granted, onChoose, request }: { target: TargetView;
     void put({ min: Number(min), max: max.trim() === '' ? null : Number(max) })
   }
 
-  const names = target.repositories.map((repository) => repository.fullName.split('/')[1])
   // Its owner is not the account its App is installed on, and that App cannot see it: giving the App access is not possible.
   const stranded = target.through !== null && target.through !== undefined && target.state === 'repo_unavailable'
   const repository = target.repositories[0]?.fullName ?? 'it'
   const leaving = target.state === 'removing'
+  const mark = (on: boolean) => linking.onMark?.(on ? target.id : null)
   return (
+    <div
+      id={`target-${target.id}`}
+      className={`src-block ${linking.marked === target.id ? 'is-marked' : ''}`}
+      onMouseEnter={() => mark(true)} onMouseLeave={() => mark(false)} onFocus={() => mark(true)} onBlur={() => mark(false)}
+    >
     <details className="host-card" open={target.attention || undefined}>
-      <summary className="target-row" aria-label={`${target.account}, ${target.label}`}>
+      <summary className="src-head" aria-label={`${target.account}, ${target.label}`}>
         <span className="host-caret" aria-hidden="true" />
         <h3 className="host-name">{target.account}</h3>
-        <span className="target-cell">{organization ? 'organization group' : 'repository'}</span>
-        <span className="target-repos mono" title={names.join(', ') || target.was?.repository}>
-          {target.repositories.length === 0 && target.was?.repository.split('/')[1]}
-          {/* The tag stands beside the repository it is about, not after the last one of a group. */}
-          {target.repositories.map((entry, index) => (
-            <Fragment key={entry.id}>
-              {index > 0 && ', '}
-              {entry.fullName.split('/')[1]}
-              {entry.primary && <span className="tag">primary</span>}
-            </Fragment>
-          ))}
-          {target.primary && !target.repositories.some((entry) => entry.primary) && <span className="tag">primary</span>}
+        <span className="src-how">
+          {howReached(target, sender)}
           {target.through && <span className="tag tag-plain target-through" title={target.through.line}>App on {target.through.account}</span>}
+          {target.repositories.length === 0 && target.was && <> · was <span className="mono">{target.was.repository}</span></>}
         </span>
-        <span className="target-cell">
-          {target.runners.idle} idle · {target.runners.busy} busy{target.runners.starting > 0 ? ` · ${target.runners.starting} starting` : ''}
-        </span>
-        <span className="target-cell">{target.min} / {target.max ?? 'none'}</span>
-        <span><span className={`status ${TONE[target.state] ?? 'status-danger'}`}>{target.label}</span></span>
-        <span className={`host-attention ${target.attention ? 'host-attention-danger' : ''}`}>
-          {target.attention ? 'needs a look' : target.waiting > 0 ? `${target.waiting} waiting` : ''}
+        <span className="src-state">
+          <span className={`status ${TONE[target.state] ?? 'status-danger'}`}>{target.label}</span>
+          {target.attention && <span className="host-attention host-attention-danger">needs a look</span>}
         </span>
       </summary>
       <div className="host-body">
@@ -155,8 +216,8 @@ function TargetRow({ target, granted, onChoose, request }: { target: TargetView;
             <p className="message message-warning message-flush" role="alert">{target.through!.line}</p>
             <p>
               An App installed on {target.through!.account} cannot be given access to a repository of {target.account}.{' '}
-              {target.primary
-                ? `To go on with ${target.through!.account}: add its repositories with Choose repositories, make one of them the primary repository in Settings, then untick ${repository} under Choose repositories.`
+              {kept
+                ? `To go on with ${target.through!.account}: add its repositories with Choose repositories, keep the cloud switch in one of them (Settings), then untick ${repository} under Choose repositories.`
                 : `To stop serving it, untick ${repository} under Choose repositories.`}
             </p>
           </>
@@ -183,13 +244,11 @@ function TargetRow({ target, granted, onChoose, request }: { target: TargetView;
           )}
           {/* A row on its way out is changed by nothing: the server refuses it, so nothing is offered. */}
           {!leaving && <button type="button" className="button button-secondary" disabled={sending} onClick={() => put({ paused: !target.paused })}>{target.paused ? 'Resume' : 'Pause'}</button>}
-          {/* Which repository is the primary one is chosen in Settings: said on its row always, since that is where it is looked for. */}
-          {target.primary && <Link to="/settings#primary-repository" className="button button-secondary">Change the primary repository</Link>}
         </div>
-        {target.primary && (
+        {kept && (
           <p className="note">
-            <span className="mono">{target.repositories.find((entry) => entry.primary)?.fullName}</span> is the primary repository: the cloud switch, the budgets, reported spend and the heartbeat act on it.
-            {organization ? ' Its runners are the group’s, like those of the other repositories here.' : ''} Choosing another one moves no runner.
+            The cloud switch is kept in <span className="mono">{kept.fullName}</span>, and the heartbeat and GitHub’s billing figures are its too{(snapshot?.landscape?.totals.repositories ?? 1) > 1 ? '; the other repositories are not covered yet' : ''}.{' '}
+            <Link to="/settings#switch-repository">Keep the switch elsewhere</Link>
           </p>
         )}
         {!leaving && <form className="target-limits" onSubmit={save} aria-label={`Minimum and maximum for ${target.account}`}>
@@ -204,7 +263,7 @@ function TargetRow({ target, granted, onChoose, request }: { target: TargetView;
               ? `Runners register with the organization, in the runner group ${target.group?.name ?? '(not created yet)'}, which only these repositories may use. Running Man reads the group back before every registration.`
               : 'Runners register with this one repository and can take only its jobs.'}
           </p>
-          <ul>{target.repositories.map((repository) => <li key={repository.id} className="mono">{repository.fullName}{repository.primary ? ' (primary)' : ''}</li>)}</ul>
+          <ul>{target.repositories.map((repository) => <li key={repository.id} className="mono">{repository.fullName}</li>)}</ul>
           {target.rate && target.rate.remaining !== null && (
             <p>GitHub requests left this hour for this installation: {target.rate.remaining}{target.rate.limit !== null ? ` of ${target.rate.limit}` : ''}.</p>
           )}
@@ -213,49 +272,82 @@ function TargetRow({ target, granted, onChoose, request }: { target: TargetView;
         </More>
       </div>
     </details>
+    {sent && sent.repositories.length > 0 && <Repositories target={target} sent={sent} full={full} now={snapshot?.landscape?.at ?? Date.now()} />}
+    </div>
   )
 }
 
-/** Every account that is served, one row each, and the way to serve another repository. */
-export default function TargetList({ request = apiFetch }: { request?: typeof apiFetch }) {
+/** Every account and repository that sends jobs to the pool, how each reaches it, and the way to serve another repository. */
+export default function TargetList({ request = apiFetch, ...linking }: { request?: typeof apiFetch } & Linking) {
   const { snapshot } = useAppState()
   const [choosing, setChoosing] = useState(false)
-  if (!snapshot || !snapshot.github.connected || !snapshot.repo) return null
+  if (!snapshot) return null
   const targets = snapshot.targets ?? []
   const notServed = snapshot.notServed ?? []
+  const senders = snapshot.landscape?.senders ?? []
   const repositories = targets.reduce((sum, target) => sum + target.repositories.length, 0)
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
   // Two repositories of one organization that are each served on their own are one account, not two; a row on its way out counts for none.
   const accounts = new Set(targets.filter((target) => target.repositories.length > 0).map((target) => target.account.toLowerCase())).size
   const granted = (target: TargetView) => targets.some((other) => same(other.account, target.account) && other.fallback === 'permission_missing')
+  const senderOf = (target: TargetView) => senders.find((sender) => sender.targets.some((entry) => entry.id === target.id)) ?? null
+  const shown = targets.filter((target) => !linking.only || linking.only.has(target.id))
+  const idle = snapshot.landscape?.nothingServed ?? []
+  const add = <button type="button" className={`button ${repositories === 0 ? 'button-primary' : 'button-secondary'}`} onClick={() => setChoosing(true)}>Add repositories</button>
 
   return (
     <section className="stack" aria-labelledby="targets-title">
       <div className="section-head">
         <h2 id="targets-title" className="section-heading">
-          {`Serving ${repositories} ${repositories === 1 ? 'repository' : 'repositories'} of ${accounts} ${accounts === 1 ? 'account' : 'accounts'}`}
+          {repositories === 0
+            ? 'No repository sends jobs here yet'
+            : accounts > 1
+              ? `${repositories} repositories of ${accounts} accounts send jobs here`
+              : `${count(repositories, 'repository sends', 'repositories send')} jobs here`}
         </h2>
-        <button type="button" className="button button-secondary" onClick={() => setChoosing(true)}>Add repositories</button>
+        {snapshot.github.connected && repositories > 0 && add}
       </div>
       {notServed.map((entry) => (
         <p key={entry.repoId} className="message message-warning message-flush" role="alert">
           <span className="mono">{entry.fullName}</span> {NOT_SERVED[entry.reason]}. It was stopped {formatTime(entry.at)}.
         </p>
       ))}
-      {targets.length > 0 && (
-        <div className="host-table target-table">
-          <div className="target-cols" aria-hidden="true">
-            <span />
-            <span>Account</span>
-            <span>Kind</span>
-            <span>Repositories</span>
-            <span>Runners</span>
-            <span>Min / max</span>
-            <span>State</span>
-            <span>Attention</span>
+      {repositories === 0 && (
+        <div className="card">
+          <div className="card-body card-body-top">
+            {snapshot.github.connected
+              ? <p>Add the private repositories whose jobs these runners should take. Each is served as soon as it is ticked.</p>
+              : <p>Create and install a GitHub App to let Running Man register runners. Repositories are added here afterwards.</p>}
           </div>
-          {targets.map((target) => <TargetRow key={`${target.id}:${target.min}:${target.max}`} target={target} granted={granted(target)} request={request} onChoose={() => setChoosing(true)} />)}
+          <div className="card-actions">
+            {snapshot.github.connected ? add : <Link to="/settings" className="button button-primary">Set up GitHub</Link>}
+          </div>
         </div>
+      )}
+      {shown.length > 0 && (
+        <div className="host-table src-list">
+          <div className="src-cols" aria-hidden="true">
+            <span>Repository</span>
+            <span>Waiting</span>
+            <span>Running</span>
+            <span>Served today</span>
+            <span>Runners now</span>
+          </div>
+          {shown.map((target) => {
+            const sender = senderOf(target)
+            return (
+              <TargetRow
+                key={`${target.id}:${target.min}:${target.max}`} target={target} sender={sender} sent={sender?.targets.find((entry) => entry.id === target.id) ?? null}
+                full={repositories === 1} granted={granted(target)} request={request} onChoose={() => setChoosing(true)} linking={linking}
+              />
+            )
+          })}
+        </div>
+      )}
+      {idle.length > 0 && (
+        <p className="note">
+          Connected, with nothing served: {idle.map((entry) => entry.account).join(', ')}.
+        </p>
       )}
       {choosing && <ServeDialog request={request} onClose={() => setChoosing(false)} />}
     </section>

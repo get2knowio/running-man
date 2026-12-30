@@ -236,7 +236,7 @@ describe('the GitHub App installations', () => {
       await show({ apps: two })
       const rows = within(screen.getByRole('list', { name: 'GitHub Apps' })).getAllByRole('listitem')
       expect(rows.map((row) => row.textContent)).toEqual([
-        expect.stringContaining('running-man-test · owned by octo · 1 installation · serves the primary repository'),
+        expect.stringContaining('running-man-test · owned by octo · 1 installation · serves the repository the cloud switch is kept in'),
         expect.stringContaining('running-man-acme · owned by acme · 0 installations · serves nothing'),
       ])
       expect(within(rows[1]!).getByRole('link', { name: 'Install on an account' })).toHaveAttribute('href', '/github-app/install?app=app_2')

@@ -50,22 +50,42 @@ const show = (targets: TargetView[], overrides: Partial<Snapshot> = {}, request 
   )
 
 const rows = () => [...document.querySelectorAll<HTMLElement>('details.host-card')]
+/** The repositories table of one account: each row's cells. */
+const lines = (account: string) =>
+  screen.getAllByRole('table', { name: `Repositories of ${account}` }).flatMap((table) => within(table).getAllByRole('row').slice(1).map((row) => [...row.children].map((cell) => cell.textContent)))
 
 describe('the accounts served', () => {
   it('is one compact row per account: kind, repositories, runners, minimum and maximum, state', () => {
     show([target(), acme({ max: 4, waiting: 3 })])
-    expect(screen.getByRole('heading', { name: 'Serving 3 repositories of 2 accounts' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '3 repositories of 2 accounts send jobs here' })).toBeInTheDocument()
     const [first, second] = rows().map((row) => row.querySelector('summary')!.textContent)
-    expect(first).toBe('octorepositoryprivate-repoprimary1 idle · 0 busy1 / noneServing')
-    expect(second).toBe('acmeorganization groupapi, web2 idle · 1 busy1 / 4Serving3 waiting')
+    // 014: the row says whose it is and how it reaches the pool; its repositories, with what waits and which runners serve them, are a table beneath it.
+    expect(first).toBe('octopersonal account · registered with the repository · App running-man-testServing')
+    expect(second).toBe('acmeorganization · runner group running-man-ab12 · App running-man-testServing')
+    expect(lines('octo')).toEqual([['private-repo', 'none', 'none', 'none yet', '1 idle']])
+    expect(lines('acme')).toEqual([['api', '3', 'none', 'none yet', 'the group’s'], ['web', 'none', 'none', 'none yet', 'the group’s']])
+    expect(screen.getByText(/The group’s runners, shared by its 2 repositories:/)).toHaveTextContent('The group’s runners, shared by its 2 repositories: 1 busy · 2 idle')
+    // Minimum and maximum are in the opened row.
+    const limits = (row: HTMLElement) => within(row).getAllByRole('textbox', { hidden: true }).map((input) => (input as HTMLInputElement).value)
+    expect(rows().map(limits)).toEqual([['1', ''], ['1', '4']])
     // Nothing is open, and nothing is said at length, while all is well.
     expect(rows().every((row) => !(row as HTMLDetailsElement).open)).toBe(true)
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('is absent until a repository is connected', () => {
-    const { container } = show([], { repo: null })
-    expect(container).toBeEmptyDOMElement()
+  // 014: the first repository is added here like any other, so the section is there before one is connected.
+  it('before any repository is served, says so and offers to add one; no table is made up', () => {
+    show([], { repo: null })
+    expect(screen.getByRole('heading', { name: 'No repository sends jobs here yet' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add repositories' })).toBeInTheDocument()
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(rows()).toHaveLength(0)
+  })
+
+  it('before GitHub is connected, leads to where it is set up instead', () => {
+    show([], { repo: null, github: { appCreated: false, connected: false, owner: null, accessOk: null, missing: [], installations: { count: 0, approvalPending: false } } })
+    expect(screen.getByRole('link', { name: 'Set up GitHub' })).toHaveAttribute('href', '/settings')
+    expect(screen.queryByRole('button', { name: 'Add repositories' })).toBeNull()
   })
 
   it.each([
@@ -91,7 +111,7 @@ describe('the accounts served', () => {
     expect(row.querySelector('summary')).toHaveTextContent('App cannot see it')
     expect(within(row).getByRole('alert')).toHaveTextContent('Its GitHub App cannot see this repository. Give the App access to it, or choose repositories it can reach.')
     expect(within(row).queryByText(/unreachable|waiting for GitHub/i)).toBeNull()
-    expect(within(row).getByRole('link', { name: 'Change the primary repository' })).toHaveAttribute('href', '/settings#primary-repository')
+    expect(within(row).getByRole('link', { name: 'Keep the switch elsewhere' })).toHaveAttribute('href', '/settings#switch-repository')
     fireEvent.click(within(row).getByRole('button', { name: 'Choose repositories' }))
     expect(await screen.findByRole('dialog', { name: 'Repositories to serve' })).toBeInTheDocument()
   })
@@ -108,19 +128,20 @@ describe('the accounts served', () => {
     it('is listed under its owner, says on the row which account the App is on, and does not suggest giving that App access', () => {
       show([stranded()], { repo: { id: 1, fullName: 'pat/tools' } })
       const row = rows()[0] as HTMLDetailsElement
-      expect(row.querySelector('summary')!.textContent).toBe('patrepositorytoolsprimaryApp on acme0 idle · 0 busy1 / noneApp cannot see itneeds a look')
+      expect(row.querySelector('summary')!.textContent).toBe('patregistered with the repositoryApp on acmeApp cannot see itneeds a look')
+      expect(lines('pat')).toEqual([['pat/tools', 'none', 'none', 'none yet', 'none']])
       expect(row.querySelector('summary .target-through')).toHaveAttribute('title', LINE)
       expect(within(row).getByRole('heading', { name: 'pat' })).toBeInTheDocument()
       expect(row.open).toBe(true)
       expect(within(row).getByRole('alert')).toHaveTextContent(LINE)
       expect(row).not.toHaveTextContent('Give the App access to it')
       expect(row).toHaveTextContent('An App installed on acme cannot be given access to a repository of pat.')
-      expect(row).toHaveTextContent('add its repositories with Choose repositories, make one of them the primary repository in Settings, then untick pat/tools under Choose repositories.')
+      expect(row).toHaveTextContent('add its repositories with Choose repositories, keep the cloud switch in one of them (Settings), then untick pat/tools under Choose repositories.')
       expect(within(row).getByRole('button', { name: 'Choose repositories' })).toBeInTheDocument()
-      expect(within(row).getByRole('link', { name: 'Change the primary repository' })).toHaveAttribute('href', '/settings#primary-repository')
+      expect(within(row).getByRole('link', { name: 'Keep the switch elsewhere' })).toHaveAttribute('href', '/settings#switch-repository')
     })
 
-    it('once another repository is the primary one, the way out is to untick it: it is listed although its App cannot see it', async () => {
+    it('once the cloud switch is kept in another repository, the way out is to untick it: it is listed although its App cannot see it', async () => {
       const after = snapshot({ targets: [acme({ primary: true })] })
       const fake = server({
         'GET /api/github/repos': [
@@ -133,7 +154,7 @@ describe('the accounts served', () => {
       show([stranded({ primary: false, repositories: [{ id: 1, fullName: 'pat/tools', primary: false }] }), acme({ primary: true, repositories: [{ id: 21, fullName: 'acme/api', primary: true }] })], {}, fake.request)
       const row = rows()[0]!
       expect(row).toHaveTextContent('To stop serving it, untick pat/tools under Choose repositories.')
-      expect(within(row).queryByRole('link', { name: 'Change the primary repository' })).toBeNull()
+      expect(within(row).queryByRole('link', { name: 'Keep the switch elsewhere' })).toBeNull()
       fireEvent.click(within(row).getByRole('button', { name: 'Choose repositories' }))
       const dialog = await screen.findByRole('dialog', { name: 'Repositories to serve' })
       const old = (await within(dialog).findByRole('checkbox', { name: /pat\/tools/ })) as HTMLInputElement
@@ -146,10 +167,10 @@ describe('the accounts served', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Save: stop 1' }))
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
       expect(fake.calls.at(-1)).toEqual({ path: '/api/served-repositories', method: 'PUT', body: { add: [], remove: [1] } })
-      expect(screen.getByRole('heading', { name: 'Serving 2 repositories of 1 account' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: '2 repositories send jobs here' })).toBeInTheDocument()
     })
 
-    it('while it is still the primary one it cannot be unticked, and the dialog says where that is changed', async () => {
+    it('while the cloud switch is still kept in it, it cannot be unticked, and the dialog says where that is changed', async () => {
       const fake = server({
         'GET /api/github/repos': [
           { id: 21, fullName: 'acme/api', installationId: 7, account: 'acme' },
@@ -160,7 +181,7 @@ describe('the accounts served', () => {
       const dialog = await screen.findByRole('dialog')
       const old = await within(dialog).findByRole('checkbox', { name: /pat\/tools/ })
       expect(old).toBeDisabled()
-      expect(old.closest('label')).toHaveTextContent('primary: changed in Settings')
+      expect(old.closest('label')).toHaveTextContent('the cloud switch is kept here: stop serving it last, or keep the switch elsewhere in Settings')
       expect(old.closest('label')).toHaveTextContent('reached through an App installed on acme, which cannot see it')
     })
 
@@ -220,7 +241,7 @@ describe('adding a repository', () => {
     { id: 31, fullName: 'alice/dotfiles', installationId: 30, account: 'alice' },
   ]
 
-  it('takes three clicks: open, tick, save; what is served already is ticked, and the primary one is not removed here', async () => {
+  it('takes three clicks: open, tick, save; what is served already is ticked, and the one the cloud switch is kept in is not removed here', async () => {
     const after = snapshot({ targets: [target(), acme()] })
     const fake = server({ 'GET /api/github/repos': repos, 'PUT /api/served-repositories': { added: [], snapshot: after } })
     show([target(), acme({ repositories: [{ id: 21, fullName: 'acme/api', primary: false }] })], {}, fake.request)
@@ -236,7 +257,7 @@ describe('adding a repository', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save: serve 1 more' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(fake.calls.at(-1)).toEqual({ path: '/api/served-repositories', method: 'PUT', body: { add: [{ installationId: 20, repoId: 22 }], remove: [] } })
-    expect(screen.getByRole('heading', { name: 'Serving 3 repositories of 2 accounts' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '3 repositories of 2 accounts send jobs here' })).toBeInTheDocument()
   })
 
   it('unticking says what stopping means before it is saved, and a refusal keeps the dialog open with the reason', async () => {
@@ -286,22 +307,24 @@ describe('the primary repository and the runner group of its organization', () =
     target({ id: 'tgt_2', accountType: 'Organization', primary: false, repositories: [{ id: 3, fullName: 'octo/second', primary: false }], fallback: 'permission_missing', ...overrides })
   const both = ['octo/private-repo', 'octo/second']
 
-  it('says on the primary repository\'s row, whatever its state, where the primary repository is changed; no other row does', () => {
+  it('says on the row of the repository the cloud switch is kept in, whatever its state, where that is changed; no other row does', () => {
     show([target(), acme()])
     const [primary, other] = rows()
-    expect(within(primary!).getByRole('link', { name: 'Change the primary repository' })).toHaveAttribute('href', '/settings#primary-repository')
-    expect(primary).toHaveTextContent('octo/private-repo is the primary repository: the cloud switch, the budgets, reported spend and the heartbeat act on it. Choosing another one moves no runner.')
-    expect(within(other!).queryByRole('link', { name: 'Change the primary repository' })).toBeNull()
-    expect(other).not.toHaveTextContent('is the primary repository')
+    expect(within(primary!).getByRole('link', { name: 'Keep the switch elsewhere' })).toHaveAttribute('href', '/settings#switch-repository')
+    expect(primary).toHaveTextContent('The cloud switch is kept in octo/private-repo, and the heartbeat and GitHub’s billing figures are its too; the other repositories are not covered yet.')
+    expect(primary).not.toHaveTextContent(/primary/i)
+    expect(within(other!).queryByRole('link', { name: 'Keep the switch elsewhere' })).toBeNull()
+    expect(other).not.toHaveTextContent('The cloud switch is kept in')
   })
 
-  it('a group that holds the primary repository names it, and says its runners are the group\'s', () => {
+  it('a group that holds the repository the cloud switch is kept in names it, and says its runners are the group\'s', () => {
     show([acme({ account: 'octo', primary: true, repositories: [{ id: 1, fullName: 'octo/private-repo', primary: true }, { id: 3, fullName: 'octo/second', primary: false }] })])
     const row = rows()[0]!
-    expect(row.querySelector('summary')).toHaveTextContent('octoorganization groupprivate-repoprimary, second')
-    expect(within(row).getByRole('link', { name: 'Change the primary repository' })).toHaveAttribute('href', '/settings#primary-repository')
-    expect(row).toHaveTextContent('octo/private-repo is the primary repository')
-    expect(row).toHaveTextContent('Its runners are the group’s, like those of the other repositories here.')
+    expect(row.querySelector('summary')).toHaveTextContent('octoorganization · runner group running-man-ab12')
+    expect(lines('octo').map((line) => [line[0], line[4]])).toEqual([['private-repo', 'the group’s'], ['second', 'the group’s']])
+    expect(within(row).getByRole('link', { name: 'Keep the switch elsewhere' })).toHaveAttribute('href', '/settings#switch-repository')
+    expect(row).toHaveTextContent('The cloud switch is kept in octo/private-repo')
+    expect(screen.getByText(/The group’s runners, shared by its 2 repositories:/)).toBeInTheDocument()
   })
 
   it('choosing a further repository of the organization says, before saving, that the one served on its own joins the group with it', async () => {
@@ -322,7 +345,7 @@ describe('the primary repository and the runner group of its organization', () =
     fireEvent.click(await within(dialog).findByRole('checkbox', { name: /acme\/api/ }))
     expect(dialog).not.toHaveTextContent('runner group')
     fireEvent.click(within(dialog).getByRole('checkbox', { name: /octo\/second/ }))
-    expect(dialog).toHaveTextContent('octo: octo/private-repo is served on its own now. If GitHub lets the App create a runner group there, it joins the organization’s runner group together with what you add, the primary repository like any other')
+    expect(dialog).toHaveTextContent('octo: octo/private-repo is served on its own now. If GitHub lets the App create a runner group there, it joins the organization’s runner group together with what you add: idle runners registered for that repository alone')
     expect(dialog).toHaveTextContent('idle runners registered for that repository alone are exchanged for runners of the group, and a running job finishes first.')
     expect(dialog).toHaveTextContent('If GitHub does not, each repository is served on its own and its row says why.')
   })
@@ -347,7 +370,8 @@ describe('the primary repository and the runner group of its organization', () =
     const fake = server({ 'POST /api/targets/tgt_2/group/move': { moved: [], snapshot: after } })
     show([octo({ groupMove: move }), second({ groupMove: move })], {}, fake.request)
     // Two repositories of one organization are one account.
-    expect(screen.getByRole('heading', { name: 'Serving 2 repositories of 1 account' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '2 repositories send jobs here' })).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['octo', 'octo'])
     // Both rows say it, the primary repository's too, though the reason was written on the other.
     for (const each of rows()) {
       expect(each).not.toHaveTextContent('lacks the organization permission')
@@ -366,7 +390,7 @@ describe('the primary repository and the runner group of its organization', () =
     await waitFor(() => expect(fake.calls).toEqual([{ path: '/api/targets/tgt_2/group/move', method: 'POST', body: undefined }]))
     // What the server answered is shown: one row, the group.
     await waitFor(() => expect(rows()).toHaveLength(1))
-    expect(rows()[0]!.querySelector('summary')).toHaveTextContent('organization group')
+    expect(rows()[0]!.querySelector('summary')).toHaveTextContent('organization · runner group running-man-ab12')
   })
 
   it('Cancel moves nothing', () => {
@@ -408,9 +432,9 @@ describe('the primary repository and the runner group of its organization', () =
       acme({ account: 'octo' }),
     ])
     const row = rows()[0]!
-    expect(row.querySelector('summary')).toHaveTextContent('octorepositoryprivate-repo')
+    expect(row.querySelector('summary')).toHaveTextContent('octoorganization · this repository on its own · was octo/private-repo')
     expect(row).toHaveTextContent('Its repository is served from the organization\'s runner group now.')
-    expect(within(row).queryByRole('link', { name: 'Change the primary repository' })).toBeNull()
+    expect(within(row).queryByRole('link', { name: 'Keep the switch elsewhere' })).toBeNull()
     // Nothing about a row on its way out can be changed, so nothing is offered on it.
     expect(within(row).queryByRole('button', { name: /Pause|Resume|Save/ })).toBeNull()
     expect(within(rows()[1]!).getByRole('button', { name: 'Pause' })).toBeInTheDocument()
