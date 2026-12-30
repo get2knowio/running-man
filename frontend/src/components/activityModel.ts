@@ -40,6 +40,9 @@ export const meanOf = (series: Series): number | null => {
   for (const v of series) if (v !== null) { total += v; count++ }
   return count ? total / count : null
 }
+/** Where the newest recorded value of a series is; -1 when nothing is recorded. */
+export const newest = (series: Series): number => series.findLastIndex((value) => value !== null)
+
 /** A count as it stands now: a whole number of runners or jobs. */
 export const nowCount = (series: Series): number | null => {
   const v = last(series)
@@ -312,7 +315,8 @@ export interface Tip {
   /** Whose runners the first line counts, under a selection. */
   scope: string | null
   runners: { busy: string; starting: string; idle: string; slots: number } | null
-  waiting: { now: string; most: string | null; allHosts: boolean } | null
+  /** `atLeast`: the newest count, when the server says it is a lower bound. */
+  waiting: { now: string; most: string | null; allHosts: boolean; atLeast: boolean } | null
   heading: string
   rows: TipRow[]
   more: number
@@ -355,7 +359,7 @@ export function tipOf(view: ActivityView, hosts: ActivityHostView[], selection: 
     point: WINDOW_TEXT[view.window].point,
     scope: selection === null ? null : mode === 'one' ? hosts[0]!.name : `${hosts.length} hosts`,
     runners: at(a.run.busy) === null ? null : { busy: num(at(a.run.busy)), starting: num(at(a.run.starting)), idle: num(at(a.run.idle)), slots: a.run.slots },
-    waiting: waiting === null ? null : { now: num(waiting), most: peaks ? num(at(view.fleet.waitingPeak)) : null, allHosts: selection !== null },
+    waiting: waiting === null ? null : { now: num(waiting), most: peaks ? num(at(view.fleet.waitingPeak)) : null, allHosts: selection !== null, atLeast: view.waitingAtLeast && i === newest(view.fleet.waiting) },
     heading: mode === 'band' && shown.length > 1 ? 'Host, busiest first' : 'Host',
     rows: shown,
     more,
@@ -368,7 +372,7 @@ export function liveText(view: ActivityView, hosts: ActivityHostView[], i: numbe
   const hot = a.cpu.hot[i] ?? null
   const waiting = view.fleet.waiting[i] ?? null
   return (
-    `${whenText(view, i)}: ${num(a.run.busy[i] ?? null)} of ${a.run.slots} runners busy, ${waiting === null ? 'jobs waiting not known' : `${num(waiting)} jobs waiting`}` +
+    `${whenText(view, i)}: ${num(a.run.busy[i] ?? null)} of ${a.run.slots} runners busy, ${waiting === null ? 'jobs waiting not known' : `${view.waitingAtLeast && i === newest(view.fleet.waiting) ? 'at least ' : ''}${num(waiting)} jobs waiting`}` +
     (hot ? `; highest CPU ${pct(a.cpu.max[i] ?? null)} on ${hot}.` : '.')
   )
 }

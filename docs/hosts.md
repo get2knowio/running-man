@@ -191,7 +191,8 @@ served as described is shown against stand-ins only (checks A-20 to A-23 of the
 [acceptance report](../specs/008-runner-host-pool/evidence/acceptance-report-a.md)).
 
 **When no host offers what a job names**, the job waits in GitHub's queue.
-The dashboard lists it under jobs waiting, marked **No host offers this**.
+The dashboard lists it under jobs waiting, as asked for something no host
+offers, with **No host offers this: what it means** below the list.
 Running Man cannot serve it and cannot move it; change the workflow, or pair a
 host that offers it.
 
