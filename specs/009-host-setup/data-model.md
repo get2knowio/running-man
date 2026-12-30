@@ -82,8 +82,27 @@ Additive only. No row is changed; no host is held, started or stopped by the mig
 | `state_at` | INTEGER NOT NULL | when the state last changed |
 | `finished_at` | INTEGER, null | |
 | `dismissed_at` | INTEGER, null | the outcome no longer shown on the card |
+| `origin` | TEXT NOT NULL DEFAULT `dashboard` | `dashboard`, or `host` for the host's own `update --drain` (issue #119) |
+| `drain_at` | INTEGER, null | when the host began to be drained for this update: the drain is this row, never a `capacity` row |
+| `restored_at` | INTEGER, null | when the host was seen with a runner again, or to want none, or an operator said to go on |
+| `released_by` | TEXT, null | the operator who said to go on |
 
-Index: `(host_id, requested_at)`. A partial unique index on `host_id` where `state IN ('requested','preparing','waiting','applying','not_returned')`: **one update in flight per host**.
+Index: `(host_id, requested_at)`. A partial unique index on `host_id` where `state IN ('requested','preparing','waiting','applying','not_returned')`: **one update in flight per host**. A unique index over the rows where `drain_at IS NOT NULL AND restored_at IS NULL`: **one host drained for an update at a time**.
+
+#### Draining for the update, and restoring (issue #119)
+
+| What the operator sees | Stored as | Entered when | Capacity |
+| --- | --- | --- | --- |
+| asked | `requested` | an operator confirms, or the host's `update --drain` is accepted | untouched |
+| fetching, verifying (staging) | `preparing` | `prepare` was delivered | untouched: nothing is given up before the version is verified and tried |
+| waits its turn | `waiting`, `hold`, `drain_at` null | `prepared`, and another host has the turn | untouched; the host serves |
+| draining for an update | `waiting`, `hold`, `drain_at` set | `prepared`, and the turn is free | the plan leaves room for none of the host's runners, of any kind: idle ones are withdrawn by the retire path, a runner with a job is told nothing |
+| restarting (switching, confirming) | `applying` | a poll reports no runner and the server knows of none | held |
+| did not come back | `not_returned` | 15 minutes after `apply` | held until it is heard of or an operator stops waiting |
+| resuming (restoring) | ended, `restored_at` null | it ended after a drain | released at once: `capacity` was never written, so what is served is what the operator has now. The turn is kept until the host has a runner that is idle or busy, or wants none, or is gone, or an operator says to go on |
+| done / failed / put back / cancelled | `done` / `failed` / `rolled_back` / `cancelled` | | as the operator has it |
+
+`waiting` also ends as `cancelled` (`contact_lost`) when the host has been out of contact for 15 minutes. There is no limit on waiting for jobs.
 
 ### `update_runs` (new)
 
@@ -108,7 +127,7 @@ queued ─(its turn)─▶ requested ─(prepare delivered)─▶ preparing ─(
                                                          └─(cancel)─▶ cancelled
 ```
 
-- **Held** = `state IN ('waiting','applying','not_returned')`. Only then does the launch gate close for that host with the reason `updating`, and are its idle runners withdrawn. `capacity` rows are **not** written: the operator's desired state is untouched (FR-066).
+- **Held** = `applying`, `not_returned`, or `waiting` with `hold` and `drain_at` set (as built; pencilled as `state IN ('waiting','applying','not_returned')`). Only then does the launch gate close for that host with the reason `updating`, and are its idle runners withdrawn. `capacity` rows are **not** written: the operator's desired state is untouched (FR-066).
 - A worker version reported in a poll that equals `target_version` while `applying` or `not_returned` is treated as `confirmed` if the event itself was lost.
 - `skipped` codes: `worker_too_old`, `layout_not_managed`, `service_not_managed`, `program_not_writable`, `out_of_contact`, `already_current`, `built_in`.
 

@@ -100,7 +100,7 @@ Owner decision, 2026-12-27. An implementation's `setup` and `pair` take the pair
 | U2 | `fetch` | As `S3`, the asset chosen by measuring again (§9), into `versions/<target>.staging/` | as `S3`, and `no_space` |
 | U3 | `verify` | As `S4`: the worker against `SHA256SUMS`, **and** against the expected checksum where one was given (by the server, or by hand) | as `S4` |
 | U4 | `selftest` | The running worker runs the staged one: it starts; it is the target version; it reads the pairing and the credential; the server accepts it (`GET /worker/v1/hello`) | `not_runnable`, `wrong_version`, `credential_unreadable`, `refused_by_server`, `server_unreachable` |
-| U5 | `quiesce` | The host holds no runner. From the dashboard the server arranges it and tells the host when; locally the step refuses unless told to wait | `busy` |
+| U5 | `quiesce` | The host holds no runner. From the dashboard the server arranges it and tells the host when; locally the step refuses unless told to wait, or with `--drain` hands the rest to the server (`not_applicable`) | `busy`, `drain_unsupported`, `drain_refused` |
 | U6 | `switch` | Records the update; `versions/<target>` in place; `current` repointed | — |
 | U7 | `restart` | The service is restarted on `current` | — |
 | U8 | `confirm` | The new worker's first accepted poll: the update is confirmed; `known-good` repointed; all but two versions removed; the server told | — |
@@ -162,6 +162,8 @@ Identifiers are stable; sentences are the product's wording and live in `shared/
 | `account_exists` | "An account named <name> exists and was not created by setup. Choose another with `--account <name>`." |
 | `engine_group_missing` | "There is no `docker` group, or the engine's socket is not its (<measured>). Setup does not change the engine's configuration." |
 | `busy` | "A runner is busy on this host (<job>). Drain the host first, or wait." |
+| `drain_unsupported` | "This server is older and cannot drain a host for an update. Nothing was changed. Without `--drain`, `update --wait` switches when the host holds no runner: drain it in the dashboard first and resume it afterwards." |
+| `drain_refused` | "The server did not take the update: <message> Nothing was changed." |
 | `cannot_sign` | "macOS will not run the worker and it could not be signed here: <message>." |
 | `engine_denied` | "The account <name> cannot use the container engine: <message>." |
 | `engine_remote`, `engine_not_native`, `nothing_offered` | the sentences of `check` in 0.6.0, unchanged |

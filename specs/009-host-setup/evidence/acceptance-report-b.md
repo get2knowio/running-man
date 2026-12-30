@@ -38,10 +38,18 @@ Job links are written as `<owner>/<repo>/actions/runs/<id>`. Procedures: [quicks
 | B-12 | A host that does not come back | Shown as not returned from its update after 15 minutes, with what to look at | | | Finding | **LIVE VALIDATION PENDING** | FR-070 |
 | B-13 | Upgrading the server to 0.9.0 | No host changes version, is held, started or stopped; nothing is written to GitHub | | | Required | **LIVE VALIDATION PENDING** | FR-078 |
 | B-14 | Evidence | Saved redacted; the scan reports zero findings | | | Required | **LIVE VALIDATION PENDING** | US10.7, FR-079 |
+| B-15 | Drain, update and resume on a host that keeps runners ready | Nothing is withdrawn until the version is verified; idle runners are then withdrawn, the job finishes with its own result, the host switches, and afterwards has exactly the runners it had, per kind; the capacity setting was never changed | | | Required | **LIVE VALIDATION PENDING** | issue #119 |
+| B-16 | A host drained by the operator before the update | Updated, and still drained afterwards; nothing was started on it | | | Required | **LIVE VALIDATION PENDING** | issue #119 |
+| B-17 | Cancel while it is drained and a job runs | Runners are back at once; the job is unaffected; the staged files are gone | | | Required | **LIVE VALIDATION PENDING** | issue #119 |
+| B-18 | The server restarted while a host is drained for an update, and while it switches | The card shows the same state after the restart; the update ends as it would have | | | Required | **LIVE VALIDATION PENDING** | issue #119 |
+| B-19 | A host unplugged from the network while it is drained | Said on the card and on the home page with the time it will be cancelled; cancelled after 15 minutes; served as before when it returns | | | Required | **LIVE VALIDATION PENDING** | issue #119 |
+| B-20 | Two hosts asked one after the other, and "update all" | Never two drained at once; the second begins when the first has a runner again | | | Required | **LIVE VALIDATION PENDING** | issue #119 |
+| B-21 | `running-man-worker update --drain --wait` on a serving host, Linux and Mac | The same states on the card, marked as asked on the machine; the command ends 0 when the host is on the new version | | | Required | **LIVE VALIDATION PENDING** | issue #119 |
+| B-22 | `update --drain` against a server of an earlier release; a host with containers and engine runners | Refused as "server is older", nothing changed. Both kinds drained; a sandbox still present is waited for. Record what happened | | | Finding | **LIVE VALIDATION PENDING** | issue #119 |
 
 ## 3. Simulated checks
 
-None yet: the increment is not implemented. When it is, this section lists, per requirement, the suite that covers it (see [quickstart.md](../quickstart.md) section A), and says again that no simulated row stands in for a live one.
+None is recorded here as a result. The automated suites that exercise the increment against stand-ins are `tests/integration/update.test.ts`, `tests/integration/update-drain.test.ts` (issue #119: every state and every interruption), `worker/lifecycle/remote.test.ts`, `worker/lifecycle/update.test.ts` and `frontend/src/components/WorkerUpdate.test.tsx`. No simulated row stands in for a live one.
 
 ## 4. Findings and corrections
 

@@ -89,6 +89,7 @@ It works once and expires after ten minutes.
 
 ```sh
 sudo -u running-man running-man-worker update            # to your server's version
+sudo -u running-man running-man-worker update --drain    # the same, and the server drains and resumes the host
 sudo -u running-man running-man-worker update status
 sudo -u running-man running-man-worker update rollback
 ```
@@ -102,7 +103,20 @@ kept: if the new worker does not start three times, or is not accepted by the se
 minutes of its start, the previous one is put back by itself. `--to <x.y.z> [--sha256 <hex>]` names
 a version by hand. The server never sends the worker or an address to fetch it from.
 
-**From the dashboard** (the release after 0.9.0): the same update, begun with the **Update** button
+**On a host that is serving, add `--drain`** (the next release). Without it nothing has changed:
+`update` refuses while the host holds a runner, and `update --wait` waits until it holds none at
+all, idle ones included. An idle runner is replaced as soon as it is withdrawn, so on a serving
+host that moment does not come unless you drain the host in the dashboard first and resume it
+afterwards. With `--drain` the command fetches, verifies and tries the version as always, and then
+asks **your server** to do the rest, exactly as **Update** in the dashboard does: the server stops
+giving the host new runners and withdraws idle ones, a job in progress finishes and is never ended,
+the service switches when the host holds none, and the server serves the host again as before. The
+command itself changes nothing on the machine and gives up no runner on its own authority; the
+update shows on the host's card, where it can be cancelled. `--drain --wait` stays until it has
+ended and says what it waits for. It works for your server's own version only (leave `--to` out),
+and it needs a server that can do it: an older server is said to be that, and nothing is changed.
+
+**From the dashboard** (the next release): the same update, begun with the **Update** button
 on the host instead of on the machine: [Hosts](./hosts.md#update-a-hosts-worker-from-the-dashboard).
 The worker does the same steps as the same unprivileged user. It then fetches only from this
 project's GitHub release: an update the server asked for does not read `RUNNING_MAN_RELEASE_BASE`,
@@ -406,7 +420,7 @@ CPU, has no AVX2: use the [baseline build](#1-get-the-worker).
 | --- | --- |
 | `running-man-worker check [--image <ref>] [--json]` | Measures the machine and says what it offers |
 | `running-man-worker setup` | Installs, pairs and starts the service; run again, repairs ([the short way](#the-short-way-one-command-from-080)) |
-| `running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--wait]` · `update status` · `update rollback` | Moves a managed host to a published version, verified; says what happened; goes back |
+| `running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--wait] [--drain]` · `update status` · `update rollback` | Moves a managed host to a published version, verified (`--drain`: asks the server to drain the host for it and resume it); says what happened; goes back |
 | `running-man-worker remove [--now] [--keep-images]` | Drains, unpairs and removes what setup made |
 | `sudo running-man-worker service install\|uninstall\|start\|stop\|status\|logs` | The `systemd` service of a managed host |
 | `running-man-worker pair` | Pairs this machine, once; asks for the code, or reads it from standard input with `--code-stdin`. A code typed after `pair` (or after `setup`) is refused and not used |

@@ -390,6 +390,18 @@ What the review left open, as design questions for the owner, is in the review's
 2. Phases 4–7 make it complete for a Mac, safe to repeat, removable and updatable on the host. Release 0.8.0.
 3. Increment B, then C, each released on its own.
 
+## Drain for the update and resume afterwards (issue #119) — as built
+
+Built on increment B, before it was released; migration 11 is amended, not followed by another.
+
+- [X] The drain is the update's own (`hold`, `drain_at`, `restored_at` on `host_updates`); `capacity` is never written. `src/core/update.ts`, `src/db/updates.ts`, `src/db/schema.ts`
+- [X] Staged before anything is given up; one host at a time drained, until it has a runner again or an operator says to go on (`POST /api/hosts/:hostId/update/go-on`)
+- [X] Contact lost for 15 minutes while it waits cancels it; no limit on waiting for jobs; the wait is shown and said on the home page after 30 minutes
+- [X] `running-man-worker update --drain` and `POST /worker/v1/updates`, `GET /worker/v1/updates/:id`: one code path with the dashboard. `worker/lifecycle/update.ts`, `src/routes/worker.ts`
+- [X] The card, the confirmation, the run's banner, the "needs a look" strip. `frontend/src/components/WorkerUpdate.tsx`, `updateText.ts`, `src/core/landscape.ts`
+- [X] Tests: `tests/integration/update-drain.test.ts` (every state and interruption), `worker/lifecycle/update.test.ts` (`--drain`), `frontend/src/components/WorkerUpdate.test.tsx`
+- [ ] Live validation: acceptance-report-b.md rows B-15 to B-22, all pending
+
 ## Deferred work — to be filed as issues (T056), never as notes in the code
 
 1. **Rootless container engines for Linux hosts.**

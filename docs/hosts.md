@@ -93,7 +93,7 @@ registered with. The same holds for its [extra labels](#extra-labels-several-hos
 
 ## Update a host's worker from the dashboard
 
-*In the release after 0.9.0. Not yet run on a real host: see the acceptance report of
+*In the next release. Not yet run on a real host: see the acceptance report of
 `specs/009-host-setup`.*
 
 The Hosts list shows each worker's version, with **behind** beside it when it is older than your
@@ -106,17 +106,56 @@ this project's GitHub release itself, checks it against the release's published 
 against the checksum your server stated, runs it once to see that it starts, and only then
 switches to it and restarts. Your server sends no program and no address, and cannot.
 
-**No job is ended by an update.** If the host has runners, the dialog asks which you want:
+**No job is ended by an update, and the host is drained and resumed for you.** If the host has
+runners, the dialog names it and asks which you want:
 
-- **Update when idle**: the host goes on serving and updates when it has no runner. The host shows
-  "Waiting for N runners to finish". With runners kept ready that may not come soon, so the same
-  line offers
-- **Drain, then update**: nothing new starts on the host, its idle runners are withdrawn, a job in
-  progress finishes. Then it updates, and serves again as you had set it: your capacity setting is
-  not changed.
+- **Drain, update and resume** (the usual one). What then happens, in order:
+  1. *Fetching, verifying.* The worker fetches the version, checks it and tries it while the host
+     goes on serving. Nothing is given up yet: an update that cannot be installed (a checksum that
+     does not match, a release it cannot reach) ends here and costs no runner.
+  2. *Draining for an update.* Your server stops giving that host new runners and withdraws its
+     idle ones. A runner with a job is told nothing, and its job finishes however long it takes.
+     The host's card says "Draining for an update to 0.x.y — waiting for 1 job, for 12 min", with
+     a link to the job.
+  3. *Restarting.* When the host holds no runner at all, of any kind it offers, it is told to
+     switch, and comes back on the new version.
+  4. *Resuming.* The host is served again exactly as you had it: the same number of runners of
+     each kind.
+- **Update when idle**: the host goes on serving and updates only if it ever has no runner at
+  all. With runners kept ready that may never come; the waiting update offers **Drain, then
+  update** to change your mind.
 
-You can **Cancel the update** until the host has been told to switch (the cancellation is kept in the database: a server restarted in between still tells the worker to drop what it fetched). After that it either comes
-back on the new version (**done**) or puts the previous version back by itself and says why.
+**This drain is not your Drain.** It is kept with the update, not in the host's capacity: your
+target, **Drain** and **Resume** are not used for it and not changed by it. A host you had drained
+or stopped before the update is still drained or stopped after it. If you change the capacity while
+the update runs, what you set is what is served afterwards.
+
+**How long it waits, and how to cancel.** There is no time limit on waiting for jobs: a job is
+never ended for an update, and a limit could only cancel the update of exactly the hosts whose
+jobs are long. The card shows the wait, and after 30 minutes the home page's "needs a look" strip
+says it too. **Cancel the update and resume now** ends it at once: the host is given runners again
+as before, and nothing was installed. You can cancel until the host has been told to switch (the
+cancellation is kept in the database: a server restarted in between still tells the worker to drop
+what it fetched). After that the dashboard says it is too late: the host either comes back on the
+new version (**done**) or puts the previous version back by itself and says why. Either way it is
+served again as before.
+
+**If something interrupts it:**
+
+| What happens | What the dashboard shows | What to do |
+| --- | --- | --- |
+| The server restarts, at any point | The same state as before: all of it is in the database | Nothing |
+| The host goes out of contact while it fetches | "failed" after 15 minutes; it was never drained | Ask again when it is back |
+| The host goes out of contact while it is drained | At once: "not in contact since…, cancelled at…", also on the home page. After 15 minutes the update is cancelled | Nothing: when the host returns it is served as before. **Cancel** does the same sooner |
+| The host does not come back after it was told to switch | "did not come back" in red after 15 minutes, with what to look at on the machine. Nothing is started on it meanwhile | Look at the machine; **Stop waiting for it** serves it again on whatever version it reports |
+| The worker restarts in the middle | "failed: no longer has the version it had prepared", and the host is served as before | Ask again |
+| The new version does not hold | "put back", with the cause; the previous version runs | Nothing; the host is served as before |
+
+**One host at a time.** Two hosts are never drained for an update at once, however the updates
+were started. A second host is fetched and verified, and then goes on serving ("waits its turn")
+until the first is back **and has a runner again**. If the first is back and no runner can be
+started on it (say GitHub is not answering), the home page says so after 10 minutes, and **Go on
+without waiting** lets the next host begin.
 
 **If it does not come back within 15 minutes** the host says so in red, with what to look at on
 the machine (`running-man-worker update status`, and the service's status). Nothing is started on
@@ -126,15 +165,25 @@ it** records the update as failed and serves the host again on whatever version 
 
 **Update all that are behind** (beside "Pair a runner host") first shows what it would do: the
 hosts in order, idle ones first, and the ones it leaves out with the reason. It then takes one
-host at a time, draining each, and begins the next only when the one before is back. If one fails
-the rest are left as they are.
+host at a time, draining each for its update and resuming it, and begins the next only when the
+one before is back and has a runner again. If one fails the rest are left as they are.
+
+**From the machine instead.** `running-man-worker update --drain` on the host asks your server for
+this same operation, for that host: [Linux guide](./linux-worker.md#update). It appears on the
+host's card like one started here, marked "asked on the machine itself", and is cancelled the same
+way.
+
+**A host with more than one kind of runner** (containers and engine runners, say) is drained of
+all of them: the worker restarts for an update, so every kind is waited for. A runner that outlives
+a worker restart, such as a sandbox, is still a runner of that host and is waited for like any
+other; no kind is exempt today.
 
 **A host that cannot be updated from here says why, with the one line to run on it:**
 
 | The host says | Run on the machine |
 | --- | --- |
 | "too old to be updated from here" (a worker before 0.8.0 has no update command) | the setup line shown; it keeps the pairing |
-| "does not take the instruction from the dashboard yet" (a 0.8.0 to 0.9.0 worker) | `running-man-worker update --to <version>`, **as the account the worker runs as** (on Linux `sudo -u <that account>` before it; the setup command calls it `running-man` unless you chose otherwise). Such a worker does not say which account that is, so the dashboard does not guess. Once, and after that it can be updated from here |
+| "does not take the instruction from the dashboard yet" (a 0.8.0 to 0.9.0 worker). Your server cannot drain and resume such a host for the update either, and the card says so: drain it yourself first, and resume it afterwards | `running-man-worker update --to <version>`, **as the account the worker runs as** (on Linux `sudo -u <that account>` before it; the setup command calls it `running-man` unless you chose otherwise). Such a worker does not say which account that is, so the dashboard does not guess. Once, and after that it can be updated from here |
 | it was installed by hand, or its service is not the one setup installs | the setup line: it moves the host to the managed install and keeps the pairing |
 | the worker may not replace its own program | the `sudo chown -R <account>: <directory>` line shown, with the account and the directory that host's worker reports; where it reports neither, the host says to give the directory it is installed in to the account the worker runs as. The worker is given no administrator rights and asks for none |
 | this server has no checksums (it was not built from a release) | `running-man-worker update --to <version>` |

@@ -89,7 +89,15 @@ The target is always the server's version. There is no field to name another.
 
 ### `POST /api/hosts/:hostId/update/cancel`
 
-`200` with the snapshot. `409 too_late` once `apply` has been sent.
+`200` with the snapshot. `409 too_late` once `apply` has been sent, with a message that says the host has been told to switch. A cancel while the host is drained for the update restores serving at once (the drain is the update's own; see data-model.md).
+
+### `POST /api/hosts/:hostId/update/go-on` (issue #119)
+
+The host's update has ended and it is still waited for (it has no runner yet), so no other host is drained for an update meanwhile. This ends that wait; nothing about the host changes. `200` with the snapshot; `409 nothing_to_go_on_from` when that host is not being waited for (so a second call changes nothing). Dismissing the outcome does the same.
+
+### What `hosts[].worker.update` gains (issue #119)
+
+`origin` (`dashboard` | `host`), `draining` (`{ since }` while the server drains the host for this update, else `null`), `turn` (`{ hostId, name, restoring }`: staged, and waiting for that host's update to be over), `restoring` (ended; waited for until it has a runner), `contactLost` (`{ since, cancelAt }` while its host is out of contact and it waits), `look` (the phrase for the home page's "needs a look", or `null`: set when it failed, was put back, did not return, lost contact, has drained for 30 minutes, or has been back for 10 minutes without a runner) and `canGoOn`. `updateRun.current` gains `restoring`.
 
 ### `POST /api/hosts/:hostId/update/dismiss`
 

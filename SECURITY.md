@@ -194,7 +194,7 @@ From 0.6.0, and only when an operator turns it on, Running Man dispatches one wo
   point one command elsewhere (`RUNNING_MAN_RELEASE_BASE` in that command's own environment, HTTPS
   only); the worker says so when it does, stores the address nowhere, and takes it from no file. The
   server cannot.
-- **An update begun in the dashboard (the release after 0.9.0) is the same update.** It exists only
+- **An update begun in the dashboard (the next release) is the same update.** It exists only
   because a signed-in operator asked for it and confirmed; the server creates none by itself. The
   instruction to the host is an identifier, a version and a checksum. The worker reads no address,
   file name or command from it, ignores `RUNNING_MAN_RELEASE_BASE` on this path, and fetches from
@@ -203,6 +203,16 @@ From 0.6.0, and only when an operator turns it on, Running Man dispatches one wo
   a released version of this project (an older one only with the flag an operator's confirmation
   sets) and can make an update fail; it cannot make a host run anything else. It never ends a job:
   the worker itself refuses to switch while it holds a runner.
+- **The drain for an update is the server's, and a host can ask only for its own.** Capacity is the
+  server's to give and take: the worker gives up no runner on its own authority, and the drain is
+  the same plan that withdraws idle runners for an operator's Drain (a runner with a job declines).
+  `running-man-worker update --drain` authenticates with that host's credential and is answered for
+  that host only: the request has no field that names a host, it is refused unless the version is
+  the server's own and the checksum is both the one the host verified and the one the server was
+  built with, and asked twice it is the same update. A host cannot drain another host, cannot
+  read or speak about another host's update, and cannot keep more than one host short: only one
+  host at a time is drained for an update. A request from a browser is an operator's, signed in,
+  with the JSON content type every change requires. The server still serves nothing executable.
 - **The host does not verify the build attestation**, at setup or at update, by hand or from the
   dashboard: it verifies checksums. Whoever can publish a release of this project can ship a
   worker. `gh attestation verify` is for you to run.

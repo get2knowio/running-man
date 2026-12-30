@@ -92,6 +92,22 @@ The worker calls it from 0.8.0; the route exists from increment B. Repeated unti
 
 `detail` is at most 300 characters and scrubbed. A local `update` (no server instruction) reports `confirmed` or `rolled_back` under an identifier beginning `local_`; a server of increment B records it as a host event and shows it.
 
+### `POST /worker/v1/updates` — the host asks to be drained and updated (issue #119)
+
+`running-man-worker update --drain`. Authenticated as the host; the update is of that host and the request has no field that names one.
+
+```jsonc
+{ "version": "0.x.y", "sha256": "<of the worker this host fetched and verified>" }
+// 202
+{ "updateId": "upd_…", "version": "0.x.y", "state": "requested", "draining": false, "waitsItsTurn": false, "runners": 2, "busy": 1, "message": null }
+```
+
+It starts the operation `POST /api/hosts/:hostId/update` with `hold` starts, with `origin = host`. Refusals: `400 invalid_request`; `409 not_server_version` (only the server's own version), `checksum_differs` (not the checksum the server was built with for that host's asset), `already_current`, `downgrade_not_confirmed`, `cannot_update`, `run_in_progress`, `update_in_progress` (another version is in flight). The same request again answers with the update it already has; if that one was not asked to drain, it is now. **A server before this answers `404`**, and the command says the server is too old and changes nothing.
+
+### `GET /worker/v1/updates/:updateId` — how it goes (issue #119)
+
+The same body as above, for `--wait`. `404 unknown_update` for an update that is not this host's.
+
 ## Increment B (server 0.9.0)
 
 **As built** (branch `claude/worker-update`; migration 11; the release number is the owner's to give — `package.json` was not changed). The server begins to **send** `update` and to **serve** the events route.
@@ -159,4 +175,6 @@ Unchanged in shape. `imageRef` is the host's **effective** image — its own, or
 | 0.8.0 | 0.6.0 | pairs and serves; `hello` and `leave` answer `404` and the worker says so (removal then cleans the machine and asks for a revoke on the dashboard) |
 | 0.8.0 – 0.9.0 (no `remoteUpdate`) | with increment B | serves as before; never sent `update`; shown as "can update itself but does not take the instruction from the dashboard yet" with `running-man-worker update --to <version>` to run once |
 | with increment B, set up by the setup command | with increment B | updatable from the dashboard |
+| with `update --drain` | before `POST /worker/v1/updates` | `--drain` is refused `drain_unsupported` and nothing changes; `update` without the flag is as it was |
+| before `update --drain` (but with `remoteUpdate`) | with the drain for an update | updated from the dashboard, drained and resumed by the server: the instruction to the worker (`prepare`, `apply`, `cancel`) is unchanged |
 | 0.8.0, 0.9.0 | 0.10.0 | serves; the card says this worker does not report its resources or take settings from the dashboard, and offers the update |
