@@ -100,6 +100,17 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.10.1
+
+Pull the new image and start it; there is no migration, and going back is
+starting the earlier version on the same data. Then update each worker
+(`running-man-worker update --to 0.10.1`): the fix that matters to jobs is in
+the worker. From 0.10.1 a runner's home directory is closed to group and others
+before the runner starts (GitHub's runner image ships it open to everyone, and
+some tools refuse a cache under such a directory). The dashboard now notices
+when a sign-in proxy in front of it has signed you out: it stops asking, says
+so, and reloads once. See [Behind a sign-in proxy](#behind-a-sign-in-proxy).
+
 ### Upgrading to 0.10.0
 
 Pull the new image and start it. There is no migration; going back to 0.9.2 is
