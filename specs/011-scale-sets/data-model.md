@@ -67,12 +67,12 @@ Unique: `(target_id, offering)` and `(target_id, name)` where `removed_at IS NUL
 
 ### `scale_set_jobs` (new)
 
-One row per job GitHub gave to a scale set. **Keyed by the job id its messages carry.**
+One row per job GitHub gave to a scale set. **Keyed by the first job id its messages carried; the ids of later assignments are aliases (`scale_set_job_ids`, below).**
 
 | Column | Type | Meaning |
 | --- | --- | --- |
 | `scale_set_id` | `TEXT NOT NULL` | |
-| `message_job_id` | `TEXT NOT NULL` | `jobId` of the messages: a string of 36 characters, **not** the REST job id (reported 2026-12-30). Primary key with `scale_set_id`. *Assumed stable through a take-back; seen or refuted by the L-08 part of the remaining run.* |
+| `message_job_id` | `TEXT NOT NULL` | `jobId` of the messages: a string of 36 characters, **not** the REST job id (reported 2026-12-30). Primary key with `scale_set_id`. **REPORTED 2026-12-30: not stable — each new assignment after a take-back carries a new id.** This column holds the first. |
 | `request_id` | `TEXT` null | `runnerRequestId` as received, as digits. **0 for an assigned job; identifies nothing; no index, no rule.** Kept because an announced job has a real one and it is needed to take it. |
 | `arrived` | `TEXT NOT NULL` — `assigned`, `announced` | How the job first reached the scale set. |
 | `state` | `TEXT NOT NULL` — `announced`, `assigned`, `running`, `completed`, `taken_back`, `gone`, `outside` | Below. `announced` (added while building B1): a job that was announced and has not yet been taken; it becomes `assigned` when GitHub says so. |
@@ -82,6 +82,9 @@ One row per job GitHub gave to a scale set. **Keyed by the job id its messages c
 | `queued_at`, `assigned_at`, `runner_assigned_at`, `finished_at` | `INTEGER` null | |
 | `result` | `TEXT` null | |
 | `take_backs` | `INTEGER NOT NULL DEFAULT 0` | Times GitHub cancelled the assignment for want of a runner and gave the job again. |
+| `current_job_id` | `TEXT` null | The id of the job's present assignment (null: the first). A message under another of the row's ids is of an assignment that is over and changes nothing. |
+| `assignment_seen_at` | `INTEGER` null | When the present assignment was read: what "assigned for N seconds with no runner" is counted from. |
+| `no_runner_noticed_at` | `INTEGER` null | When that finding was written for the present assignment; cleared by a new assignment, so it is written once for each. |
 | `runner_id` | `TEXT` null | The runner row that ran it: the row whose name `JobStarted` named. Set at the start, never before. |
 | `github_runner_id`, `github_runner_name` | | From `JobStarted`. |
 | `rest_job_id`, `rest_job_url` | `INTEGER` null, `TEXT` null | Filled when the existing correlation has found the job by the runner's name within the run. The join to `job_observations`, so that a job is counted once. |
@@ -91,6 +94,10 @@ One row per job GitHub gave to a scale set. **Keyed by the job id its messages c
 Indexes: by `(scale_set_id, state)`; by `(period, repo_id)`; by `rest_job_id` where not null.
 
 There is **no** column that says which runner was started "for" a job: none is.
+
+### `scale_set_job_ids` (new)
+
+The later ids of a job that was taken back and assigned again. `scale_set_id`, `alias` (the later id; primary key with `scale_set_id`), `message_job_id` (the row it belongs to), `seq` (the order they came in). `WITHOUT ROWID`. A new id is joined to a row of the same scale set, `run_id`, `display_name` and repository that is `taken_back`, the oldest first; to nothing where the run id is 0 (research.md R25.2). Removed with its scale set's jobs.
 
 ### `scale_set_events` (new)
 

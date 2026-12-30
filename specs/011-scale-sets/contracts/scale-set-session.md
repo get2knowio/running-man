@@ -75,7 +75,7 @@ Words, per scale set: **assigned** = GitHub's last `totalAssignedJobs` (jobs wai
 `plan()` calls the pure `planScaleSets` ([data-model.md](../data-model.md)) for the set's kind over **all** scale sets of that kind, and applies its result:
 
 1. **Starts.** For each (set, host), in order: insert a runner row — `requested`, on that host, with `scale_set_id` and a name of the server's own — in one transaction with `last_started_at`. Nothing is asked of GitHub. From there the existing machinery takes over: the host's next poll is answered `start`; it measures and claims.
-2. **Capacity.** Each set's number is stored (`capacity_reported`) and, where it changed, its poll is renewed (§2).
+2. **Capacity.** Each set's number is stored (`capacity_reported`) and, where it changed, its poll is renewed (§2). **The hard rule (research.md R25.3): the number is the set's live runners plus the free slots it is offered — `max(live, min(live + offered, room))` — and never counts jobs that are assigned and have no slot.** REPORTED 2026-12-30: 0 holds every job back and shows none in the totals; 1 brings a waiting job in the same poll. So the number must never promise a slot that is not free, and a freed slot must be sent at once.
 
 **The rule that prevents a surplus is the count** (FR-019): starts are planned so that `live + starts ≤ assigned`, and **the claim checks it again** — `live runners of the set that are registered or about to be (starting, online, busy, and this one) ≤ assigned in the last totals`. A claim that fails it ends as `not_needed` (the job went away) and nothing is registered. Then the guards of §3, then `generateScaleSetJitConfig`, returned once.
 
@@ -83,9 +83,11 @@ Words, per scale set: **assigned** = GitHub's last `totalAssignedJobs` (jobs wai
 
 **An announced job** (`JobAvailable`; not seen on github.com in either live run): its request id is taken with `acquireJobs` at once, as GitHub's own listener does, provided its repository is served. From then on it is an assigned job: it shows in the totals, and nothing else in this contract treats it differently. No acquire call is ever made for a job that arrived assigned.
 
-**How free slots are offered to several scale sets of one kind** is the `offer` input of `planScaleSets`: `"all"`, `"turns"` or `"all_then_turns"` (research.md R23.3). It is a server setting, not a constant, and **its default is the owner's decision after L-06 and L-08**. With one scale set of a kind the three are the same.
+**How free slots are offered to several scale sets of one kind** is the `offer` input of `planScaleSets`: `"all"`, `"turns"` or `"all_then_turns"` (research.md R23.3). It is a server setting, not a constant, and **its default is the owner's decision** (plan.md decision 3; the numbers are reported and the recommendation is in research.md R25.7 — a rule none of the three is). With one scale set of a kind the three are the same, and a second of a kind is refused until then.
 
 ## 5. `record(message)` — idempotent by the message's job id and the message's type
+
+**One job, several ids (research.md R25.2; REPORTED 2026-12-30: a new `jobId` with every assignment).** A job row is stored under the first id its messages carried. A `JobAssigned` or `JobStarted` under an id not seen before, of the same scale set, run id, job display name and repository as a row that is `taken_back`, belongs to that row (the oldest such): the id is kept as an alias (`scale_set_job_ids`) and becomes the row's `current_job_id`. A message whose id is one of a row's ids and not its current one is of an assignment that is over, and changes nothing. Looking a job up by any of its ids finds the one row. A run id of 0 or absent joins nothing. Where a message carries no job id at all, `run:<run id>:<display name>` stands for it.
 
 | Message | Effect |
 | --- | --- |
@@ -95,7 +97,9 @@ Words, per scale set: **assigned** = GitHub's last `totalAssignedJobs` (jobs wai
 | `JobCompleted` | The job row becomes `completed` with result and finish time; minutes are counted from `runnerAssignTime` to `finishTime`. With result `canceled` and no runner named: `taken_back` (GitHub took the assignment back, or its user cancelled the job; §7). It ends no runner. |
 | totals | Stored on the scale set with the time read. |
 
-- Idempotent: the same message twice leaves the same rows; `take_backs` is raised only by a `JobAssigned` whose assignment time is later than the one stored.
+- Idempotent: the same message twice leaves the same rows, and so does every message of an earlier assignment; `take_backs` is raised only by a `JobAssigned` under a new id (joined as above), or under the same id with an assignment time later than the one stored.
+- **Field names** are those REPORTED from the live runs (`messageType`, `repositoryName`, `ownerName`, `jobWorkflowRef`, `requestLabels`, `scaleSetAssignTime`, `jobId`, `runnerAssignTime`, `finishTime`, `jobDisplayName`, `workflowRunId`, `eventName`, `queueTime`, `runnerRequestId`; `runnerId` and `runnerName` on started and completed). Any may be absent: an absent `runnerRequestId` is 0, except in an announcement, where it is the id to send back and its absence is refused.
+- **"For" needs no request**: `JobStarted` fills the runner row's repository, run, workflow and job name, and the page of the run is linked from `workflowRunId` until the job's own page is known.
 - The request id is stored as received and used for nothing but `acquireJobs`.
 - **The REST job** (its id, its page, its conclusion) is found by the existing correlation: the runner's name among the jobs of the run `JobStarted` named — one REST request per job (research.md R23.4). It fills the runner row as today and `rest_job_id` on the job row.
 
@@ -105,12 +109,14 @@ There is no half-done step to finish: nothing is taken, and a runner row is eith
 
 | After | Found | Done |
 | --- | --- | --- |
-| Restart or lost session | the first totals of the new session | They are the truth. `plan()` starts runners for `assigned − live` as slots allow. |
+| Restart or lost session | the first totals of the new session | **`assigned` is the truth; nothing else in them is used.** `plan()` starts runners for `assigned − live`, where `live` is the server's own runner rows. REPORTED 2026-12-30: a reopened session's first totals said assigned 1 **and busy 1** with no runner in existence — so GitHub's `busy`, `running`, `idle` and `registered` are stored and shown and enter no decision. |
+| A process that died without closing its session | the session's id, stored with the scale set | Closed by that id before a new one is opened (REPORTED: an abandoned session still blocks after a minute; closing it by its id frees the scale set at once). The id is an identifier, not a credential: nothing can be read or closed with it alone. A clean stop closes the session and forgets the id. |
+| Two processes on the same data | the stored id is not the one this process opened | Another process opened a session after this one did. This one does **not** close it (the two would close each other's for ever): it asks every 30 seconds, is refused, starts nothing, and shows `taking_over` with "another Running Man process uses this server's data". |
 | | totals `assigned` greater than the job rows the server holds as `assigned` or `running` | Shown as "N jobs assigned that Running Man has no record of"; they get runners like any other (they are ours: nobody else holds the session). Their rows appear with `JobStarted`. |
 | | totals `assigned` smaller than those rows | Rows `assigned` with no `JobStarted`, older than the session, are closed as `gone`. |
 | | runner rows of the set that the host no longer has | Ended by the existing host reconciliation; the set is owed again by the count. |
 | | a job that ended while the server was down, its `JobCompleted` never delivered | The runner's end comes from the host and the listing as today; the job's conclusion from the correlation; if neither, "end not reported" (FR-045). |
-| A gap in which nobody listened | jobs queued meanwhile | **Not known what GitHub does** (L-16 not run; a third party reports they are not assigned when a session opens again until something else happens, research.md R21). The server does what the totals say and shows the gap; a live check of its own is owed (research.md R19, item 11). |
+| A gap in which nobody listened | jobs queued meanwhile | REPORTED 2026-12-30 (L-16): one job, queued for 3 minutes with nobody listening, was assigned at once when a session opened. A longer gap with several jobs is not measured (a third party reports such jobs are not assigned until something else happens, research.md R21; a live check is owed, R19 item 11). The server does what the totals say and shows the gap. |
 | A runner online with nothing to take | registered and no `JobStarted` within 120 s | `removeScaleSetRunner` (GitHub refuses if a job began), then `stop` on its host. **Never the REST removal.** |
 | A launch not claimed | the host was told to start and has not claimed within 2 minutes | The existing rule ends it as never launched; the set is owed again; the next free slot of the kind on any host gets the start. |
 | A host away with a job running | as 0.8.x | Nothing is re-run by Running Man. If no `JobStarted` came and the host stays away past the existing limit, the row is ended and the set is owed again. |
@@ -119,8 +125,10 @@ There is no half-done step to finish: nothing is taken, and a runner row is eith
 
 - It happens when a host disappears between the assignment and the start, when an account is at its maximum, in the race for the last free slot, and under the `"all"` offer whenever two accounts' jobs wait for one slot.
 - The job is *assigned* and waits. The scale set is owed and is started for before any slot is offered to anybody.
-- GitHub takes the assignment back (`JobCompleted` with `canceled`, no runner) and gives the job again, "up to 3 times with incremental delays" (GitHub's client, research.md R2). **After how long, how the delay grows and what follows the third time are not measured (L-08).** The row counts them (`take_backs`) and the dashboard shows "assigned, waiting for a runner — taken back N times".
-- A runner that comes up after its assignment was taken back takes the job when it is assigned again, or another job of the set, or is withdrawn after 120 s (§6).
+- GitHub takes the assignment back (`JobCompleted` with `canceled`, no runner) and gives the job again. **REPORTED 2026-12-30 (L-08): after 300 seconds; again at once while a capacity of 1 is reported; under a new job id each time; three assignments in all; after the third the job stayed assigned for the 15 minutes it was watched, and its run showed "queued" at GitHub throughout.** Not measured: whether a runner that registers after the third assignment is given the job; whether a job that was taken back is held by a capacity of 0.
+- **So this is never a normal state.** By the hard rule of §4 a job taken back for want of a slot is not asked for again until a slot is free. The row counts the take-backs, as one job (§5).
+- **It is a finding.** A job assigned for longer than `SCALE_SET_ASSIGNED_NOTICE_SECONDS` (60; 0: never) with no runner started: once per assignment an event `no_runner` and a log line; on the scale set's line the sentence and the reason no runner was started; an entry in the home page's strip. From the third assignment: an event `last_assignment` at once, and the sentence says GitHub will not offer the job again — free a slot of the kind or cancel the run.
+- A runner that comes up after its assignment was taken back finds the job assigned again and registers for it under either value of `SCALE_SET_CLAIM_AFTER_TAKE_BACK`. Only when GitHub's count shows no job for it does the setting decide: `refuse` (default; the launch ends and the next assignment starts another) or `register` (for a job taken back in the last 15 minutes; the runner then waits, and is withdrawn after 120 s if nothing comes, §6).
 - GitHub's own limit applies: a job that waits 24 hours is ended by GitHub. Running Man never cancels a job.
 
 ## 8. One owner per fact, beside today's machinery

@@ -4,7 +4,23 @@ One run, by the owner, on one organization. It answers whether runner scale sets
 
 **One run was made against GitHub, on 2026-12-29, and stopped at step 9** with the verdict not determined; what the operator reported is in [spike-run-2026-12-29.md](./spike-run-2026-12-29.md). The script of that day waited for a job to be *announced* and GitHub, by that report, *assigned* it without announcing it. The script now takes a job either way and starts the runner at once; "What a rerun should show" below says what to expect. This version was run end to end as a process against a stand-in on a local socket, in both ways a job can arrive ([spike-sample.md](./spike-sample.md) is such a run's report); the Docker commands around it in step 2 were written from the repository's `compose.yaml` and were not tried against a real installation by whoever wrote this.
 
-**A second run was made on 2026-12-30 with `--deciding-only`** and was reported as `VERDICT: GO` for the four deciding checks; what the operator reported is in [spike-run-2026-12-30.md](./spike-run-2026-12-30.md). It ended at step 11. **Steps 12 to 18 have never been run.** "The remaining run" below says what is asked next.
+**A second run was made on 2026-12-30 with `--deciding-only`** and was reported as `VERDICT: GO` for the four deciding checks; what the operator reported is in [spike-run-2026-12-30.md](./spike-run-2026-12-30.md). It ended at step 11. **A third run, of all eighteen steps, was made on 2026-12-30** and was reported as `VERDICT: GO`, 17 of 20 passed; what the operator reported is in [spike-run-2026-12-30-full.md](./spike-run-2026-12-30-full.md). "The repeat" below says what is asked next. The section after it, "The remaining run", is what was asked before that run and is kept for the record.
+
+## The repeat
+
+What the full run left open, most important first (plan.md "What the remaining live run must answer"):
+
+| | The question | How |
+| --- | --- | --- |
+| 1 | **Does a runner that registers after a job's third assignment get the job?** | In step 13, let the job be taken back twice and assigned a third time (about 10 minutes), wait a few minutes more, then start a runner with a one-job configuration of the scale set as in step 10. Does `JobStarted` come? What does the run page show? The script has no step for this yet (tasks.md T062); until it has, say what you did beside the report. |
+| 2 | **Which labels does REST show for the scale set's runner?** | While the runner of step 10 is registered: the organization's runner list, the entry of that name, its labels. |
+| 3 | **L-10** | The same run with `--labels`. |
+| 4 | **L-11** | The same run with `--personal-repo <a private repository of a personal account with its App>`. |
+| 5 | Is a job that was taken back held by a capacity of 0? | Not in the script yet (T062). |
+
+**And without a run**: commit the report files of the runs already made (scanned first: `bun scripts/scan-evidence.ts`). Rows of [README.md](./README.md) change only from a committed report. Remove the temporary workflow files from the scratch repositories when the repeat is done.
+
+**What a rerun of the whole script should now show**, if GitHub behaves as it was reported to: 17 of 20 passed, L-07 not applicable, the messages of step 12 to 16 as in the evidence file — `bun tests/spike-sample.ts` writes the same run against the stand-in ([spike-sample.md](./spike-sample.md)), whose default play is that report.
 
 ## The remaining run
 

@@ -6,11 +6,12 @@ today. It is off unless you switch it on.
 
 > **Experimental. Not validated live.** Every test of this passes against a
 > stand-in for GitHub's Actions service that we wrote ourselves. What is known
-> of the real service comes from reading GitHub's own listener and from two
+> of the real service comes from reading GitHub's own listener and from three
 > runs **reported by the operator, not verified by us**; see
 > [the evidence](../specs/011-scale-sets/evidence/README.md). **Do not put work
 > that matters on a scale set yet.** Each sentence below that rests on something
-> not measured says so, with "Not measured:".
+> not measured says so, with "Not measured:", and each that rests on the
+> operator's account says "Reported:".
 
 ## What it is
 
@@ -52,7 +53,14 @@ every organization**, so one workflow file works wherever it is copied.
 | --- | --- |
 | Linux arm64 in a container | `running-man-linux-arm64` |
 | Linux x64 in a container | `running-man-linux-x64` |
-| another way of running, when one is offered | the method is appended, as in `running-man-macos-arm64-<method>` |
+| macOS arm64 in a Tart machine, when it is offered | `running-man-macos-arm64` |
+| Linux in a sandbox, when it is offered | `running-man-linux-arm64-sbx`, `running-man-linux-x64-sbx` |
+| Linux in a Proxmox machine, when it is offered | `running-man-linux-arm64-vm`, `running-man-linux-x64-vm` |
+
+The ending comes from this table and from nowhere else. For a way of running
+that is not in it, no name is made up: creating a scale set is refused, because
+a name cannot be changed once workflows use it. Only the two container kinds
+can be created in this release.
 
 If two installations of Running Man would serve the same organization, set
 `SCALE_SET_NAME_PREFIX` on one of them; the prefix goes in front
@@ -111,40 +119,89 @@ asked, and stores exactly what it stored; a test holds it to that.
 
 ## What to know before relying on it
 
-- **A job waits when no slot is free**, and nothing makes room for it. The row
-  says "waiting for a runner" and why.
+"Reported" below means: told to us by the operator about a run against GitHub
+on 2026-12-30, whose report we have not read. It is not something we verified.
+
+- **A job waits when no slot is free**, and nothing makes room for it. *Reported:*
+  while Running Man tells GitHub it has no room, GitHub keeps the job queued
+  and gives it the moment room is reported. So such a job normally waits **at
+  GitHub**, shown there as queued, and the scale set's row shows nothing
+  assigned. The home page counts it among the jobs waiting, because that count
+  is read from the repository's own job list.
 - **A job does not move to a GitHub-hosted runner by itself.** The cloud switch
   acts on the standing runners' label, not on a scale set's name.
-- **Not everything that waits is visible.** Running Man is told of a job when
-  GitHub assigns it. A job GitHub has queued for the scale set and not assigned
-  is not shown.
+- **Not everything that waits is visible on the scale set's row.** Running Man
+  is told of a job when GitHub assigns it. A job GitHub has queued for the scale set and not assigned is not shown
+  there.
+- **The number Running Man reports is the slots that are really free for the
+  scale set, plus the runners it already has.** It never reports room it does
+  not have. A slot that frees is reported at once: the request being held is
+  ended and sent again (`SCALE_SET_RENEW_POLL`, on; with it off a freed slot
+  can wait up to about 50 seconds to be used).
+- **A job that was given to the scale set and gets no runner is the one thing
+  to watch for.** It should not happen in normal running; it can when a host
+  drops out between the assignment and the start. *Reported:* GitHub takes
+  such a job back after 5 minutes and gives it again at once if there is room,
+  under a new id; it does this for **three assignments in all, and after the
+  third nothing more was seen to happen** — the job stayed where it was, and
+  the run showed "queued" at GitHub the whole time. Running Man therefore:
+  - counts it as **one job** throughout, "taken back and given again" once or
+    twice, never as two or three jobs and never as a cancelled one;
+  - does not ask for it again while no slot is free, so that its remaining
+    assignments are not spent on nothing;
+  - says so on the scale set's row and at the top of the home page once a job
+    has been assigned for `SCALE_SET_ASSIGNED_NOTICE_SECONDS` (60) with no
+    runner started, and says it louder on the third assignment: **GitHub will
+    not offer the job again; free a slot of that kind, or cancel the run.**
+
+  *Not measured:* whether a runner that starts after the third assignment is
+  still given the job. Until that is known, treat the third assignment as the
+  last chance. *Not measured:* whether GitHub also holds back a job it has
+  *taken back* while no room is reported, as it holds a new one.
+- **A host that asks for its runner late** usually finds the job given again
+  and gets its runner. Only if GitHub shows no job for it at that moment is it
+  refused (`SCALE_SET_CLAIM_AFTER_TAKE_BACK=refuse`, the default): the launch
+  ends and the next assignment starts another, which costs about ten seconds
+  for a container. With `register` the runner is registered and waits, and is
+  withdrawn after two minutes if nothing comes. `refuse` is kept as the
+  default because registering on a guess holds a slot for a job that may have
+  been cancelled, and gains nothing in the one case that matters, the third
+  assignment, where the runner is registered under either value.
 - **A runner nobody needs is withdrawn after two minutes** (`SCALE_SET_IDLE_WITHDRAW_SECONDS`),
   through the scale-set interface and never as a standing runner would be.
 - **If the server stops**, jobs wait at GitHub. When it starts it opens a new
-  session, reads GitHub's counts and starts the difference. *Not measured:*
-  whether GitHub assigns jobs that were queued while nobody listened as soon as
-  a session opens. If it does not, they are picked up when the next job is
-  queued, and until then nothing is started for them on a guess. A time of more
-  than `SCALE_SET_GAP_NOTICE_SECONDS` (60) with nobody listening is written to
-  the scale set's record.
-- **If a runner cannot be started in time, GitHub takes the assignment back and
-  assigns the job again later.** *Reported, not verified:* after about five
-  minutes, and again a few minutes later. *Not measured:* the exact times, and
-  what happens after the third time; the job may fail. A host that asks for its
-  runner after the assignment was taken back gets none
-  (`SCALE_SET_CLAIM_AFTER_TAKE_BACK=refuse`); with `register` it is registered
-  and waits for the job to be assigned again.
-- *Not measured:* whether GitHub holds a job back while the scale set reports
-  no room. Running Man reports how many runners it can hold and never fewer
-  than it has; if GitHub assigns more than that, the extra jobs are shown as
-  waiting and get a runner as slots free.
-- *Not measured:* how quickly GitHub acts on a raised number. A held request is
-  ended and sent again when the number changes (`SCALE_SET_RENEW_POLL`).
+  session, reads how many jobs GitHub has assigned and starts a runner for
+  each that has none. *Reported:* a job queued for three minutes while nobody
+  listened was assigned at once when a session opened. *Not measured:* the
+  same after a longer stop with several jobs waiting. A time of more than
+  `SCALE_SET_GAP_NOTICE_SECONDS` (60) with nobody listening is written to the
+  scale set's record.
+- **If the server is killed**, its session stays open at GitHub. *Reported:*
+  it would shut a new one out for longer than a minute, and closing it by its
+  id frees the scale set at once. The server remembers the id of its session
+  (an identifier; no token or address is stored) and closes it first when it
+  starts again, so a restart after a crash listens at once.
+- **Run one server.** If a second Running Man is started on the same data by
+  mistake, it takes the session over; the first then says "another Running Man
+  process uses this server's data", starts nothing for the scale set and does
+  not fight for the session. Stop one of them. A second installation with its
+  own data on the same organization is shut out and says "taking over" until
+  the other stops; give one of them a `SCALE_SET_NAME_PREFIX` instead.
+- **The counts GitHub sends are shown as GitHub's.** Runners are started from
+  one of them only, the number of jobs assigned. *Reported:* a session opened
+  while a job waited for its runner counted one busy runner although none
+  existed.
 - *Not measured:* what the Actions service allows in requests per hour. Against
   the stand-in, one scale set makes about 180 requests an hour to it at rest
-  and with three jobs, whatever the number of repositories.
+  and with three jobs, whatever the number of repositories. *Reported, as a
+  note only:* during the 46 minutes of the run the organization's ordinary
+  GitHub allowance fell by 141 requests — the server's own included, since it
+  was at work the whole time. That says nothing about the Actions service.
+- *Not measured:* which labels GitHub's own runner list shows for a scale
+  set's runner. Running Man shows the scale set's name.
 - **Personal accounts and repositories served on their own** cannot have a
-  scale set in this release. Neither can a second organization have one of the
+  scale set in this release (*Not measured:* whether GitHub allows one for a
+  personal account at all). Neither can a second organization have one of the
   same kind: sharing free slots between two is the next slice.
 
 ## When it says "held"
@@ -170,6 +227,7 @@ All on the server; see [the environment contract](../specs/002-first-arm64-job/c
 | `SCALE_SETS` | off | the feature |
 | `SCALE_SET_NAME_PREFIX` | none | — |
 | `SCALE_SET_IDLE_WITHDRAW_SECONDS` | `120` (`0`: never) | whether GitHub lets an idle registration be removed, and when it is safe to |
-| `SCALE_SET_CLAIM_AFTER_TAKE_BACK` | `refuse` | what GitHub does with a job it took back |
-| `SCALE_SET_RENEW_POLL` | `true` | whether a reported number counts only on a new request |
+| `SCALE_SET_CLAIM_AFTER_TAKE_BACK` | `refuse` | what a late runner does when GitHub shows no job for it (see above for why `refuse`) |
+| `SCALE_SET_RENEW_POLL` | `true` | — (reported: the number is acted on at once, so a change is sent at once) |
+| `SCALE_SET_ASSIGNED_NOTICE_SECONDS` | `60` (`0`: never) | how long a job may be assigned with no runner started before the dashboard says so |
 | `SCALE_SET_GAP_NOTICE_SECONDS` | `60` | what GitHub does with jobs queued while nobody listens |

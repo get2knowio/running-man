@@ -88,7 +88,9 @@ Needs two accounts (an organization and either a second organization or a person
 | 2 — First scale set | Create a scale set for one organization; put it **beside** registration; `runs-on: <name>` in one workflow; a job runs; nothing registered while nothing is assigned; the standing runners untouched | B-03 to B-06 |
 | 3 — The boundary | A job from a repository not ticked gets no runner; the group changed outside holds the set within 2 minutes; "Put back" | B-07 to B-09 |
 | 4 — One pool, fair turns | Second account; a burst of 10 in one, one job in the other; every slot used; the other starts within the bound of the offer rule in force; two accounts and one slot; an account maximum | B-10 to B-13, B-21 |
-| 5 — Failure and restart | Suspend one App; stop and start the server with jobs queued, after ten minutes and more; kill it between a job's assignment and its runner's start; a host that goes silent after it was told to start; no job lost, none doubled | B-14 to B-17, B-22 |
+| 5 — Failure and restart | Suspend one App; stop and start the server with jobs queued, after ten minutes and more; kill it between a job's assignment and its runner's start (the next start listens at once and starts the runner, whatever the first totals say of busy runners); a host that goes silent after it was told to start; no job lost, none doubled | B-14 to B-17, B-22 |
+| 5a — A job with no runner (added after the full run of 2026-12-30) | With the pool's slots all held by standing runners, start a job that names the scale set: it stays **queued at GitHub**, the scale set reports capacity 0 and shows nothing assigned. Free a slot: the job is assigned and started within seconds. Then stop the only host's worker right after a job was assigned: within a minute the scale set's line and the strip at the top of the home page say a job has no runner; after 5 minutes it is taken back and **not** given again while no host is in contact; start the worker: the job runs, shown as one job, taken back once | B-23 to B-25 |
+| 5b — One server only | Start a second server on the **same** data, as a mistake would: the first says another process uses its data and starts nothing; one runner per job; stop the second and restart the first | B-26 |
 | 6 — Records and savings | Per repository, per account, total; each runner's job; requests spent against the earlier way | B-18 to B-20 |
 | 7 — Moving back | A place from `scale_set` back to registration with a job running; and forth again | C-01 to C-03 |
 | 8 — Write-up | Redacted export, scan, findings corrected in the product's wording | C-04 |
@@ -106,4 +108,4 @@ grep -rnE "TODO|FIXME|XXX" shared/ src/ worker/ scripts/ frontend/src docs/ || e
 
 ## Status
 
-Part A exists for increment A and passes. Part B was run twice by the operator and is known to us as reported: the four deciding checks GO, the rest not run. Parts B and C are **LIVE VALIDATION PENDING**.
+Part A exists for increments A and slice B1 and passes. Part B was run three times by the operator and is known to us as reported: on 2026-12-30 the full run, 17 of 20 passed, L-07 not applicable, L-10 and L-11 not run ([evidence/spike-run-2026-12-30-full.md](./evidence/spike-run-2026-12-30-full.md)). No report file is committed. Parts B and C are **LIVE VALIDATION PENDING**.

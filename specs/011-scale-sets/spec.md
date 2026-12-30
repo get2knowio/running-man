@@ -452,14 +452,17 @@ Not changed by this: FR-002, FR-003, FR-005 to FR-015, FR-020, FR-023, FR-025, F
 | FR-046, FR-047, FR-049 | Per served place, three positions, with "beside". |
 | Unchanged | FR-001 to FR-015, FR-023, FR-025, FR-027, FR-030, FR-032, FR-035, FR-037, FR-039 to FR-041, FR-045, FR-048, FR-050 to FR-060. |
 
-**What still waits for a measurement** (plan.md "What the remaining live run must answer"):
+**What was reported by the full live run of 2026-12-30, and what still waits for a measurement** (plan.md "What the remaining live run must answer"; research.md R25). Reported by the operator, not verified by us:
 
-| Not measured | Check | What in this spec depends on it |
-| --- | --- | --- |
-| Whether a capacity of 0 holds a job back; how fast a raised capacity is acted on; whether held-back jobs are counted | L-06 | FR-021 as a lever at all; FR-024's choice; FR-029's sentence; the states "no host" and "held" keeping jobs at GitHub |
-| After how long an assigned job without a runner is taken back, how the delay grows, what follows the third time | L-08 | FR-024's choice; FR-038's sentence; whether a kind that starts slowly needs something kept warm |
-| What a job shows while nobody listens, and whether it is assigned when listening resumes | L-16, and a longer check | FR-036; whether a planned stop of the server needs a warning |
-| Whether a personal account's repository can have a scale set | L-11 | Whether increment B ever covers personal accounts |
+| | Check | State | What in this spec it bears on |
+| --- | --- | --- | --- |
+| A capacity of 0 holds a job back and shows nothing; 1 brings it at once | L-06 | **Reported** | FR-021: the capacity reported is the scale set's own runners plus the slots actually free for it, never the jobs already assigned. FR-029: a job held back is not visible through the scale set |
+| An assigned job with no runner: taken back at 300 s, given again at once under a new job id, three assignments, the third left standing; "queued" at GitHub throughout | L-08 | **Reported** | FR-022: one record per job across its ids. FR-038: a job assigned for a minute with no runner is a finding, louder on the third assignment. FR-024's choice (decision 3) |
+| Queued while nobody listens; assigned on reopening. An abandoned session blocks until closed by its id | L-16, L-14 | **Reported** | FR-036: the remembered session is closed first; only the count of assigned jobs is taken from the totals |
+| Whether a runner that registers after the third assignment gets the job | — | **Not measured** | How bad the third assignment is; FR-038's wording; decision 3 |
+| Whether a job that was taken back is held by a capacity of 0 | — | **Not measured** | Whether FR-021 keeps a job's remaining assignments unspent |
+| Which labels REST shows for the runner; several labels on a scale set | L-20 in part, L-10 | **Not measured / not run** | Label lists |
+| Whether a personal account's repository can have a scale set | L-11 | **Not run** | Whether increment B ever covers personal accounts |
 
 **Not in increment B as re-planned**: personal accounts (L-11); several labels (L-10); turning the job observer off for a scale-set place; anything kept warm.
 
@@ -467,14 +470,14 @@ Not changed by this: FR-002, FR-003, FR-005 to FR-015, FR-020, FR-023, FR-025, F
 
 Ranked, most important first. Each has its cost in plan.md "Decisions for the owner". Decisions 2, 3, 4 and 8 of 2026-12-29 stand as recommended and are restated; 1, 5 and 6 are replaced; four are new.
 
-1. **Make the remaining live run** — the whole script, about an hour, and commit both reports. (Recommended: yes, before a scale set carries real work and before several accounts share slots.)
+1. **Commit the report files, and make "the repeat"** for what the full run of 2026-12-30 left open: a late runner after the third assignment, the runner's labels in REST, L-10, L-11. (Recommended: yes, before a scale set carries work that matters and before several accounts share slots. The full run itself was made and reported.)
 2. **Build the first slice now, behind a switch, before that run.** One scale set, one organization, one kind, beside today's registration, off by default. (Recommended: yes.)
-3. **How a free slot is offered to several accounts**: to all at once, in turns, or to all while slots are free and in turns once the pool has been full. (Recommended: the third; to be confirmed with the numbers of L-06 and L-08. Replaces decision 5 of 2026-12-29.)
-4. **No standing minimum for scale-set places**: by demand only. This departs from "By demand, with a small standing minimum" for these places. (Recommended; revisit when L-08 and a slow-starting kind's start time are measured. Replaces decision 6, "no warm runners".)
+3. **How a free slot is offered to several accounts**: to all at once, in turns, or **never one slot to two** — each has a slot on offer while there are enough free ones, turns of about ten seconds when there are fewer. (Recommended, with the reported numbers: the last; research.md R25.7. Nothing of it is built. Replaces decision 5 of 2026-12-29.)
+4. **No standing minimum for scale-set places**: by demand only. This departs from "By demand, with a small standing minimum" for these places. (Recommended, and the reported numbers support it: 300 seconds to a take-back against a 10-second start for a container. Revisit for a kind that boots a machine. Replaces decision 6, "no warm runners".)
 5. **The switch is per served place with three positions**, registration the default, "beside" allowed for as long as wanted, back in one action. (Recommended. Refines decision 2.)
 6. **The job observer keeps running** for a place served by a scale set. (Recommended for increment B.)
 7. **Organizations first; personal accounts after L-11.** (Recommended.)
 8. **One scale set per runner group and kind.** (Recommended; decision 3, restated.)
-9. **The name as the only label**; `runs-on` is one word. (Recommended until L-10; decision 4.)
+9. **The name as the only label**; `runs-on` is one word, the same in every organization, from a fixed table: `running-man-linux-arm64`, `running-man-macos-arm64`, `running-man-linux-arm64-sbx` (agreed by the owner, 2026-12-30), `-vm` for a Proxmox machine (ours, open to change until such a kind exists). (Label lists wait for L-10; decision 4.)
 10. **Routing 01 after increment C; no heartbeat for a scale-set place.** (Recommended; decision 7. Its signal is "listening and a slot free"; the backlog is not exact.)
 11. **An account maximum from 1 to 64, none by default.** (Recommended; decision 8.)
