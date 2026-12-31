@@ -243,12 +243,15 @@ The app's engine will follow the same steps. Two things differ, and the contract
 Description=Running Man worker
 After=network-online.target docker.service
 Wants=network-online.target docker.service
+StartLimitIntervalSec=600
+StartLimitBurst=20
 
 [Service]
 User=running-man
 Group=running-man
 SupplementaryGroups=docker
 Environment=RUNNING_MAN_SERVICE=systemd
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStartPre=/opt/running-man/known-good/running-man-worker update guard
 ExecStart=/opt/running-man/current/running-man-worker run
 Restart=on-failure
@@ -267,6 +270,8 @@ WantedBy=multi-user.target
 
 - **`Restart=on-failure`** mirrors the Mac's "restart unless it exited successfully": a worker that stops because its credential was refused exits successfully after recording why, and must stay stopped (code).
 - **`KillMode=process`** is the `systemd` counterpart of `AbandonProcessGroup`. With the default, a worker that dies takes its `docker run` children with it; they pass the signal on and the jobs are cancelled. The documented unit of 0.6.0 has the default, which is very likely a defect of that unit (008's A-12 has not been run). With `process`, only the worker is signalled; on a deliberate stop the worker removes its runners itself, as on a Mac, within the 60 seconds it has always been given (`TimeoutStopSec=70`). (read; not tried)
+- **`StartLimitIntervalSec=600`, `StartLimitBurst=20`** (added after 0.12.0): without them `systemd`'s own bound (5 starts in 10 seconds) is never reached at one start every 5 seconds, so a program that cannot start — the known-good one included, which runs the guard — was started for ever. Twenty starts in ten minutes is far above what an update needs (the guard puts the earlier version back at the third start) and is reached by a broken program in about two minutes. Past it the unit is failed with `start-limit-hit`; `status` and `service status` say so, with where the reason is and what to run, and `service start` clears the failed state before it starts. *Unverified on a real `systemd`*: the text passes `systemd-analyze verify` (systemd 255); that the bound is hit as described, and what `systemctl show` then prints, are a live check.
+- **`Environment=PATH=…`** (added after 0.12.0) names what `systemd` gives a unit that names none, so that what the worker finds does not depend on a default; the directory of `docker`, where it was found at install and is none of these, is added after them. On a Mac the property list has always named its `PATH`.
 - `Wants=docker.service` rather than `Requires=`: when the engine restarts the worker should notice and reconcile, as it does on a Mac, not be stopped.
 - The hardening lines confine the worker's own process and are honest window-dressing next to membership of the `docker` group; they cost nothing. If any of them stops `docker` from working on a real machine it is dropped (a live check).
 - Logs go to the journal (`journalctl -u running-man-worker`); `service logs` reads it. The Mac's log file sink is used only there.
