@@ -269,6 +269,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       before.maxRunners !== after.maxRunners ||
       wasOk !== isOk ||
       JSON.stringify(before.engine?.perRunner) !== JSON.stringify(after.engine?.perRunner) ||
+      JSON.stringify(before.engine?.reserved) !== JSON.stringify(after.engine?.reserved) ||
       JSON.stringify(before.inventory) !== JSON.stringify(after.inventory);
     if (changed) {
       core.bus.publish();
@@ -381,7 +382,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
   router.get("/hello", authenticated, (c) => {
     const host = getHost(core.db, c.get("host").id)!;
     const checksums = workerChecksums(readManifest(core.config.releaseManifest));
-    const hello: HelloResponse = { serverVersion: VERSION, hostId: host.id, name: host.name, deploymentLabel: host.deploymentLabel, ...(checksums ? { checksums } : {}) };
+    const hello: HelloResponse = { serverVersion: VERSION, hostId: host.id, name: host.name, deploymentLabel: host.deploymentLabel, ...(checksums ? { checksums } : {}), runnerImage: getSettings(core.db).runnerImage };
     return c.json(hello);
   });
 

@@ -154,7 +154,7 @@ From [research.md](./research.md) R9:
 8. More than one Proxmox node per host; clusters.
 9. Credential patterns of further hypervisors in the redaction guard.
 10. `sbx-sandbox` on a bare-metal Linux host, x64 or ARM64: the whole proof checklist there first; nothing reported for the Mac carries over.
-11. One sum of what every method reserves, in `resources` (S11 of the launch-method contract).
+11. (Done since: one table in `resources`, the sum in `check` and `status`, and the rows in the host's report — `worker/reserved.ts`.)
 12. The sleep case for sbx (P-SBX-16), if the owner later allows the Mac to be put to sleep.
 13. Re-reading Docker's terms before any commercial or multi-tenant use (FR-046): an issue that stays open as the reminder.
 
@@ -163,7 +163,7 @@ From building increment B (2026-12-30):
 14. (Done with the second round: `engine sbx template`, T042.)
 15. The Actions runner's version and SHA-256 as constants of a release, so that the operator does not have to give them to `engine sbx enable`; and a warning when the recorded runner is older than GitHub still accepts.
 16. `running-man-worker remove` should remove this host's sandboxes (today the operator runs `engine disable sbx` first, and the guide says so).
-17. A warning in `check` when `max × memory` of engine runners, with what container runners are given, exceeds three quarters of the host's memory (with item 11).
+17. (Done since, with item 11: `WARN  Reserved together` in `check` when every kind at its maximum reserves more than three quarters of the host's memory.)
 18. The server's sentences for a runner that ended say "container" for an engine runner too ("The container ended (code …)"); they should name the kind.
 19. The host row's short name for the kind ("engine") and the dashboard's wording, once a second engine method (Proxmox) exists.
 20. `survives_worker`: measure whether a job comes through a restart of the worker (acceptance row B-29), then report it instead of "not measured" and let the worker's self-update rely on it or not.

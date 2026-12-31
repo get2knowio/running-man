@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { cpuHintsText, imageUserText, reportsRunnerLimits, runnerLimitsText } from '../../../shared/resources'
+import { cpuHintsText, imageUserText, limitAbsence, reportsRunnerLimits, reservedSum, reservedText, runnerLimitsText } from '../../../shared/resources'
 import type { HostView, Snapshot } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
@@ -28,6 +28,9 @@ const ISOLATION_LABELS = {
 
 const KIND = { paired: 'paired', built_in: 'built in' } as const
 
+/** A sentence of the worker's, with what it wrote between backticks shown as a command. */
+const withCommands = (text: string) => text.split('`').map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part))
+
 /** The extra labels as typed: separated by spaces or commas, in the order given. */
 const parseLabels = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean)
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((label, index) => label === b[index])
@@ -50,6 +53,11 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
   if (!snapshot) return null
   const runners = snapshot.runners.filter((runner) => runner.hostId === host.id)
   const noun = hostNoun(host)
+  // Said by the host itself: runners with no CPU or memory limit where more than one may run at once, and every kind
+  // of runner at its maximum reserving more than three quarters of the machine's memory. Shown, never counted as
+  // a host that needs a look: both are the host owner's to weigh.
+  const unlimited = host.perRunner === null ? null : limitAbsence(host.perRunner, host.maxRunners)
+  const reserved = host.reserved === null ? null : { text: reservedText(host.reserved), warning: reservedSum(host.reserved).warning, kinds: host.reserved.kinds.length }
   const known = host.offerings.filter((offering) => offering.known)
   /** The kinds whose runners carry the host's labels; an engine kind's do not (013). */
   const labelled = known.filter((offering) => offering.engine === undefined)
@@ -202,6 +210,18 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
             </div>
           ))}
 
+          {unlimited?.level === 'warning' && (
+            <div className="message message-warning message-flush" role="note" aria-label="No CPU or memory limit">
+              {withCommands(unlimited.text)} It is set on the {noun}; it cannot be changed here.
+            </div>
+          )}
+
+          {reserved?.warning && (
+            <div className="message message-warning message-flush" role="note" aria-label="Reserved memory">
+              {withCommands(reserved.warning)}
+            </div>
+          )}
+
           {mixed.map((shared) => (
             <div key={shared.label} className="message message-warning message-flush">
               The label <span className="mono">{shared.label}</span> is carried by runners of more than one architecture ({shared.architectures.join(' and ')}
@@ -310,6 +330,7 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
                       ? 'Runner image user: not reported (a worker before 0.6.1 never does; otherwise, with the next check).'
                       : `Runner image user: ${imageUserText(host.lastCheck.imageUser, host.perRunner?.hardened ?? null)} · read from ${host.lastCheck.imageRef}`}
                   </div>
+                  {reserved && (reserved.kinds > 1 || reserved.warning) && <div>Reserved by every kind together, at their maximums: {reserved.text}.</div>}
                   <div>
                     Set on the {noun} with <code>running-man-worker resources</code> and <code>running-man-worker hardening</code>; it cannot be changed here.
                   </div>

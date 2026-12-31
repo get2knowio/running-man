@@ -358,7 +358,8 @@ running-man-worker resources --cpu-hints off          # or on: see below
 `os.cpu_count()` and `psutil.cpu_count()` still count every CPU of the machine.
 So a runner with a CPU limit is also given that number as
 `PYTEST_XDIST_AUTO_NUM_WORKERS`, which `pytest -n auto` reads before it counts
-anything. A workflow's own `env:` wins; `resources --cpu-hints off` turns it
+anything, and as `PYTHON_CPU_COUNT`, which makes `os.cpu_count()` say it in
+Python 3.13 and later (an older Python ignores it). A workflow's own `env:` wins; `resources --cpu-hints off` turns it
 off on this host; `resources`, `status` and `check` say `CPU hints: on (4)` or
 `off`. What is on the list and what is not, why, and what a workflow can do for
 any other tool (`make -j"$(nproc)"`):
@@ -430,7 +431,7 @@ CPU, has no AVX2: use the [baseline build](#1-get-the-worker).
 
 | Command | Does |
 | --- | --- |
-| `running-man-worker check [--image <ref>] [--json]` | Measures the machine and says what it offers |
+| `running-man-worker check [--image <ref>] [--json]` | Measures the machine and says what it offers. With no `--image`, a paired host checks the image its server starts runners from, and says which it checked |
 | `running-man-worker setup` | Installs, pairs and starts the service; run again, repairs ([the short way](#the-short-way-one-command-from-080)) |
 | `running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--wait] [--drain]` · `update status` · `update rollback` | Moves a managed host to a published version, verified (`--drain`: asks the server to drain the host for it and resume it); says what happened; goes back |
 | `running-man-worker remove [--now] [--keep-images]` | Drains, unpairs and removes what setup made |
@@ -441,7 +442,7 @@ CPU, has no AVX2: use the [baseline build](#1-get-the-worker).
 | `running-man-worker limit [<1-8>]` | Shows or sets this host's maximum |
 | `running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]` | Shows or sets what each runner on this host is given |
 | `running-man-worker resources --clear` | Removes the CPU and memory limits |
-| `running-man-worker resources --cpu-hints on\|off` | Whether a runner with a CPU limit is told the number in `PYTEST_XDIST_AUTO_NUM_WORKERS` (on by default) |
+| `running-man-worker resources --cpu-hints on\|off` | Whether a runner with a CPU limit is told the number in `PYTEST_XDIST_AUTO_NUM_WORKERS` and `PYTHON_CPU_COUNT` (on by default) |
 | `running-man-worker hardening [on\|off]` | Shows or sets whether runners are hardened (on by default) |
 | `running-man-worker activity [--json]` | Prints the CPU, memory and engine disk this machine would report, and how each was measured ([activity.md](./activity.md)); sends nothing |
 | `running-man-worker cleanup [--yes]` | Lists and removes containers and networks marked as Running Man's |

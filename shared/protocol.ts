@@ -9,7 +9,7 @@ import { parseActivity, type ActivityReport, type ParsedActivity } from "./activ
 import { isSlotCount } from "./capacity";
 import type { Isolation } from "./isolation";
 import { ceilingOf } from "./offerings";
-import { parseRunnerLimits, type RunnerLimits } from "./resources";
+import { parseReserved, parseRunnerLimits, type Reserved, type RunnerLimits } from "./resources";
 import { MAX_MEASURED_KEYS } from "./separation";
 import { parseFacts, type Facts, type Reason } from "./verification";
 
@@ -176,7 +176,18 @@ export interface EngineReport {
    * hints; a server from before them picks the other four fields by name and drops it.
    */
   perRunner?: RunnerLimits;
+  /**
+   * What every kind of runner on the host reserves together, beside what the machine has (shared/resources.ts
+   * `Reserved`). Shown, never decided on. Optional and additive: left out by a worker before it, and a server
+   * before it picks the fields it knows by name and drops this one.
+   */
+  reserved?: Reserved;
 }
+
+const reserved = (input: unknown): { reserved?: Reserved } => {
+  const parsed = parseReserved(input);
+  return parsed ? { reserved: parsed } : {};
+};
 
 /** The optional part of an engine report, as a spread: absent unless it is a valid description. */
 const perRunner = (input: unknown): { perRunner?: RunnerLimits } => {
@@ -269,6 +280,12 @@ export interface HelloResponse {
   deploymentLabel: string;
   /** Per release asset, the SHA-256 the server's image was built with. Absent where the image carries none. */
   checksums?: Record<string, string>;
+  /**
+   * The image this server starts runners from: the one its operator named, or its release's default. Additive:
+   * `check` with no `--image` on a paired host checks this one. Absent from a server before it, and the worker
+   * then checks its own built-in default and says so.
+   */
+  runnerImage?: string;
 }
 
 /** `POST /worker/v1/leave`: a host asking to be drained, then unpaired, for its own removal (009). */
@@ -365,7 +382,7 @@ function engineReport(input: unknown): EngineReport | null {
   const { engine, errors } = parseFacts({ engine: value.facts, errors: value.errors });
   const ago = value.measuredAgoMs;
   const measuredAgoMs = typeof ago === "number" && Number.isFinite(ago) && ago > 0 ? Math.min(ago, 24 * 60 * 60 * 1000) : 0;
-  return { measuredAgoMs, facts: engine, errors, ...perRunner(value.perRunner) };
+  return { measuredAgoMs, facts: engine, errors, ...perRunner(value.perRunner), ...reserved(value.reserved) };
 }
 
 /** What a host listed of its runners. `unable` is stored only when a method could not be listed. */
@@ -561,7 +578,7 @@ export interface ReconcileRequest {
   gapMs: number;
   maxRunners: number;
   host: Facts["host"];
-  engine: { facts: Facts["engine"]; errors: Facts["errors"]; perRunner?: RunnerLimits };
+  engine: { facts: Facts["engine"]; errors: Facts["errors"]; perRunner?: RunnerLimits; reserved?: Reserved };
   /** Whether listing containers and networks succeeded. */
   inventoryOk: boolean;
   /** The launch methods that could not be listed (see `PollRequest.unable`). */
@@ -648,7 +665,7 @@ export function parseReconcileRequest(body: Record<string, unknown>): ReconcileR
     gapMs: typeof gap === "number" && Number.isFinite(gap) && gap > 0 ? Math.round(gap) : 0,
     maxRunners: isSlotCount(body.maxRunners) ? body.maxRunners : 1,
     host: facts.host,
-    engine: { facts: facts.engine, errors: facts.errors, ...perRunner(engine.perRunner) },
+    engine: { facts: facts.engine, errors: facts.errors, ...perRunner(engine.perRunner), ...reserved(engine.reserved) },
     inventoryOk: body.inventoryOk === true,
     ...(body.inventoryOk !== true && parseUnable(body.unable).length ? { unable: parseUnable(body.unable) } : {}),
     containers,

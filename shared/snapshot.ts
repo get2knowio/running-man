@@ -2,7 +2,7 @@
 import type { CannotUpdate, UpdatePhase, UpdateState } from "./update";
 import type { Isolation } from "./isolation";
 import type { EngineView } from "./separation";
-import type { RunnerLimits } from "./resources";
+import type { Reserved, RunnerLimits } from "./resources";
 import type { CheckResult, Facts, Reason } from "./verification";
 import type { CloudSummary, NotLookedAt } from "./cloud-view";
 import type { HeartbeatView } from "./heartbeat";
@@ -425,6 +425,11 @@ export interface HostView {
    * Set on the host only. null when its worker has not said (one before 0.5.1 never does).
    */
   perRunner: RunnerLimits | null;
+  /**
+   * What every kind of runner on this host reserves together, with what the machine has, as the host last
+   * reported it. null when its worker has not said (one before the release that added it never does).
+   */
+  reserved: Reserved | null;
   reconcile: { state: "required" | "in_progress" | "waiting_for_github" | "complete"; reason: string | null; since: number | null };
   /** The latest preflight of this host. */
   lastCheck: {
