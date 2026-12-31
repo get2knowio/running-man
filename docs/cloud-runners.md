@@ -299,7 +299,8 @@ without the mark. What can be missing:
 
 - **A repository whose jobs have not all been looked at** since a given time
   (GitHub did not answer, or the installation's allowance was used up): its
-  part of an estimate may be short.
+  part of an estimate may be short. This marks the total with one repository
+  served too; before, it was only said beside the estimate.
 - **A repository not looked at yet**: none of its jobs is counted so far.
 - **A repository that is not being looked at**, with why: its GitHub App is not
   installed (the first repository's App was removed), or the installation of

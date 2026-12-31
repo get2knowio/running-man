@@ -242,6 +242,21 @@ describe('the spend page with several repositories served', () => {
     expect(document.body.textContent).not.toContain('a destination whose spend is unknown')
   })
 
+  it('one repository served and behind reads the same: "at least", the mark, and the repository named', async () => {
+    await show({
+      counted: counted.slice(0, 1).map((repo) => ({ ...repo, behindSince: NOW - 600_000 })),
+      destinations: [hosted({ observedByRepository: undefined })],
+      total: { ...total, incomplete: true },
+      missing: [{ kind: 'observation_behind', repository: 'octo/private-repo', since: NOW - 600_000 }],
+    })
+    const heading = screen.getByRole('heading', { name: /^November 2023:/ })
+    expect(heading).toHaveTextContent('November 2023: at least $0.08 incomplete')
+    expect(within(heading).getByText('incomplete')).toHaveClass('status-warning')
+    const gaps = within(screen.getByRole('list', { name: 'Not in the total' })).getAllByRole('listitem').map((item) => item.textContent)
+    expect(gaps).toHaveLength(1)
+    expect(gaps[0]).toMatch(/^Jobs of octo\/private-repo have not all been looked at since .*: its part of an estimate may be short\.$/)
+  })
+
   it('marks a total short by a destination whose spend is unknown the same way: "at least", the mark, and the destination named', async () => {
     const unknown = destinationSpend({ id: 'dst_p', name: 'Provider A', kind: 'provider', usageSource: 'none', account: null, estimate: { jobs: 0, minutes: 0, rateMicrosPerMinute: null, valueMicros: null, observedAt: null }, figure: figure({ basis: 'unknown', minutes: null, valueMicros: null, billedMicros: null, coveredMicros: null, source: null }), toKnow: 'set_a_rate_or_a_source' })
     await show({ repository: null, counted, destinations: [hosted(), unknown], total: { ...total, incomplete: true, unknownParts: ['dst_p'] }, missing: [] })

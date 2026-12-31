@@ -397,6 +397,15 @@ into a form and not saved, is never loaded again by itself: the notice says so
 and the button is the operator's to press. After the one reload a signed-out
 tab sends the proxy nothing.
 
+**Pages that ask nothing by themselves.** Settings, Spend and a runner's page
+read once and then wait for the operator. Their open stream says the server is
+there, not that the sign-in still holds. So when a form on any page is typed in
+and no request has been answered for fifteen seconds, the page makes one small
+request (`GET /api/session`), and a lapsed sign-in is said before the form is
+submitted, with what was typed still in it. Nothing is asked on a timer: a page
+left alone asks nothing, and while typing goes on it is at most one request in
+fifteen seconds.
+
 **A server that is not reached is not "signed out".** No answer, or `502`,
 `503` or `504` from a gateway, shows "Not reaching the server — retrying" with
 the time of the last good read, and what the page shows is greyed until it is

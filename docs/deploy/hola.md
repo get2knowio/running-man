@@ -12,6 +12,14 @@ have not been exercised against a running Hola host; confirm them there.
 (`try-hola/apps`).** Changing this repository does not change it, and the entry
 published there may still describe the earlier pool-based release.
 
+## Icon
+
+The tile's logo for the app grid is in this repository:
+[`docs/brand/running-man-icon.svg`](../brand/running-man-icon.svg), and the same
+as a 512 px PNG, [`running-man-icon-512.png`](../brand/running-man-icon-512.png).
+The running server also answers it at `/icon-512.png`. The catalog entry is
+where it is named; see [the brand note](../brand/README.md) for the colours.
+
 ## Packaging
 
 - One service, this image. No `ports:`; the platform routes to the port named in
