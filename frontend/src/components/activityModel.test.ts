@@ -216,7 +216,7 @@ describe('words', () => {
     expect([one.scope, one.point, one.heading]).toEqual(['a', '5-minute', 'Host'])
     expect(one.waiting).toEqual({ now: '2', most: '2', allHosts: true, atLeast: false })
     const two = tipOf(view, view.hosts.slice(0, 2), ['a', 'b'], { a: 2, b: 0 }, 0)
-    expect(two.rows.map((row) => [row.name, row.colour])).toEqual([['a', '#008f73'], ['b', '#6a4ce2']])
+    expect(two.rows.map((row) => [row.name, row.colour])).toEqual([['a', 'var(--act-l3)'], ['b', 'var(--act-l1)']])
     expect(two.scope).toBe('2 hosts')
   })
   it('one line for a screen reader', () => {

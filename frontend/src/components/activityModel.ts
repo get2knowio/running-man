@@ -12,8 +12,8 @@ export const WINDOW_TEXT: Record<ActivityWindow, { label: string; word: string; 
   '7d': { label: '7 d', word: 'the last 7 days', step: 'one point = 30 min: its average, and its peak', point: '30-minute' },
 }
 
-/** Lines that can be told apart by anyone, three at most: checked pair by pair, and no fourth colour passed. */
-export const LINE_COLOURS = ['#6a4ce2', '#d9541a', '#008f73'] as const
+/** Lines that can be told apart by anyone, three at most: checked pair by pair in both themes (index.css has the values), and no fourth colour passed. */
+export const LINE_COLOURS = ['var(--act-l1)', 'var(--act-l2)', 'var(--act-l3)'] as const
 export const MAX_LINES = LINE_COLOURS.length
 /** Rows the pop-up gives before it says how many more there are. */
 export const TIP_ROWS = 8

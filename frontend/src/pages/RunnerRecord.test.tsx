@@ -60,7 +60,7 @@ describe('RunnerRecord', () => {
     expect(screen.getByText(/because the host was asleep/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Run 11' })).toHaveAttribute('href', 'https://github.test/runs/11')
     // It only links: nothing here runs a job again.
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Sign out'])
+    expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Light theme', 'Sign out'])
     expect(apiFetch).toHaveBeenCalledTimes(1)
   })
 
