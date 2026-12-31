@@ -626,10 +626,10 @@ describe("run with per-runner limits", () => {
         "--pids-limit", "4096", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
         "--cpus", "4", "--cpuset-cpus", ["0-3", "4-7"][slot]!,
         "--memory", "8589934592", "--memory-swap", "8589934592",
-        "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "-e", "PYTEST_XDIST_AUTO_NUM_WORKERS", "sha256:" + "a".repeat(64), "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
+        "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "-e", "PYTEST_XDIST_AUTO_NUM_WORKERS", "-e", "PYTHON_CPU_COUNT", "sha256:" + "a".repeat(64), "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
       ]);
       // With a CPU limit of 4: the hint, in the child's environment beside the launch secret.
-      expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}`, PYTEST_XDIST_AUTO_NUM_WORKERS: "4" });
+      expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}`, PYTEST_XDIST_AUTO_NUM_WORKERS: "4", PYTHON_CPU_COUNT: "4" });
     });
     // The launch secret is in the two child environments and nowhere else.
     expect(mac.calls.filter((call) => call.env)).toHaveLength(2);
@@ -894,12 +894,19 @@ describe("run with per-runner limits", () => {
     const set = { cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: false, cpuHints: true };
     await until(async () => (await view(h)).host!.perRunner?.cpus === 4);
     expect((await view(h)).host!.perRunner).toEqual(set);
+    // Beside it, what every kind of runner on the host reserves together: here one kind, one runner at a time. The
+    // harness reads nothing of the machine itself, so the host's own size is said as not measured.
+    const reserved = { kinds: [{ method: "docker-container", max: 1, cpus: 4, memoryBytes: 8 * GIB, totalMemoryBytes: 8 * GIB }], hostCpus: null, hostMemoryBytes: null };
+    await until(async () => (await view(h)).host!.reserved?.kinds[0]?.cpus === 4);
+    expect((await view(h)).host!.reserved).toEqual(reserved);
+    expect(bodies("/reconcile")[0].engine.reserved).toEqual({ kinds: [{ method: "docker-container", max: 1, cpus: null, memoryBytes: null, totalMemoryBytes: null }], hostCpus: null, hostMemoryBytes: null });
     // Apart from that one optional part, and the offerings 0.6.0 reports, a poll is what it was before 0.5.1.
     const poll = bodies("/poll").findLast((p) => p.engine);
     expect(Object.keys(poll).sort()).toEqual(["engine", "install", "inventoryOk", "maxRunners", "offerings", "runners", "sessionId", "workerVersion"]);
     // 0.8.0 adds how the worker is installed (009): here by hand, so it cannot replace itself.
     expect(poll.install).toMatchObject({ layout: "manual", selfUpdate: false, reason: "layout_not_managed" });
-    expect(Object.keys(poll.engine).sort()).toEqual(["errors", "facts", "measuredAgoMs", "perRunner"]);
+    // And one more optional part beside it: what every kind of runner here reserves together.
+    expect(Object.keys(poll.engine).sort()).toEqual(["errors", "facts", "measuredAgoMs", "perRunner", "reserved"]);
     await finish();
   });
 

@@ -91,7 +91,8 @@ A CPU limit changes what a job may use (`nproc`, CPU affinity), not what the
 system says it has (`/proc/cpuinfo`, Python's `os.cpu_count()`,
 `psutil.cpu_count()`): those still count every CPU of the engine. So a runner
 with a CPU limit is also given the number as `PYTEST_XDIST_AUTO_NUM_WORKERS`,
-which `pytest -n auto` reads first. A workflow's own `env:` wins, and
+which `pytest -n auto` reads first, and as `PYTHON_CPU_COUNT`, which makes
+`os.cpu_count()` say it in Python 3.13 and later. A workflow's own `env:` wins, and
 `running-man-worker resources --cpu-hints off` turns it off on a host. For any
 other tool, size from `nproc` in the workflow
 ([jobs that count CPUs](./mac-worker.md#jobs-that-count-cpus)).

@@ -20,10 +20,17 @@ describe("resources", () => {
     expect(c.out).toEqual([
       "Per runner: no CPU limit, no memory limit, 4096 processes; hardened: yes",
       `Stored in: ${resourcesPath(c.io.home)}`,
+      "Note: Runners have no CPU limit and no memory limit. With one runner at a time no other job is starved; set it with `running-man-worker resources --cpus <n> --memory <size>` before the maximum is raised.",
+      "",
+      "Kind               Maximum  CPUs each  Memory each  Memory together",
+      "container runners  1        not set    not set      no bound",
+      "Total                                               none bounded",
+      "Host: ? CPUs, memory not measured",
+      "Not in the total: container runners, which no memory limit bounds.",
     ]);
     expect(await stored(c)).toEqual(DEFAULT_RUNNER_LIMITS);
-    // Reading asks nothing of the engine and writes nothing.
-    expect(c.mac.calls).toEqual([]);
+    // Reading writes nothing, and asks only what the table needs: which system this is, and what the engine has.
+    expect(c.mac.calls.map((call) => call.argv.join(" "))).toEqual(["uname -s", "docker info --format {{json .}}"]);
   });
 
   test("sets CPUs, memory and processes, in a file only its owner can read", async () => {
@@ -202,7 +209,7 @@ describe("a file that names something this worker does not know", () => {
 
 describe("resources --cpu-hints", () => {
   const HINT_ON = (n: number) =>
-    `CPU hints: on (${n}). Each runner's environment is given PYTEST_XDIST_AUTO_NUM_WORKERS=${n}; a job's own \`env:\` wins. Turn them off with \`running-man-worker resources --cpu-hints off\`.`;
+    `CPU hints: on (${n}). Each runner's environment is given PYTEST_XDIST_AUTO_NUM_WORKERS=${n} PYTHON_CPU_COUNT=${n}; a job's own \`env:\` wins. Turn them off with \`running-man-worker resources --cpu-hints off\`.`;
   const HINT_OFF =
     "CPU hints: off. Tools that count the system's CPUs see the container engine's, not the runner's. Turn them on with `running-man-worker resources --cpu-hints on`.";
   const file = (c: ReturnType<typeof worker>) => readFileSync(resourcesPath(c.io.home), "utf8");
@@ -223,7 +230,16 @@ describe("resources --cpu-hints", () => {
     ]);
     c.out.length = 0;
     expect(await main(["resources"], c.io)).toBe(EXIT.ok);
-    expect(c.out).toEqual(["Per runner: 4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes", HINT_ON(4), `Stored in: ${resourcesPath(c.io.home)}`]);
+    expect(c.out).toEqual([
+      "Per runner: 4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes",
+      HINT_ON(4),
+      `Stored in: ${resourcesPath(c.io.home)}`,
+      "",
+      "Kind               Maximum  CPUs each  Memory each  Memory together",
+      "container runners  1        4          8 GiB        8 GiB",
+      "Total                       4 in all                8 GiB",
+      "Host: ? CPUs, memory not measured",
+    ]);
     // Nothing of it is in the file: it is what 0.11.0 wrote for these limits, byte for byte.
     expect(file(c)).toBe(JSON.stringify({ cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true }, null, 2) + "\n");
   });
