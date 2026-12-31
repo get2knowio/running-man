@@ -758,14 +758,14 @@ One hour, a poll held 50 s and renewed only on a change. With room for all: 72 p
 
 Free slots are offered to every scale set of the kind at once: each is told of the free slots of its kind, capped by its own account's maximum. No turns and no handover on the default path. The consequence is accepted and said plainly in `docs/scale-sets.md` and on the row: on a full pool two organizations can each be assigned a job for one slot; one runs; the other waits as assigned.
 
-**The rule that carries the design: an assigned job is never stranded while a place of its kind is free.** Built as:
+**The rule that carries the design: an assigned job is never stranded while a slot of its kind is free.** Built as:
 
-- an assigned job with no runner is started before any standing runner and before any new offer. A standing runner that is due does not take a place while an assigned job of that kind waits, unless free places elsewhere cover the job (`owedOfKind`, `src/core/scale-set-room.ts`; `src/core/capacity.ts`). The place it leaves stays in the host's room, so the plan that runs after the host's capacity step in the same pass starts the job;
+- an assigned job with no runner is started before any standing runner and before any new offer. A standing runner that is due does not take a slot while an assigned job of that kind waits, unless free slots elsewhere cover the job (`owedOfKind`, `src/core/scale-set-room.ts`; `src/core/capacity.ts`). The slot it leaves stays in the host's room, so the plan that runs after the host's capacity step in the same pass starts the job;
 - order among waiting jobs: the scale set that has been owed longest first, across organizations, one for each organization in a round (`owedSince`; the order `planScaleSets` already had);
 - looked at again at the moment of the start (`roomNow`, read with nothing awaited) and at the moment a number is sent (`capacityToSend`: never more than the runners that live plus what is free at that instant);
-- across a restart the waiting job is known again from the new session's first totals. **Open:** until that first answer the server does not know of it, and a standing runner due in that moment can take a place that frees (issue text 03);
+- across a restart the waiting job is known again from the new session's first totals. **Open:** until that first answer the server does not know of it, and a standing runner due in that moment can take a slot that frees (issue text 03);
 - across a drain, an update's drain and a held kind: the job waits and is first afterwards. A scale set whose state is `no_host` counts as owed for this, since the host that comes back has its capacity step before the scale sets are planned;
-- the number is still lowered when places fill, and a held poll is ended to send it; nothing waits on its arrival and no place is held back because a lowering poll failed or was limited.
+- the number is still lowered when places fill, and a held poll is ended to send it; nothing waits on its arrival and no slot is held back because a lowering poll failed or was limited.
 
 What GitHub does with the job that waits is **REPORTED, not verified, and reported for one organization only** (run of 2026-12-30, R20): taken back after 300 seconds, three assignments in all, after the third it stays assigned. Whether a taken-back job is assigned again at once whatever number was reported is not measured; the stand-in plays both (`capacityHoldsTakenBackJobs`), and the suite of the default covers both.
 

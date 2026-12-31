@@ -65,11 +65,11 @@ export interface ScaleSetConfig {
    */
   assignedNoticeMs: number;
   /**
-   * How free places are offered when several organizations' scale sets of one kind could use them (slice B2).
-   * `all`, the default, is the owner's decision of 2026-12-31: every scale set is told the free places of its kind,
-   * so two organizations can each be given a job for one place; the one without a place waits, assigned, and is
-   * started first when a place frees. `one_at_a_time` (the decision of 2026-12-30, relaxed the day after) never
-   * promises one free place to two organizations, at the price of turns, and has known gaps (`ONE_AT_A_TIME_GAPS`).
+   * How free slots are offered when several organizations' scale sets of one kind could use them (slice B2).
+   * `all`, the default, is the owner's decision of 2026-12-31: every scale set is told the free slots of its kind,
+   * so two organizations can each be given a job for one slot; the one without a slot waits, assigned, and is
+   * started first when a slot frees. `one_at_a_time` (the decision of 2026-12-30, relaxed the day after) never
+   * promises one free slot to two organizations, at the price of turns, and has known gaps (`ONE_AT_A_TIME_GAPS`).
    * `turns` and `all_then_turns` are the other rules weighed, kept as tested alternatives.
    */
   offer: "one_at_a_time" | "all" | "turns" | "all_then_turns";
@@ -167,7 +167,7 @@ function readScaleSetConfig(env: Env): ScaleSetConfig {
  * is slower, and two ways in which its promise can still be broken are known and not closed.
  */
 export const ONE_AT_A_TIME_GAPS =
-  "SCALE_SET_OFFER=one_at_a_time is the stricter rule and is not the default: free places go round the organizations in turns, so a job can wait for its organization's turn. Known gaps: its promise is given up on timers while GitHub may still hold the higher number (a lowering poll that fails; a session not heard for two minutes), across a restart before the new session's first totals are read, and if GitHub assigns a job in the very answer to the poll that lowers a number. See docs/scale-sets.md.";
+  "SCALE_SET_OFFER=one_at_a_time is the stricter rule and is not the default: free slots go round the organizations in turns, so a job can wait for its organization's turn. Known gaps: its promise is given up on timers while GitHub may still hold the higher number (a lowering poll that fails; a session not heard for two minutes), across a restart before the new session's first totals are read, and if GitHub assigns a job in the very answer to the poll that lowers a number. See docs/scale-sets.md.";
 
 /**
  * With `SCALE_SETS` unset nothing of the feature runs, so nothing written for it may stop the server: a setting

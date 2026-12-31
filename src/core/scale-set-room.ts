@@ -47,9 +47,9 @@ export function roomNow(core: Core, kind: string, options: { fresh?: boolean } =
     order++;
     const host = getActiveHost(core.db, room.hostId);
     if (!host || !room.available || (options.fresh !== false && now - room.at > ROOM_FRESH_MS)) continue;
-    // What the capacity step found may be a few seconds old, and a place is promised to GitHub on it. Read again
+    // What the capacity step found may be a few seconds old, and a slot is promised to GitHub on it. Read again
     // here, from the database and with nothing awaited: a host that has since been drained for an update of its
-    // worker, or drained, stopped or held by anybody, offers no place from this moment, not from its next step.
+    // worker, or drained, stopped or held by anybody, offers no slot from this moment, not from its next step.
     if (!mayStartNow(core, host, kind)) continue;
     const taken = Math.max(0, listSlotRunners(core.db, room.hostId, kind).length - room.occupied);
     hosts.push({ hostId: room.hostId, order, free: Math.max(0, room.free - taken), busy: room.busy });
@@ -64,8 +64,8 @@ export function freeNow(core: Core, kind: string, options: { fresh?: boolean; ex
 
 /**
  * Jobs GitHub has assigned to the scale sets of a kind that have no runner and that a runner would be started for
- * the moment a place is free: its scale set is being served (or only lacks a host that can start one), its launches are not waiting out a delay of their
- * own, and its organization is under its maximum. A place of the kind is theirs before it is a standing runner's
+ * the moment a slot is free: its scale set is being served (or only lacks a host that can start one), its launches are not waiting out a delay of their
+ * own, and its organization is under its maximum. A slot of the kind is theirs before it is a standing runner's
  * or anybody's offer (the owner's rule of 2026-12-31: an assigned job is never left waiting while a place of its
  * kind is free).
  */
@@ -73,7 +73,7 @@ export function owedOfKind(core: Core, kind: string, now: number): number {
   let owed = 0;
   const room = new Map<number, number>();
   for (const set of listScaleSets(core.db)) {
-    // `no_host` too: what makes it so is the very host whose places are being given out. A host that comes back from
+    // `no_host` too: what makes it so is the very host whose slots are being given out. A host that comes back from
     // a drain or a hold has its capacity step before the scale sets are planned, and the job that waited through it
     // comes before the standing runners that left with the drain.
     const state = set.offering === kind ? scaleSetStatus(core, set).state : null;

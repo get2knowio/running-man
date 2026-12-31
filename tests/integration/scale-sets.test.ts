@@ -330,7 +330,7 @@ describe("the name (SIMULATED)", () => {
     const bolt = targetOf(s.h, "bolt");
     // One standing runner for it too, so that a slot stays free.
     expect((await s.h.operator("PUT", `/api/targets/${bolt.id}`, { max: 1 })).status).toBe(200);
-    // Its standing runner is due a slot that is on offer to acme's scale set at GitHub. By default (`all`) no place
+    // Its standing runner is due a slot that is on offer to acme's scale set at GitHub. By default (`all`) no slot
     // is held for a number: the runner is started at once, and the lower number follows. Under `one_at_a_time` the
     // lower number goes out first, and the runner is started on the pass after (slice B2).
     await turn(s);

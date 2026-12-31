@@ -2,13 +2,13 @@
  * Scale sets (011) and the drain of a host for an update of its worker (009 increment B, issue #119), which did
  * not exist when scale sets were written. What is held here:
  *
- *  - a host drained for an update is no free place: nothing is offered to GitHub for it, and no scale-set runner
+ *  - a host drained for an update is no free slot: nothing is offered to GitHub for it, and no scale-set runner
  *    is started on it, from the moment the drain begins and not from the host's next capacity step;
  *  - "a free slot is never promised to two organizations at once" holds across a drain that begins in the middle
  *    of a turn: the one promise that stood is withdrawn, and nobody else is promised anything meanwhile;
  *  - a scale-set runner that has a job there finishes it: it is never told to stop or to leave, and the host is
  *    not switched while it runs, exactly as for a standing runner;
- *  - when the update is over the places are offered again, and a job that was given just before the drain is
+ *  - when the update is over the slots are offered again, and a job that was given just before the drain is
  *    started first.
  *
  * Against the stand-in for GitHub's Actions service and stand-in workers. SIMULATED: it shows what the logic
@@ -83,7 +83,7 @@ async function world(offer: "one_at_a_time" | "all" = "one_at_a_time") {
   let known = new Set(scaleSetRunners(s).map((runner) => runner.id));
   function check(where: string) {
     const open = promised(s);
-    // The promise is the stricter option's; by default every organization is told of the free places.
+    // The promise is the stricter option's; by default every organization is told of the free slots.
     if (offer === "one_at_a_time") if (open.filter((n) => n > 0).length > 1 || open.reduce((sum, n) => sum + n, 0) > 1) throw new Error(`${where}: promised ${JSON.stringify(open)} at ${s.h.clock.now()}`);
     for (const runner of scaleSetRunners(s)) {
       if (known.has(runner.id)) continue;
@@ -152,7 +152,7 @@ async function world(offer: "one_at_a_time" | "all" = "one_at_a_time") {
 }
 
 describe("a host drained for an update of its worker, with scale sets on its slots (SIMULATED)", () => {
-  test("the drain begins in the middle of a turn: the one promise is withdrawn, nobody else is promised the slot, nothing is started there, and the places are offered again afterwards", async () => {
+  test("the drain begins in the middle of a turn: the one promise is withdrawn, nobody else is promised the slot, nothing is started there, and the slots are offered again afterwards", async () => {
     const w = await world();
     const { s } = w;
     const updateId = await w.staged(false);
@@ -320,7 +320,7 @@ describe("a host drained for an update of its worker, with scale sets on its slo
 });
 
 describe("the default rule (SCALE_SET_OFFER=all) across a drain for an update (SIMULATED)", () => {
-  test("both organizations are given a job for the one place just before the drain: nothing is started on the drained host, nothing is offered meanwhile, and afterwards both jobs run before a standing runner that left with the drain comes back", async () => {
+  test("both organizations are given a job for the one slot just before the drain: nothing is started on the drained host, nothing is offered meanwhile, and afterwards both jobs run before a standing runner that left with the drain comes back", async () => {
     const w = await world("all");
     const { s } = w;
     const updateId = await w.staged(false);
@@ -332,7 +332,7 @@ describe("the default rule (SCALE_SET_OFFER=all) across a drain for an update (S
     s.h.core.kick = () => {};
     await s.service.stepAll();
     s.h.core.kick = kick;
-    // Two jobs given for one place: what the default accepts.
+    // Two jobs given for one slot: what the default accepts.
     expect(jobs.map((job) => job.state)).toEqual(["assigned", "assigned"]);
     const rows = scaleSetRunners(s).length;
     await w.drainNow();
@@ -366,7 +366,7 @@ describe("the default rule (SCALE_SET_OFFER=all) across a drain for an update (S
 });
 
 describe("a kind that is held on its host (SIMULATED)", () => {
-  test("a held offering offers no place to a scale set and has no runner started on it; cleared, the place is offered again", async () => {
+  test("a held offering offers no slot to a scale set and has no runner started on it; cleared, the slot is offered again", async () => {
     const w = await world();
     const { s } = w;
     const first = await w.holder();

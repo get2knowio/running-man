@@ -68,22 +68,22 @@ export function offerOf(core: Core, set: ScaleSet): ScaleSetView["offer"] {
 const SHARING_NOTE: Record<ScaleSetView["sharing"]["rule"], string> = {
   all: "Free slots of this kind are offered to every organization at once. When the slots are full, two organizations can each be given a job for the same slot: one runs, the other waits here as assigned and is started first when a slot frees. If none frees for about 5 minutes (reported, not verified), GitHub takes that job back and queues it again.",
   one_at_a_time: "SCALE_SET_OFFER=one_at_a_time: a free slot is on offer to one organization at a time, in turns, so a job can wait for its organization's turn. Stricter and slower than the default, with known gaps: see docs/scale-sets.md.",
-  turns: "SCALE_SET_OFFER=turns: free places go round the organizations in turns. An alternative that is tested and not the default.",
-  all_then_turns: "SCALE_SET_OFFER=all_then_turns: free places are offered to every organization, then in turns once they are contested. An alternative that is tested and not the default.",
+  turns: "SCALE_SET_OFFER=turns: free slots go round the organizations in turns. An alternative that is tested and not the default.",
+  all_then_turns: "SCALE_SET_OFFER=all_then_turns: free slots are offered to every organization, then in turns once they are contested. An alternative that is tested and not the default.",
 };
 
 const waitedText = (ms: number): string => (ms >= 60_000 ? `${Math.floor(ms / 60_000)} min` : `${Math.max(0, Math.round(ms / 1000))} s`);
 
-/** Jobs given to the scale set that wait for a place, and those GitHub took back while they waited. */
+/** Jobs given to the scale set that wait for a slot, and those GitHub took back while they waited. */
 export function placeOf(core: Core, set: ScaleSet, counts = jobCounts(core.db, set.id)): ScaleSetView["place"] {
   const assigned = assignedNow(core, set.id);
   const waiting = assigned === null ? 0 : Math.max(0, assigned - liveRunners(core.db, set.id));
   const since = waiting > 0 ? set.owedSince : null;
-  const line = waiting === 0 ? null : `${waiting === 1 ? "1 job" : `${waiting} jobs`} assigned and waiting for a place${since === null ? "" : ` · oldest ${waitedText(core.clock.now() - since)}`}`;
+  const line = waiting === 0 ? null : `${waiting === 1 ? "1 job" : `${waiting} jobs`} assigned and waiting for a slot${since === null ? "" : ` · oldest ${waitedText(core.clock.now() - since)}`}`;
   // Given again since: counted on the job. Not given again yet: the row says `taken_back` (a run cancelled while
   // its job waited looks the same until then, and is closed as gone after a while).
   const takenBack = counts.takenBack + takenBackSince(core.db, set.id, 0);
-  const takenBackLine = takenBack === 0 ? null : `Waited for a place; GitHub took it back ${takenBack === 1 ? "once" : `${takenBack} times`}. GitHub queues such a job and gives it again, three times in all as reported from a live run. (A run cancelled while its job waited looks the same until the job is given again.)`;
+  const takenBackLine = takenBack === 0 ? null : `Waited for a slot; GitHub took it back ${takenBack === 1 ? "once" : `${takenBack} times`}. GitHub queues such a job and gives it again, three times in all as reported from a live run. (A run cancelled while its job waited looks the same until the job is given again.)`;
   return { waiting, since, line, takenBack, takenBackLine };
 }
 

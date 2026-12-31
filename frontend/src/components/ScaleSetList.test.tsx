@@ -226,7 +226,7 @@ describe('ScaleSetList', () => {
     })
 
     it('says that it waits its turn and how many other organizations share the slots', () => {
-      const note = 'SCALE_SET_OFFER=one_at_a_time: a free place is promised to one organization at a time, in turns, so a job can wait for its organization\u2019s turn. Stricter and slower than the default, with known gaps: see docs/scale-sets.md.'
+      const note = 'SCALE_SET_OFFER=one_at_a_time: a free slot is promised to one organization at a time, in turns, so a job can wait for its organization\u2019s turn. Stricter and slower than the default, with known gaps: see docs/scale-sets.md.'
       show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ sharing: { rule: 'one_at_a_time', note }, offer: { state: 'waiting_turn', sharedWith: 2, line: 'waiting its turn · 2 other organizations', givingWay: false } })] }))
       const row = screen.getByLabelText(`Scale set ${NAME} of acme, listening`)
       expect(row.querySelector('.status')!.textContent).toBe('waiting its turn · 2 other organizations')
@@ -237,23 +237,23 @@ describe('ScaleSetList', () => {
       expect(body).toContain(note)
     })
 
-    it('by default says that two organizations can be given a job for one place, where others share the slots', () => {
-      const note = 'Free places of this kind are offered to every organization at once. When the places are full, two organizations can each be given a job for the same place: one runs, the other waits here as assigned and is started first when a place frees.'
+    it('by default says that two organizations can be given a job for one slot, where others share the slots', () => {
+      const note = 'Free slots of this kind are offered to every organization at once. When the slots are full, two organizations can each be given a job for the same slot: one runs, the other waits here as assigned and is started first when a slot frees.'
       show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ sharing: { rule: 'all', note }, offer: { state: 'on_offer', sharedWith: 1, line: 'on offer', givingWay: false } })] }))
       const body = screen.getByLabelText(`Scale set ${NAME} of acme, listening`).parentElement!.textContent!
       expect(body).toContain(note)
       expect(body).not.toContain('promised to one organization')
     })
 
-    it('says how many jobs are assigned and waiting for a place, and that they start first', () => {
-      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ place: { waiting: 2, since: 1_000_000, line: '2 jobs assigned and waiting for a place · oldest 1 min', takenBack: 0, takenBackLine: null } })] }))
+    it('says how many jobs are assigned and waiting for a slot, and that they start first', () => {
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ place: { waiting: 2, since: 1_000_000, line: '2 jobs assigned and waiting for a slot · oldest 1 min', takenBack: 0, takenBackLine: null } })] }))
       const row = screen.getByLabelText(`Scale set ${NAME} of acme, listening`)
-      expect(row.querySelector('.host-attention')!.textContent).toBe('2 waiting for a place')
-      expect(row.parentElement!.textContent).toContain('2 jobs assigned and waiting for a place · oldest 1 min. It is started first when a place of this kind frees, before any standing runner.')
+      expect(row.querySelector('.host-attention')!.textContent).toBe('2 waiting for a slot')
+      expect(row.parentElement!.textContent).toContain('2 jobs assigned and waiting for a slot · oldest 1 min. It is started first when a slot of this kind frees, before any standing runner.')
     })
 
     it('needs a look when GitHub took a waiting job back, with how often', () => {
-      const takenBackLine = 'Waited for a place; GitHub took it back 2 times. GitHub queues such a job and gives it again, three times in all as reported from a live run.'
+      const takenBackLine = 'Waited for a slot; GitHub took it back 2 times. GitHub queues such a job and gives it again, three times in all as reported from a live run.'
       show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ place: { waiting: 0, since: null, line: null, takenBack: 2, takenBackLine } })] }))
       const row = screen.getByLabelText(`Scale set ${NAME} of acme, listening`)
       expect(row.querySelector('.host-attention')!.textContent).toBe('needs a look')

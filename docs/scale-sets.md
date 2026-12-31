@@ -183,9 +183,9 @@ In full:
 | The row says | It means |
 | --- | --- |
 | on offer | GitHub has been told of a free slot for it: its next job is given and started at once |
-| job assigned, waiting for a slot · *1 job assigned and waiting for a place · oldest 40 s* | GitHub gave it a job that has no runner; it is first for the next slot that frees |
+| job assigned, waiting for a slot · *1 job assigned and waiting for a slot · oldest 40 s* | GitHub gave it a job that has no runner; it is first for the next slot that frees |
 | *needs a look*: 1 job given to it 2 min ago with no runner started | the same, for longer than `SCALE_SET_ASSIGNED_NOTICE_SECONDS` (60); also at the top of the home page |
-| *needs a look*: Waited for a place; GitHub took it back once | no slot freed in time, and GitHub took the job back; the count is how often. Shown until the job runs. (A run cancelled while its job waited looks the same until the job is given again) |
+| *needs a look*: Waited for a slot; GitHub took it back once | no slot freed in time, and GitHub took the job back; the count is how often. Shown until the job runs. (A run cancelled while its job waited looks the same until the job is given again) |
 | no free slot · 2 other organizations | every slot of the kind is taken; its jobs wait queued at GitHub, unassigned |
 | organization at its maximum | its organization has as many runners as its maximum allows |
 
@@ -323,7 +323,7 @@ committing. Each step names the row it fills in
    one slot.** Start both workflows within a second of each other (sleep 120).
    Write down which of these you see:
    (a) one runs and the other's row says *job assigned, waiting for a slot ·
-   1 job assigned and waiting for a place*. This is the case the default
+   1 job assigned and waiting for a slot*. This is the case the default
    accepts. Expected then: when the first ends (two minutes), the other is
    started **within one pass, about ten seconds**, before the standing runners
    change in any way; neither row shows "taken back"; write down how long it
@@ -339,7 +339,7 @@ committing. Each step names the row it fills in
 5. **S-05, nothing frees: the take-back and the re-queue.** Start both
    workflows within a second of each other with **sleep 420** (seven minutes),
    and repeat until you see case (a) of S-03. Leave it. Expected at about 300
-   seconds: the waiting row says *Waited for a place; GitHub took it back
+   seconds: the waiting row says *Waited for a slot; GitHub took it back
    once*, and the top of the home page says the same. Write down: the time of
    the take-back; whether the row then shows a job assigned again at once
    (GitHub gives a taken-back job again whatever number was reported) or
@@ -375,7 +375,7 @@ committing. Each step names the row it fills in
     waits for one job; the host is switched only after. Then repeat S-09 and
     start A's workflow in the same moment as the drain: if the job was
     assigned before the drain took effect, A's line says *no host: draining
-    for an update* with one job waiting for a place; write down how long the
+    for an update* with one job waiting for a slot; write down how long the
     update took, and that **the job was started before the standing runners
     that left with the drain were all back**. If the update took longer than
     five minutes, write down what A's row said at five minutes.
@@ -387,7 +387,7 @@ committing. Each step names the row it fills in
 12. **S-12, a job that waits across a restart of the server.** Reach case (a)
     of S-03 with sleep 240. While one job runs and the other waits, restart
     the server. Expected: within a pass of the new server's first poll the
-    waiting row says again *1 job assigned and waiting for a place*, and when
+    waiting row says again *1 job assigned and waiting for a slot*, and when
     the first job ends the waiting one is started first. Write down what the
     row said between the restart and that first poll.
 13. **S-13, a standing runner that is due at the same moment.** Reach case (a)

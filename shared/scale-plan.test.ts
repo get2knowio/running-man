@@ -154,7 +154,7 @@ describe("offers", () => {
     const none = planScaleSets(input({ hosts: [host("h1", 0, 1)], sets, accounts: [account(1, 1), account(2)], offer: "all" }));
     expect(none.offeredTo).toEqual({ a: 0, b: 0 });
     // The hard rule (2026-12-30): its one runner and no free slot is a capacity of 1, although GitHub counts 2 as assigned.
-    // The job with no slot keeps no place open for itself: taken back, it is not assigned again until a slot is free.
+    // The job with no slot keeps no slot open for itself: taken back, it is not assigned again until a slot is free.
     expect(none.capacity).toEqual({ a: 1, b: 0 });
     const one = planScaleSets(input({ hosts: [host("h1", 1, 1)], sets, accounts: [account(1, 1), account(2)], offer: "all" }));
     expect(one.starts).toEqual([{ setId: "a", hostId: "h1" }]);

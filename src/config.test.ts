@@ -72,7 +72,7 @@ describe("scale sets", () => {
       renewPollOnCapacityChange: true,
       gapNoticeMs: 60_000,
       assignedNoticeMs: 60_000,
-      // The owner's decision of 2026-12-31: every scale set is told the free places of its kind. No turns.
+      // The owner's decision of 2026-12-31: every scale set is told the free slots of its kind. No turns.
       offer: "all",
       offerTurnMs: 10_000,
       // An assigned job is always started first: nothing gives way unless it is asked for.

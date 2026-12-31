@@ -1,13 +1,13 @@
 /**
- * The default rule of sharing (011, the owner's decision of 2026-12-31): free places are offered to every
+ * The default rule of sharing (011, the owner's decision of 2026-12-31): free slots are offered to every
  * organization's scale set at once (`SCALE_SET_OFFER=all`). On a full pool two organizations can each be given a
- * job for one place. What is held here is the rule that carries the design:
+ * job for one slot. What is held here is the rule that carries the design:
  *
  *   AN ASSIGNED JOB IS NEVER STRANDED WHILE A PLACE OF ITS KIND IS FREE.
  *
- * The job that got no place waits as assigned and is started first when a place frees: before any standing runner,
+ * The job that got no slot waits as assigned and is started first when a slot frees: before any standing runner,
  * before anything is offered anew, the longest waiting first across organizations; across a restart of the server,
- * a drained host and a held kind. If no place frees, GitHub takes the job back, and the record here follows it.
+ * a drained host and a held kind. If no slot frees, GitHub takes the job back, and the record here follows it.
  *
  * Against the stand-in for GitHub's Actions service and stand-in workers. SIMULATED: it shows what this code does,
  * and nothing about GitHub. Time is the harness's clock, moved by hand: nothing waits.
@@ -28,10 +28,10 @@ const liveOf = (s: Shared, org: Org) => s.h.db.query<{ n: number }, [string]>("S
 const everStarted = (s: Shared, org: Org) => s.h.db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM runners WHERE scale_set_id = ?").get(org.set().id)!.n;
 const stateOf = (s: Shared, job: { requestId: string }) => s.h.github.actions.jobs.get(job.requestId)!.state;
 
-/** Two organizations, one free place, and a job of each given by GitHub for it: one runs, the other waits assigned. */
+/** Two organizations, one free slot, and a job of each given by GitHub for it: one runs, the other waits assigned. */
 async function contested(env: Record<string, string> = {}) {
   const s = await sharing({ organizations: 2, free: 1, offer: "all", env });
-  // Both were told of the one free place.
+  // Both were told of the one free slot.
   expect(s.orgs.map((org) => atGitHub(s, org).capacity)).toEqual([1, 1]);
   s.h.github.actions.jobRunsMs = null;
   const from = s.h.clock.now();
@@ -42,24 +42,24 @@ async function contested(env: Record<string, string> = {}) {
   return { s, from, runs: { org: s.orgs[ran]!, job: jobs[ran]! }, waits: { org: s.orgs[1 - ran]!, job: jobs[1 - ran]! } };
 }
 
-/** A standing runner becomes due for the next free place: the repository-served account may hold one more. */
+/** A standing runner becomes due for the next free slot: the repository-served account may hold one more. */
 async function standingDue(s: Shared) {
   const octo = targetOf(s.h, "octo");
   expect((await s.h.operator("PUT", `/api/targets/${octo.id}`, { max: 2, min: 2 })).status).toBe(200);
 }
 
-describe("free places offered to every organization: an assigned job is never stranded while a place is free (SIMULATED)", () => {
-  test("two organizations are each given a job for one place: one runs, the other waits as assigned, is shown as waiting, and is started first when the place frees", async () => {
+describe("free slots offered to every organization: an assigned job is never stranded while a slot is free (SIMULATED)", () => {
+  test("two organizations are each given a job for one slot: one runs, the other waits as assigned, is shown as waiting, and is started first when the slot frees", async () => {
     const { s, from, runs, waits } = await contested();
     expect(liveOf(s, runs.org)).toBe(1);
     expect(liveOf(s, waits.org)).toBe(0);
     expect(freeSlots(s)).toBe(0);
-    // What the operator sees: assigned and waiting for a place, with since when; nothing needs a look yet.
+    // What the operator sees: assigned and waiting for a slot, with since when; nothing needs a look yet.
     s.h.clock.advance(20_000);
     await turn(s);
     let shown = await view(s, waits.org);
     expect(shown.offer.line).toBe("job assigned, waiting for a slot");
-    expect(shown.place).toMatchObject({ waiting: 1, line: "1 job assigned and waiting for a place · oldest 20 s", takenBack: 0, takenBackLine: null });
+    expect(shown.place).toMatchObject({ waiting: 1, line: "1 job assigned and waiting for a slot · oldest 20 s", takenBack: 0, takenBackLine: null });
     expect(shown.sharing).toMatchObject({ rule: "all" });
     expect(shown.sharing.note).toContain("two organizations can each be given a job for the same slot");
     expect((await snapshotOf(s.h)).landscape!.attention.filter((entry) => entry.kind === "scale_set")).toEqual([]);
@@ -79,7 +79,7 @@ describe("free places offered to every organization: an assigned job is never st
     expect(s.h.github.actions.violations).toEqual([]);
   });
 
-  test("a standing runner that is due at the same moment does not take the place: the assigned job is started first, and the standing runner has the next place", async () => {
+  test("a standing runner that is due at the same moment does not take the slot: the assigned job is started first, and the standing runner has the next slot", async () => {
     const { s, runs, waits } = await contested();
     await standingDue(s);
     s.h.clock.advance(5_000);
@@ -90,7 +90,7 @@ describe("free places offered to every organization: an assigned job is never st
     await finish(s, runs.job.requestId);
     expect(stateOf(s, waits.job)).toBe("running");
     expect(standing(s.h)).toEqual(before);
-    // The next place that frees is the standing runner's: nobody is owed anything any more.
+    // The next slot that frees is the standing runner's: nobody is owed anything any more.
     await finish(s, waits.job.requestId);
     for (let i = 0; i < 3; i++) {
       s.h.clock.advance(5_000);
@@ -138,7 +138,7 @@ describe("free places offered to every organization: an assigned job is never st
     for (let i = 0; i < 3 && stateOf(s, waits.job) !== "running"; i++) {
       s.h.clock.advance(5_000);
       await turn(s);
-      // Until the job has its runner, no standing runner is started on a place it could have had.
+      // Until the job has its runner, no standing runner is started on a slot it could have had.
       if (stateOf(s, waits.job) !== "running") expect(liveOf(s, waits.org) + freeSlots(s)).toBeGreaterThan(0);
     }
     expect(stateOf(s, waits.job)).toBe("running");
@@ -170,7 +170,7 @@ describe("free places offered to every organization: an assigned job is never st
     expect(s.h.github.actions.violations).toEqual([]);
   });
 
-  test("the longest waiting first, across organizations: with three organizations given a job each for one place, the two that wait are started in the order they were given", async () => {
+  test("the longest waiting first, across organizations: with three organizations given a job each for one slot, the two that wait are started in the order they were given", async () => {
     const s = await sharing({ organizations: 3, free: 1, offer: "all" });
     s.h.github.actions.jobRunsMs = null;
     const jobs = s.orgs.map((org) => queue(s, org));
@@ -192,7 +192,7 @@ describe("free places offered to every organization: an assigned job is never st
   });
 });
 
-describe("no place frees: GitHub takes the waiting job back (SIMULATED)", () => {
+describe("no slot frees: GitHub takes the waiting job back (SIMULATED)", () => {
   test("the record follows: no job is owed any more, no runner is started for a job that is gone, the operator is told with a count, and the job runs when it is given again", async () => {
     const { s, from, runs, waits } = await contested();
     // Nothing frees for the whole of the time GitHub leaves it assigned.
@@ -210,10 +210,10 @@ describe("no place frees: GitHub takes the waiting job back (SIMULATED)", () => 
     expect(shown.place.waiting).toBe(0);
     expect(waits.org.set().owedSince).toBeNull();
     expect(shown.place.takenBack).toBe(1);
-    expect(shown.place.takenBackLine).toBe("Waited for a place; GitHub took it back once. GitHub queues such a job and gives it again, three times in all as reported from a live run. (A run cancelled while its job waited looks the same until the job is given again.)");
+    expect(shown.place.takenBackLine).toBe("Waited for a slot; GitHub took it back once. GitHub queues such a job and gives it again, three times in all as reported from a live run. (A run cancelled while its job waited looks the same until the job is given again.)");
     expect((await snapshotOf(s.h)).landscape!.attention.filter((entry) => entry.kind === "scale_set").map((entry) => entry.line).join(" | ")).toContain("GitHub took it back once");
 
-    // A place frees at last: the job is given again and runs, and nothing more is said of it.
+    // A slot frees at last: the job is given again and runs, and nothing more is said of it.
     await finish(s, runs.job.requestId);
     for (let i = 0; i < 4 && stateOf(s, waits.job) !== "running"; i++) {
       s.h.clock.advance(5_000);
@@ -227,8 +227,8 @@ describe("no place frees: GitHub takes the waiting job back (SIMULATED)", () => 
   }, 120_000);
 });
 
-describe("no place frees, and GitHub gives the job again at once, as reported from a live run (SIMULATED)", () => {
-  test("the job is counted as waiting again with one assignment spent, no runner is started for it meanwhile, and it is started first when a place frees", async () => {
+describe("no slot frees, and GitHub gives the job again at once, as reported from a live run (SIMULATED)", () => {
+  test("the job is counted as waiting again with one assignment spent, no runner is started for it meanwhile, and it is started first when a slot frees", async () => {
     const { s, from, runs, waits } = await contested();
     // REPORTED on 2026-12-30: taken back at 300 s and assigned again at once, whatever capacity was reported.
     s.h.github.actions.capacityHoldsTakenBackJobs = false;
@@ -251,7 +251,7 @@ describe("no place frees, and GitHub gives the job again at once, as reported fr
 });
 
 describe("nothing waits on a number reaching GitHub (SIMULATED)", () => {
-  test("an organization whose polls GitHub limits for ten minutes keeps no place idle: another organization's job and a standing runner have the place at once", async () => {
+  test("an organization whose polls GitHub limits for ten minutes keeps no slot idle: another organization's job and a standing runner have the slot at once", async () => {
     const s = await sharing({ organizations: 2, free: 1, offer: "all" });
     s.h.github.actions.jobRunsMs = null;
     const [limited, other] = s.orgs as [Org, Org];
@@ -260,7 +260,7 @@ describe("nothing waits on a number reaching GitHub (SIMULATED)", () => {
     const end = s.h.github.actions.rateLimit((request, url) => request.method === "GET" && url.pathname.startsWith("/q/") && s.h.github.actions.sessions.get(url.pathname.slice(3))?.scaleSetId === id, 600);
     const job = queue(s, other);
     await turn(s);
-    // The limited organization still holds its higher number at GitHub, and the place is used all the same.
+    // The limited organization still holds its higher number at GitHub, and the slot is used all the same.
     expect(stateOf(s, job)).toBe("running");
     await finish(s, job.requestId);
     await standingDue(s);
@@ -271,7 +271,7 @@ describe("nothing waits on a number reaching GitHub (SIMULATED)", () => {
     end();
   });
 
-  test("the number sent is looked at again when it is sent: a place that filled since the plan is not offered, and never fewer than the runners that live", async () => {
+  test("the number sent is looked at again when it is sent: a slot that filled since the plan is not offered, and never fewer than the runners that live", async () => {
     const s = await sharing({ organizations: 2, free: 1, offer: "all" });
     const [acme] = s.orgs as [Org, Org];
     // The plan of a moment ago says three places; one is free.

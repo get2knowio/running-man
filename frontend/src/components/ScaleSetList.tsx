@@ -148,7 +148,7 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
         {/* While it listens, the state says how it stands to the free slots: on offer, waiting its turn, or a job assigned and waiting. */}
         <span><span className={`status ${offerLine ? OFFER_TONE[set.offer.state ?? ''] ?? 'status-muted' : TONE[set.state] ?? 'status-danger'}`} title={offerLine ? `Listening: ${OFFER_MEANS[set.offer.state ?? ''] ?? ''}` : undefined}>{offerLine ?? (set.state === 'no_host' ? noHostText(set) : LABEL[set.state])}</span></span>
         <span className={`host-attention ${attention ? 'host-attention-danger' : ''}`}>
-          {late.lastOffer > 0 ? 'job stuck' : late.count > 0 ? `${late.count} without a runner` : attention ? 'needs a look' : place.waiting > 0 ? `${place.waiting} waiting for a place` : set.jobs.waiting > 0 ? `${set.jobs.waiting} waiting` : ''}
+          {late.lastOffer > 0 ? 'job stuck' : late.count > 0 ? `${late.count} without a runner` : attention ? 'needs a look' : place.waiting > 0 ? `${place.waiting} waiting for a slot` : set.jobs.waiting > 0 ? `${set.jobs.waiting} waiting` : ''}
         </span>
       </summary>
       <div className="host-body">
@@ -160,7 +160,7 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
         )}
         {set.removal && <p className="message message-warning message-flush" role="alert">{set.removal.line}</p>}
         {place.takenBackLine && <p className="message message-warning message-flush" role="alert">{place.takenBackLine}</p>}
-        {place.line && <p className="message message-flush" role="status">{place.line.charAt(0).toUpperCase() + place.line.slice(1)}. It is started first when a place of this kind frees, before any standing runner.</p>}
+        {place.line && <p className="message message-flush" role="status">{place.line.charAt(0).toUpperCase() + place.line.slice(1)}. It is started first when a slot of this kind frees, before any standing runner.</p>}
         <p className={stateAttention && !late.line ? 'message message-warning message-flush' : undefined} role={stateAttention && !late.line ? 'alert' : undefined}>
           {set.sentence}{set.action ? ` What to do: ${set.action}` : ''}
         </p>

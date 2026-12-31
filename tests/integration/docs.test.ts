@@ -152,7 +152,7 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect(opening).toMatch(/Before any commercial use or any multi-tenant use/);
   });
 
-  test("every place that names the kind says the constraint, and that it was not validated live", () => {
+  test("every slot that names the kind says the constraint, and that it was not validated live", () => {
     for (const path of ["docs/engine-runners.md", "docs/hosts.md", "docs/operator-guide.md", "docs/mac-worker.md", "README.md", "SECURITY.md"]) {
       const page = flat(read(path));
       expect([path, page.includes("linux-engine") || page.includes("sbx")]).toEqual([path, true]);
@@ -604,8 +604,8 @@ describe("the scale-set guide says what is and is not validated, how to turn it 
     expect(sharing).toMatch(/\*Reported\* from the run of 2026-12-30 with one organization, and \*\*not verified\*\* with two: an assigned job with no runner is taken back after 300 seconds/);
     expect(sharing).toContain("three assignments in all, and after the third the job stays assigned");
     // The words the row shows are the words of the code.
-    expect(sharing).toContain("1 job assigned and waiting for a place");
-    expect(sharing).toContain("Waited for a place; GitHub took it back once");
+    expect(sharing).toContain("1 job assigned and waiting for a slot");
+    expect(sharing).toContain("Waited for a slot; GitHub took it back once");
     // The stricter option: off by default, and its two gaps in so many words.
     expect(sharing).toContain("### The stricter option: `SCALE_SET_OFFER=one_at_a_time`");
     expect(sharing).toContain("**off by default: stricter, slower, and with the known gaps below.**");

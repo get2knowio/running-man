@@ -94,7 +94,7 @@ export function capacityToReport(core: Core, set: ScaleSet): number {
 
 /**
  * The number that goes out with a poll: what the plan gave, looked at again at the moment it is sent. The plan is a
- * few seconds old by then, and a place it counted may have been taken since — by a standing runner, by another
+ * few seconds old by then, and a slot it counted may have been taken since — by a standing runner, by another
  * scale set's start, or because its host was drained, held or is being updated. So no more is said to be free than
  * is free at this instant (`roomNow`, read from the database with nothing awaited), and never less than what lives.
  */

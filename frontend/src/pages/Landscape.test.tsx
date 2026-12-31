@@ -424,7 +424,7 @@ describe('one block per account', () => {
   const labs = (id: string, repo: string, overrides: Partial<TargetView> = {}) =>
     target({ id, account: 'labs', primary: false, fallback: 'permission_missing', repositories: [{ id: Number(id.slice(4)) + 40, fullName: `labs/${repo}`, primary: false }], runners: { idle: 0, busy: 0, starting: 0 }, ...overrides })
 
-  it('an organization served repository by repository is one block with its repositories in one table, and each place beneath it', async () => {
+  it('an organization served repository by repository is one block with its repositories in one table, and each slot beneath it', async () => {
     await show(several({ targets: [target(), labs('tgt_5', 'firmware'), labs('tgt_6', 'tools', { waiting: 1 })] }))
     expect(screen.getByRole('heading', { name: '3 repositories of 2 accounts send jobs here' })).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent).filter((name) => name === 'labs')).toHaveLength(1)

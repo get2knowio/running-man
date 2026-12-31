@@ -364,7 +364,7 @@ For a scale-set account the cloud switch and the routing variable use the scale 
 - **Account**: an installation of one of the stored Apps — an organization or a personal account — served one way or the other, with an optional maximum.
 - **Place**: where runners can be registered for an account: an organization's runner group, or one repository of a personal account (0.7.0's target).
 - **Kind**: one thing hosts can offer, as measured: operating system, architecture, method.
-- **Scale set**: a named job queue at GitHub for one place and one kind, created and owned by Running Man.
+- **Scale set**: a named job queue at GitHub for one slot and one kind, created and owned by Running Man.
 - **Listening connection**: the server's one session with GitHub for a scale set.
 - **Job**: a job GitHub gave to a scale set (assigned, or announced and taken), from assigned to finished, known by the job id in its messages.
 - **Start**: the decision that one free slot on one host is used for a scale set that is owed a runner. **Offer**: how many free slots a scale set is told it may be given jobs for.

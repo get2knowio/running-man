@@ -561,8 +561,8 @@ export interface ScaleSetView {
    */
   offer: { state: "on_offer" | "waiting_turn" | "owed" | "no_free_slot" | "account_max" | null; sharedWith: number; line: string | null; givingWay: boolean };
   /**
-   * How the free places of its kind are shared among organizations (`SCALE_SET_OFFER`). `all`, the default: every
-   * organization is told of them at once, so on a full pool two can each be given a job for one place. `note`: what
+   * How the free slots of its kind are shared among organizations (`SCALE_SET_OFFER`). `all`, the default: every
+   * organization is told of them at once, so on a full pool two can each be given a job for one slot. `note`: what
    * that means in a sentence, shown where other organizations share the places; with `one_at_a_time`, that it is the
    * stricter option and has known gaps. Null where there is nothing to say.
    */

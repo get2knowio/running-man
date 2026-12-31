@@ -81,7 +81,7 @@ describe("S4: an idle registered runner of a scale set that stops listening (SIM
     expect(s.h.github.actions.scaleSets.size).toBe(0);
   });
 
-  test("back to registration only: the runner is withdrawn and its place goes back to the pool; the scale set stays at GitHub, not listened to", async () => {
+  test("back to registration only: the runner is withdrawn and its slot goes back to the pool; the scale set stays at GitHub, not listened to", async () => {
     const s = await idleRunner();
     await mode(s.h, s.acme.id, "registration");
     await run(s, 4);
@@ -367,7 +367,7 @@ describe("what the stricter stand-in holds a listener to (SIMULATED)", () => {
     const polling = s.service.step(theSet(s.h).id);
     await macrotask();
     expect(held.held()).toBe(1);
-    // The one free place is taken by a standing runner: the number to report falls from 1 to 0 while the poll is held.
+    // The one free slot is taken by a standing runner: the number to report falls from 1 to 0 while the poll is held.
     const octo = s.h.db.query<{ id: string }, []>("SELECT id FROM targets WHERE account_login = 'octo'").get()!.id;
     expect((await s.h.operator("PUT", `/api/targets/${octo}`, { max: 2, min: 2 })).status).toBe(200);
     await s.h.reconciler.tick();
@@ -390,7 +390,7 @@ describe("what the stricter stand-in holds a listener to (SIMULATED)", () => {
   });
 });
 
-describe("the number reported and the places counted (SIMULATED)", () => {
+describe("the number reported and the slots counted (SIMULATED)", () => {
   test("never below the runners that live, and no more than they for a scale set that is not served, whatever the plan last said", async () => {
     const s = await withScaleSet({ maximum: 4 });
     s.h.github.actions.jobRunsMs = null;
@@ -409,13 +409,13 @@ describe("the number reported and the places counted (SIMULATED)", () => {
     expect(capacityToSend(s.h.core, theSet(s.h))).toBe(1);
   });
 
-  test("a place taken since the host's capacity step is not counted free again, what a host said longer than 30 seconds ago is not used to start, and a host that cannot start now has no free place", async () => {
+  test("a slot taken since the host's capacity step is not counted free again, what a host said longer than 30 seconds ago is not used to start, and a host that cannot start now has no free slot", async () => {
     const s = await withScaleSet({ maximum: 3 });
     expect(freeNow(s.h.core, LINUX_ARM64)).toBe(1);
     s.h.github.actions.jobRunsMs = null;
     s.h.github.actions.queueJob("acme/api", NAME);
     await s.service.stepAll();
-    // The plan alone, with no capacity step of the host after it: the runner it starts has the place.
+    // The plan alone, with no capacity step of the host after it: the runner it starts has the slot.
     await runScaleSetStep(s.h.core);
     expect(runnersOf(s.h)).toHaveLength(1);
     expect(freeNow(s.h.core, LINUX_ARM64)).toBe(0);

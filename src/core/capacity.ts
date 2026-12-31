@@ -54,7 +54,7 @@ export const WITHDRAW_RETRY_MS = 15_000;
 
 /** A listing of the repository's runners and when it was asked for; null when it could not be had. */
 export type Listing = { at: number; runners: ListedRunner[] } | null;
-/** The listing of any one place, asked for at most once in a pass. */
+/** The listing of any one slot, asked for at most once in a pass. */
 export type ListingOf = (where: Where) => Promise<Listing>;
 
 /**
@@ -343,7 +343,7 @@ async function confirmDrain(core: Core, host: Host, offering: string, listing: L
       if (asked) await asked;
     }
   }
-  // Runners of other targets: each place answers for its own, and one that does not answer leaves the drain unconfirmed.
+  // Runners of other targets: each slot answers for its own, and one that does not answer leaves the drain unconfirmed.
   const elsewhere: Array<{ runners: Runner[]; listed: ListedRunner[] | null }> = [];
   for (const place of drainPlaces(core, host.id, offering, requestedAt)) {
     const theirs = listingOf ? await listingOf(place.where) : null;
@@ -525,7 +525,7 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
       const moveKey = `${host.id}/${key}`;
       const recentMoves = (core.targets.moves.get(moveKey) ?? []).filter((move) => now - move.at < HYSTERESIS_MS);
       core.targets.moves.set(moveKey, recentMoves);
-      // A slot is given up for another target only when one could be started in its place.
+      // A slot is given up for another target only when one could be started in its slot.
       mayMove = planCapacity({ ...planInput, runners: [] }).launch > 0;
       shared = allocate({
         capacity: slotRunners.length + plan.launch,
@@ -551,10 +551,10 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
       });
       // An assigned job comes before a standing runner (011, the owner's rule of 2026-12-31): while a job that GitHub
       // has given to a scale set of this kind has no runner, and a runner would be started for it, no standing runner
-      // takes a place it needs. Read here, at the launch, with nothing awaited in between. The place is left in the
+      // takes a slot it needs. Read here, at the launch, with nothing awaited in between. The place is left in the
       // room below, and the plan for scale sets, which runs after every host's step, starts the job's runner on it.
-      // Under `one_at_a_time` only: a place GitHub has been told is free for a scale set is not taken either, before
-      // the lower number has gone out; that place is counted out of the room, so that the offer ends.
+      // Under `one_at_a_time` only: a slot GitHub has been told is free for a scale set is not taken either, before
+      // the lower number has gone out; that slot is counted out of the room, so that the offer ends.
       if (core.scaleSetPort && shared.add.length > 0) {
         const owed = owedOfKind(core, key, now);
         const promised = core.config.scaleSets.offer === "one_at_a_time" ? promisedOfKind(core, key, now) : 0;
@@ -592,7 +592,7 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
       core.scaleSets.room.set(`${host.id}/${key}`, {
         hostId: host.id,
         offering: key,
-        // A place kept from a standing runner for an assigned job is free, for that job.
+        // A slot kept from a standing runner for an assigned job is free, for that job.
         free: single || plan.retire.length ? 0 : Math.max(0, plan.launch - (shared?.add.length ?? 0)) + withheldForJobs,
         busy: slots.filter((runner) => runner.state === "busy").length,
         occupied: slots.length,

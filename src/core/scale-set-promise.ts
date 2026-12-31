@@ -4,7 +4,7 @@
  * given to anybody else — another scale set or a standing runner — before the lower number has gone out.
  *
  * ONLY FOR `SCALE_SET_OFFER=one_at_a_time`, which is not the default (the owner relaxed the rule on 2026-12-31:
- * research.md R28). Under the default, `all`, nothing here is read: no place is held for a number.
+ * research.md R28). Under the default, `all`, nothing here is read: no slot is held for a number.
  *
  * KNOWN GAPS of this option, found in review and deliberately left open (docs/scale-sets.md, "The stricter
  * option"): the three bounds below give a number up on a timer, while GitHub may still hold it — after a poll

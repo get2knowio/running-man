@@ -194,9 +194,9 @@ function attention(facts: LandscapeFacts, senders: LandscapeSender[], now: numbe
   for (const set of facts.scaleSets ?? []) {
     const late = set.jobs.noRunner;
     if (set.removal) entries.push({ kind: "scale_set", ref: set.id, name: `${set.account} · ${set.runsOn}`, line: set.removal.line.charAt(0).toLowerCase() + set.removal.line.slice(1) });
-    // Taken back while it waited for a place: said until the job runs, whether or not one waits long right now.
+    // Taken back while it waited for a slot: said until the job runs, whether or not one waits long right now.
     if (set.place.takenBack > 0 && (late.count === 0 || late.since === null)) {
-      entries.push({ kind: "scale_set", ref: set.id, name: `${set.account} · ${set.runsOn}`, line: `a job waited for a place; GitHub took it back ${set.place.takenBack === 1 ? "once" : `${set.place.takenBack} times`}` });
+      entries.push({ kind: "scale_set", ref: set.id, name: `${set.account} · ${set.runsOn}`, line: `a job waited for a slot; GitHub took it back ${set.place.takenBack === 1 ? "once" : `${set.place.takenBack} times`}` });
     }
     if (late.count === 0 || late.since === null) continue;
     const waited = `${minutesOf(now - late.since)} min`;

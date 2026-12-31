@@ -349,7 +349,7 @@ export function planScaleSets(input: PlanInput): Plan {
     const max = accountMax.get(set.accountId) ?? null;
     const room = max === null ? Infinity : max - ((accountLive.get(set.accountId) ?? 0) - mine);
     // The hard rule: its own runners and the free slots offered to it. Not `assigned`: a job that was given and has
-    // no slot must not keep a place open for itself at GitHub, or it would be assigned again the moment it is taken
+    // no slot must not keep a slot open for itself at GitHub, or it would be assigned again the moment it is taken
     // back, with still no runner, and use up its three assignments (reported 2026-12-30) waiting for a slot.
     capacity[set.id] = Math.max(mine, Math.min(mine + offeredTo[set.id]!, room));
   }
