@@ -77,6 +77,7 @@ Refused:
 | 409 | `out_of_contact` | the host is not in contact |
 | 409 | `use_deployment` | a built-in host moves with the server's image |
 | 409 | `downgrade_not_confirmed` | the host's worker is newer than the server and the request has no `downgrade: true` |
+| 409 | `below_floor` | as built (issue 044): the server's version is below a version floor it knows — its own release's, or the one the host's worker reports (`install.updateFloor`). The body carries `floor`; nothing is asked of the host |
 | 409 | `run_in_progress` | an update of all hosts is under way |
 
 `cannot_update` carries `reason`: `worker_too_old` (no install report: older than 0.8.0; `byHand` is the setup line without a code, which keeps the pairing), `not_from_dashboard` (it has the `update` command but does not take the instruction: `byHand` is `running-man-worker update --to <version>`, and `message` says to run it as the account the worker runs as, which such a worker does not state), `layout_not_managed`, `service_not_managed`, `program_not_writable` (`byHand` is the one `chown` line for an administrator, with the account and directory the host's install report states, or `null` with the sentence saying what to do where it states neither; the worker is given no administrator rights), `no_checksum` (this server was not built from a release) and `asset_unknown`.

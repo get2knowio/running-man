@@ -154,6 +154,8 @@ served again as before.
 | The host did not come back, and is then in contact on the version it had without saying why | After a minute of that: "failed: in contact again on the version it had; its worker has not said why". It is served as before | Look at `running-man-worker update status` on the machine; ask again |
 | The host is drained and in contact, and does not switch | The card says why: the jobs it waits for, "cannot read what this host holds: <kind>" (it is not switched on a guess), or "the worker is not ready" | Usually nothing. For a kind that cannot be read, look at that kind on the host |
 | The new version does not hold | "put back", with the cause; the previous version runs | Nothing; the host is served as before |
+| The switch fails on the machine before the new worker was ever started | "failed: the host could not switch to the new version … Nothing was switched and nothing was put back; the host serves on the version it had". It is not shown as "put back": the host never left its version. (A server older than this reads the same answer as "put back: the new worker did not start") | Ask again; if it fails the same way, look at the worker's log on the machine |
+| The host's worker is newer than your server, and its release sets a version floor above your server's version | **Update** with "go back" is refused at once: "…is the lowest version a host may be moved to, set by a release that fixes a vulnerability in the worker". Nothing is asked of the host | Update your server to that version or later instead |
 
 **One host at a time.** Two hosts are never drained for an update at once, however the updates
 were started. A second host is fetched and verified, and then goes on serving ("waits its turn")

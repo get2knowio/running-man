@@ -182,6 +182,31 @@ however small, ends going back in place: the upgrade notes of such a release
 must tell the operator to copy `DATA_DIR` first, and must not promise that the
 previous release can still open the database.
 
+## A release that fixes a vulnerability in the worker: the version floor
+
+A release can set a **version floor** for worker updates: the lowest worker version a host may be
+moved to, or rolled back to by hand. It is one constant, `UPDATE_FLOOR` in `shared/release.ts`,
+and `null` while no release has set one.
+
+To set it, in the pull request of the release that carries the fix:
+
+1. Set `UPDATE_FLOOR` to **that release's own version** (`"0.13.2"`, say). Never higher: a floor
+   above the release that sets it would refuse the release itself, and a test fails on it
+   (`worker/lifecycle/update.test.ts`, "this release sets none, and a floor is never above the release that sets it").
+2. Leave it there in every later release. Raise it only for another such fix; never lower it.
+3. Say in the release notes that the floor was set, and why.
+
+What then refuses, each naming the floor: a worker of that release or later refuses `update --to`
+and a dashboard instruction below it, and `update rollback` below it; the server of that release
+states the floor to workers in `hello`, so a worker with this feature that is older than the fix
+refuses `update --to` below it too; and a server does not ask a host to go below the floor that
+host's worker reports. The floor is a constant and not a line of `SHA256SUMS` because a worker
+from before this refuses a checksum file with a line it does not know.
+
+What it does not do: a worker from before the floor existed (0.12.0 and older) knows none; and a
+new version that fails to start is still put back to the version before by itself
+([Linux guide](./linux-worker.md#update)).
+
 ## Moving to release-please later
 
 The layout is chosen so that release-please can take over step 1 and the tag

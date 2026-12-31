@@ -81,7 +81,7 @@ import { programRootOf, setup } from "./lifecycle/setup";
 import { createSecrets } from "./secrets";
 import { createRemoteUpdater } from "./lifecycle/remote";
 import { REMOTE_UPDATE } from "../shared/update";
-import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, selftest, update, updateLines } from "./lifecycle/update";
+import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, rollbackBelowFloor, selftest, update, updateLines } from "./lifecycle/update";
 import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf } from "./service-systemd";
 import { readInstall } from "./lifecycle/layout";
 import { heldPath, readJson, writePrivate } from "./state";
@@ -116,6 +116,8 @@ export interface Io {
   readCode?: (from: "stdin" | "prompt") => Promise<string | null>;
   /** A typed answer to a question that `--yes` does not answer. */
   ask?: (question: string) => Promise<string>;
+  /** The version floor for updates of this worker's release. Left out: the release's own (`UPDATE_FLOOR`); a test states another. */
+  updateFloor?: string | null;
   /** Waiting, in the lifecycle commands; a test does not wait. */
   sleep?: (ms: number) => Promise<unknown>;
   /** The launch methods `run` uses (worker/method.ts). The worker's own where nothing is said; a test adds a stand-in. */
@@ -1103,10 +1105,21 @@ export async function main(argv: string[], io: Io): Promise<number> {
           return EXIT.ok;
         }
         if (argument === "rollback") {
+          const below = await rollbackBelowFloor(io, platform);
+          if (below) {
+            io.err(
+              `Not put back: ${below.version} is below ${below.floor}, the lowest version a host may be moved to, set by a release that fixes a vulnerability in the worker. Nothing was changed. If this version does not serve, update forward instead: \`running-man-worker update --to <a version from ${below.floor} on>\`.`
+            );
+            return EXIT.refused;
+          }
           const ended = await rollBack(io, platform, "by_hand");
           if (!ended) {
             io.err("There is no earlier version to go back to.");
             return EXIT.refused;
+          }
+          if (ended.cause === "never_switched") {
+            io.out(`Nothing to put back: the update to ${ended.to} was never switched in, and ${ended.from} runs as before.`);
+            return EXIT.ok;
           }
           await requestRestart(io.home, (io.clocks?.wall ?? Date.now)());
           io.out(`Put back: ${ended.from} runs again once the service has started again, which it does when it holds no runner.`);

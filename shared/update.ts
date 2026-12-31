@@ -53,7 +53,13 @@ export type UpdateEvent =
   | { type: "apply_refused"; code: "busy" | "not_prepared"; runners?: number }
   | { type: "cancelled" }
   | { type: "confirmed"; version: string }
-  | { type: "rolled_back"; cause: (typeof ROLLBACK_CAUSE_NAMES)[number]; from: string; to: string };
+  /**
+   * `switched: false` (optional, and only ever false): the new program was never started — the switch was cut
+   * short or failed, and the host stayed on the version it had. Nothing was put back. A server from before this
+   * does not read the field and takes the event as the roll-back it used to be, which is why the cause on the wire
+   * stays one that server knows (`did_not_start`); a worker from before this never sends it.
+   */
+  | { type: "rolled_back"; cause: (typeof ROLLBACK_CAUSE_NAMES)[number]; from: string; to: string; switched?: false };
 
 const CODE = /^[a-z][a-z0-9_]{0,59}$/;
 export const UPDATE_DETAIL_MAX = 300;
@@ -75,7 +81,7 @@ export function parseUpdateEvent(body: Record<string, unknown>): UpdateEvent | n
       return isReleaseVersion(body.version) ? { type: "confirmed", version: body.version } : null;
     case "rolled_back": {
       const cause = ROLLBACK_CAUSE_NAMES.find((known) => known === body.cause);
-      return cause && isReleaseVersion(body.from) && isReleaseVersion(body.to) ? { type: "rolled_back", cause, from: body.from, to: body.to } : null;
+      return cause && isReleaseVersion(body.from) && isReleaseVersion(body.to) ? { type: "rolled_back", cause, from: body.from, to: body.to, ...(body.switched === false ? { switched: false as const } : {}) } : null;
     }
     default:
       return null;
@@ -265,6 +271,9 @@ export const UPDATE_FAILURES: Record<string, string> = {
     "The host had to fetch the version again while it was drained for the update, and did not say within 15 minutes that it had. The update was given up on and the host is no longer held for it. Nothing was installed.",
   back_on_previous:
     "The host was told to switch, did not come back in time, and is in contact again on the version it had. Its worker has not said why. Nothing is held for it any longer; `running-man-worker update status` on the machine says what happened there.",
+  never_switched:
+    "The host could not switch to the new version: the switch failed, or was cut short, before the new worker was ever started. Nothing was switched and nothing was put back; the host serves on the version it had. Ask again.",
+  below_floor: "The worker refused: the version is below the lowest one its release lets a host be moved to, which a release that fixes a vulnerability sets. Nothing was installed.",
   did_not_start: "The new worker did not start, so the previous version was put back.",
   no_contact: "The new worker had no accepted contact with the server in time, so the previous version was put back.",
   by_hand: "The previous version was put back on the machine.",

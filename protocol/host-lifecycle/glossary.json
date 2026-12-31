@@ -18,7 +18,9 @@
     "runner-running": "The engine holds one running container that carries Running Man's labels.",
     "revoked-at-server": "The server has revoked this host: it refuses the host's credential.",
     "release:next": "A directory holds the next version's worker for this machine and a `SHA256SUMS` that lists it.",
-    "release:tampered": "As `release:next`, but the worker's bytes are not the ones `SHA256SUMS` lists."
+    "release:tampered": "As `release:next`, but the worker's bytes are not the ones `SHA256SUMS` lists.",
+    "floor:above-next": "The release of the worker that runs the command sets a version floor for updates that is above the next version.",
+    "switch-cut-short": "The update record in the service account's state directory says a switch to the next version began (`state` is `switched`); `current` and `known-good` were never moved, and the next version is not installed."
   },
   "after": {
     "account": "The service account `running-man` exists and is a member of the `docker` group.",
@@ -38,6 +40,8 @@
     "current:this": "`current` points at this version.",
     "current:next": "`current` points at the next version.",
     "known-good:this": "`known-good` points at this version.",
+    "record:never-switched": "The update record has ended: `state` is `rolled_back` and `cause` is `never_switched`. The new version was never started, and nothing was put back.",
+    "requests:<n>": "The command sent exactly n requests, counting those to the server and those to a release.",
     "hosts:<n>": "The server lists exactly n hosts.",
     "escalations:<n>": "The command started itself through `sudo` exactly n times."
   },

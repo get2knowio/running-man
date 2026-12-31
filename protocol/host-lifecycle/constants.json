@@ -35,7 +35,8 @@
     "no_contact",
     "credential_unreadable",
     "refused_by_server",
-    "by_hand"
+    "by_hand",
+    "never_switched"
   ],
   "releaseFiles": [
     "running-man-worker",

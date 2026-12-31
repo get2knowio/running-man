@@ -14,9 +14,9 @@ import { WorkerApiError } from "../client";
 import type { Io } from "../main";
 import type { Platform } from "../platform";
 import type { Secrets } from "../secrets";
-import { discardStaging, stagingDir } from "./layout";
+import { discardStaging, pointed, stagingDir, versionDir } from "./layout";
 import { createReporter } from "./report";
-import { prepareUpdate, readUpdate, rollBack, stagedIntact, switchUpdate, writeUpdate, type Prepared } from "./update";
+import { prepareUpdate, readUpdate, rollBack, stagedIntact, switchUpdate, writeUpdate, type Prepared, type UpdateRecord } from "./update";
 
 export interface RemoteUpdaterDeps {
   io: Io;
@@ -29,6 +29,16 @@ export interface RemoteUpdaterDeps {
 }
 
 const REPORT_WITHIN_MS = 24 * 60 * 60_000;
+
+/**
+ * How an update that was not confirmed is told to the server. One that was never switched in is said with
+ * `switched: false`, and with a cause a server from before that field knows: that server reads the roll-back it
+ * always read, and a server that knows the field ends the update as failed, never switched.
+ */
+export const rolledBack = (record: Pick<UpdateRecord, "cause" | "from" | "to">): UpdateEvent =>
+  record.cause === "never_switched"
+    ? { type: "rolled_back", cause: "did_not_start", from: record.to, to: record.from, switched: false }
+    : { type: "rolled_back", cause: record.cause ?? "by_hand", from: record.to, to: record.from };
 
 interface Job {
   id: string;
@@ -81,7 +91,7 @@ export function createRemoteUpdater(deps: RemoteUpdaterDeps): RemoteUpdater {
     if (!record || record.reported || record.state === "switched") return;
     // One that ended long ago, before the server could be told of any: not news.
     if ((io.clocks?.wall ?? Date.now)() - (record.endedAt ?? record.switchedAt) > REPORT_WITHIN_MS) return void (await writeUpdate(io.home, { ...record, reported: true }).catch(() => {}));
-    const event: UpdateEvent = record.state === "confirmed" ? { type: "confirmed", version: record.to } : { type: "rolled_back", cause: record.cause ?? "by_hand", from: record.to, to: record.from };
+    const event: UpdateEvent = record.state === "confirmed" ? { type: "confirmed", version: record.to } : rolledBack(record);
     try {
       await send(record.id, event);
     } catch (error) {
@@ -229,11 +239,16 @@ export function createRemoteUpdater(deps: RemoteUpdaterDeps): RemoteUpdater {
       try {
         await switchUpdate(io, job.prepared, id, report);
       } catch (error) {
-        // Cut short between recording the switch and making it: settled as never switched, and said as that by `flush`.
+        // The switch failed in this very process, so the new program was never started, wherever it stopped: before
+        // the links moved (nothing to put back) or after (`current` goes back). Settled as never switched, and said
+        // as that by `flush`: not as a roll-back, because the host never left the version it runs.
         await discardStaging(job.prepared.root, job.prepared.by).catch(() => {});
-        await rollBack(io, platform, "did_not_start").catch(() => null);
+        await rollBack(io, platform, "never_switched").catch(() => null);
+        // What was put in place for the switch and is not what runs: not left behind as an installed version.
+        const { root, target } = job.prepared;
+        if ((await pointed(root, "current").catch(() => null)) !== target) await rm(versionDir(root, target), { recursive: true, force: true }).catch(() => {});
         job = null;
-        log(`Update to ${version}: could not be installed — ${scrubText(error instanceof Error ? error.message : String(error)).slice(0, UPDATE_DETAIL_MAX)}`);
+        log(`Update to ${version}: could not be installed, and the new version was never started; the version that runs goes on as before — ${scrubText(error instanceof Error ? error.message : String(error)).slice(0, UPDATE_DETAIL_MAX)}`);
         return flush();
       }
       job.state = "switched";
