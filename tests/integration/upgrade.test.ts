@@ -1,8 +1,11 @@
 /** A 002 database is opened by this release while its one runner is part-way (FR-040). */
 import { DEFAULT_RUNNER_IMAGE } from "../../shared/runner-image";
 import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { migrate, SCHEMA_VERSION } from "../../src/db/schema";
+import { DatabaseNewerError, migrate, openDatabase, SCHEMA_VERSION } from "../../src/db/schema";
 import { hashSecret } from "../../src/secrets";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { parsePollRequest } from "../../shared/protocol";
@@ -19,7 +22,8 @@ import { createHarness, LINUX_ARM64, pairHosts, pollMac, reconcileMac, record, r
  * release and finding it unchanged. With migration 10 that reads: unchanged in everything those releases have.
  */
 // Migration 11 (009 increment B) came after: these suites open each earlier database as the releases from 0.9.0 to 0.11.0 do (`migrate(db, 10)`), and
-// "migration 11" at the end of this file shows that the eleventh in turn changes nothing but what it adds.
+// "migration 11" at the end of this file shows that the eleventh in turn changes nothing but what it adds, and "migration 12" after it the same of
+// the twelfth (scale sets, 011).
 const SINCE_0_9_0 = new Set(["activity_fleet", "activity_points", "activity_points_by_age", "host_activity"]);
 const layoutBefore090 = (db: Database) =>
   db
@@ -562,7 +566,7 @@ describe("upgrading from 0.7.0 to one-command host setup (009, 0.8.0)", () => {
 
   test("there is no migration: the database 0.7.0 left is opened as it is, and 0.7.0 opens it again", () => {
     // 0.7.0 left the database at migration 9, which stayed the last one until 0.9.0 added the tenth.
-    expect(SCHEMA_VERSION).toBe(11);
+    expect(SCHEMA_VERSION).toBe(12);
     const db = new Database(":memory:");
     db.run("PRAGMA foreign_keys=ON");
     migrate(db, 9);
@@ -629,7 +633,7 @@ describe("upgrading from 0.8.0 to 0.8.1: a patch", () => {
   const poll080 = { workerVersion: "0.8.0", sessionId: "session-of-the-0-8-0-worker", maxRunners: 1, inventoryOk: true, runners: [] };
 
   test("there is no migration: the database 0.8.0 left is opened as it is, and 0.8.0 opens it again, also where the first target was written with another account than its repository's", () => {
-    expect(SCHEMA_VERSION).toBe(11);
+    expect(SCHEMA_VERSION).toBe(12);
     // What 0.7.0 made of a 0.6.x database whose App had been replaced, and 0.8.0 left: the account written is the installation's.
     const db = database061();
     migrate(db, 9);
@@ -697,7 +701,7 @@ describe("upgrading from 0.8.1 to 0.8.2: a patch", () => {
   } as const;
 
   test("there is no migration: the schema is the one 0.8.1 has, and nothing this release adds is a table, a column or an index", () => {
-    expect(SCHEMA_VERSION).toBe(11);
+    expect(SCHEMA_VERSION).toBe(12);
     const db = database061();
     migrate(db, 9);
     const before = JSON.stringify([layoutBefore090(db)]);
@@ -822,7 +826,7 @@ describe("upgrading from 0.8.2 to 0.9.0: migration 10, and a poll that may say m
     for (const table of ["activity_points", "activity_fleet", "host_activity"]) expect(db.query(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
     // Going back needs the copy of the data taken before upgrading: 0.8.2 knows migration 9 and refuses to open
     // a database at 10 (src/db/schema.test.ts, "a database newer than the server").
-    expect(SCHEMA_VERSION).toBe(11);
+    expect(SCHEMA_VERSION).toBe(12);
   });
 
   test("server first, workers whenever: a 0.8.2 worker is served as before, and its host shows as not reporting rather than as idle", async () => {
@@ -875,7 +879,8 @@ describe("migration 11: updating a worker from the dashboard (009 increment B)",
     };
     const columns = () => db.query<{ name: string }, []>("PRAGMA table_info(hosts)").all().map((column) => column.name);
     const before = { layout: JSON.stringify(layout()), columns: columns(), host: (db.query("SELECT * FROM hosts").get() as Record<string, unknown>) };
-    migrate(db);
+    // Migration 11 alone: the twelfth (scale sets, 011) answers for what it adds in "migration 12" below.
+    migrate(db, 11);
     expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 11 });
     expect(JSON.stringify(layout())).toBe(before.layout);
     expect(columns()).toEqual([...before.columns, ...COLUMNS]);
@@ -884,7 +889,7 @@ describe("migration 11: updating a worker from the dashboard (009 increment B)",
     expect(db.query("SELECT COUNT(*) AS n FROM host_updates").get()).toEqual({ n: 0 });
     expect(db.query("SELECT COUNT(*) AS n FROM update_runs").get()).toEqual({ n: 0 });
     // Run again, it does nothing.
-    migrate(db);
+    migrate(db, 11);
     expect(columns()).toEqual([...before.columns, ...COLUMNS]);
   });
 
@@ -919,5 +924,82 @@ describe("migration 11: updating a worker from the dashboard (009 increment B)",
     expect(answers.has("update")).toBe(false);
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
     expect(shown.hosts[0]!.worker).toMatchObject({ version: "0.8.2", supported: true, relation: "behind", selfUpdate: { able: false, reason: "not_from_dashboard" } });
+  });
+});
+
+describe("migration 12: runner scale sets (011), from the database 0.12.0 left", () => {
+  const TABLES = new Set(["scale_sets", "scale_set_jobs", "scale_set_job_ids", "scale_set_events"]);
+  /** What the twelfth appended to tables that were there: columns at the end, each null or with a default. */
+  const COLUMNS: Record<string, string[]> = {
+    targets: ["mode", "mode_changed_at", "mode_changed_by"],
+    github_installations: ["max_runners", "paused_at", "paused_by"],
+    runners: ["scale_set_id", "job_workflow", "job_name"],
+  };
+
+  /** A database as 0.12.0 leaves it (migration 11): a host that was updated from the dashboard, and an update in flight. */
+  function left0120(db: Database) {
+    db.run("PRAGMA foreign_keys=ON");
+    migrate(db, 11);
+    db.run(
+      "INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, token_hash, paired_at, paired_by, install, install_at) VALUES ('host_1', 'rack', ?, 'NUC', 'x86', '24.04', 'x64', '0.12.0', ?, 1, 'alice', '{}', 2)",
+      ["c".repeat(64), hashSecret(TOKEN)]
+    );
+    db.run("INSERT INTO update_runs (id, target_version, state, requested_by, requested_at) VALUES ('run_1', '0.12.0', 'running', 'alice', 1)");
+    db.run(
+      "INSERT INTO host_updates (id, host_id, run_id, from_version, target_version, sha256, asset, state, requested_by, requested_at, state_at, hold, drain_at) VALUES ('upd_1', 'host_1', 'run_1', '0.11.1', '0.12.0', ?, 'running-man-worker-linux-x64', 'waiting', 'alice', 1, 1, 1, 1)",
+      ["a".repeat(64)]
+    );
+    return db;
+  }
+  const columnsOf = (db: Database, table: string) => db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map((column) => column.name);
+  const OLD = ["hosts", "host_updates", "update_runs", "targets", "github_installations", "runners", "settings", "capacity"];
+
+  test("a database at 11 is taken to 12: four tables and nine columns are added, no row that was there changes, and it is one step with no number left free", () => {
+    expect(SCHEMA_VERSION).toBe(12);
+    const db = left0120(new Database(":memory:"));
+    const layout = () =>
+      db
+        .query<{ type: string; name: string; tbl_name: string; sql: string | null }, []>("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
+        .all()
+        .filter((row) => !TABLES.has(row.tbl_name) && !(row.name in COLUMNS) && row.name !== "runners_by_scale_set_active");
+    const had = Object.fromEntries(OLD.map((table) => [table, columnsOf(db, table)]));
+    const rowsOf = () => JSON.stringify(OLD.map((table) => db.query(`SELECT ${had[table]!.join(", ")} FROM ${table} ORDER BY rowid`).all()));
+    const before = { layout: JSON.stringify(layout()), rows: rowsOf() };
+    migrate(db);
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+    expect(JSON.stringify(layout())).toBe(before.layout);
+    expect(rowsOf()).toBe(before.rows);
+    for (const table of OLD) expect(columnsOf(db, table)).toEqual([...had[table]!, ...(COLUMNS[table] ?? [])]);
+    // The update that was in flight is still in flight, and its drain still stands.
+    expect(db.query("SELECT state, hold, drain_at, restored_at FROM host_updates").all()).toEqual([{ state: "waiting", hold: 1, drain_at: 1, restored_at: null }]);
+    for (const table of TABLES) expect(db.query(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
+    // Run again, it does nothing.
+    migrate(db);
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+  });
+
+  test("going back is refused cleanly: the file this release leaves is at 12, which a server that knows 11 does not open, and it names both numbers on one line", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rm-upgrade-12-"));
+    try {
+      const path = join(dir, "running-man.db");
+      left0120(new Database(path, { create: true })).close();
+      openDatabase(path).close();
+      const reopened = new Database(path, { readonly: true });
+      const found = reopened.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
+      reopened.close();
+      expect(found).toBe(12);
+      // 0.12.0's own check, with its own number: `found > SCHEMA_VERSION` before anything is set or written
+      // (src/db/schema.ts, unchanged since 0.9.0; "a database of a newer release" in src/db/schema.test.ts holds this
+      // release to leaving such a file byte for byte as it was).
+      const RELEASED_0_12_0 = 11;
+      expect(found > RELEASED_0_12_0).toBe(true);
+      const refusal = new DatabaseNewerError(found, RELEASED_0_12_0);
+      expect(refusal.message).not.toContain("\n");
+      expect(refusal.message).toContain("schema version 12");
+      expect(refusal.message).toContain("schema version 11");
+      expect(refusal.message).toContain("restore the copy of DATA_DIR taken before the upgrade");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { JobView, OwnReason } from '../../../shared/cloud-view'
 import { formatDuration } from './money'
 import More from './More'
-import { groupJobs, HIDDEN_KEY, ROWS_SHOWN, type JobGroup } from './waitingJobs'
+import { groupJobs, HIDDEN_KEY, ROWS_SHOWN, workOf, type JobGroup } from './waitingJobs'
 
 interface Props {
   jobs: JobView[]
@@ -85,13 +85,13 @@ function Rows({ groups, title, showRepository, record, onHide }: RowsProps) {
   const shown = expanded ? ordered : ordered.slice(0, ROWS_SHOWN)
   const rows = (
     <ul aria-label={title} className="plain-list" ref={list}>
-      {shown.flatMap(({ key, jobs, oldest, newest }, index) => {
+      {shown.flatMap(({ key, jobs, oldest, newest, names }, index) => {
         const where = showRepository && oldest.repository ? <><span className="mono">{oldest.repository}</span> · </> : null
         const link = oldest.url && <> · <a href={oldest.url} target="_blank" rel="noreferrer">open in GitHub</a></>
         if (record) {
           return [
             <li key={key}>
-              {where}{oldest.workflowName ?? 'A job'}{jobs > 1 && <> · {jobs} jobs</>} · asked for {askedFor(oldest)} (<span className="mono">{oldest.labels.join(', ')}</span>) ·{' '}
+              {where}{workOf({ oldest, names })}{jobs > 1 && <> · {jobs} jobs</>} · asked for {askedFor(oldest)} (<span className="mono">{oldest.labels.join(', ')}</span>) ·{' '}
               {`${jobs > 1 ? 'the latest ' : ''}${STATE[newest.state]}queued ${formatDuration(newest.waitedMs)} ago`}{link}
             </li>,
           ]
@@ -109,7 +109,7 @@ function Rows({ groups, title, showRepository, record, onHide }: RowsProps) {
             </li>
           ),
           <li key={key} className="job-row">
-            {where}{oldest.workflowName ?? 'A job'}{jobs > 1 && <> · {jobs} jobs</>} · {`${jobs > 1 ? 'the oldest ' : ''}waiting ${formatDuration(oldest.waitedMs)}`}{link}
+            {where}{workOf({ oldest, names })}{jobs > 1 && <> · {jobs} jobs</>} · {`${jobs > 1 ? 'the oldest ' : ''}waiting ${formatDuration(oldest.waitedMs)}`}{link}
             {onHide && oldest.ask !== 'own' && (
               <> · <button type="button" className="link-button" onClick={() => onHide(key)} aria-label={`Hide ${oldest.workflowName ?? 'this job'}${showRepository && oldest.repository ? ` in ${oldest.repository}` : ''}`}>hide</button></>
             )}

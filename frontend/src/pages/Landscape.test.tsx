@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { LandscapeView, RunnerView, Snapshot, TargetView } from '../../../shared/snapshot'
+import type { LandscapeView, RunnerView, ScaleSetView, Snapshot, TargetView } from '../../../shared/snapshot'
 import { targetText } from '../../../shared/targets'
 import { apiFetch } from '../api/client'
 import AttentionStrip from '../components/AttentionStrip'
 import HostList from '../components/HostList'
-import { landscapeLede, servedToday } from '../components/landscapeText'
+import AvailabilityCard from '../components/AvailabilityCard'
 import { formatTime } from '../components/format'
+import { asOf, landscapeLede, servedToday } from '../components/landscapeText'
+import TargetList from '../components/TargetList'
 import RunnerList from '../components/RunnerList'
 import { OUTCOMES } from '../components/runnerState'
 import { NARROW } from '../components/useNarrow'
@@ -192,6 +194,70 @@ describe('what needs a look', () => {
   })
 })
 
+describe('scale sets on the page (011)', () => {
+  const set = (jobs: Partial<ScaleSetView['jobs']> = {}): ScaleSetView => ({
+    id: 'ss_1', targetId: 'tgt_2', account: 'acme', kind: 'linux/arm64/docker-container', runsOn: 'running-man-linux-arm64', mode: 'beside',
+    state: 'listening', sentence: 'Listening.', noHostBecause: null, action: null, holdCode: null, experimental: true,
+    session: { since: NOW - 3_600_000, lostAt: null, lastMessageAt: NOW - 60_000, failures: 0, lastError: null },
+    totals: { assigned: 1, running: 0, at: NOW - 60_000 },
+    jobs: { waiting: 1, running: 0, oldestWaitingAt: NOW - 700_000, takenBack: 2, waitingBecause: 'no_free_slot', noRunner: { count: 0, since: null, lastOffer: 0, line: null }, ...jobs },
+    capacity: { reported: 0, offered: 0 }, offer: { state: 'owed', sharedWith: 1, line: 'job assigned, waiting for a slot', givingWay: false }, sharing: { rule: 'all', note: null }, place: { waiting: 0, since: null, line: null, takenBack: 0, takenBackLine: null }, removal: null, accountLimit: { id: 7002, max: null, live: 0 },
+    runners: { starting: 0, idle: 0, busy: 0 }, canRecreate: false, canClear: false,
+  })
+
+  it('switched off: the page has no such section, and nothing else moves', async () => {
+    await show(several())
+    expect(screen.queryByRole('region', { name: /Scale sets/ })).toBeNull()
+  })
+
+  it('switched on: the section stands beneath the hosts and accounts and above cost', async () => {
+    await show(several({ scaleSets: [set()] }))
+    const section = screen.getByRole('region', { name: /Scale sets/ })
+    const follows = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(follows(document.getElementById('target-tgt_2')!, section)).toBe(true)
+    expect(follows(section, document.getElementById('cloud-tiles')!)).toBe(true)
+    expect(follows(screen.getByRole('heading', { name: 'Activity' }), section)).toBe(true)
+  })
+
+  it('the accounts section shows a scale set as one more way in for its organization: its name, how it stands to the free slots, its runners', async () => {
+    await show(several({ scaleSets: [set()] }))
+    const line = [...document.querySelectorAll('.src-group')].find((entry) => entry.textContent?.startsWith('Scale set'))!
+    expect(line.textContent).toBe('Scale set running-man-linux-arm64, for jobs that name it: job assigned, waiting for a slot')
+    expect(within(line as HTMLElement).getByRole('link').getAttribute('href')).toBe('#scale-set-ss_1')
+    // Beneath its own organization, not another account.
+    expect(document.getElementById('target-tgt_2')!.closest('.src-block')!.contains(line) || document.getElementById('target-tgt_2')!.contains(line)).toBe(true)
+  })
+
+  it('that line says why no runner can be started when its host is drained for an update, in the words the host\'s row uses', async () => {
+    const drained: ScaleSetView = { ...set({ waiting: 0 }), state: 'no_host', noHostBecause: 'updating', offer: { state: null, sharedWith: 0, line: null, givingWay: false } }
+    await show(several({ scaleSets: [drained] }))
+    const line = [...document.querySelectorAll('.src-group')].find((entry) => entry.textContent?.startsWith('Scale set'))!
+    expect(line.textContent).toBe('Scale set running-man-linux-arm64, for jobs that name it: no host: draining for an update')
+  })
+
+  it('that line names its runners when it has some, and more than one job that waits', async () => {
+    const busy = { ...set({ waiting: 2 }), runners: { starting: 1, idle: 0, busy: 2 } }
+    await show(several({ scaleSets: [busy] }))
+    const line = [...document.querySelectorAll('.src-group')].find((entry) => entry.textContent?.startsWith('Scale set'))!
+    expect(line.textContent).toBe('Scale set running-man-linux-arm64, for jobs that name it: job assigned, waiting for a slot · 2 busy · 1 starting · 2 jobs given to it without a runner')
+  })
+
+  it('a job stuck with no runner is in the strip at the top, and its link meets the scale set, opened, saying it', async () => {
+    const line = '1 job is on the third assignment with no runner. GitHub will not offer such a job again: it stays assigned here and shows as queued at GitHub. Free a slot of this kind, or cancel the run.'
+    const made = several({ scaleSets: [set({ noRunner: { count: 1, since: NOW - 120_000, lastOffer: 1, line } })] })
+    made.landscape = landscapeFor(made, { attention: [{ kind: 'scale_set', ref: 'ss_1', name: 'acme · running-man-linux-arm64', line: '1 job on the third assignment with no runner: GitHub will not offer it again; free a slot or cancel the run' }] })
+    await show(made)
+    const strip = screen.getByRole('status', { name: 'What needs a look' })
+    expect(strip).toHaveTextContent('1 thing needs a look')
+    const link = within(strip).getByRole('link')
+    expect(link.getAttribute('href')).toBe('#scale-set-ss_1')
+    const row = document.getElementById('scale-set-ss_1') as HTMLDetailsElement
+    expect(row).not.toBeNull()
+    expect(row.open).toBe(true)
+    expect(row).toHaveTextContent(line)
+  })
+})
+
 describe('runners, by host', () => {
   it('each runner stands under its host and says whom it serves: the repository of its job, or what it is ready for', async () => {
     await show(several())
@@ -279,17 +345,47 @@ describe('accounts and repositories', () => {
     expect(row).toHaveTextContent('Its jobs are not being looked at: the installation of the App on its account is suspended. What is waiting there is not known.')
   })
 
-  it('the same reason for the next repository of a group is not spelled out twice, and a repository not looked at is not also called behind', async () => {
+  it('suspended or not answering: the row shows what was last seen waiting with its age, never as current and never dropped; the Availability card says the same, in the same words', async () => {
+    expect(asOf('3 waiting', NOW - 2 * 3_600_000, NOW)).toBe('3 waiting, as of 2 h ago')
+    const made = several({ cloud: cloudSummary() })
+    const view = landscapeFor(made)
+    const since = NOW - 3 * 3_600_000
+    Object.assign(view.senders[1]!.targets[0]!.repositories[0]!, { waiting: null, notLookedAt: 'installation_suspended', notLookedAtSince: since, lastSeen: { waiting: 3, at: NOW - 2 * 3_600_000 } })
+    Object.assign(view.senders[1]!.targets[0]!.repositories[1]!, { waiting: null, notLookedAt: 'installation_suspended', notLookedAtSince: since, lastSeen: { waiting: 0, at: NOW - 2 * 3_600_000 } })
+    made.landscape = { ...view, at: NOW }
+    const fake = fakeCloudApi({ view: cloudView({ notLookedAt: [{ repository: 'acme/api', reason: 'installation_suspended', since }, { repository: 'acme/web', reason: 'installation_suspended', since }] }) })
+    render(<WithState initial={made} at={new Date(NOW).toISOString()}><AvailabilityCard api={fake.api} /><TargetList /></WithState>)
+    const card = await screen.findByLabelText('Not being looked at')
+    const [, first, second] = within(screen.getByRole('table', { name: 'Repositories of acme' })).getAllByRole('row')
+    // The row: the count that was, with when, and never as a bare number.
+    expect(within(first!).getAllByRole('cell')[0]!.textContent).toBe('3 waiting, as of 2 h ago')
+    // Nothing was waiting there: nothing to carry, and it reads as any repository not looked at.
+    expect(within(second!).getAllByRole('cell')[0]!.textContent).toBe('not looked at')
+    // Why, and since when: once for the account's repositories, on no row.
+    expect(screen.getAllByText('None of acme’s 2 repositories is being looked at since 3 h ago: the installation of the App on its account is suspended. What is waiting in them now is not known.')).toHaveLength(1)
+    for (const row of [first, second]) expect(row).not.toHaveTextContent('Its jobs are not being looked at')
+    // The card: the same count and the same age, by the same words.
+    expect(card).toHaveTextContent('Last seen: acme/api 3 waiting, as of 2 h ago.')
+    expect(card).toHaveTextContent(`acme/api (since ${formatTime(since)}: the installation of the App on its account is suspended)`)
+    expect(card).not.toHaveTextContent('acme/web 0 waiting')
+    // The account's own line counts nothing of it as waiting now.
+    expect(screen.queryByText('3 waiting')).toBeNull()
+  })
+
+  it('the same reason for several repositories of an account is said once for all of them, and a repository not looked at is not also called behind', async () => {
     const made = several()
     const view = landscapeFor(made)
     for (const repo of view.senders[1]!.targets[0]!.repositories) Object.assign(repo, { waiting: null, notLookedAt: 'installation_suspended', behind: true })
     made.landscape = view
     await show(made)
     const [, first, second] = within(screen.getByRole('table', { name: 'Repositories of acme' })).getAllByRole('row')
-    expect(first).toHaveTextContent('Its jobs are not being looked at: the installation of the App on its account is suspended.')
-    expect(first).not.toHaveTextContent('have not all been looked at lately')
-    expect(second).toHaveTextContent('not looked at')
-    expect(second).toHaveTextContent('Not looked at either, for the same reason.')
+    expect(screen.getAllByText('None of acme’s 2 repositories is being looked at: the installation of the App on its account is suspended. What is waiting in them now is not known.')).toHaveLength(1)
+    for (const row of [first, second]) {
+      // Waiting, running, today, runners: four cells, and no fifth with a sentence.
+      expect(within(row!).getAllByRole('cell')).toHaveLength(4)
+      expect(within(row!).getAllByRole('cell')[0]!.textContent).toBe('not looked at')
+      expect(row).not.toHaveTextContent('have not all been looked at lately')
+    }
   })
 
   it('a job that waits for labels no host offers is said on its repository', async () => {
@@ -360,7 +456,7 @@ describe('one block per account', () => {
   const labs = (id: string, repo: string, overrides: Partial<TargetView> = {}) =>
     target({ id, account: 'labs', primary: false, fallback: 'permission_missing', repositories: [{ id: Number(id.slice(4)) + 40, fullName: `labs/${repo}`, primary: false }], runners: { idle: 0, busy: 0, starting: 0 }, ...overrides })
 
-  it('an organization served repository by repository is one block with its repositories in one table, and each place beneath it', async () => {
+  it('an organization served repository by repository is one block with its repositories in one table, and each slot beneath it', async () => {
     await show(several({ targets: [target(), labs('tgt_5', 'firmware'), labs('tgt_6', 'tools', { waiting: 1 })] }))
     expect(screen.getByRole('heading', { name: '3 repositories of 2 accounts send jobs here' })).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent).filter((name) => name === 'labs')).toHaveLength(1)

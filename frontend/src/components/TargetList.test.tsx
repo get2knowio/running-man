@@ -7,7 +7,7 @@ import { landscapeFor, NOW, runnerView, snapshot } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import RunnerList from './RunnerList'
 import ServeDialog from './ServeDialog'
-import TargetList, { FOLD_ABOVE, NO_MINIMUM_IN_GROUP } from './TargetList'
+import TargetList, { FOLD_ABOVE, NO_MINIMUM_IN_GROUP, unwatchedTogether, unwatchedText } from './TargetList'
 
 afterEach(cleanup)
 
@@ -493,6 +493,39 @@ describe('many repositories: the quiet ones of an account are one line', () => {
     })
     expect(shownOf('acme')).toEqual(['repo-02', 'repo-04', 'repo-06', 'repo-08', 'repo-10', 'repo-12'])
     expect(screen.getByRole('button', { name: '16 quiet repositories of acme' })).toBeInTheDocument()
+  })
+
+  it('an account whose repositories are all not looked at says why once, keeps the ones last seen with jobs waiting in view, and folds the rest', () => {
+    const since = NOW - 2 * 3_600_000
+    many(22, (repositories) => {
+      for (const repo of repositories) Object.assign(repo, { waiting: null, notLookedAt: 'installation_suspended', notLookedAtSince: since })
+      repositories[2]!.lastSeen = { waiting: 1, at: since }
+      repositories[4]!.lastSeen = { waiting: 0, at: since }
+    })
+    const said = 'None of acme’s 22 repositories is being looked at since 2 h ago: the installation of the App on its account is suspended. What is waiting in them now is not known.'
+    expect(unwatchedText('acme', 22, { reason: 'installation_suspended', repositories: 22, since }, NOW)).toBe(said)
+    expect(screen.getAllByText(said)).toHaveLength(1)
+    // One row is left, with what was last seen and no sentence of its own.
+    expect(lines('acme')).toEqual([['repo-03', '1 waiting, as of 2 h ago', 'none', 'none yet', 'the group’s']])
+    expect(screen.queryByText(/for the same reason|Its jobs are not being looked at/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '21 quiet repositories of acme' }))
+    expect(shownOf('acme')).toHaveLength(22)
+    // Opened, each says it in its cell and nowhere else.
+    expect(lines('acme')[0]).toEqual(['repo-01', 'not looked at', 'none', 'none yet', 'the group’s'])
+    expect(screen.queryByText(/for the same reason|Its jobs are not being looked at/)).toBeNull()
+  })
+
+  it('some of an account not looked at: how many is said once, with the moment that holds for all of them; one alone says it on its row', () => {
+    many(22, (repositories) => {
+      Object.assign(repositories[0]!, { waiting: null, notLookedAt: 'installation_suspended', notLookedAtSince: NOW - 3 * 3_600_000 })
+      Object.assign(repositories[1]!, { waiting: null, notLookedAt: 'installation_suspended', notLookedAtSince: NOW - 2 * 3_600_000, running: [{ runnerId: 'rnr_9', runnerName: 'rm-x', hostId: 'host_1', hostName: 'Build Mac', since: NOW - 60_000, url: null }] })
+      Object.assign(repositories[2]!, { waiting: null, notLookedAt: 'installation_unreachable' })
+    })
+    expect(screen.getByText('2 of acme’s 22 repositories are not being looked at since 2 h ago: the installation of the App on its account is suspended. What is waiting in them now is not known.')).toBeInTheDocument()
+    // The one with a job running stays in view; the one alone in its reason keeps its own sentence.
+    expect(shownOf('acme')).toEqual(['repo-02', 'repo-03'])
+    expect(lines('acme')[1]!.at(-1)).toMatch(/^Its jobs are not being looked at: .*What is waiting there is not known\.$/)
+    expect(unwatchedTogether([])).toEqual([])
   })
 
   it(`with ${FOLD_ABOVE} or fewer nothing changes: every repository has its line and there is no control`, () => {

@@ -30,6 +30,10 @@ Built, with the release that first carried it:
   (the home page) — 0.9.2
 - 013 engine runners, increment B (the sandboxed kind on a Mac) — 0.10.0
 - 005 macOS jobs — 0.12.0
+- 011 scale sets, slices B1 and B2 (beside standing runners; several
+  organizations on the same slots) — the release after 0.12.0. Experimental, off
+  unless `SCALE_SETS=true`, built against a stand-in for GitHub and not validated
+  live: `docs/scale-sets.md`
 
 Designed and not built (each has an issue; the numbers are in the `tasks.md`):
 009 increment C, 010 increment D, 013 increment C, 014 increments C to F.
@@ -43,6 +47,8 @@ Contracts that describe what runs today:
   `specs/005-macos-jobs/contracts/`
 - Targets, runner groups, the allocation, the GitHub port: `specs/010-several-repositories/contracts/`
 - The home page's snapshot: `specs/014-whole-landscape/contracts/`
+- Scale sets (the session with GitHub's Actions service, the operator's routes):
+  `specs/011-scale-sets/contracts/`
 - The cloud switch: `specs/006-cloud-runners/contracts/`; env vars: `specs/002-first-arm64-job/contracts/env.md`
 
 Hard rules:

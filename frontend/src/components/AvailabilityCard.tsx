@@ -5,6 +5,7 @@ import { useAppState } from '../context/appStateStore'
 import { useCloud } from '../context/useCloud'
 import { notLookedAtText, observationText, ownReason, poolReason } from './cloudText'
 import { formatTime } from './format'
+import { asOf } from './landscapeText'
 import HeartbeatLine from './HeartbeatLine'
 import More from './More'
 import UnservedJobs from './UnservedJobs'
@@ -36,6 +37,8 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
   // Every repository served (014 increment B); one repository reads exactly as before.
   const repositories = detail?.observation.repositories ?? []
   const waiting = detail?.waitingByRepository ?? []
+  // The same figure the repository's row in the accounts table shows, from the same place: what was last seen, with its age.
+  const lastSeen = (snapshot?.landscape?.senders ?? []).flatMap((sender) => sender.targets.flatMap((target) => target.repositories)).filter((repo) => repo.notLookedAt !== null && repo.lastSeen && repo.lastSeen.waiting > 0)
   const notLookedAt = detail?.notLookedAt ?? []
   // Jobs that named a cloud runner were never meant for these hosts: one quiet count, never a row.
   const forCloud = detail?.waitingForCloud
@@ -101,6 +104,7 @@ export default function AvailabilityCard({ api = cloudApi }: { api?: CloudApi })
             {notLookedAt.length > 0 && (
               <p className="message message-warning message-flush" aria-label="Not being looked at">
                 Not being looked at: {notLookedAtText(notLookedAt)}. Jobs waiting there are not listed here: what was last seen of them says nothing about now.
+                {lastSeen.length > 0 && ` Last seen: ${lastSeen.map((repo) => `${repo.fullName} ${asOf(`${repo.lastSeen!.waiting} waiting`, repo.lastSeen!.at, snapshot.landscape!.at)}`).join('; ')}.`}
               </p>
             )}
             {several && waiting.some((entry) => entry.waiting > 0) && (

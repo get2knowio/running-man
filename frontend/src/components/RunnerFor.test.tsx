@@ -22,6 +22,18 @@ function show(runners: RunnerView[], title = 'Runners') {
 const lines = (cell: HTMLElement) => [...cell.querySelectorAll('.runner-for-line')].map((line) => [line.className.replace('runner-for-line ', ''), line.textContent, line.getAttribute('title')])
 
 describe('where a runner’s work comes from, in the runners table', () => {
+  it('two jobs of one workflow are told apart by the job’s own name, as text beside the workflow', () => {
+    const [lint, unit, nameless] = show([
+      busy({ id: 'r1', target: repoTarget, jobFrom: { repository: 'octo/private-repo', workflow: 'Build and test', job: 'lint <b>x</b>', url: URL } }),
+      busy({ id: 'r2', name: 'rm-two', target: repoTarget, jobFrom: { repository: 'octo/private-repo', workflow: 'Build and test', job: 'unit (node 22)', url: null } }),
+      busy({ id: 'r3', name: 'rm-three', target: repoTarget, jobFrom: { repository: 'octo/private-repo', workflow: null, job: 'deploy', url: null } }),
+    ])
+    expect(lines(lint!)[1]).toEqual(['runner-for-work', 'Build and test · lint <b>x</b>', 'Workflow: Build and test · job: lint <b>x</b>'])
+    expect(lint!.querySelector('b')).toBeNull()
+    expect(lines(unit!)[1]).toEqual(['runner-for-work', 'Build and test · unit (node 22)', 'Workflow: Build and test · job: unit (node 22)'])
+    expect(lines(nameless!)[1]).toEqual(['runner-for-work', 'deploy', 'Job: deploy'])
+  })
+
   it('with one repository served: a busy runner names the repository and its workflow, linked to the job; an idle one says quietly what it is registered for', () => {
     const [working, idle] = show([
       busy({ id: 'r1', target: repoTarget, jobFrom: { repository: 'octo/private-repo', workflow: 'Build and test', url: URL } }),
@@ -81,6 +93,16 @@ describe('where a runner’s work comes from, in the runners table', () => {
     expect(lines(ran!).map((line) => line[1])).toEqual(['acme/api', 'Release'])
     expect(lines(none!).map((line) => [line[0], line[1]])).toEqual([['runner-for-quiet', 'acme (group)']])
     expect(lines(old!).map((line) => [line[0], line[1]])).toEqual([['runner-for-quiet', 'octo/private-repo']])
+  })
+
+  it('a scale set’s runner: before its job, the organization and the name a workflow wrote to get it; with its job, the repository and workflow', () => {
+    const scaleSetTarget = { ...groupTarget, scaleSet: 'running-man-linux-arm64' }
+    const [starting, running] = show([
+      runnerView({ id: 'rnr_s', name: 'rm-s', state: 'starting', display: 'starting', target: scaleSetTarget, jobFrom: null }),
+      busy({ id: 'rnr_b', name: 'rm-b', target: { ...scaleSetTarget, repository: 'acme/api' }, jobFrom: { repository: 'acme/api', workflow: 'ci.yml', url: null } }),
+    ])
+    expect(lines(starting!)).toEqual([['runner-for-quiet', 'acme · running-man-linux-arm64', 'Registered for acme · running-man-linux-arm64; it has taken no job']])
+    expect(lines(running!).map((line) => line.slice(0, 2))).toEqual([['runner-for-repo', 'acme/api'], ['runner-for-work', 'ci.yml']])
   })
 
   it('a long name is cut short on one line and given whole in its title', () => {

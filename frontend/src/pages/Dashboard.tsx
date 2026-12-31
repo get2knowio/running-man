@@ -6,6 +6,7 @@ import HostList from '../components/HostList'
 import { landscapeLede } from '../components/landscapeText'
 import RollupTiles from '../components/RollupTiles'
 import RunnerList from '../components/RunnerList'
+import ScaleSetList from '../components/ScaleSetList'
 import { parseScope, SCOPE_KEY, scopeValue, targetsIn, type Scope } from '../components/scope'
 import ScopeSelect from '../components/ScopeSelect'
 import TargetList from '../components/TargetList'
@@ -90,6 +91,8 @@ export default function Dashboard() {
               <HostList {...linking} />
               <TargetList {...linking} />
             </div>
+            {/* Scale sets (011) are a second way jobs reach the same hosts: beneath the two lists, above cost. Nothing while the switch is off. */}
+            <ScaleSetList />
             <RollupTiles />
             {snapshot.recentRunners.length > 0 && (narrow ? (
               // On a phone what has ended is one line until it is asked for.

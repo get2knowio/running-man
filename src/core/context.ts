@@ -1,12 +1,14 @@
 /** Everything the use-cases need, injected. */
 import type { HostSpace } from "../../shared/activity";
 import type { Database } from "bun:sqlite";
+import type { OfferState } from "../../shared/scale-plan";
 import type { HeartbeatReason } from "../../shared/heartbeat";
 import type { CountingMemory } from "../../shared/spend";
 import type { Clock } from "../clock";
 import type { Config } from "../config";
 import type { CredentialStore } from "../github/credentials";
 import type { GitHubPort, ListedRunner } from "../github/client";
+import type { ScaleSetPort, ScaleSetSession } from "../github/scale-sets";
 import { createAccessMonitor, type AccessMonitor } from "./access";
 import { errorMessage, type Logger } from "./log";
 import { appendSecurityEvent, type SecurityEventKind } from "../db/events";
@@ -31,9 +33,108 @@ export interface CoreDeps {
   usageSources?: UsageSources;
   /** For requests to a usage address and, with a supplied token, to GitHub's billing. */
   usageFetch?: (url: string, init?: RequestInit) => Promise<Response>;
+  /** What is asked of GitHub for runner scale sets (011). Left out, or with `SCALE_SETS` off: nothing of the feature runs. */
+  scaleSetPort?: ScaleSetPort | null;
+  /**
+   * Milliseconds that only ever go forward, for what is timed in memory (011): how old a finding is, how long a
+   * poll took, how long since a number was sent. A step of the wall clock or a suspended machine does not move it
+   * as it moves `clock`. Left out: the clock, which is what a test moves by hand.
+   */
+  monotonic?: () => number;
   /** The version floor for worker updates of this server's release. Left out: the release's own (`UPDATE_FLOOR`); a test states another. */
   updateFloor?: string | null;
 }
+
+/** One scale set's session, as this process holds it. The session itself (its queue's address and token) lives inside the port. */
+export interface ScaleSetHeld {
+  session: ScaleSetSession | null;
+  lastMessageId: number;
+  phase: "connecting" | "taking_over" | "listening";
+  /** Taking over from another process that uses the same data, and not from an unknown holder. */
+  superseded?: boolean;
+  /** Since when it has been in that phase. */
+  since: number;
+  /** Failures in a row, and when the next attempt may be made. */
+  failures: number;
+  nextAttemptAt: number;
+  /** The poll being held, with the capacity it carries; null between polls. */
+  poll: AbortController | null;
+  pollCapacity: number | null;
+  /** Ended on purpose, to send a new capacity: not a failure. */
+  renewing: boolean;
+  renewedAt: number;
+  /** A step is under way: a loop is never concurrent with itself. */
+  stepping: boolean;
+  /** The capacity the last poll replaced with a lower one, and when (`Core.monotonic`): it counts as still standing for a short while. */
+  loweredFrom?: number | null;
+  loweredAt?: number;
+  /** When GitHub last answered a poll of this session, or opened it, by `Core.monotonic`. */
+  heardAt?: number;
+}
+
+/** What one host offering could still start, as its capacity step last found it. */
+export interface OfferingRoom {
+  hostId: string;
+  offering: string;
+  /** Slots the pool may fill that the allocation of standing runners did not ask for. */
+  free: number;
+  busy: number;
+  /** The slots held when `free` was counted: what has been taken since is taken off. */
+  occupied: number;
+  /** The host is in contact and this offering may be started on it now. */
+  available: boolean;
+  /**
+   * Why not, when it may not: the host is out of contact; held for an update of its worker (009 increment B); the
+   * kind is held there (a hold on the offering, or one its own measurements name); a macOS host makes room for a
+   * test guest; the operator drained or stopped it; or it is not ready (not reconciled, its check not passed, its
+   * engine away). Null when available.
+   */
+  why: "out_of_contact" | "updating" | "held" | "testing" | "drained" | "not_ready" | null;
+  /** When it was found, by `Core.monotonic`. */
+  at: number;
+}
+
+/** What scale sets keep in memory only (011). Losing it on a restart costs a reconnect, and nothing that is recorded. */
+export interface ScaleSetRuntime {
+  held: Map<string, ScaleSetHeld>;
+  /** By `hostId/offering`. */
+  room: Map<string, OfferingRoom>;
+  /** Per scale set: the capacity the plan last gave it, the slots it is offered, and why a job of it waits. */
+  capacity: Map<string, number>;
+  offered: Map<string, number>;
+  waitingBecause: Map<string, string | null>;
+  /** Per scale set: what it is to the free slots now, and how many other organizations share them with it. */
+  offerState: Map<string, OfferState | null>;
+  sharedWith: Map<string, number>;
+  /** Scale sets whose assigned job is giving way to another's turn (`SCALE_SET_YIELD=in_turn`). */
+  yielding: Set<string>;
+  /**
+   * Per scale set: the id of the session this process last opened. A remembered id that is another one was written
+   * by another process using the same data after this one opened its own: it is not this process's to close.
+   */
+  opened: Map<string, string>;
+  /** Per kind: carried from one plan to the next. */
+  contendedSince: Map<string, number | null>;
+  /** When each scale set's guards were last read, and what they said. */
+  guards: Map<string, { at: number; ok: boolean }>;
+  /** Launches of a scale set that GitHub's side kept failing: no start for it before `notBefore`. */
+  startTrouble: Map<string, { failures: number; notBefore: number }>;
+}
+
+export const freshScaleSets = (): ScaleSetRuntime => ({
+  held: new Map(),
+  room: new Map(),
+  capacity: new Map(),
+  offered: new Map(),
+  waitingBecause: new Map(),
+  offerState: new Map(),
+  sharedWith: new Map(),
+  yielding: new Set(),
+  opened: new Map(),
+  contendedSince: new Map(),
+  guards: new Map(),
+  startTrouble: new Map(),
+});
 
 /** What 006 keeps in memory only. Losing it on a restart loses nothing that is shown. */
 export interface CloudRuntime {
@@ -154,6 +255,16 @@ export interface Core extends CoreDeps {
   targets: TargetsRuntime;
   /** Bookkeeping of the activity record (012). */
   activity: ActivityRuntime;
+  /** The port for scale sets, and only with `SCALE_SETS` on; null otherwise, and then nothing of 011 asks GitHub anything. */
+  scaleSetPort: ScaleSetPort | null;
+  /**
+   * Only with `SCALE_SETS` off: the same port, for nothing but taking away what scale sets left behind when they
+   * were switched off — a remembered session, a runner of a scale set that still holds a registration
+   * (`scale-set-off.ts`). Never used to create, listen, offer or start. Null with the switch on.
+   */
+  scaleSetWindDown: ScaleSetPort | null;
+  scaleSets: ScaleSetRuntime;
+  monotonic: () => number;
 }
 
 export function createCore(deps: CoreDeps): Core {
@@ -207,6 +318,10 @@ export function createCore(deps: CoreDeps): Core {
     heartbeat: freshHeartbeat(),
     targets: createTargetsRuntime(),
     activity: freshActivity(),
+    scaleSetPort: deps.config.scaleSets.enabled ? (deps.scaleSetPort ?? null) : null,
+    scaleSetWindDown: deps.config.scaleSets.enabled ? null : (deps.scaleSetPort ?? null),
+    scaleSets: freshScaleSets(),
+    monotonic: deps.monotonic ?? (() => deps.clock.now()),
   };
 }
 

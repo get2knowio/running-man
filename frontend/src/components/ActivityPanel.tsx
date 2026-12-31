@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { asOf } from './landscapeText'
 import { useSearchParams } from 'react-router-dom'
 import { ACTIVITY_WINDOWS, LOW_SPACE_BYTES, type HostSpace, type ActivityHostView, type ActivityView, type ActivityWindow } from '../../../shared/activity'
 import { activityApi, type ActivityApi } from '../api/activity'
@@ -429,12 +430,13 @@ function Waiting({ view, pick, empty, guide, onKey }: ChartProps) {
   const now = nowCount(fleet.waiting)
   // A count that leaves a repository out, or part of one, is drawn all the same and said to be a lower bound.
   const least = view.waitingAtLeast ? 'at least ' : ''
+  const last = lastKnown(view, now)
   return (
     <Chart id="waiting" kind="act-waiting" view={view} guide={guide} onKey={onKey}
       title={<>Jobs waiting{!pick.all && <> <span className="act-scope">all hosts</span></>}</>}
       legend={pick.all ? null : <span className="act-lbl">a job waits for any host, so this does not follow the selection</span>}
-      read={empty ? null : now === null ? <span className="act-lbl">not known</span> : <>{least}<b>{num(now)}</b> now <span className="act-lbl">· most {num(most)}</span></>}
-      label={now === null ? 'Jobs waiting for a runner, all hosts: not known.' : `Jobs waiting for a runner, all hosts: ${least}${num(now)} now, most ${num(most)} over ${WINDOW_TEXT[view.window].word}.`}>
+      read={empty ? null : now === null ? <span className="act-lbl">not known{last && ` now · ${last}`}</span> : <>{least}<b>{num(now)}</b> now <span className="act-lbl">· most {num(most)}{last && ` · ${last}`}</span></>}
+      label={`${now === null ? `Jobs waiting for a runner, all hosts: not known${last ? ' now' : ''}.` : `Jobs waiting for a runner, all hosts: ${least}${num(now)} now, most ${num(most)} over ${WINDOW_TEXT[view.window].word}.`}${last ? ` ${last}.` : ''}`}>
       <Svg n={n}>
         {hasPeaks(view) && <path d={areaPath(fleet.waitingPeak, top)} style={{ fill: 'var(--ink-2)' }} opacity=".18" />}
         <path d={areaPath(fleet.waiting, top)} style={{ fill: 'var(--ink-2)' }} opacity=".8" />
@@ -611,6 +613,10 @@ function TipBody({ tip }: { tip: Tip }) {
   )
 }
 
+/** What the newest count leaves out, as it was when last looked at: said beside the count, never added to it. */
+const lastKnown = (view: ActivityView, now: number | null): string | null =>
+  view.waitingLastKnown ? asOf(`${view.waitingLastKnown.jobs} ${now === null ? 'waiting' : 'more'}`, view.waitingLastKnown.asOf, view.generatedAt) : null
+
 /** Every number the charts draw, for the hosts shown: the alternative to the charts, not a summary of them. */
 function ActivityTable({ view, pick, kinds }: { view: ActivityView; pick: Pick_; kinds: Map<string, string> }) {
   const fleet = view.fleet
@@ -626,7 +632,7 @@ function ActivityTable({ view, pick, kinds }: { view: ActivityView; pick: Pick_;
         <tbody>
           <tr>
             <th scope="row">All hosts</th>
-            <td colSpan={6} className="act-table-words">{waiting === null ? 'jobs waiting: not known' : `${view.waitingAtLeast ? 'at least ' : ''}${plural(waiting, 'job')} waiting now · most ${num(maxOf(fleet.waitingPeak) ?? maxOf(fleet.waiting))}`}</td>
+            <td colSpan={6} className="act-table-words">{waiting === null ? 'jobs waiting: not known' : `${view.waitingAtLeast ? 'at least ' : ''}${plural(waiting, 'job')} waiting now · most ${num(maxOf(fleet.waitingPeak) ?? maxOf(fleet.waiting))}`}{lastKnown(view, waiting) && ` · ${lastKnown(view, waiting)}`}</td>
             <td>{num(nowCount(fleet.busy))} / {slots}</td><td>{num(maxOf(fleet.busyPeak) ?? maxOf(fleet.busy))}</td><td />
           </tr>
           {pick.hosts.map((host) => {
