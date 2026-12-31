@@ -93,7 +93,7 @@ registered with. The same holds for its [extra labels](#extra-labels-several-hos
 
 ## Update a host's worker from the dashboard
 
-*In the next release. Not yet run on a real host: see the acceptance report of
+*From 0.12.0. Not yet run on a real host: see the acceptance report of
 `specs/009-host-setup`.*
 
 The Hosts list shows each worker's version, with **behind** beside it when it is older than your
@@ -201,7 +201,7 @@ later until it does not.
 | The host says | Run on the machine |
 | --- | --- |
 | "too old to be updated from here" (a worker before 0.8.0 has no update command) | the setup line shown; it keeps the pairing |
-| "does not take the instruction from the dashboard yet": every worker that has the `update` command and does not say that it takes the instruction, which is 0.8.0 up to the release before this one (0.11.1 included). Your server cannot drain and resume such a host for the update either, and the card says so: drain it yourself first, and resume it afterwards | `running-man-worker update --to <version>`, **as the account the worker runs as** (on Linux `sudo -u <that account>` before it; the setup command calls it `running-man` unless you chose otherwise). Such a worker does not say which account that is, so the dashboard does not guess. Once, and after that it can be updated from here |
+| "does not take the instruction from the dashboard yet": every worker that has the `update` command and does not say that it takes the instruction, which is 0.8.0 up to 0.11.1 (0.11.1 included). Your server cannot drain and resume such a host for the update either, and the card says so: drain it yourself first, and resume it afterwards | `running-man-worker update --to <version>`, **as the account the worker runs as** (on Linux `sudo -u <that account>` before it; the setup command calls it `running-man` unless you chose otherwise). Such a worker does not say which account that is, so the dashboard does not guess. Once, and after that it can be updated from here |
 | it was installed by hand, or its service is not the one setup installs | the setup line: it moves the host to the managed install and keeps the pairing |
 | the worker may not replace its own program | the `sudo chown -R <account>: <directory>` line shown. What a host reports is put into that line only when it is the directory setup installs into (`/opt/running-man` on Linux, `~/Library/Application Support/running-man` on a Mac) and an ordinary account name; for anything else, or where it reports neither, the host shows no command and says to give the directory it is installed in to the account the worker runs as. The worker is given no administrator rights and asks for none |
 | this server has no checksums (it was not built from a release) | `running-man-worker update --to <version>` |

@@ -100,6 +100,25 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.12.0
+
+**Copy the data directory first.** This release has one stored-data change
+(11); a database it has touched is not opened by an earlier server, so going
+back means stopping the server and restoring that copy. Then pull the new image
+and start it. Upgrade the server first; workers can follow whenever.
+
+- **Updating a worker from the dashboard.** A host that is behind says so, and
+  **Update** on its card drains it for the update, updates it and resumes it;
+  nothing happens until someone presses it. A worker older than 0.12.0 has to be
+  updated once on its machine first (`running-man-worker update --to 0.12.0`,
+  with the host drained by you). See [Hosts](../hosts.md#update-a-hosts-worker-from-the-dashboard).
+- **The runner image** adds `build-essential` and `xz-utils`. If no image was
+  ever named in **Settings → Runner image**, each host pulls the new image at
+  its next check and starts nothing new until that check passes; an image you
+  named stays. See [the runner image](../runner-image.md).
+- **macOS guests** can be offered by a worker of this release on a Mac. Off
+  until you turn the kind on there.
+
 ### Upgrading to 0.11.1
 
 Pull the new image and start it; there is no migration, and going back is
