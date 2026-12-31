@@ -3,11 +3,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { Snapshot, TargetView } from '../../../shared/snapshot'
 import { targetText } from '../../../shared/targets'
 import type { apiFetch } from '../api/client'
-import { runnerView, snapshot } from '../test/fixtures'
+import { landscapeFor, NOW, runnerView, snapshot } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import RunnerList from './RunnerList'
 import ServeDialog from './ServeDialog'
-import TargetList from './TargetList'
+import TargetList, { FOLD_ABOVE, NO_MINIMUM_IN_GROUP } from './TargetList'
 
 afterEach(cleanup)
 
@@ -448,5 +448,74 @@ describe('the primary repository and the runner group of its organization', () =
   it('a personal account, and an organization of which one repository is served, are offered nothing', () => {
     show([target(), octo({ id: 'tgt_9', groupMove: null })])
     for (const row of rows()) expect(within(row).queryByRole('group', { name: /Runner group for/ })).toBeNull()
+  })
+})
+
+describe('many repositories: the quiet ones of an account are one line', () => {
+  const names = (count: number) => Array.from({ length: count }, (_, index) => ({ id: 100 + index, fullName: `acme/repo-${String(index + 1).padStart(2, '0')}`, primary: false }))
+  /** An organization of `count` repositories beside octo's one; `stir` changes what the landscape says of acme's. */
+  function many(count: number, stir: (repositories: NonNullable<Snapshot['landscape']>['senders'][number]['targets'][number]['repositories']) => void = () => {}) {
+    const made = snapshot({ targets: [target(), acme({ repositories: names(count), waiting: 0 })] })
+    const landscape = landscapeFor(made, { at: NOW })
+    stir(landscape.senders.flatMap((sender) => sender.targets).find((entry) => entry.id === 'tgt_2')!.repositories)
+    return render(<WithState initial={{ ...made, landscape }}><TargetList request={server().request} /></WithState>)
+  }
+  const shownOf = (account: string) => lines(account).map((cells) => cells[0])
+
+  it(`above ${FOLD_ABOVE} repositories in view an account's quiet repositories fold into one line, opened by one control`, () => {
+    expect(FOLD_ABOVE).toBe(20)
+    many(22, (repositories) => { repositories[0]!.waiting = 2 })
+    expect(screen.getByRole('heading', { name: '23 repositories of 2 accounts send jobs here' })).toBeInTheDocument()
+    expect(shownOf('acme')).toEqual(['repo-01'])
+    const control = screen.getByRole('button', { name: '21 quiet repositories of acme' })
+    expect(control).toHaveTextContent('21 quiet repositories')
+    expect(control).toHaveAttribute('aria-expanded', 'false')
+    // The group's line still counts them all, and an account with one quiet repository keeps its line.
+    expect(screen.getByText(/The group’s runners, shared by its 22 repositories:/)).toBeInTheDocument()
+    expect(shownOf('octo')).toEqual(['private-repo'])
+    expect(screen.getAllByRole('button', { name: /quiet repositories/ })).toHaveLength(1)
+    fireEvent.click(control)
+    expect(control).toHaveAttribute('aria-expanded', 'true')
+    expect(shownOf('acme')).toHaveLength(22)
+    fireEvent.click(control)
+    expect(shownOf('acme')).toEqual(['repo-01'])
+  })
+
+  it('never folds a repository with anything waiting, running, served today, behind, or not looked at', () => {
+    many(22, (repositories) => {
+      repositories[1]!.waiting = 1
+      repositories[3]!.running = [{ runnerId: 'rnr_9', runnerName: 'rm-x', hostId: 'host_1', hostName: 'Build Mac', since: NOW - 60_000, url: null }]
+      repositories[5]!.servedLately = [{ at: NOW, jobs: 1, minutes: 3 }]
+      repositories[7]!.notLookedAt = 'installation_suspended'
+      repositories[7]!.waiting = null
+      repositories[9]!.noHostOffers = [['self-hosted', 'windows']]
+      repositories[11]!.behind = true
+    })
+    expect(shownOf('acme')).toEqual(['repo-02', 'repo-04', 'repo-06', 'repo-08', 'repo-10', 'repo-12'])
+    expect(screen.getByRole('button', { name: '16 quiet repositories of acme' })).toBeInTheDocument()
+  })
+
+  it(`with ${FOLD_ABOVE} or fewer nothing changes: every repository has its line and there is no control`, () => {
+    many(19)
+    expect(screen.getByRole('heading', { name: '20 repositories of 2 accounts send jobs here' })).toBeInTheDocument()
+    expect(shownOf('acme')).toHaveLength(19)
+    expect(screen.queryByRole('button', { name: /quiet repositories/ })).toBeNull()
+  })
+
+  it('a scope that leaves twenty or fewer in view folds nothing', () => {
+    const made = snapshot({ targets: [target(), acme({ repositories: names(20), waiting: 0 })] })
+    render(<WithState initial={made}><TargetList request={server().request} only={new Set(['tgt_2'])} /></WithState>)
+    expect(shownOf('acme')).toHaveLength(20)
+    expect(screen.queryByRole('button', { name: /quiet repositories/ })).toBeNull()
+  })
+})
+
+describe('a minimum for one repository of a runner group', () => {
+  it('is said not to be possible where the group’s minimum is set, and nowhere for a repository served on its own', () => {
+    show([target(), acme()])
+    const note = (account: string) => within(screen.getByRole('form', { name: `Minimum and maximum for ${account}`, hidden: true })).getByText(/Runners kept ready/).textContent
+    expect(note('acme')).toBe(`Runners kept ready, and the most it may hold, on each host. ${NO_MINIMUM_IN_GROUP}`)
+    expect(NO_MINIMUM_IN_GROUP).toBe('A minimum for one repository of a runner group is not possible: GitHub gives a runner of the group to a job of any of its repositories.')
+    expect(note('octo')).toBe('Runners kept ready, and the most it may hold, on each host.')
   })
 })
