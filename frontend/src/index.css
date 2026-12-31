@@ -742,3 +742,4 @@ details[open] > .src-head { border-bottom: 1px solid var(--line-2); }
   .runner-table td[data-label="For"] > * { display: inline; margin-right: 6px; }
   .runner-table td:empty { display: none; }
 }
+.runner-kind-silent { color: var(--warning); font-weight: 400; }

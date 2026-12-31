@@ -43,6 +43,29 @@ describe('a host whose worker is the server’s version', () => {
   })
 })
 
+describe('how loudly a difference of version is said (one statement, not a chip and a warning box)', () => {
+  const opened = (host: ReturnType<typeof linuxHost>, server: string) => show({ ...snapshot({ hosts: [host] }), versions: { ...snapshot().versions, server } })
+
+  it.each([
+    ['a patch behind', '0.12.0', '0.12.1'],
+    ['a minor release behind', '0.11.2', '0.12.1'],
+  ])('%s: the chip, one plain line and the Update control; no warning box anywhere in the host', (_name, version, server) => {
+    opened(linuxHost({ worker: workerView({ version, match: false, relation: 'behind' }) }), server)
+    expect(row('rack-01').querySelector('.host-worker')).toHaveTextContent(`worker ${version} behind`)
+    expect(worker('rack-01').querySelector('.worker-line')).toHaveTextContent(`${version}behinda different version from this server, which is ${server}`)
+    expect(within(worker('rack-01')).getByRole('button', { name: `Update to ${server}`, hidden: true })).toBeInTheDocument()
+    expect(card('rack-01').querySelector('.message-warning')).toBeNull()
+    expect(within(card('rack-01')).queryByRole('alert')).toBeNull()
+  })
+
+  it('a worker this server does not support keeps its warning', () => {
+    opened(linuxHost({ worker: workerView({ version: '0.3.0', match: false, supported: false, relation: 'behind' }) }), '0.12.1')
+    expect(row('rack-01').querySelector('.host-worker')).toHaveTextContent('worker 0.3.0 too old')
+    const warning = worker('rack-01').querySelector('.message-warning')
+    expect(warning).toHaveTextContent('This worker is too old to be given anything to start. Update it to the server’s version.')
+  })
+})
+
 describe('a host that is behind', () => {
   it('has a chip in its row, and an Update button that asks before it does anything', async () => {
     const after = snapshot({ hosts: [linuxHost({ worker: behind({ update: updateView() }) })] })
