@@ -1164,6 +1164,18 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
 
     list: instances,
 
+    /**
+     * A test guest: no runner, in no list of runners, and for its control started WITHOUT the block. The worker
+     * is not replaced or started again while one exists — it would be left running with nobody to end its test.
+     */
+    async others() {
+      const read = await readConfig();
+      if (read.state === "absent") return 0;
+      const entries = await ledger.read();
+      if (read.state === "unreadable" || entries === null) return null;
+      return Math.max(entries.filter((entry) => entry.runnerId === null).length, probing !== null ? 1 : 0);
+    },
+
     async leftovers() {
       // A guest has no network of its own to leave behind: Softnet ends with `tart run`. Guests are `list`'s.
       const read = await readConfig();

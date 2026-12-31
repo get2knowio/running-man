@@ -25,8 +25,8 @@ const version = (db: Database) => db.query<{ user_version: number }, []>("PRAGMA
 
 const EXPECTED = [
   "activity_fleet", "activity_points", "budget_marks", "capacity", "capacity_events", "cloud_destinations", "cloud_events", "cloud_settings", "github_app", "github_apps", "github_installations",
-  "host_activity", "host_events", "host_offerings", "hosts", "job_observations", "pairing_codes", "reconciliations", "runner_events", "runners", "security_events", "sessions",
-  "settings", "target_events", "target_repositories", "targets", "usage_readings",
+  "host_activity", "host_events", "host_offerings", "host_updates", "hosts", "job_observations", "pairing_codes", "reconciliations", "runner_events", "runners", "security_events", "sessions",
+  "settings", "target_events", "target_repositories", "targets", "update_runs", "usage_readings",
 ];
 
 describe("migrations", () => {

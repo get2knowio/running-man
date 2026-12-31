@@ -358,6 +358,20 @@ describe("the probe by data", () => {
     expect(not.mac.tartCalls).toEqual([]);
   });
 
+  test("a test guest under way is said to whoever asks what the method holds besides runners: an update of the worker does not switch beside it", async () => {
+    const s = await setup();
+    expect(await s.method.others!()).toBe(0);
+    const checking = s.check();
+    await settle("a test guest is under way", async () => (await s.method.others!()) === 1);
+    // It is no runner, and is in no list of runners: this is the only place it is counted.
+    expect(await s.method.list()).toEqual([]);
+    await checking;
+    expect(await s.method.others!()).toBe(0);
+    // A guest made for a runner is that launch's, which the loop counts: not counted here as well.
+    expect((await makeReady(s)).why).toBeNull();
+    expect(await s.method.others!()).toBe(0);
+  });
+
   test("a test is not kept past the process, and counts for the image it was made with only", async () => {
     const s = await setup();
     await s.check();

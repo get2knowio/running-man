@@ -62,6 +62,7 @@ import { placeOf, repoName } from "./lifecycle";
 import { placeKey, type ListedRunner, type Where } from "../github/client";
 import { engineHold, holdTextOf, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { checkOf, checkOffering, GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
+import { holdPhaseOf, holdSentenceOf, runView, updateHold, workerView } from "./update";
 
 const RECENT_LIMIT = 20;
 const RECENT_CHANGES = 10;
@@ -229,11 +230,7 @@ export function hostView(core: Core, host: Host): HostView {
     offerings: states.map((state) => offeringView(core, host, state, shares.get(state.key) ?? 0)),
     counts: counts(core, host, stray),
     recovery: { contactEpisodes: contactEpisodes(core.db, host.id), unrecognised: unrecognised(core, host, stray) },
-    worker: {
-      version: host.workerVersion,
-      match: host.workerVersion === VERSION,
-      supported: supportsReconcile(host.workerVersion),
-    },
+    worker: workerView(core, host),
     displayName: host.displayName,
     model: host.model,
     chip: host.chip,
@@ -445,9 +442,15 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     }
   }
 
+  // Held for an update of the host's worker: a hold of its own kind, said before any lesser reason for the same
+  // empty slots (a host that is merely away, or being reconciled, is said by its status). Nothing for the operator to retry.
+  const updating = gate === "updating" ? updateHold(core, host.id) : null;
+  const updateHoldView = updating ? { phase: holdPhaseOf(updating), targetVersion: updating.targetVersion } : null;
+  if (updating && capacity.enabled && !hold?.kind) hold = { reason: holdSentenceOf(updating), code: "updating", update: updateHoldView! };
+
   // A preflight that is merely under way matters only to a pool that wants to launch.
   const reconciling =
-    gate && !outdated && gate !== "offering_unavailable" && gate !== "offering_held" && (gate !== "check_pending" || (capacity.enabled && !action))
+    gate && !outdated && gate !== "offering_unavailable" && gate !== "offering_held" && gate !== "updating" && (gate !== "check_pending" || (capacity.enabled && !action))
       ? gateSentence(gate, key)
       : null;
   const offline = host.lastSeenAt === null ? null : host.lastSeenAt + OFFLINE_WITHDRAW_MS;
@@ -474,6 +477,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     holdSentence: hold?.reason ?? null,
     needsAction: action,
     reconciling,
+    updating: updateHoldView,
     withdrawal,
     now,
   });
@@ -506,7 +510,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     },
     agreement: agreement({
       inContact,
-      reconciled: gate === null || gate === "check_pending" || gate === "method_unable" || gate === "offering_held" || gate === "worker_update_required" || gate === "offering_unavailable",
+      reconciled: gate === null || gate === "check_pending" || gate === "method_unable" || gate === "offering_held" || gate === "worker_update_required" || gate === "offering_unavailable" || gate === "updating",
       desiredChangedAt: capacity.updatedAt,
       inventoryAt: host.inventoryReportedAt,
       containers,
@@ -732,6 +736,7 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
   return {
     operator,
     versions: { server: VERSION },
+    updateRun: runView(core),
     lastRevocation: revocation,
     github: {
       appCreated: github.created,

@@ -11,7 +11,7 @@ import { NARROW } from '../components/useNarrow'
 import RollupTiles from '../components/RollupTiles'
 import { parseScope, SCOPE_KEY, scopeValue, targetsIn } from '../components/scope'
 import { emptyActivity } from '../test/activity'
-import { cloudSummary, cloudView, destinationSpend, fakeCloudApi, hostView, landscapeFor, linuxHost, NOW, offeringView, runnerView, snapshot, spendView, x64Offering } from '../test/fixtures'
+import { cloudSummary, cloudView, destinationSpend, fakeCloudApi, hostView, workerView, landscapeFor, linuxHost, NOW, offeringView, runnerView, snapshot, spendView, x64Offering } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import Dashboard from './Dashboard'
 
@@ -409,7 +409,7 @@ describe('served today is the day of the clock the page is read on', () => {
 describe('a host says its worker\'s version on its row only when that costs something', () => {
   const marks = () => [...document.querySelectorAll('.host-attention')].map((mark) => mark.getAttribute('title'))
   const listed = (worker: { version: string; match: boolean; supported: boolean }, server: string) =>
-    render(<WithState initial={snapshot({ hosts: [hostView({ worker })], versions: { server } })}><HostList /></WithState>)
+    render(<WithState initial={snapshot({ hosts: [hostView({ worker: workerView({ ...worker, relation: worker.match ? 'same' : 'behind' }) })], versions: { server } })}><HostList /></WithState>)
 
   it('another patch of the same release says nothing on the row; the opened row still states both versions', () => {
     listed({ version: '0.9.0', match: false, supported: true }, '0.9.1')

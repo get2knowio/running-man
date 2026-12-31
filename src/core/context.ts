@@ -123,6 +123,11 @@ export function createBus(): Bus {
 }
 
 export interface Core extends CoreDeps {
+  /**
+   * When this server process began, by its own clock. A deadline that measures how long a host has been silent
+   * is never counted from before it: what this process was not there to hear is not the host's silence.
+   */
+  startedAt: number;
   /** Fired whenever something the dashboard or a waiting worker cares about changes. */
   bus: Bus;
   access: AccessMonitor;
@@ -172,6 +177,7 @@ export function createCore(deps: CoreDeps): Core {
     ...deps,
     bus,
     access: createAccessMonitor(deps, bus),
+    startedAt: deps.clock.now(),
     sent: new Map(),
     listing: null,
     kick: () => {},

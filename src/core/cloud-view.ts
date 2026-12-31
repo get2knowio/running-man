@@ -109,12 +109,14 @@ export function ownAvailability(capacity: CapacityView | null): { ownCanTakeWork
   if (capacity.status === "reconciling") return no("reconciling");
   if (!capacity.enabled) return no(capacity.status === "draining" ? "draining" : "pool_off", idle);
   if (capacity.hold?.kind) return no("held", idle);
+  // Not "every runner is busy": nothing is started here for the time of an update of the host's worker.
+  if (capacity.status === "updating" || capacity.hold?.update) return no("updating", idle);
   if (idle < 1) return no("all_busy");
   return { ownCanTakeWork: true, reason: null, idle };
 }
 
 /** Nearest to serving first: when no host can take work, the reason shown is the one most easily cured. */
-const NEAREST: OwnReason[] = ["all_busy", "held", "draining", "pool_off", "reconciling", "not_in_contact", "nothing_offered", "not_paired"];
+const NEAREST: OwnReason[] = ["all_busy", "updating", "held", "draining", "pool_off", "reconciling", "not_in_contact", "nothing_offered", "not_paired"];
 export const nearest = (reasons: Array<OwnReason | null>): OwnReason | null =>
   NEAREST.find((reason) => reasons.includes(reason)) ?? null;
 

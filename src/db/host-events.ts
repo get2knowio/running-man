@@ -24,7 +24,23 @@ export type HostEventType =
   | "extra_labels_changed"
   // The host's own `remove` asked to be drained, and was unpaired (009).
   | "leaving"
-  | "left";
+  | "left"
+  // An update of the host's worker asked for in the dashboard (009 increment B): who asked, for which version, how it went.
+  | "update_requested"
+  | "update_hold"
+  // Drained for the update, and seen to serve again afterwards (issue #119): the server's doing, never the operator's Drain.
+  | "update_draining"
+  | "update_restored"
+  | "update_prepared"
+  // Told to fetch and verify again while its update waits: its worker started again, or answered that nothing was prepared.
+  | "update_prepare_again"
+  | "update_waiting"
+  | "update_applying"
+  | "update_not_returned"
+  | "update_done"
+  | "update_failed"
+  | "update_rolled_back"
+  | "update_cancelled";
 
 export interface HostEvent {
   id: number;

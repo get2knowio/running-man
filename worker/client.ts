@@ -1,5 +1,6 @@
 /** HTTPS client for /worker/v1. Outbound only; refuses plaintext except flagged loopback. */
 import { VERSION } from "../shared/version";
+import type { HostUpdateStatus, UpdateEvent } from "../shared/update";
 import {
   isSecureServerUrl,
   WORKER_VERSION_HEADER,
@@ -92,6 +93,11 @@ export function createWorkerClient(options: ClientOptions) {
     checks: (request: ChecksRequest) => post<void>("/checks", request),
     claim: (runnerId: string, request: ClaimRequest) =>
       post<ClaimResponse>(`/runners/${encodeURIComponent(runnerId)}/claim`, request),
+    /** What this worker says about an update of itself (009 increment B). */
+    updateEvent: (updateId: string, event: UpdateEvent) => post<{ ok: true }>(`/updates/${encodeURIComponent(updateId)}/events`, event),
+    /** `update --drain`: this host asks the server to drain it, update it and resume it — the operation the dashboard starts (issue #119). */
+    requestUpdate: (version: string, sha256: string) => post<HostUpdateStatus>("/updates", { version, sha256 }),
+    updateStatus: (updateId: string) => send<HostUpdateStatus>("GET", `/updates/${encodeURIComponent(updateId)}`, undefined),
     report: (runnerId: string, report: RunnerEventReport) =>
       post<void>(`/runners/${encodeURIComponent(runnerId)}/events`, report),
   };

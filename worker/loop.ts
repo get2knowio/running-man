@@ -44,7 +44,7 @@ import type { Instance, LaunchMethod, Measurement, MethodFactory, Offered, Place
 import { DEFAULT_METHODS } from "./methods";
 import type { StoredResources } from "./resources";
 import { engineNote, type ActivitySampler } from "./activity";
-import { createSecrets } from "./secrets";
+import { createSecrets, type Secrets } from "./secrets";
 import { createWakeDetector, systemClocks, type WakeClocks } from "./wake";
 
 export interface LoopDeps {
@@ -63,13 +63,20 @@ export interface LoopDeps {
   signal: AbortSignal;
   /** Delay between retries and while waiting for the container to appear. */
   delayMs?: number;
-  /** `running` counts the runners that are up here now, of every method; null when one of them cannot be listed. */
+  /** `running` counts the runners that are up here now, of every method, and what a method holds that is no runner (a test guest); null when one of them cannot be listed. */
   onContact?: (ok: boolean, message: string, running: () => Promise<number | null>) => void | Promise<void>;
   onReconciled?: (cause: ReconcileCause) => void | Promise<void>;
   /** Whether runners here can reach each other, each time it has been measured. */
   onIsolation?: (isolation: Isolation) => void | Promise<void>;
   /** How this worker is installed, told to the server at each contact (009). */
   install?: InstallReport;
+  /**
+   * A poll answered with `update` (009 increment B): handed on as it came, with a way to ask how many runners this
+   * machine holds or is starting now. Absent: this worker acts on no such instruction, and says so by not claiming to.
+   */
+  /** The launch secrets of this process, when something beside the loop speaks too (an update the server asked for): one choke point for both. */
+  secrets?: Secrets;
+  onUpdate?: (command: unknown, held: () => Promise<number | null>) => void | Promise<void>;
   /** A runner image this worker verified for use, by id: what removal of the host later takes away. */
   onImage?: (imageId: string) => void | Promise<void>;
   /** The machine owner's limit, read before every poll and every start. */
@@ -159,7 +166,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
    * Every launch secret in hand. Nothing a method says, throws or returns reaches the log, the journal or the
    * server except through here: the log and the client below are the only ways out, and both clear it.
    */
-  const secrets = createSecrets();
+  const secrets = deps.secrets ?? createSecrets();
   const log = (line: string) => deps.log(secrets.scrub(line));
   const client: typeof deps.client = {
     ...deps.client,
@@ -1043,6 +1050,39 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return ids.size;
   }
 
+  /**
+   * What a method holds that is no runner (a test guest under way): counted like a runner wherever the worker
+   * would end or be replaced. Null when one of them cannot tell.
+   */
+  async function othersNow(): Promise<number | null> {
+    let count = 0;
+    for (const method of methods) {
+      const others = method.others ? await method.others() : 0;
+      if (others === null) return null;
+      count += others;
+    }
+    return count;
+  }
+
+  /** As `runningNow`, with what is no runner and must not be cut short either: what a restart of this worker waits for. */
+  async function occupiedNow(): Promise<number | null> {
+    const up = await runningNow();
+    const others = up === null ? null : await othersNow();
+    return up === null || others === null ? null : up + others;
+  }
+
+  /**
+   * As `runningNow`, and counting a runner that is being started and has not ended, and whatever a method holds
+   * that is no runner (a test guest): none of these may be lost to an update.
+   */
+  async function heldNow(): Promise<number | null> {
+    const up = await runningNow();
+    if (up === null) return null;
+    const others = await othersNow();
+    if (others === null) return null;
+    return Math.max(up, [...launches.values()].filter((launch) => !launch.released).length) + others;
+  }
+
   /** At most every 30 seconds; observations only, the server decides. */
   async function engine(): Promise<EngineReport | undefined> {
     const at = now();
@@ -1088,7 +1128,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
   /** Contact is gone, or the credential is: the only two ways a request here matters. */
   async function failed(error: unknown): Promise<void> {
-    await deps.onContact?.(false, message(error), runningNow);
+    await deps.onContact?.(false, message(error), occupiedNow);
     if (error instanceof WorkerApiError && error.status === 401) {
       await stopAll();
       throw new CredentialRefused(machine);
@@ -1162,7 +1202,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       // The server has them: they are not sent again.
       if (activity) deps.activity?.accepted(activity);
       if (contact === false) log("Back in contact.");
-      await deps.onContact?.(true, "connected", runningNow);
+      await deps.onContact?.(true, "connected", occupiedNow);
       contact = true;
       backoff.reset();
       const outage = lostAt === null ? 0 : now() - lostAt;
@@ -1197,6 +1237,11 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
           break;
         case "cleanup":
           if (RUNNER_ID_PATTERN.test(command.runnerId)) await cleanUpAfter(command.runnerId);
+          break;
+        case "update":
+          // Never while a runner would be lost: the handler asks, and switches only when the answer is none.
+          await deps.onUpdate?.(command, heldNow);
+          await sleep(Math.min(delayMs, 250), AbortSignal.any([signal, interrupt.signal]));
           break;
         case "none":
         default:

@@ -18,7 +18,7 @@ running-man-worker setup [--system] [--account <name>] [--max <1-8>] [--cpus <n>
                          [--local-settings-only] [--ca-cert <file>] [--allow-insecure-loopback]
                          [--token-store keychain|file] [--json]
 running-man-worker remove [--now] [--yes] [--keep-images] [--json]
-running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--from <directory>] [--wait] [--json]
+running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--from <directory>] [--wait] [--drain] [--json]
 running-man-worker update rollback
 running-man-worker update status
 running-man-worker update guard            # run by the service before each start; not for people
@@ -33,6 +33,7 @@ running-man-worker service install|uninstall|start|stop|status|logs   # now mana
 | `setup` | A | Steps `S6` to `S14` (and `S1`, `S2`, `S4` on itself when not started by the script). Reads the pairing token from standard input when it is not a terminal, else asks without echo. On Linux, starts itself again through `sudo` at `S7` | 0, 2 refused, 1 failed |
 | `remove` | A | Steps `X1` to `X9`. `--now` does not wait for running jobs and asks for a typed confirmation naming them; `--yes` answers the ordinary "remove these?" and never the `--now` one | 0, 2, 1 |
 | `update` | A | Steps `U1` to `U7` for the server's version and the server's checksum for this machine's asset (both asked with `GET /worker/v1/hello`), or for `--version`, with `--sha256` as the expected checksum; without one the download is checked against the release's `SHA256SUMS` only, and the command says so. `--from` takes the worker and `SHA256SUMS` from a directory instead of the release. Without `--wait`, refuses `busy` while the host holds a runner; with it, waits. Prints that `U8` or `U9` follows after the restart and how to see which (`update status`) | 0, 2, 1 |
+| `update --drain` | B (issue #119) | `U1` to `U4` as above; then, in place of `U5` to `U7`, `POST /worker/v1/updates` with the version and the SHA-256 of what was staged, and the command's own staging (`versions/<target>.cli.staging`) is removed (the service stages its own, `versions/<target>.staging`, when the server instructs it; neither removes the other's). `U5` is reported `not_applicable` with the update's identifier, or `refused` with `drain_unsupported` (the server answered 404) or `drain_refused` (the server's own sentence). The command changes nothing on the machine. With `--wait` it asks `GET /worker/v1/updates/:id` every 5 seconds until the update has ended and prints what it waits for; exit 1 when it ended as anything but done, when the server reports `not_returned` (the sentence says to look at `update status` and the service), and after 24 polls in a row went unanswered (two minutes; the last error is shown). When it gives up it asks the server to change nothing: the update stays as it is and can be cancelled in the dashboard. Without `--drain` the command is unchanged | 0, 2, 1 |
 | `update rollback` | A | `U9` by hand: back to `known-good` | 0, 2 when there is nothing to go back to |
 | `update status` | A | The running version, `known-good`, the last update's record and outcome | 0 |
 | `update guard` | A | §"The guard" of the lifecycle contract. Always exits 0 | 0 |

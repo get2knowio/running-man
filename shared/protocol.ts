@@ -4,6 +4,7 @@
  * specs/008-runner-host-pool/contracts/worker-api.md). Everything 008 adds is optional on the
  * wire, so a 0.5.0 worker keeps working against this server. No I/O.
  */
+import type { UpdateInstruction } from "./update";
 import { parseActivity, type ActivityReport, type ParsedActivity } from "./activity";
 import { isSlotCount } from "./capacity";
 import type { Isolation } from "./isolation";
@@ -211,7 +212,7 @@ export interface PollRequest {
   activity?: ActivityReport;
 }
 
-/** What a worker says about how it is installed, at each contact (009 contracts/worker-api.md). Parsed and not used by this release. */
+/** What a worker says about how it is installed, at each contact (009 contracts/worker-api.md). Stored by the server since increment B. */
 export interface InstallReport {
   /** The program is in the managed layout, or was put somewhere by hand. */
   layout: "managed" | "manual";
@@ -222,7 +223,17 @@ export interface InstallReport {
   selfUpdate: boolean;
   /** Present when it cannot. */
   reason?: "layout_not_managed" | "service_not_managed" | "program_not_writable";
+  /** The version of the `update` instruction this worker acts on when a poll is answered with it (009 increment B). Absent: it acts on none, and is sent none. */
+  remoteUpdate?: number;
+  /** The account the worker runs as, where its install records one (a managed Linux host). Said so that a line shown for this host names it rather than assumes it. */
+  account?: string;
+  /** The directory the program is installed in, for a managed install. */
+  root?: string;
 }
+
+/** An account name and a directory as they may be put into a line an operator copies: nothing a shell would read as more than a word. */
+const ACCOUNT_NAME = /^[a-z_][a-z0-9_-]{0,31}$/;
+const INSTALL_ROOT = /^\/[A-Za-z0-9._\/ -]{1,200}$/;
 
 const INSTALL_REASONS = ["layout_not_managed", "service_not_managed", "program_not_writable"] as const;
 
@@ -235,7 +246,19 @@ export function parseInstallReport(input: unknown): InstallReport | null {
   if (typeof value.selfUpdate !== "boolean") return null;
   const reason = INSTALL_REASONS.find((known) => known === value.reason);
   const asset = typeof value.asset === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(value.asset) ? value.asset : undefined;
-  return { layout: value.layout, service: value.service, selfUpdate: value.selfUpdate, ...(asset ? { asset } : {}), ...(reason ? { reason } : {}) };
+  const remoteUpdate = Number.isInteger(value.remoteUpdate) && (value.remoteUpdate as number) >= 1 && (value.remoteUpdate as number) <= 99 ? (value.remoteUpdate as number) : undefined;
+  const account = typeof value.account === "string" && ACCOUNT_NAME.test(value.account) ? value.account : undefined;
+  const root = typeof value.root === "string" && INSTALL_ROOT.test(value.root) && !value.root.split("/").includes("..") ? value.root : undefined;
+  return {
+    layout: value.layout,
+    service: value.service,
+    selfUpdate: value.selfUpdate,
+    ...(asset ? { asset } : {}),
+    ...(reason ? { reason } : {}),
+    ...(remoteUpdate ? { remoteUpdate } : {}),
+    ...(account ? { account } : {}),
+    ...(root ? { root } : {}),
+  };
 }
 
 /** `GET /worker/v1/hello`: an authenticated request with no effect (009). */
@@ -431,7 +454,9 @@ export type PollResponse =
   /** Say what is really on this host before anything else happens. */
   | { command: "resync" }
   /** Run every native check of `offering` for this image and post what was measured. Without `offering`: Linux ARM64 in a container. */
-  | { command: "check"; imageRef: string; offering?: string };
+  | { command: "check"; imageRef: string; offering?: string }
+  /** Move to the server's version: a version and a checksum, never an address (009 increment B). Sent only to a worker that said it acts on it. */
+  | UpdateInstruction;
 
 export interface ClaimRequest {
   sessionId: string;

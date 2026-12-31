@@ -420,8 +420,8 @@ What each step defends, and what it does not.
 | Increment | Release | Stored-data change |
 | --- | --- | --- |
 | A — setup, repair, removal, local update | 0.8.0 | none |
-| B — update from the dashboard | 0.9.0 (pencilled) | 10 (pencilled) |
-| C — per-host defaults, fleet view | 0.10.0 (pencilled) | 11 (pencilled) |
+| B — update from the dashboard | the release after 0.9.0 (the owner's to number) | **11**, as built (0.9.0 and change 10 went to feature 012) |
+| C — per-host defaults, fleet view | the one after (pencilled) | 12 (pencilled) |
 
 **The numbers moved twice.** When this was first written the base was 0.6.0 with seven stored-data changes and A claimed 0.7.0. Since then `main` reached 0.6.2 (change 8, in 0.6.1), and feature 010 (several repositories) is being built at the same time and takes **0.7.0 and change 9** (owner, second round). Increment A has no stored-data change and is **0.8.0**. B and C are only pencilled: each begins with a task that stops and renumbers if `main`'s version or schema is not what it expects, and whichever feature merges second takes the next number (008 research R9, tasks T074). 008's increment B (the built-in local host) is still unbuilt and renumbers the same way; its change shrinks, because increment C here supplies the dashboard-set maximum, the per-runner limits and the resource report for every host (R8). 008's documents are not edited by this feature; an issue records the renumbering and the overlap (R13).
 

@@ -48,6 +48,7 @@ import {
   retireRegistration,
 } from "./lifecycle";
 import { errorMessage } from "./log";
+import { updateHold } from "./update";
 
 export type GateReason =
   | "worker_update_required"
@@ -60,7 +61,9 @@ export type GateReason =
   /** An engine offering whose gates the host has not measured true, or that it holds itself (013). Nothing is started for it. */
   | "offering_held"
   /** The host no longer reports the offering, or this release cannot launch it. */
-  | "offering_unavailable";
+  | "offering_unavailable"
+  /** The host is held for an update of its worker (009 increment B). The operator's desired state is untouched. */
+  | "updating";
 
 const ARCH_NAME: Record<OfferingArch, string> = { arm64: "ARM64", x64: "x64" };
 
@@ -78,6 +81,7 @@ export const GATE_SENTENCES: Record<GateReason, string> = {
     "The host cannot reach what runs this kind of runner now, so it cannot say what it has of it. Nothing will start for it until it can; its runners are kept as they were last known, and the host's other kinds go on.",
   offering_held: "This kind of runner is held on the host: what must be true before a job is given a machine of its own there has not been measured true. Nothing will start for it until it has.",
   offering_unavailable: "The host does not offer this now. Nothing will start for it.",
+  updating: "Held for an update of this host's worker. Nothing new starts here until it is back; what you asked for is kept.",
 };
 
 /** The sentence for one offering: the check is named by the architecture that offering was measured to have. */
@@ -175,6 +179,7 @@ export function hostGate(host: Host): GateReason | null {
 export function launchGate(core: Core, host: Host, offering: string = primaryOffering(core.db, host.id)): GateReason | null {
   const gate = hostGate(host);
   if (gate) return gate;
+  if (updateHold(core, host.id)) return "updating";
   const state = offeringState(core.db, host.id, offering);
   if (!state || state.known === null || state.reported.withdrawnAt !== null) return "offering_unavailable";
   if (methodUnable(host, offering)) return "method_unable";

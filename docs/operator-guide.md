@@ -72,7 +72,12 @@ service: [Mac](./mac-worker.md#the-short-way-one-command-from-080),
 your password once and gives the worker a user of its own in the `docker` group;
 anyone who can use Docker on a machine can take control of it, so use the machine
 for runners only. To move a host to your server's version later:
-`running-man-worker update` on that machine.
+**Update** on the host in the dashboard ([Hosts](./hosts.md#update-a-hosts-worker-from-the-dashboard);
+the next release), or `running-man-worker update --drain` on that machine. Either way your server
+drains the host for the update and resumes it: idle runners are withdrawn, a job in progress
+finishes first and is never ended, and the host is then served exactly as you had it. Your own
+**Drain** and **Resume** are not used for it. **Cancel the update** on the host's card ends it and
+resumes at once, until the host has been told to switch.
 
 **Set what each runner is given.** A host paired by hand has no CPU or memory
 limit: a job sees every CPU of the engine, and a tool that sizes itself from the
@@ -209,6 +214,17 @@ is active and stop the worker with Ctrl-C. After step 3, click **Start**.
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
+
+Coming to the next release from 0.11.1: **one stored-data change (11)**, which adds two tables
+and two columns and changes no row; a database it has touched is not opened by an earlier
+server, so going back means restoring the copy of the data taken before the upgrade. **Server
+first**, workers whenever: the upgrade itself updates no host, holds none and starts or stops
+nothing. Afterwards each host that is behind says so, and **Update** on its card (or **Update all
+that are behind**) [drains it, updates it and resumes it](./hosts.md#update-a-hosts-worker-from-the-dashboard);
+nothing happens until someone presses it. Every worker older than this release (0.8.0 up to
+0.11.1) does not take that instruction yet: it has to be updated once on its machine first, as
+its card says, and is not drained for that by the server: drain it yourself and resume it
+afterwards. Workers that are not being updated are answered exactly as before.
 
 Coming to 0.11.1 from 0.11.0 (CPU hints): no migration, and server and
 workers in either order. A worker of this release gives a runner **that has a

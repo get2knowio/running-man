@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import HostList from './HostList'
 import { apiFetch } from '../api/client'
-import { capacityView, hostView, offeringView, snapshot } from '../test/fixtures'
+import { capacityView, hostView, offeringView, snapshot, workerView } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import type { OfferingView, Snapshot } from '../../../shared/snapshot'
 
@@ -174,9 +174,14 @@ describe('offerings on a host', () => {
   })
 
   it('an older worker’s one offering is shown as implied, not as reported', () => {
-    show(snapshot({ hosts: [hostView({ os: null, worker: { version: '0.5.0', match: false, supported: true }, offerings: [offeringView({ source: 'implied' })] })] }))
+    show(snapshot({ hosts: [hostView({ os: null, worker: workerView({ version: '0.5.0', match: false, supported: true, relation: 'behind' }), offerings: [offeringView({ source: 'implied' })] })] }))
     expect(screen.getByText('Reported').nextElementSibling).toHaveTextContent('older than 0.6.0')
     expect(card('Build Mac')).toHaveTextContent('macOS (its worker is too old to say)')
-    expect(screen.getByText(/different versions\. Upgrade them together/)).toHaveClass('message-warning')
+    // That the versions differ, which is which, and the way to bring them together are said once, in the host's Worker section.
+    const worker = screen.getByRole('group', { name: 'Worker of Build Mac' })
+    expect(worker).toHaveTextContent('0.5.0behinda different version from this server, which is 0.6.0')
+    expect(worker.querySelector('.chip')).toHaveClass('chip-warning')
+    expect(screen.getByRole('button', { name: 'Update to 0.6.0' })).toBeInTheDocument()
+    expect(screen.queryByText(/Upgrade them together/)).toBeNull()
   })
 })

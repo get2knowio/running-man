@@ -126,7 +126,7 @@ export default function CapacityCard({ host, offering }: { host: HostView; offer
             What you set here is kept for when it is offered again.
           </p>
         )}
-        {capacity.hold && !capacity.hold.kind && !capacity.sentence.includes(capacity.hold.reason) && (
+        {capacity.hold && !capacity.hold.kind && !capacity.hold.update && !capacity.sentence.includes(capacity.hold.reason) && (
           <p className="message message-warning message-flush">{capacity.hold.reason}</p>
         )}
         {capacity.hold?.kind && (

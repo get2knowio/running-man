@@ -69,6 +69,8 @@ export type OwnReason =
   | "pool_off"
   | "draining"
   | "held"
+  /** Drained for an update of the host's worker, or held while it restarts: over by itself when the update is. */
+  | "updating"
   | "all_busy"
   /** The host reports nothing this release can run. */
   | "nothing_offered";

@@ -10,6 +10,7 @@ import PairDialog from './PairDialog'
 import RunnerLines from './RunnerLines'
 import type { Linking } from './TargetList'
 import { useNarrow } from './useNarrow'
+import { UpdateAllButton, UpdateRunBanner } from './UpdateAll'
 
 /**
  * Every host that has registered, in the order they were paired: one row each, and beneath it every runner that
@@ -67,8 +68,9 @@ export default function HostList({ marked, onMark, only }: Linking = {}) {
         <h2 id="hosts-title" className="section-heading">
           {hosts.length === 0 ? 'Nothing has registered yet' : `${count(runners.length, 'runner')} on ${count(hosts.length, 'host')}`}
         </h2>
-        {hosts.length > 0 && pairButton}
+        {hosts.length > 0 && <div className="inline-actions"><UpdateAllButton />{pairButton}</div>}
       </div>
+      {snapshot.updateRun && <UpdateRunBanner run={snapshot.updateRun} />}
       {full && <p id="pair-blocked" className="message message-warning message-flush">This server manages at most {pool.hostCeiling} hosts. Unpair or revoke one to pair another.</p>}
       {hosts.length === 0 && (
         <div className="card">
@@ -118,7 +120,7 @@ export default function HostList({ marked, onMark, only }: Linking = {}) {
                   )
                   if (!narrow || mine.length === 0) return lines
                   // On a phone a host is its one row until its runners are asked for; a host that needs a look shows them.
-                  const look = !host.inContact || host.offerings.some((offering) => offering.capacity?.hold?.kind) || !host.worker.supported || shown.some((runner) => runner.interruption || runner.whatToDo)
+                  const look = !host.inContact || host.offerings.some((offering) => offering.capacity?.hold?.kind) || !host.worker.supported || Boolean(host.worker.update?.look) || shown.some((runner) => runner.interruption || runner.whatToDo)
                   return (
                     <details className="runner-fold" open={look || undefined}>
                       <summary>{count(mine.length, 'runner')}</summary>

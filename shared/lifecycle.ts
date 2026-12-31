@@ -64,6 +64,9 @@ export const REASONS = {
   engine_group_missing: (m: Measured) =>
     `There is no \`docker\` group, or the engine's socket is not its (${said(m, "measured")}). Setup does not change the engine's configuration.`,
   busy: (m: Measured) => `A runner is busy on this host (${said(m, "job", "a job")}). Drain the host first, or wait.`,
+  drain_unsupported: () =>
+    "This server is older and cannot drain a host for an update. Nothing was changed. Without `--drain`, `update --wait` switches when the host holds no runner: drain it in the dashboard first and resume it afterwards.",
+  drain_refused: (m: Measured) => `The server did not take the update: ${said(m, "message")} Nothing was changed.`,
   cannot_sign: (m: Measured) => `macOS will not run the worker and it could not be signed here: ${said(m, "message")}.`,
   engine_denied: (m: Measured) => `The account ${said(m, "name")} cannot use the container engine: ${said(m, "message")}.`,
   engine_remote: (m: Measured) => `The container engine is not on this machine (${said(m, "measured")}). A runner host uses a local engine.`,
@@ -97,6 +100,9 @@ export const REASONS = {
   program_not_writable: (m: Measured) => `The worker cannot replace its own program (${said(m, "path")}, owned by ${said(m, "owner")}).`,
   update_in_progress: (m: Measured) => `An update to ${said(m, "version")} is in progress on this host.`,
   already_current: (m: Measured) => `This host already runs ${said(m, "version")}.`,
+  // Only for an instruction from the server: on the machine, naming a version with `--to` is asking for it.
+  downgrade_refused: (m: Measured) =>
+    `This host runs ${said(m, "running")}, and ${said(m, "version")} is older. An older version is installed only when it is asked for as one.`,
   no_space: (m: Measured) => `Not enough space in ${said(m, "path")} for the new version.`,
   credential_unreadable: () => "The new worker could not read the pairing.",
   refused_by_server: () => "The server did not accept the new worker.",
@@ -150,11 +156,11 @@ export const STEPS: Record<Procedure, readonly StepDefinition[]> = {
     { id: "S14", step: "contact", title: "Contact", by: "worker", refusals: [] },
   ],
   update: [
-    { id: "U1", step: "able", title: "Able to update", by: "worker", refusals: ["layout_not_managed", "service_not_managed", "program_not_writable", "update_in_progress", "already_current"] },
+    { id: "U1", step: "able", title: "Able to update", by: "worker", refusals: ["layout_not_managed", "service_not_managed", "program_not_writable", "update_in_progress", "already_current", "downgrade_refused"] },
     { id: "U2", step: "fetch", title: "Fetch", by: "worker", refusals: [...FETCH, "cpu_too_old", "no_space"] },
     { id: "U3", step: "verify", title: "Checksum", by: "worker", refusals: VERIFY },
     { id: "U4", step: "selftest", title: "Self-test", by: "worker", refusals: ["not_runnable", "wrong_version", "credential_unreadable", "refused_by_server", "server_unreachable"] },
-    { id: "U5", step: "quiesce", title: "No runner held", by: "worker", refusals: ["busy"] },
+    { id: "U5", step: "quiesce", title: "No runner held", by: "worker", refusals: ["busy", "drain_unsupported", "drain_refused"] },
     { id: "U6", step: "switch", title: "Switch", by: "worker", refusals: [] },
     { id: "U7", step: "restart", title: "Restart", by: "worker", refusals: [] },
     { id: "U8", step: "confirm", title: "Confirm", by: "worker", refusals: [] },

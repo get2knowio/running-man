@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import HostList from './HostList'
 import { apiFetch } from '../api/client'
-import { capacityView, hostView, linuxHost, runnerView, snapshot } from '../test/fixtures'
+import { capacityView, hostView, linuxHost, runnerView, snapshot, workerView } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import type { Snapshot } from '../../../shared/snapshot'
 
@@ -55,7 +55,7 @@ describe('what each runner is given', () => {
   const GIB = 1024 ** 3
   const row = (name = 'Build Mac') => within(card(name)).getByText('Per runner').nextElementSibling!
   /** A host whose worker is of the given version, as the server shows it. */
-  const worker = (version: string) => ({ workerVersion: version, worker: { version, match: false, supported: true } })
+  const worker = (version: string) => ({ workerVersion: version, worker: workerView({ version, match: false, supported: true, relation: 'behind' }) })
 
   describe("the runner image's user, next to the hardening (#76)", () => {
     const check = (imageUser: string | null) => ({ pass: true, imageRef: 'ghcr.io/actions/actions-runner:latest', imageId: 'sha256:abc', imageUser, at: 1, reasons: [], stale: false })
@@ -394,7 +394,7 @@ describe('HostCard revocation and checks', () => {
     show(snapshot({
       hosts: [
         hostView({
-          worker: { version: '0.3.0', match: false, supported: false },
+          worker: workerView({ version: '0.3.0', match: false, supported: false, relation: 'behind' }),
           lastCheck: { pass: false, imageRef: 'img:1', imageId: null, imageUser: null, at: 1, reasons: ['The image is not ARM64.'], stale: true },
         }),
         linuxHost(),
