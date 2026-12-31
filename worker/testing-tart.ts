@@ -15,7 +15,7 @@ import type { MethodContext } from "./method";
 import { PLATFORMS } from "./platform";
 import type { Listen } from "./methods/probe-listener";
 import { DF, DISK_ENDS, SH, SHASUM, STAT, SYSCTL, TAIL, TEST, writeMacosConfig, type MacosConfig } from "./methods/tart-config";
-import { CONTROL_FLAGS, RUN_FLAGS, type TartOptions } from "./methods/tart-vm";
+import { CONTROL_FLAGS, RUN_FLAGS, type TartOptions, type TartTimer } from "./methods/tart-vm";
 import { JOB, LAUNCHER, MEASURE, PROBE } from "./methods/tart-scripts";
 import { DEFAULT_RUNNER_LIMITS } from "../shared/resources";
 import { FAKE_UUID, FakeMac } from "./testing";
@@ -431,6 +431,42 @@ export function tartContext(mac: FakeTartMac, home = mkdtempSync(join(tmpdir(), 
     hostId: "host_test",
     offeringMax: async () => state.max,
   };
+  /**
+   * The bounds of the `tart` calls under way: none runs out by the machine's clock. A call the stand-in answers
+   * takes its bound back at once; one that never returns keeps it until the test lets it run out (`runOut`).
+   */
+  const bounds: Array<{ ms: number; over: boolean; fire: () => void }> = [];
+  const ranOut: number[] = [];
+  const timer: TartTimer = (ms, fire) => {
+    const bound = { ms, over: false, fire };
+    bounds.push(bound);
+    return () => void (bound.over = true);
+  };
+  /**
+   * Goes on with `doing` until it has ended, and lets every call that never returns run out of its bound: a bound
+   * that is still held after a whole turn of the event loop is one of a call the stand-in will not answer. No
+   * time passes. What it answers, and `ranOut` has each bound that ran out, in order, in milliseconds.
+   */
+  const runOut = async <T>(doing: Promise<T>): Promise<T> => {
+    let ended = false;
+    const settled = doing.then(
+      (value) => ((ended = true), { value }),
+      (error: unknown) => ((ended = true), { error })
+    );
+    while (!ended) {
+      const held = bounds.filter((bound) => !bound.over);
+      await turn();
+      for (const bound of held) {
+        if (bound.over || ended) continue;
+        bound.over = true;
+        ranOut.push(bound.ms);
+        bound.fire();
+      }
+    }
+    const outcome = await settled;
+    if ("error" in outcome) throw outcome.error;
+    return outcome.value;
+  };
   /** Waiting moves the clock and nothing else: no test sleeps. */
   const sleep = async (ms: number) => {
     state.waits += 1;
@@ -439,7 +475,7 @@ export function tartContext(mac: FakeTartMac, home = mkdtempSync(join(tmpdir(), 
     // Gives way to whatever else is under way, as a real wait would; no time passes.
     await turn();
   };
-  return { context, home, logs, stop, state, options: { ...mac.options(), sleep, word: (() => { let n = 0; return () => createHash("md5").update(`word-${n++}`).digest("hex"); })() } satisfies TartOptions };
+  return { context, home, logs, stop, state, ranOut, runOut, options: { ...mac.options(), sleep, timer, word: (() => { let n = 0; return () => createHash("md5").update(`word-${n++}`).digest("hex"); })() } satisfies TartOptions };
 }
 
 export { FAKE_UUID };

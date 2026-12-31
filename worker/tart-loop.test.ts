@@ -353,6 +353,10 @@ describe("nothing is claimed for a guest that did not come up", () => {
     await w.guestUp(1);
     expect(mac.running().filter((name) => name.startsWith("running-man-rnr_"))).toHaveLength(1);
     expect(w.events.filter((event) => event.body.type === "declined").map((event) => event.body.detail)).toContain("the Mac is running as many virtual machines as it can (2)");
+    // Declined where its place is decided, whenever the two starts arrive: never by a clone that was made, started
+    // and found to be one too many ("could not be made ready: …").
+    expect(w.events.filter((event) => event.body.type === "declined" && event.body.detail !== "the Mac is running as many virtual machines as it can (2)").map((event) => event.body.detail)).toEqual([]);
+    expect(mac.argvs().filter((line) => line.startsWith(`${TART} clone ${IMAGE} running-man-rnr_`))).toHaveLength(1);
     expect(h.github.jitCalls).toHaveLength(1);
     // The owner's machine was never touched.
     expect(mac.argvs().some((line) => line.includes("the-owners-own-vm") && !line.includes(" get "))).toBe(false);
