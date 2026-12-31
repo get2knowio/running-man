@@ -9,7 +9,7 @@ import { EXIT, main } from "./main";
 import { launchGate } from "../src/core/reconcile";
 import { loadLastContact, loadLastIsolation, loadState } from "./state";
 import { resourcesPath } from "./resources";
-import { FakeMac, until } from "./testing";
+import { FakeMac, heldTimer, until } from "./testing";
 
 /** Until the worker has reconciled and passed the preflight, nothing may be started. */
 const reconciled = (h: Harness) =>
@@ -310,19 +310,28 @@ describe("run", () => {
     const c = cli(h);
     await main(["pair"], withCode(c.io, await pairingToken(h)));
     let polls = 0;
+    // Each wait is recorded with the requests made when it was asked for, and ends when the test ends it
+    // (issue #131): no real time is waited for.
+    const held = heldTimer(() => polls);
     c.io.delayMs = 1000;
+    c.io.timer = held.timer;
+    c.io.random = () => 0.5;
     c.io.fetch = async () => {
-      // A hot loop would never let the timer below fire.
-      if (++polls > 50) c.stop.abort();
+      polls += 1;
       return new Response("<html>Sign in</html>");
     };
     const done = main(["run"], c.io);
-    // From the first answer on: how long the worker takes to get that far is not what is measured.
-    await until(() => polls === 1);
-    await Bun.sleep(50);
+    for (let round = 1; round <= 6; round++) {
+      await until(() => held.waits.length === round);
+      // One request, then a wait; and while the wait is open, no other.
+      expect(polls).toBe(round);
+      if (round < 6) held.fire();
+    }
+    expect(held.waits.map((wait) => wait.ms)).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000]);
+    expect(held.waits.map((wait) => wait.note)).toEqual([1, 2, 3, 4, 5, 6]);
     c.stop.abort();
     expect(await done).toBe(EXIT.ok);
-    expect(polls).toBe(1);
+    expect(polls).toBe(6);
     expect(c.output()).toContain("Cannot reach the server");
   });
 

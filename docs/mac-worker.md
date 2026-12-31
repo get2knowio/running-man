@@ -311,7 +311,8 @@ running-man-worker resources --cpu-hints off          # see "Jobs that count CPU
   and `4-7`.
 - `--memory <size>`: `8g`, `512m`, at least `6m`. Each runner is started with
   `--memory` and an equal `--memory-swap`, so it has no swap on top. A job that
-  needs more is killed by the kernel inside its own container.
+  needs more is killed by the kernel inside its own container. The job is not
+  told the limit: [jobs that size themselves from memory](./operator-guide.md#jobs-that-size-themselves-from-memory).
 - `--pids <n>`: from 64 to 4194304. It cannot be turned off.
 
 Each value can be set by itself; the others stay as they were.
@@ -537,7 +538,9 @@ own with an engine inside (Docker's `sbx`). It is off until you turn it on with
 (`running-man-worker limit --offering linux/arm64/sbx-sandbox <n>`), and is held while SSH agent
 forwarding is on in `sbx`, among other checks. Docker's terms apply to it: accepted for now; not
 for commercial or multi-tenant use until re-read. It has not been validated live. Read
-[engine-runners.md](./engine-runners.md) before turning it on.
+[engine-runners.md](./engine-runners.md) before turning it on. Which kind a job that builds
+container images needs, on a Mac and on a Linux host:
+[the table in the operator guide](./operator-guide.md#jobs-that-need-a-container-engine).
 
 ## Replacing an existing self-hosted runner: reuse its label
 
@@ -600,6 +603,23 @@ restarted after a crash, and records the directory `docker` was found in, so
 install it again if that moves. If it cannot do anything (not paired, or the
 credential is refused) it stops and `service status` says why. The log is
 `~/Library/Logs/running-man/worker.log`. It does not keep the Mac awake.
+
+### Keep a serving Mac awake
+
+**What sleep does to a job is unmeasured.** No sleep test was run for macOS guests
+or for engine runners, and by the owner's choice (2026-12-31) none will be. For
+container runners, what Running Man does after a wake is described in
+[recovery](./recovery.md) — a job that slept too long is shown as interrupted
+and is never run again — and that too has not been observed on a real Mac. So
+do not rely on a job coming through a sleep: **keep a Mac awake while it
+serves.**
+
+Running Man does not change the Mac's sleep or power settings and holds no
+sleep assertion. Keeping it awake is yours to do, with the Mac's own means: its
+energy settings, or `caffeinate -is` in a terminal for as long as it should
+serve ([operator guide](./operator-guide.md#7-sleep-and-what-it-does-to-a-job)).
+Neither needs administrator rights, and nothing here asks you to turn off or
+weaken a protection of macOS.
 
 ### macOS asks whether the worker may use the local network
 

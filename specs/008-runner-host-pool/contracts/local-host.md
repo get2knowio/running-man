@@ -4,6 +4,8 @@ What a deployment must provide for the dashboard to offer the local host, what e
 
 **Depends on three owner decisions that are not yet taken** (spec, "Open decisions for the owner"). Nothing in this contract is built before they are.
 
+> **Retired by the owner on 2026-12-31 (#147).** The decisions are taken: jobs never run on the machine that holds the GitHub credentials, and workers are always separate paired hosts. Nothing in this contract is built or will be; it is kept as the record of the design.
+
 ## 1. The three parts
 
 | Service | Image | Privilege | Mounts | Holds | Network |

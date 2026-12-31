@@ -2,7 +2,7 @@
 
 This is the reference installation: the Running Man container behind
 [Caddy](https://caddyserver.com/), on any Linux host, `amd64` or `arm64`. It
-needs nothing else. The server never gets access to a container engine.
+needs nothing else. The server never gets access to a container engine or a hypervisor.
 
 ## Prerequisites
 

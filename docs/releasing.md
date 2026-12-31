@@ -84,10 +84,32 @@ have **Write** (it has, when the workflow created the package) so that later rel
 It is needed once. Until it is done, a host asked to check the image is held, and its card says
 that the registry refused the pull (`denied`).
 
-To change which Actions runner the image holds, change the `FROM` line of
-`runner-image/Dockerfile`, version and digest together, in a pull request; the digest is that of
-the image index (`docker buildx imagetools inspect ghcr.io/actions/actions-runner:<x.y.z>`). The
-checks build that image and run it before anything is merged.
+### Keeping the Actions runner current
+
+GitHub stops dispatching jobs to a runner version some weeks after a newer one is out (63 days on
+GitHub.com, by its documentation; [what an operator sees and how to check](./runner-image.md#the-actions-runner-inside-it)).
+So the runner in the image has to follow GitHub's, and a release has to go out with it.
+
+Each week Dependabot (`.github/dependabot.yml`) looks at the `FROM` line of
+`runner-image/Dockerfile` and, when GitHub has published a newer runner image, opens a pull
+request that changes the version and the digest together. That pull request is not complete as
+Dependabot opens it, on purpose — a person finishes it:
+
+1. `docs/runner-image.md` names the runner's version, and a test holds it to the Dockerfile's:
+   change it there (and re-measure the image's sizes if the base changed much).
+2. The checks build the image on the new base and run `runner-image/test.sh` and the worker's own
+   `check` against it. They must pass before it is merged.
+3. Merge, then release: nothing reaches a host until a release publishes the image and its server
+   is upgraded. **Before each release**, look at the open Dependabot pull request, if there is one,
+   and take it first.
+
+By hand it is the same change: the `FROM` line, version and digest together; the digest is that of
+the image index (`docker buildx imagetools inspect ghcr.io/actions/actions-runner:<x.y.z>`).
+
+Whether Dependabot really opens that pull request in this repository has not been seen yet: the
+configuration was added without a newer runner being out. If a week after a new
+[`actions/runner` release](https://github.com/actions/runner/releases) there is none, make the
+change by hand and look at the repository's **Insights → Dependency graph → Dependabot** log.
 
 ### If a run fails
 
@@ -181,6 +203,31 @@ that 0.6.1 migrated). For every release after 0.7.0 it means that a migration,
 however small, ends going back in place: the upgrade notes of such a release
 must tell the operator to copy `DATA_DIR` first, and must not promise that the
 previous release can still open the database.
+
+## A release that fixes a vulnerability in the worker: the version floor
+
+A release can set a **version floor** for worker updates: the lowest worker version a host may be
+moved to, or rolled back to by hand. It is one constant, `UPDATE_FLOOR` in `shared/release.ts`,
+and `null` while no release has set one.
+
+To set it, in the pull request of the release that carries the fix:
+
+1. Set `UPDATE_FLOOR` to **that release's own version** (`"0.13.2"`, say). Never higher: a floor
+   above the release that sets it would refuse the release itself, and a test fails on it
+   (`worker/lifecycle/update.test.ts`, "this release sets none, and a floor is never above the release that sets it").
+2. Leave it there in every later release. Raise it only for another such fix; never lower it.
+3. Say in the release notes that the floor was set, and why.
+
+What then refuses, each naming the floor: a worker of that release or later refuses `update --to`
+and a dashboard instruction below it, and `update rollback` below it; the server of that release
+states the floor to workers in `hello`, so a worker with this feature that is older than the fix
+refuses `update --to` below it too; and a server does not ask a host to go below the floor that
+host's worker reports. The floor is a constant and not a line of `SHA256SUMS` because a worker
+from before this refuses a checksum file with a line it does not know.
+
+What it does not do: a worker from before the floor existed (0.12.0 and older) knows none; and a
+new version that fails to start is still put back to the version before by itself
+([Linux guide](./linux-worker.md#update)).
 
 ## Moving to release-please later
 

@@ -114,7 +114,29 @@ the service switches when the host holds none, and the server serves the host ag
 command itself changes nothing on the machine and gives up no runner on its own authority; the
 update shows on the host's card, where it can be cancelled. `--drain --wait` stays until it has
 ended and says what it waits for. It works for your server's own version only (leave `--to` out),
-and it needs a server that can do it: an older server is said to be that, and nothing is changed.
+and it needs a server that can do it: the command asks the server first, before it fetches
+anything, and an older server is said to be that, with nothing fetched and nothing changed.
+
+| You type | What happens |
+| --- | --- |
+| `update` | To your server's version, checked against the release and your server's checksum. Refuses while the host holds a runner |
+| `update --wait` | The same, and waits until the host holds no runner |
+| `update --drain` | The same version; your server drains the host, the service switches, your server resumes it |
+| `update --drain --wait` | The same, and stays until it has ended |
+| `update --to <x.y.z> [--sha256 <hex>]` | A version you name. Refused when it is below the version floor (below) |
+| `update --from <directory>` | Takes the worker and `SHA256SUMS` from a directory you carried to the host, for a host that cannot reach the release. Checked the same way |
+| `update --drain --from <directory>` | **Refused, and nothing is changed.** With `--drain` the running service fetches the version from the release itself, so the carried files would be verified and thrown away, and the service's own fetch fails on exactly such a host. Instead: **Drain** the host in the dashboard, run `update --from <directory> --wait`, and **Resume** it afterwards |
+| `update rollback` | Back to the version before, while the new one is not yet confirmed. Refused when that version is below the version floor |
+
+**A version floor.** A release that fixes a vulnerability in the worker can set a floor: the lowest
+version a host may be moved to. A worker refuses `update --to` a version below the floor of its
+own release, and below the one your server's release states (it asks your server, where the host
+is paired); it refuses an instruction from the dashboard to go below it; and `update rollback`
+refuses to go back below it and says to update forward instead. Each refusal names the floor. No
+release has set one so far. One thing a floor does not stop: a new version that does not start, or
+does not reach your server, is still put back **by itself** to the version before, whatever that
+version is. A host that does not serve is not better than one that serves on the older version,
+and `update status` and the host's card say that it happened.
 
 **From the dashboard** (from 0.12.0): the same update, begun with the **Update** button
 on the host instead of on the machine: [Hosts](./hosts.md#update-a-hosts-worker-from-the-dashboard).
@@ -148,7 +170,11 @@ with the typed confirmation ends it.
 ## Limits
 
 - **A remote Linux machine needs this worker installed on it.** The server never
-  talks to a container engine.
+  talks to a container engine or a hypervisor.
+- **No job that builds container images, yet.** A runner here is a container
+  with no engine socket and no privileged mode, by design; `docker build` in a
+  job has nothing to talk to. No Linux host offers an engine kind today:
+  [which kind such a job needs](./operator-guide.md#jobs-that-need-a-container-engine).
 - **One worker per machine, many machines.** A machine is identified by
   `/etc/machine-id`, which never leaves it (only a hash does). A machine that is
   already paired is refused. Two machines cloned from one image share a machine
@@ -389,6 +415,10 @@ What differs from a Mac:
 - The container is started for the platform this machine measured,
   `linux/amd64` or `linux/arm64`.
 
+A memory limit is enforced by the kernel and is not told to the job; a tool
+that reads the machine's total memory plans for more than its runner may use:
+[jobs that size themselves from memory](./operator-guide.md#jobs-that-size-themselves-from-memory).
+
 A start the limits do not allow is declined before GitHub is asked for a
 registration, and the dashboard shows why on this host's offering
 (`runner_limits: …`). Everything else — what is refused and when, how slots are
@@ -426,6 +456,40 @@ CPU, has no AVX2: use the [baseline build](#1-get-the-worker).
 
 **The service says the machine is not paired.** It was paired as another user:
 [pair as the user the worker runs as](#3-pair).
+
+**`The service gave up` in `status` or `service status`.** On a managed host the
+worker's program could not be started, again and again: `systemd` started it
+every 5 seconds, and after 20 starts within 10 minutes it stops trying
+(`start-limit-hit`), so that a program that cannot start is not started for ever.
+While it is still trying, the same two commands say `The service keeps failing`
+with how often it was started again. In both cases:
+
+1. `sudo running-man-worker service logs` shows what each start said. The usual
+   causes are a program that was damaged or removed under `/opt/running-man`, a
+   disk that is full, and a CPU without AVX2 (`Illegal instruction`, above).
+2. Put that right. If it is the program, run the setup command again: it repairs
+   what is missing and keeps the pairing.
+3. `sudo running-man-worker service start`. It clears the failed state first; a
+   plain `systemctl start` is refused with "Start request repeated too quickly"
+   until `sudo systemctl reset-failed running-man-worker` was run.
+
+A host whose service gave up is shown on the dashboard as a host that lost
+contact; nothing on the server has to be changed for it to come back. A unit
+installed by 0.12.0 or earlier has no such bound, and keeps starting the program
+every 5 seconds: `sudo running-man-worker service install` (or the setup
+command) writes the new unit, and restarts the service once to use it, so do it
+while the host holds no job.
+
+**The worker under the service does not find `docker`, and in your shell it
+does.** The managed unit names the `PATH` the service has:
+`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, and after them
+the directory in which `docker` was found when the service was installed, where
+that is none of these (`/snap/bin`, say). Your shell may have more. See what the
+unit has with `systemctl show running-man-worker -p Environment`. If `docker`
+was installed or moved after the setup, run `sudo running-man-worker service
+install` from a shell that finds it: the unit is written again with that
+directory. (Under `sudo` the `PATH` is the one `sudo` is configured to give,
+`secure_path`; a directory that is not in it is not found there either.)
 
 ## Commands
 

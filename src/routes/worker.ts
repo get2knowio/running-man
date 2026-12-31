@@ -19,12 +19,12 @@ import { recordActivityReport } from "../core/activity";
 import { claimLaunch } from "../core/claim";
 import { leave } from "../core/leave";
 import { readManifest, workerChecksums } from "../core/setup-command";
-import { listUsable, parseLeaveRequest, type HelloResponse } from "../../shared/protocol";
+import { HELLO_SUPPORTS, listUsable, parseLeaveRequest, type HelloResponse } from "../../shared/protocol";
 import { VERSION } from "../../shared/version";
 import { AppError, securityEvent, type Core } from "../core/context";
 import { errorMessage } from "../core/log";
 import { nextCommand } from "../core/dispatch";
-import { applyUpdateEvent, noteWorkerVersion, requestFromHost, statusForHost, updateCommand } from "../core/update";
+import { applyUpdateEvent, noteWorkerVersion, requestFromHost, serverFloor, statusForHost, updateCommand } from "../core/update";
 import { getInstall, setInstall } from "../db/updates";
 import { LOCAL_UPDATE_ID, parseUpdateEvent, UPDATE_ID } from "../../shared/update";
 import { applyWorkerReport } from "../core/lifecycle";
@@ -382,7 +382,18 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
   router.get("/hello", authenticated, (c) => {
     const host = getHost(core.db, c.get("host").id)!;
     const checksums = workerChecksums(readManifest(core.config.releaseManifest));
-    const hello: HelloResponse = { serverVersion: VERSION, hostId: host.id, name: host.name, deploymentLabel: host.deploymentLabel, ...(checksums ? { checksums } : {}), runnerImage: getSettings(core.db).runnerImage };
+    const floor = serverFloor(core);
+    const hello: HelloResponse = {
+      serverVersion: VERSION,
+      hostId: host.id,
+      name: host.name,
+      deploymentLabel: host.deploymentLabel,
+      ...(checksums ? { checksums } : {}),
+      // What a worker may ask of this server, said before it asks: `update --drain` decides on this, not on how a missing route answers.
+      supports: [...HELLO_SUPPORTS],
+      ...(floor ? { updateFloor: floor } : {}),
+      runnerImage: getSettings(core.db).runnerImage,
+    };
     return c.json(hello);
   });
 

@@ -4,6 +4,7 @@
  * never named by the server (FR-102).
  */
 import type { ReasonCode } from "./lifecycle";
+import { compareVersions } from "./version";
 
 export const DEFAULT_RELEASE_BASE = "https://github.com/get2knowio/running-man/releases/download";
 export const SUMS_FILE = "SHA256SUMS";
@@ -21,6 +22,27 @@ export const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
 export const isReleaseVersion = (value: unknown): value is string => typeof value === "string" && VERSION_PATTERN.test(value);
 export const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 export const isSha256 = (value: unknown): value is string => typeof value === "string" && SHA256_PATTERN.test(value);
+
+/**
+ * The version floor for worker updates (specs/009-host-setup/research.md R13 item 9): the lowest worker version
+ * this release lets a host be moved to, or rolled back to by hand. Null: this release sets none.
+ *
+ * A constant of the release, set in the release that fixes a vulnerability in the worker to that release's own
+ * version, and left there by every later release until one raises it (docs/releasing.md). It is never above the
+ * release's own version. It is not read from the checksum file: a worker from before this would refuse a
+ * checksum file with a line it does not know.
+ */
+export const UPDATE_FLOOR: string | null = null;
+
+/** The highest of the floors given: each side refuses by every floor it knows. Anything that is not a version is no floor. */
+export function highestFloor(...floors: Array<string | null | undefined>): string | null {
+  let highest: string | null = null;
+  for (const floor of floors) if (isReleaseVersion(floor) && (highest === null || compareVersions(floor, highest) === 1)) highest = floor;
+  return highest;
+}
+
+/** Whether a version is below a floor. No floor, or something that is not a version: not below. */
+export const belowFloor = (version: string, floor: string | null | undefined): floor is string => isReleaseVersion(floor) && compareVersions(version, floor) === -1;
 
 /** What the baseline build needs of an x86-64 processor, and what the other build needs besides. */
 export const BASELINE_FLAGS = ["sse4_2", "popcnt"] as const;

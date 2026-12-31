@@ -8,7 +8,7 @@
 
 - [x] T001 A-01 The Mac, and Tart installed — reported
 - [x] T002 A-02 The installed version and the licence shipped with it — reported
-- [ ] T003 A-03 The licence answers (**blocking**) — Tart's: reported fine. **Open: the licences of what the base image contains — the owner's**
+- [ ] T003 A-03 The licence answers (**blocking**) — Tart's: reported fine. **Open: the licences of what the base image contains — the owner's** — **Reconciled 2026-12-31:** the owner's answer: the licences of what the base image contains are "already read and accepted" by the owner (the owner's statement, not verified by us); the enable command still asks on the Mac. Unticked until the record (A-03, second half) and the guide carry it: #156
 - [x] T004 A-04 Apple's sentence, and the measured number of guests — reported: two; the purposes as in FR-027
 - [x] T005 A-05 The image pulled: time, disk, its settings — reported, for `macos-tahoe-base`
 - [x] T006 A-06 A guest measured from inside — reported (Xcode not measured; out of scope)
@@ -16,7 +16,7 @@
 - [x] T008 A-08 Disk per guest; clean teardown; nothing of the owner's pruned — reported
 - [x] T009 A-09 Memory of an idle and a working guest — reported
 - [x] T010 A-10 Delivery by standard input: intact, and in no log — reported
-- [ ] T011 A-11 Sleep — **not measured**: the owner does not want the Mac put to sleep. Stays unproven; the documentation says so
+- [x] T011 A-11 Sleep — **not measured**: the owner does not want the Mac put to sleep. Stays unproven; the documentation says so — **Reconciled 2026-12-31:** closed as **not applicable by the owner's choice** — no sleep test will be run; nothing was measured and nothing is claimed. The guides say: sleep behaviour is unmeasured, keep a serving Mac awake (#157)
 - [x] T012 A-12 What a guest can reach, on each network option — reported
 - [x] T013 A-13 A guest across the end of the process that started it — reported
 - [x] T014 A-14 Clean up — reported
@@ -55,18 +55,18 @@ Files: `shared/offerings.ts`, `shared/macos.ts`, `src/core/offerings.ts`, `worke
 - [x] T032 `run({ jitConfig })`: `tart exec -i <vm> /bin/bash -c LAUNCHER` with the configuration on standard input; `started` → returns; `failed`, nothing, or a non-zero status → a failed start with that word. The leak test: the value appears in exactly one place — the standard input of one call — and in no argument list, environment, log line, event, ledger, file or evidence — **built, with the leak test also for a failing `tart` and a launcher that prints `failed`**
 - [x] T033 `wait` and `list`: a runner has ended when its guest is no longer running in `tart list`; the exit is reported as unknown, always. `job()`: `tart exec <vm> /usr/bin/pgrep -f bin/Runner.Worker` → 0 running, 1 none, anything else (2: the guest is stopped or gone) unknown, and unknown declines a retire. Tests for each, and that no code path reads an exit status as an outcome — **built**
 - [x] T034 `remove`, `removeInstance`, `sweep`, `leftovers`: stop and delete; a guest with no claimed runner is removed at reconciliation; the owner's guests are reported as unrecognised and never touched — **built**
-- [ ] T035 The exact-argument-list test and the deny-list of `contracts/worker-cli.md` §2, over every call the method can make — **partly**: the exact argument lists are asserted test by test; there is no single deny-list test over every call. Open
+- [ ] T035 The exact-argument-list test and the deny-list of `contracts/worker-cli.md` §2, over every call the method can make — **partly**: the exact argument lists are asserted test by test; there is no single deny-list test over every call. Open — **Reconciled 2026-12-31:** not built: #201
 - [x] T036 Register in `worker/methods/index.ts`. The real loop with this method (recorded commands) and the container method together, as `worker/two-offerings.test.ts` does with the stand-in: both started; the machine's maximum across both; the engine stopped → macOS goes on (`unable: ["docker-container"]`); `tart` failing → Linux goes on; a worker restart adopts a running guest by name (`running-man-<runner id>`) and waits for it, deletes a stopped one and reports its end; no second registration — **built: registered only in the Apple Silicon build (`worker/build.test.ts` checks all four targets); `worker/tart-loop.test.ts`**
-- [ ] T037 [P] `protocol/host-lifecycle/` vectors for the offering's report, its facts and its declines — **not done**: no vector was added for the offering. Open
+- [ ] T037 [P] `protocol/host-lifecycle/` vectors for the offering's report, its facts and its declines — **not done**: no vector was added for the offering. Open — **Reconciled 2026-12-31:** not built: #201
 - [x] T038 [P] Frontend: the offering's card with the measured macOS and runner versions; no new component — **built: the hold with its command, the measured lines and the permitted-use note on the kind's row (`OfferingRow.tsx`)**
 
 ## Increment C — The owner's commands, documents, workflows
 
-- [ ] T040 `limit --offering <key>`, `macos image`, `check --probe`, `check --macos-image`; CLI tests — **partly**: `limit --offering` built; `macos status --probe` stands in for `check --probe`; `macos image` and `check --macos-image` are not built (`macos enable --image` pins the image). Open
+- [ ] T040 `limit --offering <key>`, `macos image`, `check --probe`, `check --macos-image`; CLI tests — **partly**: `limit --offering` built; `macos status --probe` stands in for `check --probe`; `macos image` and `check --macos-image` are not built (`macos enable --image` pins the image). Open — **Reconciled 2026-12-31:** `macos image` and `check --macos-image` are not built: #200
 - [x] T041 [P] `docs/macos-jobs.md`: what the offering is for (FR-027, in the owner's reported words); what the owner installs and accepts (Tart; Softnet's setuid program and the DHCP lease — [plan.md](./plan.md)); the image, `--concurrency`, DNS in the image, its update routine; disk and memory with the worked example; labels and `macos-latest`; a Mac with both kinds; sleep unproven; what is not covered (Xcode, signing, caches) — **built**
-- [ ] T042 [P] `docs/proof-workflow/running-man-macos.yml` and `running-man-macos-isolation.yml` (the second tries the Mac by gateway and by address, and a device on its network, and must fail to reach each) — **not done**. Open
+- [ ] T042 [P] `docs/proof-workflow/running-man-macos.yml` and `running-man-macos-isolation.yml` (the second tries the Mac by gateway and by address, and a device on its network, and must fail to reach each) — **not done**. Open — **Reconciled 2026-12-31:** not built: #202
 - [x] T043 `docs/hosts.md`, `docs/mac-worker.md`, `docs/capacity.md` updated; docs test green — **built**
-- [ ] T044 File the issues of [research R14](./research.md) — **not filed** (no GitHub writes in this increment); the list is in the increment's report
+- [x] T044 File the issues of [research R14](./research.md) — **not filed** (no GitHub writes in this increment); the list is in the increment's report — **Reconciled 2026-12-31:** filed: a cache between jobs #198; per-offering "Last check" #185; Xcode and an owner-built image as documented paths #205; sleep #157 (not applicable by the owner's choice); the Rust worker's port #152 (parked)
 
 ## Increment C — Onto main with the engine kind (013), and the lessons of its two security reviews (2026-12-30)
 
@@ -92,11 +92,11 @@ As built; [contracts/worker-cli.md §6](./contracts/worker-cli.md) says where ea
 - [x] T049h What a test stands for (image, Tart's version, the softnet program, paths, flags); cleared on wake and when the clocks disagree; the fingerprint also covers the first and last MiB of the disk
 - [x] T049i The ledger: a lock file across processes; a name is recorded only after a listing showed no machine of it; the ceiling of 2 as one shared constant the server applies too; `MACOS_KEYS` cannot outgrow a report
 - [x] T049j A test for each control the review found unguarded; bounded waits in the method's tests; a stricter stand-in
-- [ ] T049k The reviewer's live questions, rows T-70 to T-89 of [the checklist](./evidence/acceptance-tart-mac.md): all pending
+- [ ] T049k The reviewer's live questions, rows T-70 to T-89 of [the checklist](./evidence/acceptance-tart-mac.md): all pending — **Reconciled 2026-12-31:** live validation: #133
 
 ## Increment D — Live acceptance and polish
 
-- [ ] T050 [quickstart.md](./quickstart.md) section C, C-01 to C-17, with redacted evidence saved and [evidence/README.md](./evidence/README.md) filled
-- [ ] T051 Revisit the constants against what the acceptance measured (90 s ready bound, 4 GB reserve, 20 GB disk per guest), with a test for each
-- [ ] T052 `bun scripts/scan-evidence.ts specs/*/evidence` clean
-- [ ] T053 Release note: first paragraph says what a Mac with both kinds changes for a workflow that names only the host's label
+- [ ] T050 [quickstart.md](./quickstart.md) section C, C-01 to C-17, with redacted evidence saved and [evidence/README.md](./evidence/README.md) filled — **Reconciled 2026-12-31:** live validation: #133
+- [ ] T051 Revisit the constants against what the acceptance measured (90 s ready bound, 4 GB reserve, 20 GB disk per guest), with a test for each — **Reconciled 2026-12-31:** #204
+- [ ] T052 `bun scripts/scan-evidence.ts specs/*/evidence` clean — **Reconciled 2026-12-31:** with the live run: #133
+- [ ] T053 Release note: first paragraph says what a Mac with both kinds changes for a workflow that names only the host's label — **Reconciled 2026-12-31:** with the live run: #133

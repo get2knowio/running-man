@@ -274,9 +274,9 @@ The image's own defaults (T-11: a known password, SSH on) are reachable from the
 - A cache between jobs (R12).
 - Per-offering "Last check" on the host card (already deferred by issue #59).
 - Xcode in the image as a documented path, for an operator who needs it (out of scope by the owner's decision).
-- What sleep does to a guest, measured (A-11 was not).
+- What sleep does to a guest, measured (A-11 was not). *Owner, 2026-12-31: not applicable by the owner's choice — no sleep test will be run (#157).*
 - An image the owner builds (option (c)) as a documented path.
-- The Rust worker's port of the method (R3).
+- The Rust worker's port of the method (R3). *Owner, 2026-12-31: the Rust worker app is parked (#152).*
 
 ## R15 — What the evaluation reported, and what stays unproven
 
@@ -286,10 +286,12 @@ The record is [evidence/tart-evaluation.md](./evidence/tart-evaluation.md); ever
 
 **Still unproven**, in the order it matters:
 
-1. The licences of what the base image contains — **open, the owner's to answer** (A-03, second half).
+1. The licences of what the base image contains — **open, the owner's to answer** (A-03, second half). *Owner, 2026-12-31: "already read and accepted" — the owner's statement, not verified by us; the enable command still asks on the Mac (#156).*
 2. The own-session start made by the **real worker** (its runtime's detached start under launchd), as opposed to the evaluation's own means — C-16.
 3. The Softnet block proved by data through the worker's own probe (a word that must not arrive) — designed (R11), first run at C-01.
-4. Sleep — **not measured** (A-11); see R13.
+4. Sleep — **not measured** (A-11); see R13. *Not applicable by the owner's choice (2026-12-31): it stays unmeasured (#157).*
 5. A real job through the worker itself, and everything else of section C.
 
 Xcode is no longer on this list: it is out of scope.
+
+**Owner, 2026-12-31** (#156): the two starts of the **test** guest without the host block, as the control that shows the probe can see an arrival, are accepted. They still happen only after the own-use acknowledgement that the enable command asks for on the Mac, and a job's guest is never started that way.

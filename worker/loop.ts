@@ -95,6 +95,8 @@ export interface LoopDeps {
   /** How often to look for a sleep; tests make this short. */
   wakeEveryMs?: number;
   random?: () => number;
+  /** How the loop waits. The real timer where a caller says nothing; a test gives one it fires itself (issue #131). */
+  timer?: LoopTimer;
   /**
    * The launch methods of this worker, in the order what they offer is said. `METHODS` where a caller
    * says nothing; a test adds a stand-in of its own beside it.
@@ -109,6 +111,17 @@ export interface LoopDeps {
   /** What the machine measured of itself (012): sent with every poll, and marked as taken when the server answers. */
   activity?: Pick<ActivitySampler, "report" | "accepted" | "noteEngine">;
 }
+
+/**
+ * One wait of the loop: `fire` is called once, `ms` from now, unless the returned function was called first.
+ * Every wait the loop makes between two things it does goes through this, so a test can record how long each
+ * was asked to be and end it itself, with no real time passing (as `TartTimer` in `methods/tart-vm.ts`).
+ */
+export type LoopTimer = (ms: number, fire: () => void) => () => void;
+const realTimer: LoopTimer = (ms, fire) => {
+  const set = setTimeout(fire, ms);
+  return () => clearTimeout(set);
+};
 
 /** In units of `delayMs`: how long before asking again about a kept container that could not be waited for. */
 const REWAIT_UNITS = 5;
@@ -191,15 +204,16 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   const readLimit = deps.limit ?? (async (): Promise<Limit> => ({ maxRunners: DEFAULT_SLOTS }));
   const readResources = deps.resources ?? (async (): Promise<StoredResources> => ({ limits: DEFAULT_RUNNER_LIMITS }));
   const launches = new Map<string, Launch>();
+  const timer = deps.timer ?? realTimer;
   const sleep = (ms: number, abort?: AbortSignal) =>
     new Promise<void>((resolve) => {
       if (abort?.aborted) return resolve();
       const done = () => {
-        clearTimeout(timer);
+        cancel();
         abort?.removeEventListener("abort", done);
         resolve();
       };
-      const timer = setTimeout(done, ms);
+      const cancel = timer(ms, done);
       abort?.addEventListener("abort", done);
     });
   let limitWarning: string | undefined;

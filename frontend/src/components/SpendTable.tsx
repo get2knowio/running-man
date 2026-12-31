@@ -75,7 +75,7 @@ export default function SpendTable({ view }: { view: SpendView }) {
   return (
     <div className="card">
     <div className="runner-wrap">
-      <table className="runner-table">
+      <table className="runner-table spend-table">
         <thead>
           <tr><th scope="col">Destination</th><th scope="col">Spend</th><th scope="col">Budget</th><th scope="col">Detail</th></tr>
         </thead>
@@ -83,7 +83,7 @@ export default function SpendTable({ view }: { view: SpendView }) {
           {view.destinations.map((entry) => (
             <tr key={entry.id}>
               <th scope="row">{entry.name}{entry.removed ? ' (removed)' : ''}</th>
-              <td>
+              <td data-label="Spend">
                 <Figure entry={entry} where={observedIn(view)} observed={observationText(view.ownRunners.completeSince, view.ownRunners.behindSince)} />
                 {(view.missing ?? []).filter((gap) => gap.kind === 'account_not_read' && gap.destinationId === entry.id).map((gap) => gap.kind === 'account_not_read' && (
                   <p key={gap.destinationId} className="message message-warning message-flush">
@@ -97,7 +97,7 @@ export default function SpendTable({ view }: { view: SpendView }) {
                   </p>
                 )}
               </td>
-              <td className="nowrap">
+              <td className="nowrap" data-label="Budget">
                 {entry.budgetMicros === null
                   ? 'none'
                   : entry.budgetLeftMicros === null
@@ -111,7 +111,7 @@ export default function SpendTable({ view }: { view: SpendView }) {
                   </div>
                 )}
               </td>
-              <td>
+              <td data-label="Detail">
                 {entry.figure.basis !== 'estimate' && entry.figure.basis !== 'unknown' && entry.estimate.valueMicros !== null && (
                   <div>
                     Beside it, an estimate from the jobs observed in {observedIn(view)}: {formatMoney(entry.estimate.valueMicros)} for {formatMinutes(entry.estimate.minutes)}. Not added to the figure. {observationText(view.ownRunners.completeSince, view.ownRunners.behindSince)}
