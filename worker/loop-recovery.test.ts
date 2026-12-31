@@ -9,7 +9,7 @@ import { loadCredential } from "./credential";
 import type { Journal } from "./journal";
 import { runLoop } from "./loop";
 import { EXIT, main } from "./main";
-import { memoryJournal, until } from "./testing";
+import { heldTimer, memoryJournal, until } from "./testing";
 
 async function paired() {
   const h = createHarness({ pollHoldMs: 30 });
@@ -94,19 +94,58 @@ describe("run and reconciliation", () => {
   test("retries an unreachable server with a growing wait, never in a tight loop", async () => {
     const { c } = await paired();
     let attempts = 0;
+    // Every wait is recorded with the attempts made when it was asked for, and ends when the test ends it:
+    // no real time is waited for, and none can run out (issue #131).
+    const held = heldTimer(() => attempts);
     c.io.delayMs = 1000;
+    c.io.timer = held.timer;
+    // The middle of the spread: each wait is exactly the one of its place in the row.
+    c.io.random = () => 0.5;
     c.io.fetch = async () => {
-      if (++attempts > 20) c.stop.abort();
+      attempts += 1;
       throw new Error("connection refused");
     };
     const done = main(["run"], c.io);
-    // From the first attempt on: how long the worker takes to get that far is not what is measured.
-    await until(() => attempts === 1);
-    await Bun.sleep(100);
+    const ROUNDS = 8;
+    for (let round = 1; round <= ROUNDS; round++) {
+      // The wait is asked for, and while nobody ends it nothing more is asked of the server.
+      await until(() => held.waits.length === round);
+      expect(attempts).toBe(round);
+      if (round < ROUNDS) held.fire();
+    }
+    // A whole second first, doubling to thirty and staying there; and exactly one attempt before each wait.
+    expect(held.waits.map((wait) => wait.ms)).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000, 30_000, 30_000]);
+    expect(held.waits.map((wait) => wait.note)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     c.stop.abort();
     expect(await done).toBe(EXIT.ok);
-    // The first retry is a whole second away.
-    expect(attempts).toBe(1);
+    // Stopped in its wait: the wait was given up, and no attempt followed it.
+    expect(held.waits.at(-1)!.state).toBe("cancelled");
+    expect(attempts).toBe(ROUNDS);
+  });
+
+  test("the waits for an unreachable server are spread, and never outside one second and thirty", async () => {
+    // The two ends of the spread: a fifth less and a fifth more, held to the bounds.
+    for (const random of [0, 1]) {
+      const { c } = await paired();
+      let attempts = 0;
+      const held = heldTimer();
+      c.io.delayMs = 1000;
+      c.io.timer = held.timer;
+      c.io.random = () => random;
+      c.io.fetch = async () => {
+        attempts += 1;
+        throw new Error("connection refused");
+      };
+      const done = main(["run"], c.io);
+      for (let round = 1; round <= 7; round++) {
+        await until(() => held.waits.length === round);
+        if (round < 7) held.fire();
+      }
+      const asked = held.waits.map((wait) => wait.ms);
+      expect(asked).toEqual(random === 0 ? [1000, 1600, 3200, 6400, 12_800, 24_000, 24_000] : [1200, 2400, 4800, 9600, 19_200, 30_000, 30_000]);
+      c.stop.abort();
+      expect(await done).toBe(EXIT.ok);
+    }
   });
 
   /** The worker with one busy runner, and a server that can be made to ask for a reconciliation. */
@@ -366,17 +405,29 @@ describe("run and reconciliation", () => {
     // Containers can be listed and networks cannot, so each round ends where it began.
     c.mac.failures.set("docker network ls", "permission denied");
     let rounds = 0;
+    // Each wait is recorded with the rounds begun when it was asked for, and ends when the test ends it (issue #131).
+    const held = heldTimer(() => rounds);
+    c.io.timer = held.timer;
+    c.io.random = () => 0.5;
     const fetch = c.io.fetch!;
     c.io.fetch = async (url, init) => {
-      if (url.endsWith("/reconcile") && ++rounds > 20) c.stop.abort();
+      if (url.endsWith("/reconcile")) rounds += 1;
       return fetch(url, init);
     };
     const done = main(["run"], c.io);
-    await until(() => rounds === 2);
-    await Bun.sleep(50);
-    expect(rounds).toBe(2);
+    // The second reconciliation in a row is not waited for; from then on each is, longer every time.
+    const ROUNDS = 5;
+    for (let wait = 1; wait <= ROUNDS; wait++) {
+      await until(() => held.waits.length === wait);
+      // Exactly one more round was begun before this wait, and none while the one before it was open.
+      expect(rounds).toBe(wait + 1);
+      if (wait < ROUNDS) held.fire();
+    }
+    expect(held.waits.map((wait) => wait.ms)).toEqual([1000, 2000, 4000, 8000, 16_000]);
+    expect(held.waits.map((wait) => wait.note)).toEqual([2, 3, 4, 5, 6]);
     c.stop.abort();
     expect(await done).toBe(EXIT.ok);
+    expect(rounds).toBe(ROUNDS + 1);
   });
 
   test("a check begun before a reconciliation is made again, not passed off as one made since", async () => {
