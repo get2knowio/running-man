@@ -610,8 +610,8 @@ describe("the scale-set guide says what is and is not validated, how to turn it 
     expect(sharing).toContain("### The stricter option: `SCALE_SET_OFFER=one_at_a_time`");
     expect(sharing).toContain("**off by default: stricter, slower, and with the known gaps below.**");
     expect(sharing).toContain("**Known gaps, not closed.**");
-    expect(sharing).toContain("**A lower number that does not arrive is given up on after a time.**");
-    expect(sharing).toContain("**Across a restart.**");
+    expect(sharing).toContain("**A lower number that does not arrive is given up on after a time** (#256).");
+    expect(sharing).toContain("**Across a restart** (#257).");
     // Nothing of the promise is claimed for the default any more.
     expect(sharing.slice(0, sharing.indexOf("### The stricter option"))).not.toMatch(/never promised|never broken/);
     // Every live check is pending, and the rows are in the evidence under the same names.

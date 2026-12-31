@@ -64,7 +64,7 @@ The ending comes from this table and from nowhere else. For a way of running
 that is not in it, no name is made up: creating a scale set is refused, because
 a name cannot be changed once workflows use it.
 
-**Only the two container kinds can be created in this release.** A
+**Only the two container kinds can be created in this release** (the others: #280). A
 [macOS guest](./macos-jobs.md) and a [sandboxed runner](./engine-runners.md)
 are kinds Running Man starts today, with standing runners, and each is held and
 counted by measurements of its own: at most two macOS guests on a Mac, room
@@ -267,19 +267,19 @@ server's log says so at start.
 **Known gaps, not closed.** With this option the promise can still be broken,
 without anything saying so at that moment:
 
-1. **A lower number that does not arrive is given up on after a time.** The
+1. **A lower number that does not arrive is given up on after a time** (#256). The
    promise to the first organization is taken to be over when the poll that
    lowers its number has failed for 60 seconds (2 seconds after a poll that
    was answered), and when its session has not been heard from for two
    minutes. GitHub may still hold the higher number then, and the slot is
    offered to the next organization.
-2. **Across a restart.** A server that was killed left its number standing at
+2. **Across a restart** (#257). A server that was killed left its number standing at
    GitHub. The new server takes that number to stand only until it has closed
    the old session or has been up for a minute; a job GitHub assigned while
    the server was down is known only from the new session's first totals, and
    a slot can be offered to another organization before they are read.
 
-3. **A job assigned in the very answer to the lowering poll.** The option
+3. **A job assigned in the very answer to the lowering poll** (#256). The option
    takes a lower number to count from the moment its poll is answered. If
    GitHub counts it only *with* that answer, it can assign one more job under
    the old number in the same answer. *Not measured.* The stand-in plays both;
@@ -297,7 +297,7 @@ are not recommended.
 ### Before two organizations share slots for real
 
 Everything above is tested against a stand-in we wrote. **None of it has been
-run against GitHub. Every check below is LIVE VALIDATION PENDING.** Before a
+run against GitHub. Every check below is LIVE VALIDATION PENDING.** (#259) Before a
 second organization's scale set carries work that matters, make these checks,
 in this order, on two organizations you own, each with a scratch repository
 and a workflow of one job that sleeps (the length is given with each step) and
@@ -483,7 +483,7 @@ nobody else is offered anything meanwhile.
 work when a runner appears on it. A host on which no standing runner is due,
 because only scale sets use it, has none until a job comes: "Update all" waits
 on it until you press **Go on** on its card. Nothing is wrong with the host
-(S-20).
+(S-20; #262).
 
 **A kind that is held on its host** (the host's card says why: its image, its
 architecture, a permission, too many failed starts) offers no slot and has no runner
@@ -504,7 +504,7 @@ session's first totals are read, and is then first for a slot as before. Until
 that first answer (normally a few seconds after the start) the server does not
 know of it, and a standing runner that is due in that moment can take a slot
 that frees. *Not measured:* how long the first answer takes against GitHub
-(S-12).
+(S-12; #258).
 
 ## Going back
 
@@ -519,7 +519,7 @@ that frees. *Not measured:* how long the first answer takes against GitHub
   with no job is withdrawn; then the session is closed and the scale set
   deleted at GitHub, and the row goes. If GitHub does not let it be deleted,
   the row stays and says, after ten minutes, since when and why; it is asked
-  again by itself. A workflow that still names the scale set then waits with
+  again by itself (ending it by hand: #261). A workflow that still names the scale set then waits with
   nobody to take its jobs, so change the workflows first.
 - **An organization that stops being served** (its repositories unticked, or
   the organization removed): its scale sets are removed first, as by *Remove*,
@@ -662,7 +662,7 @@ on 2026-12-30, whose report we have not read. It is not something we verified.
   scale set in this release (*Not measured:* whether GitHub allows one for a
   personal account at all).
 - **An organization is always served beside its standing runners.** Serving it
-  through its scale set alone, with no standing runner, is not built.
+  through its scale set alone, with no standing runner, is not built (#265).
 
 ## When it says "held"
 
