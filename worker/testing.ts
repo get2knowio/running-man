@@ -419,3 +419,33 @@ export async function until(condition: () => boolean | Promise<boolean>, timeout
     await Bun.sleep(5);
   }
 }
+
+/**
+ * A timer that never fires by itself (issue #131): each wait the loop asks for is recorded, with whatever the
+ * test wants noted beside it at that moment, and ends only when the test ends it. No real time is waited for.
+ */
+export function heldTimer<Note = undefined>(note: () => Note = () => undefined as Note) {
+  type Wait = { ms: number; note: Note; state: "waiting" | "fired" | "cancelled"; fire: () => void };
+  const waits: Wait[] = [];
+  const timer = (ms: number, fire: () => void): (() => void) => {
+    const wait: Wait = { ms, note: note(), state: "waiting", fire };
+    waits.push(wait);
+    return () => {
+      if (wait.state === "waiting") wait.state = "cancelled";
+    };
+  };
+  return {
+    timer,
+    /** Every wait asked for, in order: how long, and what was noted when it was asked. */
+    waits,
+    /** The waits nobody has ended yet. */
+    waiting: () => waits.filter((wait) => wait.state === "waiting"),
+    /** Ends the one wait that is open, as its time passing would. More than one, or none, is the test's mistake. */
+    fire() {
+      const open = waits.filter((wait) => wait.state === "waiting");
+      if (open.length !== 1) throw new Error(`Expected one open wait, found ${open.length}`);
+      open[0]!.state = "fired";
+      open[0]!.fire();
+    },
+  };
+}
