@@ -8,6 +8,7 @@ export function fakeTab(kept: Map<string, string> = new Map(), startedAt = 1_800
   const timers = new Map<number, { at: number; every: number | null; run: () => void }>()
   const visibility = new Set<() => void>()
   const online = new Set<() => void>()
+  const editing = new Set<() => void>()
   const add = (ms: number, every: number | null, run: () => void) => {
     const id = next++
     timers.set(id, { at: now + ms, every, run })
@@ -41,6 +42,8 @@ export function fakeTab(kept: Map<string, string> = new Map(), startedAt = 1_800
     pending: () => [...timers.values()].map((timer) => timer.at - now).sort((a, b) => a - b),
     look(shown: boolean) { tab.hidden = !shown; for (const run of [...visibility]) run() },
     comeOnline() { for (const run of [...online]) run() },
+    /** The operator types in a field of a form. */
+    type() { tab.unsaved = true; for (const run of [...editing]) run() },
     pollTimers: { every: (ms, run) => add(ms, ms, run) } as PollTimers,
   }
   const env: ConnectionEnv = {
@@ -53,6 +56,7 @@ export function fakeTab(kept: Map<string, string> = new Map(), startedAt = 1_800
     storage: () => tab.storage,
     unsaved: () => tab.unsaved,
     saved: () => { tab.saves += 1; tab.unsaved = false },
+    onEdit: (run) => { editing.add(run); return () => { editing.delete(run) } },
     navigate: (to) => { tab.went.push(to) },
   }
   return { tab, env, connection: createConnection(env) }

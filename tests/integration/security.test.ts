@@ -54,6 +54,7 @@ describe("security", () => {
     const h = createHarness();
     for (const [method, path] of [
       ["GET", "/api/state"],
+      ["GET", "/api/session"],
       ["GET", "/api/events"],
       ["GET", "/api/activity?window=1h"],
       ["GET", "/api/cloud"],
@@ -66,6 +67,12 @@ describe("security", () => {
       expect(res.headers.get("content-type")).toContain("application/json");
       expect(await res.json()).toMatchObject({ error: "Unauthorized", code: "signed_out" });
     }
+  });
+
+  test("a signed-in operator's page can ask whether it still is, and is told that and nothing else", async () => {
+    const h = createHarness();
+    const res = await h.operator("GET", "/api/session");
+    expect([res.status, res.headers.get("cache-control"), await res.json()]).toEqual([200, "no-store", { signedIn: true }]);
   });
 
   test("neither channel's credential works on the other", async () => {
