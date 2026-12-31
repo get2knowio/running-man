@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import type { LandscapeSender, LandscapeTarget, ScaleSetView, Snapshot, TargetView } from '../../../shared/snapshot'
+import type { LandscapeRepository, LandscapeSender, LandscapeTarget, ScaleSetView, Snapshot, TargetView } from '../../../shared/snapshot'
 import { noHostText } from './scaleSetText'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
@@ -24,6 +24,9 @@ const NOT_SERVED = {
 } as const
 
 const PERMISSION = 'Self-hosted runners: Read and write'
+
+/** Said where the group's minimum is set, and in docs/several-repositories.md (a docs test holds both). */
+export const NO_MINIMUM_IN_GROUP = 'A minimum for one repository of a runner group is not possible: GitHub gives a runner of the group to a job of any of its repositories.'
 
 const list = (names: string[]) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`)
 
@@ -90,6 +93,12 @@ function GroupMove({ target, granted, sending, onMove }: { target: TargetView; /
   )
 }
 
+/** Above this many repositories in view, each account's quiet ones fold into one line. */
+export const FOLD_ABOVE = 20
+
+/** Nothing waiting, nothing running, nothing served today, and nothing said about it. */
+const isQuiet = (repo: LandscapeRepository, now: number): boolean => !wantsALook(repo) && repo.running.length === 0 && servedToday(repo.servedLately, now).jobs === 0
+
 /** What marks a block and its runners for each other, and which blocks a chosen scope leaves. */
 export interface Linking {
   /** The target whose runners are pointed at, or that is pointed at itself. */
@@ -118,13 +127,19 @@ function scaleSetText(set: ScaleSetView): string {
  * The repositories of one account, each with what is waiting, running and served, as a table. A runner group's
  * runners are said once, above; where the account's places differ, each repository names its own way in.
  */
-function Repositories({ account, places, full, now, notable = false }: {
+function Repositories({ account, places, full, now, notable = false, fold = false }: {
   account: string; places: Place[]; full: boolean; now: number
   /** A folded block on a phone: only the repositories that want a look, and how many others there are. */
   notable?: boolean
+  /** More than `FOLD_ABOVE` repositories are in view: the account's quiet ones are one line until asked for. */
+  fold?: boolean
 }) {
   const sets = useAppState().snapshot?.scaleSets ?? []
+  const [unfolded, setUnfolded] = useState(false)
   const quiet = notable ? places.reduce((sum, { sent }) => sum + sent.repositories.filter((repo) => !wantsALook(repo)).length, 0) : 0
+  const still = fold && !notable ? places.reduce((sum, { sent }) => sum + sent.repositories.filter((repo) => isQuiet(repo, now)).length, 0) : 0
+  // One quiet repository is its own line already.
+  const folding = still > 1
   const ways = new Set(places.map(({ target }) => wayIn(target))).size > 1
   return (
     <>
@@ -150,6 +165,7 @@ function Repositories({ account, places, full, now, notable = false }: {
             const where = sent.hosts.length > 0 ? ` on ${sent.hosts.map((host) => host.name).join(', ')}` : ''
             return sent.repositories.map((repo, index) => {
               if (notable && !wantsALook(repo)) return null
+              if (folding && !unfolded && isQuiet(repo, now)) return null
               const notes = [
                 ...(repo.notLookedAt !== null ? [`Its jobs are not being looked at: ${NOT_LOOKED_AT[repo.notLookedAt]}. What is waiting there is not known.`] : []),
                 ...repo.noHostOffers.map((labels) => `A job waits for labels no host offers: ${labels.join(', ')}.`),
@@ -185,6 +201,13 @@ function Repositories({ account, places, full, now, notable = false }: {
         </tbody>
       </table>
       {quiet > 0 && <p className="src-group src-quiet">{count(quiet, 'other repository', 'other repositories')} with nothing waiting: open {account} to see {quiet === 1 ? 'it' : 'them'}.</p>}
+      {folding && (
+        <p className="src-group src-quiet">
+          <button type="button" className="link-button src-fold" aria-expanded={unfolded} aria-label={`${still} quiet repositories of ${account}`} title="Nothing waiting, nothing running, nothing served today" onClick={() => setUnfolded(!unfolded)}>
+            {still} quiet repositories
+          </button>
+        </p>
+      )}
     </>
   )
 }
@@ -207,8 +230,8 @@ function Counts({ places }: { places: Place[] }) {
  * One place runners are registered for an account — its runner group, or one repository: a row that says whose it
  * is, how it reaches the pool and whether it needs a look; beneath it, its repositories; opened, what may be done.
  */
-function TargetRow({ target, sender, sent, full, granted, onChoose, request, linking, inside }: {
-  target: TargetView; sender: LandscapeSender | null; sent: LandscapeTarget | null; full: boolean; granted: boolean; onChoose: () => void; request: typeof apiFetch; linking: Linking
+function TargetRow({ target, sender, sent, full, granted, onChoose, request, linking, inside, fold }: {
+  target: TargetView; sender: LandscapeSender | null; sent: LandscapeTarget | null; full: boolean; granted: boolean; onChoose: () => void; request: typeof apiFetch; linking: Linking; fold: boolean
   /** It is one of several places of its account: the account's block has the heading and the table, and this row names the place. */
   inside: boolean
 }) {
@@ -253,6 +276,74 @@ function TargetRow({ target, sender, sent, full, granted, onChoose, request, lin
   const mark = (on: boolean) => linking.onMark?.(on ? target.id : null)
   // What this place is called inside its account's block: its repository, or its runner group.
   const place = target.kind === 'organization' ? 'runner group' : (target.repositories[0]?.fullName ?? target.was?.repository ?? 'repository').split('/')[1] ?? 'repository'
+  const now = snapshot?.landscape?.at ?? Date.now()
+  const listed = !inside && sent !== null && sent.repositories.length > 0
+  // On a phone an opened account shows its repositories; what may be changed opens on its own control, and by itself only when the row needs a look.
+  const apart = narrow && listed
+  const settings = (
+    <>
+      {error && <p className="message message-error message-flush" role="alert">{error}</p>}
+      {stranded ? (
+        <>
+          <p className="message message-warning message-flush" role="alert">{target.through!.line}</p>
+          <p>
+            An App installed on {target.through!.account} cannot be given access to a repository of {target.account}.{' '}
+            {kept
+              ? `To go on with ${target.through!.account}: add its repositories with Choose repositories, keep the cloud switch in one of them (Settings), then untick ${repository} under Choose repositories.`
+              : `To stop serving it, untick ${repository} under Choose repositories.`}
+          </p>
+        </>
+      ) : (
+        <>
+          {target.through && <p>{target.through.line}</p>}
+          {target.line && <p className={target.attention ? 'message message-warning message-flush' : undefined} role={target.attention ? 'alert' : undefined}>{target.line}</p>}
+        </>
+      )}
+      {target.detail && <p>{target.detail}</p>}
+      {target.groupMove
+        ? <GroupMove target={target} granted={granted} sending={sending} onMove={() => send(`/api/targets/${target.id}/group/move`, { method: 'POST' })} />
+        : target.fallback && target.repositories.length > 0 && (
+          <p>
+            {target.fallback === 'group_refused'
+              ? `${target.account} does not offer restricted runner groups, so this repository is served on its own.`
+              : `The App lacks the organization permission "Self-hosted runners: Read and write" on ${target.account}, so this repository is served on its own.`}
+          </p>
+        )}
+      <div className="row-actions">
+        {target.restorable && <button type="button" className="button button-warning" disabled={sending} onClick={() => send(`/api/targets/${target.id}/group/restore`, { method: 'POST' })}>Put the group back</button>}
+        {(target.state === 'repo_unavailable' || target.state === 'repo_not_private') && (
+          <button type="button" className="button button-primary" onClick={onChoose}>Choose repositories</button>
+        )}
+        {/* A row on its way out is changed by nothing: the server refuses it, so nothing is offered. */}
+        {!leaving && <button type="button" className="button button-secondary" disabled={sending} onClick={() => put({ paused: !target.paused })}>{target.paused ? 'Resume' : 'Pause'}</button>}
+      </div>
+      {kept && (
+        <p className="note">
+          The cloud switch is kept in <span className="mono">{kept.fullName}</span>, and the heartbeat and GitHub’s billing figures are its too{(snapshot?.landscape?.totals.repositories ?? 1) > 1 ? '; the other repositories are not covered yet' : ''}.{' '}
+          <Link to="/settings#switch-repository">Keep the switch elsewhere</Link>
+        </p>
+      )}
+      {!leaving && <form className="target-limits" onSubmit={save} aria-label={`Minimum and maximum for ${target.account}`}>
+        <label className="field field-inline"><span>Minimum</span><input className="input input-number" inputMode="numeric" value={min} onChange={(e) => setMin(e.target.value)} /></label>
+        <label className="field field-inline"><span>Maximum</span><input className="input input-number" inputMode="numeric" placeholder="none" value={max} onChange={(e) => setMax(e.target.value)} /></label>
+        <button type="submit" className="button button-secondary" disabled={sending}>Save</button>
+        <span className="note">Runners kept ready, and the most it may hold, on each host.{organization && ` ${NO_MINIMUM_IN_GROUP}`}</span>
+      </form>}
+      <More label="More">
+        <p>
+          {organization
+            ? `Runners register with the organization, in the runner group ${target.group?.name ?? '(not created yet)'}, which only these repositories may use. Running Man reads the group back before every registration.`
+            : 'Runners register with this one repository and can take only its jobs.'}
+        </p>
+        <ul>{target.repositories.map((repository) => <li key={repository.id} className="mono">{repository.fullName}</li>)}</ul>
+        {target.rate && target.rate.remaining !== null && (
+          <p>GitHub requests left this hour for this installation: {target.rate.remaining}{target.rate.limit !== null ? ` of ${target.rate.limit}` : ''}.</p>
+        )}
+        {target.delayedUntil !== null && <p>Registrations were refused; the next is tried {formatTime(target.delayedUntil)}.</p>}
+        <p>Capacity is one pool: a slot nobody needs goes to whichever account has jobs waiting, and comes back by itself. A busy runner is never moved.</p>
+      </More>
+    </>
+  )
   return (
     <div
       id={`target-${target.id}`}
@@ -273,70 +364,12 @@ function TargetRow({ target, sender, sent, full, granted, onChoose, request, lin
           {target.attention && <span className="host-attention host-attention-danger">needs a look</span>}
         </span>
       </summary>
-      <div className="host-body">
-        {error && <p className="message message-error message-flush" role="alert">{error}</p>}
-        {stranded ? (
-          <>
-            <p className="message message-warning message-flush" role="alert">{target.through!.line}</p>
-            <p>
-              An App installed on {target.through!.account} cannot be given access to a repository of {target.account}.{' '}
-              {kept
-                ? `To go on with ${target.through!.account}: add its repositories with Choose repositories, keep the cloud switch in one of them (Settings), then untick ${repository} under Choose repositories.`
-                : `To stop serving it, untick ${repository} under Choose repositories.`}
-            </p>
-          </>
-        ) : (
-          <>
-            {target.through && <p>{target.through.line}</p>}
-            {target.line && <p className={target.attention ? 'message message-warning message-flush' : undefined} role={target.attention ? 'alert' : undefined}>{target.line}</p>}
-          </>
-        )}
-        {target.detail && <p>{target.detail}</p>}
-        {target.groupMove
-          ? <GroupMove target={target} granted={granted} sending={sending} onMove={() => send(`/api/targets/${target.id}/group/move`, { method: 'POST' })} />
-          : target.fallback && target.repositories.length > 0 && (
-            <p>
-              {target.fallback === 'group_refused'
-                ? `${target.account} does not offer restricted runner groups, so this repository is served on its own.`
-                : `The App lacks the organization permission "Self-hosted runners: Read and write" on ${target.account}, so this repository is served on its own.`}
-            </p>
-          )}
-        <div className="row-actions">
-          {target.restorable && <button type="button" className="button button-warning" disabled={sending} onClick={() => send(`/api/targets/${target.id}/group/restore`, { method: 'POST' })}>Put the group back</button>}
-          {(target.state === 'repo_unavailable' || target.state === 'repo_not_private') && (
-            <button type="button" className="button button-primary" onClick={onChoose}>Choose repositories</button>
-          )}
-          {/* A row on its way out is changed by nothing: the server refuses it, so nothing is offered. */}
-          {!leaving && <button type="button" className="button button-secondary" disabled={sending} onClick={() => put({ paused: !target.paused })}>{target.paused ? 'Resume' : 'Pause'}</button>}
-        </div>
-        {kept && (
-          <p className="note">
-            The cloud switch is kept in <span className="mono">{kept.fullName}</span>, and the heartbeat and GitHub’s billing figures are its too{(snapshot?.landscape?.totals.repositories ?? 1) > 1 ? '; the other repositories are not covered yet' : ''}.{' '}
-            <Link to="/settings#switch-repository">Keep the switch elsewhere</Link>
-          </p>
-        )}
-        {!leaving && <form className="target-limits" onSubmit={save} aria-label={`Minimum and maximum for ${target.account}`}>
-          <label className="field field-inline"><span>Minimum</span><input className="input input-number" inputMode="numeric" value={min} onChange={(e) => setMin(e.target.value)} /></label>
-          <label className="field field-inline"><span>Maximum</span><input className="input input-number" inputMode="numeric" placeholder="none" value={max} onChange={(e) => setMax(e.target.value)} /></label>
-          <button type="submit" className="button button-secondary" disabled={sending}>Save</button>
-          <span className="note">Runners kept ready, and the most it may hold, on each host.</span>
-        </form>}
-        <More label="More">
-          <p>
-            {organization
-              ? `Runners register with the organization, in the runner group ${target.group?.name ?? '(not created yet)'}, which only these repositories may use. Running Man reads the group back before every registration.`
-              : 'Runners register with this one repository and can take only its jobs.'}
-          </p>
-          <ul>{target.repositories.map((repository) => <li key={repository.id} className="mono">{repository.fullName}</li>)}</ul>
-          {target.rate && target.rate.remaining !== null && (
-            <p>GitHub requests left this hour for this installation: {target.rate.remaining}{target.rate.limit !== null ? ` of ${target.rate.limit}` : ''}.</p>
-          )}
-          {target.delayedUntil !== null && <p>Registrations were refused; the next is tried {formatTime(target.delayedUntil)}.</p>}
-          <p>Capacity is one pool: a slot nobody needs goes to whichever account has jobs waiting, and comes back by itself. A busy runner is never moved.</p>
-        </More>
+      {apart && open && <Repositories account={target.account} places={[{ target, sent: sent! }]} full={full} now={now} fold={fold} />}
+      <div className={apart ? 'host-body src-apart' : 'host-body'}>
+        {apart ? <More label="Settings" open={target.attention || undefined}>{settings}</More> : settings}
       </div>
     </details>
-    {!inside && sent && sent.repositories.length > 0 && (!narrow || open || wants) && <Repositories account={target.account} places={[{ target, sent }]} full={full} now={snapshot?.landscape?.at ?? Date.now()} notable={narrow && !open} />}
+    {listed && (narrow ? !open && wants : true) && <Repositories account={target.account} places={[{ target, sent: sent! }]} full={full} now={now} notable={narrow} fold={fold} />}
     </div>
   )
 }
@@ -345,7 +378,7 @@ function TargetRow({ target, sender, sent, full, granted, onChoose, request, lin
  * An account that reaches the pool in several places — repositories each on their own, or a runner group and a
  * repository beside it: one block, named once, with all its repositories in one table and each place beneath.
  */
-function AccountBlock({ targets, sender, now, marked, children }: { targets: TargetView[]; sender: LandscapeSender | null; now: number; marked: string | null; children: ReactNode }) {
+function AccountBlock({ targets, sender, now, marked, fold, children }: { targets: TargetView[]; sender: LandscapeSender | null; now: number; marked: string | null; fold: boolean; children: ReactNode }) {
   const narrow = useNarrow()
   const places: Place[] = targets.flatMap((target) => {
     const sent = sender?.targets.find((entry) => entry.id === target.id)
@@ -367,7 +400,7 @@ function AccountBlock({ targets, sender, now, marked, children }: { targets: Tar
           {narrow ? <Counts places={places} /> : <span className="src-how">{how}</span>}
           <span className="src-state">{attention && <span className="host-attention host-attention-danger">needs a look</span>}</span>
         </summary>
-        {places.length > 0 && <Repositories account={first.account} places={places} full={false} now={now} />}
+        {places.length > 0 && <Repositories account={first.account} places={places} full={false} now={now} fold={fold} />}
         <div className="src-places">{children}</div>
       </details>
       {/* Folded on a phone: what wants a look is still shown. */}
@@ -399,6 +432,7 @@ export default function TargetList({ request = apiFetch, ...linking }: { request
     else accountsShown.push([target])
   }
   const idle = snapshot.landscape?.nothingServed ?? []
+  const fold = shown.reduce((sum, target) => sum + target.repositories.length, 0) > FOLD_ABOVE
   const add = <button type="button" className={`button ${repositories === 0 ? 'button-primary' : 'button-secondary'}`} onClick={() => setChoosing(true)}>Add repositories</button>
 
   return (
@@ -445,13 +479,13 @@ export default function TargetList({ request = apiFetch, ...linking }: { request
               return (
                 <TargetRow
                   key={`${target.id}:${target.min}:${target.max}`} target={target} sender={sender} sent={sender?.targets.find((entry) => entry.id === target.id) ?? null}
-                  full={repositories === 1} granted={granted(target)} request={request} onChoose={() => setChoosing(true)} linking={linking} inside={inside}
+                  full={repositories === 1} granted={granted(target)} request={request} onChoose={() => setChoosing(true)} linking={linking} inside={inside} fold={fold}
                 />
               )
             }
             // One place: the row is the account's block, as it always was.
             if (mine.length === 1) return row(mine[0]!, false)
-            return <AccountBlock key={mine[0]!.account.toLowerCase()} targets={mine} sender={senderOf(mine.find((target) => target.repositories.length > 0) ?? mine[0]!)} now={snapshot.landscape?.at ?? Date.now()} marked={linking.marked ?? null}>{mine.map((target) => row(target, true))}</AccountBlock>
+            return <AccountBlock key={mine[0]!.account.toLowerCase()} targets={mine} sender={senderOf(mine.find((target) => target.repositories.length > 0) ?? mine[0]!)} now={snapshot.landscape?.at ?? Date.now()} marked={linking.marked ?? null} fold={fold}>{mine.map((target) => row(target, true))}</AccountBlock>
           })}
         </div>
       )}

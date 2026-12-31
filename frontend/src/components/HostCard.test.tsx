@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import HostList from './HostList'
 import { apiFetch } from '../api/client'
-import { capacityView, hostView, linuxHost, runnerView, snapshot, workerView } from '../test/fixtures'
+import { capacityView, engineOffering, hostView, linuxHost, NOW, offeringView, runnerView, snapshot, workerView } from '../test/fixtures'
 import { WithState } from '../test/WithState'
-import type { Snapshot } from '../../../shared/snapshot'
+import type { OfferingView, Snapshot } from '../../../shared/snapshot'
+import { formatTime } from './format'
 
 vi.mock('../api/client', async (original) => ({ ...(await original<typeof import('../api/client')>()), apiFetch: vi.fn() }))
 
@@ -421,5 +422,62 @@ describe('removing a host from the machine (009)', () => {
     expect(linux).toHaveTextContent('sudo running-man-worker remove')
     expect(linux).toHaveTextContent('the worker’s own user')
     expect(linux).toHaveTextContent('Docker is left as it is.')
+  })
+})
+
+describe('last check and counts per kind (a host with more than one kind)', () => {
+  const check = (overrides: Partial<NonNullable<NonNullable<OfferingView['own']>['check']>> = {}) => ({ pass: true, imageRef: 'ghcr.io/actions/actions-runner:latest', imageId: null, imageUser: 'runner', at: NOW - 60_000, reasons: [], stale: false, ...overrides })
+  const own = (active: number, overrides: Partial<NonNullable<OfferingView['own']>> = {}): NonNullable<OfferingView['own']> => ({
+    check: check(),
+    counts: { records: { active, at: NOW }, github: { owned: active, unrecognised: 0, at: NOW }, host: { containers: active, at: NOW, ok: true }, agree: true },
+    cannotAsk: false,
+    ...overrides,
+  })
+  /** The facts of one kind's capacity card, by their terms. */
+  const facts = (kind: string) => {
+    const capacity = [...card('Build Mac').querySelectorAll('section.offering')].find((section) => section.querySelector('.eyebrow')!.textContent === `Capacity · ${kind}`)!
+    return Object.fromEntries([...capacity.querySelectorAll('dl.facts > div')].map((line) => [line.querySelector('dt')!.textContent, line.querySelector('dd')!.textContent]))
+  }
+
+  it('with one kind the card is unchanged: the machine’s block has the one last check and the one counts panel, and the kind’s card has neither', () => {
+    show(snapshot({ hosts: [hostView()] }))
+    expect(Object.keys(facts('Linux ARM64 in a container'))).toEqual(['Wanted', 'Confirmed by the Mac', 'Actual', 'Slots occupied', 'Host maximum'])
+    expect(within(card('Build Mac')).getAllByText('Last check', { ignore: 'script' })).toHaveLength(1)
+    expect(within(card('Build Mac')).getAllByRole('heading', { name: /^Counts/, hidden: true })).toHaveLength(1)
+  })
+
+  it('with two kinds each kind’s card says its own last check and its own counts, and the host’s block still gives the whole', () => {
+    const failed = check({ pass: false, imageRef: 'sbx-template', at: NOW - 5_000, reasons: ['tool_missing: sbx was not found.'] })
+    show(snapshot({ hosts: [hostView({ offerings: [
+      offeringView({ own: own(2) }),
+      engineOffering({ own: own(1, { check: failed, counts: { records: { active: 1, at: NOW }, github: { owned: 0, unrecognised: 0, at: NOW }, host: { containers: 1, at: NOW, ok: true }, agree: false } }) }),
+    ] })] }))
+    const container = facts('Linux ARM64 in a container')
+    expect(container['Last check']).toBe(`passed · ghcr.io/actions/actions-runner:latest · ${formatTime(NOW - 60_000)}`)
+    expect(container['Counts']).toBe('records 2 · GitHub 2 · the Mac 2 agree')
+    const engine = facts('Linux ARM64 engine runner (Docker Sandboxes)')
+    expect(engine['Last check']).toBe(`failed · sbx-template · ${formatTime(NOW - 5_000)}tool_missing: sbx was not found.`)
+    expect(engine['Counts']).toBe('records 1 · GitHub 0 · the Mac 1 disagree')
+    // The machine's own block is as it was.
+    expect(within(card('Build Mac')).getAllByRole('heading', { name: /^Counts/, hidden: true })).toHaveLength(1)
+  })
+
+  it('a kind that could not be asked says so: its count on the host is not known, and its runner reads "not confirmed" with the reason', () => {
+    const why = 'Build Mac could not ask what runs this kind at its last list: its runners are as last known, not confirmed.'
+    const silent = own(1, { cannotAsk: true, check: null, counts: { records: { active: 1, at: NOW }, github: null, host: null, agree: null } })
+    show(snapshot({
+      hosts: [hostView({ offerings: [offeringView({ own: own(1) }), engineOffering({ own: silent })] })],
+      runners: [runnerView({ id: 'rnr_1', name: 'rm-a' }), runnerView({ id: 'rnr_2', name: 'rm-b', offering: 'linux/arm64/sbx-sandbox', display: 'idle' })],
+    }))
+    const engine = facts('Linux ARM64 engine runner (Docker Sandboxes)')
+    expect(engine['Last check']).toBe('none yet')
+    expect(engine['Counts']).toBe(`records 1 · GitHub not known · the Mac not known cannot compare${why}`)
+    const line = (name: string) => screen.getByRole('link', { name, hidden: true }).closest('li')!
+    expect(line('rm-b').querySelector('.runner-line-state')).toHaveTextContent(`not confirmed: last known idle. ${why}`)
+    expect(line('rm-b').querySelector('.runner-line-state .status')).toHaveAttribute('title', `Last known idle. ${why}`)
+    // The reason is in sight once, above that kind's runners; the other kind's runner is as it is.
+    expect(line('rm-b').parentElement!.querySelector('.runner-kind-head')).toHaveTextContent(`Linux ARM64 engine runner (Docker Sandboxes) · ${why}`)
+    expect(line('rm-a').querySelector('.runner-line-state')).toHaveTextContent(/^idle$/)
+    expect(line('rm-a').parentElement!.querySelector('.runner-kind-head')).toHaveTextContent(/^Linux ARM64 in a container$/)
   })
 })

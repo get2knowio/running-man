@@ -42,8 +42,8 @@ export interface Stand {
 export type Spec = StandInKind | { kind: StandInKind; version?: string; install?: Record<string, unknown> | null };
 
 /** Hosts paired with a server built from a release, each with its own stand-in worker. */
-export async function fleet(specs: Spec[], options: { manifest?: boolean } = {}) {
-  const h = createHarness(options.manifest === false ? {} : { env: { RELEASE_MANIFEST: manifest() } });
+export async function fleet(specs: Spec[], options: { manifest?: boolean; updateFloor?: string } = {}) {
+  const h = createHarness({ ...(options.manifest === false ? {} : { env: { RELEASE_MANIFEST: manifest() } }), ...(options.updateFloor ? { updateFloor: options.updateFloor } : {}) });
   await selectRepo(h);
   const hosts: Stand[] = [];
   for (const [index, given] of specs.entries()) {

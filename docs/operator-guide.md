@@ -104,7 +104,7 @@ with no added privilege; a job step can `chmod` it back
 
 **The runner image.** Runners are started from Running Man's
 [runner image](./runner-image.md) of the server's release: GitHub's runner
-image plus `python3-venv`, `zstd`, `build-essential` and `xz-utils`. It is not a copy of a GitHub-hosted
+image plus `python3-venv`, `zstd`, `build-essential`, `xz-utils`, `zip`, `wget`, `rsync` and `file`. It is not a copy of a GitHub-hosted
 runner. A job cannot install system packages while runners are hardened, so
 what your jobs need beyond it goes into an image of your own, built on top of
 it and named in **Settings → Runner image**
@@ -149,6 +149,11 @@ from its runner. After a short sleep the job may carry on; after a long one
 GitHub gives the job up, and Running Man shows it as **job interrupted**. It is
 never run again for you. If a job must finish, keep the Mac awake yourself (for
 example with `caffeinate -is` in a terminal, or your energy settings).
+
+What sleep does to a running job is **unmeasured**: no sleep test was run for
+macOS guests or engine runners, and by the owner's choice (2026-12-31) none will
+be. Keep a Mac that serves jobs awake
+([Mac guide](./mac-worker.md#keep-a-serving-mac-awake)).
 
 Everything else about interruptions: [Recovery](./recovery.md).
 
@@ -727,6 +732,57 @@ of its own with an engine inside. The kind is turned on on the Mac, by its owner
 whenever one of its safety checks was not measured true. It uses Docker's `sbx` under Docker's
 terms — accepted for now; not for commercial or multi-tenant use until re-read — and has not been
 validated live. See [engine-runners.md](./engine-runners.md).
+
+**Which kind a job that builds container images needs**, said plainly:
+
+| Where the job runs | What it can use today |
+| --- | --- |
+| A container runner, on any host (`docker-container`) | **None.** The runner has no engine socket and is never started privileged — by design, and that does not change. A step that runs `docker build`, `docker run` or `docker compose` has no engine to talk to and fails |
+| An Apple Silicon Mac | The sandboxed engine kind, `runs-on: [self-hosted, linux-engine, ARM64]`, **where the Mac's owner has turned it on**. Built; not validated live |
+| A Linux host | **Nothing yet.** Planned, each as an issue: Docker's `sbx` on one bare-metal Linux host, tried first (issue #150); a kind that makes a throwaway Incus (LXC) instance per job (issue #243); and the hypervisor method, a throwaway virtual machine per job (issue #149) |
+
+Until a Linux kind exists, send such a job to a Mac's engine kind or to a cloud
+destination ([cloud runners](./cloud-runners.md)); a job that names a kind no
+host offers waits, it does not fail.
+
+### Jobs that size themselves from memory
+
+A memory limit on a runner (`running-man-worker resources --memory 8g`) is a
+ceiling the kernel enforces, not a number the job is told. **What it does:**
+when the processes of the runner's container together need more than the limit
+— there is no swap on top — the kernel kills processes in that container.
+**What it does not change:** what the system *says* it has. A tool that reads
+total or free memory (`/proc/meminfo`, `free`) still sees the memory of the
+whole container engine: the machine's on a Linux host, the engine's virtual
+machine's on a Mac. So a tool that sizes its heap, its caches or its number of
+workers from that figure plans for more than the runner may use.
+
+**How it shows up:** a step that dies in the middle of a run with no error of
+its own — typically exit code 137 (128 + 9: the process was killed with
+`SIGKILL`) — or a test run whose workers disappear one by one. The other
+runners and the host are not affected; that is what the limit is for.
+
+**What a workflow can set for its own tools.** Give the tool its budget
+yourself, below the runner's limit, in the workflow that knows what it runs:
+
+```yaml
+env:
+  NODE_OPTIONS: --max-old-space-size=4096   # Node.js: V8's old-space limit, in MiB
+  GOMEMLIMIT: 6GiB                          # Go: a soft limit for the memory the Go runtime manages
+```
+
+and run fewer things at once where each takes its own share: a lower `-j` for
+`make`, fewer test workers. A soft limit such as `GOMEMLIMIT` makes the
+runtime collect sooner; it does not stop a program that truly needs more.
+
+**Running Man sets no memory variable**, by the owner's decision (2026-12-31).
+The [CPU hint](./mac-worker.md#jobs-that-count-cpus) works because its variable
+means one thing to one tool and a workflow's own value wins. Nothing like it
+exists for memory: the variables that would do it are shared ones — `NODE_OPTIONS`
+carries every other Node.js option a job sets — and a value from Running Man
+would replace or be replaced by the job's own. So Running Man never sets
+`NODE_OPTIONS` or any other shared variable; the lines above belong in the
+workflow.
 
 ## 14. Availability heartbeat
 

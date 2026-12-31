@@ -103,6 +103,12 @@ export const REASONS = {
   // Only for an instruction from the server: on the machine, naming a version with `--to` is asking for it.
   downgrade_refused: (m: Measured) =>
     `This host runs ${said(m, "running")}, and ${said(m, "version")} is older. An older version is installed only when it is asked for as one.`,
+  // The floor is a constant of a release (`UPDATE_FLOOR`), or what the server's release says in `hello`: the higher of the two the worker knows.
+  below_floor: (m: Measured) =>
+    `${said(m, "version")} is below ${said(m, "floor")}, the lowest version a host may be moved to: a release that fixes a vulnerability in the worker set that floor. Update to ${said(m, "floor")} or later.`,
+  // `--drain` hands the update to the running service, which fetches from the release itself: carried files would be verified and thrown away.
+  drain_with_from: () =>
+    "`--drain` and `--from` cannot be used together: with `--drain` the running service fetches the version from the release itself, so the carried files would be verified and thrown away. Nothing was changed. On a host that cannot fetch the release: drain it in the dashboard, run `update --from <directory> --wait`, and resume it afterwards.",
   no_space: (m: Measured) => `Not enough space in ${said(m, "path")} for the new version.`,
   credential_unreadable: () => "The new worker could not read the pairing.",
   refused_by_server: () => "The server did not accept the new worker.",
@@ -156,7 +162,7 @@ export const STEPS: Record<Procedure, readonly StepDefinition[]> = {
     { id: "S14", step: "contact", title: "Contact", by: "worker", refusals: [] },
   ],
   update: [
-    { id: "U1", step: "able", title: "Able to update", by: "worker", refusals: ["layout_not_managed", "service_not_managed", "program_not_writable", "update_in_progress", "already_current", "downgrade_refused"] },
+    { id: "U1", step: "able", title: "Able to update", by: "worker", refusals: ["drain_with_from", "drain_unsupported", "layout_not_managed", "service_not_managed", "program_not_writable", "update_in_progress", "already_current", "downgrade_refused", "below_floor"] },
     { id: "U2", step: "fetch", title: "Fetch", by: "worker", refusals: [...FETCH, "cpu_too_old", "no_space"] },
     { id: "U3", step: "verify", title: "Checksum", by: "worker", refusals: VERIFY },
     { id: "U4", step: "selftest", title: "Self-test", by: "worker", refusals: ["not_runnable", "wrong_version", "credential_unreadable", "refused_by_server", "server_unreachable"] },
@@ -186,7 +192,11 @@ export const stepOf = (procedure: Procedure, step: string): StepDefinition & { i
   return { ...steps[index]!, index: index + 1, of: procedure === "update" ? 7 : steps.length };
 };
 
-export const ROLLBACK_CAUSES = ["did_not_start", "no_contact", "credential_unreadable", "refused_by_server", "by_hand"] as const;
+/**
+ * How an update that was recorded as switching ended without being confirmed. `never_switched` is the one that is
+ * no roll-back: the new program was never started and the host never left the version it had.
+ */
+export const ROLLBACK_CAUSES = ["did_not_start", "no_contact", "credential_unreadable", "refused_by_server", "by_hand", "never_switched"] as const;
 export type RollbackCause = (typeof ROLLBACK_CAUSES)[number];
 
 /** One record per step (contract §1). No record ever holds the pairing code or the host credential. */

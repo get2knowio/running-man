@@ -40,6 +40,8 @@ export interface CoreDeps {
    * as it moves `clock`. Left out: the clock, which is what a test moves by hand.
    */
   monotonic?: () => number;
+  /** The version floor for worker updates of this server's release. Left out: the release's own (`UPDATE_FLOOR`); a test states another. */
+  updateFloor?: string | null;
 }
 
 /** One scale set's session, as this process holds it. The session itself (its queue's address and token) lives inside the port. */

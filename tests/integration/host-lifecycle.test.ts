@@ -17,7 +17,7 @@ import { main } from "../../worker/main";
 import { sha256 } from "../../worker/lifecycle/release";
 import { parseRecords } from "../../worker/lifecycle/report";
 import { FakeLinuxHost, FakeMacHost, lifecycle, programBytes } from "../../worker/lifecycle/testing";
-import { restartRequested } from "../../worker/lifecycle/update";
+import { readUpdate, restartRequested, writeUpdate } from "../../worker/lifecycle/update";
 import { loadState } from "../../worker/state";
 import { createHarness, selectRepo } from "../support";
 
@@ -167,7 +167,10 @@ describe.each(vectors.map((vector) => [vector.name, vector] as const))("%s", (_,
     }
     const release = given.has("release:tampered") ? l.release(NEXT, { asset: "tampered\n" }) : given.has("release:next") ? l.release(NEXT) : "";
     const command = vector.command.map((word) => word.replace("<next>", NEXT).replace("<release>", release).replace("<sha256 of the next worker>", sha256(Buffer.from(programBytes(NEXT)))));
+    if (given.has("floor:above-next")) l.settings.updateFloor = `${NEXT.split(".")[0]}.${Number(NEXT.split(".")[1]) + 1}.0`;
+    if (given.has("switch-cut-short")) await writeUpdate(l.serviceHome, { id: "local_cut", from: VERSION, to: NEXT, state: "switched", switchedAt: l.machine.clocks.wall(), starts: 0 });
     l.escalations.length = 0;
+    l.requests.length = 0;
 
     const exit = await l.run([...command, "--json"], {
       code: vector.token ? await pairingToken(h) : undefined,
@@ -201,10 +204,14 @@ describe.each(vectors.map((vector) => [vector.name, vector] as const))("%s", (_,
       "current:next": () => link("current") === "next",
       "current:this": () => link("current") === "this",
       "known-good:this": () => link("known-good") === "this",
+      "record:never-switched": async () => {
+        const record = await readUpdate(l.serviceHome);
+        return record?.state === "rolled_back" && record.cause === "never_switched";
+      },
     };
     for (const fact of vector.after) {
-      const counted = /^(hosts|escalations):(\d+)$/.exec(fact);
-      if (counted) expect({ [counted[1]!]: counted[1] === "hosts" ? hosts.length : l.escalations.length }).toEqual({ [counted[1]!]: Number(counted[2]) });
+      const counted = /^(hosts|escalations|requests):(\d+)$/.exec(fact);
+      if (counted) expect({ [counted[1]!]: counted[1] === "hosts" ? hosts.length : counted[1] === "requests" ? l.requests.length : l.escalations.length }).toEqual({ [counted[1]!]: Number(counted[2]) });
       else expect({ [fact]: await facts[fact]!() }).toEqual({ [fact]: true });
     }
   });

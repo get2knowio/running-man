@@ -1,11 +1,11 @@
 # Validation Evidence
 
-**Neither increment is accepted.** Increment A (the pool, 0.6.0) is implemented and its automated suite passes against stand-ins; increment B is not implemented. No live check has been performed for either. The acceptance runs need a GitHub App installation, a test repository, two machines to pair (increment A), and a deployment with a container engine able to run a nested engine (increment B) — none of which were available where this feature was specified, planned and built.
+**Neither increment is accepted.** Increment A (the pool, 0.6.0) is implemented and its automated suite passes against stand-ins; increment B is not implemented, and since 2026-12-31 it is **retired by the owner's decision** (#147): its rows below (B-01 to B-19) are not applicable and will not be run. No live check has been performed for either. The acceptance runs need a GitHub App installation, a test repository, two machines to pair (increment A), and a deployment with a container engine able to run a nested engine (increment B) — none of which were available where this feature was specified, planned and built.
 
 | What | Where | Status |
 | --- | --- | --- |
 | Acceptance report, increment A — the pool, two paired hosts | [acceptance-report-a.md](./acceptance-report-a.md) | Every row **LIVE VALIDATION PENDING** |
-| Acceptance report, increment B — the built-in local host; the Hola gate | [acceptance-report-b.md](./acceptance-report-b.md) | Every row **LIVE VALIDATION PENDING** |
+| Acceptance report, increment B — the built-in local host; the Hola gate | [acceptance-report-b.md](./acceptance-report-b.md) | **Not applicable**: increment B was retired by the owner on 2026-12-31 (#147). Its rows were never run |
 | Procedures | [quickstart.md](../quickstart.md) sections B, C and D | — |
 | Two hosts in the pool, each serving jobs labelled for it, at once | A-01 to A-04 | **LIVE VALIDATION PENDING** |
 | Draining, losing or revoking one host leaves the other serving; capacity never exceeded per host | A-05, A-06, A-09, A-10 | **LIVE VALIDATION PENDING** |
@@ -50,3 +50,20 @@ Kept here so that nobody mistakes the design's confidence for knowledge. Sources
 3. Export the redacted evidence from the dashboard; save it here; run `bun scripts/scan-evidence.ts specs/*/evidence` before committing.
 4. Correct the product's wording and the guides wherever a **Finding** row came out differently from what the design read, then mark it.
 5. Only then change a report's summary line. The Hola recipe stays "unconfirmed" until every H row has passed.
+
+## A result that somebody else observed: REPORTED
+
+A result this project did not observe itself is never written as confirmed and never left out. It is recorded as **reported**, in the status cell of its row, in exactly this form:
+
+```
+**REPORTED by the operator, YYYY-MM-DD; not verified by us**: <what was reported, in the reporter's own terms>
+```
+
+The rule:
+
+- The date is the day of the run as it was reported. A file whose summary line gives the date once may leave it out of its rows, and then says so in that summary.
+- A row keeps what the report said it did **not** show, and any deviation from the step as written.
+- **PASSED** is only for a run whose output is in this folder. A reported row never makes a report read accepted, and a row nobody reported stays **LIVE VALIDATION PENDING**.
+- Nothing is reconstructed: a value enters only from the operator's own notes or pasted output. Not from memory, and not from a summary of a conversation. Without them the row stays pending.
+- No real repository, organization, person, host name or address: placeholders such as `<owner-1>/<repo-1>` and `host-1`.
+- Run `bun scripts/scan-evidence.ts specs/*/evidence` before committing.

@@ -31,7 +31,7 @@
 | A-08 | Nothing left after delete; the image still listed. A used guest took roughly 1 GB. Pruning: `TART_NO_AUTO_PRUNE` (set throughout), `--prune-limit`, `tart prune` | REPORTED by the operator; not verified by us |
 | A-09 | Guest footprint 8.2 GB; `ps` RSS was unreliable (10.4 GB idle, 1.6 GB working). Free memory 68 % before load, 50 % working, 42 % with two guests, at pressure level 2 (warning). Swap went from almost 0 to 2.4 GB. Docker's limit is 23.6 GiB. A compiler and hashing loop was used instead of `xcodebuild` | REPORTED by the operator; not verified by us |
 | A-10 | Hashes equal, all counts 0. The one-job runner reached "Listening for Jobs"; its registration is removed | REPORTED by the operator; not verified by us · passed |
-| A-11 | **Could not be measured, because the owner does not want the Mac put to sleep** | NOT MEASURED |
+| A-11 | **Could not be measured, because the owner does not want the Mac put to sleep** | NOT MEASURED — **NOT APPLICABLE by the owner's choice (2026-12-31)**: no sleep test will be run |
 | A-12 | Passed with the third option. From the guest, in the order default network; `--net-softnet`; plus `--net-softnet-block=@host` — the Mac by the gateway address: reached; reached; NOT reached. The Mac by its address on the local network: reached; not reached; not reached. A service on the local network: reached; not reached; not reached. The other guest: not reached in all three. GitHub: yes; yes; only with a public DNS server set in the guest. Softnet picks a new subnet each run, so block `@host`, not a fixed address. Its set-up made the binary root-owned and setuid; running it set the DHCP lease to 600 s. No IPv6 neighbour answered | REPORTED by the operator; not verified by us · passed |
 | A-13 | The guest survived its terminal closing. The `tart exec` client did not, and the loop inside the guest stopped with it. A job started this way would not survive a worker restart unless it is detached inside the guest | REPORTED by the operator; not verified by us |
 | A-14 | Done. `rm-eval-base` kept until the owner decides | REPORTED by the operator; not verified by us |
@@ -67,4 +67,4 @@ Reported by the operator as: "PASS, with two requirements for the worker". Tart 
 
 ## 6. Not shown by this evaluation
 
-Sleep (A-11). The licences of the base image's contents (the owner's). The Softnet block proved by data through the worker's own probe rather than by a refused connection. The own-session start made by the real worker rather than by the evaluation's means. Anything through the worker itself.
+Sleep (A-11: not applicable by the owner's choice, 2026-12-31 — it stays unmeasured). The licences of the base image's contents (the owner's). The Softnet block proved by data through the worker's own probe rather than by a refused connection. The own-session start made by the real worker rather than by the evaluation's means. Anything through the worker itself.

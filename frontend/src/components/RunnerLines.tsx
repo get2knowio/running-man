@@ -3,7 +3,7 @@ import { githubPage } from '../../../shared/github-url'
 import type { HostView, RunnerView } from '../../../shared/snapshot'
 import Interruption from './Interruption'
 import HowItEnded from './HowItEnded'
-import { offeringTitle } from './hostText'
+import { cannotAskText, offeringTitle } from './hostText'
 import { ago } from './landscapeText'
 import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed } from './runnerState'
 import StatusBadge from './StatusBadge'
@@ -55,6 +55,9 @@ export default function RunnerLines({ host, runners, hidden, now, marked, onMark
   const known = host.offerings.filter((offering) => offering.known)
   const kinds = known.length > 1 ? known.filter((offering) => runners.some((runner) => runner.offering === offering.offering)) : []
   const groups: Array<{ title: string | null; list: RunnerView[] }> = kinds.length > 0 ? kinds.map((offering) => ({ title: offeringTitle(offering), list: runners.filter((runner) => runner.offering === offering.offering) })) : [{ title: null, list: runners }]
+  /** The kinds whose method did not answer at the host's last list: their runners are as last known. */
+  const silent = new Set(known.filter((offering) => offering.own?.cannotAsk).map((offering) => offering.offering))
+  const whySilent = cannotAskText(host)
   // A runner of a kind the host no longer reports is still a runner on it.
   const stray = kinds.length > 0 ? runners.filter((runner) => !kinds.some((offering) => offering.offering === runner.offering)) : []
   if (stray.length > 0) groups.push({ title: 'Another kind', list: stray })
@@ -63,7 +66,7 @@ export default function RunnerLines({ host, runners, hidden, now, marked, onMark
     <div className="runner-lines">
       {groups.map((group) => (
         <ul key={group.title ?? 'all'} aria-label={group.title ? `Runners on ${host.name}: ${group.title}` : `Runners on ${host.name}`}>
-          {group.title && <li className="runner-kind-head" aria-hidden="true">{group.title}</li>}
+          {group.title && <li className="runner-kind-head" aria-hidden="true">{group.title}{group.list.some((runner) => silent.has(runner.offering)) && <span className="runner-kind-silent"> · {whySilent}</span>}</li>}
           {group.list.map((runner) => {
             const left = cleanupLeft(runner)
             const unconfirmed = containerUnconfirmed(runner)
@@ -78,7 +81,12 @@ export default function RunnerLines({ host, runners, hidden, now, marked, onMark
                 onFocus={() => onMark?.(runner.target?.id ?? null)} onBlur={() => onMark?.(null)}
               >
                 <span className="runner-line-state">
-                  {runner.contactLost ? <span className="status status-muted" title={`Contact with ${runner.hostName} is lost; this may be out of date.`}>not confirmed</span> : <StatusBadge state={runner.display} />}
+                  {runner.contactLost
+                    ? <span className="status status-muted" title={`Contact with ${runner.hostName} is lost; this may be out of date.`}>not confirmed</span>
+                    : silent.has(runner.offering) && runner.endedAt === null
+                      // Its kind could not be asked: what it was last known to be is not shown as what it is.
+                      ? <span className="status status-muted" title={`Last known ${runner.display}. ${whySilent}`}>not confirmed<span className="sr-only">: last known {runner.display}. {whySilent}</span></span>
+                      : <StatusBadge state={runner.display} />}
                 </span>
                 <span className="runner-serves">{isMarked && <span className="sr-only">(marked) </span>}<Serves runner={runner} now={now} /></span>
                 <Link className="mono runner-line-name" to={`/runners/${runner.id}`}>{runner.name}</Link>
