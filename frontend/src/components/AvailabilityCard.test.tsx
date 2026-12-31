@@ -74,8 +74,10 @@ describe('the availability card', () => {
       ],
     })
     const waiting = within(screen.getByRole('list', { name: 'Jobs waiting more than two minutes' })).getAllByRole('listitem')
-    expect(waiting[0]).toHaveTextContent('Could run on: rack-01 (out of contact), rack-02. GitHub chooses among those that are idle.')
-    expect(waiting[1]).toHaveTextContent('asked for something no host offers (self-hosted, windows)')
+    // What each asked for, and which hosts could take it, stands once above the jobs that asked for it (issue: one explanation per kind asked for).
+    const asks = [...screen.getByRole('list', { name: 'Jobs waiting more than two minutes' }).querySelectorAll('li.job-ask')].map((line) => line.textContent)
+    expect(asks).toEqual(['For your own runners (self-hosted, linux, X64) · could run on: rack-01 (out of contact), rack-02. GitHub chooses among those that are idle.', 'No host offers self-hosted, windows'])
+    expect(waiting.map((row) => row.textContent)).toEqual(['build · waiting 3 minutes', 'win · waiting 3 minutes · hide'])
     // The row says it, once and plainly; no warning box under every row.
     expect(within(waiting[1]!).queryByText(/No host offers this\./)).toBeNull()
     expect(waiting[1]!.querySelector('.message-warning')).toBeNull()
@@ -97,11 +99,13 @@ describe('the availability card', () => {
     })
     const waiting = within(screen.getByRole('list', { name: 'Jobs waiting more than two minutes' })).getAllByRole('listitem')
     expect(waiting).toHaveLength(1)
-    expect(waiting[0]).toHaveTextContent('deploy · asked for something no host offers (self-hosted, windows) · waiting 7 minutes')
+    expect(waiting[0]).toHaveTextContent('deploy · waiting 7 minutes')
+    expect(screen.getByRole('list', { name: 'Jobs waiting more than two minutes' }).querySelector('li.job-ask')).toHaveTextContent('No host offers self-hosted, windows')
     expect(within(waiting[0]!).getByRole('link', { name: 'open in GitHub' })).toHaveAttribute('href', 'https://github.com/octo/private-repo/actions/runs/9/job/1')
     // A label nobody knows is said to be that, in a group of its own, and never as something no host offers.
     const unknown = screen.getByRole('list', { name: 'Jobs that asked for a label Running Man does not know' })
-    expect(within(unknown).getByRole('listitem')).toHaveTextContent('A job · asked for a label Running Man does not know (gpu-box) · waiting 3 minutes')
+    expect(within(unknown).getByRole('listitem')).toHaveTextContent('A job · waiting 3 minutes')
+    expect(unknown.querySelector('li.job-ask')).toHaveTextContent('Label not known: gpu-box')
     expect(unknown.closest('details')).not.toHaveAttribute('open')
     expect(unknown.closest('details')!.querySelector('summary')).toHaveTextContent('1 job asked for a label Running Man does not know')
     // Jobs that named a cloud runner were never meant for these hosts: one quiet count with a way to where routing is set, no row.
