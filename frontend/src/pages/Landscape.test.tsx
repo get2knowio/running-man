@@ -297,8 +297,9 @@ describe('accounts and repositories', () => {
     expect(within(first!).getAllByRole('cell')[0]!.textContent).toBe('3 waiting, as of 2 h ago')
     // Nothing was waiting there: nothing to carry, and it reads as any repository not looked at.
     expect(within(second!).getAllByRole('cell')[0]!.textContent).toBe('not looked at')
-    // Why, and since when.
-    expect(first).toHaveTextContent(`Its jobs are not being looked at since 3 h ago: the installation of the App on its account is suspended. What is waiting there now is not known.`)
+    // Why, and since when: once for the account's repositories, on no row.
+    expect(screen.getAllByText('None of acme’s 2 repositories is being looked at since 3 h ago: the installation of the App on its account is suspended. What is waiting in them now is not known.')).toHaveLength(1)
+    for (const row of [first, second]) expect(row).not.toHaveTextContent('Its jobs are not being looked at')
     // The card: the same count and the same age, by the same words.
     expect(card).toHaveTextContent('Last seen: acme/api 3 waiting, as of 2 h ago.')
     expect(card).toHaveTextContent(`acme/api (since ${formatTime(since)}: the installation of the App on its account is suspended)`)
@@ -307,17 +308,20 @@ describe('accounts and repositories', () => {
     expect(screen.queryByText('3 waiting')).toBeNull()
   })
 
-  it('the same reason for the next repository of a group is not spelled out twice, and a repository not looked at is not also called behind', async () => {
+  it('the same reason for several repositories of an account is said once for all of them, and a repository not looked at is not also called behind', async () => {
     const made = several()
     const view = landscapeFor(made)
     for (const repo of view.senders[1]!.targets[0]!.repositories) Object.assign(repo, { waiting: null, notLookedAt: 'installation_suspended', behind: true })
     made.landscape = view
     await show(made)
     const [, first, second] = within(screen.getByRole('table', { name: 'Repositories of acme' })).getAllByRole('row')
-    expect(first).toHaveTextContent('Its jobs are not being looked at: the installation of the App on its account is suspended.')
-    expect(first).not.toHaveTextContent('have not all been looked at lately')
-    expect(second).toHaveTextContent('not looked at')
-    expect(second).toHaveTextContent('Not looked at either, for the same reason.')
+    expect(screen.getAllByText('None of acme’s 2 repositories is being looked at: the installation of the App on its account is suspended. What is waiting in them now is not known.')).toHaveLength(1)
+    for (const row of [first, second]) {
+      // Waiting, running, today, runners: four cells, and no fifth with a sentence.
+      expect(within(row!).getAllByRole('cell')).toHaveLength(4)
+      expect(within(row!).getAllByRole('cell')[0]!.textContent).toBe('not looked at')
+      expect(row).not.toHaveTextContent('have not all been looked at lately')
+    }
   })
 
   it('a job that waits for labels no host offers is said on its repository', async () => {

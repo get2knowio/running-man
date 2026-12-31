@@ -95,8 +95,31 @@ function GroupMove({ target, granted, sending, onMove }: { target: TargetView; /
 /** Above this many repositories in view, each account's quiet ones fold into one line. */
 export const FOLD_ABOVE = 20
 
-/** Nothing waiting, nothing running, nothing served today, and nothing said about it. */
-const isQuiet = (repo: LandscapeRepository, now: number): boolean => !wantsALook(repo) && repo.running.length === 0 && servedToday(repo.servedLately, now).jobs === 0
+/**
+ * Nothing waiting, nothing running, nothing served today, and nothing said about it. A repository that is not
+ * looked at for a reason the account's one line says (`covered`) is quiet too, unless something was last seen waiting.
+ */
+const isQuiet = (repo: LandscapeRepository, now: number, covered = false): boolean =>
+  (covered ? !repo.lastSeen?.waiting && repo.noHostOffers.length === 0 : !wantsALook(repo)) && repo.running.length === 0 && servedToday(repo.servedLately, now).jobs === 0
+
+/** Why several repositories of one account are not looked at, said once for all of them. */
+export interface Unwatched { reason: NonNullable<LandscapeRepository['notLookedAt']>; repositories: number; since: number | null }
+
+/** The reasons two or more of these repositories share; one repository alone says its own on its row. */
+export const unwatchedTogether = (repositories: LandscapeRepository[]): Unwatched[] => {
+  const found = new Map<Unwatched['reason'], LandscapeRepository[]>()
+  for (const repo of repositories) if (repo.notLookedAt !== null) found.set(repo.notLookedAt, [...(found.get(repo.notLookedAt) ?? []), repo])
+  return [...found].filter(([, repos]) => repos.length > 1).map(([reason, repos]) => ({
+    reason,
+    repositories: repos.length,
+    // The moment from which it holds for every one of them; not said when one of them gives none.
+    since: repos.every((repo) => repo.notLookedAtSince !== undefined) ? Math.max(...repos.map((repo) => repo.notLookedAtSince!)) : null,
+  }))
+}
+
+/** "None of acme's 21 repositories is being looked at since 2 h ago: …. What is waiting in them now is not known." */
+export const unwatchedText = (account: string, all: number, { reason, repositories, since }: Unwatched, now: number): string =>
+  `${repositories === all ? `None of ${account}’s ${all} repositories is being looked at` : `${repositories} of ${account}’s ${all} repositories are not being looked at`}${since === null ? '' : ` since ${ago(since, now)} ago`}: ${NOT_LOOKED_AT[reason]}. What is waiting in them now is not known.`
 
 /** What marks a block and its runners for each other, and which blocks a chosen scope leaves. */
 export interface Linking {
@@ -122,8 +145,12 @@ function Repositories({ account, places, full, now, notable = false, fold = fals
   fold?: boolean
 }) {
   const [unfolded, setUnfolded] = useState(false)
-  const quiet = notable ? places.reduce((sum, { sent }) => sum + sent.repositories.filter((repo) => !wantsALook(repo)).length, 0) : 0
-  const still = fold && !notable ? places.reduce((sum, { sent }) => sum + sent.repositories.filter((repo) => isQuiet(repo, now)).length, 0) : 0
+  const every = places.flatMap(({ sent }) => sent.repositories)
+  const together = unwatchedTogether(every)
+  /** Its reason is in the account's one line: its row does not repeat it. */
+  const covered = (repo: LandscapeRepository) => together.some(({ reason }) => reason === repo.notLookedAt)
+  const quiet = notable ? every.filter((repo) => !wantsALook(repo)).length : 0
+  const still = fold && !notable ? every.filter((repo) => isQuiet(repo, now, covered(repo))).length : 0
   // One quiet repository is its own line already.
   const folding = still > 1
   const ways = new Set(places.map(({ target }) => wayIn(target))).size > 1
@@ -135,6 +162,7 @@ function Repositories({ account, places, full, now, notable = false, fold = fals
           {sent.hosts.length > 0 ? ` on ${sent.hosts.map((host) => host.name).join(', ')}` : ''}
         </p>
       ))}
+      {together.map((unwatched) => <p key={unwatched.reason} className="src-group src-unwatched">{unwatchedText(account, every.length, unwatched, now)}</p>)}
       <table className="src-table" aria-label={`Repositories of ${account}`}>
         <thead className="sr-only">
           <tr><th scope="col">Repository</th><th scope="col">Waiting</th><th scope="col">Running</th><th scope="col">Served today</th><th scope="col">Runners now</th></tr>
@@ -143,17 +171,17 @@ function Repositories({ account, places, full, now, notable = false, fold = fals
           {places.flatMap(({ target, sent }) => {
             const group = target.kind === 'organization'
             const where = sent.hosts.length > 0 ? ` on ${sent.hosts.map((host) => host.name).join(', ')}` : ''
-            return sent.repositories.map((repo, index) => {
-              if (notable && !wantsALook(repo)) return null
-              if (folding && !unfolded && isQuiet(repo, now)) return null
+            return sent.repositories.map((repo) => {
+              const said = covered(repo)
+              if (notable && (!wantsALook(repo) || isQuiet(repo, now, said))) return null
+              if (folding && !unfolded && isQuiet(repo, now, said)) return null
               const notes = [
-                ...(repo.notLookedAt !== null ? [`Its jobs are not being looked at${repo.notLookedAtSince === undefined ? '' : ` since ${ago(repo.notLookedAtSince, now)} ago`}: ${NOT_LOOKED_AT[repo.notLookedAt]}. What is waiting there ${repo.lastSeen?.waiting ? 'now ' : ''}is not known.`] : []),
+                ...(repo.notLookedAt !== null && !said ? [`Its jobs are not being looked at${repo.notLookedAtSince === undefined ? '' : ` since ${ago(repo.notLookedAtSince, now)} ago`}: ${NOT_LOOKED_AT[repo.notLookedAt]}. What is waiting there ${repo.lastSeen?.waiting ? 'now ' : ''}is not known.`] : []),
                 ...repo.noHostOffers.map((labels) => `A job waits for labels no host offers: ${labels.join(', ')}.`),
                 // A repository that is not looked at at all has said the stronger thing already.
                 ...(repo.behind && repo.notLookedAt === null ? ['Its jobs have not all been looked at lately: these figures may be short.'] : []),
               ]
               const served = servedToday(repo.servedLately, now)
-              const before = sent.repositories[index - 1]
               return (
                 <tr key={repo.id} className={repo.notLookedAt !== null ? 'src-row src-row-quiet' : 'src-row'}>
                   <th scope="row" title={repo.fullName}>
@@ -170,10 +198,7 @@ function Repositories({ account, places, full, now, notable = false, fold = fals
                     {served.jobs === 0 ? 'none yet' : `${count(served.jobs, 'job')} · ${served.minutes} min`}
                   </td>
                   <td data-label="Runners" className={group ? 'src-none' : undefined}>{group ? 'the group’s' : `${runnersText(sent.runners)}${where}`}</td>
-                  {notes.length > 0 && (
-                    // The same reason for the next repository of a group is said once.
-                    <td className="src-note">{before && before.notLookedAt !== null && before.notLookedAt === repo.notLookedAt && notes.length === 1 ? 'Not looked at either, for the same reason.' : notes.join(' ')}</td>
-                  )}
+                  {notes.length > 0 && <td className="src-note">{notes.join(' ')}</td>}
                 </tr>
               )
             })
