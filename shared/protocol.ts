@@ -12,6 +12,7 @@ import { ceilingOf } from "./offerings";
 import { parseRunnerLimits, type RunnerLimits } from "./resources";
 import { MAX_MEASURED_KEYS } from "./separation";
 import { parseFacts, type Facts, type Reason } from "./verification";
+import { compareVersions, MIN_DRAINING_SERVER } from "./version";
 
 export const PAIRING_TOKEN_PREFIX = "rmpair1.";
 export const WORKER_VERSION_HEADER = "X-Running-Man-Worker";
@@ -229,6 +230,8 @@ export interface InstallReport {
   account?: string;
   /** The directory the program is installed in, for a managed install. */
   root?: string;
+  /** The version floor for updates this worker's release sets (`UPDATE_FLOOR`): it refuses to be moved below it. Absent: it sets none, or is from before it said so. */
+  updateFloor?: string;
 }
 
 /** An account name and a directory as they may be put into a line an operator copies: nothing a shell would read as more than a word. */
@@ -249,6 +252,7 @@ export function parseInstallReport(input: unknown): InstallReport | null {
   const remoteUpdate = Number.isInteger(value.remoteUpdate) && (value.remoteUpdate as number) >= 1 && (value.remoteUpdate as number) <= 99 ? (value.remoteUpdate as number) : undefined;
   const account = typeof value.account === "string" && ACCOUNT_NAME.test(value.account) ? value.account : undefined;
   const root = typeof value.root === "string" && INSTALL_ROOT.test(value.root) && !value.root.split("/").includes("..") ? value.root : undefined;
+  const updateFloor = typeof value.updateFloor === "string" && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(value.updateFloor) ? value.updateFloor : undefined;
   return {
     layout: value.layout,
     service: value.service,
@@ -258,6 +262,7 @@ export function parseInstallReport(input: unknown): InstallReport | null {
     ...(remoteUpdate ? { remoteUpdate } : {}),
     ...(account ? { account } : {}),
     ...(root ? { root } : {}),
+    ...(updateFloor ? { updateFloor } : {}),
   };
 }
 
@@ -269,6 +274,32 @@ export interface HelloResponse {
   deploymentLabel: string;
   /** Per release asset, the SHA-256 the server's image was built with. Absent where the image carries none. */
   checksums?: Record<string, string>;
+  /**
+   * What this server can do that a worker may ask of it, by name (`HELLO_SUPPORTS`). Absent: a server from before
+   * it said so, which is judged by its version as before (`canDrainForUpdate`). A name this worker does not know is ignored.
+   */
+  supports?: string[];
+  /**
+   * The lowest worker version this server's release lets a host be moved to (`UPDATE_FLOOR`): MAJOR.MINOR.PATCH.
+   * Absent where the release sets none, and from a server before it said so.
+   */
+  updateFloor?: string;
+}
+
+/** The server takes `POST /worker/v1/updates`: it drains a host for an update the host's own `update --drain` asks for. */
+export const SUPPORTS_UPDATE_DRAIN = "update_drain";
+/** Everything this server says it supports in `hello`. */
+export const HELLO_SUPPORTS: readonly string[] = [SUPPORTS_UPDATE_DRAIN];
+/**
+ * Whether the server that answered `hello` drains a host for an update: `yes` and `no` are what it says itself;
+ * a server that says nothing of what it supports is from before it did, and is `no` when its version is from
+ * before the route existed, and otherwise `unsaid` — the one release that has the route and does not say so, which
+ * is asked as it always was.
+ */
+export function canDrainForUpdate(hello: Pick<HelloResponse, "supports" | "serverVersion">): "yes" | "no" | "unsaid" {
+  if (Array.isArray(hello.supports)) return hello.supports.includes(SUPPORTS_UPDATE_DRAIN) ? "yes" : "no";
+  const compared = typeof hello.serverVersion === "string" ? compareVersions(hello.serverVersion, MIN_DRAINING_SERVER) : null;
+  return compared === -1 ? "no" : "unsaid";
 }
 
 /** `POST /worker/v1/leave`: a host asking to be drained, then unpaired, for its own removal (009). */

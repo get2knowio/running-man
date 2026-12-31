@@ -114,7 +114,29 @@ the service switches when the host holds none, and the server serves the host ag
 command itself changes nothing on the machine and gives up no runner on its own authority; the
 update shows on the host's card, where it can be cancelled. `--drain --wait` stays until it has
 ended and says what it waits for. It works for your server's own version only (leave `--to` out),
-and it needs a server that can do it: an older server is said to be that, and nothing is changed.
+and it needs a server that can do it: the command asks the server first, before it fetches
+anything, and an older server is said to be that, with nothing fetched and nothing changed.
+
+| You type | What happens |
+| --- | --- |
+| `update` | To your server's version, checked against the release and your server's checksum. Refuses while the host holds a runner |
+| `update --wait` | The same, and waits until the host holds no runner |
+| `update --drain` | The same version; your server drains the host, the service switches, your server resumes it |
+| `update --drain --wait` | The same, and stays until it has ended |
+| `update --to <x.y.z> [--sha256 <hex>]` | A version you name. Refused when it is below the version floor (below) |
+| `update --from <directory>` | Takes the worker and `SHA256SUMS` from a directory you carried to the host, for a host that cannot reach the release. Checked the same way |
+| `update --drain --from <directory>` | **Refused, and nothing is changed.** With `--drain` the running service fetches the version from the release itself, so the carried files would be verified and thrown away, and the service's own fetch fails on exactly such a host. Instead: **Drain** the host in the dashboard, run `update --from <directory> --wait`, and **Resume** it afterwards |
+| `update rollback` | Back to the version before, while the new one is not yet confirmed. Refused when that version is below the version floor |
+
+**A version floor.** A release that fixes a vulnerability in the worker can set a floor: the lowest
+version a host may be moved to. A worker refuses `update --to` a version below the floor of its
+own release, and below the one your server's release states (it asks your server, where the host
+is paired); it refuses an instruction from the dashboard to go below it; and `update rollback`
+refuses to go back below it and says to update forward instead. Each refusal names the floor. No
+release has set one so far. One thing a floor does not stop: a new version that does not start, or
+does not reach your server, is still put back **by itself** to the version before, whatever that
+version is. A host that does not serve is not better than one that serves on the older version,
+and `update status` and the host's card say that it happened.
 
 **From the dashboard** (from 0.12.0): the same update, begun with the **Update** button
 on the host instead of on the machine: [Hosts](./hosts.md#update-a-hosts-worker-from-the-dashboard).
