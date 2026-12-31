@@ -135,3 +135,11 @@ describe('the runners under a host, which are the runners occupying a slot', () 
     expect(lines.at(-1)).toBe('Its host has not confirmed that the container is gone.')
   })
 })
+
+describe('a busy runner under its host', () => {
+  it('says its job’s own name beside the workflow', () => {
+    const runner = runnerView({ id: 'rnr_9', name: 'rm-named', state: 'busy', display: 'busy', jobFrom: { repository: 'octo/private-repo', workflow: 'Build and test', job: 'unit (node 22)', url: RUN } })
+    show([runner])
+    expect(screen.getByRole('link', { name: 'Build and test · unit (node 22)', hidden: true })).toHaveAttribute('href', RUN)
+  })
+})

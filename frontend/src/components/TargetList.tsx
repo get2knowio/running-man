@@ -5,7 +5,7 @@ import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
 import { NOT_LOOKED_AT } from './cloudText'
 import { formatTime } from './format'
-import { ago, count, howReached, runnersText, servedToday, wantsALook, wayIn } from './landscapeText'
+import { ago, asOf, count, howReached, runnersText, servedToday, wantsALook, wayIn } from './landscapeText'
 import More from './More'
 import ServeDialog from './ServeDialog'
 import { useNarrow } from './useNarrow'
@@ -131,7 +131,7 @@ function Repositories({ account, places, full, now, notable = false }: {
             return sent.repositories.map((repo, index) => {
               if (notable && !wantsALook(repo)) return null
               const notes = [
-                ...(repo.notLookedAt !== null ? [`Its jobs are not being looked at: ${NOT_LOOKED_AT[repo.notLookedAt]}. What is waiting there is not known.`] : []),
+                ...(repo.notLookedAt !== null ? [`Its jobs are not being looked at${repo.notLookedAtSince === undefined ? '' : ` since ${ago(repo.notLookedAtSince, now)} ago`}: ${NOT_LOOKED_AT[repo.notLookedAt]}. What is waiting there ${repo.lastSeen?.waiting ? 'now ' : ''}is not known.`] : []),
                 ...repo.noHostOffers.map((labels) => `A job waits for labels no host offers: ${labels.join(', ')}.`),
                 // A repository that is not looked at at all has said the stronger thing already.
                 ...(repo.behind && repo.notLookedAt === null ? ['Its jobs have not all been looked at lately: these figures may be short.'] : []),
@@ -145,7 +145,7 @@ function Repositories({ account, places, full, now, notable = false }: {
                     {ways && <span className="src-way"> {wayIn(target)}</span>}
                   </th>
                   <td data-label="Waiting" className={repo.waiting ? 'src-waiting' : 'src-none'}>
-                    {repo.waiting === null ? 'not looked at' : repo.waiting === 0 ? 'none' : `${repo.waiting}${repo.oldestWaitingSince !== null ? ` · oldest ${ago(repo.oldestWaitingSince, now)}` : ''}`}
+                    {repo.waiting === null ? (repo.lastSeen?.waiting ? asOf(`${repo.lastSeen.waiting} waiting`, repo.lastSeen.at, now) : 'not looked at') : repo.waiting === 0 ? 'none' : `${repo.waiting}${repo.oldestWaitingSince !== null ? ` · oldest ${ago(repo.oldestWaitingSince, now)}` : ''}`}
                   </td>
                   <td data-label="Running" className={repo.running.length ? undefined : 'src-none'}>
                     {repo.running.length === 0 ? 'none' : repo.running.map((job) => `${ago(job.since, now)} on ${job.hostName}`).join(', ')}

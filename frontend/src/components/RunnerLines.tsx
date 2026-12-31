@@ -4,7 +4,7 @@ import type { HostView, RunnerView } from '../../../shared/snapshot'
 import Interruption from './Interruption'
 import HowItEnded from './HowItEnded'
 import { offeringTitle } from './hostText'
-import { ago } from './landscapeText'
+import { ago, workName } from './landscapeText'
 import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed } from './runnerState'
 import StatusBadge from './StatusBadge'
 
@@ -19,7 +19,7 @@ function Serves({ runner, now }: { runner: RunnerView; now: number }) {
   if (from) {
     // Checked here as on the server: nothing but an https page of GitHub's own host becomes a link.
     const url = githubPage(from.url)
-    const work = from.workflow ?? (url ? 'job on GitHub' : null)
+    const work = workName(from) ?? (url ? 'job on GitHub' : null)
     return (
       <>
         {from.repository

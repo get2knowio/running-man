@@ -161,6 +161,7 @@ function jobView(core: Core, pool: PoolFacts, job: JobObservation, destinations:
     // The destination it was queued for; else whose cloud runners its labels name now.
     askedForName: job.askedFor.startsWith("dst:") ? (destinations.find((entry) => `dst:${entry.id}` === job.askedFor)?.name ?? null) : ask.cloudName,
     workflowName: job.workflowName,
+    ...(core.targets.jobNames.has(job.jobId) ? { jobName: core.targets.jobNames.get(job.jobId)! } : {}),
     since: job.createdAt,
     waitedMs: Math.max(0, now - job.createdAt),
     url: job.htmlUrl,
@@ -322,7 +323,7 @@ function assemble(core: Core, pool: PoolFacts): Parts {
     });
   }
   const unwatched = everyServed.filter((entry) => entry.notLookedAt !== null);
-  if (unwatched.length) warnings.push({ code: "not_looked_at", repositories: unwatched.map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt! })) });
+  if (unwatched.length) warnings.push({ code: "not_looked_at", repositories: unwatched.map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt!, ...(entry.notLookedAtSince === null ? {} : { since: entry.notLookedAtSince }) })) });
 
   return { settings, destinations, state, known, availability, unserved, waitingForCloud, notRouted, warnings, everyServed, served };
 }
@@ -402,7 +403,7 @@ export function buildCloudView(core: Core, pool: PoolFacts): CloudView {
     unservedJobs: parts.unserved,
     notRouted: parts.notRouted,
     waitingByRepository: ((context) => parts.served.map((entry) => ({ repository: entry.fullName, waiting: waitingSelfHosted(core, entry.repoId, context) })))(askContext(core)),
-    notLookedAt: parts.everyServed.filter((entry) => entry.notLookedAt !== null).map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt! })),
+    notLookedAt: parts.everyServed.filter((entry) => entry.notLookedAt !== null).map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt!, ...(entry.notLookedAtSince === null ? {} : { since: entry.notLookedAtSince }) })),
     observation: {
       completeSince: settings.observerCompleteSince,
       behindSince: settings.observerBehindSince,

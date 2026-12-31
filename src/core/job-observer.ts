@@ -83,6 +83,25 @@ interface Site {
   write(patch: { observerSweptTo?: number | null; observerCompleteSince?: number | null; observerBehindSince?: number | null }): void;
 }
 
+/** A job's name is text GitHub passes on from a workflow file: kept and shown as text only, cut at this length. */
+export const JOB_NAME_MAX = 80;
+/** No more names than this are kept: the oldest go first. Far above the jobs one pool has open at a time. */
+const JOB_NAMES_KEPT = 2000;
+
+/** Keeps the name of a job that is open, and drops it when the job has ended. */
+function keepName(core: Core, job: ListedJob): void {
+  const names = core.targets.jobNames;
+  // Control characters out, white space as one space: one line of text, whatever the workflow file holds.
+  const name = (job.name ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  names.delete(job.id);
+  if (job.status === "completed" || name === "") return;
+  names.set(job.id, name.length > JOB_NAME_MAX ? `${name.slice(0, JOB_NAME_MAX - 1)}…` : name);
+  for (const id of names.keys()) {
+    if (names.size <= JOB_NAMES_KEPT) break;
+    names.delete(id);
+  }
+}
+
 /** How long after a job is first seen its routing may still be settled by a later reading. */
 const SETTLE_WITHIN_MS = 15 * 60_000;
 
@@ -91,6 +110,7 @@ function record(core: Core, repoId: number, jobs: readonly ListedJob[], now: num
   const destinations = listDestinations(core.db);
   const readAt = getCloudSettings(core.db).goodAt;
   for (const job of jobs) {
+    keepName(core, job);
     upsertJob(
       core.db,
       repoId,

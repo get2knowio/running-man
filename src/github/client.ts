@@ -762,6 +762,7 @@ export function createOctokitGitHub(
             runId: Number(job.run_id),
             runAttempt: Number(job.run_attempt ?? 1),
             workflowName: job.workflow_name ?? null,
+            ...(typeof job.name === "string" && job.name !== "" ? { name: job.name } : {}),
             htmlUrl: job.html_url ?? null,
             labels: Array.isArray(job.labels) ? job.labels.map(String) : [],
             status: String(job.status),

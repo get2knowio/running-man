@@ -194,6 +194,12 @@ export interface ActivityView {
    */
   waitingAtLeast: boolean;
   /**
+   * Jobs that were waiting in the repositories the newest count leaves out, when each was last looked at: one the
+   * job observer has not got round to lately, or whose account does not answer or is suspended. `asOf` is the oldest
+   * of those looks. Never part of the newest count, and never drawn. Absent: there is none.
+   */
+  waitingLastKnown?: { jobs: number; asOf: number };
+  /**
    * Sums over the hosts, per point; `slots` counts only the share of each point a host was in contact; `busyPeak` the most runners busy at once over all hosts (the sum of the hosts' own
    * peaks would overstate it: they need not coincide). `waiting` is jobs queued for the operator's own runners in the served
    * repositories, null where the server did not know.

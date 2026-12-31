@@ -497,6 +497,23 @@ describe('a count of waiting jobs that is a lower bound', () => {
     expect(within(table).getAllByRole('row')[1]!.children[1]!.textContent).toBe('at least 3 jobs waiting now · most 5')
   })
 
+  it('what the count leaves out is said beside it as last known with its age, never added to it', async () => {
+    const view = atLeast()
+    await show({ ...view, waitingLastKnown: { jobs: 4, asOf: view.generatedAt - 12 * 60_000 } })
+    expect(cap(/^Jobs waiting/)).toBe('Jobs waitingat least 3 now · most 5 · 4 more, as of 12 min ago')
+    expect(chart(/^Jobs waiting for a runner, all hosts: at least 3 now, most 5 over the last hour\. 4 more, as of 12 min ago\.$/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+    const table = screen.getByRole('table', { name: 'Activity over the last hour, all hosts' })
+    expect(within(table).getAllByRole('row')[1]!.children[1]!.textContent).toBe('at least 3 jobs waiting now · most 5 · 4 more, as of 12 min ago')
+  })
+
+  it('with no count of now, the last known count is shown with its age and not as "now"', async () => {
+    const view = activityView(FIVE, { waiting: null })
+    await show({ ...view, waitingLastKnown: { jobs: 2, asOf: view.generatedAt - 3 * 3_600_000 } })
+    expect(cap(/^Jobs waiting/)).toBe('Jobs waitingnot known now · 2 waiting, as of 3 h ago')
+    expect(chart(/^Jobs waiting for a runner, all hosts: not known now\. 2 waiting, as of 3 h ago\.$/)).toBeInTheDocument()
+  })
+
   it('the pop-up says "at least" at the newest point, and gives an earlier point as it was recorded', async () => {
     await show(atLeast())
     move(239)

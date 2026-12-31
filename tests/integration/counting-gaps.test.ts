@@ -43,21 +43,35 @@ describe("finding 3: a repository served and not being looked at marks the total
     h.github.queueJob(X64, { repoFullName: "acme/api", workflowName: "x64 tests" });
     await hosts.pass(6 * MIN);
     expect((await cloud(h)).unservedJobs.map((job) => job.repository)).toEqual(["acme/api"]);
+    const suspendedAt = h.clock.now();
     h.github.installations.find((entry) => entry.id === ACME)!.suspended = true;
     await cloudJob(h, hosts, "acme/web", 20, 9013);
     await hosts.pass(20 * MIN);
     expect((await state(h)).targets.map((target) => [target.account, target.state])).toEqual([["octo", "serving"], ["acme", "suspended"]]);
     const view = await spend(h);
+    // Since when: the time the account's record has for it, which is after the jobs were queued and not after now.
+    const since = h.db.query<{ at: number }, []>("SELECT unreachable_since AS at FROM targets WHERE unreachable_reason = 'suspended'").get()!.at;
+    expect(since).toBeGreaterThanOrEqual(suspendedAt);
+    expect(since).toBeLessThanOrEqual(h.clock.now());
     expect(view.missing).toEqual([
-      { kind: "not_looked_at", repository: "acme/api", reason: "installation_suspended" },
-      { kind: "not_looked_at", repository: "acme/web", reason: "installation_suspended" },
+      { kind: "not_looked_at", repository: "acme/api", reason: "installation_suspended", since },
+      { kind: "not_looked_at", repository: "acme/web", reason: "installation_suspended", since },
+    ]);
+    expect((await cloud(h)).notLookedAt).toEqual([
+      { repository: "acme/api", reason: "installation_suspended", since },
+      { repository: "acme/web", reason: "installation_suspended", since },
+    ]);
+    expect((await state(h)).landscape!.senders.flatMap((sender) => sender.targets.flatMap((target) => target.repositories)).map((repo) => [repo.fullName, repo.notLookedAtSince])).toEqual([
+      [FIRST, undefined],
+      ["acme/api", since],
+      ["acme/web", since],
     ]);
     expect(view.total).toMatchObject({ valueMicros: 20_000, incomplete: true });
     expect((await state(h)).cloud!.spend.incomplete).toBe(true);
     const page = await cloud(h);
     expect(page.warnings).toContainEqual({
       code: "not_looked_at",
-      repositories: [{ repository: "acme/api", reason: "installation_suspended" }, { repository: "acme/web", reason: "installation_suspended" }],
+      repositories: [{ repository: "acme/api", reason: "installation_suspended", since }, { repository: "acme/web", reason: "installation_suspended", since }],
     });
     expect(page.unservedJobs).toEqual([]);
     expect(page.unserved).toBe(0);
