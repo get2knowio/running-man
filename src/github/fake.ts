@@ -729,7 +729,7 @@ export class FakeGitHub implements GitHubPort, ScaleSetPort {
   }
 
   /** A job enters GitHub's queue asking for these labels: in a new run, or as a later job of an existing one. */
-  queueJob(labels: string[], options: { repoFullName?: string; runId?: number; workflowName?: string; workflowFile?: string; branch?: string; event?: string } = {}): number {
+  queueJob(labels: string[], options: { repoFullName?: string; runId?: number; workflowName?: string; jobName?: string; workflowFile?: string; branch?: string; event?: string } = {}): number {
     const repoFullName = options.repoFullName ?? "octo/private-repo";
     const at = this.now();
     let runId = options.runId;
@@ -750,6 +750,7 @@ export class FakeGitHub implements GitHubPort, ScaleSetPort {
       runId,
       runAttempt: 1,
       workflowName: options.workflowName ?? "ci",
+      ...(options.jobName === undefined ? {} : { name: options.jobName }),
       htmlUrl: `https://github.com/${repoFullName}/actions/runs/${runId}/job/${id}`,
       labels: [...labels],
       status: "queued",

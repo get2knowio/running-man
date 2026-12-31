@@ -106,3 +106,19 @@ Where this section and an earlier one differ, this one is what is built.
 | the ledger entry is written before the clone | after a listing showed no machine of that name (else the launch is declined with `name_taken` and that machine is never touched), and before the clone |
 | the ceiling of 2 is the worker's | one constant, `MACOS_GUEST_CEILING` in `shared/offerings.ts`; the server reads a reported maximum of this kind as at most that (`parseOfferingReport`) |
 | a test guest left behind is removed after 5 minutes | once older than a whole test can take (`PROBE_STALE_MS`, 23 minutes); until then it keeps the kind closed |
+
+## 7. As built on 2026-12-31: the image commands, and another process at the same moment
+
+Where this section and an earlier one differ, this one is what is built. Nothing here was run on a Mac.
+
+| Earlier | As built now |
+| --- | --- |
+| §1 `check --probe` | not built: `macos status --probe` is that test, as §4 says |
+| §1 `macos image [<name>]` | built. Without a name: the image, the fingerprint it was pinned as and the one it has now, in full; no `tart` call; exit 3 when they differ; `--json`. With a name: `tart list --format json` and `tart get <name> --format json` through `createTart` (both already in §2), then the worker's fingerprint of that image's files; refused when the name is not listed, is not macOS by `tart get`, is not the shape of a name, or is the shape of a guest's name. It never pulls, clones or changes an image |
+| — | `macos image <name>` writes **only while the record of the worker's guests is empty** (no guest with a runner, no test guest), decided and written as one step under the record's lock file. An unreadable record refuses |
+| — | after it, the running worker needs no restart: it reads what is recorded at every look, its last test was of another image (the basis of a test includes the fingerprint), so the kind is held until its own test has passed with a test guest made from the new image |
+| §1 `check --macos-image <name>` | built as an option of `check` that the kind answers (a build without the kind refuses it): the test of `macos status --probe`, made by a method that is given what is recorded with that image in its place, in memory only. Nothing is written to what is recorded; the test guest is recorded and removed like any other, and the same refusals apply (a guest that holds a runner, another test, no free place) |
+| §2 the argument lists | no new shape: every call of the three commands is one of §2's (`list`, `get`, and for the test those of the probe), with the candidate as the image that `clone` may name |
+| `macos disable` reads the record, then removes what was recorded | as one step under the record's lock |
+| — | a launch or a test reads what `macos enable` recorded **again** after it recorded its guest and before it clones: where it changed in between (the image, its fingerprint, the paths, the acknowledgement) or is gone, the record is taken back, nothing is made, and the launch is declined with fixed words |
+| a removal that sees two listings differ answers "not removed" | two that differ are another actor's work under way: it looks again, at most two more pairs, and still needs two that agree before it deletes or says gone. A guest found gone is answered as removed. A listing that was not answered is never looked past |

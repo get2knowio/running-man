@@ -988,6 +988,85 @@ describe("a runner's guest, found by its name", () => {
     expect(s.mac.vms.has(name)).toBe(false);
   });
 
+  test("another actor deletes the guest between a removal's two listings: it is looked at again, seen gone twice, and the answer is removed", async () => {
+    const { s, running, name } = await busy();
+    s.stop.abort();
+    expect(await running).toMatchObject({ exitCode: null, left: true });
+    // The owner's own hand (`tart delete`), or another process of this worker: just before the removal's third listing.
+    const from = s.mac.tartCalls.length;
+    let lists = 0;
+    s.mac.beforeTart = (args) => {
+      if (args[0] === "list" && ++lists === 3) s.mac.vms.delete(name);
+    };
+    expect(await s.method.remove(RUNNER.id)).toEqual({ removed: true });
+    s.mac.beforeTart = null;
+    // Listed, stopped, seen stopped, then gone: two more listings that agree. This worker deleted nothing itself.
+    expect(s.mac.tartCalls.slice(from).map((call) => call.argv.slice(1).join(" "))).toEqual(["list --format json", `stop ${name}`, "list --format json", "list --format json", "list --format json", "list --format json"]);
+    expect(await createLedger(s.home).read()).toEqual([]);
+    expect(existsSync(guestLogPath(s.home, name))).toBe(false);
+  });
+
+  test("listings that never come to agree are not looked at for ever, and one Tart did not answer is never looked past: nothing is deleted, and the guest stays recorded", async () => {
+    const { s, running, name } = await busy();
+    s.stop.abort();
+    expect(await running).toMatchObject({ exitCode: null, left: true });
+    expect(await s.method.remove(OTHER.id)).toEqual({ removed: true });
+    // Something keeps taking the stopped guest away and putting it back, at every listing.
+    const vm = { ...s.mac.vms.get(name)!, running: false, listener: false };
+    let from = s.mac.tartCalls.length;
+    let lists = 0;
+    s.mac.beforeTart = (args) => {
+      if (args[0] !== "list") return;
+      if (++lists % 2 === 1) s.mac.vms.set(name, vm);
+      else s.mac.vms.delete(name);
+    };
+    expect(await s.method.remove(RUNNER.id)).toEqual({ removed: false, detail: "tart list did not answer the same twice, so nothing was deleted" });
+    const made = () => s.mac.tartCalls.slice(from).map((call) => call.argv[1]);
+    // The first listing, then three pairs: the one every removal makes and two more.
+    expect(made()).toEqual(["list", "list", "list", "list", "list", "list", "list"]);
+    expect((await createLedger(s.home).read())!.map((entry) => entry.vmName)).toEqual([name]);
+    // A listing that was not answered: no second pair is asked for.
+    s.mac.beforeTart = null;
+    s.mac.vms.set(name, vm);
+    s.mac.listAnswers = [JSON.stringify([{ Name: name, Running: false, State: "stopped" }]), "fail"];
+    from = s.mac.tartCalls.length;
+    expect(await s.method.remove(RUNNER.id)).toEqual({ removed: false, detail: "tart list did not answer the same twice, so nothing was deleted" });
+    expect(made()).toEqual(["list", "list"]);
+    expect(s.mac.vms.has(name)).toBe(true);
+    expect(await s.method.remove(RUNNER.id)).toEqual({ removed: true });
+  });
+
+  test("two processes remove one guest at the same moment — the service and the owner's command: both answer removed, and no machine that is not this worker's is touched", async () => {
+    for (let round = 0; round < 5; round++) {
+      const { s, running, name } = await busy();
+      s.stop.abort();
+      expect(await running).toMatchObject({ exitCode: null, left: true });
+      // The owner's own machine, and one that is merely CALLED like a guest and is in nobody's record.
+      const unrecorded = guestName("rnr_notthisworkers1");
+      s.mac.placeVm("the-owners-own-vm", false);
+      s.mac.placeVm(unrecorded, false);
+      // Another process: its own queues and its own memory, the same Mac and the same files.
+      const other = createTartMethod(s.context, s.options);
+      const from = s.mac.tartCalls.length;
+      // The second begins while the first is at one of its steps: a different one each round.
+      let calls = 0;
+      let second: Promise<{ removed: boolean; detail?: string }> | null = null;
+      s.mac.beforeTart = () => {
+        if (++calls === round + 1) second = other.remove(RUNNER.id);
+      };
+      const first = await s.method.remove(RUNNER.id);
+      s.mac.beforeTart = null;
+      expect([round, first, await second]).toEqual([round, { removed: true }, { removed: true }]);
+      expect(s.mac.vms.has(name)).toBe(false);
+      expect(await createLedger(s.home).read()).toEqual([]);
+      const touched = s.mac.tartCalls.slice(from).map((call) => call.argv.slice(1));
+      expect(touched.filter((args) => args[0] !== "list").every((args) => (args[0] === "stop" || args[0] === "delete") && args[1] === name)).toBe(true);
+      expect([...s.mac.vms.keys()].sort()).toEqual([IMAGE, unrecorded, "the-owners-own-vm"].sort());
+      expect(await other.remove("rnr_notthisworkers1")).toEqual({ removed: true });
+      expect(s.mac.vms.has(unrecorded)).toBe(true);
+    }
+  });
+
   test("a new process finds a guest mid-job by its name, waits for it without an exit status, and removes it once", async () => {
     const { s, name } = await busy();
     s.mac.jobs.add(name);

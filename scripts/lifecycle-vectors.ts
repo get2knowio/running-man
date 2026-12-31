@@ -14,8 +14,10 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { LIFECYCLE, REASONS, RESULTS, ROLLBACK_CAUSES, sentenceTemplate, STEPS, type Procedure, type ReasonCode, type StepResult } from "../shared/lifecycle";
+import { evaluateMacos, GUEST_CEILING, holdOfVerdict, MACHO_ARM64_MAGIC, MACOS_HOLDS, MACOS_KEYS, MACOS_NOTES, MACOS_OFFERING, MACOS_REPORT_KEYS, macosHold, type MacosHoldCode } from "../shared/macos";
 import { PROPOSAL, propose } from "../shared/proposal";
 import { assetFor, BASELINE_FLAGS, RELEASE_FILES, type MeasuredMachine } from "../shared/release";
+import type { Facts } from "../shared/verification";
 
 const GIB = 1024 ** 3;
 export const DIRECTORY = join(import.meta.dir, "..", "protocol", "host-lifecycle");
@@ -359,6 +361,147 @@ const MEASUREMENTS = [
   [1, 1], [2, 2], [2, 4], [4, 8], [4, 16], [8, 16], [8, 32], [10, 16], [16, 64], [32, 128], [64, 256], [4, 0.5],
 ].map(([cpus, gib]) => ({ cpus: cpus!, memoryBytes: Math.round(gib! * GIB) }));
 
+// ── The macOS-guest offering (specs/005-macos-jobs): what a Mac reports of it, and why it is declined ─────────
+
+/** What a Mac measured of the kind when nothing holds it: the block proved by data, GitHub reached from a guest. */
+const MACOS_REPORT: Record<string, string> = {
+  "sep.how": "by_data",
+  "sep.control": "reached",
+  "sep.host": "not_reached",
+  "sep.own": "not_reached",
+  "sep.v6": "not_measured",
+  "sep.udp53": "not_reached",
+  dns: "resolved",
+  github: "reached",
+  tart: "2.43.0",
+  image: "running-man-macos",
+  image_memory_mb: "8192",
+  guests_running: "0",
+  disk_free_gb: "200",
+  disk_needed_gb: "40",
+  memory: "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+  "guest.version": "15.5",
+  "guest.runner_version": "2.330.0",
+  probed_at: "1800000000000",
+  "sep.observed": "proved",
+};
+/** What was measured inside the guest that is to run a job: native macOS ARM64, in a virtual machine that is not the Mac, with nothing of the Mac's shared into it. */
+const MACOS_GUEST: Record<string, string> = {
+  "guest.name": "running-man-rnr_0123456789abcdef",
+  "guest.product": "macOS",
+  "guest.uname_s": "Darwin",
+  "guest.uname_m": "arm64",
+  "guest.arm64": "1",
+  "guest.translated": "0",
+  "guest.vmm": "1",
+  "guest.hw": "a".repeat(64),
+  "host.hw": "b".repeat(64),
+  "guest.shares": "0",
+  "guest.runner_magic": MACHO_ARM64_MAGIC,
+};
+const MAC_HOST: Facts["host"] = { hwOptionalArm64: "1", unameM: "arm64", procTranslated: "0", processArch: "arm64", chip: "Apple M2", os: "darwin" };
+
+export interface MacosCase {
+  name: string;
+  /** What is true of the Mac, in the words of `macos.json`'s `given`: how an implementation's own tests bring the case about. Empty: a case of the judgement alone. */
+  given: string[];
+  /** The Mac's side only (an offering's report, a check before any guest), or with what was measured in the guest (a claim). */
+  guest: boolean;
+  measured: Record<string, string>;
+  host?: Facts["host"];
+  errors?: Facts["errors"];
+}
+
+const without = (measured: Record<string, string>, ...keys: string[]) => Object.fromEntries(Object.entries(measured).filter(([key]) => !keys.includes(key)));
+const report = (name: string, given: string[], measured: Record<string, string>): MacosCase => ({ name, given, guest: false, measured });
+const claim = (name: string, change: Record<string, string>, drop: string[] = []): MacosCase => ({ name, given: [], guest: true, measured: without({ ...MACOS_REPORT, ...MACOS_GUEST, ...change }, ...drop) });
+/** The Mac names its own reason: nothing of a test is said with it. */
+const named = (code: MacosHoldCode, given: string[], more: Record<string, string> = {}): MacosCase => report(`decline.${code}`, given, { hold: code, tart: "2.43.0", image: "running-man-macos", ...more });
+
+export const MACOS_GIVEN: Record<string, string> = {
+  "enabled": "the owner turned macOS guests on and acknowledged what the guests are for; the image is the one that was pinned; the owner allows 2 guests",
+  "tested": "the worker made its test with a test guest since it started",
+  "not-acknowledged": "the owner has not acknowledged what the guests are for",
+  "limit:0": "the owner allows 0 macOS guests",
+  "tart-gone": "the recorded tart program does not answer",
+  "softnet-gone": "the recorded softnet program is not there",
+  "image-gone": "the recorded image is not in `tart list`",
+  "image-changed": "the image's files are not the ones that were pinned",
+  "disk-low": "the Mac has less free disk than one guest needs",
+  "memory-low": "the Mac's memory does not hold a guest beside what is reserved",
+  "mac-reached": "a word sent from the test guest to the Mac arrives although the Mac is blocked",
+  "control-lost": "no word sent from the test guest arrives even without the block",
+  "dns-fails": "names do not resolve in the test guest",
+  "github-unreachable": "github.com does not answer from the test guest",
+};
+
+export const MACOS_CASES: MacosCase[] = [
+  // What the Mac reports of the offering at every poll.
+  report("report.offered", ["enabled", "tested"], without(MACOS_REPORT)),
+  report("report.not-tested-yet", ["enabled"], without({ ...MACOS_REPORT, "sep.observed": "no_probe_yet" }, "sep.how", "sep.control", "sep.host", "sep.own", "sep.v6", "sep.udp53", "dns", "github", "probed_at", "guest.version", "guest.runner_version")),
+  report("report.nothing-measured", [], {}),
+  // Each reason the Mac itself names.
+  named("licence_not_acknowledged", ["not-acknowledged"]),
+  named("tart_missing", ["enabled", "tart-gone"], { hold_detail: "tart_no_answer" }),
+  named("softnet_missing", ["enabled", "softnet-gone"], { hold_detail: "softnet_not_runnable" }),
+  named("image_missing", ["enabled", "image-gone"], { hold_detail: "image_not_listed" }),
+  named("image_changed", ["enabled", "image-changed"], { hold_detail: "image_fingerprint_differs" }),
+  named("limit_zero", ["enabled", "limit:0"]),
+  named("disk_low", ["enabled", "disk-low"], { disk_free_gb: "12", disk_needed_gb: "40" }),
+  named("memory_insufficient", ["enabled", "memory-low"], { memory: "16.0 + 8.0 + 4.0 = 28.0 of 24.0 GB" }),
+  named("test_pending", [], { hold_detail: "guests_present" }),
+  named("guest_start_failed", [], { hold_detail: "start_failed" }),
+  named("guest_unreachable", [], { hold_detail: "no_answer" }),
+  // The server's own: said by the server where two hosts' labels collide, never by a Mac. Read like any other.
+  named("label_collision", []),
+  // What whoever reads the report requires besides: the block proved by data, and GitHub answering from a guest.
+  report("decline.host_reachable_from_guest", ["enabled", "tested", "mac-reached"], { ...MACOS_REPORT, "sep.host": "reached", "sep.observed": "host_reached" }),
+  report("decline.host_reachable_from_guest.own-address", [], { ...MACOS_REPORT, "sep.own": "reached", "sep.observed": "own_reached" }),
+  report("decline.host_reachable_from_guest.whatever-else-is-said", [], { ...MACOS_REPORT, hold: "limit_zero", "sep.udp53": "reached" }),
+  report("decline.host_block_not_measured.no-control", ["enabled", "tested", "control-lost"], { ...MACOS_REPORT, "sep.control": "not_reached", "sep.host": "not_measured", "sep.observed": "control_lost" }),
+  report("decline.host_block_not_measured.not-by-data", [], { ...MACOS_REPORT, "sep.how": "by_configuration" }),
+  report("decline.guest_dns_unavailable", ["enabled", "tested", "dns-fails"], { ...MACOS_REPORT, dns: "failed" }),
+  report("decline.github_unreachable", ["enabled", "tested", "github-unreachable"], { ...MACOS_REPORT, github: "not_reached" }),
+  // At a claim: what THIS guest was measured to be, from inside it.
+  claim("claim.accepted", {}),
+  claim("decline.guest_not_measured", {}, Object.keys(MACOS_GUEST)),
+  claim("decline.guest_not_macos", { "guest.product": "Ubuntu", "guest.uname_s": "Linux" }),
+  claim("decline.guest_not_arm64", { "guest.uname_m": "x86_64", "guest.arm64": "0" }),
+  claim("decline.guest_translated", { "guest.translated": "1" }),
+  claim("decline.guest_not_vm", { "guest.vmm": "0" }),
+  claim("decline.guest_is_host", { "guest.hw": "b".repeat(64) }),
+  claim("decline.guest_host_share", { "guest.shares": "1" }),
+  claim("decline.runner_binary_missing", {}, ["guest.runner_magic"]),
+  claim("decline.runner_binary_not_arm64", { "guest.runner_magic": "cffaedfe07000001" }),
+  // The machine itself, and a measurement that could not be completed.
+  { name: "decline.not-apple-silicon", given: [], guest: true, measured: { ...MACOS_REPORT, ...MACOS_GUEST }, host: { ...MAC_HOST, hwOptionalArm64: "0", unameM: "x86_64", processArch: "x64", chip: "Intel" } },
+  { name: "decline.translated-worker", given: [], guest: true, measured: { ...MACOS_REPORT, ...MACOS_GUEST }, host: { ...MAC_HOST, procTranslated: "1", processArch: "x64" } },
+  { name: "decline.check-incomplete", given: [], guest: true, measured: {}, errors: [{ check: "offering", message: "listing_unreadable" }] },
+];
+
+/** A case's facts as a worker sends them for this offering: no engine and no runner image is any part of it. */
+export function macosFacts(entry: MacosCase): Facts {
+  return {
+    host: entry.host ?? MAC_HOST,
+    engine: { contextName: null, endpoint: null, dockerHostEnv: null, osType: null, architecture: null, serverVersion: null },
+    image: { ref: null, present: null, id: null, repoDigests: [], os: null, architecture: null, pullError: null },
+    runnerBinary: { path: null, containerUnameM: null, elfMachine: null },
+    errors: entry.errors ?? [],
+    measured: entry.measured,
+  };
+}
+
+/** What each case must be judged as: the hold from the measurements alone, and the verdict on the whole facts. */
+export function macosExpected(entry: MacosCase) {
+  const verdict = evaluateMacos(macosFacts(entry), { guest: entry.guest });
+  const hold = entry.errors?.length ? null : macosHold(entry.measured, entry.guest);
+  return {
+    hold,
+    ...(hold ? { sentence: MACOS_HOLDS[hold.code as MacosHoldCode]?.sentence ?? null, fix: MACOS_HOLDS[hold.code as MacosHoldCode]?.fix ?? null } : {}),
+    verdict: { pass: verdict.pass, reasons: verdict.reasons.map((reason) => ({ check: reason.check, code: reason.code })), held: holdOfVerdict(verdict) },
+  };
+}
+
 export function files(): Record<string, unknown> {
   const out: Record<string, unknown> = {
     "steps.json": {
@@ -372,6 +515,16 @@ export function files(): Record<string, unknown> {
     "vectors/assets.json": MACHINES.map(({ name, measured }) => ({ name, measured, expect: assetFor(measured) })),
     "vectors/code-as-argument.json": CODE_AS_ARGUMENT,
     "vectors/proposal.json": MEASUREMENTS.map((measured) => ({ measured, expect: propose(measured) })),
+    "macos.json": {
+      offering: MACOS_OFFERING,
+      ceiling: GUEST_CEILING,
+      keys: MACOS_KEYS,
+      reportKeys: MACOS_REPORT_KEYS,
+      holds: Object.fromEntries((Object.keys(MACOS_HOLDS) as MacosHoldCode[]).sort().map((code) => [code, MACOS_HOLDS[code]])),
+      notes: MACOS_NOTES,
+      given: MACOS_GIVEN,
+    },
+    "vectors/macos-offering.json": MACOS_CASES.map((entry) => ({ name: entry.name, given: entry.given, guest: entry.guest, facts: macosFacts(entry), expect: macosExpected(entry) })),
   };
   for (const [name, scenario] of Object.entries(SCENARIOS)) {
     out[`vectors/${name}.json`] = { name, ...scenario, steps: scenario.steps.map(([step, result, code]) => ({ id: STEPS[scenario.procedure].find((entry) => entry.step === step)!.id, step, result, ...(code ? { code } : {}) })) };

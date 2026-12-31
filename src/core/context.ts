@@ -1,4 +1,5 @@
 /** Everything the use-cases need, injected. */
+import type { HostSpace } from "../../shared/activity";
 import type { Database } from "bun:sqlite";
 import type { OfferState } from "../../shared/scale-plan";
 import type { HeartbeatReason } from "../../shared/heartbeat";
@@ -203,9 +204,11 @@ export interface ActivityRuntime {
   /** The finest point the server's own record was last written for. */
   tickBucket: number | null;
   prunedAt: number | null;
+  /** Free space as each host last reported it. In memory: back with the next report after a restart. */
+  space: Map<string, HostSpace>;
 }
 
-export const freshActivity = (): ActivityRuntime => ({ tickBucket: null, prunedAt: null });
+export const freshActivity = (): ActivityRuntime => ({ tickBucket: null, prunedAt: null, space: new Map() });
 
 export interface Bus {
   publish(): void;

@@ -15,7 +15,8 @@ import type { AttentionEntry, HostView, LandscapeRepository, LandscapeSender, La
 import { ownRunnerQuarters, queuedJobs } from "../db/jobs";
 import { getSettings } from "../db/settings";
 import { listTargets, sameAccount } from "../db/targets";
-import { waitingNow } from "./activity";
+import { hostSpace, lastKnownQueue, waitingNow } from "./activity";
+import { LOW_SPACE_BYTES, type HostSpace } from "../../shared/activity";
 import type { Core } from "./context";
 import { servedRepositories } from "./counted";
 import { askContext, askFor } from "./demand";
@@ -64,6 +65,7 @@ export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView 
     const asked = reason !== null ? [] : queuedJobs(core.db, repo.id).map((job) => ({ job, ask: askFor(job.labels, context).kind }));
     const waiting = asked.filter((entry) => entry.ask === "own" || entry.ask === "no_host").map((entry) => entry.job);
     const unoffered = asked.filter((entry) => entry.ask === "no_host").map((entry) => entry.job);
+    const lastSeen = entry && reason !== null ? lastKnownQueue(core, entry) : null;
     const sets = new Map(unoffered.map((job) => [job.labels.map((label) => label.toLowerCase()).sort().join(","), job.labels]));
     return {
       id: repo.id,
@@ -78,6 +80,9 @@ export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView 
       completeSince: entry?.completeSince ?? null,
       behind: (entry?.behindSince ?? null) !== null,
       notLookedAt: reason,
+      ...(reason !== null && (entry?.notLookedAtSince ?? null) !== null ? { notLookedAtSince: entry!.notLookedAtSince! } : {}),
+      // Suspended or not answering: what was last seen, with when. The same classification as `waiting`.
+      ...(lastSeen ? { lastSeen: { waiting: lastSeen.jobs.filter((job) => ["own", "no_host"].includes(askFor(job.labels, context).kind)).length, at: lastSeen.at } } : {}),
     };
   };
 
@@ -136,15 +141,25 @@ export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView 
       waiting: repositories.reduce((sum, repo) => sum + (repo.waiting ?? 0), 0),
       waitingAtLeast: waitingNow(core)?.atLeast ?? repositories.some((repo) => repo.notLookedAt !== null),
     },
-    attention: attention(facts, senders, now),
+    attention: attention(facts, senders, now, (hostId) => hostSpace(core, hostId)),
     senders,
     nothingServed,
     actsOn: getSettings(core.db).repo?.fullName ?? null,
   };
 }
 
+/** "low on space: 6 GiB free where the engine keeps its data": each measured volume that is under the mark, by what it holds. */
+export function lowSpaceLine(space: HostSpace): string {
+  const gib = (bytes: number) => `${Math.floor(bytes / 1024 ** 3)} GiB free`;
+  const parts = [
+    space.engine && space.engine.freeBytes < LOW_SPACE_BYTES ? `${gib(space.engine.freeBytes)} where the engine keeps its data` : null,
+    space.machine && space.machine.freeBytes < LOW_SPACE_BYTES ? `${gib(space.machine.freeBytes)} on its own disk` : null,
+  ].filter(Boolean);
+  return `low on space: ${parts.join(", ")}`;
+}
+
 /** What needs a look, most pressing first: hosts, then accounts and repositories, then jobs, then money and the switch. */
-function attention(facts: LandscapeFacts, senders: LandscapeSender[], now: number): AttentionEntry[] {
+function attention(facts: LandscapeFacts, senders: LandscapeSender[], now: number, spaceOf: (hostId: string) => HostSpace | undefined = () => undefined): AttentionEntry[] {
   const entries: AttentionEntry[] = [];
   for (const host of facts.hosts) {
     const mine = facts.runners.filter((runner) => runner.hostId === host.id && runner.endedAt === null).length;
@@ -162,6 +177,9 @@ function attention(facts: LandscapeFacts, senders: LandscapeSender[], now: numbe
     if (held) entries.push({ kind: "host", ref: host.id, name: host.name, line: `held: ${held.capacity!.hold!.code ?? held.capacity!.hold!.kind}${look ? `; ${look}` : ""}` });
     else if (look) entries.push({ kind: "host", ref: host.id, name: host.name, line: look });
     else if (!host.worker.supported) entries.push({ kind: "host", ref: host.id, name: host.name, line: "its worker is too old to be given runners" });
+    // Its own entry, beside whatever else is said of it: space runs out whether or not the host is held.
+    const space = spaceOf(host.id);
+    if (space?.low) entries.push({ kind: "host", ref: host.id, name: host.name, line: lowSpaceLine(space) });
   }
   for (const target of facts.targets) {
     if (!target.attention) continue;

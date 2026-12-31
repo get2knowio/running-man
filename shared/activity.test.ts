@@ -61,6 +61,20 @@ describe("the activity block of a poll, as untrusted input", () => {
     expect(one({ diskFreeBytes: 0, diskTotalBytes: GIB }).disk).toEqual({ used: 1, totalBytes: GIB });
   });
 
+  test("the machine's own volume is read where it is sent and makes sense, and is absent otherwise: a worker that does not send it changes nothing", () => {
+    const one = (extra: object) => parseActivity(block([sample(0, { cpu: 0.1, ...extra })]))!.samples[0]!;
+    expect(one({ machineDiskFreeBytes: 6 * GIB, machineDiskTotalBytes: 460 * GIB }).machineDisk).toEqual({ freeBytes: 6 * GIB, totalBytes: 460 * GIB });
+    // Not sent: the sample is exactly what it was before the field existed.
+    expect(one({})).toEqual({ agoMs: 0, cpu: 0.1, mem: null, disk: null });
+    for (const bad of [{ machineDiskFreeBytes: 3 * GIB, machineDiskTotalBytes: 2 * GIB }, { machineDiskFreeBytes: GIB }, { machineDiskFreeBytes: "6", machineDiskTotalBytes: GIB }, { machineDiskFreeBytes: -1, machineDiskTotalBytes: GIB }, { machineDiskFreeBytes: 0, machineDiskTotalBytes: 0 }]) {
+      expect(one(bad)).toEqual({ agoMs: 0, cpu: 0.1, mem: null, disk: null });
+    }
+    // It says nothing of the engine's disk, and the engine's says nothing of it.
+    expect(one({ machineDiskFreeBytes: GIB, machineDiskTotalBytes: 2 * GIB }).disk).toBeNull();
+    // A sample that measured nothing else is still one.
+    expect(parseActivity(block([sample(0, { machineDiskFreeBytes: GIB, machineDiskTotalBytes: 2 * GIB })]))!.samples).toHaveLength(1);
+  });
+
   test("a sample that says nothing, is too old, or has no age is dropped by itself", () => {
     const parsed = parseActivity(
       block([sample(1_000), sample(5_000, {}), sample(MAX_SAMPLE_AGE_MS + 1), sample(-5), { cpu: 0.5 }, "sample", null, sample(9_000, { cpu: 99 }), sample(MAX_SAMPLE_AGE_MS)])

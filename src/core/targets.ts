@@ -72,6 +72,11 @@ export interface TargetsRuntime {
   budgets: Map<number, RequestBudget>;
   /** The job observer's memory for each served repository other than the primary one. */
   observers: Map<number, ObserverMemory>;
+  /**
+   * The name of each job that is queued or running, by job id, from the listing the observer already reads. In
+   * memory only: after a restart a name is back when its run is listed again, and a job that has ended has none.
+   */
+  jobNames: Map<number, string>;
   /** Places whose runner listing GitHub refused or did not answer: when each is asked again (src/core/listing.ts). */
   listings: Map<string, ListingTrouble>;
   /** GitHub's last list of each place but the primary repository, for the counts of a host. */
@@ -91,6 +96,7 @@ export const createTargetsRuntime = (): TargetsRuntime => ({
   moves: new Map(),
   budgets: new Map(),
   observers: new Map(),
+  jobNames: new Map(),
   listings: new Map(),
   listed: new Map(),
   checkWarned: new Map(),

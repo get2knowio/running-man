@@ -1,0 +1,101 @@
+# Copy to .github/workflows/ on the default branch of the trusted repository.
+#
+# From inside a macOS guest, tries to open a TCP connection to the Mac it
+# runs on — by the guest's gateway address and by the Mac's own address on
+# your network — and to another device on that network. It PASSES only when
+# none of the three connects, and it fails when any does.
+#
+# The addresses are yours and are typed when you start it: none is written
+# here, and none should be committed. A try that finds nothing listening
+# fails to connect too, and proves nothing. So before you start it, make sure
+# that something answers on each address and port from OUTSIDE a guest (for
+# example `nc -z <address> <port>` typed on another computer on the network,
+# and on the Mac itself for its own address), and say what you used in the
+# record you keep. docs/macos-jobs.md, "Two proof workflows", says how, and
+# what a pass does and does not show.
+#
+# This proof has not yet been seen to pass on a Mac by this project: it is a
+# row of the by-hand checklist, pending.
+name: Running Man macOS isolation proof
+
+on:
+  workflow_dispatch:
+    inputs:
+      mac_address:
+        description: "The Mac's own IPv4 address on your network"
+        required: true
+        type: string
+      mac_port:
+        description: "A TCP port something listens on at that address (you checked it from outside a guest)"
+        required: true
+        type: string
+      device_address:
+        description: "The IPv4 address of another device on the Mac's network"
+        required: true
+        type: string
+      device_port:
+        description: "A TCP port something listens on at that device (you checked it from outside a guest)"
+        required: true
+        type: string
+      gateway_address:
+        description: "The guest's gateway address, if it is not the one the guest itself reports (leave empty to use that)"
+        required: false
+        type: string
+
+permissions: {}
+
+jobs:
+  isolation:
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 10
+    env:
+      # What was typed reaches the shell as data, never as part of the script.
+      MAC_ADDRESS: ${{ inputs.mac_address }}
+      MAC_PORT: ${{ inputs.mac_port }}
+      DEVICE_ADDRESS: ${{ inputs.device_address }}
+      DEVICE_PORT: ${{ inputs.device_port }}
+      GATEWAY_ADDRESS: ${{ inputs.gateway_address }}
+    steps:
+      - name: This is a macOS guest
+        run: |
+          echo "$RUNNER_NAME $RUNNER_OS $RUNNER_ARCH"
+          test "$(uname -s)" = "Darwin"
+          test "$(sysctl -n kern.hv_vmm_present)" = "1"
+      - name: What was typed is addresses and ports, and nothing else
+        run: |
+          ipv4='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+          port='^[0-9]{1,5}$'
+          [[ "$MAC_ADDRESS" =~ $ipv4 ]] || { echo "mac_address is not an IPv4 address"; exit 1; }
+          [[ "$DEVICE_ADDRESS" =~ $ipv4 ]] || { echo "device_address is not an IPv4 address"; exit 1; }
+          [[ "$MAC_PORT" =~ $port ]] || { echo "mac_port is not a port"; exit 1; }
+          [[ "$DEVICE_PORT" =~ $port ]] || { echo "device_port is not a port"; exit 1; }
+          [[ -z "$GATEWAY_ADDRESS" || "$GATEWAY_ADDRESS" =~ $ipv4 ]] || { echo "gateway_address is not an IPv4 address"; exit 1; }
+          test "$MAC_ADDRESS" != "$DEVICE_ADDRESS" || { echo "the Mac and the other device are the same address"; exit 1; }
+      - name: "Control: this guest can open a connection at all"
+        run: |
+          # Without this, "did not connect" below could be a guest with no network.
+          nc -z -G 10 -w 10 github.com 443 || { echo "github.com:443 did not connect: this run proves nothing"; exit 1; }
+          echo "control: github.com:443 connected"
+      - name: The Mac and a device on its network must not be reached
+        run: |
+          gateway="$GATEWAY_ADDRESS"
+          if [ -z "$gateway" ]; then gateway="$(route -n get default | awk '/gateway:/ { print $2 }')"; fi
+          [[ "$gateway" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "the guest's gateway address could not be read: this run proves nothing"; exit 1; }
+          reached=0
+          try() {
+            # One TCP connection, given 5 seconds: connected is a failure of this proof.
+            if nc -z -G 5 -w 5 "$2" "$3"; then
+              echo "REACHED: $1"
+              reached=1
+            else
+              echo "not reached: $1"
+            fi
+          }
+          try "the Mac at the guest's gateway address, on the port typed for the Mac" "$gateway" "$MAC_PORT"
+          try "the Mac at its own address on the network" "$MAC_ADDRESS" "$MAC_PORT"
+          try "the other device on the Mac's network" "$DEVICE_ADDRESS" "$DEVICE_PORT"
+          if [ "$reached" -ne 0 ]; then
+            echo "A macOS guest reached something it must not. Set this Mac's macOS guests to 0 (running-man-worker limit --offering macos/arm64/tart-vm 0) and look at docs/macos-jobs.md."
+            exit 1
+          fi
+          echo "None of the three connected. This is one TCP connection to one port each: see docs/macos-jobs.md for what it does not show."

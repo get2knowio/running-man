@@ -1,0 +1,45 @@
+# Copy to .github/workflows/ on the default branch of the trusted repository.
+#
+# Runs in a macOS guest on any of your Macs that offers them: a virtual
+# machine made for this one job and deleted after it. Every macOS runner
+# carries the three labels below, and no Linux runner carries `macOS`.
+# To run on one particular Mac:
+#   runs-on: [self-hosted, macOS, ARM64, tart-vm, <that host's label>]
+# See docs/macos-jobs.md. This proof has not yet been seen to pass on a Mac
+# by this project: it is a row of the by-hand checklist, pending.
+name: Running Man macOS proof
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  proof:
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 10
+    steps:
+      - name: Assert native macOS ARM64 in a virtual machine
+        run: |
+          echo "$RUNNER_NAME $RUNNER_OS $RUNNER_ARCH"
+          echo "$(uname -s) $(uname -m)"
+          sw_vers
+          test "$RUNNER_OS" = "macOS"
+          test "$RUNNER_ARCH" = "ARM64"
+          test "$(uname -s)" = "Darwin"
+          test "$(uname -m)" = "arm64"
+          test "$(sysctl -n hw.optional.arm64)" = "1"
+          # Not translated: 0 on a native process.
+          test "$(sysctl -n sysctl.proc_translated)" = "0"
+          # A virtual machine: 1 inside one, 0 on the Mac itself.
+          test "$(sysctl -n kern.hv_vmm_present)" = "1"
+      - name: What the job sees (printed, judged by nothing)
+        run: |
+          echo "user: $(id -un)"
+          echo "processors: $(sysctl -n hw.ncpu)"
+          echo "memory (bytes): $(sysctl -n hw.memsize)"
+          echo "workspace: $GITHUB_WORKSPACE"
+          df -h / | tail -n 1
+          echo "default gateway: $(route -n get default 2>/dev/null | awk '/gateway:/ { print $2 }')"
+          echo "folders shared into the guest: $(mount | grep -c -E 'virtiofs|9p' || true)"
+          xcode-select -p 2>/dev/null || echo "no developer tools selected"

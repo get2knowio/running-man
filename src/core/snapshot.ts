@@ -813,12 +813,13 @@ function targetOfRunner(core: Core, runner: Runner): RunnerView["target"] {
 function jobFromOf(core: Core, runner: Runner): RunnerView["jobFrom"] {
   if (runner.state !== "busy" && runner.jobRunId === null) return null;
   const seen = runner.jobId === null ? null : jobSeen(core.db, runner.jobId);
+  const name = runner.jobId === null ? undefined : core.targets.jobNames.get(runner.jobId);
   const repository = runner.repoId === 0 ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
   // The address is what GitHub answered; it is passed on as a link only when it is an https page of GitHub's own host.
   // A scale set's runner: the message that said it started named the repository and the run (`workflowRunId`), so the
   // run's page is linked before, and without, the job being looked up. The job's own page replaces it once found.
   const run = runner.scaleSetId !== null && runner.jobRunId !== null && /^[\w.-]+\/[\w.-]+$/.test(repository ?? "") ? `https://${GITHUB_WEB_HOST}/${repository}/actions/runs/${runner.jobRunId}` : null;
-  return { repository: repository || null, workflow: seen?.workflowName ?? runner.jobWorkflow ?? null, url: githubPage(runner.jobUrl) ?? githubPage(seen?.htmlUrl) ?? githubPage(run) };
+  return { repository: repository || null, workflow: seen?.workflowName ?? runner.jobWorkflow ?? null, ...(name === undefined ? {} : { job: name }), url: githubPage(runner.jobUrl) ?? githubPage(seen?.htmlUrl) ?? githubPage(run) };
 }
 
 const MOVED_LINE = "Its repository is served from the organization's runner group now. This row goes when the last runner registered for the repository alone has ended; a job in progress finishes first.";

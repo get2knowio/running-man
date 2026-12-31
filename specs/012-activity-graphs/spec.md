@@ -215,7 +215,7 @@ The owner opens one static page showing the home page with three different layou
 - **SC-006**: A 0.8.2 worker against a 0.9.0 server, and a 0.9.0 worker against a 0.8.2 server, both run jobs as before. *(First: simulated, passes. Second: reasoned from 0.8.2's parser, which reads the names it knows; LIVE VALIDATION PENDING.)*
 - **SC-009**: With layout D the panel is no taller than 400 px at 1440 px wide and 510 px at 390 px wide, so the hosts table stays on a laptop screen. *(Built: 385 px for all hosts, 402 px for one host, 381 px for three; 445 px and 483 px at 390 px. Mock-up: 385, 402; 465 and 503.)*
 - **SC-007**: The owner can tell from the mock-up, at phone width, which host took a burst of jobs and what it did to that host's CPU and memory, in under ten seconds. *(For the owner to judge.)*
-- **SC-008**: The chosen panel adds less than 10 kB gzip to the dashboard's JavaScript. *(Estimate from the mock-up: at most 7.7 kB. **Built: 10.5 kB gzip of JavaScript — over the target by 0.5 kB** — and 2.0 kB gzip of CSS; see evidence.)*
+- **SC-008**: The chosen panel adds less than 11 kB gzip to the dashboard's JavaScript. *(The first target was 10 kB, from the mock-up's estimate of at most 7.7 kB; it was built at 10.5 kB at 0.9.0, and the owner accepted that size rather than load the panel apart from the page, so the criterion is what is accepted. Measured again at 0.12.0 by building the page with and without the panel: 150.91 − 140.50 = **10.4 kB gzip** of JavaScript with the pop-up's "last reported" and the low-space mark; 9.9 kB before them. CSS is not counted here: 2.0 kB gzip at 0.9.0; see evidence.)*
 
 ## Decisions
 

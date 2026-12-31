@@ -672,6 +672,7 @@ details[open] > .src-head { border-bottom: 1px solid var(--line-2); }
 .src-table .src-waiting { color: var(--warning); font-weight: 650; }
 .src-table .src-note { grid-column: 1 / -1; padding-top: 0; color: var(--warning); font-size: 12px; }
 .src-row-quiet th { color: var(--muted) !important; }
+.src-unwatched { color: var(--warning); }
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .tile { display: grid; align-content: start; gap: 3px; min-width: 0; padding: 8px 12px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font-size: 12.5px; color: var(--ink-2); }
 .tile p { margin: 0; }
