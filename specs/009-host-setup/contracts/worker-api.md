@@ -15,7 +15,7 @@ Authenticated with the host credential. No effect: it does not count as contact,
       "checksums": { "running-man-worker-linux-x64": "<sha256>", "…": "…" },       // of release/SHA256SUMS in the image; absent where the image has none
       "supports": ["update_drain"],       // as built (issue 043): what a worker may ask of this server, by name. Absent: a server from before it said so, judged by its version (below). An unknown name is ignored
       "updateFloor": "0.13.2",            // as built (issue 044): the version floor for worker updates of this server's release; absent where it sets none
-      "runnerImage": "ghcr.io/…@sha256:…" } // as built after 0.12.0: the image this server starts runners from (the one its operator named, or its release's default). Absent from a server before it
+      "runnerImage": "ghcr.io/…@sha256:…" } // as built in 0.13.0: the image this server starts runners from (the one its operator named, or its release's default). Absent from a server before it
 401 { "error": "unauthorized" }
 ```
 
@@ -168,7 +168,7 @@ What is defended: a host must not be made to run code by anyone but the project'
 { "result": "refused", "code": "limits_exceed_measurement" | "remote_settings_off" | "invalid", "detail": "…" }
 ```
 
-What is in force is what the worker reports in its next poll (`maxRunners`, `engine.perRunner`), as since 0.5.1. From the release after 0.12.0 the poll's `engine` may also carry `reserved`: `{ kinds: [{ method, max, cpus, memoryBytes, totalMemoryBytes }], hostCpus, hostMemoryBytes }` (at most eight kinds; `shared/resources.ts` `Reserved`) — what every kind of runner on the host reserves together, beside what the machine has. It is shown on the host's card and never decided on. Optional and additive: a worker before it leaves it out, and a server before it drops the field.
+What is in force is what the worker reports in its next poll (`maxRunners`, `engine.perRunner`), as since 0.5.1. From 0.13.0 the poll's `engine` may also carry `reserved`: `{ kinds: [{ method, max, cpus, memoryBytes, totalMemoryBytes }], hostCpus, hostMemoryBytes }` (at most eight kinds; `shared/resources.ts` `Reserved`) — what every kind of runner on the host reserves together, beside what the machine has. It is shown on the host's card and never decided on. Optional and additive: a worker before it leaves it out, and a server before it drops the field.
 
 ### `start` and `check`
 

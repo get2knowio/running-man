@@ -134,6 +134,13 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
 
   registerCloudRoutes(api, core);
 
+  // Whether the operator is still signed in, and nothing else: a page asks it before a form is filled in further
+  // (frontend/src/api/check.ts). Signed out, the middleware has answered before this is reached.
+  api.get("/session", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({ signedIn: true });
+  });
+
   api.get("/state", async (c) => {
     await core.access.refreshIfStale();
     return c.json(snapshot(c.get("session").userId));

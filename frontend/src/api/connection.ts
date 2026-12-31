@@ -10,6 +10,10 @@
  *   poller stops for good, and the page is loaded again once, so that the proxy can take the browser through sign-in.
  *   Once: a mark in `sessionStorage` survives the reload, and a tab that comes back signed out stays stopped and says
  *   so. A hidden tab waits until it is looked at; a page with input that is not saved is never reloaded by itself.
+ *
+ * A stream that stays open says the server is there, not that the operator is still signed in: a sign-in proxy does
+ * not cut a stream it let through. Only an answer to a request says that (`answeredAt`), and `api/check.ts` asks
+ * for one when a form is being filled in and none has come for a while.
  */
 
 export type ConnectionStatus = 'live' | 'unreachable' | 'signed-out'
@@ -49,6 +53,8 @@ export interface ConnectionEnv {
   unsaved(): boolean
   /** A save went through: what was typed before it is no longer unsaved. */
   saved(): void
+  /** A field of a form was just typed in. */
+  onEdit(run: () => void): () => void
   /** One full page load: the page again, or the server's own sign-in page. */
   navigate(to: 'reload' | '/login'): void
 }
@@ -71,6 +77,8 @@ export function createConnection(env: ConnectionEnv) {
   let view: ConnectionView = { status: 'live', lastGoodAt: null, by: null, held: null }
   const listeners = new Set<() => void>()
   const waiters = new Set<Waiter>()
+  /** When a request was last answered: the stream's frames do not count. */
+  let answeredAt: number | null = null
   let failures = 0
   let cancelRetry: (() => void) | null = null
   let trying = false
@@ -105,10 +113,11 @@ export function createConnection(env: ConnectionEnv) {
     one.ask().then(settled, settled)
   }
 
-  function good(saved = false) {
+  function good(saved = false, request = true) {
     if (saved) env.saved()
     if (view.status === 'signed-out') return
     view.lastGoodAt = env.now()
+    if (request) answeredAt = view.lastGoodAt
     if (view.status !== 'unreachable') return
     failures = 0
     trying = false
@@ -173,8 +182,12 @@ export function createConnection(env: ConnectionEnv) {
     view: () => view,
     status: () => view.status,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
-    /** The server answered. `saved`: it was a change, and it went through. */
-    good,
+    /** The server answered a request. `saved`: it was a change, and it went through. */
+    good: (saved = false) => good(saved),
+    /** The open stream brought something: the server is there. Whether the operator is still signed in, it does not say. */
+    alive: () => good(false, false),
+    answeredAt: () => answeredAt,
+    onEdit: (run: () => void) => env.onEdit(run),
     unreachable,
     signedOut,
     /** The notice's button. */
@@ -201,11 +214,15 @@ const FIELDS = 'input, textarea, select'
  */
 export function watchInput(doc: Document) {
   let edited = new Set<Element>()
+  const editing = new Set<() => void>()
   doc.addEventListener('input', (event) => {
     const target = event.target
-    if (target instanceof Element && target.matches(FIELDS) && target.closest('form, [aria-modal="true"]')) edited.add(target)
+    if (!(target instanceof Element && target.matches(FIELDS) && target.closest('form, [aria-modal="true"]'))) return
+    edited.add(target)
+    for (const run of [...editing]) run()
   }, true)
   return {
+    onEdit(run: () => void) { editing.add(run); return () => { editing.delete(run) } },
     unsaved() {
       if (doc.querySelector('[aria-modal="true"]')) return true
       edited = new Set([...edited].filter((field) => field.isConnected))
@@ -228,6 +245,7 @@ export function browserEnv(): ConnectionEnv {
     storage: () => { try { return window.sessionStorage } catch { return null } },
     unsaved: input.unsaved,
     saved: input.saved,
+    onEdit: input.onEdit,
     navigate: (to) => (to === 'reload' ? window.location.reload() : window.location.assign(to)),
   }
 }
