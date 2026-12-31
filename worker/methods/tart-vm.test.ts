@@ -887,6 +887,64 @@ describe("a runner's guest, found by its name", () => {
     expect(from).toBeGreaterThan(0);
   });
 
+  test("two removals of one guest asked for at once are made one after the other: neither takes the other's work for a listing that cannot be trusted", async () => {
+    const { s, running, name } = await busy();
+    s.stop.abort();
+    expect(await running).toMatchObject({ exitCode: null, left: true });
+    const play = s.mac.run.bind(s.mac);
+    let deleting = null as (() => void) | null;
+    let deletes = 0;
+    /** Listings asked for while the first removal is held at its delete: only a second removal's. */
+    let looks = null as number | null;
+    s.mac.run = async (argv, options) => {
+      if (argv[1] === "delete" && ++deletes === 1) {
+        looks = 0;
+        await new Promise<void>((resolve) => (deleting = resolve));
+      }
+      // A second removal beside the first has looked once and looks again: the first deletes between its two looks.
+      else if (argv[1] === "list" && looks !== null && ++looks === 2) deleting?.();
+      return play(argv, options);
+    };
+    // The first has stopped the guest, seen it stopped twice, and is about to delete it.
+    const first = s.method.remove(RUNNER.id);
+    await settle("the first removal is at its delete", () => deleting !== null);
+    expect(s.mac.vms.get(name)).toMatchObject({ running: false });
+    const second = s.method.remove(RUNNER.id);
+    // All the time the second could need to begin beside it, were it to: what it reads first, read many times over.
+    for (let i = 0; i < 50; i++) await createLedger(s.home).read();
+    const beside = looks;
+    looks = null;
+    deleting!();
+    expect(await first).toEqual({ removed: true });
+    expect(await second).toEqual({ removed: true });
+    expect(beside).toBe(0);
+    expect(deletes).toBe(1);
+    expect(s.mac.vms.has(name)).toBe(false);
+    expect(await createLedger(s.home).read()).toEqual([]);
+    // And one that failed does not hold up the next: each looks for itself.
+    s.mac.run = play;
+    expect(await s.method.remove(RUNNER.id)).toEqual({ removed: true });
+  });
+
+  test("a removal that could not be made is not the answer of the one asked for after it: that one looks for itself", async () => {
+    const { s, running, name } = await busy();
+    s.stop.abort();
+    expect(await running).toMatchObject({ exitCode: null, left: true });
+    // Tart cannot stop it for the first; by the time the second begins, it can.
+    const play = s.mac.run.bind(s.mac);
+    let stops = 0;
+    s.mac.run = async (argv, options) => {
+      if (argv[1] !== "stop" || ++stops > 1) return play(argv, options);
+      s.mac.failures.set(`${TART} stop`, "Error: the VM could not be stopped");
+      return play(argv, options).finally(() => s.mac.failures.delete(`${TART} stop`));
+    };
+    // Whichever of the two begins first (each reads the ledger before it begins) is the one Tart refuses.
+    const answers = await Promise.all([s.method.remove(RUNNER.id), s.method.remove(RUNNER.id)]);
+    expect(answers.filter((answer) => !answer.removed)).toEqual([{ removed: false, detail: `the virtual machine ${name} is still running` }]);
+    expect(answers.filter((answer) => answer.removed)).toEqual([{ removed: true }]);
+    expect(s.mac.vms.has(name)).toBe(false);
+  });
+
   test("a new process finds a guest mid-job by its name, waits for it without an exit status, and removes it once", async () => {
     const { s, name } = await busy();
     s.mac.jobs.add(name);
