@@ -8,7 +8,9 @@
  * update from the dashboard). The counts are to the last digit those of main at 441f9f9 (0.9.1) and 656f5fc (0.9.2),
  * which this file held before; the digests are new, because main stores more than it did (the tables and columns
  * of migration 11, the runner image of the release). When main changes what it asks of GitHub or what it stores,
- * run it there again and replace them.
+ * run it there again and replace them. Run there again at 49f3dfe (the update flow, the home page, the host card,
+ * macOS guests, a host low on space, the job observer's last known waiting): the three digests and every count are
+ * the same.
  */
 import { describe, expect, test } from "bun:test";
 import { listScaleSets } from "../../src/db/scale-sets";
