@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ActivityView } from "../../shared/activity";
+import type { Snapshot } from "../../shared/snapshot";
 import { parseActivity, TIERS } from "../../shared/activity";
 import { placeSample, recordActivityReport, recordFleetState, waitingJobs, waitingNow } from "../../src/core/activity";
 import { addFleetState, addHostState } from "../../src/db/activity";
@@ -64,6 +65,8 @@ describe("what a host measured of itself", () => {
       diskTotalBytes: 100 * GIB,
       engine: { cpus: 8, memoryBytes: 16 * GIB },
       sources: { cpu: "proc-stat", memory: "meminfo", disk: null },
+      // The engine's free space as its newest sample that measured it said (additive, held in memory).
+      space: { engine: { freeBytes: 25 * GIB, totalBytes: 100 * GIB }, machine: null, low: false, at: h.clock.time },
     });
     // The last point is the one now is in; the three samples are in the three before it.
     expect(reporting.series.cpu.slice(-4)).toEqual([0.2, 0.6, 0.9, null]);
@@ -219,6 +222,44 @@ describe("what a host measured of itself", () => {
     h.clock.advance(STEP);
     await pollMac(h, token, 1, [], { activity: block([{ agoMs: 1_000, cpu: 0.5, ...mem(0.5) }]) });
     expect(published).toBe(0);
+  });
+});
+
+describe("free space, and a host that is low on it", () => {
+  const facts = async (h: Harness, id: string) => host(await activity(h), id).facts!;
+  const look = async (h: Harness) => ((await h.json(h.operator("GET", "/api/state"))) as Snapshot).landscape!.attention.filter((entry) => entry.kind === "host");
+
+  test("the newest free space of each volume a host measured is kept; under ten gibibytes it is marked and listed as needing a look; what was not measured is never low", async () => {
+    const { h, hosts } = await fleet();
+    const [mac, linux] = hosts as [(typeof hosts)[0], (typeof hosts)[0]];
+    h.clock.advance(60_000);
+    // A worker that sends no such field (every worker before this one): nothing is said of space, and nothing is listed.
+    await pollMac(h, mac.token, 2, [], { activity: block([{ agoMs: 4_000, cpu: 0.2, ...mem(0.5) }]) });
+    await pollMac(h, linux.token, 1, [], { activity: block([{ agoMs: 4_000, cpu: 0.2, ...mem(0.5), diskFreeBytes: 40 * GIB, diskTotalBytes: 100 * GIB }]) });
+    expect(await facts(h, mac.hostId)).not.toHaveProperty("space");
+    expect(await facts(h, linux.hostId)).toMatchObject({ space: { engine: { freeBytes: 40 * GIB, totalBytes: 100 * GIB }, machine: null, low: false } });
+    expect(await look(h)).toEqual([]);
+
+    // The Mac's own disk runs low; the Linux host's engine volume does too.
+    h.clock.advance(60_000);
+    await pollMac(h, mac.token, 2, [], { activity: block([{ agoMs: 19_000, cpu: 0.2, machineDiskFreeBytes: 30 * GIB, machineDiskTotalBytes: 460 * GIB }, { agoMs: 4_000, cpu: 0.2, machineDiskFreeBytes: 6.5 * GIB, machineDiskTotalBytes: 460 * GIB }]) });
+    await pollMac(h, linux.token, 1, [], { activity: block([{ agoMs: 4_000, cpu: 0.2, diskFreeBytes: 9 * GIB, diskTotalBytes: 100 * GIB }]) });
+    expect(await facts(h, mac.hostId)).toMatchObject({ space: { engine: null, machine: { freeBytes: 6.5 * GIB, totalBytes: 460 * GIB }, low: true, at: h.clock.time } });
+    expect((await facts(h, linux.hostId)).space).toMatchObject({ low: true });
+    expect((await look(h)).map((entry) => [entry.ref, entry.line])).toEqual([
+      [mac.hostId, "low on space: 6 GiB free on its own disk"],
+      [linux.hostId, "low on space: 9 GiB free where the engine keeps its data"],
+    ]);
+
+    // A report that measured no volume leaves what is held; one with room again takes the mark away.
+    h.clock.advance(60_000);
+    await pollMac(h, mac.token, 2, [], { activity: block([{ agoMs: 4_000, cpu: 0.3 }]) });
+    expect((await facts(h, mac.hostId)).space).toMatchObject({ low: true });
+    await pollMac(h, linux.token, 1, [], { activity: block([{ agoMs: 4_000, cpu: 0.2, diskFreeBytes: 10 * GIB, diskTotalBytes: 100 * GIB }]) });
+    expect((await facts(h, linux.hostId)).space).toMatchObject({ low: false });
+    expect((await look(h)).map((entry) => entry.ref)).toEqual([mac.hostId]);
+    // Nothing is stored for it: no row and no column, and what the charts are read from is as it was.
+    expect(h.db.query("SELECT name FROM pragma_table_info('host_activity')").all().map((row: any) => row.name)).not.toContain("machine_disk_free_bytes");
   });
 });
 

@@ -174,6 +174,47 @@ describe('choosing hosts', () => {
     expect(boxes[0]!.indeterminate).toBe(true)
   })
 
+  it('a host low on space is marked in its row of the list and of the table, and its line says what is free; one that is not, or that measured nothing, is not marked', async () => {
+    const GIB = 1024 ** 3
+    const view = activityView(FIVE, { waiting: 2 })
+    const withSpace = { ...view, hosts: view.hosts.map((host) =>
+      host.id === 'h_mac' ? { ...host, facts: { ...host.facts!, space: { engine: null, machine: { freeBytes: 6.4 * GIB, totalBytes: 460 * GIB }, low: true, at: view.generatedAt } } }
+        : host.id === 'h_vm' ? { ...host, facts: { ...host.facts!, space: { engine: { freeBytes: 55 * GIB, totalBytes: 100 * GIB }, machine: null, low: false, at: view.generatedAt } } }
+          : host) }
+    await show(withSpace)
+    const list = openSelector()
+    const kinds = [...document.querySelectorAll('.act-sel-kind')].map((kind) => kind.textContent)
+    expect(kinds.filter((text) => text!.includes('low on space'))).toEqual(['low on space · Linux ARM64 Docker · 3 slots'])
+    const only = list.getByRole('button', { name: 'Only mac-1' })
+    only.focus()
+    fireEvent.click(only)
+    expect(document.querySelector('.act-facts')!.textContent).toBe(
+      'mac-1 · low on space · Linux ARM64 Docker · on macOS · 10 CPUs · 32 GiB · engine VM 6 CPUs · 12 GiB (its runners live there) · engine disk not measured on macOS · its own disk 6 GiB free of 460 · CPU and memory are the whole Mac’s, engine VM included'
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+    expect(within(screen.getByRole('table')).getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['All hosts', 'mac-1 Linux ARM64 Docker low on space: 6 GiB free (its own disk)'])
+  })
+
+  it('with no slots at all the Runners chart has no "0 slots" label to sit on the next title', async () => {
+    await show(activityView([{ id: 'h_mac', name: 'mac-1', slots: 0, busy: 0, idle: 0, cpu: 0.1, mem: 0.2 }]))
+    const labels = () => [...document.querySelectorAll('.act-ylab')].map((label) => label.textContent).filter((text) => /slot/.test(text ?? ''))
+    expect(labels()).toEqual([])
+    cleanup()
+    await show(activityView(FIVE))
+    expect(labels()).toEqual(['11 slots'])
+  })
+
+  it('the pop-up gives a host whose newest measurement has not arrived what the range counts it with: "last reported", with its age', async () => {
+    await show(activityView([
+      { id: 'h_mac', name: 'mac-1', cores: 10, memGiB: 32, slots: 3, busy: 2, cpu: (i) => (i <= 236 ? 0.35 : null), mem: (i) => (i <= 236 ? 0.72 : null) },
+      { id: 'h_vm', name: 'vm-x64', cores: 4, memGiB: 8, slots: 2, busy: 2, cpu: 0.9, mem: 0.6 },
+    ]))
+    move(238)
+    expect(tipRows(tip())).toEqual([['vm-x64', '90%', '60%', '2/2'], ['mac-1', 'last reported 35% · 72%, 30 s ago', '2/3']])
+    move(100)
+    expect(tipRows(tip())).toEqual([['vm-x64', '90%', '60%', '2/2'], ['mac-1', '35%', '72%', '2/3']])
+  })
+
   it('two or three: a line each, named at its end, each host keeping its colour while it stays; four: the range again, of those four', async () => {
     await show(activityView(FIVE))
     const list = openSelector()
@@ -495,6 +536,23 @@ describe('a count of waiting jobs that is a lower bound', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Table' }))
     const table = screen.getByRole('table', { name: 'Activity over the last hour, all hosts' })
     expect(within(table).getAllByRole('row')[1]!.children[1]!.textContent).toBe('at least 3 jobs waiting now · most 5')
+  })
+
+  it('what the count leaves out is said beside it as last known with its age, never added to it', async () => {
+    const view = atLeast()
+    await show({ ...view, waitingLastKnown: { jobs: 4, asOf: view.generatedAt - 12 * 60_000 } })
+    expect(cap(/^Jobs waiting/)).toBe('Jobs waitingat least 3 now · most 5 · 4 more, as of 12 min ago')
+    expect(chart(/^Jobs waiting for a runner, all hosts: at least 3 now, most 5 over the last hour\. 4 more, as of 12 min ago\.$/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+    const table = screen.getByRole('table', { name: 'Activity over the last hour, all hosts' })
+    expect(within(table).getAllByRole('row')[1]!.children[1]!.textContent).toBe('at least 3 jobs waiting now · most 5 · 4 more, as of 12 min ago')
+  })
+
+  it('with no count of now, the last known count is shown with its age and not as "now"', async () => {
+    const view = activityView(FIVE, { waiting: null })
+    await show({ ...view, waitingLastKnown: { jobs: 2, asOf: view.generatedAt - 3 * 3_600_000 } })
+    expect(cap(/^Jobs waiting/)).toBe('Jobs waitingnot known now · 2 waiting, as of 3 h ago')
+    expect(chart(/^Jobs waiting for a runner, all hosts: not known now\. 2 waiting, as of 3 h ago\.$/)).toBeInTheDocument()
   })
 
   it('the pop-up says "at least" at the newest point, and gives an earlier point as it was recorded', async () => {

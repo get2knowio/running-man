@@ -35,7 +35,7 @@ import { connectedRepo, currentState } from "./cloud-switch";
 
 import type { AllRepositoriesSpend } from "../../shared/cloud-view";
 import { ownerOf, sameAccount } from "../db/targets";
-import { countedRepositories, notLookedAt, servedRepositories, type CountedRepository } from "./counted";
+import { countedRepositories, servedRepositories, unwatched as unwatchedNow, type CountedRepository } from "./counted";
 export const READ_USAGE_EVERY_MS = 60 * 60_000;
 /** A source is never asked more often than this, whoever asks. */
 export const READ_USAGE_AT_MOST_EVERY_MS = 60_000;
@@ -154,11 +154,11 @@ function counting(core: Core, period: string, only?: number): Counting {
   const estimated = list.some((part) => part.figure.basis === "estimate");
   // A repository served and not being looked at: whatever runs in it now is not in an estimate, however complete
   // its last look was. Said of one repository too: it is the one case in which its figures stop without a word.
-  const unwatched = current && only === undefined ? notLookedAt(core) : new Map<number, null>();
+  const unwatched = current && only === undefined ? unwatchedNow(core) : new Map<number, null>();
   if (estimated) {
     for (const repo of counted) {
-      const reason = repo.served ? (unwatched.get(repo.repoId) ?? null) : null;
-      if (reason !== null) missing.push({ kind: "not_looked_at", repository: repo.fullName, reason });
+      const gap = repo.served ? (unwatched.get(repo.repoId) ?? null) : null;
+      if (gap !== null) missing.push({ kind: "not_looked_at", repository: repo.fullName, reason: gap.reason, ...(gap.since === null ? {} : { since: gap.since }) });
     }
   }
   if (counted.length > 1) {

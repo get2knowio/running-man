@@ -20,6 +20,8 @@ import { errorMessage } from "./log";
 import { listRepositories } from "../db/targets";
 import { repositoryOf, type Where } from "../github/client";
 import { placeOfRunner } from "./targets";
+import { ofScaleSet, removeScaleSetRegistration, scaleSetRunnerExists } from "./scale-set-runners";
+import { setRestJob } from "../db/scale-sets";
 export const EXIT_SETTLE_MS = 30_000;
 
 /** Cleanup flags of a runner that never had a container or a registration. */
@@ -131,8 +133,16 @@ export async function retireRegistration(core: Core, runnerId: string): Promise<
   const detail: Record<string, unknown> = {};
   try {
     let githubRunnerId = runner.githubRunnerId;
-    // GitHub may have registered a claimed runner although its answer never arrived.
-    if (githubRunnerId === null && runner.launchClaimedAt !== null) {
+    if (ofScaleSet(runner)) {
+      // Not REST's to remove (011): the scale-set interface, or nothing. A job still running there keeps it.
+      const removal = await removeScaleSetRegistration(core, runner);
+      if (removal !== "removed") {
+        retired = false;
+        detail.reason = removal === "busy" ? "job_running" : "not_answered";
+      }
+      githubRunnerId = null;
+    } else if (githubRunnerId === null && runner.launchClaimedAt !== null) {
+      // GitHub may have registered a claimed runner although its answer never arrived.
       githubRunnerId = await core.github.findRunnerId(placeOf(core, runner), runner.name);
     }
     if (githubRunnerId !== null) await core.github.deleteRunner(placeOf(core, runner), githubRunnerId);
@@ -186,6 +196,8 @@ export function recordJob(core: Core, runnerId: string, job: JobMatch, where?: W
     { jobRunId: job.runId, jobId: job.jobId, jobUrl: job.url, jobConclusion: job.conclusion, ...finished },
     now
   );
+  // The same job, as the scale set's messages know it: joined here, by the runner that ran it, so it is counted once (011).
+  if (ofScaleSet(runner)) setRestJob(core.db, runnerId, job.jobId, job.url);
   if (runner.jobId === null) appendRunnerEvent(core.db, runnerId, "job_matched", now, { runId: job.runId, jobId: job.jobId });
   if (runner.jobId === null || runner.jobConclusion !== job.conclusion) core.bus.publish();
 }
@@ -225,7 +237,8 @@ export async function finalizeExit(core: Core, runnerId: string, exitCode: numbe
   let removedByGitHub = false;
   if (runner.githubRunnerId !== null && runner.registrationRetired !== true) {
     try {
-      removedByGitHub = (await core.github.getRunner(placeOf(core, runner), runner.githubRunnerId)) === null;
+      // A scale set's runner is asked after where it was registered: the id REST lists it under is not relied on (011).
+      removedByGitHub = ofScaleSet(runner) ? (await scaleSetRunnerExists(core, runner)) === false : (await core.github.getRunner(placeOf(core, runner), runner.githubRunnerId)) === null;
     } catch (error) {
       core.log.warn("runner_lookup_failed", { runnerId, error: errorMessage(error) });
     }

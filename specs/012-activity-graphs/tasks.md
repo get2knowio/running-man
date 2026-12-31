@@ -91,7 +91,7 @@
 6. **Renumber the migration** if the other feature that plans a migration 10 lands first. — moot: this feature took stored-data change 10 (release 0.9.0)
 7. **Keep the job's name** (a column on the job observer's record; GitHub's job list already carries it) so the "For" cell can say workflow and job. — #209
 8. **Jobs waiting reads "not known" while the job observer is behind** — during a burst, when it is most wanted — and moves in one-minute steps. Consider showing the last known count with its age. — #210
-9. **The panel's JavaScript is 10.5 kB gzip against a 10 kB target** (SC-008). Either accept it or load the panel apart from the rest. — #161 — decided by the owner, 2026-12-31: 10.5 kB is accepted and the target changes
+9. ~~The panel's JavaScript is 10.5 kB gzip against a 10 kB target (SC-008).~~ — #161 — decided by the owner, 2026-12-31: accepted. SC-008 now reads 11 kB, with the size measured at 0.12.0 (10.4 kB).
 10. **The charts are `role="img"` elements that take arrow keys.** It works with the live region, but a more fitting role should be tried with a screen reader. — #224
 11. **The runners table scrolls sideways on a phone**, as it did before this feature; the "For" column did not change that, but the table deserves a phone layout of its own. — #218
 

@@ -37,4 +37,4 @@ export function howItEnded(runner: Pick<RunnerView, 'outcome' | 'job'>): { outco
 
 /** What a runner is registered for: a repository, or an organization's runner group. */
 export const registeredFor = (runner: Pick<RunnerView, 'target' | 'repoFullName'>): string =>
-  runner.target ? (runner.target.kind === 'organization' ? `${runner.target.account} (group)` : (runner.target.repository ?? runner.target.account)) : runner.repoFullName || '—'
+  runner.target?.scaleSet ? `${runner.target.account} · ${runner.target.scaleSet}` : runner.target ? (runner.target.kind === 'organization' ? `${runner.target.account} (group)` : (runner.target.repository ?? runner.target.account)) : runner.repoFullName || '—'

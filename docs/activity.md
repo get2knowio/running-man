@@ -58,6 +58,7 @@ in every served repository of every account.
 | **CPU** | The share of all the machine's logical CPUs that were not idle between two samples. 100 % means every CPU busy | `/proc/stat`. Waiting for disk counts as idle; time taken by a hypervisor counts as busy | The system's per-CPU tick counters |
 | **Memory** | Memory in use as a share of the machine's memory: what could not be given to a new program without swapping | `MemTotal − MemAvailable` from `/proc/meminfo` (not "free": Linux uses spare memory as cache and gives it back on demand) | What Activity Monitor calls *Memory Used*: app memory + wired + compressed, from `vm_stat` |
 | **Engine disk** | Free space of the file system where the container engine keeps images and containers | `statfs` of the engine's data directory, when the engine is local | Not measured — see below |
+| **Machine's own disk** | Free space of the machine's own volume, for a kind that keeps what it needs on the machine itself | Not sent | `statfs` of the worker's home directory: the volume where the virtual machines of macOS jobs are kept |
 | **Engine size** | The CPUs and memory the container engine itself has | The machine's own | The engine's Linux virtual machine's |
 | **Runners** busy / starting / idle, of **slots** | What the server knows of the host's runners; slots are how many the host is asked to keep. A runner being replaced leaves them as they were; a drain, a lower target or a host out of contact lowers them | — | — |
 | **In contact** | Whether the host's worker polled within the last minute | — | — |
@@ -79,6 +80,15 @@ two minutes of thirty at 100 % shows a low average and a peak of 100 %.
 - **Engine disk is not measured on a Mac.** The engine's data lives inside its
   virtual machine's disk image; the Mac's free space says nothing about how
   full the engine is.
+- **A host low on space is marked, not charted.** When the newest report of a
+  host says less than 10 GiB is free on a volume it measured — the engine's
+  on Linux, the Mac's own on a Mac — the host is marked "low on space" in the
+  Activity panel's list of hosts and its table, and listed under "needs a
+  look" with what is free. A volume that was not measured is never called
+  low: "not measured" stays "not measured". The figure is the newest report's
+  and is held in the server's memory, so after a restart of the server it is
+  back with the host's next report; a worker that does not send the Mac's own
+  disk changes nothing.
 - **Load average is deliberately absent.** It does not mean the same on macOS
   and Linux, and it is not a share, so machines of different sizes cannot be
   compared by it.

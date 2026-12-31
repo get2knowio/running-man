@@ -27,6 +27,8 @@ import {
   type VariableValue,
   type WorkflowRun,
 } from "./client";
+import { FakeActionsService } from "./fake-actions";
+import { createScaleSetPort, type PollOptions, type ScaleSetPlace, type ScaleSetPort, type ScaleSetRefusal, type ScaleSetSession } from "./scale-sets";
 
 /** The installation the test support connects. */
 export const FAKE_INSTALLATION = 7;
@@ -93,7 +95,7 @@ export interface FakeGroup extends RunnerGroupInfo {
 }
 
 
-export class FakeGitHub implements GitHubPort {
+export class FakeGitHub implements GitHubPort, ScaleSetPort {
   repos: RepoInfo[] = [
     { id: 1, fullName: "octo/private-repo", private: true },
     { id: 2, fullName: "octo/public-repo", private: false },
@@ -281,15 +283,26 @@ export class FakeGitHub implements GitHubPort {
     return this.access;
   }
 
-  /** The runners a place lists: a repository's own, or those of an organization's group. */
+  /** The runners a place lists: a repository's own, or those of an organization's group, its scale sets' runners among them. */
   private runnersAt(where: Where): FakeRunner[] {
     const all = [...this.runners.values()];
-    if (typeof where !== "string" && where.kind === "organization") return all.filter((runner) => runner.org === where.org && runner.groupId === where.groupId);
+    if (typeof where !== "string" && where.kind === "organization") {
+      return [...all.filter((runner) => runner.org === where.org && runner.groupId === where.groupId), ...this.scaleSetRunnersAt(where.org, where.groupId)];
+    }
     return all.filter((runner) => !runner.org && runner.repoFullName === repositoryOf(where));
+  }
+
+  /** A scale set's runners as REST lists them (REPORTED 2026-12-30: they are in the organization's runner list). */
+  private scaleSetRunnersAt(org: string, groupId: number): FakeRunner[] {
+    if (this.groups.get(groupId)?.org !== org) return [];
+    return this.actions.restRunners(groupId).map((runner) => ({ ...runner, labels: [], repoFullName: "", org, groupId }));
   }
 
   /** A runner by its id, as far as the place asked through can see it: ids mean something only where they were given. */
   private runnerAt(where: Where, runnerId: number): FakeRunner | undefined {
+    if (typeof where !== "string" && where.kind === "organization" && !this.runners.has(runnerId)) {
+      return this.scaleSetRunnersAt(where.org, where.groupId).find((candidate) => candidate.id === runnerId);
+    }
     const runner = this.runners.get(runnerId);
     if (!runner) return undefined;
     if (typeof where === "string") return runner;
@@ -332,7 +345,13 @@ export class FakeGitHub implements GitHubPort {
     this.deleteCalls.push(runnerId);
     this.note("deleteRunner", installationOf(where));
     this.guard("deleteRunner", installationOf(where));
-    if (this.runnerAt(where, runnerId)) this.runners.delete(runnerId);
+    if (this.runnerAt(where, runnerId)) this.forget(runnerId);
+  }
+
+  /** REST removes a registration, whichever way it was made. */
+  private forget(runnerId: number) {
+    if (this.runners.delete(runnerId)) return;
+    this.actions.runners.delete(runnerId - this.actions.restRunnerIdOffset);
   }
 
   async findRunnerId(where: Where, runnerName: string) {
@@ -374,7 +393,7 @@ export class FakeGitHub implements GitHubPort {
     if (runner) this.beforeRetire?.(runner);
     // As GitHub is assumed to: a runner executing a job cannot be removed.
     if (this.runnerAt(where, runnerId)?.busy) return "busy";
-    if (this.runnerAt(where, runnerId)) this.runners.delete(runnerId);
+    if (this.runnerAt(where, runnerId)) this.forget(runnerId);
     return "retired";
   }
 
@@ -710,7 +729,7 @@ export class FakeGitHub implements GitHubPort {
   }
 
   /** A job enters GitHub's queue asking for these labels: in a new run, or as a later job of an existing one. */
-  queueJob(labels: string[], options: { repoFullName?: string; runId?: number; workflowName?: string; workflowFile?: string; branch?: string; event?: string } = {}): number {
+  queueJob(labels: string[], options: { repoFullName?: string; runId?: number; workflowName?: string; jobName?: string; workflowFile?: string; branch?: string; event?: string } = {}): number {
     const repoFullName = options.repoFullName ?? "octo/private-repo";
     const at = this.now();
     let runId = options.runId;
@@ -731,6 +750,7 @@ export class FakeGitHub implements GitHubPort {
       runId,
       runAttempt: 1,
       workflowName: options.workflowName ?? "ci",
+      ...(options.jobName === undefined ? {} : { name: options.jobName }),
       htmlUrl: `https://github.com/${repoFullName}/actions/runs/${runId}/job/${id}`,
       labels: [...labels],
       status: "queued",
@@ -792,6 +812,12 @@ export class FakeGitHub implements GitHubPort {
   }
 
   goOnline(name: string) {
+    // A runner of a scale set came up with the one-job configuration its host was given: GitHub may hand it a job at once.
+    const ofScaleSet = [...this.actions.runners.values()].find((candidate) => candidate.name === name);
+    if (ofScaleSet && ![...this.runners.values()].some((candidate) => candidate.name === name)) {
+      this.actions.runnerOnline(ofScaleSet.jitConfig);
+      return;
+    }
     Object.assign(this.named(name), { status: "online", busy: false });
   }
 
@@ -806,4 +832,95 @@ export class FakeGitHub implements GitHubPort {
     if (job) this.jobs.set(name, { ...job, conclusion });
     this.runners.delete(this.named(name).id);
   }
+
+  // ── 011: runner scale sets ──────────────────────────────────────────────────
+  /**
+   * GitHub's Actions service, as far as scale sets go. It speaks the wire, and the calls below go
+   * to it through the real port, so what a test exercises is what the server would send.
+   */
+  actions = new FakeActionsService(this);
+  /** Whether REST shows a scale set's jobs at all. Off: only the messages speak of them. */
+  scaleSetJobsInRest = true;
+  /** The REST job of each scale-set job: a run may hold several, so by the job, not by its run. */
+  private restJobOf = new Map<string, number>();
+  scaleSetJobQueued(job: { requestId: string; runId: string; repoFullName: string; labels: string[] }): void {
+    if (!this.scaleSetJobsInRest) return;
+    const runId = Number(job.runId);
+    if (!this.workflowRuns.has(runId)) this.workflowRuns.set(runId, { id: runId, runAttempt: 1, status: "queued", createdAt: this.now(), repoFullName: job.repoFullName });
+    this.restJobOf.set(job.requestId, this.queueJob(job.labels, { repoFullName: job.repoFullName, runId }));
+  }
+  /**
+   * What REST shows of the scale-set jobs of a repository, oldest first. REPORTED 2026-12-30: a job whose assignment
+   * is taken back and given again shows as "queued" at GitHub throughout — a take-back is told in a message and
+   * changes nothing here.
+   */
+  scaleSetRestJobs(repoFullName: string): FakeJob[] {
+    const mine = new Set(this.restJobOf.values());
+    return [...this.workflowJobs.values()].filter((job) => mine.has(job.id) && job.repoFullName === repoFullName).sort((a, b) => a.id - b.id);
+  }
+  scaleSetJobStarted(job: { requestId: string; runId: string; repoFullName: string }, runner: { id: number; name: string }): void {
+    const restJobId = this.restJobOf.get(job.requestId);
+    if (restJobId === undefined) return;
+    this.assign(restJobId, runner);
+    this.jobs.set(runner.name, { runId: Number(job.runId), jobId: restJobId, url: this.workflowJobs.get(restJobId)!.htmlUrl ?? "", conclusion: null });
+    this.jobRepo.set(runner.name, job.repoFullName);
+  }
+  scaleSetJobEnded(job: { requestId: string; runId: string }, runnerName: string | null, result: string): void {
+    const restJobId = this.restJobOf.get(job.requestId);
+    if (restJobId === undefined) return;
+    const conclusion = result === "succeeded" ? "success" : result === "canceled" ? "cancelled" : "failure";
+    this.complete(restJobId, conclusion);
+    const match = runnerName === null ? undefined : this.jobs.get(runnerName);
+    if (runnerName !== null && match) this.jobs.set(runnerName, { ...match, conclusion });
+  }
+  /** What the port is given in place of the reviewed list of GitHub's hosts: by default, only the stand-in's own address. */
+  serviceAddressRefusal: (address: string) => string | null = (address) => (address.startsWith(`${this.actions.origin}/`) ? null : "it is not the stand-in's");
+  private scaleSetPort: ScaleSetPort | null = null;
+  private scaleSets(): ScaleSetPort {
+    return (this.scaleSetPort ??= createScaleSetPort({
+      version: "0.0.0-test",
+      clock: { now: () => this.actions.now() },
+      // Waiting between attempts takes no time here.
+      sleep: async () => {},
+      random: () => 0,
+      // The stand-in is not at an address of GitHub's. A test of the check itself puts the real one here.
+      serviceAddressRefusal: (address) => this.serviceAddressRefusal(address),
+      fetch: async (url, init) => {
+        if (this.unreachable) throw new TypeError("fetch failed");
+        return this.actions.fetch(url, init);
+      },
+      credentials: {
+        installationToken: async (installationId) => {
+          const id = installationId ?? this.inUse();
+          const installation = this.installation(id);
+          if (!installation || installation.suspended) throw Object.assign(new Error("Bad credentials"), { status: 401 });
+          return { token: this.actions.issueInstallationToken(id), expiresAt: this.now() + 3_600_000, permissions: installation.permissions };
+        },
+      },
+    }));
+  }
+  /** The answer for a place GitHub cannot be reached for or is limiting, or null to go on. */
+  private scaleSetRefusal(place: ScaleSetPlace): ScaleSetRefusal | null {
+    if (this.unreachable || this.unreachableFor.has(place.installationId)) return { ok: false, failure: "unreachable", status: 0 };
+    if (this.rateLimitedFor.has(place.installationId)) return { ok: false, failure: "rate_limited", status: 403, retryAfterMs: 60_000 };
+    return null;
+  }
+
+  connect = async (place: ScaleSetPlace, options?: { fresh?: boolean }) => this.scaleSetRefusal(place) ?? this.scaleSets().connect(place, options);
+  findRunnerGroupId = async (place: ScaleSetPlace, groupName: string) => this.scaleSetRefusal(place) ?? this.scaleSets().findRunnerGroupId(place, groupName);
+  findScaleSet = async (place: ScaleSetPlace, runnerGroupId: number, name: string) => this.scaleSetRefusal(place) ?? this.scaleSets().findScaleSet(place, runnerGroupId, name);
+  getScaleSet = async (place: ScaleSetPlace, id: number) => this.scaleSetRefusal(place) ?? this.scaleSets().getScaleSet(place, id);
+  createScaleSet = async (place: ScaleSetPlace, set: { name: string; runnerGroupId: number; labels?: string[] }) => this.scaleSetRefusal(place) ?? this.scaleSets().createScaleSet(place, set);
+  deleteScaleSet = async (place: ScaleSetPlace, id: number) => this.scaleSetRefusal(place) ?? this.scaleSets().deleteScaleSet(place, id);
+  openSession = async (place: ScaleSetPlace, scaleSetId: number, owner: string) => this.scaleSetRefusal(place) ?? this.scaleSets().openSession(place, scaleSetId, owner);
+  closeSession = async (place: ScaleSetPlace, scaleSetId: number, sessionId: string) => this.scaleSetRefusal(place) ?? this.scaleSets().closeSession(place, scaleSetId, sessionId);
+  abandonSession = (session: ScaleSetSession) => this.scaleSets().abandonSession(session);
+  nextMessage = async (session: ScaleSetSession, options: PollOptions) => this.scaleSets().nextMessage(session, options);
+  acknowledge = async (session: ScaleSetSession, messageId: number) => this.scaleSets().acknowledge(session, messageId);
+  acquireJobs = async (session: ScaleSetSession, requestIds: string[]) => this.scaleSets().acquireJobs(session, requestIds);
+  generateScaleSetJitConfig = async (place: ScaleSetPlace, scaleSetId: number, runner: { name: string }) =>
+    this.scaleSetRefusal(place) ?? this.scaleSets().generateScaleSetJitConfig(place, scaleSetId, runner);
+  getScaleSetRunner = async (place: ScaleSetPlace, runnerId: number) => this.scaleSetRefusal(place) ?? this.scaleSets().getScaleSetRunner(place, runnerId);
+  findScaleSetRunner = async (place: ScaleSetPlace, name: string) => this.scaleSetRefusal(place) ?? this.scaleSets().findScaleSetRunner(place, name);
+  removeScaleSetRunner = async (place: ScaleSetPlace, runnerId: number) => this.scaleSetRefusal(place) ?? this.scaleSets().removeScaleSetRunner(place, runnerId);
 }

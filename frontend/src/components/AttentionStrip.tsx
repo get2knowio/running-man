@@ -2,7 +2,7 @@ import type { AttentionEntry } from '../../../shared/snapshot'
 
 /** Where an entry's line is on the page. */
 const anchor = (entry: AttentionEntry): string =>
-  entry.kind === 'host' ? `#host-${entry.ref}-row` : entry.kind === 'budget' || entry.kind === 'switch' ? '#cloud-tiles' : entry.kind === 'revocation' ? '#recovery-title' : `#target-${entry.ref}`
+  entry.kind === 'host' ? `#host-${entry.ref}-row` : entry.kind === 'budget' || entry.kind === 'switch' ? '#cloud-tiles' : entry.kind === 'revocation' ? '#recovery-title' : entry.kind === 'scale_set' ? `#scale-set-${entry.ref}` : `#target-${entry.ref}`
 
 /** Everything that needs a look anywhere, in one strip under the header; one quiet line when nothing does. */
 export default function AttentionStrip({ entries }: { entries: AttentionEntry[] }) {

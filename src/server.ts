@@ -11,6 +11,10 @@ import { loadConfig, type Env } from "./config";
 import { createCore, type CoreDeps } from "./core/context";
 import { createLogger } from "./core/log";
 import { createReconciler } from "./core/reconciler";
+import { LEFT_AT_GITHUB_ACTION, leftAtGitHubView } from "./core/scale-set-off";
+import { createScaleSetService } from "./core/scale-set-session";
+import { anyScaleSet } from "./db/scale-sets";
+import { createScaleSetPort } from "./github/scale-sets";
 import { DatabaseNewerError, databasePath, openDatabase } from "./db/schema";
 import { createOctokitGitHub } from "./github/client";
 import { createCredentialStore } from "./github/credentials";
@@ -62,7 +66,8 @@ export function createApp(deps: AppDeps) {
   app.use("/*", serveStatic({ root: dist }));
   app.get("/*", async (c) => c.html(await Bun.file(join(dist, "index.html")).text()));
 
-  return { app, core, auth, reconciler: createReconciler(core) };
+  // One session per scale set (011). Without the switch there is no port, and `start()` on this begins nothing.
+  return { app, core, auth, reconciler: createReconciler(core), scaleSets: createScaleSetService(core) };
 }
 
 /** Longer than a held long poll and the SSE ping interval. */
@@ -85,16 +90,53 @@ export function start(env: Env = process.env, write?: (line: string) => void) {
     throw new StartRefused(error.message);
   }
   const credentials = createCredentialStore({ db, appSecret: config.appSecret });
-  const { app, auth, reconciler } = createApp({
+  const { app, auth, reconciler, scaleSets } = createApp({
     config,
     db,
     clock: systemClock,
+    // What is timed in memory is timed by a clock that only goes forward.
+    monotonic: () => performance.now(),
     credentials,
     github: createOctokitGitHub(credentials, { clock: systemClock }),
     log,
+    // Asked of GitHub directly from here, with the App's own credentials. Not built at all while the switch is off,
+    // unless scale sets are recorded from when it was on: then it is there to take away what they left held
+    // (`scale-set-off.ts`), and for nothing else.
+    scaleSetPort: config.scaleSets.enabled || anyScaleSet(db)
+      ? createScaleSetPort({
+          credentials,
+          version: VERSION,
+          clock: systemClock,
+          // Method, shape of the path, status and request ids: never a header's value or a body.
+          log: (entry) => log.debug("scale_set_call", { ...entry }),
+        })
+      : null,
   });
 
   reconciler.start();
+  // A setting of scale sets that was ignored, and what the stricter rule of offering means: said once, at the start.
+  for (const note of config.scaleSets.warnings) log.warn("scale_set_setting", { note });
+  if (!config.scaleSets.enabled) {
+    const left = leftAtGitHubView({ db });
+    // Off leaves the scale sets themselves at GitHub: a workflow that names one waits there. Said, with what to do.
+    if (left.length > 0) log.warn("scale_sets_left_at_github", { count: left.length, scaleSetIds: left.map((set) => set.id).join(" "), action: LEFT_AT_GITHUB_ACTION });
+  }
+  if (config.scaleSets.enabled) {
+    scaleSets.start();
+    log.warn("scale_sets_enabled", { note: "experimental: not validated live" });
+    // A session left open blocks the next start until GitHub forgets it: it is closed on the way out.
+    let leaving = false;
+    for (const signal of ["SIGTERM", "SIGINT"] as const) {
+      process.once(signal, () => {
+        if (leaving) return;
+        leaving = true;
+        void scaleSets
+          .shutdown()
+          .catch(() => undefined)
+          .finally(() => process.exit(0));
+      });
+    }
+  }
   auth.pruneExpiredSessions();
   setInterval(() => auth.pruneExpiredSessions(), 60 * 60 * 1000);
 

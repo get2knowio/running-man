@@ -5,6 +5,7 @@
  */
 import {
   bucketOf,
+  LOW_SPACE_BYTES,
   MIN_ACTIVITY_WORKER,
   SAMPLE_EVERY_MS,
   TIERS,
@@ -12,15 +13,16 @@ import {
   type ActivityHostView,
   type ActivityView,
   type ActivityWindow,
+  type HostSpace,
   type ParsedActivity,
   type Series,
 } from "../../shared/activity";
 import { addFleetState, addHostSample, addHostState, getHostFacts, listFleet, listPoints, newestMeasuredPoint, pruneActivity, storeHostFacts, type PointRow } from "../db/activity";
 import { isInContact, listActiveHosts } from "../db/hosts";
-import { queuedJobs } from "../db/jobs";
+import { lastJobSeenAt, queuedJobs, QUEUED_FORGOTTEN_MS, type JobObservation } from "../db/jobs";
 import { listActiveRunners } from "../db/runners";
 import type { Core } from "./context";
-import { servedRepositories } from "./counted";
+import { servedRepositories, type WatchedRepository } from "./counted";
 import { askContext, askFor, WAITING_HORIZON_MS } from "./demand";
 import { asksForOwn } from "../../shared/cloud";
 import { hostWanted } from "./offerings";
@@ -72,6 +74,28 @@ export function recordActivityReport(core: Core, hostId: string, report: ParsedA
     }
     storeHostFacts(core.db, hostId, report, last, now);
   })();
+  noteSpace(core, hostId, report, now);
+}
+
+/** Keeps what the newest sample that measured a volume said of its free space. A report that measured none leaves what is held. */
+function noteSpace(core: Core, hostId: string, report: ParsedActivity, now: number): void {
+  const newest = <T,>(pick: (sample: ParsedActivity["samples"][number]) => T | null | undefined): T | null => {
+    for (let index = report.samples.length - 1; index >= 0; index--) {
+      const value = pick(report.samples[index]!);
+      if (value) return value;
+    }
+    return null;
+  };
+  const disk = newest((sample) => sample.disk);
+  const engine = disk && { freeBytes: Math.round((1 - disk.used) * disk.totalBytes), totalBytes: disk.totalBytes };
+  const machine = newest((sample) => sample.machineDisk);
+  if (!engine && !machine) return;
+  core.activity.space.set(hostId, { engine, machine, low: [engine, machine].some((volume) => volume !== null && volume.freeBytes < LOW_SPACE_BYTES), at: now });
+}
+
+/** Free space as an active host last reported it; undefined when it has not since the server started, or the report is from before it was last out of contact. */
+export function hostSpace(core: Core, hostId: string): HostSpace | undefined {
+  return core.activity.space.get(hostId);
 }
 
 /** Jobs waiting for own runners, and whether more may be waiting than were counted. */
@@ -107,6 +131,41 @@ export function waitingNow(core: Core): WaitingNow | null {
     jobs += queuedJobs(core.db, repo.repoId).filter((job) => now - job.createdAt <= WAITING_HORIZON_MS && asksForOwn(askFor(job.labels, context))).length;
   }
   return counted === 0 ? null : { jobs, atLeast };
+}
+
+/**
+ * What was waiting in a repository when it was last looked at, and when that was: for one whose account's
+ * installation is suspended or does not answer, and for one the observer has not got round to lately (a burst).
+ * Never a count of now. Null when it is being looked at and was lately, when it is not looked at for another reason
+ * (what was last seen of it then says nothing), when no look is known, or when the look is older than queued jobs are kept.
+ */
+export function lastKnownQueue(core: Core, repo: WatchedRepository): { jobs: JobObservation[]; at: number } | null {
+  if (repo.notLookedAt !== null && repo.notLookedAt !== "installation_suspended" && repo.notLookedAt !== "installation_unreachable") return null;
+  const now = core.clock.now();
+  // What this process remembers; after a restart, when anything was last written of the repository's jobs.
+  const at = (repo.first ? core.cloud.observedAt : core.targets.observers.get(repo.repoId)?.observedAt) ?? lastJobSeenAt(core.db, repo.repoId);
+  if (at === null || now - at >= QUEUED_FORGOTTEN_MS) return null;
+  if (repo.notLookedAt === null && now - at <= QUEUE_KNOWN_FOR_MS) return null;
+  return { jobs: queuedJobs(core.db, repo.repoId).filter((job) => at - job.createdAt <= WAITING_HORIZON_MS), at };
+}
+
+/**
+ * Beside `waitingNow`: the jobs last known to wait for own runners in the repositories it could not count, with the
+ * oldest of the times they were looked at. Null when there is none such, or none of them is known to have had a job waiting.
+ */
+export function waitingLastKnown(core: Core): { jobs: number; asOf: number } | null {
+  const context = askContext(core);
+  let jobs = 0;
+  let asOf: number | null = null;
+  for (const repo of servedRepositories(core)) {
+    const last = lastKnownQueue(core, repo);
+    if (!last) continue;
+    const own = last.jobs.filter((job) => asksForOwn(askFor(job.labels, context))).length;
+    if (own === 0) continue;
+    jobs += own;
+    asOf = Math.min(asOf ?? last.at, last.at);
+  }
+  return asOf === null ? null : { jobs, asOf };
 }
 
 /** The count alone; null when it is not known. */
@@ -216,6 +275,7 @@ export function buildActivity(core: Core, window: ActivityWindow, after: number 
         diskTotalBytes: facts.diskTotalBytes,
         engine: facts.engine,
         sources: facts.sources,
+        ...(core.activity.space.has(host.id) ? { space: core.activity.space.get(host.id)! } : {}),
       },
       series,
     };
@@ -227,5 +287,6 @@ export function buildActivity(core: Core, window: ActivityWindow, after: number 
     fleet.waitingPeak[index(row.at)] = row.waitingMax;
   }
   // Of the count as it stands now: the stored points keep the count alone, so an earlier lower bound is drawn as recorded.
-  return { window, from, stepMs: tier.bucketMs, points, generatedAt: now, minWorker: MIN_ACTIVITY_WORKER, waitingAtLeast: waitingNow(core)?.atLeast ?? false, fleet, hosts };
+  const lastKnown = waitingLastKnown(core);
+  return { window, from, stepMs: tier.bucketMs, points, generatedAt: now, minWorker: MIN_ACTIVITY_WORKER, waitingAtLeast: waitingNow(core)?.atLeast ?? false, ...(lastKnown ? { waitingLastKnown: lastKnown } : {}), fleet, hosts };
 }

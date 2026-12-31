@@ -59,7 +59,7 @@ export function countedRepositories(core: Pick<Core, "db">): CountedRepository[]
 }
 
 /** A repository served now, and why its jobs are not being looked at; null while they are. */
-export type WatchedRepository = CountedRepository & { notLookedAt: NotLookedAt | null };
+export type WatchedRepository = CountedRepository & { notLookedAt: NotLookedAt | null; /** Since when, where a time is kept for it. */ notLookedAtSince: number | null };
 
 /**
  * Why each repository served now is not being looked at, by repository id; null for one that is. The one rule the
@@ -67,27 +67,44 @@ export type WatchedRepository = CountedRepository & { notLookedAt: NotLookedAt |
  * other only while its account's installation answers. Read from what is stored: nothing here asks GitHub.
  */
 export function notLookedAt(core: Core): Map<number, NotLookedAt | null> {
+  return new Map([...unwatched(core)].map(([repoId, entry]) => [repoId, entry?.reason ?? null]));
+}
+
+/**
+ * The same rule, with since when: from the target's own record (when its installation stopped answering or was found
+ * suspended, when its removal was asked for). No time is kept for the first repository's App being removed: null.
+ */
+export function unwatched(core: Core): Map<number, { reason: NotLookedAt; since: number | null } | null> {
   const first = getSettings(core.db).repo?.id ?? null;
   const connected = core.credentials.status().installed;
   const targets = new Map(listTargets(core.db).map((target) => [target.id, target]));
-  const reasons = new Map<number, NotLookedAt | null>();
+  const reasons = new Map<number, { reason: NotLookedAt; since: number | null } | null>();
   for (const entry of listEverServed(core.db)) {
     if (entry.repoId === first || entry.removedAt !== null) continue;
     const target = targets.get(entry.targetId);
     // An account whose App is suspended, or that does not answer, is not asked for its jobs either.
     const state = target ? targetStatus(core, target).state : "removing";
-    reasons.set(entry.repoId, state === "suspended" ? "installation_suspended" : state === "unreachable" ? "installation_unreachable" : state === "removing" ? "being_removed" : null);
+    reasons.set(
+      entry.repoId,
+      state === "suspended"
+        ? { reason: "installation_suspended", since: target?.unreachableSince ?? null }
+        : state === "unreachable"
+          ? { reason: "installation_unreachable", since: target?.unreachableSince ?? null }
+          : state === "removing"
+            ? { reason: "being_removed", since: target?.removeRequestedAt ?? null }
+            : null
+    );
   }
-  if (first !== null) reasons.set(first, connected ? null : "app_not_installed");
+  if (first !== null) reasons.set(first, connected ? null : { reason: "app_not_installed", since: null });
   return reasons;
 }
 
 /** Every repository served now, each with why it is not being looked at, if it is not. */
 export function servedRepositories(core: Core): WatchedRepository[] {
-  const reasons = notLookedAt(core);
+  const reasons = unwatched(core);
   return countedRepositories(core)
     .filter((entry) => entry.served)
-    .map((entry) => ({ ...entry, notLookedAt: reasons.get(entry.repoId) ?? null }));
+    .map((entry) => ({ ...entry, notLookedAt: reasons.get(entry.repoId)?.reason ?? null, notLookedAtSince: reasons.get(entry.repoId)?.since ?? null }));
 }
 
 /**

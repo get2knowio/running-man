@@ -12,6 +12,17 @@ export function ago(since: number, now: number): string {
   return hours < 48 ? `${hours} h` : `${Math.floor(hours / 24)} d`
 }
 
+/**
+ * The one way a figure that is last known, and not of now, is said: "3 waiting, as of 2 h ago". Used wherever a
+ * count is shown that was true when something was last looked at: a repository whose account is suspended or does
+ * not answer, and the jobs the observer has not got round to during a burst.
+ */
+export const asOf = (what: string, at: number, now: number): string => `${what}, as of ${ago(at, now)} ago`
+
+/** A job's workflow and its own name, which tells two jobs of one workflow apart: "Build and test · lint". Null when neither is held. */
+export const workName = (from: { workflow: string | null; job?: string }): string | null =>
+  from.workflow ? (from.job ? `${from.workflow} · ${from.job}` : from.workflow) : (from.job ?? null)
+
 /** "2 busy · 1 starting · 1 idle": only what there is, and "none" when there is nothing. */
 export function runnersText(runners: { busy: number; idle: number; starting: number }): string {
   const parts = [runners.busy ? `${runners.busy} busy` : null, runners.starting ? `${runners.starting} starting` : null, runners.idle ? `${runners.idle} idle` : null].filter(Boolean)

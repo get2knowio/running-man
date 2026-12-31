@@ -144,6 +144,17 @@ describe("two accounts, three repositories, two hosts", () => {
       ["acme/web", null, "installation_suspended"],
     ]);
     expect(view.totals.waiting).toBe(1);
+    // What was last seen there is kept apart, with when: never as the count of now, and never dropped.
+    const seen = repository(view, "acme/api").lastSeen!;
+    expect(seen.waiting).toBe(1);
+    expect(seen.at).toBeLessThan(h.clock.now() - 10 * MIN);
+    expect(seen.at).toBeGreaterThan(h.clock.now() - 20 * MIN);
+    expect(repository(view, "acme/web").lastSeen).toMatchObject({ waiting: 0 });
+    expect(repository(view, "octo/private-repo").lastSeen).toBeUndefined();
+    // A day and more later the queued jobs kept are gone: nothing is said to have been last seen.
+    h.clock.advance(27 * 60 * MIN);
+    expect(repository(await land(h), "acme/api")).toMatchObject({ waiting: null, notLookedAt: "installation_suspended" });
+    expect(repository(await land(h), "acme/api").lastSeen).toBeUndefined();
     // Accounts in trouble come before waiting jobs; the suspended account is said once, not once per repository.
     expect(view.attention.map((entry) => [entry.kind, entry.name])).toEqual([["account", "acme"], ["job", "octo/private-repo"]]);
     expect(view.attention[0]!.line).toBe("App suspended");
