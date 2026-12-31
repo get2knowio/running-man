@@ -10,11 +10,12 @@ import { formatTime } from '../components/format'
 import { asOf, landscapeLede, servedToday } from '../components/landscapeText'
 import TargetList from '../components/TargetList'
 import RunnerList from '../components/RunnerList'
+import { OUTCOMES } from '../components/runnerState'
 import { NARROW } from '../components/useNarrow'
 import RollupTiles from '../components/RollupTiles'
 import { parseScope, SCOPE_KEY, scopeValue, targetsIn } from '../components/scope'
 import { emptyActivity } from '../test/activity'
-import { cloudSummary, cloudView, destinationSpend, fakeCloudApi, hostView, workerView, landscapeFor, linuxHost, NOW, offeringView, runnerView, snapshot, spendView, x64Offering } from '../test/fixtures'
+import { cloudSummary, cloudView, destinationSpend, fakeCloudApi, heartbeatView, hostView, stateView, workerView, landscapeFor, linuxHost, NOW, offeringView, runnerView, snapshot, spendView, x64Offering } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import Dashboard from './Dashboard'
 
@@ -491,6 +492,48 @@ describe('on a phone the lists are folded to one line each', () => {
     expect(rail()).toEqual(['3runners', '1busy', '2idle', '2jobs waiting'])
   })
 
+  it('an opened account shows its repositories; its settings open on their own control', async () => {
+    await show(several())
+    const acmeRow = document.getElementById('target-tgt_2')!
+    const details = acmeRow.querySelector('details') as HTMLDetailsElement
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+    await waitFor(() => expect(within(within(acmeRow).getByRole('table', { name: 'Repositories of acme' })).getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['api', 'web']))
+    // Pause, minimum and maximum are there, behind "Settings", which is closed.
+    const settings = within(acmeRow).getByText('Settings').closest('details') as HTMLDetailsElement
+    expect(settings.open).toBe(false)
+    expect(settings).toContainElement(within(acmeRow).getByRole('form', { name: 'Minimum and maximum for acme', hidden: true }))
+    expect(settings).toContainElement(within(acmeRow).getByRole('button', { name: 'Pause', hidden: true }))
+    // The repositories come first, and are not inside it.
+    expect(settings).not.toContainElement(within(acmeRow).getByRole('table', { name: 'Repositories of acme' }))
+    expect(within(acmeRow).getByRole('table').compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('an account that needs a look opens with its settings open: what is wrong and what to do are in them', async () => {
+    await show(several({ targets: [target(), acme({ state: 'suspended' })] }))
+    const acmeRow = document.getElementById('target-tgt_2')!
+    expect((acmeRow.querySelector('details') as HTMLDetailsElement).open).toBe(true)
+    expect((within(acmeRow).getByText('Settings').closest('details') as HTMLDetailsElement).open).toBe(true)
+    expect(within(acmeRow).getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('recent runners are a short block each — name, state, whom it serves, since when — with the rest behind its own disclosure, in the reading order', () => {
+    const ended = runnerView({ id: 'rnr_8', name: 'rm-old', display: 'finished', endedAt: NOW, stateChangedAt: NOW - 60_000, outcome: 'finished_after_job', containerRemoved: true, registrationRetired: true, target: forAcme, jobFrom: { repository: 'acme/web', workflow: 'tests', url: null }, stateReason: 'It ended by itself.' })
+    render(<WithState initial={several()}><RunnerList title="Recent runners" runners={[ended, runnerView({ id: 'rnr_9', name: 'rm-live', target: forOcto })]} /></WithState>)
+    expect(screen.queryByRole('table')).toBeNull()
+    const [block, live] = within(screen.getByRole('list', { name: 'Recent runners' })).getAllByRole('listitem')
+    const fold = block!.querySelector('details') as HTMLDetailsElement
+    expect(fold.open).toBe(false)
+    expect(fold.querySelector('summary')!.textContent).toBe(`rm-oldfinishedacme/webtests since ${formatTime(NOW - 60_000)}`)
+    expect(within(fold.querySelector('summary')!).getByRole('link', { name: 'rm-old' })).toHaveAttribute('href', '/runners/rnr_8')
+    // The rest is in the page, after the summary, as terms and what each is.
+    const rest = [...fold.querySelectorAll('dl > div')].map((line) => [line.querySelector('dt')!.textContent, line.querySelector('dd')!.textContent])
+    expect(rest).toEqual([['Host', 'Build Mac'], ['Outcome', OUTCOMES.finished_after_job], ['Job result', 'unknown'], ['Details', 'It ended by itself.']])
+    // A runner that can be stopped is not left folded: its button is in reach.
+    expect((live!.querySelector('details') as HTMLDetailsElement).open).toBe(true)
+    expect(within(live!).getByRole('button', { name: 'Stop rm-live' })).toBeInTheDocument()
+  })
+
   it('the cloud cards stay closed on a phone for a warning alone, and their line counts the warnings', () => {
     render(<WithState initial={several({ cloud: cloudSummary({ warnings: [{ code: 'over_budget', name: null, threshold: 100 }] as never }) })}><RollupTiles api={fakeCloudApi().api} /></WithState>)
     const cards = screen.getByText(/^Cloud switch and availability/).closest('details') as HTMLDetailsElement
@@ -633,8 +676,18 @@ describe('cost and cloud', () => {
     expect(screen.getByText(/^Cloud switch and availability/).closest('details')!.querySelector('summary')!.textContent).toBe('Cloud switch and availability')
   })
 
-  it('the cards are opened when the switch wants a decision', () => {
+  it('at full width too the cards open by themselves only for what cannot wait: a warning alone is counted on their line', () => {
     tiles(several({ cloud: cloudSummary({ warnings: [{ code: 'over_budget', name: null, threshold: 100 }] as never }) }))
-    expect((screen.getByText(/^Cloud switch and availability/).closest('details') as HTMLDetailsElement).open).toBe(true)
+    const cards = () => screen.getByText(/^Cloud switch and availability/).closest('details') as HTMLDetailsElement
+    expect(cards().open).toBe(false)
+    expect(cards().querySelector('summary')).toHaveTextContent('Cloud switch and availability of octo/private-repo · 1 warning')
+    // New jobs going somewhere else than the own runners cannot wait.
+    cleanup()
+    tiles(several({ cloud: cloudSummary({ state: stateView({ kind: 'destination' }) }) }))
+    expect(cards().open).toBe(true)
+    // Nor can a heartbeat that has stopped.
+    cleanup()
+    tiles(several({ heartbeat: heartbeatView({ status: 'stopped' }) }))
+    expect(cards().open).toBe(true)
   })
 })

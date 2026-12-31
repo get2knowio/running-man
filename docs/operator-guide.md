@@ -104,7 +104,7 @@ with no added privilege; a job step can `chmod` it back
 
 **The runner image.** Runners are started from Running Man's
 [runner image](./runner-image.md) of the server's release: GitHub's runner
-image plus `python3-venv`, `zstd`, `build-essential` and `xz-utils`. It is not a copy of a GitHub-hosted
+image plus `python3-venv`, `zstd`, `build-essential`, `xz-utils`, `zip`, `wget`, `rsync` and `file`. It is not a copy of a GitHub-hosted
 runner. A job cannot install system packages while runners are hardened, so
 what your jobs need beyond it goes into an image of your own, built on top of
 it and named in **Settings → Runner image**
