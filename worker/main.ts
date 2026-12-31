@@ -561,7 +561,7 @@ async function run(io: Io, platform: Platform): Promise<number> {
       fetch: io.fetch,
     });
     // What the machine is doing, sampled beside the loop and sent with each poll (012). Nothing is started or held back for it.
-    const sampler = io.activityReaders ? createActivitySampler({ readers: io.activityReaders(platform.name), now: Date.now }) : undefined;
+    const sampler = io.activityReaders ? createActivitySampler({ readers: io.activityReaders(platform.name), now: Date.now, ...(platform.name === "darwin" ? { machinePath: homedir() } : {}) }) : undefined;
     const takeSample = () => void sampler?.sample().catch(() => {});
     sampling = sampler ? setInterval(takeSample, SAMPLE_EVERY_MS) : undefined;
     takeSample();
