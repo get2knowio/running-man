@@ -50,7 +50,7 @@ const ENABLE = ["macos", "enable", "--tart", TART, "--softnet", `${SOFTNET_DIR}/
 const setCapacity = (h: Harness, offering: string, body: { enabled?: boolean; target?: number }, hostId = soleHost(h.db)!.id) => h.operator("PUT", capacityPath(h, hostId, offering), body);
 
 /** A paired Mac whose owner turned macOS guests on, with the loop running; both kinds checked. */
-async function running(options: { prepare?: (mac: FakeTartMac) => void; own?: number; acknowledge?: boolean; settle?: boolean; beforeClaim?: (h: Harness) => void } = {}) {
+async function running(options: { prepare?: (mac: FakeTartMac) => void; own?: number; acknowledge?: boolean; settle?: boolean; beforeClaim?: (h: Harness) => void; beforeSent?: (path: string, body: Record<string, any>) => Promise<void> | undefined } = {}) {
   const h: Harness = createHarness({ pollHoldMs: 30 });
   await selectRepo(h);
   const mac = new FakeTartMac();
@@ -89,7 +89,9 @@ async function running(options: { prepare?: (mac: FakeTartMac) => void; own?: nu
       const vm = mac.vms.get(guestName(runnerId));
       atClaim.push({ runnerId, answering: vm !== undefined && vm.running && vm.bootExecs === 0, launched: mac.launched.length });
     }
-    return forward(url, init);
+    // Where a test orders what happens at once: the request is on its way for as long as this takes.
+    const held = options.beforeSent?.(path, init.body === undefined ? {} : JSON.parse(String(init.body)));
+    return held ? held.then(() => forward(url, init)) : forward(url, init);
   };
   /**
    * The first report at or after `from` that is as asked: waited for, and returned. Never "the LAST report is as
@@ -630,6 +632,68 @@ describe("what the worker leaves when it stops is only a guest that runs and tha
     expect(w.c.output()).not.toContain(`${runner!.name}: Left running`);
     // Reported as ended and cleaned up, as a container asked to stop is.
     await until(() => w.events.some((event) => event.runnerId === runner!.id && event.body.type === "cleanup" && event.body.containerRemoved === true));
+    // And never as one that could not be removed: it is gone.
+    expect(w.events.filter((event) => event.runnerId === runner!.id && event.body.type === "cleanup").map((event) => event.body)).toEqual([{ type: "cleanup", containerRemoved: true }]);
+  });
+
+  test("the worker stops while a removal the server asked for is already taking that guest down: one removal at a time, and the guest that is gone is reported removed — never \"could not be removed\"", async () => {
+    // The server asks twice for a runner whose kind was turned off and that the operator stopped: a retirement and
+    // a stop, in either order. What is under way when the worker is told to stop, in the order that went wrong: the
+    // second of them has stopped the guest and is about to delete it; the runner's own end (the worker's stop makes
+    // its wait give way) then removes it too. Two removals at once each saw the other's work between their two
+    // listings — stopped, then gone — and the later one reported a guest that was gone as "tart list did not
+    // answer the same twice, so nothing was deleted".
+    let exitSent = null as (() => void) | null;
+    const w = await running({ beforeSent: (path, body) => (path.endsWith("/events") && body.type === "container_exited" ? new Promise<void>((resolve) => (exitSent = resolve)) : undefined) });
+    const { h, mac } = w;
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 1 })).status).toBe(200);
+    await w.guestUp();
+    const [runner] = w.runners();
+    const name = guestName(runner!.id);
+    const play = mac.run.bind(mac);
+    let stops = 0;
+    let deleting = null as (() => void) | null;
+    let deletes = 0;
+    /** Listings asked for while the first removal is held at its delete, once the runner's end has been said. */
+    let looks = null as number | null;
+    mac.run = async (argv, options) => {
+      const line = argv.join(" ");
+      if (line === `${TART} stop ${name}` && ++stops === 1) {
+        // The first of the two: Tart cannot stop the guest for now, and can from then on.
+        mac.failures.set(`${TART} stop`, "Error: the VM could not be stopped");
+        return play(argv, options).finally(() => mac.failures.delete(`${TART} stop`));
+      }
+      // The second stops it — and the worker is told to stop at that moment.
+      if (line === `${TART} stop ${name}` && stops === 2) w.c.stop.abort();
+      if (line === `${TART} delete ${name}` && ++deletes === 1) await new Promise<void>((resolve) => (deleting = resolve));
+      // The second removal has looked once and looks again: the first one deletes between this look and its next.
+      if (argv[1] === "list" && looks !== null && ++looks === 2) deleting?.();
+      return play(argv, options);
+    };
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: false })).status).toBe(200);
+    expect((await h.operator("POST", `/api/runners/${runner!.id}/stop`, { confirmBusy: true })).status).toBe(202);
+    // That removal is at its delete, and the runner's end is on its way to the server: nothing else looks.
+    await until(async () => (await w.tick(), deleting !== null && exitSent !== null));
+    expect(mac.vms.get(name)).toMatchObject({ running: false });
+    looks = 0;
+    exitSent!();
+    // The runner's own removal is asked for now. It has all the time it could need to begin beside the first
+    // one, were it to: the end is with the server, and then the files it reads first are read many times over.
+    await until(() => listRunnerEvents(h.db, runner!.id).some((event) => event.type === "container_exited"));
+    for (let i = 0; i < 50; i++) await readJson(ledgerPath(w.c.io.home));
+    const beside = looks;
+    looks = null;
+    deleting!();
+    await w.finish();
+    expect(mac.vms.has(name)).toBe(false);
+    expect(JSON.parse(readFileSync(ledgerPath(w.c.io.home), "utf8")).vms).toEqual([]);
+    expect(deletes).toBe(1);
+    expect(w.c.output()).not.toContain("Cleanup incomplete");
+    expect(w.events.filter((event) => event.runnerId === runner!.id && event.body.type === "cleanup").map((event) => event.body)).toEqual([{ type: "cleanup", containerRemoved: true }]);
+    // And the server has it so: the runner's place is free, with nothing left for anyone to ask about.
+    expect(getRunner(h.db, runner!.id)).toMatchObject({ state: "finished", containerRemoved: true });
+    // Because the second removal did not begin beside the first: nothing was asked of Tart while that one was under way.
+    expect(beside).toBe(0);
   });
 });
 
