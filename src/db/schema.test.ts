@@ -25,8 +25,8 @@ const version = (db: Database) => db.query<{ user_version: number }, []>("PRAGMA
 
 const EXPECTED = [
   "activity_fleet", "activity_points", "budget_marks", "capacity", "capacity_events", "cloud_destinations", "cloud_events", "cloud_settings", "github_app", "github_apps", "github_installations",
-  "host_activity", "host_events", "host_offerings", "hosts", "job_observations", "pairing_codes", "reconciliations", "runner_events", "runners", "scale_set_events", "scale_set_job_ids", "scale_set_jobs", "scale_sets",
-  "security_events", "sessions", "settings", "target_events", "target_repositories", "targets", "usage_readings",
+  "host_activity", "host_events", "host_offerings", "host_updates", "hosts", "job_observations", "pairing_codes", "reconciliations", "runner_events", "runners", "scale_set_events", "scale_set_job_ids", "scale_set_jobs", "scale_sets",
+  "security_events", "sessions", "settings", "target_events", "target_repositories", "targets", "update_runs", "usage_readings",
 ];
 
 describe("migrations", () => {
@@ -543,12 +543,12 @@ describe("a database of a newer release", () => {
   });
 });
 
-describe("migration 13 (scale sets, 011)", () => {
-  /** A database as release 0.9.1 leaves it (migration 10), with an App, an organization target, a host and its runners. */
-  function v091() {
+describe("migration 12 (scale sets, 011)", () => {
+  /** A database as release 0.12.0 leaves it (migration 11), with an App, an organization target, a host and its runners. */
+  function v0120() {
     const db = new Database(":memory:");
     db.run("PRAGMA foreign_keys=ON");
-    migrate(db, 10);
+    migrate(db, 11);
     db.run("INSERT INTO github_apps (id, app_id, slug, private_key, created_public, created_owner, created_at, updated_at, created_by) VALUES ('app2', '43', 'rm-acme', 'sealed', 0, 'acme', 1, 1, 'op')");
     db.run("INSERT INTO github_installations (id, account_login, account_type, accepted_at, accepted_by, app_ref) VALUES (20, 'acme', 'Organization', 1, 'op', 'app2')");
     db.run(
@@ -559,7 +559,7 @@ describe("migration 13 (scale sets, 011)", () => {
     db.run("INSERT INTO target_repositories (target_id, repo_id, repo_full_name, added_at, added_by) VALUES ('tgt_org', 21, 'acme/api', 1, 'op')");
     db.run(
       `INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, token_hash, paired_at, paired_by)
-       VALUES ('h', 'm', 'h', 'm', 'c', 'o', 'arm64', '0.9.1', 'hash', 1, 'op')`
+       VALUES ('h', 'm', 'h', 'm', 'c', 'o', 'arm64', '0.12.0', 'hash', 1, 'op')`
     );
     for (const [id, state] of [["r1", "busy"], ["r2", "waiting"], ["r3", "finished"]] as const) {
       db.run(
@@ -571,7 +571,7 @@ describe("migration 13 (scale sets, 011)", () => {
     }
     return db;
   }
-  const OLD_TABLES = ["github_apps", "github_installations", "targets", "target_repositories", "hosts", "runners", "settings", "capacity"];
+  const OLD_TABLES = ["github_apps", "github_installations", "targets", "target_repositories", "hosts", "runners", "settings", "capacity", "host_updates", "update_runs"];
   const ADDED: Record<string, string[]> = {
     targets: ["mode", "mode_changed_at", "mode_changed_by"],
     github_installations: ["max_runners", "paused_at", "paused_by"],
@@ -580,29 +580,29 @@ describe("migration 13 (scale sets, 011)", () => {
   const columns = (db: Database, table: string) => db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map((column) => column.name);
   const rows = (db: Database, table: string, only: string[]) => db.query(`SELECT ${only.join(", ")} FROM ${table} ORDER BY rowid`).all();
 
-  test("it is the thirteenth: 11 and 12 are kept free for two features not merged yet, and change nothing", () => {
-    expect(SCHEMA_VERSION).toBe(13);
-    const db = v091();
-    const layout = () => JSON.stringify(db.query("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name").all());
-    const before = layout();
-    migrate(db, 12);
+  test("it is the twelfth, straight after the worker's update (11): no number is left free, and none is skipped", () => {
+    // The branch this was built on numbered it one higher, behind two empty migrations. No release carried that
+    // numbering and no database was ever written with it, so nothing reads it.
+    expect(SCHEMA_VERSION).toBe(12);
+    const db = v0120();
+    expect(version(db)).toBe(11);
+    migrate(db);
     expect(version(db)).toBe(12);
-    expect(layout()).toBe(before);
   });
 
-  test("every row a 0.9.1 database holds is as it was, in every column it had", () => {
-    const db = v091();
+  test("every row a 0.12.0 database holds is as it was, in every column it had", () => {
+    const db = v0120();
     const had = Object.fromEntries(OLD_TABLES.map((table) => [table, columns(db, table)]));
     const before = JSON.stringify(OLD_TABLES.map((table) => rows(db, table, had[table]!)));
     migrate(db);
-    expect(version(db)).toBe(13);
+    expect(version(db)).toBe(12);
     expect(JSON.stringify(OLD_TABLES.map((table) => rows(db, table, had[table]!)))).toBe(before);
     // What it added to tables that were there: these columns, after the ones that were, and no other.
     for (const table of OLD_TABLES) expect(columns(db, table)).toEqual([...had[table]!, ...(ADDED[table] ?? [])]);
   });
 
   test("every target is served by registration, no runner belongs to a scale set, and there is no scale set", () => {
-    const db = v091();
+    const db = v0120();
     migrate(db);
     expect(db.query("SELECT id, mode, mode_changed_at, mode_changed_by FROM targets ORDER BY id").all()).toEqual([
       { id: "tgt_org", mode: "registration", mode_changed_at: null, mode_changed_by: null },
@@ -616,7 +616,7 @@ describe("migration 13 (scale sets, 011)", () => {
   });
 
   test("what it adds beyond those columns: four tables of its own, their indexes, and one index on runners", () => {
-    const db = v091();
+    const db = v0120();
     const names = () => db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all().map((row) => row.name);
     const before = names();
     migrate(db);
@@ -636,7 +636,7 @@ describe("migration 13 (scale sets, 011)", () => {
   });
 
   test("a mode other than the three is refused by the database, and so is a job state it does not know", () => {
-    const db = v091();
+    const db = v0120();
     migrate(db);
     expect(() => db.run("UPDATE targets SET mode = 'both' WHERE id = 'tgt_org'")).toThrow();
     db.run("INSERT INTO scale_sets (id, target_id, offering, name, github_id, runner_group_id, written, created_at, created_by) VALUES ('ss', 'tgt_org', 'linux/arm64/docker-container', 'running-man-linux-arm64', 5, 7, '{}', 1, 'op')");

@@ -4,7 +4,7 @@
  * nothing live.
  */
 import { describe, expect, test } from "bun:test";
-import { LINUX_ARM64, registerOfferingForTest } from "../../shared/offerings";
+import { LINUX_ARM64, LINUX_ARM64_SBX, MACOS_ARM64_TART, registerOfferingForTest } from "../../shared/offerings";
 import type { ScaleSetPlace } from "../../src/github/scale-sets";
 import { getScaleSet, getScaleSetJob, listScaleSetEvents, listScaleSetJobs, listScaleSets } from "../../src/db/scale-sets";
 import { getTarget } from "../../src/db/targets";
@@ -258,13 +258,13 @@ describe("the name (SIMULATED)", () => {
     expect(scaleSetNameOf(LINUX_ARM64)).toBe("running-man-linux-arm64");
     expect(scaleSetNameOf("linux/x64/docker-container")).toBe("running-man-linux-x64");
     // The three names the owner agreed (2026-12-30), and the fourth row of the table.
-    expect(scaleSetNameOf("darwin/arm64/tart-vm")).toBe("running-man-macos-arm64");
-    expect(scaleSetNameOf("linux/arm64/docker-sandbox")).toBe("running-man-linux-arm64-sbx");
-    expect(scaleSetNameOf("linux/x64/docker-sandbox")).toBe("running-man-linux-x64-sbx");
+    expect(scaleSetNameOf("macos/arm64/tart-vm")).toBe("running-man-macos-arm64");
+    expect(scaleSetNameOf("linux/arm64/sbx-sandbox")).toBe("running-man-linux-arm64-sbx");
+    expect(scaleSetNameOf("linux/x64/sbx-sandbox")).toBe("running-man-linux-x64-sbx");
     expect(scaleSetNameOf("linux/x64/proxmox-vm")).toBe("running-man-linux-x64-vm");
     expect(scaleSetNameOf("LINUX/ARM64/Docker-Container")).toBe("running-man-linux-arm64");
     expect(scaleSetNameOf(LINUX_ARM64, "lab-")).toBe("lab-running-man-linux-arm64");
-    expect(scaleSetNameOf("linux/arm64/docker-sandbox", "lab-")).toBe("lab-running-man-linux-arm64-sbx");
+    expect(scaleSetNameOf("linux/arm64/sbx-sandbox", "lab-")).toBe("lab-running-man-linux-arm64-sbx");
     expect(scaleSetNameOf("nonsense")).toBeNull();
   });
 
@@ -276,12 +276,12 @@ describe("the name (SIMULATED)", () => {
     // A Tart machine is unsuffixed because it is the only macOS kind: on another system it has no name at all.
     expect(scaleSetNameOf("linux/arm64/tart-vm")).toBeNull();
     // And nothing else is: a container is a Linux container, so macOS has one unsuffixed name and one kind behind it.
-    for (const kind of ["darwin/arm64/docker-container", "darwin/arm64/docker-sandbox", "windows/x64/docker-container"]) expect(scaleSetNameOf(kind)).toBeNull();
+    for (const kind of ["macos/arm64/docker-container", "macos/arm64/sbx-sandbox", "windows/x64/docker-container"]) expect(scaleSetNameOf(kind)).toBeNull();
     // No two ways of running share a name on one system and architecture.
-    for (const system of ["linux/arm64", "linux/x64", "darwin/arm64"]) {
-      const names = ["docker-container", "tart-vm", "docker-sandbox", "proxmox-vm"].flatMap((method) => scaleSetNameOf(`${system}/${method}`) ?? []);
+    for (const system of ["linux/arm64", "linux/x64", "macos/arm64"]) {
+      const names = ["docker-container", "tart-vm", "sbx-sandbox", "proxmox-vm"].flatMap((method) => scaleSetNameOf(`${system}/${method}`) ?? []);
       expect(new Set(names).size).toBe(names.length);
-      expect(names.length).toBe(system.startsWith("darwin") ? 1 : 3);
+      expect(names.length).toBe(system.startsWith("macos") ? 1 : 3);
     }
   });
 
@@ -441,6 +441,20 @@ describe("creating and removing (SIMULATED)", () => {
     expect([unknown.status, ((await unknown.json()) as { error: string }).error]).toEqual([409, "kind_unknown"]);
     const nonsense = await s.h.operator("POST", `/api/targets/${s.acme.id}/scale-sets`, { kind: "windows" });
     expect([nonsense.status, ((await nonsense.json()) as { error: string }).error]).toEqual([422, "kind_unsupported"]);
+    // A macOS guest and a sandboxed runner are kinds this release starts, with holds and a count of their own that no
+    // scale set has been run with: refused by name, with the name that is kept for it, and nothing asked of GitHub.
+    const asked = s.h.github.actions.requests.length;
+    for (const [kind, kept] of [[MACOS_ARM64_TART, "running-man-macos-arm64"], [LINUX_ARM64_SBX, "running-man-linux-arm64-sbx"]] as const) {
+      for (const confirm of [false, true]) {
+        const refused = await s.h.operator("POST", `/api/targets/${s.acme.id}/scale-sets`, { kind, confirm });
+        const body = (await refused.json()) as { error: string; message: string };
+        expect([kind, refused.status, body.error]).toEqual([kind, 422, "kind_not_yet"]);
+        expect(body.message).toContain("Linux containers only");
+        expect(body.message).toContain(kept);
+      }
+    }
+    expect(s.h.github.actions.requests.length).toBe(asked);
+    expect(listScaleSets(s.h.db)).toEqual([]);
     await create(s.h, s.acme.id);
     const twice = await s.h.operator("POST", `/api/targets/${s.acme.id}/scale-sets`, { kind: LINUX_ARM64 });
     expect([twice.status, ((await twice.json()) as { error: string }).error]).toEqual([409, "exists"]);

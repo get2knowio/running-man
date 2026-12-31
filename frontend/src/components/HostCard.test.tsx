@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import HostList from './HostList'
 import { apiFetch } from '../api/client'
-import { capacityView, hostView, linuxHost, runnerView, snapshot } from '../test/fixtures'
+import { capacityView, hostView, linuxHost, runnerView, snapshot, workerView } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import type { Snapshot } from '../../../shared/snapshot'
 
@@ -55,7 +55,7 @@ describe('what each runner is given', () => {
   const GIB = 1024 ** 3
   const row = (name = 'Build Mac') => within(card(name)).getByText('Per runner').nextElementSibling!
   /** A host whose worker is of the given version, as the server shows it. */
-  const worker = (version: string) => ({ workerVersion: version, worker: { version, match: false, supported: true } })
+  const worker = (version: string) => ({ workerVersion: version, worker: workerView({ version, match: false, supported: true, relation: 'behind' }) })
 
   describe("the runner image's user, next to the hardening (#76)", () => {
     const check = (imageUser: string | null) => ({ pass: true, imageRef: 'ghcr.io/actions/actions-runner:latest', imageId: 'sha256:abc', imageUser, at: 1, reasons: [], stale: false })
@@ -87,6 +87,24 @@ describe('what each runner is given', () => {
   ])('shows what the Mac reported', (perRunner, text) => {
     show(snapshot({ hosts: [hostView({ perRunner })] }))
     expect(row()).toHaveTextContent(text)
+  })
+
+  it.each([
+    [{ cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true, cpuHints: true }, '4 CPUs, 8 GiB, no swap, 4096 processes; hardened: yes · CPU hints: on (4)'],
+    [{ cpus: 2, memoryBytes: null, pidsLimit: 4096, hardened: true, cpuHints: false }, '2 CPUs, no memory limit, 4096 processes; hardened: yes · CPU hints: off'],
+  ])('says whether a runner with a CPU limit is given the CPU hints, as the worker reported it', (perRunner, text) => {
+    show(snapshot({ hosts: [hostView({ perRunner })] }))
+    expect(row()).toHaveTextContent(text)
+  })
+
+  it.each([
+    // A worker from before there were hints reports a CPU limit and nothing more: it gives none, and none is claimed.
+    { cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: true },
+    // No CPU limit: there is nothing to hint at.
+    { cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: true },
+  ])('says nothing of CPU hints where the worker did not', (perRunner) => {
+    show(snapshot({ hosts: [hostView({ perRunner })] }))
+    expect(row()).not.toHaveTextContent('CPU hints')
   })
 
   it('says when an older worker did not report it', () => {
@@ -376,7 +394,7 @@ describe('HostCard revocation and checks', () => {
     show(snapshot({
       hosts: [
         hostView({
-          worker: { version: '0.3.0', match: false, supported: false },
+          worker: workerView({ version: '0.3.0', match: false, supported: false, relation: 'behind' }),
           lastCheck: { pass: false, imageRef: 'img:1', imageId: null, imageUser: null, at: 1, reasons: ['The image is not ARM64.'], stale: true },
         }),
         linuxHost(),

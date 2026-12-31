@@ -11,6 +11,7 @@ import {
   isCpuCount,
   isMemoryBytes,
   isPidsLimit,
+  storedRunnerLimits,
   type EngineCapacity,
   type RunnerLimits,
 } from "../shared/resources";
@@ -19,7 +20,7 @@ import { directory, writePrivate } from "./state";
 
 export const resourcesPath = (home: string) => join(directory(home), "resources.json");
 
-const KEYS = new Set(["cpus", "memoryBytes", "pidsLimit", "hardened"]);
+const KEYS = new Set(["cpus", "memoryBytes", "pidsLimit", "hardened", "cpuHints"]);
 
 export interface StoredResources {
   limits: RunnerLimits;
@@ -43,7 +44,7 @@ export async function readResources(home: string): Promise<StoredResources> {
   try {
     const stored = JSON.parse(text) as Record<string, unknown> | null;
     if (typeof stored === "object" && stored !== null && !Array.isArray(stored)) {
-      const { cpus = null, memoryBytes = null, pidsLimit = DEFAULT_RUNNER_LIMITS.pidsLimit, hardened = true } = stored;
+      const { cpus = null, memoryBytes = null, pidsLimit = DEFAULT_RUNNER_LIMITS.pidsLimit, hardened = true, cpuHints = true } = stored;
       // A name this worker does not know (`memory`, written by hand) would otherwise be a limit that is silently not applied.
       const known = Object.keys(stored).every((key) => KEYS.has(key));
       const valid =
@@ -51,8 +52,9 @@ export async function readResources(home: string): Promise<StoredResources> {
         (cpus === null || isCpuCount(cpus)) &&
         (memoryBytes === null || isMemoryBytes(memoryBytes)) &&
         isPidsLimit(pidsLimit) &&
-        typeof hardened === "boolean";
-      if (valid) return { limits: { cpus, memoryBytes, pidsLimit, hardened } as RunnerLimits };
+        typeof hardened === "boolean" &&
+        typeof cpuHints === "boolean";
+      if (valid) return { limits: storedRunnerLimits({ cpus, memoryBytes, pidsLimit, hardened, cpuHints } as RunnerLimits) };
     }
   } catch {
     // Reported below.
@@ -63,7 +65,7 @@ export async function readResources(home: string): Promise<StoredResources> {
   };
 }
 
-export const writeResources = (home: string, limits: RunnerLimits): Promise<void> => writePrivate(home, resourcesPath(home), limits);
+export const writeResources = (home: string, limits: RunnerLimits): Promise<void> => writePrivate(home, resourcesPath(home), storedRunnerLimits(limits));
 
 /** The engine's CPUs and memory, asked of the engine. Null where it did not answer or did not say. */
 export async function measureCapacity(docker: Docker): Promise<EngineCapacity> {

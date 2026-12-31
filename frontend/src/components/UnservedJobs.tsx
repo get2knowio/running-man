@@ -23,6 +23,7 @@ const WHY: Record<OwnReason, string> = {
   pool_off: 'not started',
   draining: 'draining',
   held: 'launches are held',
+  updating: 'draining for an update',
   all_busy: 'every runner busy or still starting',
   nothing_offered: 'offers nothing this release can run',
 }
@@ -87,7 +88,7 @@ function Rows({ groups, title, showRepository, record, onHide }: RowsProps) {
           )}
           {!record && oldest.eligible.length > 0 && (
             <div>
-              Could run on: {oldest.eligible.map((host) => `${host.name}${host.reason ? ` (${WHY[host.reason]})` : ''}`).join(', ')}.{oldest.eligible.some((host) => host.reason === null) && ' GitHub chooses among those that are idle.'}
+              Could run on: {oldest.eligible.map((host) => `${host.name}${host.reason ? ` (${WHY[host.reason] ?? "for a reason this page does not know"})` : ''}`).join(', ')}.{oldest.eligible.some((host) => host.reason === null) && ' GitHub chooses among those that are idle.'}
             </div>
           )}
         </li>

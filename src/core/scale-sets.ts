@@ -10,7 +10,7 @@
  * same in every organization, so a name alone never identifies one, and a scale set of our name that we did not
  * create is never adopted, changed or deleted.
  */
-import { parseOffering, isKnown } from "../../shared/offerings";
+import { parseOffering, isKnown, kindOf } from "../../shared/offerings";
 import { listActiveHosts } from "../db/hosts";
 import { listOfferings } from "../db/offerings";
 import {
@@ -43,9 +43,10 @@ const METHOD_SUFFIX: ReadonlyArray<{ method: string; os: readonly string[]; suff
   // A Linux container of the host's engine: the plain name.
   { method: "docker-container", os: ["linux"], suffix: "" },
   // A Tart virtual machine is the only way macOS jobs run, so macOS needs no suffix. On any other system it has no name.
-  { method: "tart-vm", os: ["darwin"], suffix: "" },
-  // A Docker sandbox (`sbx`).
-  { method: "docker-sandbox", os: ["linux"], suffix: "-sbx" },
+  // The kind is written as it was built (005): `macos/arm64/tart-vm`.
+  { method: "tart-vm", os: ["macos"], suffix: "" },
+  // A Docker sandbox (`sbx`), by the name its method was built with (013): `linux/arm64/sbx-sandbox`.
+  { method: "sbx-sandbox", os: ["linux"], suffix: "-sbx" },
   // A Proxmox virtual machine.
   { method: "proxmox-vm", os: ["linux"], suffix: "-vm" },
 ];
@@ -53,7 +54,7 @@ const METHOD_SUFFIX: ReadonlyArray<{ method: string; os: readonly string[]; suff
 /**
  * The name of the scale set of a kind: the one word a workflow writes after `runs-on`. It follows from the kind
  * and nothing else — not the account, the host, the runner group or anything random — so the same line is right
- * in every organization: `running-man-<os>-<arch>` and the short suffix of `METHOD_SUFFIX`. `darwin` is written
+ * in every organization: `running-man-<os>-<arch>` and the short suffix of `METHOD_SUFFIX`. macOS is written
  * `macos`, as GitHub's own labels write it. Null for what is not a kind, and for a way of running the table does
  * not hold: creating is then refused rather than a name invented.
  */
@@ -62,8 +63,7 @@ export function scaleSetNameOf(kind: string, prefix = ""): string | null {
   if (!parts || !/^[a-z0-9]+$/.test(parts.os) || !/^[a-z0-9]+$/.test(parts.arch)) return null;
   const row = METHOD_SUFFIX.find((entry) => entry.method === parts.method && entry.os.includes(parts.os));
   if (!row) return null;
-  const os = parts.os === "darwin" ? "macos" : parts.os;
-  const name = `${prefix}${SCALE_SET_BASE}-${os}-${parts.arch}${row.suffix}`;
+  const name = `${prefix}${SCALE_SET_BASE}-${parts.os}-${parts.arch}${row.suffix}`;
   return name.length <= 64 ? name : null;
 }
 
@@ -124,6 +124,30 @@ export function hostAvailable(core: Pick<Core, "scaleSets">, kind: string): bool
   return false;
 }
 
+/**
+ * Why no host can start a runner of the kind now, where the server knows a cause that ends by itself or by one
+ * action: a host of the kind is drained for an update of its worker (009 increment B), or the kind is held on its
+ * host. Null: some host can, or the cause is another (out of contact, drained or stopped by the operator, not
+ * reconciled yet). An update is named before a hold: it is the one that passes without anybody acting.
+ */
+export function noHostBecause(core: Pick<Core, "scaleSets">, kind: string): "updating" | "held" | null {
+  let found: "updating" | "held" | null = null;
+  for (const room of core.scaleSets.room.values()) {
+    if (room.offering !== kind) continue;
+    if (room.available) return null;
+    if (room.why === "updating") found = "updating";
+    else if (room.why === "held" && found === null) found = "held";
+  }
+  return found;
+}
+
+const NO_HOST: Record<"updating" | "held" | "other", string> = {
+  updating:
+    "Listening, and no runner can be started now: the host that offers this kind is drained for an update of its worker, or restarting on it. Nothing is offered to GitHub meanwhile, so a job that names this scale set waits queued there; a job that is running finishes first. Slots are offered again when the update is over.",
+  held: "Listening, and no runner can be started now: this kind is held on the host that offers it. Nothing is offered to GitHub meanwhile, so a job that names this scale set waits queued there. See the host's row for the hold.",
+  other: "Listening, and no host that offers this kind can start a runner now.",
+};
+
 /** What a scale set is, in the order of contracts/scale-set-session.md §1: the first that applies. Asks nothing. */
 export function scaleSetStatus(core: Core, set: ScaleSet): ScaleSetStatus {
   const status = (state: ScaleSetState, sentence: string, action: string | null = null, code: string | null = null, listens = true): ScaleSetStatus => ({
@@ -165,7 +189,7 @@ export function scaleSetStatus(core: Core, set: ScaleSet): ScaleSetStatus {
     return status("taking_over", "Another session holds this scale set at GitHub: another installation of Running Man, or a listener of somebody else. Trying again every 30 seconds.", "Stop the other listener, or remove this scale set here.");
   }
   if (!held || held.phase === "connecting" || held.session === null) return status("connecting", "Connecting to GitHub.");
-  if (!hostAvailable(core, set.offering)) return status("no_host", "Listening, and no host that offers this kind can start a runner now.");
+  if (!hostAvailable(core, set.offering)) return status("no_host", NO_HOST[noHostBecause(core, set.offering) ?? "other"]);
   return status("listening", "Listening.");
 }
 
@@ -238,6 +262,16 @@ export async function createScaleSet(core: Core, targetId: string, kind: unknown
   const target = organizationTargetOf(core, targetId);
   const key = typeof kind === "string" ? kind.toLowerCase() : "";
   if (!parseOffering(key) || !isKnown(key)) throw new AppError(422, "kind_unsupported", "This release cannot start runners of that kind.");
+  // Only a container of the host's engine. A macOS guest (005) and a sandboxed runner (013) are held and counted by
+  // measurements of their own — a ceiling of guests, room made for a test guest, a hold the host names — and no scale
+  // set has been run with either. Their names are kept in the table above, and nothing is created under them yet.
+  if (kindOf(key) !== "container") {
+    throw new AppError(
+      422,
+      "kind_not_yet",
+      `Scale sets are built for Linux containers only in this release. ${key} is served by standing runners as before; its scale set name (${scaleSetNameOf(key, core.config.scaleSets.namePrefix) ?? "none yet"}) is kept for it and nothing is created under it.`
+    );
+  }
   const name = scaleSetNameOf(key, core.config.scaleSets.namePrefix);
   if (!name) throw new AppError(422, "no_name_for_kind", "No scale set name is defined for that way of running, and none is made up: a name cannot be changed once workflows use it.");
   const all = listScaleSets(core.db);

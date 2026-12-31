@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { LandscapeSender, LandscapeTarget, ScaleSetView, Snapshot, TargetView } from '../../../shared/snapshot'
+import { noHostText } from './scaleSetText'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
 import { NOT_LOOKED_AT } from './cloudText'
@@ -103,7 +104,7 @@ interface Place { target: TargetView; sent: LandscapeTarget }
 
 /** A scale-set place in one phrase: how it stands to the free slots, its runners, and jobs given to it with no runner. */
 function scaleSetText(set: ScaleSetView): string {
-  const state = set.state === 'listening' ? (set.offer.line ?? 'listening') : set.state.replaceAll('_', ' ')
+  const state = set.state === 'listening' ? (set.offer.line ?? 'listening') : set.state === 'no_host' ? noHostText(set) : set.state.replaceAll('_', ' ')
   const runners = set.runners.busy + set.runners.idle + set.runners.starting
   return [
     state,

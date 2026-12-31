@@ -5,6 +5,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { join } from "path";
+import { DEFAULT_RUNNER_IMAGE } from "../../shared/runner-image";
+import { getSettings } from "../../src/db/settings";
 import { claim, pollMac } from "../support";
 import { NAME, runnersOf, withScaleSet } from "../scale-set-support";
 
@@ -65,6 +67,15 @@ describe("the worker's wire with scale sets on", () => {
     // `StartRunner` of the release before, key for key.
     expect(keys(command.runner)).toEqual(["id", "imageRef", "labels", "launchExpiresAt", "launchId", "name", "offering"]);
     expect(command.runner.id).toBe(row!.id);
+    // The one server-wide runner image (#120), which follows the release while the operator has named none: the image
+    // the standing runners beside it were started from, and not GitHub's own by its moving tag.
+    expect(command.runner.imageRef).toBe(getSettings(s.h.db).runnerImage);
+    expect(command.runner.imageRef).toBe(DEFAULT_RUNNER_IMAGE);
+    expect(s.h.db.query("SELECT DISTINCT image_ref FROM runners").all()).toEqual([{ image_ref: DEFAULT_RUNNER_IMAGE }]);
+    // Nothing of the one-job configuration is in what the host is told to start: it is in the answer to its claim only,
+    // from where the worker hands it to the container by its environment, as for any runner (the launch script of
+    // #116 and the CPU hints of #123 are the worker's, and are given what this command gives them and no more).
+    expect(JSON.stringify(command)).not.toMatch(/jit|config|token/i);
     const answer = await claim(s.h, host.token, command.runner);
     expect(answer.status).toBe(200);
     const body = (await answer.json()) as Record<string, unknown>;

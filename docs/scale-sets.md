@@ -62,8 +62,16 @@ every organization**, so one workflow file works wherever it is copied.
 
 The ending comes from this table and from nowhere else. For a way of running
 that is not in it, no name is made up: creating a scale set is refused, because
-a name cannot be changed once workflows use it. Only the two container kinds
-can be created in this release.
+a name cannot be changed once workflows use it.
+
+**Only the two container kinds can be created in this release.** A
+[macOS guest](./macos-jobs.md) and a [sandboxed runner](./engine-runners.md)
+are kinds Running Man starts today, with standing runners, and each is held and
+counted by measurements of its own: at most two macOS guests on a Mac, room
+made for a test guest, a hold the host itself names. No scale set has been run
+with either, so creating one is refused by name (`kind_not_yet`), the form does
+not offer those kinds, and the names in the table are kept for them. Their
+standing runners are served exactly as without scale sets, on the same hosts.
 
 If two installations of Running Man would serve the same organization, set
 `SCALE_SET_NAME_PREFIX` on one of them; the prefix goes in front
@@ -78,6 +86,28 @@ A scale set of that name that Running Man did not create is never adopted,
 changed or deleted. If one exists in the organization's runner group, yours is
 shown as **held** with the reason; remove the other at GitHub and use *Create
 again*, or remove yours.
+
+## What you do at GitHub
+
+Nothing beyond what serving the organization from a runner group already
+needed ([several repositories](./several-repositories.md#the-permission-an-organization-target-needs)):
+
+- **The App's organization permission "Self-hosted runners: Read and write"**,
+  granted and approved on the installation. A scale set is created, listened
+  to and removed with a registration token of the organization, which that
+  permission gives; no further permission is requested, and no personal token
+  is used. An App that already serves the organization from its runner group
+  has it.
+- **The organization's runner group**, which Running Man created and whose
+  repositories you chose by ticking them. The scale set is created **in that
+  group**, so the group's list of repositories is what restricts which jobs
+  can reach it. You do not create a group, a scale set or a runner at GitHub by
+  hand, and should not change the one Running Man made: a scale set whose
+  name, labels or group were changed there is held.
+- **The workflow line**, in each workflow you move (below).
+
+*Not measured:* whether an organization's plan must offer runner groups for a
+scale set beyond what it already needs for the group itself.
 
 ## Turning it on for one organization
 
@@ -194,6 +224,11 @@ home page say so.
 | no free slot · 2 other organizations | every slot of the kind is taken |
 | organization at its maximum | its organization has as many runners as its maximum allows |
 
+When no host can start a runner of the kind at all, the scale set's state is
+**no host** instead, with the reason where there is one that ends by itself or
+by one action: **no host: draining for an update**, or **no host: its kind is
+held** ([Hosts that are updated, held or testing](#hosts-that-are-updated-held-or-testing)).
+
 On the home page, an organization's block shows its scale set as one more way
 in, beneath its runner group: the name, the same words, and its runners.
 
@@ -256,7 +291,8 @@ and scan it before committing. Each step names the row it fills in
    give you" above). Write down the order. This is the behaviour the owner is
    asked to accept or change; it is not a fault if it is as described.
 5. **S-05, the capacity lowered under an assigned job.** With nothing running
-   and A *on offer*: drain the host on the dashboard, and in the same moment
+   and A *on offer*: drain the host on the dashboard (**Drain**, your own; not
+   an update, which is S-09), and in the same moment
    start A's workflow (sleep 30). If the job was assigned before the drain
    took effect, A's line says *job assigned, waiting for a slot*. Leave it for
    six minutes. Write down what A's row says at 5 minutes: "taken back and
@@ -281,9 +317,92 @@ and scan it before committing. Each step names the row it fills in
    job that gives way sits assigned for seven minutes. Write down whether it
    was taken back, and what its row said afterwards.
 
+9. **S-09, an update's drain with nothing running.** The host's worker must be
+   behind the server (a host that says **Update** on its card). With A *on
+   offer* and B *waiting its turn*: press **Update**, choosing to drain first.
+   Expected: within one pass both lines say *no host: draining for an update*
+   and never either *on offer*; the standing runners leave; the host updates;
+   when its card says it is back, one line says *on offer* again and the turns
+   go on. Start B's workflow (sleep 30) while the host is drained: at GitHub
+   it shows queued the whole time, B's row shows **nothing assigned**, and it
+   runs after the update. Neither row shows "taken back".
+10. **S-10, an update's drain under a running job, and under a job just
+    given.** Start A's workflow (sleep 300); when it runs, press **Update**
+    with a drain. Expected: the job runs to its end; the host's card says it
+    waits for one job; the host is switched only after. Then repeat S-09 and
+    start A's workflow in the same moment as the drain: if the job was
+    assigned before the drain took effect, A's line says *no host: draining
+    for an update* with one job given to it; write down how long the update
+    took, and that the job ran afterwards with nothing "taken back". If the
+    update took longer than five minutes, write down what A's row said at five
+    minutes (this is S-05's question again).
+11. **S-11, a kind that is held.** Only when a host's card shows the kind
+    **held** by itself (after repeated failed starts, or for its image, its
+    architecture or a permission); do not break a host to make one. Before
+    clearing it, write down what both lines say. Expected while held: *no
+    host: its kind is held*, nothing assigned to either scale set, and a job
+    started for A stays queued at GitHub. Cleared: one line says *on offer*
+    again and the job runs.
+
 Until S-01 to S-03 are written down as seen, treat two organizations on the
 same slots as an experiment. S-05 and S-06 decide how bad the one breach is;
-S-08 decides whether `in_turn` may be used.
+S-08 decides whether `in_turn` may be used. S-09 to S-11 are to be made before
+a host that scale sets use is updated from the dashboard with work that
+matters on it.
+
+## Hosts that are updated, held or testing
+
+A scale set is offered a slot only on a host where a runner of its kind could
+be started **at that moment**. The plan reads this itself each time, and does
+not wait for the host's next pass.
+
+**A host drained for an update of its worker**
+([Update a host's worker from the dashboard](./hosts.md#update-a-hosts-worker-from-the-dashboard)).
+From the moment the drain begins, and until the worker is back on the new
+version:
+
+- no scale-set runner is started on it, and its slots are offered to nobody.
+  The lower number goes to GitHub with the next poll; on a host that was the
+  only one of its kind, every scale set of the kind then says **no host:
+  draining for an update**, and its jobs wait queued at GitHub, unassigned;
+- a scale-set runner that **has a job** there finishes it. It is never told to
+  stop, and the host is not switched while it runs, exactly as for a standing
+  runner. Standing runners without a job are withdrawn as for any update;
+- when the update is over the slots are offered again, by the same turns.
+
+"Never promised to two organizations" holds across a drain that begins in the
+middle of a turn: the one organization that had the slot on offer is sent its
+lower number, and nobody else is promised anything meanwhile. What a drain
+*can* do is what a host dropping out can do (above): **a job GitHub gave in the
+instant before the drain began has no slot.** It waits, assigned, for the
+update; it holds nothing on the host, so the update goes on; and it is started
+first when the host is back. An update normally takes a minute or two, well
+inside the five minutes GitHub is reported to leave such a job. The same can
+happen once more when a job ends on a draining host and its organization has
+another queued: GitHub gives that one in the same instant (see "What it does
+not give you"), and it waits the same way. With several hosts of the kind it is
+started on another at once. *Not measured:* any of this against GitHub; checks
+S-09 and S-10 below.
+
+**A kind that is held on its host** (the host's card says why: its image, its
+architecture, a permission, too many failed starts) offers no slot and has no runner
+started on it until the hold is cleared. Where that leaves no host, the line
+says **no host: its kind is held**. Check S-11.
+
+**The runner image** is the one in *Settings → Runner image*, for every runner:
+a scale-set runner is started from the same image as the standing runners
+beside it ([runner image](./runner-image.md)), with the same limits and the
+same CPU hints, by the same worker. Its one-job configuration reaches the host
+in the answer to the host's own claim, as a standing runner's does, and from
+there the container's environment; it is not stored, logged or put on a
+command line.
+
+**If the server was down**, time it was not running does not count against
+what it had told GitHub. A server that was killed left its session open with
+the number it last sent; when it starts again that number is taken to stand
+until the session is closed (the first thing it does) or, if GitHub will not
+let it be closed, until the server has itself been up for a minute. Only then
+is the slot offered to another organization.
 
 ## Going back
 
@@ -301,6 +420,17 @@ S-08 decides whether `in_turn` may be used.
 
 With the switch off, the server asks GitHub exactly what the release before
 asked, and stores exactly what it stored; a test holds it to that.
+
+## Upgrading to the release that carries this
+
+**The next release** has **one stored-data change (12)**. It adds four tables
+and nine columns for scale sets and changes no row; with `SCALE_SETS` unset
+nothing reads or writes them. A database it has touched is not opened by an
+earlier server (0.12.0 knows change 11 and refuses, changing nothing), so going
+back means restoring the copy of the data taken before the upgrade. **Server
+first**, workers whenever: nothing a host sends or is sent changes, and no
+worker needs updating for scale sets. If you created scale sets and then go
+back, *Remove* each one first, or it stays at GitHub with nobody listening.
 
 ## What to know before relying on it
 

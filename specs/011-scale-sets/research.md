@@ -539,7 +539,7 @@ See plan.md "What the remaining live run must answer" for the ranking and "The f
 
 **R24.2 An enterprise-level scale set.** One scale set registered at the enterprise, reaching every organization of it through an enterprise runner group, would make "the same name everywhere" one scale set and one session instead of one per organization. GitHub's own controller is documented as accepting an enterprise address as well as an organization's or a repository's; **not read again for this slice and not tried**. It needs an enterprise account, a credential with enterprise scope that a GitHub App installation on an organization does not carry, and a boundary (which organizations and repositories may use it) that Running Man does not manage today. **Deferred**: R19 item 18.
 
-**R24.3 The change number.** 13; 11 and 12 are empty placeholders for branches not merged yet (data-model.md). No release number is taken by this slice.
+**R24.3 The change number.** 12, since `main` after release 0.12.0 was merged (R27): `main`'s 11 is the worker's update, and scale sets follow it with no number left free. (First taken as 13 behind two empty placeholders; never released, and no database was written with it: data-model.md.) No release number is taken by this slice.
 
 **R24.4 What building it found.**
 
@@ -648,6 +648,24 @@ Owner, 2026-12-30: `running-man-linux-arm64` for a container, `running-man-macos
 
 A name cannot be changed once workflows use it, so none is made up from what a host happens to report. The first build appended the method's full name; no scale set of a second method was ever created, so nothing is renamed. `-vm` for Proxmox is our choice by the same pattern, not the owner's word; it is in the table so that the name exists before the kind does, and the owner may change it until then.
 
+## R27 — Brought up to `main` after release 0.12.0 (2026-12-31)
+
+`main` moved from the 0.10.1 era to past 0.12.0 while this branch stood: a server-wide runner image that follows the release (#120, #125), CPU hints (#123), the macOS guest kind (#121, #127, #130), and the update of a host's worker from the dashboard with a drain (#128). Merged, not rebased. Built and tested against the stand-in only; nothing here was run against GitHub.
+
+**R27.1 The change number is 12.** `main`'s 11 is the worker's update. The two empty placeholders are gone and scale sets follow directly. No database has the old numbering (data-model.md).
+
+**R27.2 A host drained for an update.** The capacity step already treats such a host as drained (`updateHold`), so what it leaves for scale sets is nothing: no free slot, not available. Two things were missing and are built. (a) The plan for scale sets used what each host's capacity step had found up to 30 seconds earlier; a drain that begins between that step and the plan (an operator's press, another host's update ending) would have had a runner started on the draining host and its slot promised. The plan now reads the host itself, at the instant it plans, by everything a start is held to (`mayStartNow`: desired state, a hold, a test guest's room, the launch gate, which closes for an update). (b) The reason was not said: every scale set of the kind read "no host". It now says the host is drained for an update, or that the kind is held. **Decided:** an update's drain is treated as any drain: an idle scale-set runner whose job has not started is withdrawn through the scale-set interface, a busy one finishes and the update waits for it (`unfinished` counts every runner of the host), and a job given in the instant before the drain waits, assigned, for the update and is started first afterwards. It is not moved to another organization's turn and holds nothing on the host. **Not built:** telling GitHub a lower number *before* the drain is granted (a two-step drain), which would close the instant in which a job can be given under it; the instant is the same one a host dropping out has (R26.4).
+
+**R27.3 The macOS guest and the sandboxed runner.** Both are kinds since this branch was written, each with gates of its own (`hasOwnGates`), the guest with a ceiling of two per Mac and room made for a test guest. **Decided: no scale set for either in this release.** Creation is refused by name (`kind_not_yet`), before anything is asked of GitHub; the form offers container kinds only. The name table now uses the keys those kinds were built with (`macos/arm64/tart-vm`, `linux/arm64/sbx-sandbox`; it had `darwin` and `docker-sandbox`, written before they existed), so the agreed names are kept for them. Mechanically the plan would respect the ceiling (it is in the host's share), the test room and a hold (all three make the offering unavailable to it), but none of that has been run for a scale set, and a guest takes longer to start than a container against the five minutes an assigned job has.
+
+**R27.4 A held kind** (a hold on the offering, or one a kind's own measurements name) offers no slot: it did not before either, by way of the capacity step; it now does not from the instant of the hold.
+
+**R27.5 The runner image, the launch and CPU hints.** A scale-set runner is launched by the same function as a standing one and carries the server-wide image; the one-job configuration is in the answer to the host's claim only; the launch script (#116) and CPU hints (#123) are the worker's and see no difference. Nothing to build; one assertion added to the wire test. The spike script keeps GitHub's own runner image by name, as its runbook and every reported run have it.
+
+**R27.6 Time the server was not running** (`Core.startedAt`, #128). Looked at for every timer of scale sets. One had the defect: a promise left standing by a server that was killed (its session stays open at GitHub with the number last sent) was taken to stand for 60 seconds *of wall clock* since it was last heard, so after a longer stop it counted for nothing at once, and the slot could be promised to another organization while the dead session still held it — for as long as closing that session took or failed. It is now counted from this process's start at the earliest. The others are either kept in memory only (the guards' minute, the idle-withdraw time, take-over retries, the room's freshness), or measure something GitHub's own clock ran through while the server was down and so should count it (how long a job has been assigned with no runner, the gap with nobody listening), or only pass a turn on (a turn's ten seconds: after a stop the offer goes to whoever was served longest ago, which promises nothing twice).
+
+**R27.7 Deferred from this merge** (to be filed as issues): scale sets for the macOS guest kind and for the sandboxed kind; a two-step drain for an update (lower the numbers, then drain); the live checks S-09 to S-11; the account maximum does not yet stop standing runners (R26.7 item 3), which matters more now that an update's restore fills a host with standing runners first.
+
 ## R19 — Deferred, to be filed as issues (never as inline markers)
 
 1. Public repositories through a scale set with a per-job check (issue #26 stands; add what R2 showed: messages do not say who triggered a run).
@@ -669,7 +687,7 @@ A name cannot be changed once workflows use it, so none is made up from what a h
 17. **Checks the spike does not make** (R23.3, R23.5): two scale sets of one kind competing for one slot; lowering the capacity while a job is assigned and has no runner; whether the runner id from the one-job configuration call is the REST runner id; how long an unused one-job configuration stays valid. With item 11, these are the additions to `scripts/scale-set-spike.ts` before increment B is accepted for several accounts.
 18. **An enterprise-level scale set** (R24.2): one scale set and one session for every organization of an enterprise, in place of one per organization. Needs an enterprise credential and a boundary Running Man does not manage; to be read in GitHub's documentation and tried before it is designed.
 19. ~~The short form of a method in a scale set's name~~ Settled by the owner on 2026-12-30 and built as a fixed table (R25.9); no issue needed.
-20. **Reconcile stored-data changes 11 and 12** (R24.3) when the branches that own them and this one meet on `main`; nothing is released from this branch before that.
+20. ~~Reconcile stored-data changes 11 and 12~~ Done when `main` after 0.12.0 was merged (R27): scale sets are stored-data change 12, straight after `main`'s 11; no issue needed.
 21. **The scale-set guard reads the scale set once a minute** (R24.5): 60 of the 185 hourly requests to the Actions service. Whether that is too many is decided with L-14; reading it only before a start would be the cheaper form.
 22. *(Done in slice B2: a second organization's scale set of the same kind is created like the first, and they share the slots; R26.)*
 23. **Whether a runner that registers after a job's third assignment is given the job** (R25.3, R25.7). Not measured in the full run; "in the repeat". Until it is, the third assignment is treated as the last chance, and said so on the dashboard. The stand-in plays it both ways (`lateRunnerGetsStuckJob`).
@@ -717,7 +735,7 @@ A host lost, or an operator lowering what a host may hold, between GitHub's assi
 | Are jobs queued through a gap of more than ten minutes assigned when sessions open again? | `assignAfterGap` | yes | yes, with two organizations and two jobs each |
 | Two scale sets, one slot, a job each | — | the second stays queued, unassigned | one way only: it follows from the capacity being an immediate gate (reported) |
 
-The live checks that settle them are S-01 to S-08 in docs/scale-sets.md, rows of the same names in evidence/README.md.
+The live checks that settle them are S-01 to S-08 in docs/scale-sets.md, rows of the same names in evidence/README.md (S-09 to S-11, added with R27, are about hosts that are updated or held).
 
 ### R26.6 Requests (SIMULATED)
 

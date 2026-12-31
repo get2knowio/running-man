@@ -26,7 +26,7 @@ function acme(overrides: Partial<TargetView> = {}): TargetView {
 function scaleSet(overrides: Partial<ScaleSetView> = {}): ScaleSetView {
   return {
     id: 'ss_1', targetId: 'tgt_2', account: 'acme', kind: 'linux/arm64/docker-container', runsOn: NAME, mode: 'beside',
-    state: 'listening', sentence: 'Listening.', action: null, holdCode: null, experimental: true,
+    state: 'listening', sentence: 'Listening.', noHostBecause: null, action: null, holdCode: null, experimental: true,
     session: { since: Date.UTC(2026, 11, 30, 9, 0), lostAt: null, lastMessageAt: Date.UTC(2026, 11, 30, 9, 30), failures: 0, lastError: null },
     totals: { assigned: 2, running: 1, at: Date.UTC(2026, 11, 30, 9, 30) },
     jobs: { waiting: 1, running: 1, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 29), takenBack: 0, waitingBecause: 'no_free_slot', noRunner: { count: 0, since: null, lastOffer: 0, line: null } },
@@ -177,6 +177,34 @@ describe('ScaleSetList', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'Create a scale set' }))
     await waitFor(() => expect(screen.getByLabelText(`Scale set ${NAME} of acme, not listening`)).toBeTruthy())
     expect(calls).toEqual([{ path: '/api/targets/tgt_2/scale-sets', method: 'POST', body: { kind: 'linux/arm64/docker-container' } }])
+  })
+
+  it('no host because its host is drained for an update, or its kind is held there: the state says which, and the row is open with the sentence', () => {
+    const sentence = 'Listening, and no runner can be started now: the host that offers this kind is drained for an update of its worker, or restarting on it.'
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ state: 'no_host', noHostBecause: 'updating', sentence, jobs: { waiting: 1, running: 0, oldestWaitingAt: null, takenBack: 0, waitingBecause: 'no_host', noRunner: { count: 0, since: null, lastOffer: 0, line: null } } })] }))
+    const row = screen.getByLabelText(`Scale set ${NAME} of acme, no host`)
+    expect(row.textContent).toContain('no host: draining for an update')
+    expect(screen.getByText(new RegExp(sentence.slice(0, 60)))).toBeTruthy()
+    // The job it holds is said to wait for the update, not for "contact" the host never lost.
+    expect(row.closest('details')!.textContent).toContain('1 waiting for a runner (the host of its kind is draining for an update of its worker, or restarting on it)')
+    cleanup()
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ state: 'no_host', noHostBecause: 'held' })] }))
+    expect(screen.getByLabelText(`Scale set ${NAME} of acme, no host`).textContent).toContain('no host: its kind is held')
+    cleanup()
+    // No cause the server names: the words it always had.
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ state: 'no_host' })] }))
+    const plain = screen.getByLabelText(`Scale set ${NAME} of acme, no host`)
+    expect(plain.textContent).toContain('no host')
+    expect(plain.textContent).not.toContain('no host:')
+  })
+
+  it('only a container kind is offered for a new scale set: a macOS guest or a sandboxed runner a host offers is not in the list', () => {
+    const base = hostView()
+    const other = (offering: string) => ({ ...base.offerings[0]!, offering })
+    const host = { ...base, offerings: [base.offerings[0]!, other('macos/arm64/tart-vm'), other('linux/arm64/sbx-sandbox')] }
+    show(snapshot({ hosts: [host], targets: [acme({ mode: 'registration' })], scaleSets: [] }))
+    const kinds = within(screen.getByRole('form', { name: 'Create a scale set' })).getByLabelText('Kind of runner') as HTMLSelectElement
+    expect([...kinds.options].map((option) => option.value)).toEqual(['linux/arm64/docker-container'])
   })
 
   it('a repository served on its own cannot be given one, and that is said', () => {

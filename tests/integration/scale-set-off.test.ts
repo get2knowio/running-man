@@ -4,9 +4,11 @@
  * simulated hour. They say nothing about GitHub's limits, which nobody has measured for the Actions service.
  *
  * The numbers under MAIN were produced by running `tests/request-hour-support.ts`, unchanged, in a checkout of
- * main at 441f9f9 (the release before 011, 0.9.1 plus two dashboard changes), and again, with the same result to
- * the last digit, in a checkout of main at 656f5fc (0.9.2, with the landscape home page). When main changes what it asks of
- * GitHub, run it there again and replace them.
+ * main at 1a27360 (0.12.0 and the change after it: the server-wide runner image, the macOS guest kind, the worker's
+ * update from the dashboard). The counts are to the last digit those of main at 441f9f9 (0.9.1) and 656f5fc (0.9.2),
+ * which this file held before; the digests are new, because main stores more than it did (the tables and columns
+ * of migration 11, the runner image of the release). When main changes what it asks of GitHub or what it stores,
+ * run it there again and replace them.
  */
 import { describe, expect, test } from "bun:test";
 import { listScaleSets } from "../../src/db/scale-sets";
@@ -19,17 +21,17 @@ const MAIN: Record<number, { total: number; rest: Record<string, number>; trace:
   1: {
     total: 693,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, listInstallations: 12, listRunJobs: 18, listRunners: 381, listRuns: 132 },
-    trace: "fd86bc07bf00a2a91b612f3b4c89980762842bca1cdb2fd35cbcf04714492f66",
+    trace: "c07c07900f5797d4ac359d9591ab4386350223a7f64f6a0ea4e6b16c026296c3",
   },
   3: {
     total: 1388,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, getRunnerGroup: 60, listInstallations: 12, listRepos: 60, listRunJobs: 18, listRunnerGroupRepositories: 60, listRunners: 756, listRuns: 272 },
-    trace: "a48db273406b5bfe2f29d5d51856070abff8da4a38acbdf3b7f1e8ad37e0790d",
+    trace: "5f8f35d29634acffda18fef57d89fea838a1866f2211dfdebc38d696112ae3f6",
   },
   10: {
     total: 1437,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, getRunnerGroup: 60, listInstallations: 12, listRepos: 60, listRunJobs: 18, listRunnerGroupRepositories: 60, listRunners: 756, listRuns: 321 },
-    trace: "f61b51df30b26bb04ef4fdc72e1f510782e816c9dc7b2922591d028e383b2e40",
+    trace: "585cd0f77d27a8c65c70254f9dcb1baba42e85775f090599bb7a3be5ae0ae9de",
   },
 };
 

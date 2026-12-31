@@ -1,7 +1,8 @@
 /** Measured facts of a passing Apple Silicon Mac, for tests. */
+import { DEFAULT_RUNNER_IMAGE } from "./runner-image";
 import type { Facts } from "./verification";
 
-export function nativeFacts(imageRef = "ghcr.io/actions/actions-runner:latest"): Facts {
+export function nativeFacts(imageRef = DEFAULT_RUNNER_IMAGE): Facts {
   return {
     host: { hwOptionalArm64: "1", unameM: "arm64", procTranslated: "0", processArch: "arm64", chip: "Apple M2" },
     engine: {
@@ -27,7 +28,7 @@ export function nativeFacts(imageRef = "ghcr.io/actions/actions-runner:latest"):
 }
 
 /** Measured facts of a passing Linux machine of either architecture, for tests. */
-export function linuxFacts(arch: "arm64" | "x64", imageRef = "ghcr.io/actions/actions-runner:latest"): Facts {
+export function linuxFacts(arch: "arm64" | "x64", imageRef = DEFAULT_RUNNER_IMAGE): Facts {
   const x64 = arch === "x64";
   return {
     host: { hwOptionalArm64: null, unameM: x64 ? "x86_64" : "aarch64", procTranslated: null, processArch: arch, chip: x64 ? "Intel(R) Xeon(R)" : "Neoverse-N1", os: "linux" },

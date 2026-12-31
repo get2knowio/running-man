@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
+import { DEFAULT_RUNNER_IMAGE } from "../shared/runner-image";
 import { createHarness, record, selectRepo, setCapacity, startOne, view, type Harness, hostPath, soleHost } from "../tests/support";
 import { cli, pairingToken, withCode } from "./harness";
 import { HOME_WRITABLE_MARK, RUNNER_LAUNCH_SCRIPT } from "./docker";
@@ -220,7 +221,7 @@ describe("run", () => {
     };
     const { h, c, finish } = await running(mac);
     // Gone since the preflight, so the launch has to pull it again.
-    mac.images["ghcr.io/actions/actions-runner:latest"]!.local = null;
+    mac.images[DEFAULT_RUNNER_IMAGE]!.local = null;
     const first = await start(h);
     await until(() => c.output().includes("Start requested"));
     await h.operator("POST", `/api/runners/${first}/stop`, {});
@@ -616,15 +617,36 @@ describe("run with per-runner limits", () => {
         "--pids-limit", "4096", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
         "--cpus", "4", "--cpuset-cpus", ["0-3", "4-7"][slot]!,
         "--memory", "8589934592", "--memory-swap", "8589934592",
-        "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64), "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
+        "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "-e", "PYTEST_XDIST_AUTO_NUM_WORKERS", "sha256:" + "a".repeat(64), "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
       ]);
-      expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });
+      // With a CPU limit of 4: the hint, in the child's environment beside the launch secret.
+      expect(launch.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}`, PYTEST_XDIST_AUTO_NUM_WORKERS: "4" });
     });
     // The launch secret is in the two child environments and nowhere else.
     expect(mac.calls.filter((call) => call.env)).toHaveLength(2);
     expect(mac.calls.map((call) => call.argv.join(" ")).join("\n")).not.toContain("fake-jit-config");
     expect(c.output()).not.toContain("fake-jit-config");
     expect(events.map((e) => e.body).join("\n")).not.toContain("fake-jit-config");
+    await finish();
+  });
+
+  test("with hints turned off on the host a runner is started without them, limits as set, and the server is told they are off", async () => {
+    const { h, mac, finish } = await limited(1, ["--cpus", "4", "--cpu-hints", "off"]);
+    const [launch] = mac.runnerRuns;
+    const name = launch!.argv[4]!;
+    const id = launch!.argv[8]!.split("=")[1]!;
+    expect(launch!.argv).toEqual([
+      "docker", "run", "--rm", "--name", name, "--platform", "linux/arm64",
+      "--label", `running-man.runner=${id}`, "--label", `running-man.host=${soleHost(h.db)!.id}`, "--label", "running-man.slot=0",
+      "--network", `rm-${id}`,
+      "--pids-limit", "4096", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+      "--cpus", "4", "--cpuset-cpus", "0-3",
+      "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "sha256:" + "a".repeat(64), "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
+    ]);
+    expect(launch!.env).toEqual({ ACTIONS_RUNNER_INPUT_JITCONFIG: `fake-jit-config-for-${name}` });
+    mac.elapse(30_000);
+    await until(async () => (await view(h)).host!.perRunner?.cpus === 4);
+    expect((await view(h)).host!.perRunner).toEqual({ cpus: 4, memoryBytes: null, pidsLimit: 4096, hardened: true, cpuHints: false });
     await finish();
   });
 
@@ -859,7 +881,8 @@ describe("run with per-runner limits", () => {
     await main(["hardening", "off"], c.io);
     // The next engine report is due 30 seconds after the last.
     mac.elapse(30_000);
-    const set = { cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: false };
+    // With a CPU limit the worker also says whether its runners are given the CPU hints; without one (above) it adds nothing.
+    const set = { cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 4096, hardened: false, cpuHints: true };
     await until(async () => (await view(h)).host!.perRunner?.cpus === 4);
     expect((await view(h)).host!.perRunner).toEqual(set);
     // Apart from that one optional part, and the offerings 0.6.0 reports, a poll is what it was before 0.5.1.
@@ -873,12 +896,12 @@ describe("run with per-runner limits", () => {
 
   test("says in the log which user the image runs as, and warns when that is root", async () => {
     const first = await running();
-    expect(first.c.output()).toContain('ghcr.io/actions/actions-runner:latest runs as the user "runner", not as root.');
+    expect(first.c.output()).toContain(`${DEFAULT_RUNNER_IMAGE} runs as the user "runner", not as root.`);
     await first.finish();
     const mac = new FakeMac();
     mac.imageUser = "";
     const second = await running(mac);
-    expect(second.c.output()).toContain("Warning: ghcr.io/actions/actions-runner:latest is configured to run as root. Hardening takes root's capabilities away in the container.");
+    expect(second.c.output()).toContain(`Warning: ${DEFAULT_RUNNER_IMAGE} is configured to run as root. Hardening takes root's capabilities away in the container.`);
     await second.finish();
   });
 });

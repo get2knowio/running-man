@@ -11,7 +11,7 @@ import { NARROW } from '../components/useNarrow'
 import RollupTiles from '../components/RollupTiles'
 import { parseScope, SCOPE_KEY, scopeValue, targetsIn } from '../components/scope'
 import { emptyActivity } from '../test/activity'
-import { cloudSummary, cloudView, destinationSpend, fakeCloudApi, hostView, landscapeFor, linuxHost, NOW, offeringView, runnerView, snapshot, spendView, x64Offering } from '../test/fixtures'
+import { cloudSummary, cloudView, destinationSpend, fakeCloudApi, hostView, workerView, landscapeFor, linuxHost, NOW, offeringView, runnerView, snapshot, spendView, x64Offering } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import Dashboard from './Dashboard'
 
@@ -193,7 +193,7 @@ describe('what needs a look', () => {
 describe('scale sets on the page (011)', () => {
   const set = (jobs: Partial<ScaleSetView['jobs']> = {}): ScaleSetView => ({
     id: 'ss_1', targetId: 'tgt_2', account: 'acme', kind: 'linux/arm64/docker-container', runsOn: 'running-man-linux-arm64', mode: 'beside',
-    state: 'listening', sentence: 'Listening.', action: null, holdCode: null, experimental: true,
+    state: 'listening', sentence: 'Listening.', noHostBecause: null, action: null, holdCode: null, experimental: true,
     session: { since: NOW - 3_600_000, lostAt: null, lastMessageAt: NOW - 60_000, failures: 0, lastError: null },
     totals: { assigned: 1, running: 0, at: NOW - 60_000 },
     jobs: { waiting: 1, running: 0, oldestWaitingAt: NOW - 700_000, takenBack: 2, waitingBecause: 'no_free_slot', noRunner: { count: 0, since: null, lastOffer: 0, line: null }, ...jobs },
@@ -222,6 +222,13 @@ describe('scale sets on the page (011)', () => {
     expect(within(line as HTMLElement).getByRole('link').getAttribute('href')).toBe('#scale-set-ss_1')
     // Beneath its own organization, not another account.
     expect(document.getElementById('target-tgt_2')!.closest('.src-block')!.contains(line) || document.getElementById('target-tgt_2')!.contains(line)).toBe(true)
+  })
+
+  it('that line says why no runner can be started when its host is drained for an update, in the words the host\'s row uses', async () => {
+    const drained: ScaleSetView = { ...set({ waiting: 0 }), state: 'no_host', noHostBecause: 'updating', offer: { state: null, sharedWith: 0, line: null, givingWay: false } }
+    await show(several({ scaleSets: [drained] }))
+    const line = [...document.querySelectorAll('.src-group')].find((entry) => entry.textContent?.startsWith('Scale set'))!
+    expect(line.textContent).toBe('Scale set running-man-linux-arm64, for jobs that name it: no host: draining for an update')
   })
 
   it('that line names its runners when it has some, and more than one job that waits', async () => {
@@ -466,7 +473,7 @@ describe('served today is the day of the clock the page is read on', () => {
 describe('a host says its worker\'s version on its row only when that costs something', () => {
   const marks = () => [...document.querySelectorAll('.host-attention')].map((mark) => mark.getAttribute('title'))
   const listed = (worker: { version: string; match: boolean; supported: boolean }, server: string) =>
-    render(<WithState initial={snapshot({ hosts: [hostView({ worker })], versions: { server } })}><HostList /></WithState>)
+    render(<WithState initial={snapshot({ hosts: [hostView({ worker: workerView({ ...worker, relation: worker.match ? 'same' : 'behind' }) })], versions: { server } })}><HostList /></WithState>)
 
   it('another patch of the same release says nothing on the row; the opened row still states both versions', () => {
     listed({ version: '0.9.0', match: false, supported: true }, '0.9.1')

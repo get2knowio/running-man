@@ -4,11 +4,11 @@
 
 **Re-planned on 2026-12-30** (research.md R23) against the second live run as reported: a job is assigned directly, its request id is 0, its job id in a message is not the REST job id, and its runner is in the REST runner list. What changed from the first version of this file: the job table's key, no `runners.request_id`, no `granting` state, `planScaleSets` in place of `planGrants`, and a target's `mode` with a position "beside".
 
-## The migration — number 13
+## The migration — number 12
 
 **Not "migration 10":** `main` has used stored-data change 10 (and releases 0.9.0, 0.9.1) for other features since this branch was cut. Increment B merged `main` first (T054, 2026-12-30).
 
-**Number 13, taken on 2026-12-30.** Numbers 11 and 12 are spoken for by other branches that are not merged yet (the worker update has 11). So that the numbers stay in order, `src/db/schema.ts` on this branch carries **11 and 12 as empty placeholders**: they change nothing. **Whichever branch merges later must reconcile them**: the real 11 and 12 take the placeholders' places, and a database that already ran the empty ones must still get their changes. Nothing may be released from this branch before that is settled, because a released database at version 13 that skipped the real 11 and 12 could not be brought forward by number alone. Where this file says **migration N**, N is 13.
+**Number 12, since the merge of `main` after release 0.12.0.** `main`'s stored-data change 11 is the worker's update from the dashboard (009 increment B: `hosts.install`, `host_updates`, `update_runs`), released in 0.12.0. Scale sets follow it directly as **12**: one migration, no number left free. While this branch was built beside that work it carried the same statements as number 13, behind two empty placeholders for 11 and 12; that numbering **was never released and no database was ever written with it** (the branch was not deployed), so nothing reads it and no compatibility with it is kept. A database at 11 from 0.12.0 is taken to 12; a server of 0.12.0 refuses a database at 12 and changes nothing in it (`tests/integration/upgrade.test.ts`, "migration 12"). Where this file says **migration N**, N is 12.
 
 The release number is not taken yet: slice B1 is not a release (it is behind a switch and not validated live), and the number is taken when B3 is cut.
 

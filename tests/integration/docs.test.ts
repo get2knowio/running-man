@@ -591,13 +591,48 @@ describe("the scale-set guide says what is and is not validated, how to turn it 
     expect(scaleSetNameOf("linux/arm64/docker-container", "lab-")).toBe("lab-running-man-linux-arm64");
     expect(guide).toContain("lab-running-man-linux-arm64");
     // Every name in the guide's table is one the code gives, and the code gives no other for those ways of running.
-    for (const kind of ["darwin/arm64/tart-vm", "linux/arm64/docker-sandbox", "linux/x64/docker-sandbox", "linux/arm64/proxmox-vm", "linux/x64/proxmox-vm"]) {
+    for (const kind of ["macos/arm64/tart-vm", "linux/arm64/sbx-sandbox", "linux/x64/sbx-sandbox", "linux/arm64/proxmox-vm", "linux/x64/proxmox-vm"]) {
       const name = scaleSetNameOf(kind);
       expect(name).not.toBeNull();
       expect(guide).toContain(`\`${name}\``);
     }
     expect(scaleSetNameOf("linux/arm64/some-other-way")).toBeNull();
     expect(guide).toMatch(/no name is made up: creating a scale set is refused/);
+  });
+
+  test("what main brought after scale sets were written: an update's drain, held kinds, the kinds that have none, the image, and the upgrade (R27)", async () => {
+    // Emphasis is not part of a sentence.
+    const plain = guide.replaceAll("**", "");
+    // A host drained for an update, in the words the line itself shows.
+    expect(plain).toMatch(/A host drained for an update of its worker/);
+    expect(plain).toMatch(/no scale-set runner is started on it, and its slots are offered to nobody/);
+    expect(plain).toMatch(/a scale-set runner that has a job there finishes it/);
+    expect(plain).toMatch(/a job GitHub gave in the instant before the drain began has no slot/);
+    const { noHostText } = await import("../../frontend/src/components/scaleSetText");
+    for (const because of ["updating", "held"] as const) expect(plain).toContain(noHostText({ noHostBecause: because }));
+    // The kinds that have no scale set yet, by the code the server refuses with.
+    expect(plain).toMatch(/Only the two container kinds can be created in this release/);
+    expect(plain).toContain("`kind_not_yet`");
+    expect(plain).toMatch(/at most two macOS guests on a Mac/);
+    // One image for every runner, and the configuration's one way to the host.
+    expect(plain).toMatch(/a scale-set runner is started from the same image as the standing runners beside it/);
+    expect(plain).toMatch(/it is not stored, logged or put on a command line/);
+    // What the operator does at GitHub, and nothing more.
+    expect(plain).toMatch(/organization permission "Self-hosted runners: Read and write"/);
+    expect(plain).toMatch(/You do not create a group, a scale set or a runner at GitHub by hand/);
+    // The upgrade: the number the schema has, the next release and not a number, server first.
+    const { SCHEMA_VERSION } = await import("../../src/db/schema");
+    expect(plain).toContain(`The next release has one stored-data change (${SCHEMA_VERSION})`);
+    expect(plain).toMatch(/Server first, workers whenever/);
+    const upgrade = flat(read("docs/operator-guide.md"));
+    expect(upgrade).toContain(`The next release, from 0.12.0: **one stored-data change (${SCHEMA_VERSION})**`);
+    expect(upgrade).toMatch(/\*\*Server first\*\*, workers whenever: nothing a host sends or is sent changes/);
+    // The live checks for it exist, and none is claimed.
+    const evidence = read("specs/011-scale-sets/evidence/README.md");
+    for (const row of ["S-09", "S-10", "S-11"]) {
+      expect(plain).toContain(`${row},`);
+      expect(evidence.split("\n").find((line) => line.startsWith(`| ${row} |`))).toContain("LIVE VALIDATION PENDING");
+    }
   });
 
   test("what the full run was reported to show is said as reported, with what to do about a job that has no runner", () => {

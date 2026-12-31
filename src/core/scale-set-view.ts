@@ -5,7 +5,7 @@ import { getRunner } from "../db/runners";
 import { ACCOUNT_MAX_LIMIT, accountLiveRunners, accountMaximum, appendScaleSetEvent, getScaleSet, jobCounts, setAccountMaximum, jobIdsOf, listScaleSetJobs, listScaleSets, type ScaleSet, type ScaleSetJobState } from "../db/scale-sets";
 import { getTarget } from "../db/targets";
 import { AppError, type Core } from "./context";
-import { portOf, scaleSetStatus } from "./scale-sets";
+import { noHostBecause, portOf, scaleSetStatus } from "./scale-sets";
 
 const RECREATABLE = ["name_in_use", "scale_set_gone", "scale_set_changed"];
 const CLEARABLE = ["group_identity", "outside_job", "not_understood", "removal_refused"];
@@ -82,6 +82,7 @@ export function scaleSetView(core: Core, set: ScaleSet): ScaleSetView {
     mode: target?.mode ?? "registration",
     state: status.state,
     sentence: status.sentence,
+    noHostBecause: status.state === "no_host" ? noHostBecause(core, set.offering) : null,
     action: status.action,
     holdCode: set.holdCode,
     experimental: true,

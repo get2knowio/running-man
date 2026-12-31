@@ -8,13 +8,14 @@
  * the registration of a runner no job is left for.
  */
 import { planScaleSets, type PlanHost, type PlanSet } from "../../shared/scale-plan";
-import { getActiveHost } from "../db/hosts";
+import { getActiveHost, type Host } from "../db/hosts";
 import { getRunner, listSlotRunners, type Runner } from "../db/runners";
 import { accountLiveRunners, accountMaximum, appendScaleSetEvent, getScaleSet, LAST_ASSIGNMENT, lastTakenBackAt, listScaleSets, liveRunners, noticeNoRunner, updateScaleSet, type ScaleSet } from "../db/scale-sets";
 import { getTarget } from "../db/targets";
 import { retire } from "./capacity";
 import type { Core } from "./context";
-import { offeringState } from "./offerings";
+import { isLaunchable, makesRoomForTest, offeringState } from "./offerings";
+import { launchGate } from "./reconcile";
 import { assignedNow } from "./scale-set-runners";
 import { standingCapacity } from "./scale-set-promise";
 import { renewPoll } from "./scale-set-session";
@@ -70,6 +71,20 @@ function unclaimedHosts(core: Core, kind: string, now: number): Set<string> {
   return new Set(rows.map((row) => row.host_id));
 }
 
+/**
+ * Whether a runner of the kind may be started on the host at this instant, by everything the capacity step itself
+ * holds a start to: the operator's desired state, a hold on the offering, a macOS host making room for a test
+ * guest, and the launch gate — which closes for an update of the host's worker (009 increment B: draining, and
+ * while it restarts) and for a kind held by its own measurements (013, 005).
+ */
+export function mayStartNow(core: Core, host: Host, kind: string): boolean {
+  const state = offeringState(core.db, host.id, kind);
+  if (!state || !isLaunchable(state) || makesRoomForTest(state)) return false;
+  const { capacity } = state;
+  if (!capacity.enabled || capacity.drainRequestedAt !== null || capacity.holdKind !== null) return false;
+  return launchGate(core, host, kind) === null;
+}
+
 /** The free slots of one host offering now: what its capacity step found, less what has been taken since. */
 function roomNow(core: Core, kind: string, now: number): PlanHost[] {
   const hosts: PlanHost[] = [];
@@ -79,6 +94,10 @@ function roomNow(core: Core, kind: string, now: number): PlanHost[] {
     order++;
     const host = getActiveHost(core.db, room.hostId);
     if (!host || !room.available || now - room.at > ROOM_FRESH_MS) continue;
+    // What the capacity step found may be a few seconds old, and a place is promised to GitHub on it. Read again
+    // here, from the database and with nothing awaited: a host that has since been drained for an update of its
+    // worker, or drained, stopped or held by anybody, offers no place from this moment, not from its next step.
+    if (!mayStartNow(core, host, kind)) continue;
     const taken = Math.max(0, listSlotRunners(core.db, room.hostId, kind).length - room.occupied);
     hosts.push({ hostId: room.hostId, order, free: Math.max(0, room.free - taken), busy: room.busy });
   }
@@ -167,7 +186,7 @@ export async function runScaleSetStep(core: Core): Promise<void> {
       const host = getActiveHost(core.db, start.hostId);
       const state = offeringState(core.db, start.hostId, kind);
       const target = getTarget(core.db, set.targetId);
-      if (!host || !state?.known || !target) continue;
+      if (!host || !state?.known || !target || !mayStartNow(core, host, kind)) continue;
       launchRunner(core, host, state.known, "job", target, { id: set.id, name: set.name });
       changed = true;
     }

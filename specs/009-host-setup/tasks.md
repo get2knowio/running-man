@@ -231,13 +231,21 @@ What the review left open, as design questions for the owner, is in the review's
 
 # Increment B — update from the dashboard
 
+> **As built** (branch `claude/worker-update`, on top of 0.9.0 and migration 10): migration **11**, not 10; `package.json` not raised (T058 is the owner's). Checked off below is what exists with tests. Differences from the tasks as written:
+>
+> - The worker says it takes the instruction (`install.remoteUpdate: 1`); the server sends `update` only then. The released workers from 0.8.0 up to the release before this one (0.11.1 included) have `selfUpdate` and no handler, so `selfUpdate` alone could not gate it. They show `not_from_dashboard` with `running-man-worker update --to <version>`.
+> - The checksum comes from the `release/SHA256SUMS` the server's image already carries. No new secret, no request to github.com by the server.
+> - Waiting for runners does not hold the host by default ("update when idle"); "drain, then update" does, and "update all" always does. `POST /api/hosts/:id/update/hold` and the `progress` event are additions.
+> - Tests are where the behaviour is: `tests/integration/update.test.ts` (server), `worker/lifecycle/remote.test.ts` (worker, and the loop end to end), `frontend/src/components/WorkerUpdate.test.tsx` (card, dialog, banner). There is no separate `src/core/update.test.ts`, `src/db/updates.test.ts`, `UpdateAllDialog.test.tsx` or `UpdateRunBanner.test.tsx` (T060, T062, T075 stay open as named).
+> - **Not built**: `all_at_once` (T073's second half); the acceptance report's section 3 (T080); a live run (T081 — nothing has run on a real host); verification of the build attestation on the host (not in increment A either).
+
 ## Phase 9: Setup and Foundational
 
 - [ ] T058 Confirm the base: `package.json` is `0.8.0` and `SCHEMA_VERSION` is 9 (010's); otherwise renumber first (research R12). Raise `version` to `0.9.0`
-- [ ] T058a Act on the `update` instruction in `worker/loop.ts` and `worker/client.ts` per `contracts/worker-api.md` (version **and** checksum): `prepare` runs `U1`–`U4` while polling continues; `apply` with a runner present answers `busy`; `cancel` removes the staging; an instruction without a well-formed version and checksum is ignored and reported; events are repeated until answered; tests in `worker/loop.test.ts` (FR-051; moved from increment A by the second round)
-- [ ] T059 Add migration 10 to `src/db/schema.ts` per `data-model.md`: `hosts.install`, `hosts.install_at`, `host_updates`, `update_runs` with their partial unique indexes; tests in `src/db/schema.test.ts` and `tests/integration/upgrade.test.ts` that a 0.8.0 database migrates with no host held, started or stopped and nothing written to GitHub (FR-078)
+- [x] T058a Act on the `update` instruction in `worker/loop.ts` and `worker/client.ts` per `contracts/worker-api.md` (version **and** checksum): `prepare` runs `U1`–`U4` while polling continues; `apply` with a runner present answers `busy`; `cancel` removes the staging; an instruction without a well-formed version and checksum is ignored and reported; events are repeated until answered; tests in `worker/loop.test.ts` (FR-051; moved from increment A by the second round)
+- [x] T059 Add migration 11 (pencilled as 10; 012 took 10) to `src/db/schema.ts` per `data-model.md`: `hosts.install`, `hosts.install_at`, `host_updates`, `update_runs` with their partial unique indexes; tests in `src/db/schema.test.ts` and `tests/integration/upgrade.test.ts` that a 0.8.0 database migrates with no host held, started or stopped and nothing written to GitHub (FR-078)
 - [ ] T060 [P] Create `src/db/updates.ts`: create, read and transition updates and runs; one in flight per host; one run at a time; tests in `src/db/updates.test.ts`
-- [ ] T061 Store the install report in `src/routes/worker.ts` and `src/db/hosts.ts`; add `server.version`, `worker.relation`, `worker.install` and `worker.selfUpdate` (with reason, message and the by-hand command) to `shared/snapshot.ts` and `src/core/snapshot.ts`; tests in `src/core/snapshot.test.ts` (FR-061, FR-075)
+- [x] T061 Store the install report in `src/routes/worker.ts` and `src/db/hosts.ts`; add `server.version`, `worker.relation`, `worker.install` and `worker.selfUpdate` (with reason, message and the by-hand command) to `shared/snapshot.ts` and `src/core/snapshot.ts`; tests in `src/core/snapshot.test.ts` (FR-061, FR-075)
 
 **Checkpoint**: versions and ability are visible; nothing can be started yet.
 
@@ -252,18 +260,18 @@ What the review left open, as design questions for the owner, is in the review's
 ### Tests for User Story 6
 
 - [ ] T062 [P] [US6] Unit test in `src/core/update.test.ts`: every transition of `data-model.md` "an update, as the server sees it"; `prepare` leaves the host unheld; a lost `confirmed` event is made good by the version in the next poll; 15 minutes of `preparing` fails and 15 minutes of `applying` becomes `not_returned`; unpair and revoke cancel (FR-065, FR-068 to FR-070)
-- [ ] T063 [P] [US6] Integration test in `tests/integration/update.test.ts` "one host": request → the next poll answers `update prepare` with an identifier and a version and nothing else; after `prepared` no `start` is sent to that host and its idle runner is retired; the busy runner receives no `stop`; `capacity` rows are byte-identical throughout; `apply` only on a poll that reports no runner; the new session reconciles; then `done` and runners start as set (US6 scenarios 2 to 4; SC-012, FR-064 to FR-066)
-- [ ] T064 [P] [US6] Integration test "cancel, fail, roll back": cancel before `apply` resumes serving at once and is `too_late` after; `prepare_failed` ends as failed with the host never held; `rolled_back` is shown with its cause until dismissed; `apply_refused busy` returns to waiting (US6 scenarios 5 to 7; SC-015, FR-067, FR-068)
-- [ ] T065 [P] [US6] Integration test "only an operator": over a simulated week with a newer server no update row is created; an unauthenticated request and one without `confirm` are refused; the target cannot be named; the instruction contains no address, program or checksum (US6 scenarios 8, 9; SC-013, FR-062 to FR-064)
-- [ ] T066 [P] [US6] Component test in `frontend/src/components/HostCard.test.tsx`: versions side by side; "Update to" and "Change to"; the confirmation's wording; every state with its time; "waiting for" with the job's link; Cancel; a roll-back with its cause and Dismiss (US6 scenario 1; FR-061, FR-069, FR-077)
+- [x] T063 [P] [US6] Integration test in `tests/integration/update.test.ts` "one host": request → the next poll answers `update prepare` with an identifier and a version and nothing else; after `prepared` no `start` is sent to that host and its idle runner is retired; the busy runner receives no `stop`; `capacity` rows are byte-identical throughout; `apply` only on a poll that reports no runner; the new session reconciles; then `done` and runners start as set (US6 scenarios 2 to 4; SC-012, FR-064 to FR-066)
+- [x] T064 [P] [US6] Integration test "cancel, fail, roll back": cancel before `apply` resumes serving at once and is `too_late` after; `prepare_failed` ends as failed with the host never held; `rolled_back` is shown with its cause until dismissed; `apply_refused busy` returns to waiting (US6 scenarios 5 to 7; SC-015, FR-067, FR-068)
+- [x] T065 [P] [US6] Integration test "only an operator": over a simulated week with a newer server no update row is created; an unauthenticated request and one without `confirm` are refused; the target cannot be named; the instruction contains no address, program or checksum (US6 scenarios 8, 9; SC-013, FR-062 to FR-064)
+- [x] T066 [P] [US6] Component test in `frontend/src/components/HostCard.test.tsx`: versions side by side; "Update to" and "Change to"; the confirmation's wording; every state with its time; "waiting for" with the job's link; Cancel; a roll-back with its cause and Dismiss (US6 scenario 1; FR-061, FR-069, FR-077)
 
 ### Implementation for User Story 6
 
-- [ ] T067 [US6] Create `src/core/update.ts`: ability, request, the state machine, deadlines on the control tick, the hold; make the launch gate in `src/core/capacity.ts` and `src/core/dispatch.ts` read it and withdraw idle runners through the drain path without writing `capacity` (FR-065, FR-066, FR-068, FR-070)
-- [ ] T068 [US6] Answer polls with `update` and serve `POST /worker/v1/updates/:id/events` in `src/routes/worker.ts` per `contracts/worker-api.md` increment B; record host events in `src/db/host-events.ts` (FR-064, FR-069)
-- [ ] T069 [US6] Add `POST /api/hosts/:hostId/update`, `/update/cancel` and `/update/dismiss` to `src/routes/api.ts` with the refusals of `contracts/operator-api.md`; add `worker.update` to the snapshot and "held for an update" to each offering's reason; tests in `src/routes/update.test.ts` (FR-062, FR-063, FR-067, FR-069)
-- [ ] T070 [US6] Add versions, the update action, its states and outcomes to `frontend/src/components/HostCard.tsx` and its wording to `frontend/src/components/hostText.ts` (FR-061, FR-069, FR-077)
-- [ ] T071 [P] [US6] Add a host's updates to the redacted export in `src/core/evidence.ts` with the operator replaced; test in `src/core/evidence.test.ts`
+- [x] T067 [US6] Create `src/core/update.ts`: ability, request, the state machine, deadlines on the control tick, the hold; make the launch gate in `src/core/capacity.ts` and `src/core/dispatch.ts` read it and withdraw idle runners through the drain path without writing `capacity` (FR-065, FR-066, FR-068, FR-070)
+- [x] T068 [US6] Answer polls with `update` and serve `POST /worker/v1/updates/:id/events` in `src/routes/worker.ts` per `contracts/worker-api.md` increment B; record host events in `src/db/host-events.ts` (FR-064, FR-069)
+- [x] T069 [US6] Add `POST /api/hosts/:hostId/update`, `/update/cancel` and `/update/dismiss` to `src/routes/api.ts` with the refusals of `contracts/operator-api.md`; add `worker.update` to the snapshot and "held for an update" to each offering's reason; tests in `src/routes/update.test.ts` (FR-062, FR-063, FR-067, FR-069)
+- [x] T070 [US6] Add versions, the update action, its states and outcomes to `frontend/src/components/HostCard.tsx` and its wording to `frontend/src/components/hostText.ts` (FR-061, FR-069, FR-077)
+- [x] T071 [P] [US6] Add a host's updates to the redacted export in `src/core/evidence.ts` with the operator replaced; test in `src/core/evidence.test.ts`
 
 **Checkpoint**: one host is updated from the dashboard; a job on it is untouched.
 
@@ -277,16 +285,16 @@ What the review left open, as design questions for the owner, is in the review's
 
 ### Tests for User Story 7
 
-- [ ] T072 [P] [US7] Integration test in `tests/integration/update.test.ts` "all hosts": the plan lists order and skipped hosts with reasons; idle hosts go first, then by name; at every tick at most one host is held and at least one that was serving serves; the next begins only after `done`; a host out of contact at its turn is skipped (US7 scenarios 1, 2, 7; SC-014, FR-071, FR-073)
+- [x] T072 [P] [US7] Integration test in `tests/integration/update.test.ts` "all hosts": the plan lists order and skipped hosts with reasons; idle hosts go first, then by name; at every tick at most one host is held and at least one that was serving serves; the next begins only after `done`; a host out of contact at its turn is skipped (US7 scenarios 1, 2, 7; SC-014, FR-071, FR-073)
 - [ ] T073 [P] [US7] Integration test "a run stops": a roll-back, a failure and a not-returned host each stop the run, leave later hosts on their version, and name the host and cause; `all_at_once` holds several and stops nothing; a second run while one runs is refused (US7 scenarios 3, 6; FR-072, FR-074)
-- [ ] T074 [P] [US7] Integration test "hosts that cannot": a worker without an install report is never sent `update` (the poll log shows none) and shows `worker_too_old` with the setup line; `layout_not_managed`, `service_not_managed`, `program_not_writable` and `no_route_to_release` each show their sentence and command; a built-in host answers `use_deployment` (US7 scenarios 4, 5; SC-016, FR-075, FR-076)
+- [x] T074 [P] [US7] Integration test "hosts that cannot": a worker without an install report is never sent `update` (the poll log shows none) and shows `worker_too_old` with the setup line; `layout_not_managed`, `service_not_managed`, `program_not_writable` and `no_route_to_release` each show their sentence and command; a built-in host answers `use_deployment` (US7 scenarios 4, 5; SC-016, FR-075, FR-076)
 - [ ] T075 [P] [US7] Component tests in `frontend/src/components/UpdateAllDialog.test.tsx` and `UpdateRunBanner.test.tsx`: the plan, the mode with "one at a time" chosen, the sentence for "all at once", the confirmation; where the run is and what stopped it (FR-073, FR-074)
 
 ### Implementation for User Story 7
 
-- [ ] T076 [US7] Add runs to `src/core/update.ts`: the plan, the order, advancing on the control tick, stopping and cancelling (FR-071 to FR-074)
-- [ ] T077 [US7] Add `GET /api/updates/plan`, `POST /api/updates` and `POST /api/updates/:runId/cancel` to `src/routes/api.ts` and `updateRun` to the snapshot (FR-071, FR-073)
-- [ ] T078 [US7] Create `frontend/src/components/UpdateAllDialog.tsx` and `UpdateRunBanner.tsx`, and show the reason and the by-hand command with Copy on `frontend/src/components/HostCard.tsx` for a host that cannot update (FR-073 to FR-075)
+- [x] T076 [US7] Add runs to `src/core/update.ts`: the plan, the order, advancing on the control tick, stopping and cancelling (FR-071 to FR-074)
+- [x] T077 [US7] Add `GET /api/updates/plan`, `POST /api/updates` and `POST /api/updates/:runId/cancel` to `src/routes/api.ts` and `updateRun` to the snapshot (FR-071, FR-073)
+- [x] T078 [US7] Create `frontend/src/components/UpdateAllDialog.tsx` and `UpdateRunBanner.tsx`, and show the reason and the by-hand command with Copy on `frontend/src/components/HostCard.tsx` for a host that cannot update (FR-073 to FR-075)
 
 **Checkpoint**: a fleet is updated with one action and stays serving.
 
@@ -294,7 +302,7 @@ What the review left open, as design questions for the owner, is in the review's
 
 ## Phase 12: User Story 10 for increment B — Accept; documents; release (P1)
 
-- [ ] T079 [P] [US10] Add updating to `docs/hosts.md`, `docs/operator-guide.md`, `docs/linux-worker.md`, `docs/mac-worker.md` and `SECURITY.md`: who can start one, what the host fetches and checks, that the server sends a version only, waiting for jobs, roll-back, hosts that cannot and what to run; extend `tests/integration/docs.test.ts` (FR-059, FR-075)
+- [x] T079 [P] [US10] Add updating to `docs/hosts.md`, `docs/operator-guide.md`, `docs/linux-worker.md`, `docs/mac-worker.md` and `SECURITY.md`: who can start one, what the host fetches and checks, that the server sends a version only, waiting for jobs, roll-back, hosts that cannot and what to run; extend `tests/integration/docs.test.ts` (FR-059, FR-075)
 - [ ] T080 [US10] Fill section 3 of `specs/009-host-setup/evidence/acceptance-report-b.md`; extend `tests/integration/docs.test.ts` to hold this report to the rule (B-01 to B-14) (FR-079)
 - [ ] T081 Run `quickstart.md` section A for increment B; leave every row of section C **LIVE VALIDATION PENDING**
 
@@ -381,6 +389,18 @@ What the review left open, as design questions for the owner, is in the review's
 1. **MVP = Phases 1–3**: a fresh Linux machine with one line. It already removes most of the hand work for the mini PCs. Stop, run section A, try it on one machine if there is one.
 2. Phases 4–7 make it complete for a Mac, safe to repeat, removable and updatable on the host. Release 0.8.0.
 3. Increment B, then C, each released on its own.
+
+## Drain for the update and resume afterwards (issue #119) — as built
+
+Built on increment B, before it was released; migration 11 is amended, not followed by another.
+
+- [X] The drain is the update's own (`hold`, `drain_at`, `restored_at` on `host_updates`); `capacity` is never written. `src/core/update.ts`, `src/db/updates.ts`, `src/db/schema.ts`
+- [X] Staged before anything is given up; one host at a time drained, until it has a runner again or an operator says to go on (`POST /api/hosts/:hostId/update/go-on`)
+- [X] Contact lost for 15 minutes while it waits cancels it; no limit on waiting for jobs; the wait is shown and said on the home page after 30 minutes
+- [X] `running-man-worker update --drain` and `POST /worker/v1/updates`, `GET /worker/v1/updates/:id`: one code path with the dashboard. `worker/lifecycle/update.ts`, `src/routes/worker.ts`
+- [X] The card, the confirmation, the run's banner, the "needs a look" strip. `frontend/src/components/WorkerUpdate.tsx`, `updateText.ts`, `src/core/landscape.ts`
+- [X] Tests: `tests/integration/update-drain.test.ts` (every state and interruption), `worker/lifecycle/update.test.ts` (`--drain`), `frontend/src/components/WorkerUpdate.test.tsx`
+- [ ] Live validation: acceptance-report-b.md rows B-15 to B-22, all pending
 
 ## Deferred work — to be filed as issues (T056), never as notes in the code
 

@@ -22,7 +22,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join, resolve } from "path";
 import { createInterface } from "readline";
 import { exceedsSafeInteger } from "../shared/bigids";
-import { DEFAULT_RUNNER_IMAGE } from "../shared/labels";
+// GitHub's own runner image, as the runbook names it and as every reported run used: the spike asks about GitHub's
+// service, and does not depend on the server's runner image setting or on a release having published one.
+import { UNSET_RUNNER_IMAGE as SPIKE_RUNNER_IMAGE } from "../shared/runner-image";
 import { holdsSecret, scrubText } from "../shared/scrub";
 import { systemClock, type Clock } from "../src/clock";
 import { createOctokitGitHub, ORG_RUNNERS_PERMISSION, type GitHubPort } from "../src/github/client";
@@ -75,7 +77,7 @@ export const DEFAULTS: SpikeOptions = {
   reportPath: "specs/011-scale-sets/evidence/spike-report.md",
   dataDir: "",
   privateDir: ".scale-set-spike",
-  image: DEFAULT_RUNNER_IMAGE,
+  image: SPIKE_RUNNER_IMAGE,
   waitBoundary: 3,
   waitUnclaimed: 5,
   waitAssigned: 20,

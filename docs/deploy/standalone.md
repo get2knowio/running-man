@@ -100,6 +100,63 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.12.0
+
+**Copy the data directory first.** This release has one stored-data change
+(11); a database it has touched is not opened by an earlier server, so going
+back means stopping the server and restoring that copy. Then pull the new image
+and start it. Upgrade the server first; workers can follow whenever.
+
+- **Updating a worker from the dashboard.** A host that is behind says so, and
+  **Update** on its card drains it for the update, updates it and resumes it;
+  nothing happens until someone presses it. A worker older than 0.12.0 has to be
+  updated once on its machine first (`running-man-worker update --to 0.12.0`,
+  with the host drained by you). See [Hosts](../hosts.md#update-a-hosts-worker-from-the-dashboard).
+- **The runner image** adds `build-essential` and `xz-utils`. If no image was
+  ever named in **Settings → Runner image**, each host pulls the new image at
+  its next check and starts nothing new until that check passes; an image you
+  named stays. See [the runner image](../runner-image.md).
+- **macOS guests** can be offered by a worker of this release on a Mac. Off
+  until you turn the kind on there.
+
+### Upgrading to 0.11.1
+
+Pull the new image and start it; there is no migration, and going back is
+starting the earlier version on the same data. Then update each worker
+(`running-man-worker update --to 0.11.1`): the change is in the worker. A
+runner started with a CPU limit is now told how many CPUs it has through
+`PYTEST_XDIST_AUTO_NUM_WORKERS`, so `pytest -n auto` starts that many workers
+and not one per CPU of the container engine. It is on wherever a host has a CPU
+limit; `running-man-worker resources --cpu-hints off` turns it off on a host.
+Turn it on again before going back to an older worker, which does not know the
+setting. See [Jobs that count CPUs](../mac-worker.md).
+
+### Upgrading to 0.11.0
+
+Pull the new image and start it; there is no migration, and going back is
+starting the earlier version on the same data. Workers need no update.
+**This upgrade changes the image runners are started from.** If no image was
+ever named in **Settings → Runner image**, every host moves from GitHub's
+runner image to Running Man's [runner image](../runner-image.md), which is
+GitHub's plus `python3-venv` and `zstd`; an image you named stays. After the
+server restarts each host is asked to check the new image and pulls it (about
+466 MB for its architecture, much less where it already has GitHub's image of
+the same runner version); it starts nothing new until that check has passed,
+and running jobs finish on the image they started with. To keep GitHub's image
+as it is, name it by version in Settings while drained:
+`ghcr.io/actions/actions-runner:2.339.1`.
+
+### Upgrading to 0.10.1
+
+Pull the new image and start it; there is no migration, and going back is
+starting the earlier version on the same data. Then update each worker
+(`running-man-worker update --to 0.10.1`): the fix that matters to jobs is in
+the worker. From 0.10.1 a runner's home directory is closed to group and others
+before the runner starts (GitHub's runner image ships it open to everyone, and
+some tools refuse a cache under such a directory). The dashboard now notices
+when a sign-in proxy in front of it has signed you out: it stops asking, says
+so, and reloads once. See [Behind a sign-in proxy](#behind-a-sign-in-proxy).
+
 ### Upgrading to 0.10.0
 
 Pull the new image and start it. There is no migration; going back to 0.9.2 is

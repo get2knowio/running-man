@@ -72,6 +72,13 @@ export interface OfferingRoom {
   occupied: number;
   /** The host is in contact and this offering may be started on it now. */
   available: boolean;
+  /**
+   * Why not, when it may not: the host is out of contact; held for an update of its worker (009 increment B); the
+   * kind is held there (a hold on the offering, or one its own measurements name); a macOS host makes room for a
+   * test guest; the operator drained or stopped it; or it is not ready (not reconciled, its check not passed, its
+   * engine away). Null when available.
+   */
+  why: "out_of_contact" | "updating" | "held" | "testing" | "drained" | "not_ready" | null;
   at: number;
 }
 
@@ -208,6 +215,11 @@ export function createBus(): Bus {
 }
 
 export interface Core extends CoreDeps {
+  /**
+   * When this server process began, by its own clock. A deadline that measures how long a host has been silent
+   * is never counted from before it: what this process was not there to hear is not the host's silence.
+   */
+  startedAt: number;
   /** Fired whenever something the dashboard or a waiting worker cares about changes. */
   bus: Bus;
   access: AccessMonitor;
@@ -260,6 +272,7 @@ export function createCore(deps: CoreDeps): Core {
     ...deps,
     bus,
     access: createAccessMonitor(deps, bus),
+    startedAt: deps.clock.now(),
     sent: new Map(),
     listing: null,
     kick: () => {},

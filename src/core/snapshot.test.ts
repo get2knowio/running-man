@@ -1,3 +1,4 @@
+import { DEFAULT_RUNNER_IMAGE } from "../../shared/runner-image";
 import { describe, expect, test } from "bun:test";
 import { claim, createHarness, launch, ready, startAndDeliver, capacityPath, hostPath, singleHostView } from "../../tests/support";
 import { createBus } from "./context";
@@ -24,7 +25,7 @@ describe("snapshot", () => {
         },
       ],
       pool: { hosts: 1, hostCeiling: 16 },
-      settings: { runnerImage: "ghcr.io/actions/actions-runner:latest", defaultDeploymentLabel: "running-man-mac" },
+      settings: { runnerImage: DEFAULT_RUNNER_IMAGE, defaultRunnerImage: DEFAULT_RUNNER_IMAGE, defaultDeploymentLabel: "running-man-mac" },
       runners: [{ state: "starting", runnerOs: "linux", runnerArch: "arm64", executionMethod: "docker-container", offering: "linux/arm64/docker-container" }],
       recentRunners: [],
     });
@@ -72,7 +73,18 @@ describe("snapshot", () => {
       const snapshot = singleHostView(buildSnapshot(h.core, "a"));
       return { server: snapshot.versions.server, ...snapshot.host!.worker };
     };
-    expect(versions()).toEqual({ server: VERSION, version: "0.4.0", match: false, supported: true });
+    // Since 009 increment B the same block says how the worker stands to the server and whether it can be updated from here:
+    // one that does not say how it is installed is too old for that, and nothing is in progress.
+    expect(versions()).toEqual({
+      server: VERSION,
+      version: "0.4.0",
+      match: false,
+      supported: true,
+      relation: "behind",
+      selfUpdate: expect.objectContaining({ able: false, reason: "worker_too_old" }),
+      install: null,
+      update: null,
+    });
     await h.worker("/poll", { workerVersion: VERSION }, token);
     expect(versions()).toMatchObject({ version: VERSION, match: true, supported: true });
     await h.worker("/poll", { workerVersion: "0.3.0" }, token);

@@ -36,6 +36,11 @@ export interface PoolStatusInput {
   needsAction: string | null;
   /** Why nothing is being started although the host is in contact: it has not said what it has. */
   reconciling?: string | null;
+  /**
+   * The host is held for an update of its worker: what to say of it. Not the operator's Drain, and not runners
+   * that are "starting": nothing is started here until the update is over, and what was asked for is kept.
+   */
+  updating?: { phase: "draining" | "restarting"; targetVersion: string } | null;
   /** When an out-of-contact Mac's idle runners are, or were, withdrawn from GitHub. */
   withdrawal?: { at: number; done: boolean } | null;
   now: number;
@@ -66,6 +71,18 @@ export function poolStatus(pool: PoolStatusInput): { status: PoolStatus; sentenc
     return { status: "stopped", sentence: "Not started." };
   }
   if (pool.needsAction !== null) return { status: "needs_action", sentence: `Needs action — ${pool.needsAction}` };
+  if (pool.updating) {
+    const { phase, targetVersion } = pool.updating;
+    const kept = `Your target of ${pool.target} is kept and is served again afterwards.`;
+    if (phase === "restarting") return { status: "updating", sentence: `Updating — this host's worker is restarting on ${targetVersion}, and nothing is started here until it is back. ${kept}` };
+    const left =
+      pool.actual.busy > 0
+        ? `waiting for ${pool.actual.busy} ${pool.actual.busy === 1 ? "job" : "jobs"} to finish`
+        : pool.occupied > 0
+          ? `withdrawing ${pool.occupied} ${pool.occupied === 1 ? "runner" : "runners"} without a job`
+          : "no runner is left here";
+    return { status: "updating", sentence: `Draining for an update of this host's worker to ${targetVersion} — ${left}. Nothing new is started here until the update is over. ${kept}` };
+  }
   if (pool.nextLaunchAt !== null && pool.now < pool.nextLaunchAt) {
     return {
       status: "failing",

@@ -31,7 +31,7 @@ import { WAKE_EVERY_MS } from "../shared/recovery";
 import { evaluateEngine, type Facts } from "../shared/verification";
 import { offeringKey, parseOffering, type OfferingArch } from "../shared/offerings";
 import { isolationSentences, type Isolation } from "../shared/isolation";
-import { DEFAULT_RUNNER_LIMITS, type RunnerLimits } from "../shared/resources";
+import { DEFAULT_RUNNER_LIMITS, withCpuHints, type RunnerLimits } from "../shared/resources";
 import { createBackoff } from "./backoff";
 import { WorkerApiError, type WorkerClient } from "./client";
 import { createDocker } from "./docker";
@@ -44,7 +44,7 @@ import type { Instance, LaunchMethod, Measurement, MethodFactory, Offered, Place
 import { DEFAULT_METHODS } from "./methods";
 import type { StoredResources } from "./resources";
 import { engineNote, type ActivitySampler } from "./activity";
-import { createSecrets } from "./secrets";
+import { createSecrets, type Secrets } from "./secrets";
 import { createWakeDetector, systemClocks, type WakeClocks } from "./wake";
 
 export interface LoopDeps {
@@ -63,13 +63,20 @@ export interface LoopDeps {
   signal: AbortSignal;
   /** Delay between retries and while waiting for the container to appear. */
   delayMs?: number;
-  /** `running` counts the runners that are up here now, of every method; null when one of them cannot be listed. */
+  /** `running` counts the runners that are up here now, of every method, and what a method holds that is no runner (a test guest); null when one of them cannot be listed. */
   onContact?: (ok: boolean, message: string, running: () => Promise<number | null>) => void | Promise<void>;
   onReconciled?: (cause: ReconcileCause) => void | Promise<void>;
   /** Whether runners here can reach each other, each time it has been measured. */
   onIsolation?: (isolation: Isolation) => void | Promise<void>;
   /** How this worker is installed, told to the server at each contact (009). */
   install?: InstallReport;
+  /**
+   * A poll answered with `update` (009 increment B): handed on as it came, with a way to ask how many runners this
+   * machine holds or is starting now. Absent: this worker acts on no such instruction, and says so by not claiming to.
+   */
+  /** The launch secrets of this process, when something beside the loop speaks too (an update the server asked for): one choke point for both. */
+  secrets?: Secrets;
+  onUpdate?: (command: unknown, held: () => Promise<number | null>) => void | Promise<void>;
   /** A runner image this worker verified for use, by id: what removal of the host later takes away. */
   onImage?: (imageId: string) => void | Promise<void>;
   /** The machine owner's limit, read before every poll and every start. */
@@ -159,7 +166,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
    * Every launch secret in hand. Nothing a method says, throws or returns reaches the log, the journal or the
    * server except through here: the log and the client below are the only ways out, and both clear it.
    */
-  const secrets = createSecrets();
+  const secrets = deps.secrets ?? createSecrets();
   const log = (line: string) => deps.log(secrets.scrub(line));
   const client: typeof deps.client = {
     ...deps.client,
@@ -315,7 +322,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const current = await readResources();
     if (current.problem && current.problem !== resourcesProblem) log(`Warning: ${current.problem}`);
     resourcesProblem = current.problem;
-    return current.problem ? {} : { perRunner: current.limits };
+    return current.problem ? {} : { perRunner: withCpuHints(current.limits) };
   }
 
   /**
@@ -503,6 +510,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       claimed = await client.claim(start.id, { sessionId: deps.sessionId, launchId: start.launchId, verification: facts });
     } catch (error) {
       say(`Claim refused: ${message(error)}`);
+      // What was made ready for a claim that was refused has no job and never will: where it would outlive this
+      // process it is taken down now, so that it does not hold one of the machine's places until someone looks.
+      if (method.ready && method.outlives && placed !== null) self.released = (await removeContainers(start.id, method)).removed;
       return;
     }
     const { jitConfig } = claimed;
@@ -572,6 +582,12 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
 
     const finished = await running;
+    if (finished.left && !self.stopRequested) {
+      // The worker is stopping and this runner goes on without it: nothing has ended, so nothing is said or removed.
+      // (One that was asked to stop is not left: it is reported and removed below, as a container is.)
+      say("Left running: the worker is stopping, and its next start finds this runner again.");
+      return;
+    }
     self.containerRunning = false;
     if (!containerId && finished.neverStarted !== null && !self.stopRequested) {
       const reason = secrets.scrub(finished.neverStarted);
@@ -580,7 +596,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     } else {
       // A container too short-lived to be seen did still start.
       if (!containerId) await report(start.id, { type: "container_started", containerId: start.name });
-      say(`Runner exited with code ${finished.exitCode}.`);
+      say(finished.exitCode === null ? "Runner ended." : `Runner exited with code ${finished.exitCode}.`);
       await report(start.id, { type: "container_exited", exitCode: finished.exitCode }, self.keptExit);
     }
     await cleanUp(start.id, start.name, self);
@@ -660,6 +676,10 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         // that restarts ends every wait. Ask until it says which it is.
         const listed = await method.list(runnerId);
         if (listed !== null && !listed.some((c) => c.state === "running")) break;
+        if (signal.aborted && !self.stopRequested && method.outlives) {
+          log(`${runnerId}: Left running: the worker is stopping, and its next start finds this runner again.`);
+          return;
+        }
         if (self.stopRequested || signal.aborted) {
           // Ctrl-C in a terminal ends the wait too. The runner is still removed and reported first.
           if ((await removeContainers(runnerId)).removed) {
@@ -884,6 +904,9 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       const verification = measurement.facts;
       lastImages.set(method, { ref: imageRef, id: verification.image.id, at: now(), offering });
       await method.checked?.(imageRef, measurement);
+      // A method may ask that what its check just measured is said with its offering at the next report, not when
+      // the engine is next due. No other method's messages change by it.
+      if (method.reportsAfterCheck && verification.measured !== undefined) engineMeasuredAt = null;
       if (isolation) {
         if (isolation.result !== isolationSaid) log(`${isolationSentences(machine)[isolation.result]} (${isolation.observed})`);
         isolationSaid = isolation.result;
@@ -1027,6 +1050,39 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return ids.size;
   }
 
+  /**
+   * What a method holds that is no runner (a test guest under way): counted like a runner wherever the worker
+   * would end or be replaced. Null when one of them cannot tell.
+   */
+  async function othersNow(): Promise<number | null> {
+    let count = 0;
+    for (const method of methods) {
+      const others = method.others ? await method.others() : 0;
+      if (others === null) return null;
+      count += others;
+    }
+    return count;
+  }
+
+  /** As `runningNow`, with what is no runner and must not be cut short either: what a restart of this worker waits for. */
+  async function occupiedNow(): Promise<number | null> {
+    const up = await runningNow();
+    const others = up === null ? null : await othersNow();
+    return up === null || others === null ? null : up + others;
+  }
+
+  /**
+   * As `runningNow`, and counting a runner that is being started and has not ended, and whatever a method holds
+   * that is no runner (a test guest): none of these may be lost to an update.
+   */
+  async function heldNow(): Promise<number | null> {
+    const up = await runningNow();
+    if (up === null) return null;
+    const others = await othersNow();
+    if (others === null) return null;
+    return Math.max(up, [...launches.values()].filter((launch) => !launch.released).length) + others;
+  }
+
   /** At most every 30 seconds; observations only, the server decides. */
   async function engine(): Promise<EngineReport | undefined> {
     const at = now();
@@ -1072,7 +1128,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
   /** Contact is gone, or the credential is: the only two ways a request here matters. */
   async function failed(error: unknown): Promise<void> {
-    await deps.onContact?.(false, message(error), runningNow);
+    await deps.onContact?.(false, message(error), occupiedNow);
     if (error instanceof WorkerApiError && error.status === 401) {
       await stopAll();
       throw new CredentialRefused(machine);
@@ -1146,7 +1202,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       // The server has them: they are not sent again.
       if (activity) deps.activity?.accepted(activity);
       if (contact === false) log("Back in contact.");
-      await deps.onContact?.(true, "connected", runningNow);
+      await deps.onContact?.(true, "connected", occupiedNow);
       contact = true;
       backoff.reset();
       const outage = lostAt === null ? 0 : now() - lostAt;
@@ -1182,6 +1238,11 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         case "cleanup":
           if (RUNNER_ID_PATTERN.test(command.runnerId)) await cleanUpAfter(command.runnerId);
           break;
+        case "update":
+          // Never while a runner would be lost: the handler asks, and switches only when the answer is none.
+          await deps.onUpdate?.(command, heldNow);
+          await sleep(Math.min(delayMs, 250), AbortSignal.any([signal, interrupt.signal]));
+          break;
         case "none":
         default:
           await flush(true);
@@ -1193,8 +1254,13 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
 
     if (launches.size > 0) {
-      log("Stopping: removing the active runner containers first.");
-      await stopAll();
+      // A runner that goes on without the worker (its method `outlives`) is left to the next start; the rest end with this process.
+      const remaining = [...launches.values()];
+      // (One that was asked to stop is not left either: its launch reports and removes it itself, above.)
+      const leaves = (current: Launch) => current.method.outlives === true && current.containerRunning;
+      if (remaining.some((current) => !leaves(current))) log("Stopping: removing the active runner containers first.");
+      for (const current of remaining) if (!leaves(current)) await stop(current);
+      await Promise.all(remaining.map((current) => current.done));
     }
   } finally {
     clearInterval(watchingSleep);

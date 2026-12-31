@@ -631,11 +631,63 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
       disk_source TEXT
     )`,
   ],
-  // 11 and 12: kept free for two features built beside this one and not merged yet (the worker's own update is 11).
-  // Each puts its statements here when it lands; until then they do nothing, and the numbers after them stay where they are.
-  [],
-  [],
-  // 13: runner scale sets (011, slice B1). New tables and new columns with defaults only: no existing row is rewritten,
+  // 11: updates of a host's worker asked for in the dashboard (009 increment B). Additive: no row is changed, and no
+  // host is held, started or stopped by it.
+  [
+    // What the worker last said of how it is installed. Null: it never said (a worker older than 0.8.0).
+    `ALTER TABLE hosts ADD COLUMN install TEXT`,
+    `ALTER TABLE hosts ADD COLUMN install_at INTEGER`,
+    `CREATE TABLE update_runs (
+      id TEXT PRIMARY KEY,
+      target_version TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('running','done','stopped','cancelled')),
+      stopped_host_id TEXT,
+      requested_by TEXT NOT NULL,
+      requested_at INTEGER NOT NULL,
+      finished_at INTEGER
+    )`,
+    `CREATE UNIQUE INDEX update_runs_one_running ON update_runs (state) WHERE state = 'running'`,
+    // One row per update asked of one host: who asked, for which version, and how it ended. Never deleted.
+    `CREATE TABLE host_updates (
+      id TEXT PRIMARY KEY,
+      host_id TEXT NOT NULL REFERENCES hosts(id),
+      run_id TEXT REFERENCES update_runs(id),
+      position INTEGER,
+      from_version TEXT NOT NULL,
+      target_version TEXT NOT NULL,
+      sha256 TEXT,
+      asset TEXT,
+      downgrade INTEGER NOT NULL DEFAULT 0,
+      hold INTEGER NOT NULL DEFAULT 0,
+      state TEXT NOT NULL CHECK (state IN ('queued','requested','preparing','waiting','applying','not_returned','done','failed','rolled_back','cancelled','skipped')),
+      phase TEXT,
+      cancel_requested_at INTEGER,
+      code TEXT,
+      detail TEXT,
+      requested_by TEXT NOT NULL,
+      requested_at INTEGER NOT NULL,
+      state_at INTEGER NOT NULL,
+      finished_at INTEGER,
+      dismissed_at INTEGER,
+      -- Who started it: an operator in the dashboard, or the host's own update --drain (issue #119).
+      origin TEXT NOT NULL DEFAULT 'dashboard' CHECK (origin IN ('dashboard','host')),
+      -- The drain for the update, kept here and never in the capacity table: when it began, when the host was seen to have what
+      -- it had before (or to want nothing), and who said to go on without waiting for that.
+      drain_at INTEGER,
+      restored_at INTEGER,
+      released_by TEXT,
+      -- The worker process (its session) that was last told to prepare: one that started again since has lost what it
+      -- staged and is told again. And how often the host was told again because it answered that nothing was prepared.
+      session TEXT,
+      prepare_again INTEGER NOT NULL DEFAULT 0
+    )`,
+    `CREATE INDEX host_updates_by_host ON host_updates (host_id, requested_at)`,
+    `CREATE UNIQUE INDEX host_updates_one_in_flight ON host_updates (host_id)
+       WHERE state IN ('requested','preparing','waiting','applying','not_returned')`,
+    // Never two hosts drained for an update at once: one row at a time holds the turn, from the drain until it is restored.
+    `CREATE UNIQUE INDEX host_updates_one_draining ON host_updates ((1)) WHERE drain_at IS NOT NULL AND restored_at IS NULL`,
+  ],
+  // 12: runner scale sets (011, slice B1). New tables and new columns with defaults only: no existing row is rewritten,
   // every target is served as before (`mode = 'registration'`) and no runner belongs to a scale set.
   [
     `ALTER TABLE targets ADD COLUMN mode TEXT NOT NULL DEFAULT 'registration' CHECK (mode IN ('registration','beside','scale_set'))`,

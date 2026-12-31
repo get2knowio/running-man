@@ -1,4 +1,5 @@
 /** The dashboard snapshot (data-model.md). Types only; contains no secrets. */
+import type { CannotUpdate, UpdatePhase, UpdateState } from "./update";
 import type { Isolation } from "./isolation";
 import type { EngineView } from "./separation";
 import type { RunnerLimits } from "./resources";
@@ -98,7 +99,9 @@ export type RetireReason =
   | "target_not_serving"
   | "target_maximum"
   /** A scale set's runner that no assigned job is left for (011). */
-  | "no_job_assigned";
+  | "no_job_assigned"
+  /** Its host is held for an update of its worker (009 increment B): withdrawn while idle, never while it has a job. */
+  | "host_updating";
 export type RunnerOutcome = "finished_after_job" | "retired" | "stopped" | "failed";
 export type JobResult =
   | { known: false }
@@ -111,6 +114,8 @@ export type PoolStatus =
   | "drained"
   | "stopped"
   | "needs_action"
+  // Drained for an update of the host's worker, or held while it restarts: the server's doing, for the update only.
+  | "updating"
   | "failing"
   | "busy"
   | "starting"
@@ -146,6 +151,11 @@ export interface ContactEpisode {
 }
 
 export type HoldKind = "image" | "architecture" | "permission" | "too_many_failures";
+/** The host is held for an update of its worker: drained before the switch, or held while it restarts. Never the operator's doing. */
+export interface UpdateHoldView {
+  phase: "draining" | "restarting";
+  targetVersion: string;
+}
 
 export interface Unrecognised {
   containers: Array<{ runnerId: string; containerId: string; command: string }>;
@@ -214,6 +224,8 @@ export interface CapacityView {
     since?: number;
     action?: string;
     link?: string;
+    /** Set when this is the hold for an update of the host's worker: a kind of its own, with nothing for the operator to retry. */
+    update?: UpdateHoldView;
   } | null;
   desired: { enabled: boolean; target: number; changedAt: number; changedBy: string };
   confirmed: {
@@ -253,6 +265,12 @@ export interface OfferingView {
    * Absent for a container offering, which is what tells the two apart.
    */
   engine?: EngineView;
+  /**
+   * A kind whose runner is a virtual machine of another system made for one job (005, macOS guests): what holds
+   * it, in the same shape as an engine kind's hold, and what the host measured of it as a few plain lines —
+   * no path and no name of the owner's.
+   */
+  guest?: { hold: EngineView["hold"]; lines: string[] };
 }
 
 /** One extra label of a host, with the other hosts that carry it. */
@@ -264,6 +282,101 @@ export interface SharedLabelView {
   architectures: string[];
   /** More than one architecture: GitHub gives a job that names only this label to an idle runner of either. */
   mixedArchitectures: boolean;
+}
+
+/** One update of a host's worker asked for in the dashboard (009 increment B). */
+export interface HostUpdateView {
+  id: string;
+  fromVersion: string;
+  targetVersion: string;
+  /** Who asked. */
+  requestedBy: string;
+  requestedAt: number;
+  state: Exclude<UpdateState, "queued" | "skipped">;
+  /** What the worker last said it was doing, where it said. */
+  phase: UpdatePhase | null;
+  /** When the state last changed. */
+  since: number;
+  code: string | null;
+  /** The sentence for how it ended, where it did not end well. */
+  message: string | null;
+  /** What to look at on the machine: for a host that did not come back. */
+  advice: string | null;
+  /** Asked to drain the host for it: once it is staged and it is this host's turn, nothing new starts and idle runners are withdrawn. */
+  hold: boolean;
+  /** Started in the dashboard, or by the host's own `update --drain`. */
+  origin: "dashboard" | "host";
+  /** The host is drained for this update now, and since when: not the operator's Drain, which is untouched. */
+  draining: { since: number } | null;
+  /** Staged, and waiting for another host's update to be over before this host is drained: never two at once. */
+  turn: { hostId: string; name: string; restoring: boolean } | null;
+  /** It ended, the host is released, and it is waited for until it has a runner again (the next host is not drained before). */
+  restoring: boolean;
+  /** The host went out of contact while its update waited: since when, and when the update is cancelled if it stays away. */
+  contactLost: { since: number; cancelAt: number } | null;
+  /**
+   * Why it is not being switched although it is this host's turn and the host is in contact: what is waited for, in
+   * the server's words (jobs, what the host cannot list, a worker that is not ready). Null when nothing stands in the way.
+   */
+  notYet: string | null;
+  /** It has to fetch and verify the version once more (its worker started again, or had nothing prepared): the drain is kept meanwhile. */
+  again: boolean;
+  /** The phrase for the home page's "needs a look", only where a person is needed: it failed, it has waited long, contact was lost. */
+  look: string | null;
+  /** Runners of this host that have not ended: what the update waits for. */
+  runners: number;
+  /** Those of them that have a job. */
+  waitingFor: Array<{ runnerName: string; jobUrl: string | null }>;
+  /** By when the new worker is expected back; null unless it was told to switch. */
+  returnBy: number | null;
+  canCancel: boolean;
+  canHold: boolean;
+  canDismiss: boolean;
+  /** An operator may say not to wait for this host's runners before the next host is drained. */
+  canGoOn: boolean;
+  /** Part of an update of all hosts. */
+  runId: string | null;
+}
+
+export interface WorkerView {
+  version: string;
+  match: boolean;
+  supported: boolean;
+  /** The worker's version against the server's. `unknown`: it is not MAJOR.MINOR.PATCH. */
+  relation: "behind" | "same" | "ahead" | "unknown";
+  /** Whether this host can be updated from here, and if not, why and the one line to run on the machine. */
+  selfUpdate: { able: true } | { able: false; reason: CannotUpdate; message: string; byHand: string | null };
+  /** How the worker says it is installed; null when it does not say (older than 0.8.0). */
+  install: { layout: "managed" | "manual"; service: "managed" | "manual" | "none" } | null;
+  update: HostUpdateView | null;
+}
+
+/** An update of every host that is behind, one at a time (009 increment B). */
+export interface UpdateRunView {
+  id: string;
+  targetVersion: string;
+  state: "running" | "done" | "stopped" | "cancelled";
+  requestedBy: string;
+  requestedAt: number;
+  finishedAt: number | null;
+  /**
+   * The host the run is at now: never null while the run is running. `restoring`: its update has ended and it is
+   * waited for until it has a runner again (`canGoOn`: an operator may end that wait). `waitsFor`: what the run
+   * waits for there, in the server's words.
+   */
+  current: { hostId: string; name: string; restoring: boolean; waitsFor: string; canGoOn: boolean } | null;
+  done: Array<{ hostId: string; name: string }>;
+  pending: Array<{ hostId: string; name: string }>;
+  skipped: Array<{ hostId: string; name: string; reason: string; message: string }>;
+  /** The host whose update stopped the run, and why. */
+  stoppedBy: { hostId: string; name: string; message: string } | null;
+}
+
+/** What "update all" would do, before it is asked for. */
+export interface UpdatePlan {
+  targetVersion: string;
+  order: Array<{ hostId: string; name: string; fromVersion: string; busy: number }>;
+  skipped: Array<{ hostId: string; name: string; reason: string; message: string; byHand: string | null }>;
 }
 
 export interface HostView {
@@ -293,7 +406,7 @@ export interface HostView {
   /** What happened to this host, and what on it is not ours. */
   recovery: { contactEpisodes: ContactEpisode[]; unrecognised: Unrecognised };
   /** Its worker, against this server. */
-  worker: { version: string; match: boolean; supported: boolean };
+  worker: WorkerView;
   /** The machine's own name, as its worker reported it. */
   displayName: string;
   model: string;
@@ -356,7 +469,8 @@ export interface Snapshot {
   heartbeat: HeartbeatView;
   repo: { id: number; fullName: string } | null;
   /** `defaultDeploymentLabel` is only what is offered for the first host; each host has its own label. */
-  settings: { runnerImage: string; defaultDeploymentLabel: string };
+  /** `defaultRunnerImage`: what `runnerImage` is while the operator has named none (this release's runner image). */
+  settings: { runnerImage: string; defaultRunnerImage: string; defaultDeploymentLabel: string };
   /** Every host that is not revoked, in the order they were paired. Empty: nothing has registered. */
   hosts: HostView[];
   /** Totals only. Nothing is decided from them. */
@@ -369,6 +483,8 @@ export interface Snapshot {
   /** Repositories that stopped being served by themselves in the last week. */
   notServed: NotServedView[];
   versions: { server: string };
+  /** The update of all hosts that is running, or the last one until another begins; null when there was none. */
+  updateRun: UpdateRunView | null;
   lastRevocation: RevocationView | null;
   /** Runner scale sets (011). Absent unless `SCALE_SETS` is on. Experimental: not validated live. */
   scaleSets?: ScaleSetView[];
@@ -395,6 +511,12 @@ export interface ScaleSetView {
   mode: TargetModeView;
   state: "removing" | "not_listening" | "held" | "unreachable" | "taking_over" | "connecting" | "no_host" | "paused" | "listening";
   sentence: string;
+  /**
+   * With `no_host`, the cause where it is one that ends by itself or by one action: `updating` (the host that offers
+   * the kind is drained for an update of its worker, or restarting on it) or `held` (the kind is held on its host).
+   * Null otherwise, and with every other state.
+   */
+  noHostBecause: "updating" | "held" | null;
   action: string | null;
   holdCode: string | null;
   /** Always true in this release: built against a stand-in, not validated live. */

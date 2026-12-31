@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import type { ScaleSetView, Snapshot, TargetView } from '../../../shared/snapshot'
+import { kindOf } from '../../../shared/offerings'
+import { noHostText } from './scaleSetText'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
 import { formatTime } from './format'
@@ -36,11 +38,19 @@ const MODE: Record<NonNullable<TargetView['mode']>, string> = {
 
 const WAITING: Record<string, string> = {
   no_free_slot: 'no slot of its kind is free',
-  no_host: 'no host of its kind is in contact',
+  no_host: 'no host of its kind can start a runner now',
   held: 'the scale set is held',
   paused: 'the organization is paused',
   account_max: 'the organization is at its maximum',
   turn: 'the free slot is offered to another scale set first',
+}
+
+/** Why a job given to the scale set has no runner. "No host" is said with its cause where the server names one. */
+function waitingText(set: ScaleSetView): string {
+  const because = set.jobs.waitingBecause ?? ''
+  if (because === 'no_host' && set.noHostBecause === 'updating') return 'the host of its kind is draining for an update of its worker, or restarting on it'
+  if (because === 'no_host' && set.noHostBecause === 'held') return 'its kind is held on the host that offers it'
+  return WAITING[because] ?? because.replaceAll('_', ' ')
 }
 
 const OFFER_TONE: Record<string, string> = {
@@ -133,7 +143,7 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
         </span>
         <span className="target-cell" title="When GitHub last sent a message about a job">{set.session.lastMessageAt === null ? 'no message yet' : formatTime(set.session.lastMessageAt)}</span>
         {/* While it listens, the state says how it stands to the free slots: on offer, waiting its turn, or a job assigned and waiting. */}
-        <span><span className={`status ${offerLine ? OFFER_TONE[set.offer.state ?? ''] ?? 'status-muted' : TONE[set.state] ?? 'status-danger'}`} title={offerLine ? `Listening: ${OFFER_MEANS[set.offer.state ?? ''] ?? ''}` : undefined}>{offerLine ?? LABEL[set.state]}</span></span>
+        <span><span className={`status ${offerLine ? OFFER_TONE[set.offer.state ?? ''] ?? 'status-muted' : TONE[set.state] ?? 'status-danger'}`} title={offerLine ? `Listening: ${OFFER_MEANS[set.offer.state ?? ''] ?? ''}` : undefined}>{offerLine ?? (set.state === 'no_host' ? noHostText(set) : LABEL[set.state])}</span></span>
         <span className={`host-attention ${attention ? 'host-attention-danger' : ''}`}>
           {late.lastOffer > 0 ? 'job stuck' : late.count > 0 ? `${late.count} without a runner` : attention ? 'needs a look' : set.jobs.waiting > 0 ? `${set.jobs.waiting} waiting` : ''}
         </span>
@@ -142,7 +152,7 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
         {error && <p className="message message-error message-flush" role="alert">{error}</p>}
         {late.line && (
           <p className={`message ${late.lastOffer > 0 ? 'message-error' : 'message-warning'} message-flush`} role="alert">
-            {late.line}{set.jobs.waitingBecause ? ` Why no runner: ${WAITING[set.jobs.waitingBecause] ?? set.jobs.waitingBecause.replaceAll('_', ' ')}.` : ''}
+            {late.line}{set.jobs.waitingBecause ? ` Why no runner: ${waitingText(set)}.` : ''}
           </p>
         )}
         <p className={attention && !late.line ? 'message message-warning message-flush' : undefined} role={attention && !late.line ? 'alert' : undefined}>
@@ -159,7 +169,7 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
             <dt>Jobs here</dt>
             <dd>
               {set.jobs.running} running, {set.jobs.waiting} waiting for a runner
-              {set.jobs.waiting > 0 && set.jobs.waitingBecause ? ` (${WAITING[set.jobs.waitingBecause] ?? set.jobs.waitingBecause.replaceAll('_', ' ')})` : ''}
+              {set.jobs.waiting > 0 && set.jobs.waitingBecause ? ` (${waitingText(set)})` : ''}
               {set.jobs.waiting > 0 && set.jobs.oldestWaitingAt !== null ? `, the oldest since ${formatTime(set.jobs.oldestWaitingAt)}` : ''}
               {set.jobs.takenBack > 0 ? `, taken back by GitHub and given again ${set.jobs.takenBack === 1 ? 'once' : `${set.jobs.takenBack} times`}` : ''}
             </dd>
@@ -291,7 +301,8 @@ export default function ScaleSetList({ request = apiFetch }: { request?: typeof 
   const sets = snapshot.scaleSets
   const has = new Set(sets.map((set) => set.targetId))
   const eligible = (snapshot.targets ?? []).filter((target) => target.kind === 'organization' && target.group !== null && target.state !== 'removing' && !has.has(target.id))
-  const kinds = [...new Set(snapshot.hosts.flatMap((host) => host.offerings.filter((offering) => offering.known && offering.withdrawnAt === null).map((offering) => offering.offering)))].sort()
+  // Only a container of the host's engine: the server refuses a scale set for a macOS guest or a sandboxed runner in this release.
+  const kinds = [...new Set(snapshot.hosts.flatMap((host) => host.offerings.filter((offering) => offering.known && offering.withdrawnAt === null && kindOf(offering.offering) === 'container').map((offering) => offering.offering)))].sort()
 
   return (
     <section className="stack" aria-labelledby="scale-sets-title">

@@ -49,3 +49,27 @@ jobs:
 
       - name: Build worker
         run: bun run build:worker
+
+  # The runner image is built as the release builds it, for this machine's architecture only, and run as a
+  # hardened runner is. Nothing is pushed. The release builds and tests linux/arm64 as well.
+  runner-image:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the runner image
+        run: docker build --tag running-man-runner:ci runner-image
+
+      - name: Run it as a hardened runner is run
+        run: runner-image/test.sh running-man-runner:ci linux/amd64
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # The worker's own measurements of the image, unchanged: its platform, the runner program's header, no emulation.
+      - name: The worker verifies it
+        run: bun worker/main.ts check --image running-man-runner:ci

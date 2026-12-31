@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import HostList from './HostList'
 import { apiFetch } from '../api/client'
-import { capacityView, hostView, linuxHost, snapshot } from '../test/fixtures'
+import { capacityView, hostView, linuxHost, snapshot, workerView } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import type { Snapshot } from '../../../shared/snapshot'
 
@@ -99,7 +99,7 @@ describe('a host as one row', () => {
   })
 
   it('a host whose worker is too old to say what system it runs on has the short facts in its row, whole, and the explanation inside', () => {
-    show(snapshot({ hosts: [hostView({ os: null, worker: { version: '0.5.0', match: false, supported: true } }), linuxHost()] }))
+    show(snapshot({ hosts: [hostView({ os: null, worker: workerView({ version: '0.5.0', match: false, supported: true, relation: 'behind' }) }), linuxHost()] }))
     expect(row('Build Mac').querySelector('.host-kind')!.textContent).toBe('Runs Linux ARM64 Docker · on macOS · paired')
     expect(row('Build Mac')).not.toHaveTextContent('too old to say')
     expect(details('Build Mac').querySelector('.host-body')).toHaveTextContent('Shown as macOS (its worker is too old to say): a worker older than 0.6.0 ran only on macOS and does not report the system it runs on.')
@@ -128,7 +128,7 @@ describe('a host as one row', () => {
     show(snapshot({
       hosts: [
         hostView({
-          worker: { version: '0.3.0', match: false, supported: false },
+          worker: workerView({ version: '0.3.0', match: false, supported: false, relation: 'behind' }),
           capacity: capacityView({ status: 'needs_action', hold: { kind: 'image', code: 'image_not_arm64', reason: 'The image is not ARM64.', action: 'Choose an ARM64 image.', detail: 'linux/amd64' } }),
         }),
         linuxHost(),

@@ -35,8 +35,9 @@ import { isSettled, launchGate } from "./reconcile";
 import { AppError, securityEvent, type Core } from "./context";
 import { cancelUnlaunched, endRunner, placeOf, repoName, requestCleanup, retireRegistration, yieldToJob } from "./lifecycle";
 import { errorMessage } from "./log";
-import { effectiveOf, hostArch, hostMaximum, isLaunchable, offeringState, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
+import { effectiveOf, hostArch, hostMaximum, isLaunchable, makesRoomForTest, offeringState, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { launchRunner } from "./start";
+import { updateHold } from "./update";
 import { placeDeferred } from "./listing";
 
 import { allocate, HYSTERESIS_MS, type Allocation, type StandingRunner } from "../../shared/allocation";
@@ -473,22 +474,25 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
   const untrusted = single ? core.access.refusal() !== null : accessOk === false;
   const active = single ? [] : listActiveRunners(core.db);
 
+  // Held for an update of its worker: emptied as a drained host is, without the operator's desired state being written.
+  const updating = updateHold(core, host.id) !== null;
   for (const state of states) {
     const { key, capacity } = state;
     const launchable = isLaunchable(state);
+    const gate = launchGate(core, current, key);
     const planInput = {
-      enabled: capacity.enabled && launchable,
+      enabled: capacity.enabled && launchable && !updating,
       // An offering the host no longer reports is emptied as a drained one is (FR-018).
-      drainRequested: capacity.drainRequestedAt !== null || !launchable,
+      drainRequested: capacity.drainRequestedAt !== null || !launchable || updating,
       target: capacity.target,
-      localMax: shares.get(key) ?? 0,
+      localMax: makesRoomForTest(state) ? 0 : (shares.get(key) ?? 0),
       hostInContact: inContact,
       // An engine that is away holds the offerings that are started with it, and no other.
       engineOk: usesEngine(key) ? engineOk : null,
       accessOk,
       nextLaunchAt: capacity.nextLaunchAt,
       now: core.clock.now(),
-      gateClosed: launchGate(core, current, key) !== null,
+      gateClosed: gate !== null,
       held: capacity.holdKind !== null,
       retryOnce: capacity.retryOf !== null,
       runners: listSlotRunners(core.db, host.id, key).map((runner) => toPlanRunner(core, runner)),
@@ -560,13 +564,29 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
     // What the standing runners left free, for scale sets to be offered: counted here, where the pool is decided.
     if (core.scaleSetPort) {
       const slots = listSlotRunners(core.db, host.id, key);
+      // The first cause that applies. An update's drain is said as that and not as the operator's Drain; a hold of
+      // the kind (on the offering, or one its own measurements name) before what merely is not ready yet.
+      const why = !inContact
+        ? ("out_of_contact" as const)
+        : updating
+          ? ("updating" as const)
+          : planInput.held || gate === "offering_held"
+            ? ("held" as const)
+            : makesRoomForTest(state)
+              ? ("testing" as const)
+              : !planInput.enabled || planInput.drainRequested
+                ? ("drained" as const)
+                : planInput.gateClosed || planInput.engineOk === false
+                  ? ("not_ready" as const)
+                  : null;
       core.scaleSets.room.set(`${host.id}/${key}`, {
         hostId: host.id,
         offering: key,
         free: single || plan.retire.length ? 0 : Math.max(0, plan.launch - (shared?.add.length ?? 0)),
         busy: slots.filter((runner) => runner.state === "busy").length,
         occupied: slots.length,
-        available: planInput.enabled && !planInput.drainRequested && inContact && planInput.engineOk !== false && !planInput.gateClosed && !planInput.held,
+        available: why === null,
+        why,
         at: core.clock.now(),
       });
     }
@@ -575,6 +595,7 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
     const reasonFor = (runner: Runner): RetireReason => {
       if (draining) return "drain";
       if (!launchable) return "offering_withdrawn";
+      if (updating) return "host_updating";
       if (untrusted) return "repository_untrusted";
       if (repoName(core, runner) !== runner.repoFullName) return "repository_renamed";
       return isLimitActor(capacity.updatedBy) ? "local_limit" : "capacity_reduced";
@@ -590,7 +611,7 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
       const now = offeringState(core.db, host.id, key);
       if (!now) break;
       const changed =
-        now.capacity.enabled !== capacity.enabled || now.capacity.target !== capacity.target || isLaunchable(now) !== launchable;
+        now.capacity.enabled !== capacity.enabled || now.capacity.target !== capacity.target || isLaunchable(now) !== launchable || (updateHold(core, host.id) !== null) !== updating;
       // What the operator asks for does not make an untrusted repository one to serve.
       // With several targets, or a primary repository inside its organization's group (0.8.2), "untrusted" is that no
       // target may be served, which `core.access` does not tell: it answers for the primary repository alone.

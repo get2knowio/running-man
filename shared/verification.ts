@@ -6,6 +6,7 @@
  */
 import type { OfferingArch } from "./offerings";
 import { engineHoldText } from "./reasons";
+import { isPullRefused, PULL_REFUSED_FIX } from "./runner-image";
 import { holdOf, MAX_MEASURED_KEYS } from "./separation";
 
 export const RUNNER_BINARY_PATH = "/home/runner/bin/Runner.Listener";
@@ -372,7 +373,10 @@ function checkImage({ image }: Facts, { arch, incomplete }: Context): Outcome {
   const wanted = `linux/${SPELLINGS[arch].image}`;
   if (image.present === false && image.pullError !== null) {
     const observed = `no ${wanted} image for ${ref}: ${image.pullError}`;
-    const message = `No ${wanted} image is available for ${ref} (${image.pullError}).`;
+    // The registry saying no is not the image lacking a build: the fix is on the host or at the registry.
+    const message = isPullRefused(image.pullError)
+      ? `This host could not pull ${ref} (${image.pullError}). ${PULL_REFUSED_FIX}`
+      : `No ${wanted} image is available for ${ref} (${image.pullError}).`;
     return arch === "arm64" ? fail("image_missing_arm64", observed, message) : fail("image_missing_native", observed, message, wanted);
   }
   if (image.present !== true) return incomplete("image", `${ref}: not inspected`);

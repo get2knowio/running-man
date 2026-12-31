@@ -4,6 +4,7 @@
  * here that changes anything changes the worker's own files. No command here, and nothing else in the worker,
  * changes a setting of Docker Sandboxes: where one holds the kind, the command to run is printed for its owner.
  */
+import type { OwnerKind } from "./kinds";
 import { realpath } from "fs/promises";
 import { isAbsolute, normalize } from "path";
 import { DEFAULT_SLOTS, MAX_SLOTS } from "../shared/capacity";
@@ -425,9 +426,14 @@ export async function engineCommand(io: Io, platform: Platform, positionals: str
   return null;
 }
 
-/** `limit --offering <kind> [<0-8> | --clear]`: the maximum of one kind of runner alone, stored beside the host's. */
-export async function limitOffering(io: Io, key: string, value: string | undefined, clear: boolean): Promise<number> {
+/**
+ * `limit --offering <kind> [<n> | --clear]`: the maximum of one kind of runner alone, stored beside the host's.
+ * A kind that may never have more than a number of its own at once (`kinds`: macOS guests, 2) is refused above it.
+ */
+export async function limitOffering(io: Io, key: string, value: string | undefined, clear: boolean, kinds: readonly OwnerKind[] = []): Promise<number> {
   const offering = key.toLowerCase();
+  const kind = kinds.find((candidate) => candidate.offering === offering);
+  const ceiling = kind?.ceiling ?? MAX_SLOTS;
   if (!parseOffering(offering)) {
     io.err("That is not a kind of runner (for example linux/arm64/sbx-sandbox). Nothing was changed.");
     return REFUSED;
@@ -435,16 +441,17 @@ export async function limitOffering(io: Io, key: string, value: string | undefin
   const current = await readLimit(io.home);
   if (value === undefined && !clear) {
     const own = current.offerings?.[offering];
-    io.out(own === undefined ? `${offering} has no maximum of its own on this host${offering === SBX_OFFERING ? ", so none is started (0)" : `: it may have what the host maximum (${current.maxRunners}) leaves it`}.` : `This host allows at most ${own} runner(s) of ${offering} at once.`);
+    io.out(own === undefined ? `${offering} has no maximum of its own on this host${offering === SBX_OFFERING || kind ? ", so none is started (0)" : `: it may have what the host maximum (${current.maxRunners}) leaves it`}.` : `This host allows at most ${Math.min(own, ceiling)} runner(s) of ${offering} at once.`);
     return OK;
   }
   if (clear) {
     await writeOfferingLimit(io.home, offering, null);
     io.out(`${offering} has no maximum of its own on this host any more.`);
+    for (const line of (await kind?.afterLimit(io, null)) ?? []) io.out(line);
     return OK;
   }
-  if (!/^[0-8]$/.test(value!)) {
-    io.err(`The maximum of a kind is a whole number from 0 to ${MAX_SLOTS}. Nothing was changed.`);
+  if (!/^[0-8]$/.test(value!) || Number(value) > ceiling) {
+    io.err(`The maximum of ${kind ? offering : "a kind"} is a whole number from 0 to ${ceiling}. Nothing was changed.`);
     return REFUSED;
   }
   const max = Number(value);
@@ -456,6 +463,7 @@ export async function limitOffering(io: Io, key: string, value: string | undefin
     if (stored.state === "set") io.out(reserve(stored.config, max));
     else io.out("Engine runners are not turned on on this host yet: `running-man-worker engine sbx enable`.");
   }
+  for (const line of (await kind?.afterLimit(io, max)) ?? []) io.out(line);
   return OK;
 }
 

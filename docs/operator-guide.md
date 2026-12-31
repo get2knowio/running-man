@@ -72,7 +72,12 @@ service: [Mac](./mac-worker.md#the-short-way-one-command-from-080),
 your password once and gives the worker a user of its own in the `docker` group;
 anyone who can use Docker on a machine can take control of it, so use the machine
 for runners only. To move a host to your server's version later:
-`running-man-worker update` on that machine.
+**Update** on the host in the dashboard ([Hosts](./hosts.md#update-a-hosts-worker-from-the-dashboard);
+from 0.12.0), or `running-man-worker update --drain` on that machine. Either way your server
+drains the host for the update and resumes it: idle runners are withdrawn, a job in progress
+finishes first and is never ended, and the host is then served exactly as you had it. Your own
+**Drain** and **Resume** are not used for it. **Cancel the update** on the host's card ends it and
+resumes at once, until the host has been told to switch.
 
 **Set what each runner is given.** A host paired by hand has no CPU or memory
 limit: a job sees every CPU of the engine, and a tool that sizes itself from the
@@ -82,11 +87,28 @@ CPU count starts that many workers. On the host:
 line above sets both from what the engine has. The host's card shows what is
 set under "Per runner".
 
+A CPU limit changes what a job may use (`nproc`, CPU affinity), not what the
+system says it has (`/proc/cpuinfo`, Python's `os.cpu_count()`,
+`psutil.cpu_count()`): those still count every CPU of the engine. So a runner
+with a CPU limit is also given the number as `PYTEST_XDIST_AUTO_NUM_WORKERS`,
+which `pytest -n auto` reads first. A workflow's own `env:` wins, and
+`running-man-worker resources --cpu-hints off` turns it off on a host. For any
+other tool, size from `nproc` in the workflow
+([jobs that count CPUs](./mac-worker.md#jobs-that-count-cpus)).
+
 **The runner's home directory.** GitHub's runner image leaves `/home/runner`
 writable by everyone, and some tools (jsii, for one) refuse a cache below such a
 directory. The worker closes it to group and others before the runner starts,
 with no added privilege; a job step can `chmod` it back
 ([details](./mac-worker.md#the-runners-home-directory)).
+
+**The runner image.** Runners are started from Running Man's
+[runner image](./runner-image.md) of the server's release: GitHub's runner
+image plus `python3-venv`, `zstd`, `build-essential` and `xz-utils`. It is not a copy of a GitHub-hosted
+runner. A job cannot install system packages while runners are hardened, so
+what your jobs need beyond it goes into an image of your own, built on top of
+it and named in **Settings → Runner image**
+([adding to it](./runner-image.md#adding-to-it)).
 
 Replacing a self-hosted runner you already have? Give the host the label your
 workflows already use — as its own label, or as an extra label that several
@@ -192,6 +214,68 @@ is active and stop the worker with Ctrl-C. After step 3, click **Start**.
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
+
+The next release, from 0.12.0: **one stored-data change (12)**, which adds four
+tables and nine columns for [runner scale sets](./scale-sets.md) (experimental,
+off unless `SCALE_SETS` is set) and changes no row. A database it has touched is
+not opened by an earlier server, so going back means restoring the copy of the
+data taken before the upgrade. **Server first**, workers whenever: nothing a
+host sends or is sent changes, and with the switch unset the server asks GitHub
+and stores exactly what 0.12.0 does.
+
+Coming to 0.12.0 from 0.11.1: **one stored-data change (11)**, which adds two tables
+and two columns and changes no row; a database it has touched is not opened by an earlier
+server, so going back means restoring the copy of the data taken before the upgrade. **Server
+first**, workers whenever: the upgrade itself updates no host, holds none and starts or stops
+nothing. Afterwards each host that is behind says so, and **Update** on its card (or **Update all
+that are behind**) [drains it, updates it and resumes it](./hosts.md#update-a-hosts-worker-from-the-dashboard);
+nothing happens until someone presses it. Every worker older than this release (0.8.0 up to
+0.11.1) does not take that instruction yet: it has to be updated once on its machine first, as
+its card says, and is not drained for that by the server: drain it yourself and resume it
+afterwards. Workers that are not being updated are answered exactly as before.
+
+0.12.0 also **changes the runner image**: it gains `build-essential` (a C and
+C++ compiler and `make`) and `xz-utils`, for jobs that build a package from
+source or unpack an xz archive. Each host on the default image pulls it at its
+next image check (about 561 MB for linux/amd64, of which about 110 MB is new
+where it has the 0.11.1 image) and starts nothing new until that check passes;
+an image you named in **Settings → Runner image** stays. And a worker of this
+release on a Mac can offer [macOS guests](./macos-jobs.md): that kind is off,
+with a maximum of 0, until you turn it on on that Mac.
+
+Coming to 0.11.1 from 0.11.0 (CPU hints): no migration, and server and
+workers in either order. A worker of this release gives a runner **that has a
+CPU limit** one more environment variable, `PYTEST_XDIST_AUTO_NUM_WORKERS`, set
+to that limit, so `pytest -n auto` starts as many workers as the runner has
+CPUs instead of as many as the engine has
+([jobs that count CPUs](./mac-worker.md#jobs-that-count-cpus)). A job that set
+the variable itself keeps its own value. A host with no CPU limit starts its
+runners exactly as before. Turn it off on a host with
+`running-man-worker resources --cpu-hints off`; while it is off, turn it on
+again before going back to an older worker, which cannot read the file
+otherwise. An older server ignores what the new worker says of hints, and a
+card shows "CPU hints" only when both know of them.
+
+Coming to 0.11.0, the first release that has a [runner image](./runner-image.md),
+from an earlier one: no migration, and going back is starting the earlier
+version on the same data. **The server's upgrade is what changes the image.**
+If no image was ever named in **Settings → Runner image**, every host moves
+from GitHub's runner image to Running Man's, which adds `python3-venv` and
+`zstd`; an image you named stays. Each host pulls the new image (about 466 MB
+for its architecture, less where it has GitHub's image of the same runner
+version) during the check it is asked for after the server restarts, and
+starts nothing until that check has passed. Workers need no update for it.
+To keep GitHub's image as it is, name it by version in Settings while drained,
+before or after: `ghcr.io/actions/actions-runner:2.339.1`.
+
+Coming to 0.10.1 from 0.10.0 or 0.9.2: no migration, either order, and going
+back is starting the earlier version on the same data. **Update the workers
+too**: from 0.10.1 a runner's home directory is closed to group and others
+before the runner starts. GitHub's runner image ships it open to everyone, and
+tools that refuse a cache under such a directory failed in jobs that pass on
+hosted runners. An open dashboard now notices a sign-in that has lapsed at a
+proxy in front of it, stops asking, says so and reloads once; when the server
+cannot be reached it asks less and less often and marks what it shows as old.
 
 Coming to 0.10.0 from 0.9.2: no migration, and going back is starting 0.9.2
 again on the same data. Server and workers go in either order; a worker of

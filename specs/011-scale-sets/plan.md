@@ -18,7 +18,7 @@ The earlier registration stays, per account. The worker protocol does not change
 
 **Language/Version**: TypeScript on Bun (as today). No new language, no new process.
 **Primary Dependencies**: none added. `fetch`, the existing `CredentialStore`, Hono, `bun:sqlite`.
-**Storage**: SQLite; increment B adds one migration, **number 13** (`main` is at 10; 11 and 12 are spoken for by unmerged branches and are empty placeholders here: data-model.md; increment A: none).
+**Storage**: SQLite; increment B adds one migration, **number 12** (`main` is at 11 since release 0.12.0, the worker's update; this branch first carried it as 13 behind two empty placeholders, a numbering that was never released and that no database has: data-model.md; increment A: none).
 **Testing**: `bun test`; injected `ScaleSetPort`, `FakeGitHub` extended, controllable clock, stand-in workers; no `mock.module`, no sleeps. Live checks are rows in evidence, LIVE VALIDATION PENDING.
 **Target Platform**: the server's container; hosts unchanged.
 **Project Type**: web service with a worker binary (unchanged).

@@ -26,7 +26,12 @@ export function standingCapacity(core: Core, set: ScaleSet, now: number): number
   const held = core.scaleSets.held.get(set.id);
   if (!held || held.session === null) {
     const since = set.sessionLostAt ?? set.lastHeardAt;
-    return since !== null && now - since < OFFER_STALE_MS ? set.capacityReported : null;
+    // Counted from this process's own start at the earliest (as `heardSince` does for a host's silence, #128): the
+    // time the server was down is not time in which the number stopped standing. A server that was killed left its
+    // session open at GitHub with this number on it (reported 2026-12-30: such a session outlives a minute); the
+    // number is given up when that session is closed or replaced, or when this process has itself been up for the
+    // whole bound without managing either — never because the clock moved while nothing ran.
+    return since !== null && now - Math.max(since, core.startedAt) < OFFER_STALE_MS ? set.capacityReported : null;
   }
   // A loop that has not been answered for two polls' time is in trouble and says so on its line; its number is not
   // let stand in the way of everybody else for ever.
