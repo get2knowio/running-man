@@ -12,11 +12,18 @@ Authenticated with the host credential. No effect: it does not count as contact,
 
 ```jsonc
 200 { "serverVersion": "0.8.0", "hostId": "host_…", "name": "mini-3", "deploymentLabel": "running-man-3",
-      "checksums": { "running-man-worker-linux-x64": "<sha256>", "…": "…" } }      // of release/SHA256SUMS in the image; absent where the image has none
+      "checksums": { "running-man-worker-linux-x64": "<sha256>", "…": "…" },       // of release/SHA256SUMS in the image; absent where the image has none
+      "supports": ["update_drain"],       // as built (issue 043): what a worker may ask of this server, by name. Absent: a server from before it said so, judged by its version (below). An unknown name is ignored
+      "updateFloor": "0.13.2",            // as built (issue 044): the version floor for worker updates of this server's release; absent where it sets none
+      "runnerImage": "ghcr.io/…@sha256:…" } // as built after 0.12.0: the image this server starts runners from (the one its operator named, or its release's default). Absent from a server before it
 401 { "error": "unauthorized" }
 ```
 
-Used by: setup `S11` on a second run (is the stored pairing still accepted?); update `U4` (the staged worker's self-test); `update` without `--version` (which version is the server's?). Against a server older than 0.8.0 it answers `404`; the worker then reports "this server is older and could not be asked" — setup gives `already` with a `warning`, the self-test passes that part, and `update` needs `--version`.
+`supports` is how `update --drain` learns, before it fetches anything, whether the server has `POST /worker/v1/updates`: it does not depend on how a missing route answers through a proxy. A server that lists `supports` without `update_drain`, that has no `hello`, or that lists nothing and states a version before 0.12.0, is refused `drain_unsupported` at `U1`. 0.12.0 has the route and does not list `supports`: it alone is asked as before, and a `404` or `405` from the route is `drain_unsupported` at `U5`. `updateFloor` is a constant of the release (`UPDATE_FLOOR` in `shared/release.ts`); a worker refuses a target below the higher of its own release's floor and this one (`below_floor`).
+
+`runnerImage` is what `check` with no `--image` checks on a paired host; against a server that does not state it, the worker checks its own built-in default and says so. It is an image reference and nothing else: no program, script or address for the host to run or fetch from.
+
+Used by: `check` with no `--image` (which image does the server start runners from?); setup `S11` on a second run (is the stored pairing still accepted?); update `U4` (the staged worker's self-test); `update` without `--version` (which version is the server's?). Against a server older than 0.8.0 it answers `404`; the worker then reports "this server is older and could not be asked" — setup gives `already` with a `warning`, the self-test passes that part, and `update` needs `--version`.
 
 ### `POST /worker/v1/leave` — new
 
@@ -51,6 +58,7 @@ Authenticated with the host credential. For removal (`X1`, `X2`).
   "remoteUpdate": 1,                      // as built, increment B: it takes the `update` answer below. Sent only with selfUpdate true on a managed install
   "account": "running-man",               // as built, increment B: the account the install records (a managed Linux host); `^[a-z_][a-z0-9_-]{0,31}$`, else dropped
   "root": "/opt/running-man",             // as built, increment B: the directory of a managed install; a plain absolute path, else dropped
+  "updateFloor": "0.13.2",                // as built (issue 044): the version floor of this worker's release, where it sets one; MAJOR.MINOR.PATCH, else dropped. The server does not ask such a host to go below it (`409 below_floor`)
   "reason": "layout_not_managed" | "service_not_managed" | "program_not_writable"   // present when selfUpdate is false
 }
 ```
@@ -87,8 +95,11 @@ The worker calls it from 0.8.0; the route exists from increment B. Repeated unti
 { "type": "cancelled" }
 { "type": "confirmed", "version": "0.9.0" }                                     // by the new worker, after its first accepted poll
 { "type": "rolled_back", "cause": "did_not_start" | "no_contact" | "credential_unreadable" | "refused_by_server" | "by_hand",
-  "from": "0.9.0", "to": "0.8.0" }                                               // by the old worker, started again
+  "from": "0.9.0", "to": "0.8.0",                                                // by the old worker, started again
+  "switched": false }                                                            // as built (issue 041), optional and only ever false: the new program was never started
 ```
+
+`switched: false` is sent with the cause `did_not_start` when the update was recorded as switching and the new program was never started (the switch failed or was cut short). A server that knows the field ends the update as `failed` with the code `never_switched`, never as `rolled_back`; a server from before it ignores the field and reads the roll-back it always read, which is why no new cause is put on the wire (that server answers an unknown cause with `400`, and the answer would be lost). A worker from before this never sends the field.
 
 `detail` is at most 300 characters and scrubbed. A local `update` (no server instruction) reports `confirmed` or `rolled_back` under an identifier beginning `local_`; a server of increment B records it as a host event and shows it.
 
@@ -157,7 +168,7 @@ What is defended: a host must not be made to run code by anyone but the project'
 { "result": "refused", "code": "limits_exceed_measurement" | "remote_settings_off" | "invalid", "detail": "…" }
 ```
 
-What is in force is what the worker reports in its next poll (`maxRunners`, `engine.perRunner`), as since 0.5.1.
+What is in force is what the worker reports in its next poll (`maxRunners`, `engine.perRunner`), as since 0.5.1. From the release after 0.12.0 the poll's `engine` may also carry `reserved`: `{ kinds: [{ method, max, cpus, memoryBytes, totalMemoryBytes }], hostCpus, hostMemoryBytes }` (at most eight kinds; `shared/resources.ts` `Reserved`) — what every kind of runner on the host reserves together, beside what the machine has. It is shown on the host's card and never decided on. Optional and additive: a worker before it leaves it out, and a server before it drops the field.
 
 ### `start` and `check`
 
@@ -176,5 +187,11 @@ Unchanged in shape. `imageRef` is the host's **effective** image — its own, or
 | 0.8.0 up to the release before increment B's, 0.11.1 included (no `remoteUpdate`) | with increment B | serves as before; never sent `update`; shown as "can update itself but does not take the instruction from the dashboard yet" with `running-man-worker update --to <version>` to run once |
 | with increment B, set up by the setup command | with increment B | updatable from the dashboard |
 | with `update --drain` | before `POST /worker/v1/updates` | `--drain` is refused `drain_unsupported` and nothing changes; `update` without the flag is as it was |
+| asks `hello` for `supports` (issue 043) | 0.12.0: has `POST /worker/v1/updates`, no `supports` in `hello` | `--drain` works as before: the worker stages and asks, judged by how the route answers |
+| asks `hello` for `supports` (issue 043) | before 0.12.0 | `--drain` is refused `drain_unsupported` before anything is fetched or staged |
+| `update --drain` of 0.12.0 (does not read `supports`) | says `supports` | as before: it stages, asks, and is answered |
+| sends `switched: false` (issue 041) | before the field | the update ends `rolled_back` (`did_not_start`), as it did |
+| before `switched` | reads the field | `rolled_back` is read as before |
+| states `install.updateFloor` (issue 044) | before the field | the field is dropped; the worker itself still refuses a target below its floor (`prepare_failed`, `below_floor`, shown as its code) |
 | before `update --drain` (but with `remoteUpdate`) | with the drain for an update | updated from the dashboard, drained and resumed by the server: the instruction to the worker (`prepare`, `apply`, `cancel`) is unchanged |
 | 0.8.0, 0.9.0 | 0.10.0 | serves; the card says this worker does not report its resources or take settings from the dashboard, and offers the update |

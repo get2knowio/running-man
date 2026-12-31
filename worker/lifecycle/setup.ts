@@ -498,7 +498,7 @@ async function system(io: Io, platform: Platform, options: SetupOptions, report:
     // S13: the service.
     try {
       if (linux) {
-        const changed = await createSystemdService({ runner: io.runner, paths }).install({ account, home: logical(io, home) });
+        const changed = await createSystemdService({ runner: io.runner, paths }).install({ account, home: logical(io, home), dockerDirectory: findOnPath("docker", io.env.PATH) });
         report.step("service", changed.length ? "done" : "already", changed.length ? "a systemd service that starts at boot, as the service account" : "installed, enabled and running", changed.map((entry) => logical(io, entry)));
       } else {
         const agent = createService({ runner: io.runner, home: io.home });

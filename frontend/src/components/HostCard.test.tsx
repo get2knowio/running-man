@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import HostList from './HostList'
 import { apiFetch } from '../api/client'
-import { capacityView, hostView, linuxHost, runnerView, snapshot, workerView } from '../test/fixtures'
+import { capacityView, engineOffering, hostView, linuxHost, NOW, offeringView, runnerView, snapshot, workerView } from '../test/fixtures'
 import { WithState } from '../test/WithState'
-import type { Snapshot } from '../../../shared/snapshot'
+import type { OfferingView, Snapshot } from '../../../shared/snapshot'
+import { formatTime } from './format'
 
 vi.mock('../api/client', async (original) => ({ ...(await original<typeof import('../api/client')>()), apiFetch: vi.fn() }))
 
@@ -136,6 +137,67 @@ describe('what each runner is given', () => {
     show(snapshot({ hosts: [hostView({ perRunner: mac }), linuxHost({ perRunner: null })] }))
     expect(row('Build Mac')).toHaveTextContent('4 CPUs, 8 GiB')
     expect(row('rack-01')).toHaveTextContent('Run running-man-worker status on the host to see why.')
+  })
+})
+
+describe('runners with no CPU or no memory limit', () => {
+  const GIB = 1024 ** 3
+  const base = { pidsLimit: 4096, hardened: true }
+  const warning = (name = 'Build Mac') => within(card(name)).queryByRole('note', { name: 'No CPU or memory limit' })
+
+  it.each([
+    [{ ...base, cpus: null, memoryBytes: null }, 'Runners have no CPU limit and no memory limit: with up to 2 at once', 'running-man-worker resources --cpus <n> --memory <size>'],
+    [{ ...base, cpus: null, memoryBytes: 8 * GIB }, 'Runners have no CPU limit: with up to 2 at once', 'running-man-worker resources --cpus <n>'],
+    [{ ...base, cpus: 4, memoryBytes: null }, 'Runners have no memory limit: with up to 2 at once', 'running-man-worker resources --memory <size>'],
+  ])('warns on the card of a host that allows more than one runner, with the command that sets what is missing', (perRunner, text, command) => {
+    show(snapshot({ hosts: [hostView({ perRunner, maxRunners: 2 })] }))
+    expect(warning()).toHaveTextContent(text)
+    expect([...warning()!.querySelectorAll('code')].map((code) => code.textContent)).toEqual([command])
+    expect(warning()).toHaveTextContent('It is set on the Mac; it cannot be changed here.')
+  })
+
+  it('says nothing more than the values with one runner at a time, with both limits set, or where the worker did not report', () => {
+    show(snapshot({ hosts: [hostView({ perRunner: { ...base, cpus: null, memoryBytes: null }, maxRunners: 1 })] }))
+    expect(warning()).toBeNull()
+    cleanup()
+    show(snapshot({ hosts: [hostView({ perRunner: { ...base, cpus: 4, memoryBytes: 8 * GIB }, maxRunners: 4 })] }))
+    expect(warning()).toBeNull()
+    cleanup()
+    show(snapshot({ hosts: [hostView({ perRunner: null, maxRunners: 4 })] }))
+    expect(warning()).toBeNull()
+  })
+
+  it('is not counted as a host that needs a look', () => {
+    show(snapshot({ hosts: [hostView({ perRunner: { ...base, cpus: null, memoryBytes: null }, maxRunners: 2 })] }))
+    expect(card('Build Mac').querySelector('.host-attention')).toHaveTextContent('')
+  })
+})
+
+describe('what every kind of runner reserves together', () => {
+  const GIB = 1024 ** 3
+  const containers = { method: 'docker-container', max: 2, cpus: 2, memoryBytes: 8 * GIB, totalMemoryBytes: 16 * GIB }
+  const guests = { method: 'tart-vm', max: 2, cpus: 4, memoryBytes: 8 * GIB, totalMemoryBytes: 16 * GIB }
+  const warning = () => within(card('Build Mac')).queryByRole('note', { name: 'Reserved memory' })
+  const row = () => within(card('Build Mac')).getByText('Per runner').nextElementSibling!
+
+  it('shows the sum where a host has more than one kind, and warns when it passes three quarters of the host’s memory', () => {
+    show(snapshot({ hosts: [hostView({ reserved: { kinds: [containers, guests], hostCpus: 12, hostMemoryBytes: 64 * GIB } })] }))
+    expect(row()).toHaveTextContent('Reserved by every kind together, at their maximums: 32 GiB of the host\'s 64 GiB.')
+    expect(warning()).toBeNull()
+    cleanup()
+    show(snapshot({ hosts: [hostView({ reserved: { kinds: [containers, guests], hostCpus: 12, hostMemoryBytes: 36 * GIB } })] }))
+    expect(warning()).toHaveTextContent('reserve 32 GiB of memory together (container runners 16 GiB, macOS guests 16 GiB), more than three quarters of the host\'s 36 GiB')
+    expect(card('Build Mac').querySelector('.host-attention')).toHaveTextContent('')
+  })
+
+  it('says nothing for one kind within the host, or for a worker that does not report it', () => {
+    show(snapshot({ hosts: [hostView({ reserved: { kinds: [containers], hostCpus: 12, hostMemoryBytes: 64 * GIB } })] }))
+    expect(row()).not.toHaveTextContent('Reserved by every kind')
+    expect(warning()).toBeNull()
+    cleanup()
+    show(snapshot({ hosts: [hostView({ reserved: null })] }))
+    expect(row()).not.toHaveTextContent('Reserved by every kind')
+    expect(warning()).toBeNull()
   })
 })
 
@@ -421,5 +483,62 @@ describe('removing a host from the machine (009)', () => {
     expect(linux).toHaveTextContent('sudo running-man-worker remove')
     expect(linux).toHaveTextContent('the worker’s own user')
     expect(linux).toHaveTextContent('Docker is left as it is.')
+  })
+})
+
+describe('last check and counts per kind (a host with more than one kind)', () => {
+  const check = (overrides: Partial<NonNullable<NonNullable<OfferingView['own']>['check']>> = {}) => ({ pass: true, imageRef: 'ghcr.io/actions/actions-runner:latest', imageId: null, imageUser: 'runner', at: NOW - 60_000, reasons: [], stale: false, ...overrides })
+  const own = (active: number, overrides: Partial<NonNullable<OfferingView['own']>> = {}): NonNullable<OfferingView['own']> => ({
+    check: check(),
+    counts: { records: { active, at: NOW }, github: { owned: active, unrecognised: 0, at: NOW }, host: { containers: active, at: NOW, ok: true }, agree: true },
+    cannotAsk: false,
+    ...overrides,
+  })
+  /** The facts of one kind's capacity card, by their terms. */
+  const facts = (kind: string) => {
+    const capacity = [...card('Build Mac').querySelectorAll('section.offering')].find((section) => section.querySelector('.eyebrow')!.textContent === `Capacity · ${kind}`)!
+    return Object.fromEntries([...capacity.querySelectorAll('dl.facts > div')].map((line) => [line.querySelector('dt')!.textContent, line.querySelector('dd')!.textContent]))
+  }
+
+  it('with one kind the card is unchanged: the machine’s block has the one last check and the one counts panel, and the kind’s card has neither', () => {
+    show(snapshot({ hosts: [hostView()] }))
+    expect(Object.keys(facts('Linux ARM64 in a container'))).toEqual(['Wanted', 'Confirmed by the Mac', 'Actual', 'Slots occupied', 'Host maximum'])
+    expect(within(card('Build Mac')).getAllByText('Last check', { ignore: 'script' })).toHaveLength(1)
+    expect(within(card('Build Mac')).getAllByRole('heading', { name: /^Counts/, hidden: true })).toHaveLength(1)
+  })
+
+  it('with two kinds each kind’s card says its own last check and its own counts, and the host’s block still gives the whole', () => {
+    const failed = check({ pass: false, imageRef: 'sbx-template', at: NOW - 5_000, reasons: ['tool_missing: sbx was not found.'] })
+    show(snapshot({ hosts: [hostView({ offerings: [
+      offeringView({ own: own(2) }),
+      engineOffering({ own: own(1, { check: failed, counts: { records: { active: 1, at: NOW }, github: { owned: 0, unrecognised: 0, at: NOW }, host: { containers: 1, at: NOW, ok: true }, agree: false } }) }),
+    ] })] }))
+    const container = facts('Linux ARM64 in a container')
+    expect(container['Last check']).toBe(`passed · ghcr.io/actions/actions-runner:latest · ${formatTime(NOW - 60_000)}`)
+    expect(container['Counts']).toBe('records 2 · GitHub 2 · the Mac 2 agree')
+    const engine = facts('Linux ARM64 engine runner (Docker Sandboxes)')
+    expect(engine['Last check']).toBe(`failed · sbx-template · ${formatTime(NOW - 5_000)}tool_missing: sbx was not found.`)
+    expect(engine['Counts']).toBe('records 1 · GitHub 0 · the Mac 1 disagree')
+    // The machine's own block is as it was.
+    expect(within(card('Build Mac')).getAllByRole('heading', { name: /^Counts/, hidden: true })).toHaveLength(1)
+  })
+
+  it('a kind that could not be asked says so: its count on the host is not known, and its runner reads "not confirmed" with the reason', () => {
+    const why = 'Build Mac could not ask what runs this kind at its last list: its runners are as last known, not confirmed.'
+    const silent = own(1, { cannotAsk: true, check: null, counts: { records: { active: 1, at: NOW }, github: null, host: null, agree: null } })
+    show(snapshot({
+      hosts: [hostView({ offerings: [offeringView({ own: own(1) }), engineOffering({ own: silent })] })],
+      runners: [runnerView({ id: 'rnr_1', name: 'rm-a' }), runnerView({ id: 'rnr_2', name: 'rm-b', offering: 'linux/arm64/sbx-sandbox', display: 'idle' })],
+    }))
+    const engine = facts('Linux ARM64 engine runner (Docker Sandboxes)')
+    expect(engine['Last check']).toBe('none yet')
+    expect(engine['Counts']).toBe(`records 1 · GitHub not known · the Mac not known cannot compare${why}`)
+    const line = (name: string) => screen.getByRole('link', { name, hidden: true }).closest('li')!
+    expect(line('rm-b').querySelector('.runner-line-state')).toHaveTextContent(`not confirmed: last known idle. ${why}`)
+    expect(line('rm-b').querySelector('.runner-line-state .status')).toHaveAttribute('title', `Last known idle. ${why}`)
+    // The reason is in sight once, above that kind's runners; the other kind's runner is as it is.
+    expect(line('rm-b').parentElement!.querySelector('.runner-kind-head')).toHaveTextContent(`Linux ARM64 engine runner (Docker Sandboxes) · ${why}`)
+    expect(line('rm-a').querySelector('.runner-line-state')).toHaveTextContent(/^idle$/)
+    expect(line('rm-a').parentElement!.querySelector('.runner-kind-head')).toHaveTextContent(/^Linux ARM64 in a container$/)
   })
 })

@@ -2,7 +2,7 @@
 import type { CannotUpdate, UpdatePhase, UpdateState } from "./update";
 import type { Isolation } from "./isolation";
 import type { EngineView } from "./separation";
-import type { RunnerLimits } from "./resources";
+import type { Reserved, RunnerLimits } from "./resources";
 import type { CheckResult, Facts, Reason } from "./verification";
 import type { CloudSummary, NotLookedAt } from "./cloud-view";
 import type { HeartbeatView } from "./heartbeat";
@@ -268,6 +268,18 @@ export interface OfferingView {
    * no path and no name of the owner's.
    */
   guest?: { hold: EngineView["hold"]; lines: string[] };
+  /**
+   * Only on a host with more than one kind this release can start: what the server keeps for this kind alone.
+   * Absent on a host with one kind, where the host's `lastCheck` and `counts` are that kind's.
+   */
+  own?: {
+    /** The latest check of this kind, in the shape of the host's `lastCheck`; null when it has had none. */
+    check: HostView["lastCheck"];
+    /** The three counts for this kind's runners alone. `github.unrecognised` is always 0: what is unrecognised belongs to no kind. */
+    counts: CountsView;
+    /** The host's latest list could not ask this kind's method: what is said of its runners is not confirmed. */
+    cannotAsk: boolean;
+  };
 }
 
 /** One extra label of a host, with the other hosts that carry it. */
@@ -425,6 +437,11 @@ export interface HostView {
    * Set on the host only. null when its worker has not said (one before 0.5.1 never does).
    */
   perRunner: RunnerLimits | null;
+  /**
+   * What every kind of runner on this host reserves together, with what the machine has, as the host last
+   * reported it. null when its worker has not said (one before the release that added it never does).
+   */
+  reserved: Reserved | null;
   reconcile: { state: "required" | "in_progress" | "waiting_for_github" | "complete"; reason: string | null; since: number | null };
   /** The latest preflight of this host. */
   lastCheck: {

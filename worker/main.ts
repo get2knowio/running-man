@@ -15,6 +15,11 @@ import {
   cpuHintsText,
   DEFAULT_PIDS_LIMIT,
   describeRunnerLimits,
+  limitAbsence,
+  reservedSum,
+  reservedTable,
+  reservedText,
+  type Reserved,
   isCpuCount,
   isMemoryBytes,
   isPidsLimit,
@@ -43,10 +48,11 @@ import { ENGINE_USAGE, engineCheck, engineCommand, engineStatus, limitOffering }
 import { readSbxConfig } from "./engine-config";
 import type { OwnerKind } from "./kinds";
 import { dockerContainer, methodsOf, OWNER_KINDS, sbxSandbox } from "./methods";
-import { CredentialRefused, runLoop } from "./loop";
+import { CredentialRefused, runLoop, type LoopTimer } from "./loop";
 import type { MethodFactory } from "./method";
 import { createSbxMethod, type SbxOptions } from "./methods/sbx";
-import { measureCapacity, measureImageUser, readResources, resourcesPath, writeResources } from "./resources";
+import { measureCapacity, measureImageUser, readResources, resourcesPath, writeResources, type StoredResources } from "./resources";
+import { measureReserved } from "./reserved";
 import {
   clearStopped,
   createLogSink,
@@ -81,8 +87,8 @@ import { programRootOf, setup } from "./lifecycle/setup";
 import { createSecrets } from "./secrets";
 import { createRemoteUpdater } from "./lifecycle/remote";
 import { REMOTE_UPDATE } from "../shared/update";
-import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, selftest, update, updateLines } from "./lifecycle/update";
-import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf } from "./service-systemd";
+import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, rollbackBelowFloor, selftest, update, updateLines } from "./lifecycle/update";
+import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf, troubleLines, type SystemdService } from "./service-systemd";
 import { readInstall } from "./lifecycle/layout";
 import { heldPath, readJson, writePrivate } from "./state";
 
@@ -104,6 +110,9 @@ export interface Io {
   delayMs?: number;
   clocks?: WakeClocks;
   wakeEveryMs?: number;
+  /** How `run` waits, and what it spreads its retries with: the real timer and `Math.random` where nothing is said. */
+  timer?: LoopTimer;
+  random?: () => number;
   /** The absolute path of this program, for the login service to start. */
   program?: string;
   /** Asks the person at the Mac before something is removed. */
@@ -116,6 +125,8 @@ export interface Io {
   readCode?: (from: "stdin" | "prompt") => Promise<string | null>;
   /** A typed answer to a question that `--yes` does not answer. */
   ask?: (question: string) => Promise<string>;
+  /** The version floor for updates of this worker's release. Left out: the release's own (`UPDATE_FLOOR`); a test states another. */
+  updateFloor?: string | null;
   /** Waiting, in the lifecycle commands; a test does not wait. */
   sleep?: (ms: number) => Promise<unknown>;
   /** The launch methods `run` uses (worker/method.ts). The worker's own where nothing is said; a test adds a stand-in. */
@@ -342,11 +353,64 @@ async function activity(io: Io, platform: Platform, asJson: boolean): Promise<nu
   return EXIT.ok;
 }
 
-async function check(io: Io, measured: Measured, imageRef: string, asJson: boolean): Promise<number> {
-  if (!isValidImageRef(imageRef)) {
+/** How long `check` waits for the server to say which image it uses, before it checks the built-in default instead. */
+const ASK_IMAGE_MS = 10_000;
+
+/** The image `check` looks at, and where its name came from. */
+export interface CheckedImage {
+  ref: string;
+  /** `option`: `--image`. `server`: what the server this host is paired with starts runners from. `default`: built into this worker. */
+  source: "option" | "server" | "default";
+  /** With `default`: why it is not the server's. */
+  reason?: string;
+}
+
+/**
+ * Which image to check. `--image` always wins. Otherwise a paired host asks its server (an authenticated request
+ * with no effect), since that is the image its runners are really started from: a custom one, or a newer release's
+ * default. Unpaired, unanswered, or answered by a server that does not say, it is this worker's built-in default.
+ */
+async function imageToCheck(io: Io, given: string | undefined): Promise<CheckedImage> {
+  if (given !== undefined) return { ref: given, source: "option" };
+  const builtIn = (reason: string): CheckedImage => ({ ref: DEFAULT_RUNNER_IMAGE, source: "default", reason });
+  let credential: Awaited<ReturnType<typeof loadCredential>>;
+  try {
+    credential = await loadCredential(io.home, io.runner);
+  } catch {
+    return builtIn("this host's credential cannot be read, so its server was not asked");
+  }
+  if (!credential) return builtIn("this host is not paired");
+  try {
+    const ca = credential.caCertPath ? await Bun.file(credential.caCertPath).text() : undefined;
+    const client = createWorkerClient({ url: credential.url, token: credential.token, ca, allowInsecureLoopback: isLoopbackUrl(credential.url), fetch: io.fetch });
+    const said = (await client.hello(AbortSignal.any([io.signal, AbortSignal.timeout(ASK_IMAGE_MS)]))).runnerImage;
+    if (typeof said === "string" && isValidImageRef(said)) return { ref: said, source: "server" };
+    return builtIn("the server does not say which image it uses (it is older than this worker)");
+  } catch {
+    return builtIn("the server did not answer");
+  }
+}
+
+const checkedImageLine = (image: CheckedImage): string =>
+  image.source === "server"
+    ? `Image: the server's image: ${image.ref}`
+    : image.source === "option"
+      ? `Image: ${image.ref} (given with --image)`
+      : `Image: this worker's built-in default: ${image.ref} (${image.reason}; the server may start runners from another)`;
+
+/** What every kind of runner here reserves together, for `check`, `resources` and `status`. */
+async function reservedHere(io: Io, platform: Platform, stored: StoredResources, capacity: EngineCapacity | null): Promise<Reserved> {
+  const engine = capacity ?? (await measureCapacity(createDocker(io.runner)));
+  return measureReserved({ io, limit: withinCeilings(io, await readLimit(io.home)), stored, engine, kinds: kindsOf(io), readers: io.activityReaders?.(platform.name) ?? null });
+}
+
+async function check(io: Io, measured: Measured, given: string | undefined, asJson: boolean): Promise<number> {
+  if (given !== undefined && !isValidImageRef(given)) {
     io.err("That is not a valid image reference.");
     return EXIT.refused;
   }
+  const checkedImage = await imageToCheck(io, given);
+  const imageRef = checkedImage.ref;
   const platform = await measured();
   const facts = await collectFacts(io.runner, { imageRef, env: io.env, processArch: io.processArch, platform });
   // Checked for the machine's own architecture: the only one it is ever asked to run.
@@ -365,19 +429,36 @@ async function check(io: Io, measured: Measured, imageRef: string, asJson: boole
   const stored = await readResources(io.home);
   const fit = stored.problem ? null : await limitsVerdict(io, stored.limits, (await readLimit(io.home)).maxRunners);
   const limitsRefusal = stored.problem ?? fit?.refusal ?? null;
+  // Limits that leave CPU or memory open: a warning where more than one runner may run at once, never a refusal.
+  const absence = stored.problem ? null : limitAbsence(stored.limits, (await readLimit(io.home)).maxRunners);
+  // One sum over every kind of runner here, against the machine's own memory. Said, never refused.
+  const reserved = await reservedHere(io, platform, stored, fit?.capacity ?? null);
+  const reservedWarning = reservedSum(reserved).warning;
   // Where the machine's owner turned engine runners on: measured as well, and said. Nowhere else is anything added.
   const engineRunners = await engineCheck(io, platform, imageRef, io.sbx);
   if (asJson) {
     const offerings = offered === null ? {} : { offerings: offered.map((offering) => offeringKey(offering)) };
     io.out(
       JSON.stringify(
-        { ...facts, ...(isolation ? { isolation } : {}), ...offerings, imageUser, perRunner: stored.problem ? null : withCpuHints(stored.limits), limitsRefusal, ...(engineRunners ? { engineRunners: engineRunners.json } : {}) },
+        {
+          ...facts,
+          checkedImage,
+          ...(isolation ? { isolation } : {}),
+          ...offerings,
+          imageUser,
+          perRunner: stored.problem ? null : withCpuHints(stored.limits),
+          limitsRefusal,
+          limitsWarning: absence === null ? null : { code: absence.code, level: absence.level, missing: absence.missing, message: absence.text },
+          reserved: { ...reserved, memoryBytes: reservedSum(reserved).memoryBytes, warning: reservedWarning },
+          ...(engineRunners ? { engineRunners: engineRunners.json } : {}),
+        },
         null,
         2
       )
     );
   } else {
     const marks = { pass: "PASS", fail: "FAIL", skipped: "SKIP" } as const;
+    io.out(checkedImageLine(checkedImage));
     for (const result of verdict.checks) {
       io.out(`${marks[result.status]}  ${checkTitle(result.check, arch, isLinuxHost(facts.host))}: ${result.observed}${result.code ? ` [${result.code}]` : ""}`);
     }
@@ -394,6 +475,8 @@ async function check(io: Io, measured: Measured, imageRef: string, asJson: boole
     io.out(limitsRefusal ? `FAIL  Per-runner limits: ${limitsRefusal}` : `INFO  ${describeRunnerLimits(stored.limits)}`);
     const hinted = stored.problem ? null : cpuHintsText(withCpuHints(stored.limits));
     if (hinted) io.out(`INFO  ${hinted}`);
+    if (absence && !limitsRefusal) io.out(`${absence.level === "warning" ? "WARN" : "NOTE"}  Per-runner limits: ${absence.text}`);
+    if (reserved.kinds.length > 1 || reservedWarning) io.out(`${reservedWarning ? "WARN" : "INFO"}  Reserved together: ${reservedWarning ?? reservedText(reserved)}`);
     if (fit?.unasked) io.out(`Note: ${UNASKED}`);
     if (!limitsRefusal && !stored.limits.hardened) io.out(`Note: ${HARDENING_OFF}`);
     if (fit?.note && !limitsRefusal) io.out(`Note: ${fit.note}`);
@@ -502,8 +585,11 @@ async function run(io: Io, platform: Platform): Promise<number> {
       delayMs: io.delayMs,
       clocks: io.clocks,
       wakeEveryMs: io.wakeEveryMs,
+      timer: io.timer,
+      random: io.random,
       limit: async () => withinCeilings(io, await readLimit(io.home)),
       resources: () => readResources(io.home),
+      reserved: async (engine) => reservedHere(io, platform, await readResources(io.home), engine ?? { cpus: null, memoryBytes: null }),
       install,
       // A kind its owner turned on is started with; one that was never turned on is not part of the run at all.
       methods: await methodsFor(io, platform),
@@ -611,7 +697,7 @@ async function systemdService(io: Io, action: string | undefined, lines: number)
           io.err("The worker is not in the managed layout, so there is nothing for the service to start. Run `running-man-worker setup`: it installs the service too.");
           return EXIT.refused;
         }
-        const changed = await unit.install({ account: install.account, home: accountHomeOf(install.account) });
+        const changed = await unit.install({ account: install.account, home: accountHomeOf(install.account), dockerDirectory: findOnPath("docker", io.env.PATH) });
         io.out(changed.length ? "Installed: the worker starts now and at boot, as its own user." : "The service is installed, enabled and running.");
         return EXIT.ok;
       }
@@ -632,6 +718,7 @@ async function systemdService(io: Io, action: string | undefined, lines: number)
         return EXIT.ok;
       case "status":
         io.out(`Service: ${(await unit.state()).replace("not installed", "not installed (`running-man-worker setup` installs it)")}${unit.installed() ? ((await unit.enabled()) ? ", starts at boot" : ", not enabled at boot") : ""}`);
+        await sayTrouble(io, unit);
         return EXIT.ok;
       case "logs":
         for (const line of await unit.logs(lines)) io.out(line);
@@ -643,6 +730,12 @@ async function systemdService(io: Io, action: string | undefined, lines: number)
   }
   io.err(USAGE);
   return EXIT.refused;
+}
+
+/** A service that gave up, keeps failing or ended with an error: said, with what to run (issue 047). Never an error of its own. */
+async function sayTrouble(io: Io, unit: SystemdService): Promise<void> {
+  const trouble = await unit.trouble().catch(() => null);
+  if (trouble) for (const line of troubleLines(trouble)) io.out(line);
 }
 
 async function service(io: Io, platform: Platform, action: string | undefined, lines: number): Promise<number> {
@@ -703,6 +796,7 @@ async function serviceStatus(io: Io, platform: Platform = PLATFORMS.darwin): Pro
     const unit = createSystemdService({ runner: io.runner, paths: systemPaths(io.root) });
     if (!unit.present()) return io.out("Service: no systemd here (docs/linux-worker.md has the way by hand)");
     io.out(`Service: ${unit.installed() ? `installed, ${await unit.state()}` : "not installed (`running-man-worker setup` installs it)"}`);
+    await sayTrouble(io, unit);
     const stopped = await loadStopped(io.home);
     if (stopped) io.out(`Stopped on ${new Date(stopped.at).toISOString()}: ${stopped.stoppedBecause}`);
     return;
@@ -773,7 +867,7 @@ function cpuHintLine(limits: RunnerLimits): string | null {
     : `${said}. Each runner's environment is given ${given.map(([name, value]) => `${name}=${value}`).join(" ")}; a job's own \`env:\` wins. Turn them off with \`running-man-worker resources --cpu-hints off\`.`;
 }
 
-async function resources(io: Io, given: { cpus?: string; memory?: string; pids?: string; cpuHints?: string; clear: boolean }): Promise<number> {
+async function resources(io: Io, measured: Measured, given: { cpus?: string; memory?: string; pids?: string; cpuHints?: string; clear: boolean }): Promise<number> {
   const limiting = given.cpus !== undefined || given.memory !== undefined || given.pids !== undefined;
   const setting = limiting || given.cpuHints !== undefined;
   if (given.clear && setting) {
@@ -788,6 +882,14 @@ async function resources(io: Io, given: { cpus?: string; memory?: string; pids?:
   if (!given.clear && !setting) {
     if (!(await showResources(io))) return EXIT.error;
     io.out(`Stored in: ${resourcesPath(io.home)}`);
+    const absence = limitAbsence(stored.limits, (await readLimit(io.home)).maxRunners);
+    if (absence) io.out(`${absence.level === "warning" ? "Warning" : "Note"}: ${absence.text}`);
+    // One table over every kind of runner this machine has, against what the machine has.
+    const reserved = await reservedHere(io, await measured(), stored, null);
+    io.out("");
+    for (const line of reservedTable(reserved)) io.out(line);
+    const over = reservedSum(reserved).warning;
+    if (over) io.out(`Warning: ${over}`);
     return EXIT.ok;
   }
   // A file that cannot be read is replaced, not built on.
@@ -855,7 +957,8 @@ async function hardening(io: Io, value: string | undefined): Promise<number> {
   return EXIT.ok;
 }
 
-async function localState(io: Io, noun: MachineNoun): Promise<void> {
+async function localState(io: Io, platform: Platform): Promise<void> {
+  const noun = platform.noun;
   io.out(`Local maximum: ${(await readLimit(io.home)).maxRunners}`);
   const engineRunners = await engineStatus(io);
   if (engineRunners) io.out(engineRunners);
@@ -864,6 +967,13 @@ async function localState(io: Io, noun: MachineNoun): Promise<void> {
   io.out(stored.problem ? `Per runner: unknown (${stored.problem})` : describeRunnerLimits(stored.limits));
   const hints = stored.problem ? null : cpuHintsText(withCpuHints(stored.limits));
   if (hints) io.out(hints);
+  const absence = stored.problem ? null : limitAbsence(stored.limits, (await readLimit(io.home)).maxRunners);
+  if (absence) io.out(`${absence.level === "warning" ? "Warning" : "Note"}: ${absence.text}`);
+  // Said only where there is more than one kind to add up, or the sum is too much: a host of containers alone reads as it did.
+  const reserved = await reservedHere(io, platform, stored, null);
+  const over = reservedSum(reserved).warning;
+  if (reserved.kinds.length > 1 || over) io.out(`Reserved together: ${reservedText(reserved)}`);
+  if (over) io.out(`Warning: ${over}`);
   const isolation = await loadLastIsolation(io.home);
   io.out(
     isolation
@@ -887,7 +997,7 @@ async function status(io: Io, platform: Platform): Promise<number> {
   const paired = await loadState(io.home);
   if (!paired) {
     io.out("Not paired.");
-    await localState(io, platform.noun);
+    await localState(io, platform);
     await offeringsLine(io, platform);
     await serviceStatus(io, platform);
     for (const line of await updateLines(io, platform)) io.out(line);
@@ -913,7 +1023,7 @@ async function status(io: Io, platform: Platform): Promise<number> {
   const reconciled = await loadLastReconciliation(io.home);
   io.out(reconciled ? `Last reconciliation: ${new Date(reconciled.at).toISOString()} (${reconciled.cause})` : "Last reconciliation: never");
   io.out(`Outcomes waiting to be sent: ${(await createJournal(io.home)).entries().length}`);
-  await localState(io, platform.noun);
+  await localState(io, platform);
   await offeringsLine(io, platform);
   await serviceStatus(io, platform);
   for (const line of await updateLines(io, platform)) io.out(line);
@@ -1113,10 +1223,21 @@ export async function main(argv: string[], io: Io): Promise<number> {
           return EXIT.ok;
         }
         if (argument === "rollback") {
+          const below = await rollbackBelowFloor(io, platform);
+          if (below) {
+            io.err(
+              `Not put back: ${below.version} is below ${below.floor}, the lowest version a host may be moved to, set by a release that fixes a vulnerability in the worker. Nothing was changed. If this version does not serve, update forward instead: \`running-man-worker update --to <a version from ${below.floor} on>\`.`
+            );
+            return EXIT.refused;
+          }
           const ended = await rollBack(io, platform, "by_hand");
           if (!ended) {
             io.err("There is no earlier version to go back to.");
             return EXIT.refused;
+          }
+          if (ended.cause === "never_switched") {
+            io.out(`Nothing to put back: the update to ${ended.to} was never switched in, and ${ended.from} runs as before.`);
+            return EXIT.ok;
           }
           await requestRestart(io.home, (io.clocks?.wall ?? Date.now)());
           io.out(`Put back: ${ended.from} runs again once the service has started again, which it does when it holds no runner.`);
@@ -1132,7 +1253,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         return await service(io, await measured(), argument, Number.isSafeInteger(lines) && lines > 0 ? lines : 100);
       }
       case "check":
-        return await check(io, measured, values.image ?? DEFAULT_RUNNER_IMAGE, values.json ?? false);
+        return await check(io, measured, values.image, values.json ?? false);
       case "activity":
         return await activity(io, await measured(), values.json ?? false);
       case "run":
@@ -1154,7 +1275,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
       // and on Linux: neither command asks the machine or its engine which it is.
       case "resources":
         if (positionals.length > 1) break;
-        return await resources(io, { cpus: values.cpus, memory: values.memory, pids: values.pids, cpuHints: values["cpu-hints"], clear: values.clear ?? false });
+        return await resources(io, measured, { cpus: values.cpus, memory: values.memory, pids: values.pids, cpuHints: values["cpu-hints"], clear: values.clear ?? false });
       case "hardening":
         if (positionals.length > 2) break;
         return await hardening(io, argument);

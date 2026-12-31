@@ -4,7 +4,7 @@
 
 | What | Where | Status |
 | --- | --- | --- |
-| Increment A, the Mac: Docker Sandboxes (`sbx`) as a method | [proof-sbx-mac.md](./proof-sbx-mac.md) | **REPORTED by the operator; not verified by us**: gates reported passed; the terms accepted **conditionally** ("for now", until there are paying customers); P-SBX-14 **LIVE VALIDATION PENDING** (read on or after 2027-01-05); P-SBX-16 **BLOCKED** (no sleep test); six rows added afterwards (P-SBX-18 to 23) **LIVE VALIDATION PENDING** |
+| Increment A, the Mac: Docker Sandboxes (`sbx`) as a method | [proof-sbx-mac.md](./proof-sbx-mac.md) | **REPORTED by the operator; not verified by us**: gates reported passed; the terms accepted **conditionally** ("for now", until there are paying customers); P-SBX-14 **LIVE VALIDATION PENDING** (read on or after 2027-01-05); P-SBX-16 **NOT APPLICABLE by the owner's choice (2026-12-31)** (no sleep test was or will be run; sleep stays unmeasured); six rows added afterwards (P-SBX-18 to 23) **LIVE VALIDATION PENDING** |
 | Increment A, the lab: a throwaway Proxmox machine as a method | [proof-proxmox-lab.md](./proof-proxmox-lab.md) | Every row **LIVE VALIDATION PENDING** |
 | Verdict of increment A | sbx: reported "build, subject to row 14 and the untested sleep case"; the design adds P-SBX-18, 19 and 23 as gates before any job is served. Proxmox: not run | sbx **REPORTED**; Proxmox **LIVE VALIDATION PENDING** |
 | Acceptance checklist, increment B (`sbx-sandbox` on a Mac), by hand | [acceptance-sbx-mac.md](./acceptance-sbx-mac.md) | **NOT YET ACCEPTED**: built and tested against a scripted stand-in only; all 44 live rows **LIVE VALIDATION PENDING** |
@@ -27,7 +27,7 @@ Kept here so that nobody mistakes the design's confidence for knowledge. Sources
 
 - Reported settled: the terms (conditionally), the standard-input channel and no trace of it, an unattended listing under launchd (by full path only), native ARM64 with 4 KB pages, a real job with `docker build` and `docker run`, that data does not cross to the Mac, the gateway or another sandbox, sizes and times.
 - **Still open, with a row**: whether the owner's SSH agent can be reached from inside (forwarding was found **on**) — **P-SBX-18**, a gate; whether credentials stored in the tool are injected into a job's requests — **P-SBX-19**, a gate; a sandbox with no folder at all — P-SBX-20; wildcard forms — P-SBX-21; a prepared image — P-SBX-22; the probe by data as the product will run it — **P-SBX-23**, a gate; how long a sign-in lasts — **P-SBX-14**.
-- **Still open, with no row run**: sleep (**P-SBX-16**, blocked by the owner's choice); a real job across a real worker restart; two jobs at once under load; every Linux host.
+- **Still open, with no row run**: sleep (**P-SBX-16** and acceptance row B-44: not applicable by the owner's choice, 2026-12-31 — unmeasured, and it stays so); a real job across a real worker restart; two jobs at once under load; every Linux host.
 
 **About Proxmox** — none of it observed:
 
@@ -54,3 +54,20 @@ Kept here so that nobody mistakes the design's confidence for knowledge. Sources
 5. Run the Cleanup section whether the run finished or not, and record that it left nothing.
 6. Run `bun scripts/scan-evidence.ts specs/*/evidence` before committing.
 7. Correct [research.md](../research.md), the contracts and the spec's Decisions wherever a row came out differently from what was read. Only then write the summary line.
+
+## A result that somebody else observed: REPORTED
+
+A result this project did not observe itself is never written as confirmed and never left out. It is recorded as **reported**, in the status cell of its row, in exactly this form:
+
+```
+**REPORTED by the operator, YYYY-MM-DD; not verified by us**: <what was reported, in the reporter's own terms>
+```
+
+The rule:
+
+- The date is the day of the run as it was reported. A file whose summary line gives the date once may leave it out of its rows, and then says so in that summary.
+- A row keeps what the report said it did **not** show, and any deviation from the step as written.
+- **PASSED** is only for a run whose output is in this folder. A reported row never makes a report read accepted, and a row nobody reported stays **LIVE VALIDATION PENDING**.
+- Nothing is reconstructed: a value enters only from the operator's own notes or pasted output. Not from memory, and not from a summary of a conversation. Without them the row stays pending.
+- No real repository, organization, person, host name or address: placeholders such as `<owner-1>/<repo-1>` and `host-1`.
+- Run `bun scripts/scan-evidence.ts specs/*/evidence` before committing.

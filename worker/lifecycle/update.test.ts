@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
-import { VERSION } from "../../shared/version";
+import { belowFloor, highestFloor, isReleaseVersion, UPDATE_FLOOR } from "../../shared/release";
+import { compareVersions, VERSION } from "../../shared/version";
 import { createHarness, selectRepo, setCapacity, view } from "../../tests/support";
 import { pairingToken } from "../harness";
 import { EXIT } from "../main";
+import { loadCredential } from "../credential";
 import { directory, heldPath } from "../state";
 import { sha256 } from "./release";
 import { until } from "../testing";
@@ -118,12 +120,21 @@ describe("update on a managed host", () => {
       return asked;
     };
 
+    /**
+     * `update --to <next> --drain` on a host that fetches the release itself: the next version is published at the
+     * project's release address. (`--from` is refused with `--drain`: the service would not have the carried files.)
+     */
+    const drain = (l: Awaited<ReturnType<typeof installed>>["l"], more: string[] = [], change: { asset?: string; sums?: string } = {}) => {
+      l.publish(NEXT, change);
+      return l.run(["update", "--to", NEXT, "--drain", ...more], { as: "service" });
+    };
+
     test("it fetches, verifies and tries the version first, then asks with that version and the checksum of what it verified; it changes nothing on the machine itself, runner or no runner", async () => {
       const { l, root } = await installed();
       // A runner here would make the plain command refuse or wait. With --drain the server is the one that waits for it.
       l.machine.containers.set("c1", { id: "c1", name: "rm-a-b", runnerId: "rnr_a", hostId: "host_a", exit: () => {} });
       const asked = server(l, [status("requested")]);
-      expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain"], { as: "service" })).toBe(EXIT.ok);
+      expect(await drain(l)).toBe(EXIT.ok);
       expect(steps(l.out)).toEqual(["[1/7] Able to update: done", "[2/7] Fetch: done", "[3/7] Checksum: warning", "[4/7] Self-test: done", "[5/7] No runner held: not applicable"]);
       expect(asked).toEqual([{ method: "POST", path: "/worker/v1/updates", body: { version: NEXT, sha256: expected }, authorized: true }]);
       expect(l.output()).toContain("the server was asked to drain this host, update it to " + NEXT + " and resume it (upd_test0001); this command changed nothing");
@@ -135,7 +146,7 @@ describe("update on a managed host", () => {
     test("nothing is asked of the server when what was fetched does not verify", async () => {
       const { l, root } = await installed();
       const asked = server(l, []);
-      expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT, { asset: "tampered\n" }), "--drain"], { as: "service" })).toBe(EXIT.refused);
+      expect(await drain(l, [], { asset: "tampered\n" })).toBe(EXIT.refused);
       expect(l.output()).toContain("Checksum: refused [checksum_mismatch]");
       expect(asked).toEqual([]);
       await unchanged(l, root);
@@ -144,7 +155,7 @@ describe("update on a managed host", () => {
     test("a server too old to do it: refused with what to do instead, and nothing changed", async () => {
       const { l, root } = await installed();
       const asked = server(l, [new Response("Not Found", { status: 404 })]);
-      expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain"], { as: "service" })).toBe(EXIT.refused);
+      expect(await drain(l)).toBe(EXIT.refused);
       expect(l.output()).toContain("No runner held: refused [drain_unsupported] — This server is older and cannot drain a host for an update. Nothing was changed.");
       expect(l.output()).toContain("drain it in the dashboard first and resume it afterwards");
       expect(asked).toHaveLength(1);
@@ -153,7 +164,7 @@ describe("update on a managed host", () => {
 
     test("the server of this suite, which is this release, drains a host only for its own version, and says so", async () => {
       const { l, root } = await installed();
-      expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain"], { as: "service" })).toBe(EXIT.refused);
+      expect(await drain(l)).toBe(EXIT.refused);
       expect(l.output()).toContain(`No runner held: refused [drain_refused] — The server did not take the update: This server is ${VERSION} and drains a host only for an update to its own version, not to ${NEXT}.`);
       await unchanged(l, root);
     });
@@ -170,7 +181,7 @@ describe("update on a managed host", () => {
         status("applying"),
         status("done"),
       ]);
-      expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain", "--wait"], { as: "service" })).toBe(EXIT.ok);
+      expect(await drain(l, ["--wait"])).toBe(EXIT.ok);
       expect(asked.map((request) => `${request.method} ${request.path}`)).toEqual(["POST /worker/v1/updates", ...Array(6).fill("GET /worker/v1/updates/upd_test0001")]);
       expect(l.out.filter((line) => /^Waiting|^Switching|^Updated/.test(line))).toEqual([
         "Waiting: another host is being updated first.",
@@ -182,7 +193,7 @@ describe("update on a managed host", () => {
       await unchanged(l, root);
 
       const failing = server(l, [status("requested"), status("cancelled", { message: "The update was cancelled in the dashboard." })]);
-      expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain", "--wait"], { as: "service" })).toBe(EXIT.error);
+      expect(await drain(l, ["--wait"])).toBe(EXIT.error);
       expect(l.err.join("\n")).toContain("The update was cancelled in the dashboard.");
       expect(failing).toHaveLength(2);
     });
@@ -190,7 +201,7 @@ describe("update on a managed host", () => {
     test("--wait ends when the host did not come back: not zero, with what to look at, and nothing asked of the server but how it goes", async () => {
       const { l, root } = await installed();
       const asked = server(l, [status("requested"), status("applying"), status("not_returned"), status("not_returned")]);
-      expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain", "--wait"], { as: "service" })).toBe(EXIT.error);
+      expect(await drain(l, ["--wait"])).toBe(EXIT.error);
       expect(l.err.join("\n")).toContain(`The service was told to switch to ${NEXT} and the server has not heard of it on that version in time.`);
       expect(l.err.join("\n")).toContain("`running-man-worker update status`");
       // It stopped at the first answer that said so, and asked for nothing to be changed.
@@ -202,7 +213,7 @@ describe("update on a managed host", () => {
       for (const state of ["failed", "rolled_back", "cancelled", "skipped"]) {
         const { l } = await installed();
         const asked = server(l, [status("requested"), status(state, { message: `It ended as ${state}, said the server.` })]);
-        expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain", "--wait"], { as: "service" })).toBe(EXIT.error);
+        expect(await drain(l, ["--wait"])).toBe(EXIT.error);
         expect(l.err.join("\n")).toContain(`It ended as ${state}, said the server.`);
         expect(asked).toHaveLength(2);
       }
@@ -213,13 +224,85 @@ describe("update on a managed host", () => {
       const unreachable = (n: number) => Array.from({ length: n }, (_, index) => new Response(`Bad Gateway ${index + 1}`, { status: 502 }));
       // One short of the bound, then an answer: the count is of answers in a row, and starts again.
       const asked = server(l, [status("requested"), ...unreachable(WAIT_UNANSWERED_MAX - 1), status("waiting", { runners: 1, busy: 1 }), ...unreachable(WAIT_UNANSWERED_MAX), status("done")]);
-      expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain", "--wait"], { as: "service" })).toBe(EXIT.error);
+      expect(await drain(l, ["--wait"])).toBe(EXIT.error);
       expect(l.err.join("\n")).toContain(`The server did not say how the update goes ${WAIT_UNANSWERED_MAX} times in a row, over 2 minutes (last: `);
       expect(l.err.join("\n")).toContain("502");
       expect(l.err.join("\n")).toContain("asked the server to change nothing");
       // Every request after the first only asked; the answer that would have said "done" was never fetched.
       expect(asked.map((request) => request.method)).toEqual(["POST", ...Array(2 * WAIT_UNANSWERED_MAX).fill("GET")]);
       expect(new Set(asked.slice(1).map((request) => request.path))).toEqual(new Set(["/worker/v1/updates/upd_test0001"]));
+      await unchanged(l, root);
+    });
+
+    /** A server that answers `hello` as one from before it said what it supports (or before it had the route), in front of the suite's own. */
+    const olderServer = (l: Awaited<ReturnType<typeof installed>>["l"], hello: () => Response) => {
+      const asked: string[] = [];
+      l.between.answer = (path, init) => {
+        asked.push(`${init.method ?? "GET"} ${path}`);
+        if (path === "/worker/v1/hello") return hello();
+        return path.startsWith("/worker/v1/updates") ? new Response("Not Found", { status: 404 }) : null;
+      };
+      return asked;
+    };
+
+    for (const [what, hello] of [
+      ["is of a version from before the route, and says nothing of what it supports", () => Response.json({ serverVersion: "0.11.1", hostId: "host_a", name: "rack-01", deploymentLabel: "rm-rack-01" })],
+      ["says it supports something else, and not this", () => Response.json({ serverVersion: VERSION, hostId: "host_a", name: "rack-01", deploymentLabel: "rm-rack-01", supports: ["something_else"] })],
+      ["has no `hello` at all", () => new Response("Not Found", { status: 404 })],
+    ] as const) {
+      test(`a server that ${what} is older: refused before anything is fetched, staged or asked of it (issue 043)`, async () => {
+        const { l, root } = await installed();
+        l.publish(NEXT);
+        const asked = olderServer(l, hello);
+        expect(await l.run(["update", "--to", NEXT, "--drain"], { as: "service" })).toBe(EXIT.refused);
+        expect(steps(l.out)).toEqual(["[1/7] Able to update: refused [drain_unsupported]"]);
+        expect(l.output()).toContain("Able to update: refused [drain_unsupported] — This server is older and cannot drain a host for an update. Nothing was changed.");
+        // It was asked what it supports, and nothing more: no update was asked for, and nothing was fetched from the release.
+        expect(asked).toEqual(["GET /worker/v1/hello"]);
+        expect(l.fetched).toEqual([]);
+        await unchanged(l, root);
+      });
+    }
+
+    test("0.12.0, the one release that drains and does not say so in `hello`, is asked as it always was (issue 043)", async () => {
+      const { l } = await installed();
+      const asked: string[] = [];
+      l.between.answer = (path, init) => {
+        asked.push(`${init.method ?? "GET"} ${path}`);
+        if (path === "/worker/v1/hello") return Response.json({ serverVersion: "0.12.0", hostId: "host_a", name: "rack-01", deploymentLabel: "rm-rack-01" });
+        return path === "/worker/v1/updates" ? status("requested") : null;
+      };
+      expect(await drain(l)).toBe(EXIT.ok);
+      expect(steps(l.out)).toEqual(["[1/7] Able to update: done", "[2/7] Fetch: done", "[3/7] Checksum: warning", "[4/7] Self-test: done", "[5/7] No runner held: not applicable"]);
+      expect(asked.at(-1)).toBe("POST /worker/v1/updates");
+    });
+
+    test("a server that says it can drain is asked to, after the version was fetched and verified (issue 043)", async () => {
+      const { l } = await installed();
+      const order: string[] = [];
+      l.between.answer = (path, init) => {
+        order.push(`${init.method ?? "GET"} ${path}`);
+        return path === "/worker/v1/updates" ? status("requested") : null;
+      };
+      expect(await drain(l)).toBe(EXIT.ok);
+      // `hello` first; the staged worker's self-test asks it again; the request for the update comes last.
+      expect(order[0]).toBe("GET /worker/v1/hello");
+      expect(order.at(-1)).toBe("POST /worker/v1/updates");
+      expect(l.fetched.length).toBeGreaterThan(0);
+    });
+
+    test("`--drain` with `--from` is refused before anything is read, asked or staged, and says what to do instead (issue 042)", async () => {
+      const { l, root } = await installed();
+      const before = l.requests.length;
+      expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain"], { as: "service" })).toBe(EXIT.refused);
+      expect(steps(l.out)).toEqual(["[1/7] Able to update: refused [drain_with_from]"]);
+      expect(l.output()).toContain("`--drain` and `--from` cannot be used together: with `--drain` the running service fetches the version from the release itself");
+      expect(l.output()).toContain("drain it in the dashboard, run `update --from <directory> --wait`, and resume it afterwards");
+      expect(l.requests.slice(before)).toEqual([]);
+      await unchanged(l, root);
+      // With `--wait` as well, and whatever the order of the options.
+      expect(await l.run(["update", "--drain", "--wait", "--from", l.release(NEXT)], { as: "service" })).toBe(EXIT.refused);
+      expect(l.requests.slice(before)).toEqual([]);
       await unchanged(l, root);
     });
 
@@ -272,12 +355,14 @@ describe("update on a managed host", () => {
     // A record that names a base, as one written by something other than setup might: it is not read.
     const record = join(root, "install.json");
     writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")), releaseBase: "https://elsewhere.example/releases" }));
+    // The server is asked what it says of itself (the floor its release sets) and nothing else; then the release, at the project's address.
+    const hello = `${(await loadCredential(l.serviceHome, l.machine))!.url}/worker/v1/hello`;
     expect(await main(["update", "--to", NEXT], io({}))).toBe(EXIT.refused);
-    expect(asked).toEqual([`https://github.com/get2knowio/running-man/releases/download/v${NEXT}/SHA256SUMS`]);
+    expect(asked).toEqual([hello, `https://github.com/get2knowio/running-man/releases/download/v${NEXT}/SHA256SUMS`]);
     asked.length = 0;
     l.out.length = 0;
     expect(await main(["update", "--to", NEXT], io({ RUNNING_MAN_RELEASE_BASE: "https://mirror.example/releases" }))).toBe(EXIT.refused);
-    expect(asked).toEqual([`https://mirror.example/releases/v${NEXT}/SHA256SUMS`]);
+    expect(asked).toEqual([hello, `https://mirror.example/releases/v${NEXT}/SHA256SUMS`]);
     expect(l.out.join("\n")).toContain("Fetching from https://mirror.example/releases, as RUNNING_MAN_RELEASE_BASE says, not from the project's release.");
     // Plain http anywhere but this machine is refused before anything is asked.
     asked.length = 0;
@@ -332,7 +417,12 @@ describe("after the switch", () => {
     writeRecord(l.serviceHome, switched(Date.now()));
     expect(await l.run(["update", "guard"], { as: "service" })).toBe(EXIT.ok);
     expect(l.out.join("\n")).toContain(`The update to ${NEXT} was cut short before the switch; ${VERSION} runs as before.`);
-    expect(await readUpdate(l.serviceHome)).toMatchObject({ state: "rolled_back", cause: "did_not_start", from: VERSION, to: NEXT });
+    // Not a roll-back: the new version was never switched in, and the record says so (issue 041).
+    expect(await readUpdate(l.serviceHome)).toMatchObject({ state: "rolled_back", cause: "never_switched", from: VERSION, to: NEXT });
+    expect(await l.run(["update", "status"], { as: "service" })).toBe(EXIT.ok);
+    expect(l.out.join("\n")).toContain(`Update: to ${NEXT} was never switched in`);
+    expect(l.out.join("\n")).toContain(`${VERSION} runs as before; nothing was put back`);
+    expect(l.out.join("\n")).not.toContain("rolled back");
     expect(readlinkSync(join(root, "current"))).toBe(`versions/${VERSION}`);
     expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT)], { as: "service" })).toBe(EXIT.ok);
     expect(readlinkSync(join(root, "current"))).toBe(`versions/${NEXT}`);
@@ -626,5 +716,80 @@ describe("the service, after `update` switched the program", () => {
     expect(await l.run(["run"], { as: "service" })).toBe(EXIT_RESTART);
     expect(readlinkSync(join(root, "current"))).toBe("versions/0.7.9");
     expect(await readUpdate(l.serviceHome)).toMatchObject({ state: "rolled_back", cause: "refused_by_server" });
+  });
+});
+
+describe("a version floor for updates (issue 044)", () => {
+  const unmoved = async (l: Awaited<ReturnType<typeof installed>>["l"], root: string) => {
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${VERSION}`);
+    expect(readdirSync(join(root, "versions"))).toEqual([VERSION]);
+    expect(await readUpdate(l.serviceHome)).toBeNull();
+  };
+
+  test("this release sets none, and a floor is never above the release that sets it", () => {
+    expect(UPDATE_FLOOR === null || (isReleaseVersion(UPDATE_FLOOR) && compareVersions(UPDATE_FLOOR, VERSION)! <= 0)).toBe(true);
+    expect(highestFloor(null, undefined, "latest", "0.9.0", "0.10.0", "0.9.9")).toBe("0.10.0");
+    expect(highestFloor(null, undefined)).toBeNull();
+    expect([belowFloor("0.9.9", "0.10.0"), belowFloor("0.10.0", "0.10.0"), belowFloor("0.10.1", "0.10.0"), belowFloor("0.1.0", null), belowFloor("0.1.0", "latest")]).toEqual([true, false, false, false, false]);
+  });
+
+  test("`update --to` a version below the floor this worker's release sets is refused, naming both; the floor itself is not", async () => {
+    const { l, root } = await installed();
+    l.settings.updateFloor = LATER;
+    expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT)], { as: "service" })).toBe(EXIT.refused);
+    expect(steps(l.out)).toEqual(["[1/7] Able to update: refused [below_floor]"]);
+    expect(l.output()).toContain(`${NEXT} is below ${LATER}, the lowest version a host may be moved to: a release that fixes a vulnerability in the worker set that floor. Update to ${LATER} or later.`);
+    await unmoved(l, root);
+    expect(await l.run(["update", "--to", LATER, "--from", l.release(LATER)], { as: "service" })).toBe(EXIT.ok);
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${LATER}`);
+  });
+
+  test("the floor the server's release states in `hello` holds as well, for a worker whose own release sets none", async () => {
+    const { l, root } = await installed();
+    const forward = l.between;
+    forward.answer = (path) => (path === "/worker/v1/hello" ? Response.json({ serverVersion: LATER, hostId: "host_a", name: "rack-01", deploymentLabel: "rm-rack-01", updateFloor: LATER }) : null);
+    expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT)], { as: "service" })).toBe(EXIT.refused);
+    expect(l.output()).toContain(`Able to update: refused [below_floor] — ${NEXT} is below ${LATER}`);
+    await unmoved(l, root);
+    // A server that cannot be asked now states no floor: the command goes on, held to its own release's floor only.
+    let hellos = 0;
+    forward.answer = (path) => (path === "/worker/v1/hello" && ++hellos === 1 ? new Response("Bad Gateway", { status: 502 }) : null);
+    expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT)], { as: "service" })).toBe(EXIT.ok);
+  });
+
+  test("a worker says the floor of its release at each contact, and nothing of one where it sets none", async () => {
+    const { l } = await installed();
+    const { PLATFORMS } = await import("../platform");
+    const io = { ...l.io(l.installed()), home: l.serviceHome };
+    Object.assign(l.machine, { uid: "999", asAccount: true });
+    expect(await installReport(io, PLATFORMS.linux)).not.toHaveProperty("updateFloor");
+    expect(await installReport({ ...io, updateFloor: LATER }, PLATFORMS.linux)).toMatchObject({ selfUpdate: true, updateFloor: LATER });
+  });
+
+  test("`update rollback` to a version below the floor is refused and says what to do instead; without a floor it goes back", async () => {
+    const { l, root } = await installed();
+    expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT)], { as: "service" })).toBe(EXIT.ok);
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${NEXT}`);
+    // The release that now runs is the one that sets the floor: the version before it is below.
+    l.settings.updateFloor = NEXT;
+    expect(await l.run(["update", "rollback"], { as: "service" })).toBe(EXIT.refused);
+    expect(l.err.join("\n")).toContain(`Not put back: ${VERSION} is below ${NEXT}, the lowest version a host may be moved to`);
+    expect(l.err.join("\n")).toContain(`update forward instead: \`running-man-worker update --to <a version from ${NEXT} on>\``);
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${NEXT}`);
+    expect(await readUpdate(l.serviceHome)).toMatchObject({ state: "switched", to: NEXT });
+    l.settings.updateFloor = null;
+    expect(await l.run(["update", "rollback"], { as: "service" })).toBe(EXIT.ok);
+    expect(l.out.join("\n")).toContain(`Put back: ${VERSION} runs again`);
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${VERSION}`);
+  });
+
+  test("`update rollback` when the switch never took place says that nothing is put back, and asks for no restart (issue 041)", async () => {
+    const { l, root } = await installed();
+    writeRecord(l.serviceHome, { id: "u1", from: VERSION, to: NEXT, state: "switched", switchedAt: Date.now(), starts: 0 });
+    expect(await l.run(["update", "rollback"], { as: "service" })).toBe(EXIT.ok);
+    expect(l.out.join("\n")).toContain(`Nothing to put back: the update to ${NEXT} was never switched in, and ${VERSION} runs as before.`);
+    expect(await restartRequested(l.serviceHome)).toBe(false);
+    expect(await readUpdate(l.serviceHome)).toMatchObject({ state: "rolled_back", cause: "never_switched" });
+    expect(readlinkSync(join(root, "current"))).toBe(`versions/${VERSION}`);
   });
 });

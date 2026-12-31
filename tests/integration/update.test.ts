@@ -662,3 +662,119 @@ describe("the record of who asked for which update", () => {
     }
   });
 });
+
+describe("a switch that was recorded and never made (issue 041)", () => {
+  const applying = async () => {
+    const { h, hosts } = await fleet(["linux-x64"]);
+    const host = hosts[0]!;
+    await ask(h, host);
+    const sent = await prepared(h, host);
+    expect(await contact(h, host)).toMatchObject({ action: "apply" });
+    return { h, host, id: sent.updateId };
+  };
+  const NEVER = { type: "rolled_back", cause: "did_not_start", from: VERSION, to: BEHIND, switched: false };
+
+  test("the worker says the new program was never started: the update ends as failed, never switched, not as put back; the host is served on its old version", async () => {
+    const { h, host, id } = await applying();
+    expect(launchGate(h.core, getHost(h.db, host.hostId)!)).toBe("updating");
+    expect(await say(h, host, id, NEVER)).toBe(200);
+    const update = (await shown(h, host)).worker.update!;
+    expect(update).toMatchObject({ state: "failed", code: "never_switched" });
+    expect(update.message).toContain("Nothing was switched and nothing was put back; the host serves on the version it had.");
+    expect(update.message).not.toContain("was put back.");
+    // Its end is recorded as a failure, and nowhere as a roll-back.
+    expect(updateEvents(h, host)).toEqual(["update_requested", "update_prepared", "update_applying", "update_failed"]);
+    expect(listHostEvents(h.db, host.hostId).find((event) => event.type === "update_failed")!.detail).toMatchObject({ code: "never_switched" });
+    expect(launchGate(h.core, getHost(h.db, host.hostId)!)).toBeNull();
+    // Said twice, it changes nothing the second time; and it can be asked again at once.
+    expect(await say(h, host, id, NEVER)).toBe(200);
+    expect(updateEvents(h, host)).toHaveLength(4);
+    expect((await ask(h, host)).status).toBe(202);
+  });
+
+  test("the answer of a worker from before this is read as it always was: a roll-back, with its cause", async () => {
+    const { h, host, id } = await applying();
+    expect(await say(h, host, id, { type: "rolled_back", cause: "did_not_start", from: VERSION, to: BEHIND })).toBe(200);
+    expect((await shown(h, host)).worker.update).toMatchObject({ state: "rolled_back", code: "did_not_start", message: expect.stringContaining("the previous version was put back") });
+    expect(updateEvents(h, host).at(-1)).toBe("update_rolled_back");
+  });
+
+  test("anything but `false` in that field is not the new answer, and a cause this server does not know is still refused", async () => {
+    const { h, host, id } = await applying();
+    expect(await say(h, host, id, { type: "rolled_back", cause: "never_switched", from: VERSION, to: BEHIND })).toBe(400);
+    expect(await say(h, host, id, { ...NEVER, switched: "no" })).toBe(200);
+    expect((await shown(h, host)).worker.update).toMatchObject({ state: "rolled_back", code: "did_not_start" });
+  });
+
+  test("said after the host was written down as back on the version it had with no word of why: the reason replaces that", async () => {
+    const { h, host, id } = await applying();
+    h.clock.advance(RETURN_DEADLINE_MS);
+    await h.reconciler.tick();
+    await contact(h, host);
+    h.clock.advance(60_000);
+    await contact(h, host);
+    expect((await shown(h, host)).worker.update).toMatchObject({ state: "failed", code: "back_on_previous" });
+    expect(await say(h, host, id, NEVER)).toBe(200);
+    expect((await shown(h, host)).worker.update).toMatchObject({ state: "failed", code: "never_switched" });
+  });
+
+  test("an update typed on the machine that was never switched in is recorded as a failure of that kind, not as a roll-back", async () => {
+    const { h, hosts } = await fleet(["linux-x64"]);
+    expect(await say(h, hosts[0]!, "local_abc123", NEVER)).toBe(200);
+    const events = listHostEvents(h.db, hosts[0]!.hostId).filter((event) => event.type.startsWith("update_"));
+    expect(events.map((event) => [event.type, event.detail.code, event.detail.local])).toEqual([["update_failed", "never_switched", true]]);
+  });
+});
+
+describe("what the server says of itself in `hello` (issues 043, 044)", () => {
+  const hello = async (h: Awaited<ReturnType<typeof fleet>>["h"], host: Stand) =>
+    (await (await h.app.request("/worker/v1/hello", { headers: { Authorization: `Bearer ${host.token}` } })).json()) as Record<string, unknown>;
+
+  test("it can drain a host for an update, said by name; and no floor where its release sets none", async () => {
+    const { h, hosts } = await fleet(["linux-x64"]);
+    const said = await hello(h, hosts[0]!);
+    expect(said.supports).toEqual(["update_drain"]);
+    expect(said).not.toHaveProperty("updateFloor");
+    // What it says it supports is there: the route answers the host's own request.
+    expect((await h.worker("/updates", { version: VERSION, sha256: sumOf(ASSET["linux-x64"]) }, hosts[0]!.token)).status).toBe(202);
+  });
+
+  test("the floor its release sets, where it sets one", async () => {
+    const { h, hosts } = await fleet(["linux-x64"], { updateFloor: "0.9.1" });
+    expect((await hello(h, hosts[0]!)).updateFloor).toBe("0.9.1");
+  });
+});
+
+describe("a version floor for updates (issue 044)", () => {
+  const AHEAD = "0.99.0";
+  const install = (extra: Record<string, unknown>) => ({ layout: "managed", service: "managed", asset: ASSET["linux-x64"], selfUpdate: true, remoteUpdate: REMOTE_UPDATE, ...STATED.linux, ...extra });
+
+  test("a host whose worker says its release sets a floor above this server is not taken back below it: refused with the floor named, and nothing is asked of the host", async () => {
+    const { h, hosts } = await fleet([{ kind: "linux-x64", version: AHEAD, install: install({ updateFloor: "0.98.0" }) }]);
+    const host = hosts[0]!;
+    const response = await ask(h, host, { confirm: true, downgrade: true });
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string; message: string; floor: string };
+    expect([body.error, body.floor]).toEqual(["below_floor", "0.98.0"]);
+    expect(body.message).toContain(`0.98.0 is the lowest version a host may be moved to`);
+    expect(body.message).toContain(`Update this server to 0.98.0 or later instead.`);
+    expect(rows(h)).toBe(0);
+    expect(await contact(h, host)).toMatchObject({ command: "none" });
+  });
+
+  test("a floor at or below this server's version, none, or one that is not a version, holds nothing back", async () => {
+    for (const updateFloor of [VERSION, "0.1.0", undefined, "latest"]) {
+      const { h, hosts } = await fleet([{ kind: "linux-x64", version: AHEAD, install: install(updateFloor === undefined ? {} : { updateFloor }) }]);
+      expect({ [String(updateFloor)]: (await ask(h, hosts[0]!, { confirm: true, downgrade: true })).status }).toEqual({ [String(updateFloor)]: 202 });
+    }
+  });
+
+  test("a worker that refuses for its floor is believed, and the card says why", async () => {
+    const { h, hosts } = await fleet([{ kind: "linux-x64", version: AHEAD }]);
+    const host = hosts[0]!;
+    expect((await ask(h, host, { confirm: true, downgrade: true })).status).toBe(202);
+    const sent = await contact(h, host);
+    expect(await say(h, host, sent.updateId, { type: "prepare_failed", code: "below_floor" })).toBe(200);
+    expect((await shown(h, host)).worker.update).toMatchObject({ state: "failed", code: "below_floor", message: expect.stringContaining("below the lowest one its release lets a host be moved to") });
+  });
+});

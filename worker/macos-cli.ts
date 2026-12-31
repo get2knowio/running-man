@@ -512,6 +512,21 @@ export const createMacosKind = (options: TartOptions = {}): OwnerKind => ({
       `macOS guests: ${read.config.acknowledgedOwnUse ? `at most ${max} at once` : `held (\`${ACKNOWLEDGE}\`)`}; image ${read.config.image}; guests recorded: ${guests} (\`running-man-worker macos status\` measures)`,
     ];
   },
+  // The configured memory of the image every guest is cloned from: one read of it, through the same door as every other `tart` call.
+  async reserves(io) {
+    const read = await readMacosConfig(io.home).catch(() => null);
+    // Held until its owner acknowledged what guests are for: nothing is started, and no program of the owner's is run.
+    if (read?.state !== "set" || !read.config.acknowledgedOwnUse) return null;
+    const got = await createTart(io.runner, () => {}, io.env, options.bound, undefined, options.timer)(read.config, ["get", read.config.image, "--format", "json"]);
+    if (got.exitCode !== 0) return { cpus: null, memoryBytes: null };
+    let cpus: unknown = null;
+    try {
+      cpus = (JSON.parse(got.stdout) as { CPU?: unknown } | null)?.CPU;
+    } catch {
+      // Not said.
+    }
+    return { cpus: Number.isSafeInteger(cpus) && (cpus as number) > 0 && (cpus as number) <= 1024 ? (cpus as number) : null, memoryBytes: parseVmConfig(got.stdout)?.memoryBytes ?? null };
+  },
   async afterLimit(io, max) {
     const read = await readMacosConfig(io.home).catch(() => null);
     if (read?.state !== "set") return ["macOS guests are not turned on on this Mac yet: `running-man-worker macos enable`."];

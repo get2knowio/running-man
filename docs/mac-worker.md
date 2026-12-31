@@ -97,8 +97,22 @@ image runs as, what each runner is given, and what this Mac offers
 server; the last line is the verdict. It pulls the default runner
 image (Running Man's [runner image](./runner-image.md) of the worker's own
 version) if it is absent, so the first run takes a while. Do this before your first
-start: a start must be claimed within 2 minutes, including any pull. If you set a
-different runner image in the dashboard, check it with `--image <ref>`.
+start: a start must be claimed within 2 minutes, including any pull.
+
+The first line says which image was checked and whose it is. With no `--image`,
+a paired Mac asks its server which image it starts runners from — the one named
+in the dashboard, or that server's release default — and checks that one:
+
+```
+Image: the server's image: registry.example/team/runner:7
+```
+
+Before pairing, when the server does not answer, or with a server too old to
+say, it checks the default built into the worker and says so
+(`Image: this worker's built-in default: … (this host is not paired; the server
+may start runners from another)`). `--image <ref>` always wins. `check --json`
+names both as `checkedImage` (`ref`, and `source`: `option`, `server` or
+`default`, with a `reason` for the last).
 
 ## 3. Pair
 
@@ -297,7 +311,8 @@ running-man-worker resources --cpu-hints off          # see "Jobs that count CPU
   and `4-7`.
 - `--memory <size>`: `8g`, `512m`, at least `6m`. Each runner is started with
   `--memory` and an equal `--memory-swap`, so it has no swap on top. A job that
-  needs more is killed by the kernel inside its own container.
+  needs more is killed by the kernel inside its own container. The job is not
+  told the limit: [jobs that size themselves from memory](./operator-guide.md#jobs-that-size-themselves-from-memory).
 - `--pids <n>`: from 64 to 4194304. It cannot be turned off.
 
 Each value can be set by itself; the others stay as they were.
@@ -357,6 +372,58 @@ CPU hints: on (4)
 
 `check` also fails (exit code 3) when the engine cannot carry them.
 
+**A host with no CPU limit or no memory limit says so.** With a limit of more
+than one runner at once it is a warning — one job can take the CPUs or the
+memory the others and the machine need, and CPU hints do nothing without a CPU
+limit — with the command that sets what is missing:
+
+```
+WARN  Per-runner limits: Runners have no CPU limit and no memory limit: with up to 2 at once, one job can take the CPUs and the memory the others and the machine need. CPU hints do nothing without a CPU limit. Set it with `running-man-worker resources --cpus <n> --memory <size>`.
+```
+
+`status` and `resources` print the same sentence after `Warning:`, and the
+host's card shows it. With one runner at a time it is a `NOTE` (`Note:`), and
+the card says nothing more than the values. It never fails a check and is not
+counted as a host that needs a look. `check --json` carries it as
+`limitsWarning`: `code` (always `runner_limit_absent`), `level` (`warning` or
+`note`), `missing` (`cpus`, `memory` or both) and `message`; `null` when both
+limits are set.
+
+**One sum of what every kind of runner reserves.** `resources` with nothing to
+set ends with one table: per kind its maximum, CPUs and memory for each, and
+the memory all of that kind can hold together, then the total against what the
+machine has:
+
+```
+Kind               Maximum  CPUs each  Memory each  Memory together
+container runners  2        2          8 GiB        16 GiB
+engine runners     3        2          4 GiB        12 GiB
+macOS guests       1        4          8 GiB        8 GiB
+Total                       14 in all               36 GiB
+Host: 12 CPUs, 48 GiB
+```
+
+- Container runners: their memory limit times the host's limit, and never more
+  than the container engine has. With no memory limit they count as all of the
+  engine's memory where the engine has less than the machine (its own virtual
+  machine, as on a Mac); where the engine is the machine (Linux), nothing
+  bounds them, the row says `no bound`, and they are left out of the total —
+  which is said under the table.
+- Engine runners and macOS guests appear once turned on, with their own
+  maximum (`limit --offering`). A guest's size is the configured memory of the
+  image guests are cloned from, read with `tart get <image> --format json`; it
+  is not read while guests are off (maximum 0) or not acknowledged.
+- When the total is more than three quarters of the machine's memory, `check`
+  prints `WARN  Reserved together: …` naming each kind with its share, and
+  `resources` and `status` print it after `Warning:`. It is a warning, never a
+  refusal: each kind still checks its own share before it starts anything.
+- `check` and `status` print the sum in one line (`Reserved together: 36 GiB of
+  the host's 48 GiB`) only where there is more than one kind, or a warning.
+- The worker sends the same rows with its engine report, and the host's card
+  shows the line and the warning (from a worker that reports it, to a server
+  that knows it; either one being older shows nothing). `check --json` has
+  them as `reserved`.
+
 ### Jobs that count CPUs
 
 A CPU limit changes what a job may **use**, not what the system says it **has**.
@@ -384,8 +451,20 @@ number of workers:
 | Variable | Read by | What it does |
 |----------|---------|--------------|
 | `PYTEST_XDIST_AUTO_NUM_WORKERS` | pytest-xdist | `pytest -n auto` (and `-n logical`) starts that many workers, whether or not psutil is installed. `-n 4` is not affected |
+| `PYTHON_CPU_COUNT` | Python 3.13 and later | `os.cpu_count()`, `os.process_cpu_count()` and `multiprocessing.cpu_count()` return that number, so `multiprocessing.Pool()`, `concurrent.futures` and everything else that sizes itself from them count the runner's CPUs. `-X cpu_count=<n>` on a job's own command line still wins |
 
 In the same measurement, with the hint: `pytest -n auto` with psutil started 2.
+(`PYTHON_CPU_COUNT` was added later and has not been measured on a runner: what
+it does is read from CPython's documentation and source — `Doc/using/cmdline.rst`
+and `Python/initconfig.c`, `config_init_cpu_count`, of 3.13.)
+
+`PYTHON_CPU_COUNT` is the one variable here that is more than a default number
+of workers: it changes what `os.cpu_count()` answers to **every** Python program
+in the job, including one that prints it. It is on the list by the owner's
+decision, because that answer is the one a CPU-limited runner should give. A
+Python before 3.13 does not know the variable: it ignores it, `os.cpu_count()`
+still counts every CPU of the engine there, and such a job sizes itself from
+`len(os.sched_getaffinity(0))` or from `nproc`, as below.
 
 - The value is the runner's CPU limit. A runner with no CPU limit is given
   nothing, and is started exactly as before.
@@ -423,11 +502,17 @@ tool would otherwise count the system's CPUs. Left out, and why:
   `CMAKE_BUILD_PARALLEL_LEVEL` make a serial `make` or `cmake --build`
   parallel; `VITEST_MAX_WORKERS` overrides what the project configured;
   `UV_THREADPOOL_SIZE` is not a CPU count at all.
-- More than a default number of workers: `PYTHON_CPU_COUNT` (Python 3.13 and
-  later) changes what `os.cpu_count()` returns to every program.
-- Not verified, so not added: `CARGO_BUILD_JOBS`, `MKL_NUM_THREADS`,
-  `POLARS_MAX_THREADS`, TensorFlow's variables. Playwright counts the system's
-  CPUs and has no such variable.
+- Already right, read in each tool's source since the list was first made:
+
+  | Variable | Where its tool reads it | Without it |
+  |----------|-------------------------|------------|
+  | `CARGO_BUILD_JOBS` | cargo `src/cargo/core/compiler/build_config.rs`, `BuildConfig::new` (as `build.jobs`) | `default_parallelism()`, which is Rust's `std::thread::available_parallelism`: affinity, and the cgroup quota (`library/std/src/sys/thread/unix.rs`). It would also override a project's own `build.jobs` in `.cargo/config.toml`: cargo's reference says environment variables take precedence over configuration files |
+  | `POLARS_MAX_THREADS` | polars `crates/polars-core/src/lib.rs`, the `POOL` thread pool (1.0.0) | `std::thread::available_parallelism()`: the same |
+  | `TF_NUM_INTRAOP_THREADS`, `TF_NUM_INTEROP_THREADS` | TensorFlow `tensorflow/core/common_runtime/process_util.cc` (`NumIntraOpThreadsFromEnvironment`, `NumInterOpThreadsFromEnvironment`) and `local_device.cc` | `port::MaxParallelism()`, which is `NumSchedulableCPUs()`: `sched_getaffinity` (`tsl/platform/default/port.cc`) |
+
+- Could not be verified, so not added: `MKL_NUM_THREADS`. Intel's MKL is not
+  published as source, so what it counts without the variable cannot be read.
+  Playwright counts the system's CPUs and has no such variable.
 
 **For a tool that is not on the list**, say it in the workflow. `nproc` is the
 runner's CPUs here and on a GitHub-hosted runner alike:
@@ -453,7 +538,9 @@ own with an engine inside (Docker's `sbx`). It is off until you turn it on with
 (`running-man-worker limit --offering linux/arm64/sbx-sandbox <n>`), and is held while SSH agent
 forwarding is on in `sbx`, among other checks. Docker's terms apply to it: accepted for now; not
 for commercial or multi-tenant use until re-read. It has not been validated live. Read
-[engine-runners.md](./engine-runners.md) before turning it on.
+[engine-runners.md](./engine-runners.md) before turning it on. Which kind a job that builds
+container images needs, on a Mac and on a Linux host:
+[the table in the operator guide](./operator-guide.md#jobs-that-need-a-container-engine).
 
 ## Replacing an existing self-hosted runner: reuse its label
 
@@ -516,6 +603,23 @@ restarted after a crash, and records the directory `docker` was found in, so
 install it again if that moves. If it cannot do anything (not paired, or the
 credential is refused) it stops and `service status` says why. The log is
 `~/Library/Logs/running-man/worker.log`. It does not keep the Mac awake.
+
+### Keep a serving Mac awake
+
+**What sleep does to a job is unmeasured.** No sleep test was run for macOS guests
+or for engine runners, and by the owner's choice (2026-12-31) none will be. For
+container runners, what Running Man does after a wake is described in
+[recovery](./recovery.md) — a job that slept too long is shown as interrupted
+and is never run again — and that too has not been observed on a real Mac. So
+do not rely on a job coming through a sleep: **keep a Mac awake while it
+serves.**
+
+Running Man does not change the Mac's sleep or power settings and holds no
+sleep assertion. Keeping it awake is yours to do, with the Mac's own means: its
+energy settings, or `caffeinate -is` in a terminal for as long as it should
+serve ([operator guide](./operator-guide.md#7-sleep-and-what-it-does-to-a-job)).
+Neither needs administrator rights, and nothing here asks you to turn off or
+weaken a protection of macOS.
 
 ### macOS asks whether the worker may use the local network
 
@@ -628,7 +732,7 @@ docker run --rm --name <name> --platform linux/arm64
   --cpus 4 --cpuset-cpus 0-3
   --memory 8589934592 --memory-swap 8589934592
   --entrypoint /bin/sh
-  -e ACTIONS_RUNNER_INPUT_JITCONFIG -e PYTEST_XDIST_AUTO_NUM_WORKERS <image id>
+  -e ACTIONS_RUNNER_INPUT_JITCONFIG -e PYTEST_XDIST_AUTO_NUM_WORKERS -e PYTHON_CPU_COUNT <image id>
   -c '<fixed script>' /home/runner
 ```
 

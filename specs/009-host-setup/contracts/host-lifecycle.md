@@ -96,7 +96,7 @@ Owner decision, 2026-12-27. An implementation's `setup` and `pair` take the pair
 
 | # | Step | Does | Refuses with |
 | --- | --- | --- | --- |
-| U1 | `able` | The install is the managed one; the service is the managed one; the program can be replaced by the worker; no other update is in progress; the target differs from what runs; for an instruction from the server (increment B), the target is not older than what runs unless the instruction says an operator asked for that | `layout_not_managed`, `service_not_managed`, `program_not_writable`, `update_in_progress`, `already_current`, `downgrade_refused` |
+| U1 | `able` | The install is the managed one; the service is the managed one; the program can be replaced by the worker; no other update is in progress; the target differs from what runs; for an instruction from the server (increment B), the target is not older than what runs unless the instruction says an operator asked for that; the target is not below a version floor the worker knows (its own release's, and the one the server's release states in `hello`). With `--drain`: not together with `--from` (refused before anything is measured or sent), and the server says in `hello` that it can drain (asked before anything is fetched) | `drain_with_from`, `drain_unsupported`, `layout_not_managed`, `service_not_managed`, `program_not_writable`, `update_in_progress`, `already_current`, `downgrade_refused`, `below_floor` |
 | U2 | `fetch` | As `S3`, the asset chosen by measuring again (§9), into `versions/<target>.staging/` when the service does it for the server's instruction, `versions/<target>.cli.staging/` when the command does it; each stager removes only its own | as `S3`, and `no_space` |
 | U3 | `verify` | As `S4`: the worker against `SHA256SUMS`, **and** against the expected checksum where one was given (by the server, or by hand) | as `S4` |
 | U4 | `selftest` | The running worker runs the staged one: it starts; it is the target version; it reads the pairing and the credential; the server accepts it (`GET /worker/v1/hello`) | `not_runnable`, `wrong_version`, `credential_unreadable`, `refused_by_server`, `server_unreachable` |
@@ -104,7 +104,7 @@ Owner decision, 2026-12-27. An implementation's `setup` and `pair` take the pair
 | U6 | `switch` | Records the update; `versions/<target>` in place; `current` repointed | — |
 | U7 | `restart` | The service is restarted on `current` | — |
 | U8 | `confirm` | The new worker's first accepted poll: the update is confirmed; `known-good` repointed; all but two versions removed; the server told | — |
-| U9 | `rollback` | **Only instead of U8.** `current` repointed to `known-good`; the service runs the previous version; the cause recorded and told | reports `rolled_back` with `did_not_start`, `no_contact`, `credential_unreadable`, `refused_by_server` or `by_hand` |
+| U9 | `rollback` | **Only instead of U8.** `current` repointed to `known-good`; the service runs the previous version; the cause recorded and told | reports `rolled_back` with `did_not_start`, `no_contact`, `credential_unreadable`, `refused_by_server` or `by_hand`; or with `never_switched` where the new program was never started (nothing was put back, or only the link) |
 
 - `U1`–`U4` change nothing that runs. A refusal there removes the staging directory and leaves the host serving on its version.
 - `U6` is the point of no return for cancelling, not for undoing.
@@ -115,7 +115,7 @@ Owner decision, 2026-12-27. An implementation's `setup` and `pair` take the pair
 
 **Timing** (constants in `protocol/host-lifecycle/constants.json`): the guard rolls back on the **third** unconfirmed start or **5 minutes** after the switch; a running new worker rolls itself back after **3 minutes** without an accepted contact.
 
-**The guard.** Before every start of the service, the program `known-good` points at is run as `update guard`. It reads the update record; with none, or a confirmed one, it does nothing. It never fails the start. A record that says `switched` while `current` does not point at its target — the machine stopped between recording and switching — is settled at once as `rolled_back` (`did_not_start`), and nothing is repointed; one whose target `known-good` already points at — the machine stopped between confirming and recording — is settled as `confirmed`.
+**The guard.** Before every start of the service, the program `known-good` points at is run as `update guard`. It reads the update record; with none, or a confirmed one, it does nothing. It never fails the start. A record that says `switched` while `current` does not point at its target — the machine stopped between recording and switching — is settled at once as `rolled_back` with the cause `never_switched` (the new program was never started: this is no roll-back, and `update status` and the server say so), and nothing is repointed; one whose target `known-good` already points at — the machine stopped between confirming and recording — is settled as `confirmed`.
 
 ## 4. Removal — `X1` to `X9`
 
@@ -179,6 +179,8 @@ Identifiers are stable; sentences are the product's wording and live in `shared/
 | `update_in_progress` | "An update to <version> is in progress on this host." |
 | `already_current` | "This host already runs <version>." |
 | `downgrade_refused` | "This host runs <running>, and <version> is older. An older version is installed only when it is asked for as one." |
+| `below_floor` | "<version> is below <floor>, the lowest version a host may be moved to: a release that fixes a vulnerability in the worker set that floor. Update to <floor> or later." |
+| `drain_with_from` | "`--drain` and `--from` cannot be used together: with `--drain` the running service fetches the version from the release itself, so the carried files would be verified and thrown away. Nothing was changed. On a host that cannot fetch the release: drain it in the dashboard, run `update --from <directory> --wait`, and resume it afterwards." |
 | `no_space` | "Not enough space in <path> for the new version." |
 | `credential_unreadable`, `refused_by_server` | "The new worker could not read the pairing." / "The server did not accept the new worker." |
 | `busy_declined` | "A job is running and removal was not confirmed. Nothing was changed." |
@@ -209,7 +211,8 @@ protocol/host-lifecycle/
     ├── setup.<scenario>.json            # fresh (Linux, macOS), as root, second run, adoption
     ├── setup.refused.<scenario>.json    # those of §2 that a stand-in machine can be put into
     ├── update.ok.json
-    ├── update.refused.<scenario>.json
+    ├── update.refused.<scenario>.json   # checksums, not managed, `--drain` with `--from`, below the version floor
+    ├── update.never-switched.json       # the guard settling a switch that was recorded and never made
     ├── remove.<scenario>.json
     ├── remove.refused.<scenario>.json
     ├── assets.json                      # measured machine → the worker it takes, or the refusal (§9)
@@ -220,7 +223,7 @@ protocol/host-lifecycle/
 
 A scenario is: the machine as found and what is true of it afterwards, each as a list of words defined in `glossary.json`; the command line; whether a pairing token arrives on standard input; and the expected exit code and list of steps with their results and reason codes (§1). The words are deliberately not the answers of particular commands: how a harness brings a machine into the state a word names is the implementation's own.
 
-**What the vectors do not cover in this increment**, and the TypeScript tests alone hold: the refusals of the script's steps `S1`–`S5` (covered for the script in `scripts/install.test.ts`, and `assets.json` for the choice of worker); the pairing refusals of `S11`; `U8` and `U9` with each rollback cause; and the guard's two interrupted-update cases of §3. An implementation in another language must take those from this document until scenarios for them exist.
+**What the vectors do not cover in this increment**, and the TypeScript tests alone hold: the refusals of the script's steps `S1`–`S5` (covered for the script in `scripts/install.test.ts`, and `assets.json` for the choice of worker); the pairing refusals of `S11`; `U8` and `U9` with each rollback cause but `never_switched` (`update.never-switched.json` has that one, as the guard settles it); the guard's other interrupted-update case of §3 (confirmed and not recorded); `drain_unsupported` and `drain_refused`, which need a server that answers in a particular way (`worker/lifecycle/update.test.ts`); and the floor a server states in `hello` (the vector has the worker's own). An implementation in another language must take those from this document until scenarios for them exist.
 
 No vector contains a real code or credential; placeholders are typed as in 007's fixtures (`<PAIRING_CODE>`, `<HOST_TOKEN>`).
 

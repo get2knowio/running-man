@@ -17,7 +17,7 @@
  * turn, from its drain until it is seen with a runner again (or wants none, or an operator says to go on).
  */
 import type { Inventory, PollResponse } from "../../shared/protocol";
-import { isReleaseVersion, isSha256 } from "../../shared/release";
+import { belowFloor, highestFloor, isReleaseVersion, isSha256, UPDATE_FLOOR } from "../../shared/release";
 import { scrubText } from "../../shared/scrub";
 import type { HostUpdateView, UpdatePlan, UpdateRunView, WorkerView } from "../../shared/snapshot";
 import {
@@ -101,6 +101,9 @@ function manifestOf(core: Core): ReleaseManifest | null {
   if (runtime.manifest?.path !== core.config.releaseManifest) runtime.manifest = { path: core.config.releaseManifest, value: readManifest(core.config.releaseManifest) };
   return runtime.manifest.value;
 }
+
+/** The version floor for worker updates this server's release sets, or null. */
+export const serverFloor = (core: Pick<Core, "updateFloor">): string | null => highestFloor(core.updateFloor === undefined ? UPDATE_FLOOR : core.updateFloor);
 
 export type Relation = WorkerView["relation"];
 export function relationOf(workerVersion: string): Relation {
@@ -257,6 +260,17 @@ export function requestUpdate(core: Core, operator: string, hostId: string, body
   if (!isInContact(host, core.clock.now())) throw new AppError(409, "out_of_contact", `${host.name} is not in contact, so it cannot be told.`);
   if (relation === "ahead" && body.downgrade !== true) {
     throw new AppError(409, "downgrade_not_confirmed", `${host.name} runs ${host.workerVersion}, which is newer than this server's ${VERSION}. Going back is done only when it is asked for as that.`);
+  }
+  // Never below a floor this server knows: its own release's, and the one the host's worker says its release sets.
+  // The worker refuses by its own as well; said here, the operator reads why before anything is asked of the host.
+  const floor = highestFloor(serverFloor(core), getInstall(core.db, host.id)?.updateFloor);
+  if (belowFloor(VERSION, floor)) {
+    throw new AppError(
+      409,
+      "below_floor",
+      `${host.name} is not moved to ${VERSION}: ${floor} is the lowest version a host may be moved to, set by a release that fixes a vulnerability in the worker, and ${VERSION} is below it. Update this server to ${floor} or later instead.`,
+      { floor }
+    );
   }
   const update = createUpdate(
     core.db,
@@ -538,6 +552,8 @@ export function applyUpdateEvent(core: Core, host: Host, updateId: string, event
     const local = listHostEvents(core.db, host.id, { since: now - 60 * 60_000 }).filter((entry) => entry.detail.local === true);
     if (local.length >= LOCAL_REPORTS_PER_HOUR || local.some((entry) => entry.detail.updateId === updateId)) return;
     if (event.type === "confirmed") appendHostEvent(core.db, host.id, "update_done", now, { updateId, to: event.version, local: true });
+    // Typed on the machine and never switched in: the host tried to go to `from` and stayed on `to`. Not a roll-back.
+    else if (event.switched === false) appendHostEvent(core.db, host.id, "update_failed", now, { updateId, from: event.to, to: event.from, code: "never_switched", local: true });
     else appendHostEvent(core.db, host.id, "update_rolled_back", now, { updateId, from: event.from, to: event.to, code: event.cause, local: true });
     return;
   }
@@ -596,6 +612,17 @@ export function applyUpdateEvent(core: Core, host: Host, updateId: string, event
       if (event.version === update.targetVersion && move(["applying", "not_returned"], "done")) ended(core, after());
       return;
     case "rolled_back":
+      if (event.switched === false) {
+        // The new program was never started: nothing was put back, because the host never left the version it had.
+        // Ended as failed with that cause, never as a roll-back. Also after "back on the version it had, and it has not said why".
+        if (move(["applying", "not_returned"], "failed", { code: "never_switched" })) ended(core, after());
+        else if (update.state === "failed" && update.code === "back_on_previous") {
+          patchUpdate(core.db, update.id, { code: "never_switched" });
+          record(core, update, "update_failed", { code: "never_switched" });
+          core.bus.publish();
+        }
+        return;
+      }
       // Also after it was written down as "back on the version it had, and it has not said why": now it has.
       if (move(["applying", "not_returned"], "rolled_back", { code: event.cause }) || (update.state === "failed" && update.code === "back_on_previous" && move(["failed"], "rolled_back", { code: event.cause }))) ended(core, after());
       return;

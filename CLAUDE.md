@@ -1,58 +1,54 @@
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
-shell commands, and other important information, read the current plan
-at specs/009-host-setup/plan.md
+shell commands, and other important information, read the plan of the
+feature in work: `plan.md` in the directory that `.specify/feature.json`
+names or, where that file is absent, in the highest-numbered directory
+under `specs/` (today `specs/014-whole-landscape/plan.md`)
 <!-- SPECKIT END -->
 
 <!-- Everything below is hand-maintained. Do not move it inside the SPECKIT
      markers above: `speckit.agent-context.update` regenerates that block and
      will silently discard anything added there. -->
 
-Key design artifacts (current feature, `specs/009-host-setup/`; increment A — setup,
-local update, remove — is built as release 0.8.0 on top of 0.7.0, see tasks.md
-"Increment A as built"):
-- Spec: `specs/009-host-setup/spec.md`
-- Research decisions: `specs/009-host-setup/research.md` (R14, R15: the owner's decisions)
-- The host lifecycle contract: `specs/009-host-setup/contracts/host-lifecycle.md`, and its
-  machine-readable form `protocol/host-lifecycle/` (`bun scripts/lifecycle-vectors.ts --check`)
-- Release assets, the setup script and the dashboard's command: `specs/009-host-setup/contracts/release-assets.md`
-- Worker CLI: `specs/009-host-setup/contracts/worker-cli.md`
-- Operator API, Worker API: `specs/009-host-setup/contracts/`
-- Validation guide: `specs/009-host-setup/quickstart.md`
+Design artifacts: one directory per feature under `specs/<number>-<name>/`
+(`spec.md`, `research.md`, `plan.md`, `tasks.md`, `contracts/`, `quickstart.md`,
+`evidence/`). A feature's `tasks.md` is the record of what is built: ticked tasks
+and its "As built" sections; an unticked task carries the number of the issue
+that tracks it. The highest number is the newest feature. No single spec is
+"the current one": read the spec that owns the code you are changing.
 
-Previous feature, released before it (`specs/010-several-repositories/`; increment A
-is built as release 0.7.0 with every live check pending, increments B and D are
-re-planned when they start — see tasks.md "As built" and the deferred list):
-- Spec: `specs/010-several-repositories/spec.md`
-- Research decisions: `specs/010-several-repositories/research.md`
-- Data model: `specs/010-several-repositories/data-model.md`
-- Targets, runner groups and the allocation: `specs/010-several-repositories/contracts/targets.md`
-- Operator API: `specs/010-several-repositories/contracts/operator-api.md`
-- GitHub port: `specs/010-several-repositories/contracts/github-port.md`
-- Worker API (unchanged by 010): `specs/010-several-repositories/contracts/worker-api.md`
-- Validation guide: `specs/010-several-repositories/quickstart.md`
-- Hosts, offerings, labels and the worker (008) are unchanged in shape by 010: see
-  `specs/008-runner-host-pool/contracts/`. The cloud switch (006) and env vars:
-  `specs/006-cloud-runners/contracts/` and `specs/002-first-arm64-job/contracts/env.md`
+Built, with the release that first carried it:
+- 002 first ARM64 job, 003 capacity control, 004 sleep recovery — 0.4.0
+- 006 cloud switch and spend — 0.5.0
+- 008 pool of hosts, increment A — 0.6.0 (increment B, the built-in local host,
+  was retired by the owner on 2026-12-31: see the head of its `spec.md`)
+- 010 several repositories, increment A — 0.7.0
+- 009 host setup: increment A (setup, local update, remove) — 0.8.0;
+  increment B (update from the dashboard) — 0.12.0
+- 012 activity graphs — 0.9.0
+- 014 whole landscape: increment B (count everything) — 0.9.1; increment A
+  (the home page) — 0.9.2
+- 013 engine runners, increment B (the sandboxed kind on a Mac) — 0.10.0
+- 005 macOS jobs — 0.12.0
 
-Before that (`specs/008-runner-host-pool/`; increment A
-is built, increment B is gated on owner decisions — see tasks.md T074):
-- Spec: `specs/008-runner-host-pool/spec.md`
-- Research decisions: `specs/008-runner-host-pool/research.md`
-- Data model: `specs/008-runner-host-pool/data-model.md`
-- Offerings, labels and matching: `specs/008-runner-host-pool/contracts/labels.md`
-- Operator API: `specs/008-runner-host-pool/contracts/operator-api.md`
-- Worker API: `specs/008-runner-host-pool/contracts/worker-api.md`
-- Worker CLI and the platform layer: `specs/008-runner-host-pool/contracts/worker-cli.md`
-- Validation guide: `specs/008-runner-host-pool/quickstart.md`
-- The cloud switch (006) and env vars are unchanged in shape by 008: see
-  `specs/006-cloud-runners/contracts/` and
-  `specs/002-first-arm64-job/contracts/env.md`
+Designed and not built (each has an issue; the numbers are in the `tasks.md`):
+009 increment C, 010 increment D, 013 increment C, 014 increments C to F.
+
+Contracts that describe what runs today:
+- Host lifecycle (setup, update, remove): `specs/009-host-setup/contracts/host-lifecycle.md`,
+  and its machine-readable form `protocol/host-lifecycle/` (`bun scripts/lifecycle-vectors.ts --check`)
+- Release assets and the setup script: `specs/009-host-setup/contracts/release-assets.md`
+- Hosts, offerings, labels: `specs/008-runner-host-pool/contracts/`
+- Launch methods (the kinds of runner a host can offer): `specs/013-engine-runners/contracts/launch-method.md`,
+  `specs/005-macos-jobs/contracts/`
+- Targets, runner groups, the allocation, the GitHub port: `specs/010-several-repositories/contracts/`
+- The home page's snapshot: `specs/014-whole-landscape/contracts/`
+- The cloud switch: `specs/006-cloud-runners/contracts/`; env vars: `specs/002-first-arm64-job/contracts/env.md`
 
 Hard rules:
 - Running Man has no built-in dependency on Hola. It is a standalone Dockerized
   app; Hola is one optional deployment target, handled by configuration and docs.
-- The server never talks to a container engine. Only the Mac worker runs Docker.
+- The server never talks to a container engine or a hypervisor. Only workers run containers or virtual machines.
 - Long-lived GitHub credentials stay on the server. The JIT runner config is
   never stored, logged, or put on a command line.
 - Architecture is established by measurement, never from labels or names.

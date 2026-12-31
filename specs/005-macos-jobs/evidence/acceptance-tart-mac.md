@@ -133,4 +133,4 @@ Built and tested against the stand-in only. Record what is seen; do not change a
 
 ## Not in this list
 
-Putting the Mac to sleep (the owner does not want that; T-83 only records what is seen if it ever sleeps by itself). Xcode. What a guest can reach on the rest of the network (not measured by the worker; T-72 and T-73 look at two addresses of the Mac only). The licences of what the base image contains (A-03, second half: the owner's to answer, still open).
+Putting the Mac to sleep (the owner does not want that — not applicable by the owner's choice, 2026-12-31; T-83 only records what is seen if it ever sleeps by itself). Xcode. What a guest can reach on the rest of the network (not measured by the worker; T-72 and T-73 look at two addresses of the Mac only). The licences of what the base image contains (A-03, second half: the owner's to answer, still open).

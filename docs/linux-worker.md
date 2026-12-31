@@ -114,7 +114,29 @@ the service switches when the host holds none, and the server serves the host ag
 command itself changes nothing on the machine and gives up no runner on its own authority; the
 update shows on the host's card, where it can be cancelled. `--drain --wait` stays until it has
 ended and says what it waits for. It works for your server's own version only (leave `--to` out),
-and it needs a server that can do it: an older server is said to be that, and nothing is changed.
+and it needs a server that can do it: the command asks the server first, before it fetches
+anything, and an older server is said to be that, with nothing fetched and nothing changed.
+
+| You type | What happens |
+| --- | --- |
+| `update` | To your server's version, checked against the release and your server's checksum. Refuses while the host holds a runner |
+| `update --wait` | The same, and waits until the host holds no runner |
+| `update --drain` | The same version; your server drains the host, the service switches, your server resumes it |
+| `update --drain --wait` | The same, and stays until it has ended |
+| `update --to <x.y.z> [--sha256 <hex>]` | A version you name. Refused when it is below the version floor (below) |
+| `update --from <directory>` | Takes the worker and `SHA256SUMS` from a directory you carried to the host, for a host that cannot reach the release. Checked the same way |
+| `update --drain --from <directory>` | **Refused, and nothing is changed.** With `--drain` the running service fetches the version from the release itself, so the carried files would be verified and thrown away, and the service's own fetch fails on exactly such a host. Instead: **Drain** the host in the dashboard, run `update --from <directory> --wait`, and **Resume** it afterwards |
+| `update rollback` | Back to the version before, while the new one is not yet confirmed. Refused when that version is below the version floor |
+
+**A version floor.** A release that fixes a vulnerability in the worker can set a floor: the lowest
+version a host may be moved to. A worker refuses `update --to` a version below the floor of its
+own release, and below the one your server's release states (it asks your server, where the host
+is paired); it refuses an instruction from the dashboard to go below it; and `update rollback`
+refuses to go back below it and says to update forward instead. Each refusal names the floor. No
+release has set one so far. One thing a floor does not stop: a new version that does not start, or
+does not reach your server, is still put back **by itself** to the version before, whatever that
+version is. A host that does not serve is not better than one that serves on the older version,
+and `update status` and the host's card say that it happened.
 
 **From the dashboard** (from 0.12.0): the same update, begun with the **Update** button
 on the host instead of on the machine: [Hosts](./hosts.md#update-a-hosts-worker-from-the-dashboard).
@@ -148,7 +170,11 @@ with the typed confirmation ends it.
 ## Limits
 
 - **A remote Linux machine needs this worker installed on it.** The server never
-  talks to a container engine.
+  talks to a container engine or a hypervisor.
+- **No job that builds container images, yet.** A runner here is a container
+  with no engine socket and no privileged mode, by design; `docker build` in a
+  job has nothing to talk to. No Linux host offers an engine kind today:
+  [which kind such a job needs](./operator-guide.md#jobs-that-need-a-container-engine).
 - **One worker per machine, many machines.** A machine is identified by
   `/etc/machine-id`, which never leaves it (only a hash does). A machine that is
   already paired is refused. Two machines cloned from one image share a machine
@@ -358,7 +384,8 @@ running-man-worker resources --cpu-hints off          # or on: see below
 `os.cpu_count()` and `psutil.cpu_count()` still count every CPU of the machine.
 So a runner with a CPU limit is also given that number as
 `PYTEST_XDIST_AUTO_NUM_WORKERS`, which `pytest -n auto` reads before it counts
-anything. A workflow's own `env:` wins; `resources --cpu-hints off` turns it
+anything, and as `PYTHON_CPU_COUNT`, which makes `os.cpu_count()` say it in
+Python 3.13 and later (an older Python ignores it). A workflow's own `env:` wins; `resources --cpu-hints off` turns it
 off on this host; `resources`, `status` and `check` say `CPU hints: on (4)` or
 `off`. What is on the list and what is not, why, and what a workflow can do for
 any other tool (`make -j"$(nproc)"`):
@@ -387,6 +414,10 @@ What differs from a Mac:
   them.
 - The container is started for the platform this machine measured,
   `linux/amd64` or `linux/arm64`.
+
+A memory limit is enforced by the kernel and is not told to the job; a tool
+that reads the machine's total memory plans for more than its runner may use:
+[jobs that size themselves from memory](./operator-guide.md#jobs-that-size-themselves-from-memory).
 
 A start the limits do not allow is declined before GitHub is asked for a
 registration, and the dashboard shows why on this host's offering
@@ -426,11 +457,45 @@ CPU, has no AVX2: use the [baseline build](#1-get-the-worker).
 **The service says the machine is not paired.** It was paired as another user:
 [pair as the user the worker runs as](#3-pair).
 
+**`The service gave up` in `status` or `service status`.** On a managed host the
+worker's program could not be started, again and again: `systemd` started it
+every 5 seconds, and after 20 starts within 10 minutes it stops trying
+(`start-limit-hit`), so that a program that cannot start is not started for ever.
+While it is still trying, the same two commands say `The service keeps failing`
+with how often it was started again. In both cases:
+
+1. `sudo running-man-worker service logs` shows what each start said. The usual
+   causes are a program that was damaged or removed under `/opt/running-man`, a
+   disk that is full, and a CPU without AVX2 (`Illegal instruction`, above).
+2. Put that right. If it is the program, run the setup command again: it repairs
+   what is missing and keeps the pairing.
+3. `sudo running-man-worker service start`. It clears the failed state first; a
+   plain `systemctl start` is refused with "Start request repeated too quickly"
+   until `sudo systemctl reset-failed running-man-worker` was run.
+
+A host whose service gave up is shown on the dashboard as a host that lost
+contact; nothing on the server has to be changed for it to come back. A unit
+installed by 0.12.0 or earlier has no such bound, and keeps starting the program
+every 5 seconds: `sudo running-man-worker service install` (or the setup
+command) writes the new unit, and restarts the service once to use it, so do it
+while the host holds no job.
+
+**The worker under the service does not find `docker`, and in your shell it
+does.** The managed unit names the `PATH` the service has:
+`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, and after them
+the directory in which `docker` was found when the service was installed, where
+that is none of these (`/snap/bin`, say). Your shell may have more. See what the
+unit has with `systemctl show running-man-worker -p Environment`. If `docker`
+was installed or moved after the setup, run `sudo running-man-worker service
+install` from a shell that finds it: the unit is written again with that
+directory. (Under `sudo` the `PATH` is the one `sudo` is configured to give,
+`secure_path`; a directory that is not in it is not found there either.)
+
 ## Commands
 
 | Command | Does |
 | --- | --- |
-| `running-man-worker check [--image <ref>] [--json]` | Measures the machine and says what it offers |
+| `running-man-worker check [--image <ref>] [--json]` | Measures the machine and says what it offers. With no `--image`, a paired host checks the image its server starts runners from, and says which it checked |
 | `running-man-worker setup` | Installs, pairs and starts the service; run again, repairs ([the short way](#the-short-way-one-command-from-080)) |
 | `running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--wait] [--drain]` · `update status` · `update rollback` | Moves a managed host to a published version, verified (`--drain`: asks the server to drain the host for it and resume it); says what happened; goes back |
 | `running-man-worker remove [--now] [--keep-images]` | Drains, unpairs and removes what setup made |
@@ -441,7 +506,7 @@ CPU, has no AVX2: use the [baseline build](#1-get-the-worker).
 | `running-man-worker limit [<1-8>]` | Shows or sets this host's maximum |
 | `running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]` | Shows or sets what each runner on this host is given |
 | `running-man-worker resources --clear` | Removes the CPU and memory limits |
-| `running-man-worker resources --cpu-hints on\|off` | Whether a runner with a CPU limit is told the number in `PYTEST_XDIST_AUTO_NUM_WORKERS` (on by default) |
+| `running-man-worker resources --cpu-hints on\|off` | Whether a runner with a CPU limit is told the number in `PYTEST_XDIST_AUTO_NUM_WORKERS` and `PYTHON_CPU_COUNT` (on by default) |
 | `running-man-worker hardening [on\|off]` | Shows or sets whether runners are hardened (on by default) |
 | `running-man-worker activity [--json]` | Prints the CPU, memory and engine disk this machine would report, and how each was measured ([activity.md](./activity.md)); sends nothing |
 | `running-man-worker cleanup [--yes]` | Lists and removes containers and networks marked as Running Man's |
