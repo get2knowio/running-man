@@ -1,6 +1,6 @@
 # Scale sets (experimental)
 
-From the release that carries spec 011's first two slices, Running Man can serve
+From 0.13.0, Running Man can serve
 organizations through **runner scale sets** beside the standing runners it keeps
 today, and several organizations' scale sets of one kind share the hosts' free
 slots. It is off unless you switch it on.
@@ -546,9 +546,9 @@ it to that. A setting of scale sets that cannot be read (a typing mistake in a
 ignored, with one warning in the log. With the switch on it stops the start,
 as any setting does.
 
-## Upgrading to the release that carries this
+## Upgrading to 0.13.0, the release that carries this
 
-**The next release** has **one stored-data change (12)**. It adds four tables
+**0.13.0** has **one stored-data change (12)**. It adds four tables
 and nine columns for scale sets and changes no row; with `SCALE_SETS` unset
 nothing reads or writes them. A database it has touched is not opened by an
 earlier server (0.12.0 knows change 11 and refuses, changing nothing), so going

@@ -31,7 +31,7 @@ Built, with the release that first carried it:
 - 013 engine runners, increment B (the sandboxed kind on a Mac) — 0.10.0
 - 005 macOS jobs — 0.12.0
 - 011 scale sets, slices B1 and B2 (beside standing runners; several
-  organizations on the same slots) — the release after 0.12.0. Experimental, off
+  organizations on the same slots) — 0.13.0. Experimental, off
   unless `SCALE_SETS=true`, built against a stand-in for GitHub and not validated
   live: `docs/scale-sets.md`
 

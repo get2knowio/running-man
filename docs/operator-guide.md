@@ -221,13 +221,55 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
-The next release, from 0.12.0: **one stored-data change (12)**, which adds four
+Coming to 0.13.0 from 0.12.0: **one stored-data change (12)**, which adds four
 tables and nine columns for [runner scale sets](./scale-sets.md) (experimental,
 off unless `SCALE_SETS` is set) and changes no row. A database it has touched is
 not opened by an earlier server, so going back means restoring the copy of the
 data taken before the upgrade. **Server first**, workers whenever: nothing a
-host sends or is sent changes, and with the switch unset the server asks GitHub
-and stores exactly what 0.12.0 does.
+host sends or is sent changes for scale sets, and with the switch unset the
+server asks GitHub and stores exactly what 0.12.0 does. Scale sets were built
+against a stand-in for GitHub and **not validated live**: leave the switch
+unset unless you mean to try them.
+
+No worker has to be updated for 0.13.0, and a worker of 0.12.0 keeps serving
+and can be [updated from the dashboard](./hosts.md#update-a-hosts-worker-from-the-dashboard).
+What a worker gains once it is updated, and lacks until then:
+
+- `check` tests the image your server starts runners from (an older worker's
+  `check` tests the default it was built with), warns of runners that have no
+  CPU or memory limit, and prints one sum of what every kind of runner on the
+  host reserves; the host's card shows that sum
+  ([Mac guide](./mac-worker.md#cpu-memory-and-processes)).
+- A runner with a CPU limit is given `PYTHON_CPU_COUNT` beside
+  `PYTEST_XDIST_AUTO_NUM_WORKERS`.
+- A switch to a new version that was never made is reported as that ("Nothing
+  was switched and nothing was put back"); an older worker reports it as a
+  roll-back, as before.
+- `update --drain` asks your server whether it can drain before anything is
+  fetched, and refuses `--from <directory>` with it
+  ([Linux guide](./linux-worker.md#update)).
+- The worker knows a version floor below which it is not moved or rolled back
+  ([Releasing](./releasing.md)). 0.13.0 sets none.
+- A Mac's worker reports the free space of the Mac's own volume, so a Mac
+  under 10 GiB is marked low on space ([Activity](./activity.md)).
+
+**A Linux host that is already set up keeps the `systemd` unit it has.**
+`update` does not write the unit. The unit of 0.13.0 bounds its starts (20
+within 10 minutes, then the service gives up and `status` says so) and names
+its `PATH`; a host gets it when `sudo running-man-worker service install`, or
+the setup command, is run again on it. That restarts the service once, so do
+it while the host holds no job
+([Linux guide](./linux-worker.md#troubleshooting)).
+
+0.13.0 also **changes the runner image**
+(`ghcr.io/get2knowio/running-man-runner:0.13.0`): it gains `zip`, `wget`,
+`rsync` and `file`, and carries the list of its packages with their versions in
+`/usr/share/running-man/packages.tsv`. Each host on the default image pulls it
+at its next image check and starts nothing new until that check passes; an
+image you named in **Settings → Runner image** stays. Its size with the four
+packages has not been measured ([the runner image](./runner-image.md)).
+[macOS guests](./macos-jobs.md) stay off until you turn the kind on on a Mac,
+and have still not been run on one.
 
 Coming to 0.12.0 from 0.11.1: **one stored-data change (11)**, which adds two tables
 and two columns and changes no row; a database it has touched is not opened by an earlier

@@ -680,13 +680,13 @@ describe("the scale-set guide says what is and is not validated, how to turn it 
     // What the operator does at GitHub, and nothing more.
     expect(plain).toMatch(/organization permission "Self-hosted runners: Read and write"/);
     expect(plain).toMatch(/You do not create a group, a scale set or a runner at GitHub by hand/);
-    // The upgrade: the number the schema has, the next release and not a number, server first.
+    // The upgrade: the number the schema has, the release that carries it, server first.
     const { SCHEMA_VERSION } = await import("../../src/db/schema");
-    expect(plain).toContain(`The next release has one stored-data change (${SCHEMA_VERSION})`);
+    expect(plain).toContain(`0.13.0 has one stored-data change (${SCHEMA_VERSION})`);
     expect(plain).toMatch(/Server first, workers whenever/);
     const upgrade = flat(read("docs/operator-guide.md"));
-    expect(upgrade).toContain(`The next release, from 0.12.0: **one stored-data change (${SCHEMA_VERSION})**`);
-    expect(upgrade).toMatch(/\*\*Server first\*\*, workers whenever: nothing a host sends or is sent changes/);
+    expect(upgrade).toContain(`Coming to 0.13.0 from 0.12.0: **one stored-data change (${SCHEMA_VERSION})**`);
+    expect(upgrade).toMatch(/\*\*Server first\*\*, workers whenever: nothing a host sends or is sent changes for scale sets/);
     // The live checks for it exist, and none is claimed.
     const evidence = read("specs/011-scale-sets/evidence/README.md");
     for (const row of ["S-09", "S-10", "S-11"]) {
