@@ -106,8 +106,12 @@ describe("issue #59 on the worker: two launch methods in one run loop", () => {
     expect(secret.length).toBeGreaterThan(10);
     expect(mac.calls.map((call) => call.argv.join(" ")).join("\n")).not.toContain(secret);
     expect(w.c.output()).not.toContain(secret);
-    // Both are in what the worker says it has, and the server sees a host that agrees with its records.
-    expect(new Set(w.polls.at(-1)!.runners.map((entry: any) => entry.runnerId))).toEqual(new Set([docker.id, second.id]));
+    // Both are in what the worker says it has, and the server sees a host that agrees with its records. The
+    // report that says so is waited for: a runner is in the worker's reports from when its start has been
+    // recorded, and the report that was the latest when both were seen to run may have been made before that.
+    const said = () => new Set(w.polls.at(-1)!.runners.map((entry: any) => entry.runnerId));
+    await until(() => said().size === 2);
+    expect(said()).toEqual(new Set([docker.id, second.id]));
     await until(async () => (await w.view()).counts.host?.containers === 2);
     expect((await w.view()).offerings.map((o) => [o.offering, o.capacity!.actual.idle])).toEqual([[LINUX_ARM64, 1], [SECOND, 1]]);
 

@@ -188,7 +188,7 @@ From the security review of increment B (2026-12-30):
 36. Whether `sbx ls --json` answers `[]` while the daemon restarts (acceptance row S-27); the worker already needs two listings and a failed question before it takes a sandbox for gone.
 37. A deciding test for a route from a sandbox to the host that goes past the tool's proxy: none exists; the probe tries named routes only.
 38. Whether the stock image has `pgrep`, `nc`, `ssh-add`, `timeout` and `find` (acceptance row S-28): without `pgrep` or `nc` the kind is held at the check; without `ssh-add` an agent's socket under an unusual name is not recognised.
-39. A loop test that failed once in a run and not in sixteen more (`worker/sbx-loop.test.ts`, "while SSH agent forwarding is on…"): find the race.
+39. A loop test that failed once in a run and not in sixteen more (`worker/sbx-loop.test.ts`, "while SSH agent forwarding is on…"): find the race. **Looked for, and not found in that test**: 400 runs of the test alone and 240 of its file, twelve at once on four cores, and twelve runs with every request of one kind (`poll`, `checks`, `events`) delayed by 20 and by 120 ms before or after the server's answer — every one passed. Two neighbouring tests did fail in 48 runs of all of `worker/` under the same load, and were tests reading too early, not the product: "when the tool fails and prints the secret itself…" listed the worker's directory twice while the worker was replacing a file in it (it now reads once the worker has stopped), and `worker/two-offerings.test.ts` read the latest report before the one that names both runners (it now waits for that report). The named test stays open until it is seen to fail with its output kept.
 
 
 ## Dependencies

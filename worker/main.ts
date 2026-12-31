@@ -43,7 +43,7 @@ import { ENGINE_USAGE, engineCheck, engineCommand, engineStatus, limitOffering }
 import { readSbxConfig } from "./engine-config";
 import type { OwnerKind } from "./kinds";
 import { dockerContainer, methodsOf, OWNER_KINDS, sbxSandbox } from "./methods";
-import { CredentialRefused, runLoop } from "./loop";
+import { CredentialRefused, runLoop, type LoopTimer } from "./loop";
 import type { MethodFactory } from "./method";
 import { createSbxMethod, type SbxOptions } from "./methods/sbx";
 import { measureCapacity, measureImageUser, readResources, resourcesPath, writeResources } from "./resources";
@@ -104,6 +104,9 @@ export interface Io {
   delayMs?: number;
   clocks?: WakeClocks;
   wakeEveryMs?: number;
+  /** How `run` waits, and what it spreads its retries with: the real timer and `Math.random` where nothing is said. */
+  timer?: LoopTimer;
+  random?: () => number;
   /** The absolute path of this program, for the login service to start. */
   program?: string;
   /** Asks the person at the Mac before something is removed. */
@@ -502,6 +505,8 @@ async function run(io: Io, platform: Platform): Promise<number> {
       delayMs: io.delayMs,
       clocks: io.clocks,
       wakeEveryMs: io.wakeEveryMs,
+      timer: io.timer,
+      random: io.random,
       limit: async () => withinCeilings(io, await readLimit(io.home)),
       resources: () => readResources(io.home),
       install,
