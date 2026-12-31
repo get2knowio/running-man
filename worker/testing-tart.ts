@@ -70,6 +70,12 @@ export class FakeTartMac extends FakeMac {
   freeBytes = 200 * GIB;
   /** What the image's files hash to; changing it is the image having been changed. */
   imageSeed = "image-as-prepared";
+  /** The same for a local image of another name, where a test changes one; each other image hashes to its own name. */
+  imageSeeds = new Map<string, string>();
+  /** Local machines that `tart get` says are not macOS. */
+  notMacos = new Set<string>();
+  /** Called before each `tart` call is answered, with its arguments: where a test lets ANOTHER actor act on this Mac at that moment. */
+  beforeTart: ((args: string[]) => void) | null = null;
   /** The same for the first and last MiB of its disk alone, where a test changes only that. */
   diskEndsSeed = "";
   /** What the softnet program's file hashes to. */
@@ -238,6 +244,7 @@ export class FakeTartMac extends FakeMac {
       if (this.tartVersion === null) return failed(`${TART}: No such file or directory`, 127);
       // Tart keeps its machines where it is told to: told another place, it finds none of this Mac's.
       if (this.tartHome !== null && options?.env?.TART_HOME !== this.tartHome && args[0] !== "--version") return args[0] === "list" ? ok("[]\n") : failed("the specified VM does not exist (another TART_HOME)");
+      this.beforeTart?.(args);
       return this.tart(args, options);
     }
     // The system's own programs are named by their absolute paths, or they are not the system's.
@@ -253,17 +260,20 @@ export class FakeTartMac extends FakeMac {
     for (const [prefix, stderr] of this.failures) if (line.startsWith(prefix)) return failed(stderr);
     if (program === "test") return args[0] === "-x" && this.softnetPresent && args[1] === `${SOFTNET_DIR}/softnet` ? ok() : failed("", 1);
     const within = this.tartHome === null || args.at(-1)!.startsWith(`${this.tartHome}/`);
+    // Which local machine's files are asked about: `…/vms/<name>/<file>`. The image this stand-in begins with, where the path names none.
+    const imageOf = (): string => /\/vms\/([^/]+)\/[^/]+$/.exec(args.at(-1)!)?.[1] ?? IMAGE;
+    const seed = (): string => (imageOf() === IMAGE ? this.imageSeed : (this.imageSeeds.get(imageOf()) ?? `image-of-another-name:${imageOf()}`));
     if (program === "shasum") {
       const files = args.slice(2);
       if (files.length === 1 && files[0] === `${SOFTNET_DIR}/softnet`) return this.softnetPresent ? ok(`${createHash("sha256").update(this.softnetSeed).digest("hex")}  ${files[0]}\n`) : failed("shasum: No such file or directory");
-      if (!this.vms.has(IMAGE) || !within) return failed(`shasum: ${files[0]}: No such file or directory`);
-      return ok(files.map((file) => `${createHash("sha256").update(`${this.imageSeed}:${file.split("/").at(-1)}`).digest("hex")}  ${file}\n`).join(""));
+      if (!this.vms.has(imageOf()) || !within) return failed(`shasum: ${files[0]}: No such file or directory`);
+      return ok(files.map((file) => `${createHash("sha256").update(`${seed()}:${file.split("/").at(-1)}`).digest("hex")}  ${file}\n`).join(""));
     }
-    if (program === "stat") return this.vms.has(IMAGE) && within ? ok(`${50 * GIB}.${createHash("sha256").update(this.imageSeed).digest().readUInt32BE(0)}\n`) : failed("stat: No such file or directory");
+    if (program === "stat") return this.vms.has(imageOf()) && within ? ok(`${50 * GIB}.${createHash("sha256").update(seed()).digest().readUInt32BE(0)}\n`) : failed("stat: No such file or directory");
     if (program === "sh") {
       if (args[0] !== "-c" || args[1] !== DISK_ENDS || args.length !== 4) return failed("sh: not the text this stand-in knows", 2);
-      if (!this.vms.has(IMAGE) || !within) return failed("head: No such file or directory");
-      return ok(["first", "last"].map((end) => `${createHash("sha256").update(`${this.imageSeed}:${this.diskEndsSeed}:${end}`).digest("hex")}  -\n`).join(""));
+      if (!this.vms.has(imageOf()) || !within) return failed("head: No such file or directory");
+      return ok(["first", "last"].map((end) => `${createHash("sha256").update(`${seed()}:${this.diskEndsSeed}:${end}`).digest("hex")}  -\n`).join(""));
     }
     if (program === "df") return ok(`Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on\n/dev/disk3s5 971350180 100 ${Math.floor(this.freeBytes / 1024)} 50% 1 2 0% /System/Volumes/Data\n`);
     if (program === "memsize") return ok(`${this.physicalBytes}\n`);
@@ -284,7 +294,7 @@ export class FakeTartMac extends FakeMac {
     }
     if (command === "get") {
       const vm = this.vms.get(args[1]!);
-      return vm ? ok(JSON.stringify({ OS: "darwin", CPU: 4, Memory: vm.memoryMb, Disk: 50, Display: "1024x768", Running: vm.running, State: vm.running ? "running" : "stopped" })) : failed(`the specified VM "${args[1]}" does not exist`);
+      return vm ? ok(JSON.stringify({ OS: this.notMacos.has(vm.name) ? "linux" : "darwin", CPU: 4, Memory: vm.memoryMb, Disk: 50, Display: "1024x768", Running: vm.running, State: vm.running ? "running" : "stopped" })) : failed(`the specified VM "${args[1]}" does not exist`);
     }
     if (command === "clone") {
       const [, from, to] = args;

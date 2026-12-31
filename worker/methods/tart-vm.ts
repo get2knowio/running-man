@@ -180,6 +180,9 @@ export const CLOCKS_APART_MS = 60_000;
 /** What `place` and `ready` say while the kind's places are closed for the test. Fixed words. */
 export const CLOSED_FOR_TEST = "a test that a guest cannot reach this Mac is under way or due, and no guest is started beside a test guest; the kind opens again by itself once the test has been made";
 
+/** What `ready` says when what `macos enable` recorded was changed between its reading it and its recording a guest. Fixed words. */
+export const CHANGED_MEANWHILE = "what is recorded for macOS guests on this Mac (`running-man-worker macos …`) was changed while this guest was being prepared, so it was not made; the next one is made from what is recorded now";
+
 /** A probe guest left by an interrupted check — of this process or of the owner's own command — is removed once it is older than a whole test can take. */
 export const PROBE_STALE_MS = 3 * (READY_BOUND_MS + PROBE_WINDOW_MS + TART_BOUNDS_MS.stop + READY_BOUND_MS) + TART_BOUNDS_MS.clone;
 const atCeiling = () => `the Mac is running as many virtual machines as it can (${GUEST_CEILING})`;
@@ -372,17 +375,51 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
    * listing could not be read, or the two disagree: one empty or failed answer of a tool is never the end of a
    * guest, and never a reason to delete its disk.
    */
-  async function seenTwice(config: MacosConfig, name: string, first?: Vm[] | null, stopped?: AbortSignal): Promise<"running" | "stopped" | "gone" | null> {
+  async function lookedTwice(config: MacosConfig, name: string, first?: Vm[] | null, stopped?: AbortSignal): Promise<"running" | "stopped" | "gone" | "unanswered" | "changed"> {
     const look = (vms: Vm[] | null) => (vms === null ? null : (vms.find((vm) => vm.name === name) ?? "gone"));
     const one = look(first === undefined ? await listVms(config) : first);
-    if (one === null) return null;
+    if (one === null) return "unanswered";
     if (one !== "gone" && one.running) return "running";
     await sleep(context.delayMs, stopped);
     const two = look(await listVms(config));
-    if (two === null) return null;
+    if (two === null) return "unanswered";
     if (two !== "gone" && two.running) return "running";
-    if ((one === "gone") !== (two === "gone")) return null;
+    if ((one === "gone") !== (two === "gone")) return "changed";
     return two === "gone" ? "gone" : "stopped";
+  }
+
+  /** Two listings a pause apart that agree on one guest; null where Tart did not answer or the two differ. */
+  async function seenTwice(config: MacosConfig, name: string, first?: Vm[] | null, stopped?: AbortSignal): Promise<"running" | "stopped" | "gone" | null> {
+    const seen = await lookedTwice(config, name, first, stopped);
+    return seen === "unanswered" || seen === "changed" ? null : seen;
+  }
+
+  /** How many more pairs of listings a removal makes when a pair differed: another actor's work, which has an end. */
+  const LOOKS_AGAIN = 2;
+  /**
+   * The same for a removal, which is not alone on a Mac: the owner's own command, another process of this worker
+   * or `tart` typed by hand may stop or delete the very guest between two listings. Two that DIFFER are then not
+   * "cannot tell" but a change seen under way: looked at again, a fixed number of times, until two agree. Two
+   * that agree are still required before anything is deleted or called gone; a listing Tart did not answer is
+   * never looked past.
+   */
+  async function settledTwice(config: MacosConfig, name: string, first?: Vm[] | null): Promise<"running" | "stopped" | "gone" | null> {
+    let seen = await lookedTwice(config, name, first);
+    for (let again = 0; seen === "changed" && again < LOOKS_AGAIN; again++) seen = await lookedTwice(config, name);
+    return seen === "unanswered" || seen === "changed" ? null : seen;
+  }
+
+  /**
+   * After a guest was recorded and before anything is made for it: what `macos enable` recorded is read AGAIN,
+   * and must be what this launch or test read before. The owner's `macos image <name>` and `macos disable`
+   * write under the ledger's lock and only while nothing is recorded; a guest recorded the moment after would
+   * otherwise be cloned from the image that was just replaced, or made on a Mac where the kind was just turned off.
+   */
+  async function asRecorded(config: MacosConfig): Promise<boolean> {
+    const again = await readConfig().catch(() => null);
+    if (again === null || again.state !== "set") return false;
+    const now = again.config;
+    return now.image === config.image && now.imageDigest === config.imageDigest && now.tart === config.tart && now.tartHome === config.tartHome && now.softnetDir === config.softnetDir && now.acknowledgedOwnUse === config.acknowledgedOwnUse;
   }
 
   async function configured(config: MacosConfig, name: string) {
@@ -645,12 +682,12 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
     const first = await listVms(config);
     if (first === null) return { removed: false, detail: "tart list did not answer" };
     if (first.find((vm) => vm.name === name)?.running) await tart(config, ["stop", name]);
-    const seen = await seenTwice(config, name);
+    const seen = await settledTwice(config, name);
     if (seen === null) return { removed: false, detail: "tart list did not answer the same twice, so nothing was deleted" };
     if (seen === "running") return { removed: false, detail: `the virtual machine ${name} is still running` };
     if (seen === "stopped") {
       await tart(config, ["delete", name]);
-      if ((await seenTwice(config, name)) !== "gone") return { removed: false, detail: `the virtual machine ${name} is still present` };
+      if ((await settledTwice(config, name)) !== "gone") return { removed: false, detail: `the virtual machine ${name} is still present` };
     }
     await ledger.remove(name);
     quiet.delete(name);
@@ -840,6 +877,12 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
       if (here.some((vm) => vm.name === name)) return failed("guest_start_failed", "name_taken");
       recorded = await ledger.add({ vmName: name, runnerId: null, hostId: context.hostId ?? null, createdAt: context.now(), startedAt: null }, (entries) => entries.length > 0);
       if (!recorded) return { ...failed("test_pending", "guests_present"), blocked: true };
+      if (!(await asRecorded(config))) {
+        // Nothing was made yet: the record is taken back, and the next look tests what is recorded now.
+        await ledger.remove(name);
+        recorded = false;
+        return { ...failed("test_pending", "guests_present"), blocked: true };
+      }
       const cloned = await tart(config, ["clone", config.image, name]);
       if (cloned.exitCode !== 0) {
         note("tart clone of a test guest failed", cloned);
@@ -1143,6 +1186,12 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
       // and only where no test guest is recorded, decided and written in one step: no guest is given a runner beside one.
       const recorded = await ledger.add({ vmName: name, runnerId: asked.id, hostId, createdAt: context.now(), startedAt: null }, (entries) => probing !== null || entries.some((entry) => entry.runnerId === null));
       if (!recorded) return CLOSED_FOR_TEST;
+      if (!(await asRecorded(config))) {
+        // Nothing was made yet: the record is taken back here, where it was written.
+        await ledger.remove(name);
+        pending.delete(asked.id);
+        return CHANGED_MEANWHILE;
+      }
       const cloned = await tart(config, ["clone", config.image, name]);
       if (cloned.exitCode !== 0) {
         note(`tart clone of ${name} failed`, cloned);

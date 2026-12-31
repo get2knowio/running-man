@@ -100,9 +100,46 @@ image, not the registry's digest of what you pulled.
 
 The fingerprint is measured again at every report, **and again each time a
 guest is about to be cloned**: if it differs, nothing is cloned and the kind
-is held (`image_changed`) until you run `macos enable` again. After you pin a
-changed image, the worker tests it afresh (below) before any job gets a
-guest: a test of the old image says nothing of the new.
+is held (`image_changed`) until you pin the image as it is now
+(`running-man-worker macos image <its name>`, or `macos enable` again). After
+you pin a changed image, the worker tests it afresh (below) before any job
+gets a guest: a test of the old image says nothing of the new.
+
+### Looking at the image, and changing it
+
+```sh
+running-man-worker macos image                  # which image, pinned as what, and what it is now
+running-man-worker check --macos-image <name>   # test another local image; changes nothing
+running-man-worker macos image <name>           # make guests from it from now on
+```
+
+`macos image` prints the image's name, the fingerprint it was pinned as and
+the one it has now, in full. It asks Tart nothing and changes nothing; it
+exits 3 when the two differ.
+
+`macos image <name>` records another **local** image, pinned as it is at that
+moment. The worker pulls nothing: the image is one you prepared, as above. It
+is refused, with nothing changed, when Tart does not list a machine of that
+name, when `tart get` does not say that it is macOS, and **while any guest of
+this worker exists** — a guest with a runner or a test guest. (To have none
+started meanwhile, set the kind to 0 first: `running-man-worker limit
+--offering macos/arm64/tart-vm 0`.) The same name pins an image again after
+you changed it on purpose. The running worker reads what is recorded at every
+look, so it needs no restart; and it gives no job a guest from the new image
+until its own test, with a test guest made from that image, has passed. Until
+then the kind is held and the card says that the block was not measured.
+
+`check --macos-image <name>` makes the test of `macos status --probe` with
+test guests cloned from that other image, and writes nothing to what is
+recorded: guests are still made from the image you had. Like every test it
+is refused while a guest of this Mac holds a runner, and it needs a free
+place among the Mac's two. **To update the image**: prepare the new one under
+another name, `check --macos-image <that name>`, and when every gate reads
+true, `macos image <that name>`.
+
+*None of these three commands has been run on a Mac by this project yet*:
+what they do with Tart's real answers is a row of the by-hand checklist,
+pending.
 
 ## Turn it on
 
@@ -378,6 +415,60 @@ card shows the exact line under "This host only". Engine runners
 ([engine-runners.md](./engine-runners.md)) are different on purpose: they
 carry neither `linux` nor the host's labels.
 
+## Two proof workflows
+
+Copy either to `.github/workflows/` on the default branch of the trusted
+repository and start it by hand (**Actions → the workflow → Run workflow**).
+Both ask for `[self-hosted, macOS, ARM64]`, use no action and are given no
+permission. **Neither has been seen to pass on a Mac by this project yet**:
+each is a row of
+[the by-hand checklist](../specs/005-macos-jobs/evidence/acceptance-tart-mac.md),
+pending.
+
+**[`running-man-macos.yml`](./proof-workflow/running-man-macos.yml)** — what
+a macOS job runs on. *A pass*: the job is green, and its first step printed
+the runner's name, `macOS ARM64`, `Darwin arm64` and the macOS version, and
+found `hw.optional.arm64` = 1, `sysctl.proc_translated` = 0 and
+`kern.hv_vmm_present` = 1 — native macOS on ARM64, in a virtual machine. The
+second step only prints (the user, processors, memory, free disk, the
+gateway, how many folders are shared in): read it, nothing judges it. On the
+dashboard the runner is a macOS guest of the Mac, and after the job
+`tart list` on the Mac no longer shows it.
+
+**[`running-man-macos-isolation.yml`](./proof-workflow/running-man-macos-isolation.yml)**
+— from inside a guest, one TCP connection each to the Mac at the guest's
+gateway address, to the Mac at its own address on your network, and to
+another device on that network. It passes only when **none** connects.
+
+You type the addresses when you start it; none is written in the file, and
+none belongs in a commit:
+
+| Input | What |
+| --- | --- |
+| `mac_address`, `mac_port` | the Mac's own IPv4 address on your network, and a TCP port something listens on there |
+| `device_address`, `device_port` | another device on that network, and a TCP port something listens on there |
+| `gateway_address` | only if the guest's gateway is not the one the guest itself reports; else leave it empty |
+
+A try that finds nothing listening does not connect either, and proves
+nothing. So **before** you start it, see from outside a guest that each
+address answers on its port — `nc -z <address> <port>` typed on another
+computer on the network (and on the Mac itself, for the Mac's port) — and
+use ports that are already open: do not open a service or change the Mac's
+firewall for this. If nothing listens on the Mac, that try shows nothing;
+say so in what you record.
+
+*A pass*: the step "Control" printed `control: github.com:443 connected`
+(the guest has a network at all), and the last step printed three lines
+beginning `not reached:` and then `None of the three connected.` *A failure
+that matters*: a line beginning `REACHED:`. Set the Mac's macOS guests to 0
+(`running-man-worker limit --offering macos/arm64/tart-vm 0`) and report it.
+A run that stops at "Control", or says that the gateway address could not be
+read, proves nothing either way.
+
+What a pass does **not** show is everything under
+[What is not claimed](#what-is-not-claimed): it is one TCP connection to one
+port each, over IPv4, from one guest on one day.
+
 ## What happens to a job
 
 1. A guest named `running-man-<runner id>` is cloned and started, and must
@@ -428,6 +519,28 @@ text). A job's
 guest is always started with exactly `--no-graphics --no-audio --no-clipboard
 --net-softnet --net-softnet-block=@host`: no shared folder, no extra disk, no
 bridged network.
+
+## Your own commands beside the running worker
+
+The worker's service and the commands you type are separate programs on one
+Mac, and may act at the same moment. What is built for that:
+
+- The record of the worker's guests is changed under a lock file, by
+  whichever program changes it. `macos image <name>` and `macos disable`
+  look at that record and write under the same lock, so no guest is recorded
+  while one of them decides; and a guest the service records the moment
+  after is not made — the service reads what you recorded once more before
+  it clones anything, and gives the launch up if it changed.
+- A removal looks at `tart list` twice before it deletes anything or calls a
+  guest gone. If the two listings differ because something else stopped or
+  deleted that very guest in between — your command, or `tart` typed by hand
+  — it looks again (twice more at most) instead of reporting "cannot tell".
+  A guest that is already gone is reported as removed. A listing Tart did not
+  answer is never looked past, and nothing is deleted on it.
+- A virtual machine that is not in the worker's record is never stopped or
+  deleted, whatever it is called.
+
+This was proved with two actors on the stand-in for Tart, not on a Mac.
 
 ## Sleep
 

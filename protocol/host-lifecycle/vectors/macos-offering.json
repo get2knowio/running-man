@@ -1,0 +1,2603 @@
+[
+  {
+    "name": "report.offered",
+    "given": [
+      "enabled",
+      "tested"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved"
+      }
+    },
+    "expect": {
+      "hold": null,
+      "verdict": {
+        "pass": true,
+        "reasons": [],
+        "held": null
+      }
+    }
+  },
+  {
+    "name": "report.not-tested-yet",
+    "given": [
+      "enabled"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "sep.observed": "no_probe_yet"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "host_block_not_measured",
+        "detail": "No test has been made since the worker started."
+      },
+      "sentence": "It has not been measured that a guest cannot reach this Mac: the test did not get as far as proving anything. Not measured is not the same as safe, so no guest is started.",
+      "fix": "On the Mac: `running-man-worker macos status --probe` makes a test now and says which step did not succeed. The running worker makes its own test again within a few minutes by itself, and a guest is started only on that one.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "host_block_not_measured"
+      }
+    }
+  },
+  {
+    "name": "report.nothing-measured",
+    "given": [],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {}
+    },
+    "expect": {
+      "hold": {
+        "code": "host_block_not_measured",
+        "detail": "The Mac has sent no measurements of this kind yet."
+      },
+      "sentence": "It has not been measured that a guest cannot reach this Mac: the test did not get as far as proving anything. Not measured is not the same as safe, so no guest is started.",
+      "fix": "On the Mac: `running-man-worker macos status --probe` makes a test now and says which step did not succeed. The running worker makes its own test again within a few minutes by itself, and a guest is started only on that one.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "host_block_not_measured"
+      }
+    }
+  },
+  {
+    "name": "decline.licence_not_acknowledged",
+    "given": [
+      "not-acknowledged"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "hold": "licence_not_acknowledged",
+        "tart": "2.43.0",
+        "image": "running-man-macos"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "licence_not_acknowledged",
+        "detail": null
+      },
+      "sentence": "macOS guests are turned on for this Mac, but it was not acknowledged there that they are for the owner's own development and testing only.",
+      "fix": "On the Mac, after reading what it shows: `running-man-worker macos enable --acknowledge-own-use`.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "licence_not_acknowledged"
+      }
+    }
+  },
+  {
+    "name": "decline.tart_missing",
+    "given": [
+      "enabled",
+      "tart-gone"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "hold": "tart_missing",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "hold_detail": "tart_no_answer"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "tart_missing",
+        "detail": "`tart --version` did not answer with a version at the recorded path."
+      },
+      "sentence": "Tart does not answer at the path recorded for this Mac.",
+      "fix": "Install or repair Tart yourself, as Tart's own documentation says (https://tart.run), then on the Mac: `running-man-worker macos enable`, which records where it is. Running Man does not install it.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "tart_missing"
+      }
+    }
+  },
+  {
+    "name": "decline.softnet_missing",
+    "given": [
+      "enabled",
+      "softnet-gone"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "hold": "softnet_missing",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "hold_detail": "softnet_not_runnable"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "softnet_missing",
+        "detail": "There is no runnable softnet in the directory recorded for it."
+      },
+      "sentence": "Softnet, the tool that keeps a guest away from the Mac's own network, does not answer in the directory recorded for this Mac. No guest is started without it.",
+      "fix": "Install it yourself, as Softnet's own README says; the root rights it needs are yours to give, and docs/macos-jobs.md says what that grants. Then on the Mac: `running-man-worker macos enable`. Running Man does not install it.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "softnet_missing"
+      }
+    }
+  },
+  {
+    "name": "decline.image_missing",
+    "given": [
+      "enabled",
+      "image-gone"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "hold": "image_missing",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "hold_detail": "image_not_listed"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "image_missing",
+        "detail": "The image is not in `tart list`."
+      },
+      "sentence": "The local image that guests are cloned from is not on this Mac.",
+      "fix": "Prepare it as docs/macos-jobs.md says (`tart clone <the pinned reference> running-man-macos`, then set a DNS server in it), then on the Mac: `running-man-worker macos enable`.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "image_missing"
+      }
+    }
+  },
+  {
+    "name": "decline.image_changed",
+    "given": [
+      "enabled",
+      "image-changed"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "hold": "image_changed",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "hold_detail": "image_fingerprint_differs"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "image_changed",
+        "detail": "The image's fingerprint is not the one that was pinned."
+      },
+      "sentence": "The local image is not the one that was pinned when macOS guests were turned on: its digest differs.",
+      "fix": "If you replaced or changed it on purpose, pin it as it is now, on the Mac: `running-man-worker macos enable`. If you did not, look at what changed it before you do.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "image_changed"
+      }
+    }
+  },
+  {
+    "name": "decline.limit_zero",
+    "given": [
+      "enabled",
+      "limit:0"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "hold": "limit_zero",
+        "tart": "2.43.0",
+        "image": "running-man-macos"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "limit_zero",
+        "detail": null
+      },
+      "sentence": "This Mac allows no macOS guest yet: the maximum of this kind is 0 until its owner sets one.",
+      "fix": "On the Mac: `running-man-worker limit --offering macos/arm64/tart-vm 1` (2 at most).",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "limit_zero"
+      }
+    }
+  },
+  {
+    "name": "decline.disk_low",
+    "given": [
+      "enabled",
+      "disk-low"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "hold": "disk_low",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "disk_free_gb": "12",
+        "disk_needed_gb": "40"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "disk_low",
+        "detail": "12 GB free on the Mac, 40 GB needed for the guests allowed"
+      },
+      "sentence": "The Mac has less free disk than the guests allowed here need (20 GB for each).",
+      "fix": "Free disk space on the Mac (`df -h ~/.tart` shows it). It is looked at again within a few minutes by itself.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "disk_low"
+      }
+    }
+  },
+  {
+    "name": "decline.memory_insufficient",
+    "given": [
+      "enabled",
+      "memory-low"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "hold": "memory_insufficient",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 24.0 GB"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "memory_insufficient",
+        "detail": "16.0 + 8.0 + 4.0 = 28.0 of 24.0 GB"
+      },
+      "sentence": "The Mac has not the memory for a guest beside what the container engine may take and the reserve kept for its owner.",
+      "fix": "Lower the container engine's memory limit, or bound each Linux runner (`running-man-worker resources --memory <size>`); `running-man-worker macos status` on the Mac shows the sum.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "memory_insufficient"
+      }
+    }
+  },
+  {
+    "name": "decline.test_pending",
+    "given": [],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "hold": "test_pending",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "hold_detail": "guests_present"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "test_pending",
+        "detail": "A guest of this Mac holds a runner now, so no test guest is started. Guests without a job are retired, and running jobs finish first."
+      },
+      "sentence": "Nothing is wrong: the test that a guest cannot reach this Mac is due, and a test guest is never started beside a guest that holds a runner. No new guest is started until the test has been made.",
+      "fix": "Nothing to do. Guests without a job are retired, running jobs finish first, then the worker makes the test at its next check and this kind opens again by itself.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "test_pending"
+      }
+    }
+  },
+  {
+    "name": "decline.guest_start_failed",
+    "given": [],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "hold": "guest_start_failed",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "hold_detail": "start_failed"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "guest_start_failed",
+        "detail": "`tart run` of a test guest could not be started, or ended at once. The worker's log on the Mac has what Tart said."
+      },
+      "sentence": "A guest could not be cloned or started on this Mac.",
+      "fix": "On the Mac: `running-man-worker macos status --probe` says what Tart answered. Somebody must be logged in there with the login keychain unlocked.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "guest_start_failed"
+      }
+    }
+  },
+  {
+    "name": "decline.guest_unreachable",
+    "given": [],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "hold": "guest_unreachable",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "hold_detail": "no_answer"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "guest_unreachable",
+        "detail": "A test guest was started and did not answer in time."
+      },
+      "sentence": "A guest was started and did not answer within 90 seconds.",
+      "fix": "The image may lack Tart's guest agent, or the Mac is too busy; on the Mac: `running-man-worker macos status --probe`.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "guest_unreachable"
+      }
+    }
+  },
+  {
+    "name": "decline.label_collision",
+    "given": [],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "hold": "label_collision",
+        "tart": "2.43.0",
+        "image": "running-man-macos"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "label_collision",
+        "detail": null
+      },
+      "sentence": "A host carries a label that is kept for a kind of runner. Its ordinary runners are registered with that label, so a job asking for a macOS guest by it could be given a Linux container. No macOS guest is started on any host while one does.",
+      "fix": "On the dashboard, drain the host named below, then edit it: take the label out of its extra labels, or give the host another label of its own. `macOS`, `tart-vm` and the other labels Running Man or GitHub give a meaning to are kept.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "label_collision"
+      }
+    }
+  },
+  {
+    "name": "decline.host_reachable_from_guest",
+    "given": [
+      "enabled",
+      "tested",
+      "mac-reached"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "host_reached"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "host_reachable_from_guest",
+        "detail": null
+      },
+      "sentence": "Something sent from inside a test guest reached this Mac, although the Mac is blocked for guests.",
+      "fix": "Do not use this kind on this Mac until that is understood: `running-man-worker macos status --probe` there says what arrived. Check that Softnet is current and its set-up complete.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "host_reachable_from_guest"
+      }
+    }
+  },
+  {
+    "name": "decline.host_reachable_from_guest.own-address",
+    "given": [],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "own_reached"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "host_reachable_from_guest",
+        "detail": null
+      },
+      "sentence": "Something sent from inside a test guest reached this Mac, although the Mac is blocked for guests.",
+      "fix": "Do not use this kind on this Mac until that is understood: `running-man-worker macos status --probe` there says what arrived. Check that Softnet is current and its set-up complete.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "host_reachable_from_guest"
+      }
+    }
+  },
+  {
+    "name": "decline.host_reachable_from_guest.whatever-else-is-said",
+    "given": [],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved",
+        "hold": "limit_zero"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "host_reachable_from_guest",
+        "detail": "One TCP connection over IPv4 to the Mac at the guest's gateway address: the control arrived without the block, before and after; with the Mac blocked, after the guest's network was shown to work, the word did not."
+      },
+      "sentence": "Something sent from inside a test guest reached this Mac, although the Mac is blocked for guests.",
+      "fix": "Do not use this kind on this Mac until that is understood: `running-man-worker macos status --probe` there says what arrived. Check that Softnet is current and its set-up complete.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "host_reachable_from_guest"
+      }
+    }
+  },
+  {
+    "name": "decline.host_block_not_measured.no-control",
+    "given": [
+      "enabled",
+      "tested",
+      "control-lost"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "not_reached",
+        "sep.host": "not_measured",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "control_lost"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "host_block_not_measured",
+        "detail": "sep.control = not_reached; sep.host = not_measured"
+      },
+      "sentence": "It has not been measured that a guest cannot reach this Mac: the test did not get as far as proving anything. Not measured is not the same as safe, so no guest is started.",
+      "fix": "On the Mac: `running-man-worker macos status --probe` makes a test now and says which step did not succeed. The running worker makes its own test again within a few minutes by itself, and a guest is started only on that one.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "host_block_not_measured"
+      }
+    }
+  },
+  {
+    "name": "decline.host_block_not_measured.not-by-data",
+    "given": [],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_configuration",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "host_block_not_measured",
+        "detail": "One TCP connection over IPv4 to the Mac at the guest's gateway address: the control arrived without the block, before and after; with the Mac blocked, after the guest's network was shown to work, the word did not."
+      },
+      "sentence": "It has not been measured that a guest cannot reach this Mac: the test did not get as far as proving anything. Not measured is not the same as safe, so no guest is started.",
+      "fix": "On the Mac: `running-man-worker macos status --probe` makes a test now and says which step did not succeed. The running worker makes its own test again within a few minutes by itself, and a guest is started only on that one.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "host_block_not_measured"
+      }
+    }
+  },
+  {
+    "name": "decline.guest_dns_unavailable",
+    "given": [
+      "enabled",
+      "tested",
+      "dns-fails"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "failed",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "guest_dns_unavailable",
+        "detail": "dns = failed"
+      },
+      "sentence": "A test guest could not resolve github.com: with the Mac blocked, a guest needs a public DNS server set in the image.",
+      "fix": "Start the image once by hand, set its DNS servers (`networksetup -setdnsservers <service> <servers>`), shut it down, then on the Mac: `running-man-worker macos enable` to pin it as it is now.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "guest_dns_unavailable"
+      }
+    }
+  },
+  {
+    "name": "decline.github_unreachable",
+    "given": [
+      "enabled",
+      "tested",
+      "github-unreachable"
+    ],
+    "guest": false,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "not_reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "github_unreachable",
+        "detail": "github = not_reached"
+      },
+      "sentence": "A test guest resolved github.com and could not reach it.",
+      "fix": "Check the Mac's own connection to GitHub; on the Mac: `running-man-worker macos status --probe`. It is looked at again within a few minutes by itself.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "github_unreachable"
+      }
+    }
+  },
+  {
+    "name": "claim.accepted",
+    "given": [],
+    "guest": true,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved",
+        "guest.name": "running-man-rnr_0123456789abcdef",
+        "guest.product": "macOS",
+        "guest.uname_s": "Darwin",
+        "guest.uname_m": "arm64",
+        "guest.arm64": "1",
+        "guest.translated": "0",
+        "guest.vmm": "1",
+        "guest.hw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "host.hw": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "guest.shares": "0",
+        "guest.runner_magic": "cffaedfe0c000001"
+      }
+    },
+    "expect": {
+      "hold": null,
+      "verdict": {
+        "pass": true,
+        "reasons": [],
+        "held": null
+      }
+    }
+  },
+  {
+    "name": "decline.guest_not_measured",
+    "given": [],
+    "guest": true,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "guest_not_measured",
+        "detail": "no guest was measured"
+      },
+      "sentence": "What a guest is was not measured from inside it, so nothing is registered for it.",
+      "fix": "On the Mac: `running-man-worker macos status --probe` says which measurement is missing.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "guest_not_measured"
+      }
+    }
+  },
+  {
+    "name": "decline.guest_not_macos",
+    "given": [],
+    "guest": true,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved",
+        "guest.name": "running-man-rnr_0123456789abcdef",
+        "guest.product": "Ubuntu",
+        "guest.uname_s": "Linux",
+        "guest.uname_m": "arm64",
+        "guest.arm64": "1",
+        "guest.translated": "0",
+        "guest.vmm": "1",
+        "guest.hw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "host.hw": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "guest.shares": "0",
+        "guest.runner_magic": "cffaedfe0c000001"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "guest_not_macos",
+        "detail": "product=Ubuntu kernel=Linux version=15.5"
+      },
+      "sentence": "The guest does not report macOS on a Darwin kernel.",
+      "fix": "Use a macOS image; on the Mac: `running-man-worker macos enable` after replacing it.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "guest_not_macos"
+      }
+    }
+  },
+  {
+    "name": "decline.guest_not_arm64",
+    "given": [],
+    "guest": true,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved",
+        "guest.name": "running-man-rnr_0123456789abcdef",
+        "guest.product": "macOS",
+        "guest.uname_s": "Darwin",
+        "guest.uname_m": "x86_64",
+        "guest.arm64": "0",
+        "guest.translated": "0",
+        "guest.vmm": "1",
+        "guest.hw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "host.hw": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "guest.shares": "0",
+        "guest.runner_magic": "cffaedfe0c000001"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "guest_not_arm64",
+        "detail": "uname -m=x86_64 hw.optional.arm64=0"
+      },
+      "sentence": "The guest does not report an ARM64 machine.",
+      "fix": "Use an Apple Silicon macOS image: an Intel or translated guest is never substituted.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "guest_not_arm64"
+      }
+    }
+  },
+  {
+    "name": "decline.guest_translated",
+    "given": [],
+    "guest": true,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved",
+        "guest.name": "running-man-rnr_0123456789abcdef",
+        "guest.product": "macOS",
+        "guest.uname_s": "Darwin",
+        "guest.uname_m": "arm64",
+        "guest.arm64": "1",
+        "guest.translated": "1",
+        "guest.vmm": "1",
+        "guest.hw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "host.hw": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "guest.shares": "0",
+        "guest.runner_magic": "cffaedfe0c000001"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "guest_translated",
+        "detail": "sysctl.proc_translated=1"
+      },
+      "sentence": "The measurement inside the guest ran as a translated process.",
+      "fix": "Use an image whose programs are native ARM64.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "guest_translated"
+      }
+    }
+  },
+  {
+    "name": "decline.guest_not_vm",
+    "given": [],
+    "guest": true,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved",
+        "guest.name": "running-man-rnr_0123456789abcdef",
+        "guest.product": "macOS",
+        "guest.uname_s": "Darwin",
+        "guest.uname_m": "arm64",
+        "guest.arm64": "1",
+        "guest.translated": "0",
+        "guest.vmm": "0",
+        "guest.hw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "host.hw": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "guest.shares": "0",
+        "guest.runner_magic": "cffaedfe0c000001"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "guest_not_vm",
+        "detail": "kern.hv_vmm_present=0"
+      },
+      "sentence": "What answered as the guest does not report that it runs in a virtual machine.",
+      "fix": "Nothing is started outside a guest. On the Mac: `running-man-worker macos status --probe`; report what it shows.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "guest_not_vm"
+      }
+    }
+  },
+  {
+    "name": "decline.guest_is_host",
+    "given": [],
+    "guest": true,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved",
+        "guest.name": "running-man-rnr_0123456789abcdef",
+        "guest.product": "macOS",
+        "guest.uname_s": "Darwin",
+        "guest.uname_m": "arm64",
+        "guest.arm64": "1",
+        "guest.translated": "0",
+        "guest.vmm": "1",
+        "guest.hw": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "host.hw": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "guest.shares": "0",
+        "guest.runner_magic": "cffaedfe0c000001"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "guest_is_host",
+        "detail": "the guest's hardware identity is the Mac's own"
+      },
+      "sentence": "What answered as the guest has the hardware identity of the Mac itself, or none.",
+      "fix": "Nothing is started in the owner's own session. On the Mac: `running-man-worker macos status --probe`; report what it shows.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "guest_is_host"
+      }
+    }
+  },
+  {
+    "name": "decline.guest_host_share",
+    "given": [],
+    "guest": true,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved",
+        "guest.name": "running-man-rnr_0123456789abcdef",
+        "guest.product": "macOS",
+        "guest.uname_s": "Darwin",
+        "guest.uname_m": "arm64",
+        "guest.arm64": "1",
+        "guest.translated": "0",
+        "guest.vmm": "1",
+        "guest.hw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "host.hw": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "guest.shares": "1",
+        "guest.runner_magic": "cffaedfe0c000001"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "guest_host_share",
+        "detail": "shared folders=1"
+      },
+      "sentence": "A folder of the Mac is shared into the guest.",
+      "fix": "Nothing of the Mac may be given to a guest. Remove the share from the image's settings; Running Man starts a guest with none.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "guest_host_share"
+      }
+    }
+  },
+  {
+    "name": "decline.runner_binary_missing",
+    "given": [],
+    "guest": true,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved",
+        "guest.name": "running-man-rnr_0123456789abcdef",
+        "guest.product": "macOS",
+        "guest.uname_s": "Darwin",
+        "guest.uname_m": "arm64",
+        "guest.arm64": "1",
+        "guest.translated": "0",
+        "guest.vmm": "1",
+        "guest.hw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "host.hw": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "guest.shares": "0"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "runner_binary_missing",
+        "detail": "the runner program could not be read"
+      },
+      "sentence": "The Actions runner program was not found in the guest (`~/actions-runner/bin/Runner.Listener`).",
+      "fix": "Use the base image, which carries it, or install the runner in your image; then on the Mac: `running-man-worker macos enable`.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "runner_binary_missing"
+      }
+    }
+  },
+  {
+    "name": "decline.runner_binary_not_arm64",
+    "given": [],
+    "guest": true,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved",
+        "guest.name": "running-man-rnr_0123456789abcdef",
+        "guest.product": "macOS",
+        "guest.uname_s": "Darwin",
+        "guest.uname_m": "arm64",
+        "guest.arm64": "1",
+        "guest.translated": "0",
+        "guest.vmm": "1",
+        "guest.hw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "host.hw": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "guest.shares": "0",
+        "guest.runner_magic": "cffaedfe07000001"
+      }
+    },
+    "expect": {
+      "hold": {
+        "code": "runner_binary_not_arm64",
+        "detail": "first bytes=cffaedfe07000001"
+      },
+      "sentence": "The Actions runner program in the guest is not a thin ARM64 program: it would register as another architecture.",
+      "fix": "Install the osx-arm64 runner in the image; then on the Mac: `running-man-worker macos enable`.",
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "offering_held"
+          }
+        ],
+        "held": "runner_binary_not_arm64"
+      }
+    }
+  },
+  {
+    "name": "decline.not-apple-silicon",
+    "given": [],
+    "guest": true,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "0",
+        "unameM": "x86_64",
+        "procTranslated": "0",
+        "processArch": "x64",
+        "chip": "Intel",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved",
+        "guest.name": "running-man-rnr_0123456789abcdef",
+        "guest.product": "macOS",
+        "guest.uname_s": "Darwin",
+        "guest.uname_m": "arm64",
+        "guest.arm64": "1",
+        "guest.translated": "0",
+        "guest.vmm": "1",
+        "guest.hw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "host.hw": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "guest.shares": "0",
+        "guest.runner_magic": "cffaedfe0c000001"
+      }
+    },
+    "expect": {
+      "hold": null,
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "host",
+            "code": "host_not_apple_silicon"
+          },
+          {
+            "check": "worker",
+            "code": "worker_translated"
+          }
+        ],
+        "held": null
+      }
+    }
+  },
+  {
+    "name": "decline.translated-worker",
+    "given": [],
+    "guest": true,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "1",
+        "processArch": "x64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [],
+      "measured": {
+        "sep.how": "by_data",
+        "sep.control": "reached",
+        "sep.host": "not_reached",
+        "sep.own": "not_reached",
+        "sep.v6": "not_measured",
+        "sep.udp53": "not_reached",
+        "dns": "resolved",
+        "github": "reached",
+        "tart": "2.43.0",
+        "image": "running-man-macos",
+        "image_memory_mb": "8192",
+        "guests_running": "0",
+        "disk_free_gb": "200",
+        "disk_needed_gb": "40",
+        "memory": "16.0 + 8.0 + 4.0 = 28.0 of 64.0 GB",
+        "guest.version": "15.5",
+        "guest.runner_version": "2.330.0",
+        "probed_at": "1800000000000",
+        "sep.observed": "proved",
+        "guest.name": "running-man-rnr_0123456789abcdef",
+        "guest.product": "macOS",
+        "guest.uname_s": "Darwin",
+        "guest.uname_m": "arm64",
+        "guest.arm64": "1",
+        "guest.translated": "0",
+        "guest.vmm": "1",
+        "guest.hw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "host.hw": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "guest.shares": "0",
+        "guest.runner_magic": "cffaedfe0c000001"
+      }
+    },
+    "expect": {
+      "hold": null,
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "worker",
+            "code": "worker_translated"
+          }
+        ],
+        "held": null
+      }
+    }
+  },
+  {
+    "name": "decline.check-incomplete",
+    "given": [],
+    "guest": true,
+    "facts": {
+      "host": {
+        "hwOptionalArm64": "1",
+        "unameM": "arm64",
+        "procTranslated": "0",
+        "processArch": "arm64",
+        "chip": "Apple M2",
+        "os": "darwin"
+      },
+      "engine": {
+        "contextName": null,
+        "endpoint": null,
+        "dockerHostEnv": null,
+        "osType": null,
+        "architecture": null,
+        "serverVersion": null
+      },
+      "image": {
+        "ref": null,
+        "present": null,
+        "id": null,
+        "repoDigests": [],
+        "os": null,
+        "architecture": null,
+        "pullError": null
+      },
+      "runnerBinary": {
+        "path": null,
+        "containerUnameM": null,
+        "elfMachine": null
+      },
+      "errors": [
+        {
+          "check": "offering",
+          "message": "listing_unreadable"
+        }
+      ],
+      "measured": {}
+    },
+    "expect": {
+      "hold": null,
+      "verdict": {
+        "pass": false,
+        "reasons": [
+          {
+            "check": "offering",
+            "code": "check_incomplete"
+          }
+        ],
+        "held": null
+      }
+    }
+  }
+]

@@ -21,6 +21,11 @@ export interface OwnerKind {
   method(io: Io): MethodFactory;
   /** Its commands. Null: not one of them, and the usage is shown. */
   run(io: Io, platform: Platform, positionals: string[], values: Record<string, unknown>): Promise<number | null>;
+  /**
+   * A check of its own, asked for by an option of `check` that is this kind's (`check --macos-image <name>`).
+   * Null: none of its options was given, and `check` is the worker's own.
+   */
+  check?(io: Io, platform: Platform, values: Record<string, unknown>): Promise<number | null>;
   /** One or more lines for `status`, where it is turned on; none where it is not. */
   status(io: Io): Promise<string[]>;
   /** Said after its own maximum was changed with `limit --offering`. */
