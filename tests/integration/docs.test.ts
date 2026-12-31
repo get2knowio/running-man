@@ -214,7 +214,9 @@ describe("engine runners in the documents (013, increment B)", () => {
     const report = read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md");
     const rows = report.split("\n").filter((line) => /^\| B-\d+ \|/.test(line));
     expect(rows.length).toBeGreaterThanOrEqual(30);
-    for (const row of rows) expect([row.slice(0, 8), row.trimEnd().endsWith("| **LIVE VALIDATION PENDING** |")]).toEqual([row.slice(0, 8), true]);
+    // The sleep row is the one exception: the owner chose on 2026-12-31 that no sleep test is run (#157).
+    const NOT_APPLICABLE = "| **NOT APPLICABLE by the owner's choice (2026-12-31)** |";
+    for (const row of rows) expect([row.slice(0, 8), row.trimEnd().endsWith(row.startsWith("| B-44 |") ? NOT_APPLICABLE : "| **LIVE VALIDATION PENDING** |")]).toEqual([row.slice(0, 8), true]);
     expect(report).toMatch(/^> \*\*Summary: NOT YET ACCEPTED/m);
   });
 
@@ -303,13 +305,15 @@ describe("what the operator reported from the Mac is recorded as reported, and t
   const guide = flat(read("docs/engine-runners.md"));
   const security = read("SECURITY.md");
 
-  test("rows P-SBX-18 to 23 read \"reported, not verified by us\"; 14 stays pending and 16 blocked; nothing reads as verified", () => {
+  test("rows P-SBX-18 to 23 read \"reported, not verified by us\"; 14 stays pending and 16 is not applicable by the owner's choice; nothing reads as verified", () => {
     const row = (id: string) => proof.split("\n").find((line) => line.startsWith(`| ${id} |`))!;
     for (const id of ["P-SBX-18", "P-SBX-19", "P-SBX-20", "P-SBX-21", "P-SBX-22", "P-SBX-23"]) {
       expect([id, row(id).trimEnd().endsWith("**REPORTED by the operator; not verified by us.** |"), row(id).includes("LIVE VALIDATION PENDING")]).toEqual([id, true, false]);
     }
     expect(row("P-SBX-14")).toContain("**LIVE VALIDATION PENDING**");
-    expect(row("P-SBX-16")).toContain("BLOCKED");
+    // Sleep: never run, and by the owner's choice (2026-12-31, #157) not to be. Never a result.
+    expect(row("P-SBX-16")).toContain("**NOT APPLICABLE by the owner's choice (2026-12-31)** — never run");
+    expect(row("P-SBX-16")).not.toMatch(/PASSED|REPORTED by the operator/);
     expect(proof).toMatch(/^> \*\*Summary: RUN ON 2026-12-29, AS REPORTED BY THE OPERATOR; NOT VERIFIED BY US\.\*\*/m);
     const reported = proof.slice(proof.indexOf("### Reported for P-SBX-18 to P-SBX-23"), proof.indexOf("Additional change these rows make"));
     expect(reported).toContain("**REPORTED by the operator; not verified by us.**");

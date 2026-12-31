@@ -60,3 +60,20 @@ bun install --frozen-lockfile && bun tsc --noEmit && bun test && bun run build:w
 Also done by hand, **simulated**: the server was started with an empty database and no GitHub App, and separately over the test suite's fake GitHub, and the dashboard, Settings and Spend pages were driven in a headless browser (permission missing, permission granted, destinations defined, switch with confirmation, change made outside, switch back, GitHub unreachable). That shows the screens and the server agree with each other. It shows nothing about GitHub.
 
 Assertions of earlier suites that were changed, because this feature deliberately changes what they describe: the App manifest's permissions now include `actions_variables: write` (`src/routes/github-app.test.ts`); repositories are listed with their installation and account (`src/routes/api.github.test.ts`); the list of routes the GitHub client may call gained the variable, run, job and billing reads (`src/github/client.test.ts`); the version is 0.5.0 (`shared/version.test.ts`, `src/core/snapshot.test.ts`); two frontend fixtures gained the new snapshot fields (`frontend/src/components/ConnectionCard.test.tsx`). No assertion about runners, capacity, draining, recovery or the worker protocol was changed.
+
+## A result that somebody else observed: REPORTED
+
+A result this project did not observe itself is never written as confirmed and never left out. It is recorded as **reported**, in the status cell of its row, in exactly this form:
+
+```
+**REPORTED by the operator, YYYY-MM-DD; not verified by us**: <what was reported, in the reporter's own terms>
+```
+
+The rule:
+
+- The date is the day of the run as it was reported. A file whose summary line gives the date once may leave it out of its rows, and then says so in that summary.
+- A row keeps what the report said it did **not** show, and any deviation from the step as written.
+- **PASSED** is only for a run whose output is in this folder. A reported row never makes a report read accepted, and a row nobody reported stays **LIVE VALIDATION PENDING**.
+- Nothing is reconstructed: a value enters only from the operator's own notes or pasted output. Not from memory, and not from a summary of a conversation. Without them the row stays pending.
+- No real repository, organization, person, host name or address: placeholders such as `<owner-1>/<repo-1>` and `host-1`.
+- Run `bun scripts/scan-evidence.ts specs/*/evidence` before committing.

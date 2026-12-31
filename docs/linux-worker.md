@@ -148,7 +148,11 @@ with the typed confirmation ends it.
 ## Limits
 
 - **A remote Linux machine needs this worker installed on it.** The server never
-  talks to a container engine.
+  talks to a container engine or a hypervisor.
+- **No job that builds container images, yet.** A runner here is a container
+  with no engine socket and no privileged mode, by design; `docker build` in a
+  job has nothing to talk to. No Linux host offers an engine kind today:
+  [which kind such a job needs](./operator-guide.md#jobs-that-need-a-container-engine).
 - **One worker per machine, many machines.** A machine is identified by
   `/etc/machine-id`, which never leaves it (only a hash does). A machine that is
   already paired is refused. Two machines cloned from one image share a machine
@@ -387,6 +391,10 @@ What differs from a Mac:
   them.
 - The container is started for the platform this machine measured,
   `linux/amd64` or `linux/arm64`.
+
+A memory limit is enforced by the kernel and is not told to the job; a tool
+that reads the machine's total memory plans for more than its runner may use:
+[jobs that size themselves from memory](./operator-guide.md#jobs-that-size-themselves-from-memory).
 
 A start the limits do not allow is declined before GitHub is asked for a
 registration, and the dashboard shows why on this host's offering

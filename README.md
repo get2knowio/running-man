@@ -12,7 +12,7 @@ only when you pair it ([runner hosts](docs/hosts.md)).
 
 ## How it fits together
 
-- **Server** (one Docker container): the dashboard; holds the GitHub App credential and decides. It has no access to any container engine.
+- **Server** (one Docker container): the dashboard; holds the GitHub App credential and decides. It has no access to any container engine or hypervisor: only workers run containers or virtual machines.
 - **Worker** (one executable on each host, for macOS ARM64, Linux x64 or Linux ARM64): makes outbound HTTPS calls to the server, measures what its machine can run natively and reports it as the host's offerings, and runs the containers with that machine's own Docker.
 - A runner is registered with GitHub only after the measurements for its host pass, takes one job, and is removed. While its host is started, a new one takes its place.
 - Every runner carries five labels — `self-hosted`, the operating system, the architecture, `docker-container` and its host's own label — so a workflow can ask for one host, for a kind of runner on any host, or for any of them. When several runners qualify, GitHub chooses ([labels](docs/hosts.md#labels-how-a-workflow-asks-for-a-host)).

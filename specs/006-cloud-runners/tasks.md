@@ -191,7 +191,7 @@
 - [x] T074 [P] Check every string the feature shows against the spec's wording rules in one pass over `frontend/src/components/Cloud*.tsx`, `frontend/src/pages/Spend.tsx` and `frontend/src/components/InstallationsSection.tsx`: "declared" wherever a destination's architecture appears; "estimate" wherever Running Man worked a figure out; "jobs queued afterwards", never "runs started afterwards"; "not a security boundary" present in every state; add missing assertions to the components' tests (FR-008, FR-021, FR-040)
 - [x] T075 [P] Search the change for `TODO`, `FIXME` and `XXX` and remove any; confirm no file under `worker/` and no file under `specs/001-*` to `specs/005-*` was changed; confirm `package.json` has no new dependency (FR-001, FR-003)
 - [x] T076 Run the full sequence of [quickstart.md](./quickstart.md) section A and fix what it finds; confirm every suite of 002–004 passes with no edit to its assertions (SC-010) — done with two exceptions recorded in `evidence/README.md`: one timing-sensitive worker test fails before and after this feature, and a few assertions were changed where the feature deliberately changes what they describe (manifest permissions, repository list entries, the client's route list, the version)
-- [ ] T077 File the deferred work below as GitHub issues and replace this list's titles with their numbers (no file changes beyond this document) — **not done**: the implementation was carried out without access to GitHub. The list below is complete and ready to file.
+- [x] T077 File the deferred work below as GitHub issues and replace this list's titles with their numbers (no file changes beyond this document) — **not done**: the implementation was carried out without access to GitHub. The list below is complete and ready to file. — **Reconciled 2026-12-31:** filed; the numbers are beside each item below. Two items have no issue of their own and say so
 
 ---
 
@@ -224,21 +224,21 @@
 
 ## Deferred work to be filed as issues (T077)
 
-1. **Organization-wide cloud switch** — the same variable at organization level with per-repository override; needs Organization "Variables: write".
-2. **Serve several repositories or organizations with one runner pool; organization-level runners** — today one connected repository.
-3. **Route different jobs to different destinations** — several switch variables or label lists (for example ARM64 and x64 jobs at once).
-4. **Automatic overflow to a cloud destination by load** — switch when jobs wait or own runners are unavailable, within a budget.
-5. **Hard blocking of cloud labels through runner groups** — make the switch an enforced boundary rather than a routing aid.
-6. **Read a personal account's GitHub spend through the App's user authorization** — instead of a supplied token ("Plan: read" is a user permission).
-7. **Provider usage adapter once an HTTP interface is verified (Blacksmith first)** — today only the neutral address, entered figures or an estimate.
-8. **Billing periods other than the calendar month; currencies other than US dollars.**
-9. **Send budget and guard warnings outside the dashboard** — mail or chat.
-10. **Show GitHub's own budgets beside Running Man's** — readable with the same optional organization permission.
-11. **Remove or suspend an App installation from Settings.**
-12. **Renumber feature 005's migration and version** — its documents say "migration 5" and 0.5.0, both now taken or contested.
-13. **Follow further pages of workflow runs and jobs in the job observer** — today one page each (50 runs, 100 jobs of a run); a busier repository is observed incompletely.
-14. **Tell the dashboard which confirmations a switch needs before the first click** — today the server names them in a `409` and the dialog then asks.
-15. **Fix the timing-sensitive `worker/loop-recovery.test.ts`** ("a launch whose container appears while the Mac is being listed is not lost sight of") — fails before and after this feature; in progress on another branch.
+1. **Organization-wide cloud switch** — the same variable at organization level with per-repository override; needs Organization "Variables: write". — #47; designed as spec 014 increment C: #141
+2. **Serve several repositories or organizations with one runner pool; organization-level runners** — today one connected repository. — #48 (built as spec 010, release 0.7.0)
+3. **Route different jobs to different destinations** — several switch variables or label lists (for example ARM64 and x64 jobs at once). — #49
+4. **Automatic overflow to a cloud destination by load** — switch when jobs wait or own runners are unavailable, within a budget. — #151 (when own runners cannot take jobs); by load: #21
+5. **Hard blocking of cloud labels through runner groups** — make the switch an enforced boundary rather than a routing aid. — #50
+6. **Read a personal account's GitHub spend through the App's user authorization** — instead of a supplied token ("Plan: read" is a user permission). — #51
+7. **Provider usage adapter once an HTTP interface is verified (Blacksmith first)** — today only the neutral address, entered figures or an estimate. — #52
+8. **Billing periods other than the calendar month; currencies other than US dollars.** — #53
+9. **Send budget and guard warnings outside the dashboard** — mail or chat. — no issue of its own; #30 asks for notifications outside the dashboard and does not name budgets
+10. **Show GitHub's own budgets beside Running Man's** — readable with the same optional organization permission. — #54
+11. **Remove or suspend an App installation from Settings.** — #55
+12. **Renumber feature 005's migration and version** — its documents say "migration 5" and 0.5.0, both now taken or contested. — #58
+13. **Follow further pages of workflow runs and jobs in the job observer** — today one page each (50 runs, 100 jobs of a run); a busier repository is observed incompletely. — #56
+14. **Tell the dashboard which confirmations a switch needs before the first click** — today the server names them in a `409` and the dialog then asks. — #57
+15. **Fix the timing-sensitive `worker/loop-recovery.test.ts`** ("a launch whose container appears while the Mac is being listed is not lost sight of") — fails before and after this feature; in progress on another branch. — no issue number found for this test
 
 ## Analysis notes
 
