@@ -66,8 +66,8 @@ export function offerOf(core: Core, set: ScaleSet): ScaleSetView["offer"] {
 }
 
 const SHARING_NOTE: Record<ScaleSetView["sharing"]["rule"], string> = {
-  all: "Free places of this kind are offered to every organization at once. When the places are full, two organizations can each be given a job for the same place: one runs, the other waits here as assigned and is started first when a place frees. If none frees for about 5 minutes, GitHub takes that job back and queues it again.",
-  one_at_a_time: "SCALE_SET_OFFER=one_at_a_time: a free place is promised to one organization at a time, in turns, so a job can wait for its organization's turn. Stricter and slower than the default, with known gaps: see docs/scale-sets.md.",
+  all: "Free slots of this kind are offered to every organization at once. When the slots are full, two organizations can each be given a job for the same slot: one runs, the other waits here as assigned and is started first when a slot frees. If none frees for about 5 minutes (reported, not verified), GitHub takes that job back and queues it again.",
+  one_at_a_time: "SCALE_SET_OFFER=one_at_a_time: a free slot is on offer to one organization at a time, in turns, so a job can wait for its organization's turn. Stricter and slower than the default, with known gaps: see docs/scale-sets.md.",
   turns: "SCALE_SET_OFFER=turns: free places go round the organizations in turns. An alternative that is tested and not the default.",
   all_then_turns: "SCALE_SET_OFFER=all_then_turns: free places are offered to every organization, then in turns once they are contested. An alternative that is tested and not the default.",
 };

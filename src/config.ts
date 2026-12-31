@@ -167,7 +167,7 @@ function readScaleSetConfig(env: Env): ScaleSetConfig {
  * is slower, and two ways in which its promise can still be broken are known and not closed.
  */
 export const ONE_AT_A_TIME_GAPS =
-  "SCALE_SET_OFFER=one_at_a_time is the stricter rule and is not the default: free places go round the organizations in turns, so a job can wait for its organization's turn. Known gaps: its promise is given up on timers while GitHub may still hold the higher number (a lowering poll that fails; a session not heard for two minutes), and across a restart before the new session's first totals are read. See docs/scale-sets.md.";
+  "SCALE_SET_OFFER=one_at_a_time is the stricter rule and is not the default: free places go round the organizations in turns, so a job can wait for its organization's turn. Known gaps: its promise is given up on timers while GitHub may still hold the higher number (a lowering poll that fails; a session not heard for two minutes), across a restart before the new session's first totals are read, and if GitHub assigns a job in the very answer to the poll that lowers a number. See docs/scale-sets.md.";
 
 /**
  * With `SCALE_SETS` unset nothing of the feature runs, so nothing written for it may stop the server: a setting

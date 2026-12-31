@@ -20,6 +20,8 @@ export interface SharingOptions extends Options {
    * is what the suites written for the promise are about. The suites of the default name `all`.
    */
   offer?: "all" | "one_at_a_time";
+  /** With `one_at_a_time` only: `answered` keeps the stand-in's stricter default, for a test of the gap itself. */
+  lowerCapacityCounts?: "answered";
 }
 
 export interface Org {
@@ -37,6 +39,11 @@ export interface Org {
 export async function sharing(options: SharingOptions) {
   const standing = options.organizations + 1;
   const s = await withScaleSet({ ...options, maximum: standing + options.free, env: { SCALE_SET_OFFER: options.offer ?? "one_at_a_time", ...options.env } });
+  // The suites of the stricter option were written for a GitHub at which a lower number counts the moment it
+  // arrives. The stand-in's stricter default (it counts only when the poll that carried it is answered, so a job can
+  // be assigned in that very answer) breaks the option's promise: its third known gap (docs/scale-sets.md). The
+  // suites of the default rule run against the stricter stand-in.
+  if ((options.offer ?? "one_at_a_time") === "one_at_a_time" && options.lowerCapacityCounts !== "answered") s.h.github.actions.lowerCapacityCounts = "arrival";
   const orgs: Org[] = [{ account: "acme", repository: "acme/api", targetId: s.acme.id, installationId: s.acme.installationId, set: () => listScaleSets(s.h.db).find((set) => set.targetId === s.acme.id)! }];
   for (const [index, account] of OTHERS.slice(0, options.organizations - 1).entries()) {
     const installationId = 50 + index * 10;

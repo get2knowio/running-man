@@ -210,6 +210,38 @@ describe("two scale sets competing for one slot (T062, SIMULATED)", () => {
     for (let i = 2; i < 10; i++) expect(order[i] === order[i - 1] && order[i] === order[i - 2]).toBe(false);
     expect([...s.h.github.actions.jobs.values()].every((job) => job.requeues <= 1)).toBe(true);
   }, 240_000);
+
+  /** One pass of everything, without the check of the promise: that check is what the gap breaks. */
+  const loosely = async (s: Shared, ms = 5_000) => {
+    s.h.clock.advance(ms);
+    await s.service.stepAll();
+    await s.h.reconciler.tick();
+    for (const host of s.f.hosts()) await s.f.work(host);
+    await s.h.reconciler.tick();
+    await s.service.stepAll();
+  };
+
+  test("KNOWN GAP of the stricter option: where a lower number counts only once its poll is answered, giving way does not make the organizations alternate; every job still runs and none spends more than one assignment", async () => {
+    const s = await sharing({ organizations: 2, free: 1, lowerCapacityCounts: "answered", env: { ...ON, SCALE_SET_YIELD: "in_turn" } });
+    expect(s.h.github.actions.lowerCapacityCounts).toBe("answered");
+    await loosely(s);
+    for (const org of s.orgs) for (let i = 0; i < 6; i++) queue(s, org);
+    const order: number[] = [];
+    for (let i = 0; i < 400 && order.length < 12; i++) {
+      await loosely(s);
+      for (const [index, org] of s.orgs.entries()) {
+        for (const job of running(s, org)) {
+          order.push(index);
+          await end(s, job.requestId);
+        }
+      }
+    }
+    // What holds whatever GitHub does with the number: nothing is lost and nothing is spent.
+    expect(order).toHaveLength(12);
+    expect(order.filter((index) => index === 0)).toHaveLength(6);
+    expect([...s.h.github.actions.jobs.values()].every((job) => job.requeues <= 1)).toBe(true);
+    expect(s.h.github.actions.violations).toEqual([]);
+  }, 240_000);
 });
 
 describe("an organization with a job already assigned is served first", () => {

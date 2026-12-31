@@ -128,7 +128,9 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
   const offerLine = set.state === 'listening' ? set.offer.line : null
   const [max, setMax] = useState(set.accountLimit.max === null ? '' : String(set.accountLimit.max))
   const place = set.place
-  const attention = set.state === 'held' || set.state === 'taking_over' || set.state === 'no_host' || set.state === 'unreachable' || late.count > 0 || place.takenBack > 0 || set.removal !== null
+  /** The state itself needs a look: its sentence is then the warning. */
+  const stateAttention = set.state === 'held' || set.state === 'taking_over' || set.state === 'no_host' || set.state === 'unreachable'
+  const attention = stateAttention || late.count > 0 || place.takenBack > 0 || set.removal !== null
   const totals = set.totals
   return (
     <details className="host-card" id={`scale-set-${set.id}`} open={attention || undefined}>
@@ -159,7 +161,7 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
         {set.removal && <p className="message message-warning message-flush" role="alert">{set.removal.line}</p>}
         {place.takenBackLine && <p className="message message-warning message-flush" role="alert">{place.takenBackLine}</p>}
         {place.line && <p className="message message-flush" role="status">{place.line.charAt(0).toUpperCase() + place.line.slice(1)}. It is started first when a place of this kind frees, before any standing runner.</p>}
-        <p className={attention && !late.line ? 'message message-warning message-flush' : undefined} role={attention && !late.line ? 'alert' : undefined}>
+        <p className={stateAttention && !late.line ? 'message message-warning message-flush' : undefined} role={stateAttention && !late.line ? 'alert' : undefined}>
           {set.sentence}{set.action ? ` What to do: ${set.action}` : ''}
         </p>
         <dl className="facts">

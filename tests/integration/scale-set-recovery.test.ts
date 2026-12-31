@@ -206,7 +206,9 @@ describe("a session that is lost (SIMULATED)", () => {
     expect(runnersOf(s.h)[0]).toMatchObject({ state: "busy" });
     const first = getScaleSet(s.h.db, set.id)!.sessionId;
 
-    // GitHub stops answering for the organization.
+    // GitHub stops answering for the organization. Three failed polls in a row, and the session is given up: the
+    // number is the contract's, not whatever the code happens to hold.
+    expect(FAILURES_BEFORE_REOPEN).toBe(3);
     s.h.github.actions.inject.push(...Array.from({ length: FAILURES_BEFORE_REOPEN }, () => ({ when: (request: Request, url: URL) => request.method === "GET" && url.pathname.startsWith("/q/"), respond: new Response("upstream", { status: 503 }) })));
     for (let i = 0; i < FAILURES_BEFORE_REOPEN; i++) {
       await s.service.step(set.id);

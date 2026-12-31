@@ -35,6 +35,11 @@ export function leftAtGitHubView(core: Pick<Core, "db">): Array<{ id: string; ac
 
 export const LEFT_AT_GITHUB_ACTION = "Set SCALE_SETS=true again, press Remove on each, wait until it is gone, then switch off.";
 
+/** Whether being on left anything held: a session whose id is remembered, or a runner of a scale set that has not ended. Reads the database; asks nothing. */
+export const somethingLeftHeld = (core: Pick<Core, "db">): boolean =>
+  core.db.query("SELECT 1 FROM scale_sets WHERE session_id IS NOT NULL AND removed_at IS NULL LIMIT 1").get() !== null ||
+  core.db.query("SELECT 1 FROM runners WHERE scale_set_id IS NOT NULL AND state NOT IN ('finished','failed') LIMIT 1").get() !== null;
+
 /** Runs in the reconciler's pass while the switch is off. Asks nothing unless something is left to take away. */
 export async function windDownScaleSets(core: Core): Promise<void> {
   const port = core.scaleSetWindDown;

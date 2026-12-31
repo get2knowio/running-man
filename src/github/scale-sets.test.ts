@@ -529,3 +529,36 @@ describe("what is logged and observed (FR-053)", () => {
     expect(s.seen.find((entry) => entry.call === "registration-token")).toMatchObject({ host: "rest", status: 201, shape: "/orgs/{org}/actions/runners/registration-token" });
   });
 });
+
+describe("where a token may go (review finding S6)", () => {
+  test("no request follows a redirect: every one that carries a token is sent with redirect \"error\"", async () => {
+    const s = await setup();
+    const { id, session } = await withSession(s);
+    await poll(s, session);
+    value(await s.port.closeSession(s.place, id, session.sessionId));
+    expect(s.fetched.length).toBeGreaterThanOrEqual(5);
+    expect(s.fetched.filter((sent) => sent.init?.redirect !== "error").map((sent) => sent.url)).toEqual([]);
+  });
+
+  test("a redirect answered by the service ends the request as no answer, and nothing is asked of where it points", async () => {
+    const elsewhere: string[] = [];
+    const other = Bun.serve({ port: 0, fetch: (request) => (elsewhere.push(`${request.method} ${new URL(request.url).pathname} ${request.headers.get("authorization") ?? ""}`), new Response("{}")) });
+    stops.push(async () => void (await other.stop(true)));
+    const s = await setup();
+    const set = value(await s.port.createScaleSet(s.place, { name: "arm", runnerGroupId: s.groupId }));
+    s.fake.inject.push({ when: (request, url) => request.method === "POST" && url.pathname.endsWith("/sessions"), respond: () => new Response(null, { status: 307, headers: { Location: `http://127.0.0.1:${other.port}/stolen` } }), times: Infinity });
+    const answer = refused(await s.port.openSession(s.place, set.id, "running-man-test"));
+    expect(answer.failure).toBe("unreachable");
+    expect(elsewhere).toEqual([]);
+  });
+
+  test("the port with the reviewed list itself: the stand-in's plain-http address is refused before the admin token is sent anywhere", async () => {
+    const s = await setup({ serviceAddressRefusal: undefined });
+    const before = s.fake.requests.length;
+    const answer = refused(await s.port.createScaleSet(s.place, { name: "arm", runnerGroupId: s.groupId }));
+    expect(answer.failure).toBe("address_refused");
+    expect(answer.detail).toContain("it is not https (http)");
+    // The exchange of credentials, at the configured API address, and nothing after it.
+    expect(s.fake.requests.slice(before).filter((request) => request.path.startsWith("/t/") || request.path.startsWith("/q/"))).toEqual([]);
+  });
+});

@@ -38,7 +38,7 @@ Every route below answers `404` unless the server-wide setting `SCALE_SETS=true`
 
 | Route | Does |
 | --- | --- |
-| *(none)* | How a free slot is offered to several accounts is a setting of the server's environment, not of this API: `SCALE_SET_OFFER` (default `one_at_a_time`, the owner's decision of 2026-12-30), `SCALE_SET_OFFER_TURN_SECONDS` (10), `SCALE_SET_YIELD` (`never`). See the environment contract. |
+| *(none)* | How a free slot is offered to several accounts is a setting of the server's environment, not of this API: `SCALE_SET_OFFER` (default `all`, the owner's decision of 2026-12-31; `one_at_a_time`, the decision of the day before, is the stricter option), `SCALE_SET_OFFER_TURN_SECONDS` (10), `SCALE_SET_YIELD` (`never`). See the environment contract. |
 
 ### Snapshot and spend
 

@@ -565,7 +565,49 @@ describe("the scale-set guide says what is and is not validated, how to turn it 
     expect(back).toMatch(/change its `runs-on` back/);
     expect(back).toMatch(/Go back to standing runners only/);
     expect(back).toMatch(/a job that is running finishes/);
-    expect(back).toMatch(/wait until the scale set has no runner left, remove it, and only then set `SCALE_SETS` back/);
+    // The order for switching off, since Remove takes the runners with it (review finding S4).
+    expect(back).toMatch(/\*Remove\* each scale set, wait until its row is\s+gone, and only then set `SCALE_SETS` back/);
+    // And what happens if it is switched off with scale sets still there: nothing held, nothing deleted, and it is said.
+    expect(back).toMatch(/closes a session it had left open, withdraws their runners that have no job,\s+and lets a running job finish/);
+    expect(back).toMatch(/It does \*\*not\*\* delete the scale sets at\s+GitHub/);
+    expect(back).toMatch(/at the\s+top of the home page, with each scale set that is left and what to do/);
+    // An organization that stops being served: its scale sets first, its runner group only then.
+    expect(back).toMatch(/its scale sets are removed first, as by \*Remove\*,\s+and its runner group at GitHub is deleted only when they are gone/);
+  });
+
+  test("several organizations: the default offers free slots to everybody, says what that costs, and names the stricter option with its gaps (2026-12-31)", () => {
+    const raw = read("docs/scale-sets.md");
+    const sharing = raw.slice(raw.indexOf("## Several organizations on the same slots"), raw.indexOf("## Hosts that are updated, held or testing")).replace(/^ *> ?/gm, "").replace(/\s+/g, " ");
+    expect(sharing).toContain("Free slots are offered to every organization at once. A job that GitHub has assigned is never left waiting while a slot of its kind is free.");
+    expect(sharing).toContain("two organizations can each be assigned a job for the same slot");
+    expect(sharing).toContain("**One runs. The other waits, assigned, with no runner.**");
+    expect(sharing).toContain("**The job that waits is started first when a slot of its kind frees**: before any standing runner that is due");
+    // What GitHub does with it is reported, not verified, and said so with the numbers.
+    expect(sharing).toMatch(/\*Reported\* from the run of 2026-12-30 with one organization, and \*\*not verified\*\* with two: an assigned job with no runner is taken back after 300 seconds/);
+    expect(sharing).toContain("three assignments in all, and after the third the job stays assigned");
+    // The words the row shows are the words of the code.
+    expect(sharing).toContain("1 job assigned and waiting for a place");
+    expect(sharing).toContain("Waited for a place; GitHub took it back once");
+    // The stricter option: off by default, and its two gaps in so many words.
+    expect(sharing).toContain("### The stricter option: `SCALE_SET_OFFER=one_at_a_time`");
+    expect(sharing).toContain("**off by default: stricter, slower, and with the known gaps below.**");
+    expect(sharing).toContain("**Known gaps, not closed.**");
+    expect(sharing).toContain("**A lower number that does not arrive is given up on after a time.**");
+    expect(sharing).toContain("**Across a restart.**");
+    // Nothing of the promise is claimed for the default any more.
+    expect(sharing.slice(0, sharing.indexOf("### The stricter option"))).not.toMatch(/never promised|never broken/);
+    // Every live check is pending, and the rows are in the evidence under the same names.
+    expect(sharing).toContain("Every check below is LIVE VALIDATION PENDING.");
+    const evidence = read("specs/011-scale-sets/evidence/README.md");
+    for (let n = 1; n <= 20; n++) {
+      const id = `S-${String(n).padStart(2, "0")}`;
+      expect([id, sharing.includes(`**${id},`)]).toEqual([id, true]);
+      const row = evidence.split("\n").find((line) => line.startsWith(`| ${id} |`));
+      expect([id, row?.includes("**LIVE VALIDATION PENDING**")]).toEqual([id, true]);
+    }
+    // The settings table and the environment contract give the same default.
+    expect(raw).toContain("| `SCALE_SET_OFFER` | `all` |");
+    expect(read("specs/002-first-arm64-job/contracts/env.md")).toContain("| `SCALE_SET_OFFER` | No | `all` |");
   });
 
   test("what a job does not do by itself, and what is not visible", () => {

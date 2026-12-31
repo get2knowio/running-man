@@ -307,6 +307,10 @@ describe("S7: a service that answers a poll at once (SIMULATED)", () => {
     const service = createScaleSetService(s.h.core, { sleep: (ms, signal) => new Promise<void>((go) => (waits.push({ ms, go }), signal.addEventListener("abort", () => go(), { once: true }))), random: () => 0, everyMs: 3_600_000 });
     const polls = () => s.h.github.actions.requests.filter((request) => request.method === "GET" && request.path.startsWith("/q/")).length;
     const from = polls();
+    // A listener that does not wait would never give this test its turn again: past 200 polls the stand-in fails
+    // them, the listener backs off into the sleep above, and the counts below say what happened.
+    let seen = 0;
+    s.h.github.actions.inject.push({ when: (request: Request, url: URL) => request.method === "GET" && url.pathname.startsWith("/q/") && ++seen > 200, respond: () => new Response("too many", { status: 503 }), times: Infinity });
     service.start();
     // The stand-in answers every empty poll with 202 at once. One turn of the event loop: one poll, then a wait.
     await macrotask();
@@ -430,6 +434,19 @@ describe("the number reported and the places counted (SIMULATED)", () => {
     other.h.clock.advance(ROOM_FRESH_MS + 1_000);
     expect(freeNow(other.h.core, LINUX_ARM64)).toBe(0);
     expect(freeNow(other.h.core, LINUX_ARM64, { fresh: false })).toBe(1);
+  });
+
+  test("what is timed in memory reads the clock that only goes forward: a wall clock set forward by ten minutes does not age what a host said; thirty seconds that really passed do", async () => {
+    const s = await withScaleSet({ maximum: 3 });
+    let forward = 5_000;
+    s.h.core.monotonic = () => forward;
+    await s.h.reconciler.tick();
+    expect(freeNow(s.h.core, LINUX_ARM64)).toBe(1);
+    // The wall clock is corrected by ten minutes. Nothing was heard later than a moment ago.
+    s.h.clock.advance(600_000);
+    expect(freeNow(s.h.core, LINUX_ARM64)).toBe(1);
+    forward += ROOM_FRESH_MS + 1;
+    expect(freeNow(s.h.core, LINUX_ARM64)).toBe(0);
   });
 
   test("two hosts ask to claim for one job that is left: one is given the configuration, the other is refused, and GitHub is asked for one configuration", async () => {

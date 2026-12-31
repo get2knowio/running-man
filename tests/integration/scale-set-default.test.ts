@@ -61,7 +61,7 @@ describe("free places offered to every organization: an assigned job is never st
     expect(shown.offer.line).toBe("job assigned, waiting for a slot");
     expect(shown.place).toMatchObject({ waiting: 1, line: "1 job assigned and waiting for a place · oldest 20 s", takenBack: 0, takenBackLine: null });
     expect(shown.sharing).toMatchObject({ rule: "all" });
-    expect(shown.sharing.note).toContain("two organizations can each be given a job for the same place");
+    expect(shown.sharing.note).toContain("two organizations can each be given a job for the same slot");
     expect((await snapshotOf(s.h)).landscape!.attention.filter((entry) => entry.kind === "scale_set")).toEqual([]);
     // Past the threshold it needs a look, at the top of the home page.
     s.h.clock.advance(60_000);

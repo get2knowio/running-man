@@ -675,7 +675,7 @@ A name cannot be changed once workflows use it, so none is made up from what a h
 5. Watching `actions/scaleset` for wire changes (a scheduled comparison of the pinned commit with `main`).
 6. Removing repository "Administration" from an organization App that uses scale sets only.
 7. Routing 01 re-scoped per R17.
-8. **Scrub: a bare JSON Web Token and the `RemoteAuth` scheme.** `shared/scrub.ts` should mask a three-part token whole and treat `RemoteAuth <token>` as it treats `Bearer <token>` (found in increment A, R20). Belongs to increment B, where the server first holds such tokens.
+8. *(Done on 2026-12-31, R28.3.)* **Scrub: a bare JSON Web Token and the `RemoteAuth` scheme.** `shared/scrub.ts` should mask a three-part token whole and treat `RemoteAuth <token>` as it treats `Bearer <token>` (found in increment A, R20). Belongs to increment B, where the server first holds such tokens.
 9. **Run ids above 2^53 in `listRunJobs`.** The REST call takes a JavaScript number; if L-04 shows run ids that large, the comparison of L-19 and any later use needs a string form.
 10. ~~Increment B's grant re-planned around the reported capacity~~ Done on 2026-12-30 as R23; no issue needed.
 11. **A live check of a restart after a gap without a session** (R21, U22): several jobs queued while nobody listens for ten minutes or more, then a session opened; are they assigned without anything else happening in the organization. Not in the spike (its L-16 waits three minutes with one job).
@@ -749,3 +749,47 @@ One hour, a poll held 50 s and renewed only on a change. With room for all: 72 p
 4. The spike script's additions (T062): the checks are written as operator steps S-01 to S-08 instead, made with Running Man itself; no script.
 5. Free slots shared over hosts and both ways with drains and holds (T030) is covered for one host in the integration tests; two hosts are covered by the pure planner's tests only.
 6. The turn going first to an organization the job observer has seen a queued job for.
+
+## R28 The owner relaxed the one-slot promise (2026-12-31)
+
+**Decision, typed by the owner on 2026-12-31, after an independent review of slices B1 and B2:** the owner does not need "a free slot is never promised to two organizations at once". The rule of R26 stays in the code as an option and is no longer the default. Nothing above is rewritten: R25 and R26 say what was decided and built on 2026-12-30, and this entry says what holds from here.
+
+### R28.1 The default: `SCALE_SET_OFFER=all`
+
+Free slots are offered to every scale set of the kind at once: each is told of the free slots of its kind, capped by its own account's maximum. No turns and no handover on the default path. The consequence is accepted and said plainly in `docs/scale-sets.md` and on the row: on a full pool two organizations can each be assigned a job for one slot; one runs; the other waits as assigned.
+
+**The rule that carries the design: an assigned job is never stranded while a place of its kind is free.** Built as:
+
+- an assigned job with no runner is started before any standing runner and before any new offer. A standing runner that is due does not take a place while an assigned job of that kind waits, unless free places elsewhere cover the job (`owedOfKind`, `src/core/scale-set-room.ts`; `src/core/capacity.ts`). The place it leaves stays in the host's room, so the plan that runs after the host's capacity step in the same pass starts the job;
+- order among waiting jobs: the scale set that has been owed longest first, across organizations, one for each organization in a round (`owedSince`; the order `planScaleSets` already had);
+- looked at again at the moment of the start (`roomNow`, read with nothing awaited) and at the moment a number is sent (`capacityToSend`: never more than the runners that live plus what is free at that instant);
+- across a restart the waiting job is known again from the new session's first totals. **Open:** until that first answer the server does not know of it, and a standing runner due in that moment can take a place that frees (issue text 03);
+- across a drain, an update's drain and a held kind: the job waits and is first afterwards. A scale set whose state is `no_host` counts as owed for this, since the host that comes back has its capacity step before the scale sets are planned;
+- the number is still lowered when places fill, and a held poll is ended to send it; nothing waits on its arrival and no place is held back because a lowering poll failed or was limited.
+
+What GitHub does with the job that waits is **REPORTED, not verified, and reported for one organization only** (run of 2026-12-30, R20): taken back after 300 seconds, three assignments in all, after the third it stays assigned. Whether a taken-back job is assigned again at once whatever number was reported is not measured; the stand-in plays both (`capacityHoldsTakenBackJobs`), and the suite of the default covers both.
+
+### R28.2 `one_at_a_time` is kept as an option, with known gaps that are not closed
+
+Kept because it is built and tested, and because an operator for whom an assignment with no runner is costly may prefer turns. Off by default; choosing it is said in the log at start and on every row. `SCALE_SET_YIELD=in_turn` is tied to it and ignored, with a warning, under any other rule. The review's findings S1 and S2 are **not fixed** for it, by the owner's decision, and are documented as known gaps:
+
+- S1: the promise is given up on timers while GitHub may still hold the higher number: 60 seconds after a lowering poll that fails (`OFFER_STALE_MS`), 2 seconds after one that was answered (`OFFER_HANDOVER_MS`), two minutes after a session was last heard (`OFFER_UNHEARD_MS`);
+- S2: across a restart, a job assigned while the server was down is known only from the new session's first totals, and a slot can be offered to another organization before they are read.
+
+- a third, found when the stand-in was made stricter (a lower number counts only when the poll that carried it is answered, `lowerCapacityCounts`): GitHub may assign one more job in the very answer to the lowering poll. Against that stand-in the fuzzed test of the promise fails and `in_turn` does not alternate. The option's suites run with the earlier model (`arrival`), and one test says what still holds under the stricter one. Not measured.
+
+`turns` and `all_then_turns` stay as tested alternatives; nothing was removed from the planner, because `one_at_a_time` uses all of what served the strict default.
+
+### R28.3 What the same review found and what was done (not about sharing)
+
+- S4: an idle registered runner of a scale set that no longer listens (Remove; back to registration; switched off) is withdrawn, so Remove ends. **Decided: switching off leaves the scale sets at GitHub** (a switch may be set back; deleting breaks workflows) and leaves nothing held on hosts: sessions closed, idle runners withdrawn, busy ones finish, and the operator is told what is left and how to remove it.
+- S5: an organization that stops being served has its scale sets removed first and its runner group deleted only when they are gone; visible after ten minutes, restart-safe.
+- S6: an address GitHub answers with is used only when it is `https` on the configured GitHub host or under a reviewed list of GitHub's suffixes (`ACTIONS_SERVICE_HOST_SUFFIXES`, one entry: `.actions.githubusercontent.com`, from GitHub's documentation of what a runner must reach — **not measured**: the reported runs recorded no host names). No request follows a redirect. A refusal is a hold on the row; no token is sent. The override for tests is an injected function; no setting reaches it.
+- S7: an empty poll answered sooner than a second is followed by a wait that doubles to thirty seconds and starts over with a real message.
+- Two claims that arrive together for one job that is left: exactly one passes (before, each counted the other and both were refused; found while writing the test for it).
+- R19 item 8 is done: `RemoteAuth <token>` is scrubbed, and a three-part token standing alone is masked whole.
+- Timers kept in memory read a clock that only goes forward (`Core.monotonic`, `performance.now()` in the server). `nextAttemptAt` stays on the wall clock: it is shown to the operator as a time.
+
+### R28.4 Deferred from this round (as issue texts, not yet filed)
+
+Written out for filing by the owner's session; see the pull request's description for the list.

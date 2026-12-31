@@ -478,7 +478,7 @@ describe("the stand-in's settings for what has not been measured", () => {
     expect(s.fake.statistics(id)).toMatchObject({ totalAvailableJobs: 2, totalAssignedJobs: 0 });
   });
 
-  test("a raised capacity counts at once by default; the other way only after the delay, and a lowered one always at once", async () => {
+  test("a raised capacity counts at once by default; the other way only after the delay", async () => {
     const s = await quiet();
     s.fake.capacityRaiseDelayMs = 30_000;
     const { session } = await open(s);
@@ -493,6 +493,50 @@ describe("the stand-in's settings for what has not been measured", () => {
     expect((await drain(s, session, first.last, 3)).entries).toEqual([]);
     s.advance(1_000);
     expect((await drain(s, session, first.last, 3)).entries).toEqual(["assigned", "assigned"]);
+  });
+
+  test("a lower number counts only once the poll that carried it is answered, by default: a job queued meanwhile is assigned under the old number, in that very answer; the other way it counts on arrival", async () => {
+    for (const counts of ["answered", "arrival"] as const) {
+      const s = await setup();
+      expect(s.fake.lowerCapacityCounts).toBe("answered");
+      s.fake.lowerCapacityCounts = counts;
+      const polls = s.fake.holdPolls();
+      const { session } = await open(s);
+      // The number 1 is at GitHub: a first poll, answered empty when its hold runs out.
+      const first = poll(s, session, 0, 1);
+      await Promise.resolve();
+      polls.release();
+      expect(value(await first)).toBeNull();
+      // The poll that lowers it to 0 is on its way and held open; a job is queued before it is answered.
+      const lowering = poll(s, session, 0, 0);
+      await Promise.resolve();
+      const job = s.fake.queueJob("octo/private-repo", "arm");
+      polls.release();
+      const answer = value(await lowering);
+      if (counts === "answered") {
+        expect(job.state).toBe("assigned");
+        expect(answer?.jobs.map((entry) => entry.type)).toEqual(["assigned"]);
+      } else {
+        expect(job.state).toBe("waiting");
+        expect(answer).toBeNull();
+      }
+      // From the answer on, the lower number is the one that counts, either way.
+      const later = s.fake.queueJob("octo/private-repo", "arm");
+      expect(later.state).toBe("waiting");
+      polls.restore();
+    }
+  });
+
+  test("closing a session does not clear the number last reported, by default; the other way it does", async () => {
+    for (const outlives of [true, false]) {
+      const s = await quiet();
+      expect(s.fake.capacityOutlivesSession).toBe(true);
+      s.fake.capacityOutlivesSession = outlives;
+      const { id, session } = await open(s);
+      value(await poll(s, session, 0, 2));
+      value(await s.github.closeSession(s.place, id, session.sessionId));
+      expect(s.fake.scaleSets.get(id)!.capacity).toBe(outlives ? 2 : null);
+    }
   });
 
   test("jobs queued while nobody listened are assigned to the next session by default", async () => {

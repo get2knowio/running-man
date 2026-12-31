@@ -22,7 +22,7 @@ import { noteRunnerAvailable } from "./backoff";
 import { runCapacityStep, type Listing } from "./capacity";
 import { runScaleSetStep } from "./scale-set-plan";
 import { jobOfRunner, ofScaleSet, removeScaleSetRegistration, scaleSetRunnerExists } from "./scale-set-runners";
-import { windDownScaleSets } from "./scale-set-off";
+import { somethingLeftHeld, windDownScaleSets } from "./scale-set-off";
 import { scaleSetsActive } from "./scale-sets";
 import { stepUpdates } from "./update";
 import type { Core } from "./context";
@@ -522,8 +522,9 @@ export function createReconciler(core: Core) {
       } catch (error) {
         core.log.error("scale_set_step_failed", { error: errorMessage(error) });
       }
-    } else if (core.scaleSetWindDown) {
+    } else if (core.scaleSetWindDown && somethingLeftHeld(core)) {
       // Switched off with scale sets recorded: what they left held is taken away, and then nothing more is asked.
+      // With nothing left held this pass is, to the instruction, the pass of a server that never had the feature.
       try {
         await windDownScaleSets(core);
       } catch (error) {
