@@ -155,10 +155,12 @@ export interface Reading {
   cpu: CpuCounters | null;
   memory: Memory | null;
   disk: Disk | null;
+  /** The machine's own volume, where one was named to be measured. */
+  machineDisk?: Disk | null;
 }
 
 /** One look at the machine. Each part stands alone: one that fails leaves the others. */
-export async function readMachine(readers: ActivityReaders, dataRoot: string | null): Promise<Reading> {
+export async function readMachine(readers: ActivityReaders, dataRoot: string | null, machinePath: string | null = null): Promise<Reading> {
   const after = readers.after ?? ((ms: number, then: () => void) => {
     const timer = setTimeout(then, ms);
     return () => clearTimeout(timer);
@@ -194,12 +196,14 @@ export async function readMachine(readers: ActivityReaders, dataRoot: string | n
     const result = await readers.run(["vm_stat"], { signal });
     return result.exitCode === 0 ? parseVmStat(result.stdout, readers.totalMemory()) : null;
   });
-  const disk = await attempt(async () => {
-    const fs = dataRoot === null ? null : await readers.statfs(dataRoot);
+  const volume = (path: string | null) => async () => {
+    const fs = path === null ? null : await readers.statfs(path);
     if (!fs || !(fs.bsize > 0) || !(fs.blocks > 0) || !(fs.bavail >= 0) || fs.bavail > fs.blocks) return null;
     return { freeBytes: fs.bavail * fs.bsize, totalBytes: fs.blocks * fs.bsize };
-  });
-  return { cpu, memory, disk };
+  };
+  const disk = await attempt(volume(dataRoot));
+  if (machinePath === null) return { cpu, memory, disk };
+  return { cpu, memory, disk, machineDisk: await attempt(volume(machinePath)) };
 }
 
 export const SOURCES = {
@@ -228,7 +232,7 @@ interface Kept {
  * difference between two readings one interval apart; when they are much further apart (the machine slept, the
  * program was stopped) or closer, it is left out of that sample rather than called an interval's worth.
  */
-export function createActivitySampler(options: { readers: ActivityReaders; now: () => number; intervalMs?: number }): ActivitySampler {
+export function createActivitySampler(options: { readers: ActivityReaders; now: () => number; intervalMs?: number; /** A path on the machine's own volume to measure beside the engine's (a Mac: where its guests are kept). */ machinePath?: string }): ActivitySampler {
   const { readers, now } = options;
   const intervalMs = options.intervalMs ?? SAMPLE_EVERY_MS;
   let kept: Kept[] = [];
@@ -244,7 +248,7 @@ export function createActivitySampler(options: { readers: ActivityReaders; now: 
       if (busy) return;
       busy = true;
       try {
-        const reading = await readMachine(readers, engine.dataRoot);
+        const reading = await readMachine(readers, engine.dataRoot, options.machinePath ?? null);
         const at = now();
         const sample: Kept["sample"] = {};
         if (reading.cpu) cores = reading.cpu.cores;
@@ -256,6 +260,7 @@ export function createActivitySampler(options: { readers: ActivityReaders; now: 
         last = { at, cpu: reading.cpu };
         if (reading.memory) Object.assign(sample, { memUsedBytes: reading.memory.usedBytes, memTotalBytes: reading.memory.totalBytes });
         if (reading.disk) Object.assign(sample, { diskFreeBytes: reading.disk.freeBytes, diskTotalBytes: reading.disk.totalBytes });
+        if (reading.machineDisk) Object.assign(sample, { machineDiskFreeBytes: reading.machineDisk.freeBytes, machineDiskTotalBytes: reading.machineDisk.totalBytes });
         diskSeen ||= reading.disk !== null;
         if (Object.keys(sample).length === 0) return;
         kept.push({ at, sample });
