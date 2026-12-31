@@ -104,6 +104,19 @@ describe('a long list of waiting jobs is bounded', () => {
     expect(rows()[1]).not.toHaveTextContent('jobs ·')
   })
 
+  it('names which of the workflow\'s jobs wait when they are few, each once, and leaves the count to say it when they are many or not known', () => {
+    show([
+      job({ jobName: 'lint', waitedMs: 600_000 }),
+      job({ jobName: 'unit', waitedMs: 300_000 }),
+      job({ jobName: 'lint', waitedMs: 200_000 }),
+      // Four different names are not spelt out; a job whose name the server does not hold adds none.
+      ...['a', 'b', 'c', 'd'].map((jobName) => job({ workflowName: 'matrix', jobName })),
+      job({ workflowName: 'old' }),
+      job({ workflowName: null, jobName: 'deploy' }),
+    ], false)
+    expect(rows().map((row) => row.textContent!.split(' · the oldest')[0]!.split(' · waiting')[0])).toEqual(['win · lint, unit · 3 jobs', 'matrix · 4 jobs', 'old', 'deploy'])
+  })
+
   it('puts the jobs the own runners should be taking first, the longest wait first, then those no host offers', () => {
     show([job({ waitedMs: 9_000_000 }), own({ waitedMs: 200_000, workflowName: 'late' }), job({ workflowName: 'win 2', waitedMs: 400_000 }), own({ waitedMs: 800_000, workflowName: 'early' })], false)
     expect(rows().map((row) => row.textContent!.split(' · ')[0])).toEqual(['early', 'late', 'win', 'win 2'])
