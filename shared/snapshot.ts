@@ -41,7 +41,7 @@ export interface RunnerView {
   retireRequestedAt: number | null;
   retireReason: RetireReason | null;
   /** Which target it was registered for (0.7.0); null for history from before. `repository` is null for an organization's runner until its job is known. */
-  target?: { id: string; account: string; kind: "organization" | "repository"; repository: string | null } | null;
+  target?: { id: string; account: string; kind: "organization" | "repository"; repository: string | null; /** The scale set it was started for (011): only on such a runner. */ scaleSet?: string } | null;
   /**
    * Where the job it is running, or ran, comes from (0.9.0); null when it has taken none. `repository` is null while
    * that is not known yet: a runner of an organization's group is busy before its job has been found in one of the
@@ -83,7 +83,8 @@ export interface InterruptionView {
 }
 
 export type RunnerDisplay = "starting" | "idle" | "busy" | "draining" | "offline" | "failed" | "finished";
-export type StartCause = "operator" | "fill" | "replacement";
+/** `job`: started for a job GitHub assigned to a scale set (011). */
+export type StartCause = "operator" | "fill" | "replacement" | "job";
 import type { GroupMoveState, TargetState } from "./targets";
 
 export type RetireReason =
@@ -99,6 +100,8 @@ export type RetireReason =
   /** Its target is paused, held, being removed, or may not be served. */
   | "target_not_serving"
   | "target_maximum"
+  /** A scale set's runner that no assigned job is left for (011). */
+  | "no_job_assigned"
   /** Its host is held for an update of its worker (009 increment B): withdrawn while idle, never while it has a job. */
   | "host_updating";
 export type RunnerOutcome = "finished_after_job" | "retired" | "stopped" | "failed";
@@ -502,6 +505,8 @@ export interface Snapshot {
   /** The update of all hosts that is running, or the last one until another begins; null when there was none. */
   updateRun: UpdateRunView | null;
   lastRevocation: RevocationView | null;
+  /** Runner scale sets (011). Absent unless `SCALE_SETS` is on. Experimental: not validated live. */
+  scaleSets?: ScaleSetView[];
   /**
    * The whole landscape (014 increment A): every account and repository that sends jobs to the pool, the totals
    * the home page states, and what needs a look. Derived from the same hosts, runners and targets as the fields
@@ -509,6 +514,83 @@ export interface Snapshot {
    */
   landscape?: LandscapeView;
 }
+
+export type TargetModeView = "registration" | "beside" | "scale_set";
+
+/** One scale set as the dashboard lists it: one dense line. */
+export interface ScaleSetView {
+  id: string;
+  targetId: string;
+  account: string;
+  /** The kind of runner: an offering key. */
+  kind: string;
+  /** The one word a workflow writes after `runs-on`. The same in every organization. */
+  runsOn: string;
+  /** How its organization is served. */
+  mode: TargetModeView;
+  state: "removing" | "not_listening" | "held" | "unreachable" | "taking_over" | "connecting" | "no_host" | "paused" | "listening";
+  sentence: string;
+  /**
+   * With `no_host`, the cause where it is one that ends by itself or by one action: `updating` (the host that offers
+   * the kind is drained for an update of its worker, or restarting on it) or `held` (the kind is held on its host).
+   * Null otherwise, and with every other state.
+   */
+  noHostBecause: "updating" | "held" | null;
+  action: string | null;
+  holdCode: string | null;
+  /** Always true in this release: built against a stand-in, not validated live. */
+  experimental: true;
+  session: { since: number | null; lostAt: number | null; lastMessageAt: number | null; failures: number; lastError: string | null };
+  /** GitHub's own counts, and when they were read. null: never told. */
+  totals: { assigned: number; running: number; at: number } | null;
+  /** From the job records: assigned with no runner yet, and running. */
+  jobs: {
+    waiting: number;
+    running: number;
+    oldestWaitingAt: number | null;
+    takenBack: number;
+    waitingBecause: string | null;
+    /**
+     * Jobs that have been assigned for longer than the server's setting (60 seconds unless changed) with no runner
+     * started: not a normal state. `since`: the longest of them, by the server's clock. `lastOffer`: those of them on
+     * their third assignment or later, which by the run reported on 2026-12-30 GitHub does not take back again.
+     * `line`: the sentence to show; null while nothing waits that long.
+     */
+    noRunner: { count: number; since: number | null; lastOffer: number; line: string | null };
+  };
+  capacity: { reported: number | null; offered: number };
+  /**
+   * What it is to the free slots of its kind now, where several organizations' scale sets share them (slice B2).
+   * `state`: `on_offer` (GitHub has been told of a free slot for it), `waiting_turn` (a slot is free and is another
+   * organization's for now), `owed` (a job is assigned to it and has no runner), `no_free_slot`, `account_max`;
+   * null while it is not being served. `sharedWith`: how many other organizations share the slots. `line`: the
+   * words to show. `givingWay`: its assigned job is waiting through another organization's turn (`SCALE_SET_YIELD=in_turn`).
+   */
+  offer: { state: "on_offer" | "waiting_turn" | "owed" | "no_free_slot" | "account_max" | null; sharedWith: number; line: string | null; givingWay: boolean };
+  /**
+   * How the free slots of its kind are shared among organizations (`SCALE_SET_OFFER`). `all`, the default: every
+   * organization is told of them at once, so on a full pool two can each be given a job for one slot. `note`: what
+   * that means in a sentence, shown where other organizations share the places; with `one_at_a_time`, that it is the
+   * stricter option and has known gaps. Null where there is nothing to say.
+   */
+  sharing: { rule: "all" | "one_at_a_time" | "turns" | "all_then_turns"; note: string | null };
+  /**
+   * Jobs GitHub has given to this scale set that have no runner because no place of their kind is free: they are
+   * started first when one frees, the longest waiting first across organizations. `waiting`: how many, from
+   * GitHub's totals and the runners that live, so it is known again after a restart. `since`: since when.
+   * `takenBack`: how often GitHub took a job back that waited here and has not run yet. `line` and `takenBackLine`:
+   * the sentences to show, null with nothing to say.
+   */
+  place: { waiting: number; since: number | null; line: string | null; takenBack: number; takenBackLine: string | null };
+  /** Being removed for longer than ten minutes: since when, and what holds it. Null otherwise. */
+  removal: { since: number; line: string } | null;
+  /** The account the maximum is set on (its App installation), the maximum (1 to 64, null: none) and its live runners of every kind and way. */
+  accountLimit: { id: number; max: number | null; live: number };
+  runners: { starting: number; idle: number; busy: number };
+  canRecreate: boolean;
+  canClear: boolean;
+}
+
 
 /** One repository that is served, as the home page lists it. */
 export interface LandscapeRepository {
@@ -566,8 +648,8 @@ export interface LandscapeSender {
 }
 
 export interface AttentionEntry {
-  kind: "host" | "account" | "repository" | "job" | "budget" | "switch" | "revocation";
-  /** A host id, a target id, "<owner>/<name>", or "cloud". */
+  kind: "host" | "account" | "repository" | "job" | "budget" | "switch" | "revocation" | "scale_set";
+  /** A host id, a target id, "<owner>/<name>", a scale set's id, or "cloud". */
   ref: string;
   /** What to show: the host's name, the account, the repository. */
   name: string;
@@ -693,6 +775,8 @@ export interface TargetView {
   rate: { remaining: number | null; limit: number | null; resetAt: number | null } | null;
   /** Registrations for it are spaced out until then, after refusals. */
   delayedUntil: number | null;
+  /** How it is served (011). Absent unless `SCALE_SETS` is on. */
+  mode?: TargetModeView;
 }
 
 /** A repository Running Man stopped serving by itself, and why. */

@@ -78,6 +78,14 @@ export interface Runner {
   /** The repository of the job it ran, once known. For a runner of an organization this is the only repository it has. */
   jobRepoId: number | null;
   jobRepoFullName: string | null;
+  /**
+   * The scale set it was started for (011); null for a runner registered the earlier way. The mark by which the
+   * allocation of standing runners, the REST removal of a registration and demand leave the row alone.
+   */
+  scaleSetId: string | null;
+  /** From the job's start message, for a scale set's runner: the workflow file and the job's name as GitHub shows it. */
+  jobWorkflow: string | null;
+  jobName: string | null;
 }
 
 /** Property name -> column, for the fields that change after creation. */
@@ -111,6 +119,8 @@ const PATCHABLE = {
   lastConfirmedAt: "last_confirmed_at",
   jobRepoId: "job_repo_id",
   jobRepoFullName: "job_repo_full_name",
+  jobWorkflow: "job_workflow",
+  jobName: "job_name",
 } as const;
 
 export type RunnerPatch = Partial<Pick<Runner, keyof typeof PATCHABLE>>;
@@ -173,6 +183,9 @@ function toRunner(row: any): Runner {
     targetId: row.target_id ?? null,
     jobRepoId: row.job_repo_id ?? null,
     jobRepoFullName: row.job_repo_full_name ?? null,
+    scaleSetId: row.scale_set_id ?? null,
+    jobWorkflow: row.job_workflow ?? null,
+    jobName: row.job_name ?? null,
   };
 }
 
@@ -184,6 +197,8 @@ export interface NewRunner {
   repoId: number;
   repoFullName: string;
   targetId?: string | null;
+  /** Set for a runner started for a scale set. */
+  scaleSetId?: string | null;
   labels: string[];
   /** The offering it is started for; its three parts are stored with it, from the measurement and never as literals. */
   offering: Offering & { key: string; launchTtlMs?: number };
@@ -199,8 +214,8 @@ export function createRunner(db: Database, runner: NewRunner, now: number): Runn
     db.run(
       `INSERT INTO runners (id, name, host_id, repo_id, repo_full_name, labels, runner_os, runner_arch, execution_method,
         image_ref, state, launch_id, launch_issued_at, launch_expires_at, created_at, created_by, updated_at,
-        start_cause, state_changed_at, offering, target_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        start_cause, state_changed_at, offering, target_id, scale_set_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         runner.id,
         runner.name,
@@ -222,6 +237,7 @@ export function createRunner(db: Database, runner: NewRunner, now: number): Runn
         now,
         runner.offering.key,
         runner.targetId ?? null,
+        runner.scaleSetId ?? null,
       ]
     );
     appendRunnerEvent(db, runner.id, "requested", now, { by: runner.createdBy });

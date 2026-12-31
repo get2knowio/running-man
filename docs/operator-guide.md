@@ -221,6 +221,14 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+The next release, from 0.12.0: **one stored-data change (12)**, which adds four
+tables and nine columns for [runner scale sets](./scale-sets.md) (experimental,
+off unless `SCALE_SETS` is set) and changes no row. A database it has touched is
+not opened by an earlier server, so going back means restoring the copy of the
+data taken before the upgrade. **Server first**, workers whenever: nothing a
+host sends or is sent changes, and with the switch unset the server asks GitHub
+and stores exactly what 0.12.0 does.
+
 Coming to 0.12.0 from 0.11.1: **one stored-data change (11)**, which adds two tables
 and two columns and changes no row; a database it has touched is not opened by an earlier
 server, so going back means restoring the copy of the data taken before the upgrade. **Server

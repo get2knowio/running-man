@@ -152,7 +152,7 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect(opening).toMatch(/Before any commercial use or any multi-tenant use/);
   });
 
-  test("every place that names the kind says the constraint, and that it was not validated live", () => {
+  test("every slot that names the kind says the constraint, and that it was not validated live", () => {
     for (const path of ["docs/engine-runners.md", "docs/hosts.md", "docs/operator-guide.md", "docs/mac-worker.md", "README.md", "SECURITY.md"]) {
       const page = flat(read(path));
       expect([path, page.includes("linux-engine") || page.includes("sbx")]).toEqual([path, true]);
@@ -546,5 +546,163 @@ describe("deferred work of the host lifecycle (009) is an issue, never a note in
     ];
     const marks = new RegExp(`\\b(${["TO" + "DO", "FIX" + "ME", "X" + "XX", "HA" + "CK"].join("|")})\\b`);
     expect(files.filter((file) => marks.test(readFileSync(join(root, file), "utf8")))).toEqual([]);
+  });
+});
+
+describe("the scale-set guide says what is and is not validated, how to turn it on and how to go back (011, T059)", () => {
+  // A quotation's marker at the start of a line is not part of its sentence.
+  const guide = flat(read("docs/scale-sets.md").replace(/^> ?/gm, ""));
+
+  test("it is marked experimental and not validated live, and says whose reports the rest rests on", () => {
+    expect(guide).toContain("Experimental. Not validated live.");
+    expect(guide).toMatch(/reported by the operator, not verified by us/);
+    expect(guide).toMatch(/Do not put work that matters on a scale set yet/);
+    // Nowhere does it say that anything was validated live: every mention of it is a denial.
+    const mentions = guide.match(/.{0,12}validated (live|against GitHub)/gi) ?? [];
+    expect(mentions.length).toBeGreaterThan(0);
+    for (const mention of mentions) expect([mention, /not (yet )?validated/i.test(mention)]).toEqual([mention, true]);
+  });
+
+  test("the workflow line is one word, the same in every organization, and follows from the kind alone", () => {
+    expect(read("docs/scale-sets.md")).toContain("runs-on: running-man-linux-arm64\n");
+    expect(guide).toMatch(/It is the same word in every organization/);
+    expect(guide).toMatch(/not from the account, a host, the runner group, or anything random/);
+    expect(guide).toContain("SCALE_SET_NAME_PREFIX");
+    expect(guide).toMatch(/Running Man did not create is never adopted, changed or deleted/);
+  });
+
+  test("turning it on for one organization, in order: the switch, room, create, listen, one workflow", () => {
+    const steps = ["SCALE_SETS=true", "Leave room.", "Create the scale set.", "Start listening.", "Move one workflow."];
+    const at = steps.map((step) => guide.indexOf(step));
+    expect(at.every((index) => index > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+
+  test("the way back: one workflow, the organization, removing it, and the order for switching the feature off", () => {
+    const back = guide.slice(guide.indexOf("## Going back"), guide.indexOf("## What to know"));
+    expect(back).toMatch(/change its `runs-on` back/);
+    expect(back).toMatch(/Go back to standing runners only/);
+    expect(back).toMatch(/a job that is running finishes/);
+    // The order for switching off, since Remove takes the runners with it (review finding S4).
+    expect(back).toMatch(/\*Remove\* each scale set, wait until its row is\s+gone, and only then set `SCALE_SETS` back/);
+    // And what happens if it is switched off with scale sets still there: nothing held, nothing deleted, and it is said.
+    expect(back).toMatch(/closes a session it had left open, withdraws their runners that have no job,\s+and lets a running job finish/);
+    expect(back).toMatch(/It does \*\*not\*\* delete the scale sets at\s+GitHub/);
+    expect(back).toMatch(/at the\s+top of the home page, with each scale set that is left and what to do/);
+    // An organization that stops being served: its scale sets first, its runner group only then.
+    expect(back).toMatch(/its scale sets are removed first, as by \*Remove\*,\s+and its runner group at GitHub is deleted only when they are gone/);
+  });
+
+  test("several organizations: the default offers free slots to everybody, says what that costs, and names the stricter option with its gaps (2026-12-31)", () => {
+    const raw = read("docs/scale-sets.md");
+    const sharing = raw.slice(raw.indexOf("## Several organizations on the same slots"), raw.indexOf("## Hosts that are updated, held or testing")).replace(/^ *> ?/gm, "").replace(/\s+/g, " ");
+    expect(sharing).toContain("Free slots are offered to every organization at once. A job that GitHub has assigned is never left waiting while a slot of its kind is free.");
+    expect(sharing).toContain("two organizations can each be assigned a job for the same slot");
+    expect(sharing).toContain("**One runs. The other waits, assigned, with no runner.**");
+    expect(sharing).toContain("**The job that waits is started first when a slot of its kind frees**: before any standing runner that is due");
+    // What GitHub does with it is reported, not verified, and said so with the numbers.
+    expect(sharing).toMatch(/\*Reported\* from the run of 2026-12-30 with one organization, and \*\*not verified\*\* with two: an assigned job with no runner is taken back after 300 seconds/);
+    expect(sharing).toContain("three assignments in all, and after the third the job stays assigned");
+    // The words the row shows are the words of the code.
+    expect(sharing).toContain("1 job assigned and waiting for a slot");
+    expect(sharing).toContain("Waited for a slot; GitHub took it back once");
+    // The stricter option: off by default, and its two gaps in so many words.
+    expect(sharing).toContain("### The stricter option: `SCALE_SET_OFFER=one_at_a_time`");
+    expect(sharing).toContain("**off by default: stricter, slower, and with the known gaps below.**");
+    expect(sharing).toContain("**Known gaps, not closed.**");
+    expect(sharing).toContain("**A lower number that does not arrive is given up on after a time** (#256).");
+    expect(sharing).toContain("**Across a restart** (#257).");
+    // Nothing of the promise is claimed for the default any more.
+    expect(sharing.slice(0, sharing.indexOf("### The stricter option"))).not.toMatch(/never promised|never broken/);
+    // Every live check is pending, and the rows are in the evidence under the same names.
+    expect(sharing).toContain("Every check below is LIVE VALIDATION PENDING.");
+    const evidence = read("specs/011-scale-sets/evidence/README.md");
+    for (let n = 1; n <= 20; n++) {
+      const id = `S-${String(n).padStart(2, "0")}`;
+      expect([id, sharing.includes(`**${id},`)]).toEqual([id, true]);
+      const row = evidence.split("\n").find((line) => line.startsWith(`| ${id} |`));
+      expect([id, row?.includes("**LIVE VALIDATION PENDING**")]).toEqual([id, true]);
+    }
+    // The settings table and the environment contract give the same default.
+    expect(raw).toContain("| `SCALE_SET_OFFER` | `all` |");
+    expect(read("specs/002-first-arm64-job/contracts/env.md")).toContain("| `SCALE_SET_OFFER` | No | `all` |");
+  });
+
+  test("what a job does not do by itself, and what is not visible", () => {
+    expect(guide).toMatch(/A job does not move to a GitHub-hosted runner by itself/);
+    expect(guide).toMatch(/A job GitHub has queued for the scale set and not assigned is not shown/);
+    expect(guide).toMatch(/A job waits when no slot is free/);
+  });
+
+  test("every behaviour that was not measured is marked as such, with the setting that stands in for it", () => {
+    expect(guide.match(/Not measured:/g)!.length).toBeGreaterThanOrEqual(6);
+    const env = read("specs/002-first-arm64-job/contracts/env.md");
+    for (const setting of ["SCALE_SETS", "SCALE_SET_NAME_PREFIX", "SCALE_SET_IDLE_WITHDRAW_SECONDS", "SCALE_SET_CLAIM_AFTER_TAKE_BACK", "SCALE_SET_RENEW_POLL", "SCALE_SET_GAP_NOTICE_SECONDS", "SCALE_SET_ASSIGNED_NOTICE_SECONDS"]) {
+      expect([setting, guide.includes(`\`${setting}`)]).toEqual([setting, true]);
+      expect([setting, env.includes(`| \`${setting}\` |`)]).toEqual([setting, true]);
+    }
+  });
+
+  test("the name the guide gives is the name the code derives", async () => {
+    const { scaleSetNameOf } = await import("../../src/core/scale-sets");
+    expect(scaleSetNameOf("linux/arm64/docker-container")).toBe("running-man-linux-arm64");
+    expect(guide).toContain("`running-man-linux-x64`");
+    expect(scaleSetNameOf("linux/x64/docker-container")).toBe("running-man-linux-x64");
+    expect(scaleSetNameOf("linux/arm64/docker-container", "lab-")).toBe("lab-running-man-linux-arm64");
+    expect(guide).toContain("lab-running-man-linux-arm64");
+    // Every name in the guide's table is one the code gives, and the code gives no other for those ways of running.
+    for (const kind of ["macos/arm64/tart-vm", "linux/arm64/sbx-sandbox", "linux/x64/sbx-sandbox", "linux/arm64/proxmox-vm", "linux/x64/proxmox-vm"]) {
+      const name = scaleSetNameOf(kind);
+      expect(name).not.toBeNull();
+      expect(guide).toContain(`\`${name}\``);
+    }
+    expect(scaleSetNameOf("linux/arm64/some-other-way")).toBeNull();
+    expect(guide).toMatch(/no name is made up: creating a scale set is refused/);
+  });
+
+  test("what main brought after scale sets were written: an update's drain, held kinds, the kinds that have none, the image, and the upgrade (R27)", async () => {
+    // Emphasis is not part of a sentence.
+    const plain = guide.replaceAll("**", "");
+    // A host drained for an update, in the words the line itself shows.
+    expect(plain).toMatch(/A host drained for an update of its worker/);
+    expect(plain).toMatch(/no scale-set runner is started on it, and its slots are offered to nobody/);
+    expect(plain).toMatch(/a scale-set runner that has a job there finishes it/);
+    expect(plain).toMatch(/a job GitHub gave in the instant before the drain began has no slot/);
+    const { noHostText } = await import("../../frontend/src/components/scaleSetText");
+    for (const because of ["updating", "held"] as const) expect(plain).toContain(noHostText({ noHostBecause: because }));
+    // The kinds that have no scale set yet, by the code the server refuses with.
+    expect(plain).toMatch(/Only the two container kinds can be created in this release/);
+    expect(plain).toContain("`kind_not_yet`");
+    expect(plain).toMatch(/at most two macOS guests on a Mac/);
+    // One image for every runner, and the configuration's one way to the host.
+    expect(plain).toMatch(/a scale-set runner is started from the same image as the standing runners beside it/);
+    expect(plain).toMatch(/it is not stored, logged or put on a command line/);
+    // What the operator does at GitHub, and nothing more.
+    expect(plain).toMatch(/organization permission "Self-hosted runners: Read and write"/);
+    expect(plain).toMatch(/You do not create a group, a scale set or a runner at GitHub by hand/);
+    // The upgrade: the number the schema has, the next release and not a number, server first.
+    const { SCHEMA_VERSION } = await import("../../src/db/schema");
+    expect(plain).toContain(`The next release has one stored-data change (${SCHEMA_VERSION})`);
+    expect(plain).toMatch(/Server first, workers whenever/);
+    const upgrade = flat(read("docs/operator-guide.md"));
+    expect(upgrade).toContain(`The next release, from 0.12.0: **one stored-data change (${SCHEMA_VERSION})**`);
+    expect(upgrade).toMatch(/\*\*Server first\*\*, workers whenever: nothing a host sends or is sent changes/);
+    // The live checks for it exist, and none is claimed.
+    const evidence = read("specs/011-scale-sets/evidence/README.md");
+    for (const row of ["S-09", "S-10", "S-11"]) {
+      expect(plain).toContain(`${row},`);
+      expect(evidence.split("\n").find((line) => line.startsWith(`| ${row} |`))).toContain("LIVE VALIDATION PENDING");
+    }
+  });
+
+  test("what the full run was reported to show is said as reported, with what to do about a job that has no runner", () => {
+    expect(guide).toMatch(/three assignments in all, and after the\s+third nothing more was seen to happen/);
+    expect(guide).toMatch(/GitHub will\s+not offer the job again; free a slot of that kind, or cancel the run/);
+    expect(guide).toMatch(/Run one server\./);
+    expect(guide.match(/Reported:/g)!.length).toBeGreaterThanOrEqual(5);
+    // Nothing in the guide claims the feature was validated.
+    expect(guide).toMatch(/Experimental\. Not validated live\./);
+    expect(guide).not.toMatch(/(?<!not )validated live/i);
+    expect(guide).not.toMatch(/(?<!not )verified by us/i);
   });
 });
