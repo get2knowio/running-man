@@ -4,7 +4,7 @@ import { compareVersions, MIN_RECONCILING_WORKER, MIN_SELF_UPDATING_WORKER, supp
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.11.1");
+    expect(VERSION).toBe("0.12.0");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -65,6 +65,14 @@ describe("versions", () => {
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
     expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.12.0 is the update from the dashboard, with one stored-data change: server first, and no worker is refused", () => {
+    // A worker before this release has the update command and is not sent the instruction; nothing it is answered changes.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(compareVersions("0.12.0", "0.11.1")).toBe(1);
   });
 
   test("0.11.1 adds CPU hints in the worker: no migration, one optional field a peer may ignore, either order", () => {

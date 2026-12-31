@@ -103,7 +103,7 @@ kept: if the new worker does not start three times, or is not accepted by the se
 minutes of its start, the previous one is put back by itself. `--to <x.y.z> [--sha256 <hex>]` names
 a version by hand. The server never sends the worker or an address to fetch it from.
 
-**On a host that is serving, add `--drain`** (the next release). Without it nothing has changed:
+**On a host that is serving, add `--drain`** (from 0.12.0). Without it nothing has changed:
 `update` refuses while the host holds a runner, and `update --wait` waits until it holds none at
 all, idle ones included. An idle runner is replaced as soon as it is withdrawn, so on a serving
 host that moment does not come unless you drain the host in the dashboard first and resume it
@@ -116,7 +116,7 @@ update shows on the host's card, where it can be cancelled. `--drain --wait` sta
 ended and says what it waits for. It works for your server's own version only (leave `--to` out),
 and it needs a server that can do it: an older server is said to be that, and nothing is changed.
 
-**From the dashboard** (the next release): the same update, begun with the **Update** button
+**From the dashboard** (from 0.12.0): the same update, begun with the **Update** button
 on the host instead of on the machine: [Hosts](./hosts.md#update-a-hosts-worker-from-the-dashboard).
 The worker does the same steps as the same unprivileged user. It then fetches only from this
 project's GitHub release: an update the server asked for does not read `RUNNING_MAN_RELEASE_BASE`,

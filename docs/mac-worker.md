@@ -37,7 +37,7 @@ if you need that.
 `running-man-worker update`, `update status`, `update rollback` and `running-man-worker remove`
 work as on Linux ([Linux guide](./linux-worker.md#update)), without `sudo`; so does
 `update --drain`, which asks your server to drain the Mac for the update and resume it. From the
-next release the update can also be begun in the dashboard
+0.12.0 the update can also be begun in the dashboard
 ([Hosts](./hosts.md#update-a-hosts-worker-from-the-dashboard)); nothing about macOS's own
 protections is changed or needs changing for it.
 

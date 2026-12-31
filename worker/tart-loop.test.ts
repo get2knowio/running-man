@@ -434,7 +434,12 @@ describe("a guest outlives the worker (FR-031)", () => {
     await w.guestUp();
     const [runner] = w.runners();
     const name = guestName(runner!.id);
+    // A job runs in it, and GitHub says so: the server holds the runner as busy, which is never withdrawn.
     mac.jobs.add(name);
+    const jobId = h.github.queueJob(["self-hosted", "macOS", "ARM64"]);
+    expect(h.github.matchJobs()).toEqual([expect.objectContaining({ jobId, runnerName: runner!.name })]);
+    await w.tick();
+    expect(getRunner(h.db, runner!.id)!.state).toBe("busy");
     const stops = mac.argvs().length;
 
     const finish = await w.restart();
@@ -449,7 +454,11 @@ describe("a guest outlives the worker (FR-031)", () => {
     await until(() => w.events.some((event) => event.body.type === "adopted"));
     expect(w.events.find((event) => event.body.type === "adopted")).toEqual({ runnerId: runner!.id, body: { type: "adopted", containerId: name } });
     expect(w.c.output()).toContain(`${runner!.id}: Keeping the container that is already running.`);
+    // The new process has made no test of the block yet and cannot make one beside this guest, and it says so
+    // (`test_pending`). That is when the server takes back guests WITHOUT a job; this one has a job and is not asked.
+    await until(async () => (await w.tick(), JSON.stringify(await w.macos()).includes("test_pending")));
     for (let i = 0; i < 3; i++) await w.tick();
+    expect(getRunner(h.db, runner!.id)).toMatchObject({ state: "busy", retireRequestedAt: null, registrationRetired: null });
     expect(mac.running()).toEqual([name]);
 
     // The job ends, the guest shuts itself down: reported once, removed once.
@@ -460,6 +469,55 @@ describe("a guest outlives the worker (FR-031)", () => {
     // One clone, one launcher, one registration, from first to last.
     expect(mac.argvs().filter((line) => line === `${TART} clone ${IMAGE} ${name}`)).toHaveLength(1);
     expect(mac.launched).toHaveLength(1);
+    expect(h.github.jitCalls).toHaveLength(1);
+    await finish();
+  });
+
+  test("a guest found again that the server holds as having no job is asked to retire, to make room for the test; one that ends as it is asked is reported ended once and removed once, and the answer that comes after its end changes nothing", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 1 })).status).toBe(200);
+    await w.guestUp();
+    const [runner] = w.runners();
+    const name = guestName(runner!.id);
+    expect(getRunner(h.db, runner!.id)!.state).toBe("waiting");
+    const finish = await w.restart();
+    await until(() => w.events.some((event) => event.body.type === "adopted"));
+    // The order that matters, held in place: the guest shuts itself down while the worker is asking it whether a job
+    // runs in it (the question of a retirement), and the answer comes only once the guest's end has been reported.
+    const play = mac.run.bind(mac);
+    let asked = 0;
+    mac.run = async (argv, options) => {
+      if (argv[0] !== TART || argv[1] !== "exec" || argv.at(-1) !== JOB) return play(argv, options);
+      asked += 1;
+      mac.guestEnds(name);
+      await until(() => w.events.some((event) => event.runnerId === runner!.id && event.body.type === "container_exited"));
+      return play(argv, options);
+    };
+    // The new process cannot test the block beside this guest and says so; the server withdraws the registration
+    // of a guest without a job and asks the Mac to retire it (shared/macos.ts `guests_present`).
+    await until(async () => (await w.tick(), w.events.some((event) => event.body.type === "cleanup")));
+    expect(asked).toBe(1);
+    // The question could not be answered by a guest that had gone: "cannot tell", said after its end. Nothing is
+    // said twice, and the removal is the one of its end.
+    expect(w.events.filter((event) => event.runnerId === runner!.id).map((event) => event.body)).toEqual([
+      { type: "container_started", containerId: name },
+      { type: "adopted", containerId: name },
+      { type: "container_exited", exitCode: null },
+      { type: "retire_declined", reason: "cannot_tell" },
+      { type: "cleanup", containerRemoved: true },
+    ]);
+    expect(mac.argvs().filter((line) => line === `${TART} delete ${name}`)).toHaveLength(1);
+    expect(mac.vms.has(name)).toBe(false);
+    // The server ended the runner on the report of its end; the answer that came after it found it ended and changed
+    // nothing: no job is honoured for it, its place is free, and nothing is left to ask about.
+    for (let i = 0; i < 3; i++) await w.tick();
+    expect(getRunner(h.db, runner!.id)).toMatchObject({ state: "finished", stateReason: expect.stringContaining("retired_before_job"), containerRemoved: true, registrationRetired: true, retireRequestedAt: expect.any(Number) });
+    const said = listRunnerEvents(h.db, runner!.id).map((event) => event.type);
+    expect(said.filter((type) => type === "retire_requested" || type === "retired" || type === "cleanup_container")).toEqual(["retire_requested", "retired", "cleanup_container"]);
+    expect(said).not.toContain("retire_yielded_to_job");
+    expect(said).not.toContain("busy");
+    expect((await w.macos()).capacity!.occupied).toBe(0);
     expect(h.github.jitCalls).toHaveLength(1);
     await finish();
   });
