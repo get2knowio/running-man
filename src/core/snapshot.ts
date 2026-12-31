@@ -255,6 +255,7 @@ export function hostView(core: Core, host: Host): HostView {
       reportedAt: host.engineReportedAt,
     },
     perRunner: host.engine?.perRunner ?? null,
+    reserved: host.engine?.reserved ?? null,
     reconcile: reconcileView(core, host),
     lastCheck: lastCheck(core, host),
     isolation: host.isolation,

@@ -165,9 +165,12 @@ pull fails, the host is held and its card says what the engine answered.
 Going back to an earlier server on the same data goes back to what that server
 started before: the setting itself is not rewritten.
 
-`running-man-worker check` with no `--image` measures the runner image of the
-**worker's** version. Where server and worker differ, or an image was set in
-the dashboard, give it the name the settings page shows.
+`running-man-worker check` with no `--image` on a paired host measures the image
+its **server** starts runners from — the one set in the dashboard, or that
+server's release default — and its first line says so. On a host that is not
+paired, or whose server does not answer or is too old to say, it measures the
+runner image of the **worker's** version and says that instead; give it the name
+the settings page shows with `--image`.
 
 ## Where it was built
 

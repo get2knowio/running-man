@@ -64,7 +64,7 @@ describe("the runner container", () => {
     // Whatever is asked for, the launch secret travels in the child environment only. With a CPU limit, and
     // hints not turned off, the number of CPUs travels there too, under the one hint name — and nothing else does.
     const given = { ...DEFAULT_RUNNER_LIMITS, ...limits };
-    const hint: Record<string, string> = given.cpus === null || given.cpuHints === false ? {} : { PYTEST_XDIST_AUTO_NUM_WORKERS: String(given.cpus) };
+    const hint: Record<string, string> = given.cpus === null || given.cpuHints === false ? {} : { PYTEST_XDIST_AUTO_NUM_WORKERS: String(given.cpus), PYTHON_CPU_COUNT: String(given.cpus) };
     expect(call!.env).toEqual({ ...hint, [JIT_CONFIG_ENV]: JIT });
     expect(call!.argv.join(" ")).not.toContain(JIT);
     for (const flag of ["--privileged", "--volume", "--mount", "-v", "--user", "--cap-add"]) expect(call!.argv).not.toContain(flag);
@@ -78,7 +78,7 @@ describe("the runner container", () => {
   ];
   const tail = ["--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", IMAGE, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner"];
   /** The same, for a runner with a CPU limit: the hint is named after the launch secret's variable, and nothing else differs. */
-  const hinted = ["--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "-e", "PYTEST_XDIST_AUTO_NUM_WORKERS", IMAGE, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner"];
+  const hinted = ["--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "-e", "PYTEST_XDIST_AUTO_NUM_WORKERS", "-e", "PYTHON_CPU_COUNT", IMAGE, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner"];
   const hardened = ["--security-opt", "no-new-privileges", "--cap-drop", "ALL"];
 
   test("by default is hardened, with a process limit and no CPU or memory limit", async () => {
@@ -138,9 +138,10 @@ describe("the runner container", () => {
       const mac = new FakeMac();
       void createDocker(mac).runRunner({ ...launch, slot: 0, limits: { ...DEFAULT_RUNNER_LIMITS, cpus } });
       const { argv, env } = mac.calls[0]!;
-      expect(env).toEqual({ PYTEST_XDIST_AUTO_NUM_WORKERS: String(cpus), [JIT_CONFIG_ENV]: JIT });
+      expect(env).toEqual({ PYTEST_XDIST_AUTO_NUM_WORKERS: String(cpus), PYTHON_CPU_COUNT: String(cpus), [JIT_CONFIG_ENV]: JIT });
       // Named once, with no `=`: the value is not an argument.
       expect(argv.filter((argument) => argument.includes("PYTEST_XDIST_AUTO_NUM_WORKERS"))).toEqual(["PYTEST_XDIST_AUTO_NUM_WORKERS"]);
+      expect(argv.filter((argument) => argument.includes("PYTHON_CPU_COUNT"))).toEqual(["PYTHON_CPU_COUNT"]);
       // The only `name=value` arguments are the three labels.
       expect(argv.filter((argument) => argument.includes("="))).toEqual(["running-man.runner=rnr_a", "running-man.host=host_1", "running-man.slot=0"]);
       // After the image nothing changed: the script and the home.
@@ -297,11 +298,11 @@ describe("every engine command the worker can build (008 contracts/worker-cli.md
     }
     // The secret reached the one command that needs it, in its environment.
     // With it, for the runner that has a CPU limit (2 here), the one hint: a fixed name and that number.
-    expect(mac.calls.filter((call) => call.env).map((call) => call.env)).toEqual([{ ACTIONS_RUNNER_INPUT_JITCONFIG: "SECRET-JIT", PYTEST_XDIST_AUTO_NUM_WORKERS: "2" }]);
+    expect(mac.calls.filter((call) => call.env).map((call) => call.env)).toEqual([{ ACTIONS_RUNNER_INPUT_JITCONFIG: "SECRET-JIT", PYTEST_XDIST_AUTO_NUM_WORKERS: "2", PYTHON_CPU_COUNT: "2" }]);
     expect(loose.calls.filter((call) => call.env).map((call) => call.env)).toEqual([{ ACTIONS_RUNNER_INPUT_JITCONFIG: "SECRET-JIT" }]);
     // Every variable named on a command line is the launch secret's or a reviewed hint, and each is named once.
     const namedVariables = (calls: string[][]) => calls.flatMap((argv) => argv.flatMap((argument, index) => (argument === "-e" ? [argv[index + 1]!] : [])));
-    expect(namedVariables(mac.dockerCalls)).toEqual(["ACTIONS_RUNNER_INPUT_JITCONFIG", "PYTEST_XDIST_AUTO_NUM_WORKERS"]);
+    expect(namedVariables(mac.dockerCalls)).toEqual(["ACTIONS_RUNNER_INPUT_JITCONFIG", "PYTEST_XDIST_AUTO_NUM_WORKERS", "PYTHON_CPU_COUNT"]);
     expect(namedVariables(loose.dockerCalls)).toEqual(["ACTIONS_RUNNER_INPUT_JITCONFIG"]);
   });
 

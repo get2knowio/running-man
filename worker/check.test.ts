@@ -28,7 +28,7 @@ describe("check", () => {
     const c = cli(createHarness());
     await main(["check", "--json"], c.io);
     const facts = JSON.parse(c.out.join("\n"));
-    expect(Object.keys(facts)).toEqual(["host", "engine", "image", "runnerBinary", "errors", "isolation", "offerings", "imageUser", "perRunner", "limitsRefusal"]);
+    expect(Object.keys(facts)).toEqual(["host", "engine", "image", "runnerBinary", "errors", "checkedImage", "isolation", "offerings", "imageUser", "perRunner", "limitsRefusal", "limitsWarning", "reserved"]);
     expect(facts).toMatchObject({ imageUser: "runner", perRunner: { cpus: null, memoryBytes: null, pidsLimit: 4096, hardened: true }, limitsRefusal: null });
     expect(facts.isolation.result).toBe("isolated");
     // What this Mac reports to the server as offered: measured from the machine and its engine.

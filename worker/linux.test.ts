@@ -156,11 +156,11 @@ describe.each(["x64", "arm64"] as Array<"x64" | "arm64">)("what each runner is g
     expect(tails).toEqual(
       ["0-3", "4-7"].map((cpuset) => [
         "--pids-limit", "512", "--cpus", "4", "--cpuset-cpus", cpuset, "--memory", "8589934592", "--memory-swap", "8589934592",
-        "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "-e", "PYTEST_XDIST_AUTO_NUM_WORKERS", imageId, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
+        "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "-e", "PYTEST_XDIST_AUTO_NUM_WORKERS", "-e", "PYTHON_CPU_COUNT", imageId, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
       ])
     );
     // The number each hint carries is in the child's environment, beside the launch secret, and nowhere else.
-    for (const run of machine.runnerRuns) expect(run.env).toMatchObject({ PYTEST_XDIST_AUTO_NUM_WORKERS: "4" });
+    for (const run of machine.runnerRuns) expect(run.env).toMatchObject({ PYTEST_XDIST_AUTO_NUM_WORKERS: "4", PYTHON_CPU_COUNT: "4" });
     for (const run of machine.runnerRuns) expect(run.argv[run.argv.indexOf("--platform") + 1]).toBe(platform);
     expect(machine.runnerRuns.map((run) => run.argv.find((argument) => argument.startsWith("running-man.slot=")))).toEqual(["running-man.slot=0", "running-man.slot=1"]);
     expect((await view(h)).host!.perRunner).toEqual({ cpus: 4, memoryBytes: 8 * GIB, pidsLimit: 512, hardened: false, cpuHints: true });
@@ -210,9 +210,15 @@ describe("a Linux host, where it differs from a Mac", () => {
     expect(await main(["resources"], c.io)).toBe(EXIT.ok);
     expect(c.out).toEqual([
       "Per runner: 2 CPUs, 4 GiB, no swap, 4096 processes; hardened: no",
-      "CPU hints: on (2). Each runner's environment is given PYTEST_XDIST_AUTO_NUM_WORKERS=2; a job's own `env:` wins. Turn them off with `running-man-worker resources --cpu-hints off`.",
+      "CPU hints: on (2). Each runner's environment is given PYTEST_XDIST_AUTO_NUM_WORKERS=2 PYTHON_CPU_COUNT=2; a job's own `env:` wins. Turn them off with `running-man-worker resources --cpu-hints off`.",
       "Hardening is off: runners can gain privileges (`sudo` works in an image that has it) and keep Docker's default capabilities.",
       `Stored in: ${stored}`,
+      // One table of what every kind of runner reserves; this harness measures nothing of the machine itself.
+      "",
+      "Kind               Maximum  CPUs each  Memory each  Memory together",
+      "container runners  1        2          4 GiB        4 GiB",
+      "Total                       2 in all                4 GiB",
+      "Host: ? CPUs, memory not measured",
     ]);
     // Without it, under ~/.config: where a host that never set the variable has always kept its state.
     const plain = cli(h, new FakeLinux("arm64"));
@@ -223,7 +229,8 @@ describe("a Linux host, where it differs from a Mac", () => {
     expect(JSON.parse(readFileSync(fallback, "utf8"))).toMatchObject({ hardened: false });
     // Reading and switching hardening asks nothing of the machine; only a CPU or memory limit asks the engine what it has.
     expect(plain.mac.calls).toEqual([]);
-    expect(machine.calls.map((call) => call.argv.join(" "))).toEqual(["docker info --format {{json .}}"]);
+    // And so does showing them, for the table of what every kind reserves: which system this is, and what the engine has.
+    expect(machine.calls.map((call) => call.argv.join(" "))).toEqual(["docker info --format {{json .}}", "uname -s", "docker info --format {{json .}}"]);
   });
 
   test("check and status say what each runner is given, in the words a Mac reads, and call the machine a host", async () => {
@@ -232,10 +239,11 @@ describe("a Linux host, where it differs from a Mac", () => {
     expect(await main(["resources", "--cpus", "4"], c.io)).toBe(EXIT.ok);
     c.out.length = 0;
     expect(await main(["check"], c.io)).toBe(EXIT.ok);
-    expect(c.out.slice(-5)).toEqual([
+    expect(c.out.slice(-6)).toEqual([
       "INFO  Image user: runner (not root)",
       "INFO  Per runner: 4 CPUs, no memory limit, 4096 processes; hardened: yes",
       "INFO  CPU hints: on (4)",
+      "NOTE  Per-runner limits: Runners have no memory limit. With one runner at a time no other job is starved; set it with `running-man-worker resources --memory <size>` before the maximum is raised.",
       "Offers: linux/x64/docker-container",
       "Ready: this host can run a native linux/amd64 runner.",
     ]);

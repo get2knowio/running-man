@@ -31,7 +31,7 @@ import { WAKE_EVERY_MS } from "../shared/recovery";
 import { evaluateEngine, type Facts } from "../shared/verification";
 import { offeringKey, parseOffering, type OfferingArch } from "../shared/offerings";
 import { isolationSentences, type Isolation } from "../shared/isolation";
-import { DEFAULT_RUNNER_LIMITS, withCpuHints, type RunnerLimits } from "../shared/resources";
+import { DEFAULT_RUNNER_LIMITS, withCpuHints, type EngineCapacity, type Reserved, type RunnerLimits } from "../shared/resources";
 import { createBackoff } from "./backoff";
 import { WorkerApiError, type WorkerClient } from "./client";
 import { createDocker } from "./docker";
@@ -49,6 +49,11 @@ import { createWakeDetector, systemClocks, type WakeClocks } from "./wake";
 
 export interface LoopDeps {
   client: WorkerClient;
+  /**
+   * What every kind of runner here reserves together, given what the engine was just measured to have: sent with
+   * each engine report, for the dashboard to show. Left out: nothing is sent, as by a worker before there was this.
+   */
+  reserved?: (engine: EngineCapacity | null) => Promise<Reserved | null>;
   /** The pairing this process speaks for; marked on what it creates. */
   hostId: string;
   journal: Journal;
@@ -337,6 +342,12 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     if (current.problem && current.problem !== resourcesProblem) log(`Warning: ${current.problem}`);
     resourcesProblem = current.problem;
     return current.problem ? {} : { perRunner: withCpuHints(current.limits) };
+  }
+
+  /** What every kind reserves together, for the server to show. A sum that cannot be made is left out: it decides nothing. */
+  async function reservedNow(engine: EngineCapacity | null): Promise<{ reserved?: Reserved }> {
+    const reserved = deps.reserved ? await deps.reserved(engine).catch(() => null) : null;
+    return reserved ? { reserved } : {};
   }
 
   /**
@@ -828,7 +839,11 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const host = await platform.measureHost(deps.runner, deps.processArch, errors);
     hostFacts = host;
     const measuredAt = now();
-    const engine = await measureEngine(docker, deps.env, errors);
+    let capacity: EngineCapacity | null = null;
+    const engine = await measureEngine(docker, deps.env, errors, (info, endpoint) => {
+      const note = engineNote(info, platform.name, endpoint);
+      capacity = { cpus: note.cpus, memoryBytes: note.memoryBytes };
+    });
     engineOk = engineVerdict(engine, errors.filter((e) => e.check.startsWith("engine")), ownArch(host));
     await noteOfferings(host, engine, measuredAt);
     // Before the containers are listed: a launch whose container appears meanwhile is then in
@@ -845,7 +860,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         gapMs,
         maxRunners: await maxRunners(),
         host,
-        engine: { facts: engine, errors: errors.filter((e) => e.check.startsWith("engine")), ...(await perRunner()) },
+        engine: { facts: engine, errors: errors.filter((e) => e.check.startsWith("engine")), ...(await perRunner()), ...(await reservedNow(capacity)) },
         ...found,
         launching,
         journal: sent,
@@ -1105,12 +1120,17 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const errors: Facts["errors"] = [];
     // What the machine is does not change while this runs: measured once, and again at every reconciliation.
     hostFacts ??= await platform.measureHost(deps.runner, deps.processArch, []);
-    const facts = await measureEngine(docker, deps.env, errors, (info, endpoint) => deps.activity?.noteEngine(engineNote(info, platform.name, endpoint)));
+    let capacity: EngineCapacity | null = null;
+    const facts = await measureEngine(docker, deps.env, errors, (info, endpoint) => {
+      const note = engineNote(info, platform.name, endpoint);
+      capacity = { cpus: note.cpus, memoryBytes: note.memoryBytes };
+      deps.activity?.noteEngine(note);
+    });
     const ok = engineVerdict(facts, errors, ownArch(hostFacts));
     await noteOfferings(hostFacts, facts, at);
     if (engineOk !== null && ok !== engineOk) owed = { cause: ok ? "engine_restored" : "engine_stopped", gapMs: 0 };
     engineOk = ok;
-    return { measuredAgoMs: Math.max(0, now() - at), facts, errors, ...(await perRunner()) };
+    return { measuredAgoMs: Math.max(0, now() - at), facts, errors, ...(await perRunner()), ...(await reservedNow(capacity)) };
   }
 
   async function stopAll(): Promise<void> {

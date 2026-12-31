@@ -269,6 +269,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       before.maxRunners !== after.maxRunners ||
       wasOk !== isOk ||
       JSON.stringify(before.engine?.perRunner) !== JSON.stringify(after.engine?.perRunner) ||
+      JSON.stringify(before.engine?.reserved) !== JSON.stringify(after.engine?.reserved) ||
       JSON.stringify(before.inventory) !== JSON.stringify(after.inventory);
     if (changed) {
       core.bus.publish();
@@ -391,6 +392,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       // What a worker may ask of this server, said before it asks: `update --drain` decides on this, not on how a missing route answers.
       supports: [...HELLO_SUPPORTS],
       ...(floor ? { updateFloor: floor } : {}),
+      runnerImage: getSettings(core.db).runnerImage,
     };
     return c.json(hello);
   });
