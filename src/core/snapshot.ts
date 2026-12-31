@@ -3,7 +3,7 @@
  * counts and its own account of what happened (008 data-model.md "Dashboard snapshot").
  * Nothing here is decided for one host from another's state. No field carries a credential.
  */
-import { githubPage } from "../../shared/github-url";
+import { GITHUB_WEB_HOST, githubPage } from "../../shared/github-url";
 import { cloudSummary, type PoolFacts } from "./cloud-view";
 import { heartbeatView } from "./heartbeat";
 import { landscapeView } from "./landscape";
@@ -62,6 +62,9 @@ import { placeOf, repoName } from "./lifecycle";
 import { placeKey, type ListedRunner, type Where } from "../github/client";
 import { engineHold, holdTextOf, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { checkOf, checkOffering, GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
+import { leftAtGitHubView } from "./scale-set-off";
+import { scaleSetsView } from "./scale-set-view";
+import { getScaleSet } from "../db/scale-sets";
 import { holdPhaseOf, holdSentenceOf, runView, updateHold, workerView } from "./update";
 
 const RECENT_LIMIT = 20;
@@ -560,7 +563,7 @@ function holdSentence(capacity: Pick<Capacity, "holdKind" | "holdCode" | "holdDe
   return `${what}${observed}. ${recoveryAction(capacity, host)}`;
 }
 
-const recordOf = (r: Runner) => ({ name: r.name, githubRunnerId: r.githubRunnerId, claimed: r.launchClaimedAt !== null, hostId: r.hostId });
+const recordOf = (r: Runner) => ({ name: r.name, githubRunnerId: r.githubRunnerId, claimed: r.launchClaimedAt !== null, hostId: r.hostId, scaleSet: r.scaleSetId !== null });
 
 /** What a listed registration can belong to: ids are the repository's own, so only its runners. */
 function ownersIn(core: Core, repoFullName: string, all = listAllRunners(core.db)) {
@@ -636,7 +639,7 @@ export function counts(core: Core, host: Host, stray?: Unrecognised["registratio
       const mine = new Map(active.map((r) => [r.name, r]));
       const entries = [...primary.runners, ...lists.flatMap((list) => list!.runners)];
       github = {
-        owned: entries.filter((entry) => mine.get(entry.name)?.githubRunnerId === entry.id).length,
+        owned: entries.filter((entry) => ((record) => record !== undefined && (record.githubRunnerId === entry.id || record.scaleSetId !== null))(mine.get(entry.name))).length,
         // Looked for in every place listed, not written as none without looking (014 increment B).
         unrecognised: strays(),
         at: Math.min(primary.at, ...lists.map((list) => list!.at)),
@@ -758,6 +761,9 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
   const runners = hosts.flatMap((host) => listSlotRunners(core.db, host.id).map((runner) => runnerView(core, runner)));
   const targets = targetsView(core);
   const revocation = lastRevocation(core);
+  const scaleSets = core.scaleSetPort ? scaleSetsView(core) : null;
+  // Off, with scale sets recorded: said at the top of the home page, since no other part of it shows them.
+  const scaleSetsLeft = core.scaleSetPort ? [] : leftAtGitHubView(core);
   return {
     operator,
     versions: { server: VERSION },
@@ -784,8 +790,9 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
     recentRunners: listEndedRunners(core.db, RECENT_LIMIT).map((runner) => runnerView(core, runner)),
     targets,
     notServed: notServedView(core),
+    ...(scaleSets ? { scaleSets } : {}),
     // The whole landscape, from the very hosts, runners and targets above: the header and the lists cannot disagree.
-    landscape: landscapeView(core, { hosts, runners, targets, cloud, lastRevocation: revocation, wanted: sum((c) => c.effective) }),
+    landscape: landscapeView(core, { hosts, runners, targets, cloud, lastRevocation: revocation, wanted: sum((c) => c.effective), ...(scaleSets ? { scaleSets } : scaleSetsLeft.length > 0 ? { scaleSetsLeft } : {}) }),
   };
 }
 
@@ -793,7 +800,9 @@ function targetOfRunner(core: Core, runner: Runner): RunnerView["target"] {
   const target = runner.targetId === null ? null : getTarget(core.db, runner.targetId);
   if (!target) return null;
   const repository = target.kind === "organization" ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
-  return { id: target.id, account: target.account, kind: target.kind, repository: repository || null };
+  // A scale set's runner (011) is registered for the scale set, by its name: what a workflow wrote to get it.
+  const scaleSet = runner.scaleSetId === null ? null : getScaleSet(core.db, runner.scaleSetId);
+  return { id: target.id, account: target.account, kind: target.kind, repository: repository || null, ...(scaleSet ? { scaleSet: scaleSet.name } : {}) };
 }
 
 /**
@@ -807,7 +816,10 @@ function jobFromOf(core: Core, runner: Runner): RunnerView["jobFrom"] {
   const name = runner.jobId === null ? undefined : core.targets.jobNames.get(runner.jobId);
   const repository = runner.repoId === 0 ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
   // The address is what GitHub answered; it is passed on as a link only when it is an https page of GitHub's own host.
-  return { repository: repository || null, workflow: seen?.workflowName ?? null, ...(name === undefined ? {} : { job: name }), url: githubPage(runner.jobUrl) ?? githubPage(seen?.htmlUrl) };
+  // A scale set's runner: the message that said it started named the repository and the run (`workflowRunId`), so the
+  // run's page is linked before, and without, the job being looked up. The job's own page replaces it once found.
+  const run = runner.scaleSetId !== null && runner.jobRunId !== null && /^[\w.-]+\/[\w.-]+$/.test(repository ?? "") ? `https://${GITHUB_WEB_HOST}/${repository}/actions/runs/${runner.jobRunId}` : null;
+  return { repository: repository || null, workflow: seen?.workflowName ?? runner.jobWorkflow ?? null, ...(name === undefined ? {} : { job: name }), url: githubPage(runner.jobUrl) ?? githubPage(seen?.htmlUrl) ?? githubPage(run) };
 }
 
 const MOVED_LINE = "Its repository is served from the organization's runner group now. This row goes when the last runner registered for the repository alone has ended; a job in progress finishes first.";
@@ -824,7 +836,8 @@ export function targetsView(core: Core): TargetView[] {
     const status = targetStatus(core, target);
     const text = targetText(status.state, target.kind);
     const repositories = listRepositories(core.db, target.id);
-    const mine = active.filter((runner) => runner.targetId === target.id && runner.retireRequestedAt === null);
+    // A scale set's runners are counted on its own line, not among the target's standing runners (011).
+    const mine = active.filter((runner) => runner.targetId === target.id && runner.retireRequestedAt === null && runner.scaleSetId === null);
     const rate = core.github.rateOf(isPrimaryTarget(core, target) ? undefined : target.installationId);
     const through = reachedThrough(target);
     return {
@@ -857,6 +870,7 @@ export function targetsView(core: Core): TargetView[] {
       waiting: repositories.reduce((sum, repo) => sum + waitingSelfHosted(core, repo.repoId), 0),
       rate: rate ? { remaining: rate.remaining, limit: rate.limit, resetAt: rate.resetAt } : null,
       delayedUntil: target.nextLaunchAt !== null && target.nextLaunchAt > core.clock.now() ? target.nextLaunchAt : null,
+      ...(core.scaleSetPort ? { mode: target.mode } : {}),
     };
   });
 }

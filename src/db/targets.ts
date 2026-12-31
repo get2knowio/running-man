@@ -54,7 +54,14 @@ export interface Target {
   createdBy: string;
   removeRequestedAt: number | null;
   removedAt: number | null;
+  /**
+   * How the place is served (011). `registration`: as before, and no scale set of it listens. `beside`: its scale
+   * sets listen as well, and nothing else about it changes. `scale_set` is kept for a later release and not set by this one.
+   */
+  mode: TargetMode;
 }
+
+export type TargetMode = "registration" | "beside" | "scale_set";
 
 export interface ServedRepository {
   targetId: string;
@@ -122,6 +129,7 @@ const toTarget = (row: any): Target => {
   createdBy: row.created_by,
   removeRequestedAt: row.remove_requested_at,
   removedAt: row.removed_at,
+  mode: row.mode ?? "registration",
   };
 };
 
@@ -359,3 +367,8 @@ export const instanceId = (db: Database): string => {
   db.run("UPDATE settings SET instance_id = ? WHERE id = 1 AND instance_id IS NULL", [id]);
   return db.query<{ instance_id: string }, []>("SELECT instance_id FROM settings WHERE id = 1").get()!.instance_id;
 };
+
+/** Writes how a target is served, with who said so and when. */
+export function setTargetMode(db: Database, targetId: string, mode: TargetMode, by: string, now: number): void {
+  db.run("UPDATE targets SET mode = ?, mode_changed_at = ?, mode_changed_by = ? WHERE id = ?", [mode, now, by, targetId]);
+}

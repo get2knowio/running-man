@@ -16,6 +16,7 @@ import { differenceText, groupDifferences, groupName, mergedLimits, type GroupMo
 import { getAccepted, listAccepted } from "../db/installations";
 import { appendRunnerEvent } from "../db/events";
 import { getRunner, isTerminal, listActiveRunners, updateRunner, type Runner } from "../db/runners";
+import { appendScaleSetEvent, listScaleSets, updateScaleSet } from "../db/scale-sets";
 import { ownsRegistration } from "../../shared/reconcile";
 import { getSettings } from "../db/settings";
 import {
@@ -831,7 +832,7 @@ async function registrationsSettled(core: Core, target: Target): Promise<boolean
     const listing = listings.get(key)!;
     // What changed since the listing was asked for, the next one tells.
     if (!listing.ok || runner.updatedAt > listing.at) continue;
-    const record = { name: runner.name, githubRunnerId: runner.githubRunnerId, claimed: runner.launchClaimedAt !== null };
+    const record = { name: runner.name, githubRunnerId: runner.githubRunnerId, claimed: runner.launchClaimedAt !== null, scaleSet: runner.scaleSetId !== null };
     if (listing.runners.some((entry) => ownsRegistration(entry, [record]) !== null)) {
       await retireRegistration(core, id);
       continue;
@@ -849,7 +850,26 @@ export async function settleTargets(core: Core): Promise<void> {
     if (target.removeRequestedAt === null) continue;
     if (active.some((runner) => runner.targetId === target.id)) continue;
     if (!(await registrationsSettled(core, target))) continue;
-    if (target.kind === "organization" && target.runnerGroupId !== null) {
+    // Its scale sets go first (review finding S5). A scale set lives in the organization's runner group: deleting the
+    // group under it would leave it at GitHub with nobody listening, in whatever group GitHub then puts it. So each
+    // is asked to be removed, and the group is deleted only when none is left. What is asked is written down, so a
+    // restart goes on from it; how long it has taken is said on the scale set's row and at the top of the home page.
+    const sets = listScaleSets(core.db).filter((set) => set.targetId === target.id);
+    if (sets.length > 0 && core.scaleSetPort) {
+      for (const set of sets) {
+        if (set.removeRequestedAt !== null) continue;
+        updateScaleSet(core.db, set.id, { removeRequestedAt: core.clock.now() });
+        appendScaleSetEvent(core.db, set.id, "remove_requested", core.clock.now(), null, { because: "organization_removed", force: true });
+        core.log.info("scale_set_remove_requested", { scaleSetId: set.id, because: "organization_removed" });
+        core.bus.publish();
+      }
+      continue;
+    }
+    // Scale sets switched off with some recorded: they cannot be removed from here, and the group they are in is not
+    // deleted under them. The organization goes; the group and the scale sets stay at GitHub, and that is said.
+    const keepGroup = sets.length > 0;
+    if (keepGroup) appendTargetEvent(core.db, target.id, "group_left_behind", core.clock.now(), null, { group: target.runnerGroupName, because: "scale_sets_left" });
+    if (!keepGroup && target.kind === "organization" && target.runnerGroupId !== null) {
       const deleted = await core.github.deleteRunnerGroup(target.installationId, target.account, target.runnerGroupId);
       // Not being able to delete it leaves an empty group nobody can use: said, and not waited for beyond ten minutes.
       if (!deleted.ok && core.clock.now() - target.removeRequestedAt < UNREACHABLE_AFTER_MS) continue;

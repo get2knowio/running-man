@@ -23,3 +23,7 @@ data/
 
 # Local deployment settings
 deploy/.env
+
+# The scale set spike: its named pipe and its record of what it created (011)
+.scale-set-spike/
+specs/011-scale-sets/evidence/spike-report.md
