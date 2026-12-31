@@ -1,6 +1,6 @@
 # Acceptance Report B: The Built-in Local Host (increment B)
 
-> **Summary: NOT YET ACCEPTED — NOT YET IMPLEMENTED — NOT YET DECIDED.** Written with the design on 2026-12-26. Increment B depends on three decisions the owner has not taken (spec, "Open decisions for the owner"). No automated check for this increment exists yet and no acceptance run has been carried out. Every row below reads **LIVE VALIDATION PENDING** or `PENDING`.
+> **Summary: NOT APPLICABLE — NOT IMPLEMENTED, NOT ACCEPTED.** The owner retired increment B on 2026-12-31 (section 0, issue #147): the built-in local host will not be built, so no row below will be run. Written with the design on 2026-12-26 and kept as its record. No automated check for this increment exists and no acceptance run was carried out; every row below still reads **LIVE VALIDATION PENDING** or `PENDING` as it was written, and none is a result.
 
 Status values and row classes as in [acceptance-report-a.md](./acceptance-report-a.md).
 
@@ -8,9 +8,11 @@ Status values and row classes as in [acceptance-report-a.md](./acceptance-report
 
 | # | Decision | Recorded answer | Date |
 | --- | --- | --- | --- |
-| 1 | The hard rule's new wording (a separate built-in worker, not the server process, has engine access) | PENDING | |
-| 2 | Linux x64 runners beside Linux ARM64 | PENDING | |
-| 3 | Jobs on the machine that holds the GitHub credentials, under the stated conditions | PENDING | |
+| 1 | The hard rule's new wording (a separate built-in worker, not the server process, has engine access) | **Not this wording.** The rule now reads "The server never talks to a container engine or a hypervisor. Only workers run containers or virtual machines." No built-in worker has engine access (#153) | 2026-12-31 |
+| 2 | Linux x64 runners beside Linux ARM64 | Settled by building it: a host offers what it measures, and Linux x64 hosts have been served since 0.6.0 (increment A). No separate answer was recorded | — |
+| 3 | Jobs on the machine that holds the GitHub credentials, under the stated conditions | **No.** Jobs never run on the machine that holds the GitHub credentials; workers are always separate paired hosts. The design of the built-in local host is retired (#147) | 2026-12-31 |
+
+**Result: increment B is not applicable.** Nothing below is to be built or run.
 
 ## 1. What was tested
 

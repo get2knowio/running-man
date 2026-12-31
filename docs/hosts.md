@@ -32,7 +32,8 @@ older CPU, or a virtual machine given a generic CPU type) needs the worker's
 The limits:
 
 - **A remote Linux machine needs the Linux worker installed on it.** The server
-  never reaches into a machine and never talks to a container engine.
+  never reaches into a machine and never talks to a container engine or a
+  hypervisor.
 - **A Mac that is not Apple Silicon is still refused.**
 - **One worker per machine, many machines.** A machine that is already paired is
   refused a second pairing, by its hardware identity.

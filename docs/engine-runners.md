@@ -22,6 +22,10 @@ An ordinary Running Man runner is a container, hardened: no privileges, no acces
 engine. A job in it cannot run `docker build` or `docker run`, and Running Man never mounts the
 host's Docker socket into a runner or starts a privileged one to make it work.
 
+**So a job that builds container images needs this kind, and today only an Apple Silicon Mac
+offers it.** No Linux host does yet: the planned kinds there are issues, not features
+([which kind such a job needs](./operator-guide.md#jobs-that-need-a-container-engine)).
+
 An **engine runner** is for those jobs. Each one runs in a small virtual machine of its own — a
 *sandbox* — made by `sbx`, with a container engine inside it. The job builds and runs containers
 there. The sandbox is made for one runner, serves one job and is removed.
@@ -35,7 +39,7 @@ there. The sandbox is made for one runner, serves one job and is removed.
 | Labels | `self-hosted, linux, ARM64, docker-container, <host label>, <extra labels>` | `self-hosted, linux-engine, ARM64, sbx-sandbox, <host label>-engine` |
 | Maximum at once | the host's | its own, **0 until you set it** |
 
-The server never talks to `sbx` or to any container engine. Only the worker on the Mac does.
+The server never talks to `sbx`, to any container engine or to a hypervisor. Only the worker on the Mac does.
 
 ## Routing a job to one
 
@@ -227,7 +231,9 @@ never rounds "not measured" up.
 - **Whether a job survives a restart of the worker.** A sandbox left by an earlier worker is found
   again by its name and kept while its runner is alive, but that a job comes through a restart has
   not been observed on a Mac.
-- **Sleep.** What a sleeping Mac does to a sandbox and its job has not been observed.
+- **Sleep.** What a sleeping Mac does to a sandbox and its job has not been observed, and by the
+  owner's choice (2026-12-31) it will not be tested. Keep a Mac that serves jobs awake
+  ([how](./mac-worker.md#keep-a-serving-mac-awake)).
 - **How long a sign-in lasts** for a service that nobody logs in to.
 
 ## What a job may connect to
