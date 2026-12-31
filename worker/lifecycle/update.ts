@@ -11,8 +11,8 @@ import { access, chmod, readFile, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import { LIFECYCLE, type ReasonCode, type RollbackCause } from "../../shared/lifecycle";
 import type { InstallReport } from "../../shared/protocol";
-import { isLoopbackUrl } from "../../shared/protocol";
-import { assetFor, isReleaseVersion, isSha256, SUMS_FILE } from "../../shared/release";
+import { canDrainForUpdate, isLoopbackUrl, type HelloResponse } from "../../shared/protocol";
+import { assetFor, belowFloor, highestFloor, isReleaseVersion, isSha256, SUMS_FILE, UPDATE_FLOOR } from "../../shared/release";
 import { compareVersions, VERSION } from "../../shared/version";
 import { createWorkerClient, WorkerApiError } from "../client";
 import { loadCredential } from "../credential";
@@ -23,7 +23,7 @@ import { plistPath } from "../service";
 import { systemPaths } from "../service-systemd";
 import { directory, readJson, writePrivate } from "../state";
 import { discardStaging, installedVersions, PROGRAM, point, pointed, promote, prune, readInstall, stage, stagingDir, type Stager } from "./layout";
-import { directorySource, httpSource, ReleaseRefusal, verify } from "./release";
+import { assertReleaseBase, directorySource, httpSource, ReleaseRefusal, verify } from "./release";
 import { createReporter, type Reporter } from "./report";
 import { measureMachine, programRootOf } from "./setup";
 
@@ -54,6 +54,8 @@ export const clearRestartRequest = (home: string) => rm(restartPath(home), { for
 export const EXIT_RESTART = 75;
 
 const now = (io: Io) => (io.clocks?.wall ?? Date.now)();
+/** The version floor this worker's release sets, or null. A test states another through `io.updateFloor`. */
+export const ownFloor = (io: Pick<Io, "updateFloor">): string | null => highestFloor(io.updateFloor === undefined ? UPDATE_FLOOR : io.updateFloor);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** How this worker is installed, for the server (FR-050) and for `status`. Measured, not remembered. */
@@ -68,7 +70,8 @@ export async function installReport(io: Io, platform: Platform): Promise<Install
   const service = install && serviceThere ? "managed" : serviceThere ? "manual" : "none";
   if (!install || current === null) return { layout: "manual", service, ...asset, selfUpdate: false, reason: "layout_not_managed" };
   // Where it is and whose it is, as the install itself records: a line shown for this host then names them rather than assumes them.
-  const where = { root, ...(install.account ? { account: install.account } : {}) };
+  const floor = ownFloor(io);
+  const where = { root, ...(install.account ? { account: install.account } : {}), ...(floor ? { updateFloor: floor } : {}) };
   if (service !== "managed") return { layout: "managed", service, ...asset, ...where, selfUpdate: false, reason: "service_not_managed" };
   if (!(await writable(root))) return { layout: "managed", service, ...asset, ...where, selfUpdate: false, reason: "program_not_writable" };
   return { layout: "managed", service, ...asset, ...where, selfUpdate: true };
@@ -132,6 +135,12 @@ export interface PrepareOptions {
    * refused unless it was asked for as one.
    */
   remote?: { downgrade: boolean };
+  /**
+   * `--drain`: the rest is the server's to do. Asked in `hello`, before anything is fetched, whether it can; a
+   * server that says it cannot, has no `hello`, or is of a version from before the route, is older, and the
+   * command is refused there with nothing staged.
+   */
+  drain?: boolean;
   /** Told as each part begins, for whoever shows progress. Never part of the records. */
   onPhase?: (phase: "fetching" | "verifying") => void;
   /** Asked between the parts: a prepare that was cancelled stops there and removes what it staged. */
@@ -165,17 +174,46 @@ export async function prepareUpdate(io: Io, platform: Platform, options: Prepare
     let expected = options.sha256;
     let asked = "";
     if (options.remote && (target === undefined || expected === undefined)) throw new Error("An update asked for by the server names a version and a checksum.");
+    // Another base is only ever the choice of whoever types this command, in its own environment: it is not
+    // remembered by setup, not read from a file, and never named by the server. An update the server asked for
+    // reads none: it is fetched from the project's release. One that is no release base is refused before anything is asked.
+    const base = options.remote ? undefined : io.env.RUNNING_MAN_RELEASE_BASE?.trim() || undefined;
+    if (base && !options.from) assertReleaseBase(base);
+    /** What the server says of itself, where this command asks it: never for an update the server itself asked for. */
+    let hello: HelloResponse | null = null;
+    if (!options.remote) {
+      const credential = await loadCredential(io.home, io.runner);
+      if (!credential && options.drain) throw new Error("This host is not paired, so there is no server to ask. Without `--drain`, the update is this machine's alone.");
+      if (!credential && target === undefined) throw new Error("This host is not paired, so there is no server to ask for its version. Give one with `--to <x.y.z>`.");
+      if (credential) {
+        const ca = credential.caCertPath ? await readFile(credential.caCertPath, "utf8") : undefined;
+        const client = createWorkerClient({ url: credential.url, token: credential.token, ca, allowInsecureLoopback: isLoopbackUrl(credential.url), fetch: io.fetch });
+        try {
+          hello = await client.hello();
+        } catch (error) {
+          const older = error instanceof WorkerApiError && error.status === 404;
+          // A server that cannot be asked cannot drain either: said before anything is fetched.
+          if (options.drain && older) {
+            report.refuse("able", "drain_unsupported");
+            return null;
+          }
+          if (options.drain) throw new Error(`The server could not be asked whether it can drain this host: ${message(error)}`);
+          if (target === undefined) throw new Error(older ? "This server is older and cannot say its version. Give one with `--to <x.y.z>`." : `The server could not be asked for its version: ${message(error)}`);
+          // With `--to` the server is asked only for the floor its release sets. One that cannot be asked now sets
+          // none that is known here: this worker's own floor still holds, and the staged worker's self-test asks the server again.
+        }
+      }
+    }
+    // Decided on what the server says of itself, not on how a route it lacks happens to answer. Only the one
+    // release that has the route and does not say so yet is asked as before, and judged by how the route answers.
+    if (options.drain && canDrainForUpdate(hello!) === "no") {
+      report.refuse("able", "drain_unsupported");
+      return null;
+    }
     if (target === undefined) {
       // The server's version, and the checksum the server was built with for this machine's worker.
-      const credential = await loadCredential(io.home, io.runner);
-      if (!credential) throw new Error("This host is not paired, so there is no server to ask for its version. Give one with `--to <x.y.z>`.");
-      const ca = credential.caCertPath ? await readFile(credential.caCertPath, "utf8") : undefined;
-      const client = createWorkerClient({ url: credential.url, token: credential.token, ca, allowInsecureLoopback: isLoopbackUrl(credential.url), fetch: io.fetch });
-      const hello = await client.hello().catch((error) => {
-        throw new Error(error instanceof WorkerApiError && error.status === 404 ? "This server is older and cannot say its version. Give one with `--to <x.y.z>`." : `The server could not be asked for its version: ${message(error)}`);
-      });
-      target = hello.serverVersion;
-      if (ability.asset && isSha256(hello.checksums?.[ability.asset])) expected = hello.checksums![ability.asset];
+      target = hello!.serverVersion;
+      if (ability.asset && isSha256(hello!.checksums?.[ability.asset])) expected = hello!.checksums![ability.asset];
       asked = " (the server's version)";
     }
     if (!isReleaseVersion(target)) throw new Error("A version is MAJOR.MINOR.PATCH, such as 0.8.1.");
@@ -183,6 +221,12 @@ export async function prepareUpdate(io: Io, platform: Platform, options: Prepare
     if (expected !== undefined && !isSha256(expected)) throw new Error("`--sha256` is the 64 hexadecimal digits of the worker's SHA-256.");
     if (target === running) {
       report.refuse("able", "already_current", { version: running });
+      return null;
+    }
+    // Never below a floor this worker knows: its own release's, and the one the server's release states. Whoever asks.
+    const floor = highestFloor(ownFloor(io), hello?.updateFloor);
+    if (belowFloor(target, floor)) {
+      report.refuse("able", "below_floor", { version: target, floor });
       return null;
     }
     // Told by the server to go back, without it having been asked for as going back: not done.
@@ -198,10 +242,7 @@ export async function prepareUpdate(io: Io, platform: Platform, options: Prepare
       report.refuse("fetch", "cpu_too_old", { model: "this machine", flags: choice.lacks?.join(", ") });
       return null;
     }
-    // Another base is only ever the choice of whoever types this command, in its own environment: it is not
-    // remembered by setup, not read from a file, and never named by the server. It is said before anything is fetched.
-    // An update the server asked for reads none: it is fetched from the project's release.
-    const base = options.remote ? undefined : io.env.RUNNING_MAN_RELEASE_BASE?.trim() || undefined;
+    // The other base, said before anything is fetched from it.
     if (base && !options.from) report.note(`Fetching from ${base}, as RUNNING_MAN_RELEASE_BASE says, not from the project's release.`);
     const source = options.from && !options.remote ? directorySource(options.from, target) : httpSource(target, { base, fetch: io.fetch });
     let fetched;
@@ -363,8 +404,13 @@ export async function update(io: Io, platform: Platform, options: UpdateOptions)
   const report = createReporter("update", io.out, options.json);
   const sleep = io.sleep ?? Bun.sleep;
   let prepared: Prepared | null = null;
+  // Refused before anything is measured, asked or staged: the two cannot do together what was asked.
+  if (options.drain && options.from !== undefined) {
+    report.refuse("able", "drain_with_from");
+    return report.exitCode();
+  }
   try {
-    prepared = await prepareUpdate(io, platform, { to: options.to, sha256: options.sha256, from: options.from }, report);
+    prepared = await prepareUpdate(io, platform, { to: options.to, sha256: options.sha256, from: options.from, drain: options.drain }, report);
     if (!prepared) return report.exitCode();
     const { root } = prepared;
     if (options.drain) return await handOver(io, prepared, options, report);
@@ -438,6 +484,10 @@ export async function selftest(io: Io, expect: string | undefined): Promise<numb
  * The links are what the service runs, so the record is settled from them: `current` is the target and
  * known-good has followed it — it was confirmed; otherwise the switch never took place. Either way the record
  * ends here, and does not hold every later update off as "in progress".
+ *
+ * A switch that never took place is no roll-back, whatever was asked for: its cause is `never_switched`. The same
+ * cause is given by whoever knows that the new program was never started although the links had moved (the
+ * switch failed after `current` was pointed, in the process that made it): the link goes back, and it is said as that.
  */
 export async function rollBack(io: Io, platform: Platform, cause: RollbackCause): Promise<UpdateRecord | null> {
   const root = programRootOf(platform, io);
@@ -451,7 +501,7 @@ export async function rollBack(io: Io, platform: Platform, cause: RollbackCause)
       await writeUpdate(io.home, { ...record, state: "confirmed", endedAt: now(io) });
       return null;
     }
-    const never: UpdateRecord = { ...record, state: "rolled_back", cause, endedAt: now(io) };
+    const never: UpdateRecord = { ...record, state: "rolled_back", cause: "never_switched", endedAt: now(io) };
     await writeUpdate(io.home, never);
     return never;
   }
@@ -476,7 +526,7 @@ export async function guard(io: Io, platform: Platform): Promise<number> {
     const switchedIn = (await pointed(programRootOf(platform, io), "current")) === record.to;
     if (!switchedIn || starts >= LIFECYCLE.guardMaxStarts || now(io) - record.switchedAt >= LIFECYCLE.guardRollbackAfterMs) {
       const ended = await rollBack(io, platform, "did_not_start");
-      if (ended) io.out(switchedIn ? `The update to ${record.to} did not come up; ${ended.from} is put back.` : `The update to ${record.to} was cut short before the switch; ${ended.from} runs as before.`);
+      if (ended) io.out(switchedIn && ended.cause !== "never_switched" ? `The update to ${record.to} did not come up; ${ended.from} is put back.` : `The update to ${record.to} was cut short before the switch; ${ended.from} runs as before.`);
     } else await writeUpdate(io.home, { ...record, starts });
   } catch (error) {
     io.err(`update guard: ${message(error)}`);
@@ -517,7 +567,16 @@ const CAUSES: Record<RollbackCause, string> = {
   credential_unreadable: "the new worker could not read the pairing",
   refused_by_server: "the server did not accept the new worker",
   by_hand: "asked for on this machine",
+  never_switched: "the switch failed or was cut short before the new worker was ever started",
 };
+
+/** The floor a roll-back by hand is held to, and the version it would go back to when that is below it; null when it may go back. */
+export async function rollbackBelowFloor(io: Io, platform: Platform): Promise<{ version: string; floor: string } | null> {
+  const root = programRootOf(platform, io);
+  const [good, current] = [await pointed(root, "known-good"), await pointed(root, "current")];
+  const floor = ownFloor(io);
+  return good !== null && good !== current && belowFloor(good, floor) ? { version: good, floor } : null;
+}
 
 /** What `status` and `update status` say about the install and the last update. */
 export async function updateLines(io: Io, platform: Platform): Promise<string[]> {
@@ -533,6 +592,7 @@ export async function updateLines(io: Io, platform: Platform): Promise<string[]>
     const when = new Date(record.endedAt ?? record.switchedAt).toISOString();
     if (record.state === "switched") lines.push(`Update: switched to ${record.to} on ${when}, not yet confirmed (${record.starts} start(s) since)`);
     else if (record.state === "confirmed") lines.push(`Update: ${record.from} → ${record.to}, confirmed on ${when}`);
+    else if (record.cause === "never_switched") lines.push(`Update: to ${record.to} was never switched in (${when}) — ${CAUSES.never_switched}. ${record.from} runs as before; nothing was put back`);
     else lines.push(`Update: to ${record.to} was rolled back to ${record.from} on ${when} — ${CAUSES[record.cause ?? "by_hand"]}`);
   }
   return lines;

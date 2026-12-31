@@ -547,7 +547,7 @@ Each increment is accepted when its fixed list of checks has been carried out on
 - **GitHub decides nothing here that it did not before**: runners are registered and jobs matched as in 0.6.0.
 - **Facts about service managers, processors, downloads and macOS were read, not tried.** No Linux machine with `systemd`, no Mac and no real release were available where this was written. Each such fact carries its confidence in `research.md` and has a row in an acceptance report.
 - **Feature 007's app is not built here.** Its branch is not changed. The contract is written so that it can be followed there; what the app must do differently is listed, and its present rule that the app never contacts anything but the paired server (007's FR-069) is to be reworded on that feature's own branch, as the owner decided in the second round: the app fetches an operator-started update or setup from the project's GitHub release itself.
-- **The built-in local host of 008 increment B is not built.** When it is, it is not set up, updated or removed by these commands: it is part of the deployment and moves with the server's image.
+- **The built-in local host of 008 increment B is not built.** When it is, it is not set up, updated or removed by these commands: it is part of the deployment and moves with the server's image. *Owner, 2026-12-31: that design is retired and will not be built (#147); workers are always separate paired hosts.*
 
 ## Out of Scope
 

@@ -1,0 +1,34 @@
+{
+  "name": "update.refused.below-floor",
+  "procedure": "update",
+  "given": [
+    "linux",
+    "x64",
+    "managed-host",
+    "user:service",
+    "release:next",
+    "floor:above-next"
+  ],
+  "command": [
+    "update",
+    "--to",
+    "<next>",
+    "--from",
+    "<release>"
+  ],
+  "token": false,
+  "exit": 2,
+  "steps": [
+    {
+      "id": "U1",
+      "step": "able",
+      "result": "refused",
+      "code": "below_floor"
+    }
+  ],
+  "after": [
+    "current:this",
+    "known-good:this",
+    "nothing-staged"
+  ]
+}

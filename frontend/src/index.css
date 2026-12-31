@@ -764,3 +764,4 @@ details[open] > .src-head { border-bottom: 1px solid var(--line-2); }
   .spend-table td.nowrap { white-space: normal; }
   .spend-table td[data-label="Budget"]::before, .spend-table td[data-label="Detail"]::before { content: attr(data-label) " "; color: var(--muted); font-size: 11.5px; }
 }
+.runner-kind-silent { color: var(--warning); font-weight: 400; }

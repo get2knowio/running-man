@@ -97,20 +97,20 @@
 
 ## Phase 11
 
-- [ ] T050 Gate: increment A accepted live, or the owner says to go on
-- [ ] T051 Per-repository switch state (`repository_switch`), switch one / a target / all, each write read back
-- [ ] T052 Switch-back time and budget action across every repository
-- [ ] T053 Reported spend per account; budgets over all accounts
-- [ ] T054 Heartbeat per repository
-- [ ] T055 The primary repository disappears as a concept; cloud evidence per repository; acceptance report B
+- [ ] T050 Gate: increment A accepted live, or the owner says to go on — **Reconciled 2026-12-31:** replaced by spec 014 (its tasks.md, Notes): increment B there is built (0.9.1); the rest follows its own gates
+- [ ] T051 Per-repository switch state (`repository_switch`), switch one / a target / all, each write read back — **Reconciled 2026-12-31:** replaced by spec 014 (its tasks.md, Notes): increment C, #141
+- [ ] T052 Switch-back time and budget action across every repository — **Reconciled 2026-12-31:** replaced by spec 014 (its tasks.md, Notes): increment C, #141
+- [ ] T053 Reported spend per account; budgets over all accounts — **Reconciled 2026-12-31:** replaced by spec 014 (its tasks.md, Notes): increment D, #142
+- [ ] T054 Heartbeat per repository — **Reconciled 2026-12-31:** replaced by spec 014 (its tasks.md, Notes): increment E, #143 — dropped by the owner on 2026-12-31: automatic routing (#151) replaces it
+- [ ] T055 The primary repository disappears as a concept; cloud evidence per repository; acceptance report B — **Reconciled 2026-12-31:** replaced by spec 014 (its tasks.md, Notes): increment F, #144
 
 # Increment D — narrowing
 
 ## Phase 12
 
-- [ ] T060 A target limited to chosen hosts; a minimum and maximum per target and host
-- [ ] T061 A repository of an organization as a target of its own
-- [ ] T062 An organization-wide switch variable; per-target extra labels; acceptance report D
+- [ ] T060 A target limited to chosen hosts; a minimum and maximum per target and host — **Reconciled 2026-12-31:** not built: #148
+- [ ] T061 A repository of an organization as a target of its own — **Reconciled 2026-12-31:** not built: #148
+- [ ] T062 An organization-wide switch variable; per-target extra labels; acceptance report D — **Reconciled 2026-12-31:** not built: the organization-wide switch variable and own-label sets per target are #141; the rest of this phase #148
 
 ---
 
@@ -143,30 +143,30 @@
 
 From `research.md` R12.
 
-1. Restrict a runner group to named workflows where the plan offers it.
-2. Enterprise-level runner groups.
-3. A user-to-server flow for a personal account's billing figures.
-4. Narrow every installation token to the repositories and permissions of the call.
-5. Webhook-driven observation instead of polling.
-6. A runner image per target.
-7. Import an existing App by its key.
-8. Rotate an App's key from the dashboard.
-9. An explicit per-repository override to serve a public repository (owner: "decide later"); needs its own security review.
-10. Remove repository "Administration: Read and write" from an organization-owned App whose targets are all organization targets, and show it as "more than this target needs" (the follow-up of owner decision 3).
-11. A minimum and maximum per target and host; limiting a target to chosen hosts (increment D).
-12. Look for waiting jobs more often than once a minute while several targets compete for a host.
-13. When a capacity is lowered, choose the runner that gives way by the targets' surplus rather than by age alone.
-14. *Done in 0.8.2 for repository → organization* (`tests/integration/group-move.test.ts`): an organization's repositories served on their own, the primary one among them, are moved into its runner group in one confirmed action. The other direction (organization → repository, for a repository that should leave a group and stay served) remains with increment D.
-15. A per-target detail page with its event history, and the "registration not confirmed removed" list with a dismiss action (FR-048's list is shown on the target row in 0.7.0).
+1. Restrict a runner group to named workflows where the plan offers it. — #237
+2. Enterprise-level runner groups. — #238
+3. A user-to-server flow for a personal account's billing figures. — #51
+4. Narrow every installation token to the repositories and permissions of the call. — #234
+5. Webhook-driven observation instead of polling. — #168 — decided by the owner, 2026-12-31: polling only for now
+6. A runner image per target. — #146
+7. Import an existing App by its key. — #235
+8. Rotate an App's key from the dashboard. — #235
+9. An explicit per-repository override to serve a public repository (owner: "decide later"); needs its own security review. — #26
+10. Remove repository "Administration: Read and write" from an organization-owned App whose targets are all organization targets, and show it as "more than this target needs" (the follow-up of owner decision 3). — #236
+11. A minimum and maximum per target and host; limiting a target to chosen hosts (increment D). — #148
+12. Look for waiting jobs more often than once a minute while several targets compete for a host. — #231
+13. When a capacity is lowered, choose the runner that gives way by the targets' surplus rather than by age alone. — #231
+14. *Done in 0.8.2 for repository → organization* (`tests/integration/group-move.test.ts`): an organization's repositories served on their own, the primary one among them, are moved into its runner group in one confirmed action. The other direction (organization → repository, for a repository that should leave a group and stay served) remains with increment D. — the other direction: #148
+15. A per-target detail page with its event history, and the "registration not confirmed removed" list with a dismiss action (FR-048's list is shown on the target row in 0.7.0). — #222
 
 16. *Done in 0.7.0 after the independent review* (`tests/integration/drain-targets.test.ts`): a drain is confirmed against the listing of every target a host's runners are registered in, not the primary repository's alone.
-17. The availability card over every served repository: waiting jobs with their repository (FR-046).
-18. Own-label sets per target for the cloud switch (FR-036), with increment B.
-19. Show a target's recorded events on its row.
-20. Remove the "Install on another account" block of Settings once every App's own row carries it.
+17. The availability card over every served repository: waiting jobs with their repository (FR-046). — replaced by spec 014 increment B (its tasks.md, Notes); grouping the card: #212
+18. Own-label sets per target for the cloud switch (FR-036), with increment B. — #141
+19. Show a target's recorded events on its row. — #222
+20. Remove the "Install on another account" block of Settings once every App's own row carries it. — #226
 22. *Done in 0.8.2* (`tests/integration/github-trouble.test.ts`): the withdrawal of the idle runners of a host that went away uses the per-place deferral, as every other withdrawal has since 0.7.0.
-23. Offer the move of a paused repository-level row without resuming it first (0.8.2 answers `409 target_paused`).
-21. Find and offer to delete a runner group that was created and never recorded. The window: the server stops (or its database write fails) after GitHub created the group and before the request's one transaction records it. What the operator sees today: the request did not complete and the repositories are not served; nothing in Running Man mentions the group; serving the repositories again creates `running-man-<instance_id>-2`, and the first group stays in the organization's runner-group settings with the members it was created with and no runner, until it is deleted there by hand. It is never adopted, written to or registered into. The same is left behind, with a `runner_group_left_behind` warn line, when a request is refused for want of room and GitHub does not delete the group it had just created.
+23. Offer the move of a paused repository-level row without resuming it first (0.8.2 answers `409 target_paused`). — #232
+21. Find and offer to delete a runner group that was created and never recorded. The window: the server stops (or its database write fails) after GitHub created the group and before the request's one transaction records it. What the operator sees today: the request did not complete and the repositories are not served; nothing in Running Man mentions the group; serving the repositories again creates `running-man-<instance_id>-2`, and the first group stays in the organization's runner-group settings with the members it was created with and no runner, until it is deleted there by hand. It is never adopted, written to or registered into. The same is left behind, with a `runner_group_left_behind` warn line, when a request is refused for want of room and GitHub does not delete the group it had just created. — #233
 
 ## Notes
 
