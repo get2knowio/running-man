@@ -43,7 +43,7 @@ import { ENGINE_USAGE, engineCheck, engineCommand, engineStatus, limitOffering }
 import { readSbxConfig } from "./engine-config";
 import type { OwnerKind } from "./kinds";
 import { dockerContainer, methodsOf, OWNER_KINDS, sbxSandbox } from "./methods";
-import { CredentialRefused, runLoop } from "./loop";
+import { CredentialRefused, runLoop, type LoopTimer } from "./loop";
 import type { MethodFactory } from "./method";
 import { createSbxMethod, type SbxOptions } from "./methods/sbx";
 import { measureCapacity, measureImageUser, readResources, resourcesPath, writeResources } from "./resources";
@@ -81,8 +81,8 @@ import { programRootOf, setup } from "./lifecycle/setup";
 import { createSecrets } from "./secrets";
 import { createRemoteUpdater } from "./lifecycle/remote";
 import { REMOTE_UPDATE } from "../shared/update";
-import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, selftest, update, updateLines } from "./lifecycle/update";
-import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf } from "./service-systemd";
+import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, rollbackBelowFloor, selftest, update, updateLines } from "./lifecycle/update";
+import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf, troubleLines, type SystemdService } from "./service-systemd";
 import { readInstall } from "./lifecycle/layout";
 import { heldPath, readJson, writePrivate } from "./state";
 
@@ -104,6 +104,9 @@ export interface Io {
   delayMs?: number;
   clocks?: WakeClocks;
   wakeEveryMs?: number;
+  /** How `run` waits, and what it spreads its retries with: the real timer and `Math.random` where nothing is said. */
+  timer?: LoopTimer;
+  random?: () => number;
   /** The absolute path of this program, for the login service to start. */
   program?: string;
   /** Asks the person at the Mac before something is removed. */
@@ -116,6 +119,8 @@ export interface Io {
   readCode?: (from: "stdin" | "prompt") => Promise<string | null>;
   /** A typed answer to a question that `--yes` does not answer. */
   ask?: (question: string) => Promise<string>;
+  /** The version floor for updates of this worker's release. Left out: the release's own (`UPDATE_FLOOR`); a test states another. */
+  updateFloor?: string | null;
   /** Waiting, in the lifecycle commands; a test does not wait. */
   sleep?: (ms: number) => Promise<unknown>;
   /** The launch methods `run` uses (worker/method.ts). The worker's own where nothing is said; a test adds a stand-in. */
@@ -502,6 +507,8 @@ async function run(io: Io, platform: Platform): Promise<number> {
       delayMs: io.delayMs,
       clocks: io.clocks,
       wakeEveryMs: io.wakeEveryMs,
+      timer: io.timer,
+      random: io.random,
       limit: async () => withinCeilings(io, await readLimit(io.home)),
       resources: () => readResources(io.home),
       install,
@@ -611,7 +618,7 @@ async function systemdService(io: Io, action: string | undefined, lines: number)
           io.err("The worker is not in the managed layout, so there is nothing for the service to start. Run `running-man-worker setup`: it installs the service too.");
           return EXIT.refused;
         }
-        const changed = await unit.install({ account: install.account, home: accountHomeOf(install.account) });
+        const changed = await unit.install({ account: install.account, home: accountHomeOf(install.account), dockerDirectory: findOnPath("docker", io.env.PATH) });
         io.out(changed.length ? "Installed: the worker starts now and at boot, as its own user." : "The service is installed, enabled and running.");
         return EXIT.ok;
       }
@@ -632,6 +639,7 @@ async function systemdService(io: Io, action: string | undefined, lines: number)
         return EXIT.ok;
       case "status":
         io.out(`Service: ${(await unit.state()).replace("not installed", "not installed (`running-man-worker setup` installs it)")}${unit.installed() ? ((await unit.enabled()) ? ", starts at boot" : ", not enabled at boot") : ""}`);
+        await sayTrouble(io, unit);
         return EXIT.ok;
       case "logs":
         for (const line of await unit.logs(lines)) io.out(line);
@@ -643,6 +651,12 @@ async function systemdService(io: Io, action: string | undefined, lines: number)
   }
   io.err(USAGE);
   return EXIT.refused;
+}
+
+/** A service that gave up, keeps failing or ended with an error: said, with what to run (issue 047). Never an error of its own. */
+async function sayTrouble(io: Io, unit: SystemdService): Promise<void> {
+  const trouble = await unit.trouble().catch(() => null);
+  if (trouble) for (const line of troubleLines(trouble)) io.out(line);
 }
 
 async function service(io: Io, platform: Platform, action: string | undefined, lines: number): Promise<number> {
@@ -703,6 +717,7 @@ async function serviceStatus(io: Io, platform: Platform = PLATFORMS.darwin): Pro
     const unit = createSystemdService({ runner: io.runner, paths: systemPaths(io.root) });
     if (!unit.present()) return io.out("Service: no systemd here (docs/linux-worker.md has the way by hand)");
     io.out(`Service: ${unit.installed() ? `installed, ${await unit.state()}` : "not installed (`running-man-worker setup` installs it)"}`);
+    await sayTrouble(io, unit);
     const stopped = await loadStopped(io.home);
     if (stopped) io.out(`Stopped on ${new Date(stopped.at).toISOString()}: ${stopped.stoppedBecause}`);
     return;
@@ -1103,10 +1118,21 @@ export async function main(argv: string[], io: Io): Promise<number> {
           return EXIT.ok;
         }
         if (argument === "rollback") {
+          const below = await rollbackBelowFloor(io, platform);
+          if (below) {
+            io.err(
+              `Not put back: ${below.version} is below ${below.floor}, the lowest version a host may be moved to, set by a release that fixes a vulnerability in the worker. Nothing was changed. If this version does not serve, update forward instead: \`running-man-worker update --to <a version from ${below.floor} on>\`.`
+            );
+            return EXIT.refused;
+          }
           const ended = await rollBack(io, platform, "by_hand");
           if (!ended) {
             io.err("There is no earlier version to go back to.");
             return EXIT.refused;
+          }
+          if (ended.cause === "never_switched") {
+            io.out(`Nothing to put back: the update to ${ended.to} was never switched in, and ${ended.from} runs as before.`);
+            return EXIT.ok;
           }
           await requestRestart(io.home, (io.clocks?.wall ?? Date.now)());
           io.out(`Put back: ${ended.from} runs again once the service has started again, which it does when it holds no runner.`);

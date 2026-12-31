@@ -31,6 +31,8 @@ export interface CoreDeps {
   usageSources?: UsageSources;
   /** For requests to a usage address and, with a supplied token, to GitHub's billing. */
   usageFetch?: (url: string, init?: RequestInit) => Promise<Response>;
+  /** The version floor for worker updates of this server's release. Left out: the release's own (`UPDATE_FLOOR`); a test states another. */
+  updateFloor?: string | null;
 }
 
 /** What 006 keeps in memory only. Losing it on a restart loses nothing that is shown. */

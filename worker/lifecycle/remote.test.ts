@@ -4,11 +4,11 @@
  * runs on a real host or reaches the network.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { SCRIPT_ASSET, WORKER_ASSETS } from "../../shared/release";
-import { REMOTE_UPDATE, type UpdateEvent } from "../../shared/update";
+import { REMOTE_UPDATE, ROLLBACK_CAUSE_NAMES, type UpdateEvent } from "../../shared/update";
 import { VERSION } from "../../shared/version";
 import { launchGate } from "../../src/core/reconcile";
 import { createUpdate, getUpdate, inFlightUpdate } from "../../src/db/updates";
@@ -20,7 +20,7 @@ import { PLATFORMS } from "../platform";
 import { createSecrets, REDACTED } from "../secrets";
 import { directory } from "../state";
 import { FakeMac, until } from "../testing";
-import { createRemoteUpdater } from "./remote";
+import { createRemoteUpdater, rolledBack } from "./remote";
 import { sha256 } from "./release";
 import { FakeLinuxHost, FakeMacHost, lifecycle, programBytes } from "./testing";
 import { EXIT_RESTART, readUpdate, restartRequested, rollBack, type UpdateRecord } from "./update";
@@ -346,7 +346,8 @@ describe("what the service staged for the server's update is the service's own",
     await remote.settled();
     expect(existsSync(staged(root))).toBe(true);
     sameUpdate(l);
-    expect(await l.run(["update", "--to", NEXT, "--from", l.release(NEXT), "--drain"], { as: "service" })).toBe(EXIT.ok);
+    l.publish(NEXT);
+    expect(await l.run(["update", "--to", NEXT, "--drain"], { as: "service" })).toBe(EXIT.ok);
     l.between.answer = null;
     // The command staged under a name of its own and removed that, and only that.
     expect(readdirSync(join(root, "versions")).sort()).toEqual([VERSION, `${NEXT}.staging`].sort());
@@ -434,6 +435,60 @@ describe("what the service staged for the server's update is the service's own",
     expect(await readUpdate(l.serviceHome)).toEqual(record);
     expect(readFileSync(join(root, "versions", NEXT, "running-man-worker"), "utf8")).toBe(programBytes(NEXT));
     expect(readdirSync(join(root, "versions")).filter((name) => name.endsWith(".staging"))).toEqual([]);
+  });
+});
+
+describe("a switch that fails after it was recorded: the new program was never started (issue 041)", () => {
+  /** What the worker keeps in its state directory: where the record of the update and the request to start again are written. */
+  const stateOf = (home: string) => directory(home);
+  for (const [what, spoil, movedBack] of [
+    // `current` is repointed through a link of this name beside it: a directory in its place stops the switch before any link moves.
+    ["before a link moved", (root: string, _home: string) => mkdirSync(join(root, `current.${process.pid}.new`, "in the way"), { recursive: true }), false],
+    // The links have moved and the service cannot be asked to start again: `current` goes back, and the new program never ran.
+    ["after `current` moved", (_root: string, home: string) => mkdirSync(join(stateOf(home), "restart-request.json", "in the way"), { recursive: true }), true],
+  ] as const) {
+    test(`${what}: it says "never switched", not that it was put back; the version it runs is the one it serves on`, async () => {
+      const { l, root, handle, remote, events, logs } = await host();
+      await handle(instruction("prepare"));
+      await remote.settled();
+      spoil(root, l.serviceHome);
+      events.length = 0;
+      await handle(instruction("apply"));
+      expect(readlinkSync(join(root, "current"))).toBe(`versions/${VERSION}`);
+      expect(readlinkSync(join(root, "known-good"))).toBe(`versions/${VERSION}`);
+      expect(await restartRequested(l.serviceHome)).toBe(false);
+      expect(existsSync(join(root, "versions", `${NEXT}.staging`))).toBe(false);
+      // The record ends, and names what happened: a later update is not held off, and `update status` does not say "rolled back".
+      expect(await readUpdate(l.serviceHome)).toMatchObject({ id: ID, from: VERSION, to: NEXT, state: "rolled_back", cause: "never_switched", reported: true });
+      // To the server: the roll-back a server from before this reads, marked as one in which nothing was switched.
+      expect(events).toEqual([
+        { id: ID, type: "progress", phase: "installing" },
+        { id: ID, type: "rolled_back", cause: "did_not_start", from: NEXT, to: VERSION, switched: false },
+      ]);
+      expect((ROLLBACK_CAUSE_NAMES as readonly string[]).includes(events[1]!.type === "rolled_back" ? events[1]!.cause : "")).toBe(true);
+      expect(logs.at(-1)).toContain(`Update to ${NEXT}: could not be installed, and the new version was never started; the version that runs goes on as before`);
+      // Whether or not the links had moved, the version that never ran is not left installed.
+      expect([movedBack, readdirSync(join(root, "versions"))]).toEqual([movedBack, [VERSION]]);
+      // Said once.
+      await remote.flush();
+      expect(events).toHaveLength(2);
+    });
+  }
+
+  test("the causes a server from before this accepts have not gained a name: a new one would be refused by it and the answer lost", () => {
+    expect([...ROLLBACK_CAUSE_NAMES]).toEqual(["did_not_start", "no_contact", "credential_unreadable", "refused_by_server", "by_hand"]);
+    expect(rolledBack({ cause: "never_switched", from: VERSION, to: NEXT })).toEqual({ type: "rolled_back", cause: "did_not_start", from: NEXT, to: VERSION, switched: false });
+    expect(rolledBack({ cause: "no_contact", from: VERSION, to: NEXT })).toEqual({ type: "rolled_back", cause: "no_contact", from: NEXT, to: VERSION });
+  });
+
+  test("an instruction to go below the floor of this worker's release is refused, whoever sends it (issue 044)", async () => {
+    const { io, handle, remote, events, unchanged, asked } = await host();
+    io.updateFloor = `${MAJOR}.${MINOR + 2}.0`;
+    await handle(instruction("prepare"));
+    await remote.settled();
+    expect(events).toEqual([{ id: ID, type: "prepare_failed", code: "below_floor", detail: expect.stringContaining(`${NEXT} is below ${MAJOR}.${MINOR + 2}.0`) }]);
+    expect(asked).toEqual([]);
+    await unchanged();
   });
 });
 

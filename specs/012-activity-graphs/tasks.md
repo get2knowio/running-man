@@ -60,10 +60,10 @@
 
 ## Phase 7: Live validation — LIVE VALIDATION PENDING
 
-- [ ] T030 A real Mac: CPU share and memory against Activity Monitor, idle and under a job
-- [ ] T031 Sampling cost on the smallest host
-- [ ] T032 A 0.9.0 worker against a 0.8.2 server
-- [ ] T033 A week of record on the real fleet: size, and that the 7-day view reads as the week felt
+- [ ] T030 A real Mac: CPU share and memory against Activity Monitor, idle and under a job — **Reconciled 2026-12-31:** live validation: #136
+- [ ] T031 Sampling cost on the smallest host — **Reconciled 2026-12-31:** live validation: #136
+- [ ] T032 A 0.9.0 worker against a 0.8.2 server — **Reconciled 2026-12-31:** live validation: #136
+- [ ] T033 A week of record on the real fleet: size, and that the 7-day view reads as the week felt — **Reconciled 2026-12-31:** live validation: #136
 
 ## As built (0.9.0)
 
@@ -83,17 +83,17 @@
 
 ## Deferred work (to be filed as GitHub issues, never as TODOs)
 
-1. **Per-runner CPU and memory.** Read each runner container's cgroup (`cpu.stat`, `memory.current`) on Linux hosts with a local engine; decide what a Mac can honestly offer. Needs a host with an engine to test against.
-2. **Measure the cost of `docker stats`** on a small host before ever considering it as the Mac's source of per-runner figures.
-3. **The draft native worker must send the `activity` block**, or say in its own documents that its hosts read "not reported".
-4. **Live validation rows** of evidence/README.md (phase 7), including the panel on a real fleet.
-5. **Disk in the panel**: a "low space" mark per host is probably more use than a chart.
-6. **Renumber the migration** if the other feature that plans a migration 10 lands first.
-7. **Keep the job's name** (a column on the job observer's record; GitHub's job list already carries it) so the "For" cell can say workflow and job.
-8. **Jobs waiting reads "not known" while the job observer is behind** — during a burst, when it is most wanted — and moves in one-minute steps. Consider showing the last known count with its age.
-9. ~~The panel's JavaScript is 10.5 kB gzip against a 10 kB target (SC-008).~~ Accepted by the owner: SC-008 now reads 11 kB, with the size measured at 0.12.0 (10.4 kB).
-10. **The charts are `role="img"` elements that take arrow keys.** It works with the live region, but a more fitting role should be tried with a screen reader.
-11. **The runners table scrolls sideways on a phone**, as it did before this feature; the "For" column did not change that, but the table deserves a phone layout of its own.
+1. **Per-runner CPU and memory.** Read each runner container's cgroup (`cpu.stat`, `memory.current`) on Linux hosts with a local engine; decide what a Mac can honestly offer. Needs a host with an engine to test against. — #216
+2. **Measure the cost of `docker stats`** on a small host before ever considering it as the Mac's source of per-runner figures. — #216
+3. **The draft native worker must send the `activity` block**, or say in its own documents that its hosts read "not reported". — #152 (the Rust worker app is parked)
+4. **Live validation rows** of evidence/README.md (phase 7), including the panel on a real fleet. — #136
+5. **Disk in the panel**: a "low space" mark per host is probably more use than a chart. — #213
+6. **Renumber the migration** if the other feature that plans a migration 10 lands first. — moot: this feature took stored-data change 10 (release 0.9.0)
+7. **Keep the job's name** (a column on the job observer's record; GitHub's job list already carries it) so the "For" cell can say workflow and job. — #209
+8. **Jobs waiting reads "not known" while the job observer is behind** — during a burst, when it is most wanted — and moves in one-minute steps. Consider showing the last known count with its age. — #210
+9. ~~The panel's JavaScript is 10.5 kB gzip against a 10 kB target (SC-008).~~ — #161 — decided by the owner, 2026-12-31: accepted. SC-008 now reads 11 kB, with the size measured at 0.12.0 (10.4 kB).
+10. **The charts are `role="img"` elements that take arrow keys.** It works with the live region, but a more fitting role should be tried with a screen reader. — #224
+11. **The runners table scrolls sideways on a phone**, as it did before this feature; the "For" column did not change that, but the table deserves a phone layout of its own. — #218
 
 ## Notes
 

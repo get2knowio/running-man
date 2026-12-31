@@ -1,0 +1,11 @@
+# What proposes a newer Actions runner for the runner image (runner-image/Dockerfile): each week Dependabot
+# looks for a newer ghcr.io/actions/actions-runner and opens a pull request that changes the version and
+# the digest of the FROM line together. It changes nothing else: docs/releasing.md says what such a pull
+# request still needs before it is merged, and the checks build and run the image on the new base.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /runner-image
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1

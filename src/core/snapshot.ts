@@ -163,6 +163,11 @@ function lastCheck(core: Core, host: Host): HostView["lastCheck"] {
   const latest = checkOffering(core, host);
   const others = hasOwnGates(latest) ? Object.entries(host.lastCheck.also ?? {}).filter(([key]) => !hasOwnGates(key)) : [];
   const offering = others.sort((a, b) => b[1].at - a[1].at)[0]?.[0] ?? latest;
+  return checkView(core, host, offering);
+}
+
+/** The latest check of one offering of the host, judged for that offering; null when it has none. */
+function checkView(core: Core, host: Host, offering: string): HostView["lastCheck"] {
   const check = preflight(core, host, offering);
   const stored = checkOf(core, host, offering);
   if (!check || !stored) return null;
@@ -227,7 +232,7 @@ export function hostView(core: Core, host: Host): HostView {
     kind: host.kind,
     os: host.os,
     maximum: { value: hostMaximum(host), setOn: "host", known: host.maxRunners !== null },
-    offerings: states.map((state) => offeringView(core, host, state, shares.get(state.key) ?? 0)),
+    offerings: states.map((state) => offeringView(core, host, state, shares.get(state.key) ?? 0, states.filter((other) => other.known !== null).length > 1)),
     counts: counts(core, host, stray),
     recovery: { contactEpisodes: contactEpisodes(core.db, host.id), unrecognised: unrecognised(core, host, stray) },
     worker: workerView(core, host),
@@ -256,7 +261,7 @@ export function hostView(core: Core, host: Host): HostView {
   };
 }
 
-function offeringView(core: Core, host: Host, state: OfferingState, share: number): OfferingView {
+function offeringView(core: Core, host: Host, state: OfferingState, share: number, several = false): OfferingView {
   const { reported } = state;
   return {
     offering: state.key,
@@ -271,6 +276,17 @@ function offeringView(core: Core, host: Host, state: OfferingState, share: numbe
     capacity: state.known === null ? null : capacityView(core, host, state, share),
     ...(state.known?.kind === "engine" ? { engine: engineView(reported.measured, heldView(state.key, engineHold(core.db, host, state))) } : {}),
     ...(state.known?.kind === "guest" ? { guest: { hold: heldView(state.key, engineHold(core.db, host, state)), lines: macosLines(reported.measured) } } : {}),
+    // A host with several kinds keeps a check per kind, and its list may cover one kind and not another (issue #59):
+    // each kind says its own. With one kind the host's `lastCheck` and `counts` are that kind's, and nothing is added.
+    ...(several && state.known !== null
+      ? {
+          own: {
+            check: host.lastCheck ? checkView(core, host, state.key) : null,
+            counts: counts(core, host, [], state.key),
+            cannotAsk: host.inventory !== null && !listCovers(host.inventory, methodOf(state.key)),
+          },
+        }
+      : {}),
   };
 }
 
@@ -600,10 +616,12 @@ function unrecognisedRegistrations(core: Core): Unrecognised["registrations"] {
 }
 
 /** The three counts of one host: its records, GitHub's registrations of its runners, and the containers it lists. */
-export function counts(core: Core, host: Host, stray?: Unrecognised["registrations"]): CountsView {
-  const strays = () => (stray ?? unrecognisedRegistrations(core)).length;
+export function counts(core: Core, host: Host, stray?: Unrecognised["registrations"], offering?: string): CountsView {
+  // One kind's counts (`offering`): its own records, their registrations, and the containers of it that the host
+  // listed — not known when the list could not ask its method. What is unrecognised belongs to no kind: none is counted.
+  const strays = () => (offering !== undefined ? 0 : (stray ?? unrecognisedRegistrations(core)).length);
   const now = core.clock.now();
-  const runners = listHostRunners(core.db, host.id);
+  const runners = listHostRunners(core.db, host.id, offering);
   const listing = core.listing;
   let github = null;
   // Several targets: GitHub's count is over every place this host's runners are registered in, and is not
@@ -627,9 +645,11 @@ export function counts(core: Core, host: Host, stray?: Unrecognised["registratio
     const all = ownersIn(core, listing.repoFullName);
     const owned = listing.runners.map((entry) => ownsRegistration(entry, all));
     github = {
-      owned: owned.filter((r) => r?.hostId === host.id).length,
+      owned: offering === undefined
+        ? owned.filter((r) => r?.hostId === host.id).length
+        : listing.runners.filter((entry, i) => owned[i]?.hostId === host.id && runners.some((r) => r.name === entry.name)).length,
       // With one repository this is its listing alone, as before; with more, every place listed.
-      unrecognised: isSingle(core)
+      unrecognised: offering !== undefined ? 0 : isSingle(core)
         ? listing.runners.filter((entry, i) => !owned[i] && looksLikeOurs(entry.name)).length
         : strays(),
       at: listing.at,
@@ -640,7 +660,11 @@ export function counts(core: Core, host: Host, stray?: Unrecognised["registratio
     changedAt: Math.max(0, ...runners.map((r) => r.stateChangedAt)),
     now,
     github,
-    host: host.inventoryReportedAt === null ? null : {
+    host: host.inventoryReportedAt === null ? null : offering !== undefined ? {
+      containers: running(host).filter((entry) => getRunner(core.db, entry.runnerId)?.offering === offering).length,
+      at: host.inventoryReportedAt,
+      ok: listCovers(host.inventory, methodOf(offering)),
+    } : {
       containers: running(host).length,
       at: host.inventoryReportedAt,
       ok: host.inventory?.ok === true,

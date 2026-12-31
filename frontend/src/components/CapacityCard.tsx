@@ -4,7 +4,7 @@ import type { CapacityEvent, HostView, OfferingView, Snapshot } from '../../../s
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
 import { formatTime } from './format'
-import { hostNoun, offeringTitle } from './hostText'
+import { cannotAskText, hostNoun, offeringTitle } from './hostText'
 import More from './More'
 import StatusBadge from './StatusBadge'
 
@@ -213,6 +213,32 @@ export default function CapacityCard({ host, offering }: { host: HostView; offer
           </div>
           {offering.offeringMax !== null && (
             <div><dt>Of this kind</dt><dd>at most {offering.offeringMax}, as the host reports</dd></div>
+          )}
+          {/* A host with several kinds: this kind's own check and counts; the host's block gives the whole. */}
+          {offering.own && (
+            <>
+              <div>
+                <dt>Last check</dt>
+                <dd>
+                  {offering.own.check === null
+                    ? 'none yet'
+                    : `${offering.own.check.pass ? 'passed' : 'failed'} · ${offering.own.check.imageRef} · ${formatTime(offering.own.check.at)}`}
+                  {offering.own.check?.stale && ` · from before the ${noun} last came back`}
+                  {offering.own.check?.reasons.map((reason) => <div key={reason}>{reason}</div>)}
+                </dd>
+              </div>
+              <div>
+                <dt>Counts</dt>
+                <dd>
+                  records {offering.own.counts.records.active} · GitHub {offering.own.counts.github ? offering.own.counts.github.owned : 'not known'} · the {noun}{' '}
+                  {offering.own.counts.host ? offering.own.counts.host.containers : 'not known'}{' '}
+                  <span className={`status ${offering.own.counts.agree === null ? 'status-muted' : offering.own.counts.agree ? 'status-success' : 'status-danger'}`}>
+                    {offering.own.counts.agree === null ? 'cannot compare' : offering.own.counts.agree ? 'agree' : 'disagree'}
+                  </span>
+                  {offering.own.cannotAsk && <div>{cannotAskText(host)}</div>}
+                </dd>
+              </div>
+            </>
           )}
         </dl>
         {capacity.recentChanges.length > 0 && (

@@ -195,6 +195,13 @@ than its capacity, whatever the targets.
 Set a target's minimum and maximum, or **Pause** it, in its row. Both numbers
 are per host.
 
+**No minimum for one repository of a runner group.** A minimum for one repository of a runner group is not possible: GitHub gives a runner of the group to a job of any of its repositories.
+The group's minimum keeps that many runners ready for all of them together.
+Only a repository served on its own has runners that take nothing but its
+jobs, and an organization's repositories are served one way (see "One way per
+organization" above): a repository cannot be taken out of its group to be
+served on its own beside it.
+
 ## One account's trouble is its own
 
 An App suspended, an installation GitHub does not answer for, a group changed,

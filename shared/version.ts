@@ -16,6 +16,12 @@ export function supportsReconcile(version: string | null | undefined): boolean {
   return true;
 }
 
+/**
+ * The first server that drains a host for an update its own `update --drain` asks for (`POST /worker/v1/updates`).
+ * That release does not yet say so in `hello`; every later one does (`supports`).
+ */
+export const MIN_DRAINING_SERVER = "0.12.0";
+
 /** The first worker that keeps itself in the managed layout and can replace itself (009 increment A). */
 export const MIN_SELF_UPDATING_WORKER = "0.8.0";
 

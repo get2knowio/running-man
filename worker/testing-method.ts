@@ -46,6 +46,8 @@ export class FakeMethod {
   measured: Array<{ offering: string | undefined; imageRef: string; purpose: "check" | "launch" }> = [];
   /** Set: the method makes its runner ready before the claim; it resolves with null (ready) or why not when the test says. */
   readying: (() => Promise<string | null>) | null = null;
+  /** Set: a reconciliation waits here, at its first step, until what this returns settles — so a test can place something inside it. */
+  sweeping: ((cause: string) => Promise<void> | void) | null = null;
   /** What happened, in order: `ready:<runner>`, `run:<runner>`, `sweep:<cause>`. */
   order: string[] = [];
   removed: string[] = [];
@@ -105,7 +107,10 @@ export class FakeMethod {
         reservations.hold(placement);
         return { placement };
       },
-      sweep: async (cause) => void fake.order.push(`sweep:${cause}`),
+      sweep: async (cause) => {
+        fake.order.push(`sweep:${cause}`);
+        await fake.sweeping?.(cause);
+      },
       ...(fake.readying
         ? {
             async ready(input) {

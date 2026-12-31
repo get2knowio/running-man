@@ -243,12 +243,15 @@ The app's engine will follow the same steps. Two things differ, and the contract
 Description=Running Man worker
 After=network-online.target docker.service
 Wants=network-online.target docker.service
+StartLimitIntervalSec=600
+StartLimitBurst=20
 
 [Service]
 User=running-man
 Group=running-man
 SupplementaryGroups=docker
 Environment=RUNNING_MAN_SERVICE=systemd
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStartPre=/opt/running-man/known-good/running-man-worker update guard
 ExecStart=/opt/running-man/current/running-man-worker run
 Restart=on-failure
@@ -267,6 +270,8 @@ WantedBy=multi-user.target
 
 - **`Restart=on-failure`** mirrors the Mac's "restart unless it exited successfully": a worker that stops because its credential was refused exits successfully after recording why, and must stay stopped (code).
 - **`KillMode=process`** is the `systemd` counterpart of `AbandonProcessGroup`. With the default, a worker that dies takes its `docker run` children with it; they pass the signal on and the jobs are cancelled. The documented unit of 0.6.0 has the default, which is very likely a defect of that unit (008's A-12 has not been run). With `process`, only the worker is signalled; on a deliberate stop the worker removes its runners itself, as on a Mac, within the 60 seconds it has always been given (`TimeoutStopSec=70`). (read; not tried)
+- **`StartLimitIntervalSec=600`, `StartLimitBurst=20`** (added after 0.12.0): without them `systemd`'s own bound (5 starts in 10 seconds) is never reached at one start every 5 seconds, so a program that cannot start — the known-good one included, which runs the guard — was started for ever. Twenty starts in ten minutes is far above what an update needs (the guard puts the earlier version back at the third start) and is reached by a broken program in about two minutes. Past it the unit is failed with `start-limit-hit`; `status` and `service status` say so, with where the reason is and what to run, and `service start` clears the failed state before it starts. *Unverified on a real `systemd`*: the text passes `systemd-analyze verify` (systemd 255); that the bound is hit as described, and what `systemctl show` then prints, are a live check.
+- **`Environment=PATH=…`** (added after 0.12.0) names what `systemd` gives a unit that names none, so that what the worker finds does not depend on a default; the directory of `docker`, where it was found at install and is none of these, is added after them. On a Mac the property list has always named its `PATH`.
 - `Wants=docker.service` rather than `Requires=`: when the engine restarts the worker should notice and reconcile, as it does on a Mac, not be stopped.
 - The hardening lines confine the worker's own process and are honest window-dressing next to membership of the `docker` group; they cost nothing. If any of them stops `docker` from working on a real machine it is dropped (a live check).
 - Logs go to the journal (`journalctl -u running-man-worker`); `service logs` reads it. The Mac's log file sink is used only there.
@@ -339,7 +344,7 @@ Two processors and four gibibytes per runner is a judgement — about what a hos
 
 **Server-side check.** Before sending, the server refuses values that exceed the host's last resource report, with the figures, so that the operator is told at once. The host's own check is the one that counts.
 
-This gives every host what 008's increment B planned for the built-in host alone (`dashboard_max`, `runner_cpus_milli`, `runner_memory_mb`); when that increment is built it uses this mechanism and no longer needs those columns (R12).
+This gives every host what 008's increment B planned for the built-in host alone (`dashboard_max`, `runner_cpus_milli`, `runner_memory_mb`); when that increment is built it uses this mechanism and no longer needs those columns (R12). *Owner, 2026-12-31: 008's increment B is retired and will not be built (#147).*
 
 ## R9 — The fleet view and the host cards
 
@@ -433,23 +438,23 @@ What each step defends, and what it does not.
 
 ## R13 — Deferred, to be filed as issues
 
-1. **Rootless container engines for Linux hosts** — a service account that is not root-equivalent; re-decide who owns the worker's program (R4, R11).
-2. **Verify build attestations on the host** before a worker is installed or switched in.
+1. **Rootless container engines for Linux hosts** — a service account that is not root-equivalent; re-decide who owns the worker's program (R4, R11). — #66
+2. **Verify build attestations on the host** before a worker is installed or switched in. — #239
 3. ~~Worker checksums pinned by the server~~ — **done in increment A** (owner, second round).
-4. ~~Immutable releases~~ — **the workflow change is done in increment A**; turning the repository setting on is the owner's (R15).
-5. **Setup, update and removal from the Rust worker app's window**, following `contracts/host-lifecycle.md`; reword 007's FR-069 for operator-started updates.
-6. **Renumber 008 increment B** and drop from its stored-data change what increment C here supplies.
-7. **Linux hosts without `systemd`**, and distributions whose C library is not GNU's.
-8. **A mirror or an offline bundle for fleets that cannot reach GitHub**, beyond carrying two files.
-9. **A version floor for updates**, so that a host is never moved below a version marked as fixing a vulnerability.
-10. **Hand over running jobs across a worker restart** (adopt instead of wait), once the service managers' behaviour towards a dead worker's children has been observed (008 A-12).
-11. **Hardening and the process limit from the dashboard**, if ever wanted, behind a confirmation of its own.
-12. **A runner image per offering**, when a host has two that a release can run.
-13. **Windows hosts.**
-14. **Correct the 0.6.0 unit in `docs/linux-worker.md`** (`KillMode`) for anyone who keeps a hand-written unit — superseded by the managed service, and to be confirmed by a live check first.
-15. **Fleet-wide settings**: apply one proposal or one image to several hosts at once.
-16. **A Mac that serves after a restart with nobody logged in** — a different service and a different place for the credential; the owner: "After login is enough".
-17. **`KillMode=mixed` in place of `process`**, to be decided by the live check of what a dead worker's `docker run` children do (R15 "KillMode").
+4. ~~Immutable releases~~ — **the workflow change is done in increment A**; turning the repository setting on is the owner's (R15). — the repository setting: #158
+5. **Setup, update and removal from the Rust worker app's window**, following `contracts/host-lifecycle.md`; reword 007's FR-069 for operator-started updates. — **Owner, 2026-12-31: the Rust worker app is parked (#152).**
+6. **Renumber 008 increment B** and drop from its stored-data change what increment C here supplies. — **Owner, 2026-12-31: moot — 008 increment B is retired and will not be built (#147).**
+7. **Linux hosts without `systemd`**, and distributions whose C library is not GNU's. — **Owner, 2026-12-31: not planned (#169).**
+8. **A mirror or an offline bundle for fleets that cannot reach GitHub**, beyond carrying two files. — **Owner, 2026-12-31: not planned (#170).**
+9. **A version floor for updates**, so that a host is never moved below a version marked as fixing a vulnerability. — #175
+10. **Hand over running jobs across a worker restart** (adopt instead of wait), once the service managers' behaviour towards a dead worker's children has been observed (008 A-12). — #176
+11. **Hardening and the process limit from the dashboard**, if ever wanted, behind a confirmation of its own. — **Owner, 2026-12-31: wanted — settable from the dashboard (#165), with the three guards of #244; see R14 item 15.**
+12. **A runner image per offering**, when a host has two that a release can run. — #146
+13. **Windows hosts.** — #64
+14. **Correct the 0.6.0 unit in `docs/linux-worker.md`** (`KillMode`) for anyone who keeps a hand-written unit — superseded by the managed service, and to be confirmed by a live check first. — #177
+15. **Fleet-wide settings**: apply one proposal or one image to several hosts at once. — #146
+16. **A Mac that serves after a restart with nobody logged in** — a different service and a different place for the credential; the owner: "After login is enough". — #32
+17. **`KillMode=mixed` in place of `process`**, to be decided by the live check of what a dead worker's `docker run` children do (R15 "KillMode"). — #177
 
 Closed by this feature, from 008's list: a managed service for the Linux worker (11); a runner image per host (3). Already closed by 0.5.1: limits for runners on paired hosts (4).
 
@@ -473,14 +478,14 @@ Closed by this feature, from 008's list: a managed service for the Linux worker 
 14. ~~Releases and stored-data numbers~~ — **settled for A by the owner**: 0.8.0, no stored-data change; B and C pencilled (R12).
 16. **"Where to update from" is read as the version, never an address** (R15). Overrule to: the server may name a base address — which this session advises against.
 17. **The image carries the release's checksum file and no copy of the script** (R15). Overrule to: a copy of the script too.
-15. **Hardening and the process limit are not settable from the dashboard** (R8).
+15. **Hardening and the process limit are not settable from the dashboard** (R8). — **Overruled by the owner, 2026-12-31: settable from the dashboard (#165), only with the three guards of #244** — tightening applies at once and loosening needs a confirmation that names the host; every change is in the host's history with who made it; a lock set on the host refuses any loosening from the server. Not built; it comes with increment C (#145).
 
 ### Needs the owner
 
 - ~~"Survives a reboot" on a Mac~~ — answered: "After login is enough" (R15).
 - **Confirm the reading of "where to update from"** (R15): the server names the version and the checksum; the location is fixed in the worker.
-- **Reword feature 007's FR-069 on its own branch** so that the app may contact the project's GitHub release for an operator-started update or setup (R15).
-- **Turn on immutable releases in the repository's settings** after the first release made by the changed workflow has been checked (R15, `docs/releasing.md`).
+- **Reword feature 007's FR-069 on its own branch** so that the app may contact the project's GitHub release for an operator-started update or setup (R15). *Owner, 2026-12-31: the Rust worker app stays parked (#152); nothing is done on its branch.*
+- **Turn on immutable releases in the repository's settings** after the first release made by the changed workflow has been checked (R15, `docs/releasing.md`). *Owner, 2026-12-31: yes, after checking one release; the owner flips the setting (#158).*
 - **Attestations** need two permissions in the release workflow, which this increment adds; nothing to do unless the organisation restricts them.
 - Hosts on 0.6.x run the 0.8.0 setup line once to become managed.
 
