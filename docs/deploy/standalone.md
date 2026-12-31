@@ -131,6 +131,16 @@ while one waits.
   See [the runner image](../runner-image.md).
 - **macOS guests** are still off until you turn the kind on on a Mac, and have
   not been run on one.
+- **Spend with one repository served.** While that repository's observation is
+  behind, the total now reads "at least" and names the repository, as it
+  already did with several. The figure is the same, and so is what a budget
+  acts on. See [cloud runners](../cloud-runners.md).
+- **Behind a sign-in proxy**, a page with a form makes one request the
+  dashboard did not make before, `GET /api/session`, when a form is typed in
+  and nothing has been answered for fifteen seconds. It is how a lapsed sign-in
+  is said before you save. See [below](#behind-a-sign-in-proxy).
+- **The browser-tab icon** is the project's mark; `/icon-192.png` and
+  `/icon-512.png` are served beside it.
 
 ### Upgrading to 0.12.0
 

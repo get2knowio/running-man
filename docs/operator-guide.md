@@ -271,6 +271,15 @@ packages has not been measured ([the runner image](./runner-image.md)).
 [macOS guests](./macos-jobs.md) stay off until you turn the kind on on a Mac,
 and have still not been run on one.
 
+Two things read differently in the dashboard. With **one repository served**,
+the spend total reads "at least" and names the repository while its
+observation is behind, as it already did with several; the figure, and what a
+budget acts on, are unchanged ([cloud runners](./cloud-runners.md)). And
+behind a sign-in proxy, a page with a form asks `GET /api/session` once when a
+form is typed in and nothing was answered for fifteen seconds, so that a lapsed
+sign-in is said before you save
+([standalone](./deploy/standalone.md#behind-a-sign-in-proxy)).
+
 Coming to 0.12.0 from 0.11.1: **one stored-data change (11)**, which adds two tables
 and two columns and changes no row; a database it has touched is not opened by an earlier
 server, so going back means restoring the copy of the data taken before the upgrade. **Server
