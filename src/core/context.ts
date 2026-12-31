@@ -34,6 +34,12 @@ export interface CoreDeps {
   usageFetch?: (url: string, init?: RequestInit) => Promise<Response>;
   /** What is asked of GitHub for runner scale sets (011). Left out, or with `SCALE_SETS` off: nothing of the feature runs. */
   scaleSetPort?: ScaleSetPort | null;
+  /**
+   * Milliseconds that only ever go forward, for what is timed in memory (011): how old a finding is, how long a
+   * poll took, how long since a number was sent. A step of the wall clock or a suspended machine does not move it
+   * as it moves `clock`. Left out: the clock, which is what a test moves by hand.
+   */
+  monotonic?: () => number;
 }
 
 /** One scale set's session, as this process holds it. The session itself (its queue's address and token) lives inside the port. */
@@ -56,9 +62,11 @@ export interface ScaleSetHeld {
   renewedAt: number;
   /** A step is under way: a loop is never concurrent with itself. */
   stepping: boolean;
-  /** The capacity the last poll replaced with a lower one, and when: it counts as still standing for a short while. */
+  /** The capacity the last poll replaced with a lower one, and when (`Core.monotonic`): it counts as still standing for a short while. */
   loweredFrom?: number | null;
   loweredAt?: number;
+  /** When GitHub last answered a poll of this session, or opened it, by `Core.monotonic`. */
+  heardAt?: number;
 }
 
 /** What one host offering could still start, as its capacity step last found it. */
@@ -79,6 +87,7 @@ export interface OfferingRoom {
    * engine away). Null when available.
    */
   why: "out_of_contact" | "updating" | "held" | "testing" | "drained" | "not_ready" | null;
+  /** When it was found, by `Core.monotonic`. */
   at: number;
 }
 
@@ -243,7 +252,14 @@ export interface Core extends CoreDeps {
   activity: ActivityRuntime;
   /** The port for scale sets, and only with `SCALE_SETS` on; null otherwise, and then nothing of 011 asks GitHub anything. */
   scaleSetPort: ScaleSetPort | null;
+  /**
+   * Only with `SCALE_SETS` off: the same port, for nothing but taking away what scale sets left behind when they
+   * were switched off — a remembered session, a runner of a scale set that still holds a registration
+   * (`scale-set-off.ts`). Never used to create, listen, offer or start. Null with the switch on.
+   */
+  scaleSetWindDown: ScaleSetPort | null;
   scaleSets: ScaleSetRuntime;
+  monotonic: () => number;
 }
 
 export function createCore(deps: CoreDeps): Core {
@@ -298,7 +314,9 @@ export function createCore(deps: CoreDeps): Core {
     targets: createTargetsRuntime(),
     activity: freshActivity(),
     scaleSetPort: deps.config.scaleSets.enabled ? (deps.scaleSetPort ?? null) : null,
+    scaleSetWindDown: deps.config.scaleSets.enabled ? null : (deps.scaleSetPort ?? null),
     scaleSets: freshScaleSets(),
+    monotonic: deps.monotonic ?? (() => deps.clock.now()),
   };
 }
 

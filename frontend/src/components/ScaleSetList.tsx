@@ -127,7 +127,8 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
   const late = set.jobs.noRunner
   const offerLine = set.state === 'listening' ? set.offer.line : null
   const [max, setMax] = useState(set.accountLimit.max === null ? '' : String(set.accountLimit.max))
-  const attention = set.state === 'held' || set.state === 'taking_over' || set.state === 'no_host' || set.state === 'unreachable' || late.count > 0
+  const place = set.place
+  const attention = set.state === 'held' || set.state === 'taking_over' || set.state === 'no_host' || set.state === 'unreachable' || late.count > 0 || place.takenBack > 0 || set.removal !== null
   const totals = set.totals
   return (
     <details className="host-card" id={`scale-set-${set.id}`} open={attention || undefined}>
@@ -145,7 +146,7 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
         {/* While it listens, the state says how it stands to the free slots: on offer, waiting its turn, or a job assigned and waiting. */}
         <span><span className={`status ${offerLine ? OFFER_TONE[set.offer.state ?? ''] ?? 'status-muted' : TONE[set.state] ?? 'status-danger'}`} title={offerLine ? `Listening: ${OFFER_MEANS[set.offer.state ?? ''] ?? ''}` : undefined}>{offerLine ?? (set.state === 'no_host' ? noHostText(set) : LABEL[set.state])}</span></span>
         <span className={`host-attention ${attention ? 'host-attention-danger' : ''}`}>
-          {late.lastOffer > 0 ? 'job stuck' : late.count > 0 ? `${late.count} without a runner` : attention ? 'needs a look' : set.jobs.waiting > 0 ? `${set.jobs.waiting} waiting` : ''}
+          {late.lastOffer > 0 ? 'job stuck' : late.count > 0 ? `${late.count} without a runner` : attention ? 'needs a look' : place.waiting > 0 ? `${place.waiting} waiting for a place` : set.jobs.waiting > 0 ? `${set.jobs.waiting} waiting` : ''}
         </span>
       </summary>
       <div className="host-body">
@@ -155,6 +156,9 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
             {late.line}{set.jobs.waitingBecause ? ` Why no runner: ${waitingText(set)}.` : ''}
           </p>
         )}
+        {set.removal && <p className="message message-warning message-flush" role="alert">{set.removal.line}</p>}
+        {place.takenBackLine && <p className="message message-warning message-flush" role="alert">{place.takenBackLine}</p>}
+        {place.line && <p className="message message-flush" role="status">{place.line.charAt(0).toUpperCase() + place.line.slice(1)}. It is started first when a place of this kind frees, before any standing runner.</p>}
         <p className={attention && !late.line ? 'message message-warning message-flush' : undefined} role={attention && !late.line ? 'alert' : undefined}>
           {set.sentence}{set.action ? ` What to do: ${set.action}` : ''}
         </p>
@@ -180,10 +184,11 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
               <dt>Free slots</dt>
               <dd>
                 {set.offer.line.charAt(0).toUpperCase() + set.offer.line.slice(1)}. {OFFER_MEANS[set.offer.state ?? '']}
-                {set.offer.sharedWith > 0 ? ` A free slot is promised to one organization at a time: ${set.offer.sharedWith === 1 ? 'one other organization shares' : `${set.offer.sharedWith} other organizations share`} the slots of this kind.` : ''}
+                {set.offer.sharedWith > 0 ? ` ${set.offer.sharedWith === 1 ? 'One other organization shares' : `${set.offer.sharedWith} other organizations share`} the slots of this kind.` : ''}
               </dd>
             </div>
           )}
+          {set.sharing.note && <div><dt>How slots are shared</dt><dd>{set.sharing.note}</dd></div>}
           <div>
             <dt>Maximum for {set.account}</dt>
             <dd>

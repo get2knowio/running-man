@@ -62,6 +62,7 @@ import { placeOf, repoName } from "./lifecycle";
 import { placeKey, type ListedRunner, type Where } from "../github/client";
 import { engineHold, holdTextOf, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { checkOf, checkOffering, GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
+import { leftAtGitHubView } from "./scale-set-off";
 import { scaleSetsView } from "./scale-set-view";
 import { getScaleSet } from "../db/scale-sets";
 import { holdPhaseOf, holdSentenceOf, runView, updateHold, workerView } from "./update";
@@ -736,6 +737,8 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
   const targets = targetsView(core);
   const revocation = lastRevocation(core);
   const scaleSets = core.scaleSetPort ? scaleSetsView(core) : null;
+  // Off, with scale sets recorded: said at the top of the home page, since no other part of it shows them.
+  const scaleSetsLeft = core.scaleSetPort ? [] : leftAtGitHubView(core);
   return {
     operator,
     versions: { server: VERSION },
@@ -764,7 +767,7 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
     notServed: notServedView(core),
     ...(scaleSets ? { scaleSets } : {}),
     // The whole landscape, from the very hosts, runners and targets above: the header and the lists cannot disagree.
-    landscape: landscapeView(core, { hosts, runners, targets, cloud, lastRevocation: revocation, wanted: sum((c) => c.effective), ...(scaleSets ? { scaleSets } : {}) }),
+    landscape: landscapeView(core, { hosts, runners, targets, cloud, lastRevocation: revocation, wanted: sum((c) => c.effective), ...(scaleSets ? { scaleSets } : scaleSetsLeft.length > 0 ? { scaleSetsLeft } : {}) }),
   };
 }
 

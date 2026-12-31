@@ -3,7 +3,9 @@
  * Every request is built and every answer read by `shared/scale-set-wire.ts`; this file adds the
  * credential exchange, retries, time limits and the classes of failure.
  *
- * Nothing here is used by a running server yet: increment A is the spike (scripts/scale-set-spike.ts).
+ * Used by the running server when `SCALE_SETS` is on (`src/server.ts`), and by the spike script
+ * (scripts/scale-set-spike.ts). Every address GitHub answers with is checked before a token is sent to it
+ * (`serviceAddressRefusal`), and no request follows a redirect.
  *
  * Held in memory only, and never logged, returned in a failure or passed to `observe`: the
  * installation token, the registration token, the admin token, a session's queue token and address,
@@ -49,6 +51,7 @@ import {
   RETRY_MAX,
   retryAfterMs,
   retryDelayMs,
+  serviceAddressRefusal,
   shapeOfBody,
   userAgent,
   type AdminConnection,
@@ -74,8 +77,10 @@ export type ScaleSetPlace = Place & { installationId: number };
 /**
  * `conflict`: GitHub says the thing is taken (a second session, a runner's name). `unexpected`: an
  * answer this release cannot read, or a request GitHub calls malformed; nothing is assumed from it.
+ * `address_refused`: an answer named an address for the Actions service or a message queue that is not
+ * `https:` on a host of GitHub's (`serviceAddressRefusal`); no token was sent to it.
  */
-export type ScaleSetFailure = GitHubFailure | "conflict" | "unexpected";
+export type ScaleSetFailure = GitHubFailure | "conflict" | "unexpected" | "address_refused";
 
 export interface ScaleSetRefusal {
   ok: false;
@@ -187,6 +192,12 @@ export interface ScaleSetDeps {
   apiBase?: string;
   style?: WireStyle;
   subsystem?: string;
+  /**
+   * Replaces the check of an address GitHub answered with (`serviceAddressRefusal`): the reason it may not be used,
+   * or null. For a test against a stand-in on a local socket, and for nothing else: there is no setting, variable
+   * or flag that reaches this, so a running server always uses the reviewed list.
+   */
+  serviceAddressRefusal?: (address: string) => string | null;
   /** Method, path shape, status and request ids. Never a header's value or a body. */
   log?: (entry: ScaleSetLogEntry) => void;
   observe?: (observation: Observation) => void;
@@ -229,6 +240,9 @@ export function createScaleSetPort(deps: ScaleSetDeps): ScaleSetPort {
     apiBase = GITHUB_API,
     style = "go",
   } = deps;
+  const addressRefusal = deps.serviceAddressRefusal ?? ((address: string) => serviceAddressRefusal(address, apiBase));
+  /** The refusal for an address that may not be used. It carries the reason and nothing of the answer. */
+  const badAddress = (what: string, why: string): ScaleSetRefusal => ({ ok: false, failure: "address_refused", status: 0, detail: `${what}: ${why}. Nothing was sent to it.` });
   const agent = (scaleSetId = 0) => userAgent({ version: deps.version, scaleSetId, subsystem: deps.subsystem }, style);
 
   /** One admin connection per place, and at most one exchange under way for it. */
@@ -247,6 +261,9 @@ export function createScaleSetPort(deps: ScaleSetDeps): ScaleSetPort {
         headers: request.headers,
         ...(request.body === null ? {} : { body: request.body }),
         signal: options.signal ? AbortSignal.any([options.signal, limit]) : limit,
+        // Every request here carries a token. A redirect is never followed: it would carry the token to wherever
+        // the answer points. It ends the request, which is then "no answer".
+        redirect: "error",
         ...(options.fresh ? { keepalive: false } : {}),
       });
       answer = { status: response.status, headers: response.headers, text: await response.text() };
@@ -344,11 +361,15 @@ export function createScaleSetPort(deps: ScaleSetDeps): ScaleSetPort {
     // `client.go:1075-1078`: a new registration token is not always usable at once, so this request alone is tried again on 401 and 403.
     const answer = await sendWithRetry(() => adminConnectionRequest(wirePlace(place), registration.value.token, agent(), apiBase, style), "rest", [401, 403]);
     if (answer.status < 200 || answer.status > 299) return refusal(answer);
+    let conn: AdminConnection;
     try {
-      return ok(decodeAdminConnection(answer.text));
+      conn = decodeAdminConnection(answer.text);
     } catch {
       return unreadable(answer);
     }
+    // The address of the Actions service is an answer. The admin token is sent to it from here on, so it is looked at first.
+    const why = addressRefusal(conn.url);
+    return why === null ? ok(conn) : badAddress("The address GitHub gave for its Actions service was not used", why);
   }
 
   async function connection(place: ScaleSetPlace, fresh = false): Promise<ScaleSetResult<AdminConnection>> {
@@ -396,6 +417,8 @@ export function createScaleSetPort(deps: ScaleSetDeps): ScaleSetPort {
     if (isRefusal(answer)) return answer;
     const session = decoded(answer, 200, decodeSession);
     if (!session.ok) return session;
+    const why = addressRefusal(session.value.queue.url);
+    if (why !== null) return badAddress("The address GitHub gave for the session's messages was not used", why);
     entry.queue = session.value.queue;
     return null;
   }
@@ -407,7 +430,7 @@ export function createScaleSetPort(deps: ScaleSetDeps): ScaleSetPort {
     const first = await run(entry);
     if (isRefusal(first) || first.status !== 401) return first;
     const refused = await refresh(entry);
-    if (refused) return refused.failure === "gone" || refused.failure === "not_permitted" ? { ...refused, failure: "not_permitted" } : refused;
+    if (refused) return refused.failure === "gone" || refused.failure === "not_permitted" ? { ...refused, failure: "not_permitted" as const } : refused;
     return run(entry);
   }
 
@@ -462,6 +485,13 @@ export function createScaleSetPort(deps: ScaleSetDeps): ScaleSetPort {
       if (isRefusal(answer)) return answer;
       const session = decoded(answer, 200, decodeSession);
       if (!session.ok) return session;
+      const why = addressRefusal(session.value.queue.url);
+      if (why !== null) {
+        // The session exists at GitHub and would shut out the next one: it is closed, with the admin token, at the
+        // service's own address, which was checked. The queue token goes nowhere.
+        await admin(place, (conn) => deleteSessionRequest(conn, agent(scaleSetId), scaleSetId, session.value.sessionId));
+        return badAddress("The address GitHub gave for the session's messages was not used", why);
+      }
       const handle = Symbol("scale-set-session");
       sessions.set(handle, { place, scaleSetId, sessionId: session.value.sessionId, queue: session.value.queue });
       return ok({ sessionId: session.value.sessionId, scaleSetId, statistics: session.value.statistics, handle });

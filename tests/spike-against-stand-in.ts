@@ -20,4 +20,7 @@ const toStandIn = (url: string, init?: RequestInit): Promise<Response> => {
   return fetch(`${standIn}${asked.pathname}${asked.search}`, init);
 };
 
-process.exit(await main(process.argv.slice(2), process.env, { fetch: toStandIn, target: "a local stand-in" }));
+/** The stand-in names its own local address for the Actions service: only that one is taken in place of GitHub's hosts. */
+const onlyStandIn = (address: string): string | null => (address.startsWith(`${standIn}/`) ? null : "it is not the stand-in's");
+
+process.exit(await main(process.argv.slice(2), process.env, { fetch: toStandIn, serviceAddressRefusal: onlyStandIn, target: "a local stand-in" }));

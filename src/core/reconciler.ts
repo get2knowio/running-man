@@ -22,6 +22,7 @@ import { noteRunnerAvailable } from "./backoff";
 import { runCapacityStep, type Listing } from "./capacity";
 import { runScaleSetStep } from "./scale-set-plan";
 import { jobOfRunner, ofScaleSet, removeScaleSetRegistration, scaleSetRunnerExists } from "./scale-set-runners";
+import { windDownScaleSets } from "./scale-set-off";
 import { scaleSetsActive } from "./scale-sets";
 import { stepUpdates } from "./update";
 import type { Core } from "./context";
@@ -518,6 +519,13 @@ export function createReconciler(core: Core) {
     if (scaleSetsActive(core)) {
       try {
         await runScaleSetStep(core);
+      } catch (error) {
+        core.log.error("scale_set_step_failed", { error: errorMessage(error) });
+      }
+    } else if (core.scaleSetWindDown) {
+      // Switched off with scale sets recorded: what they left held is taken away, and then nothing more is asked.
+      try {
+        await windDownScaleSets(core);
       } catch (error) {
         core.log.error("scale_set_step_failed", { error: errorMessage(error) });
       }

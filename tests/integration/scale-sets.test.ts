@@ -318,8 +318,8 @@ describe("the name (SIMULATED)", () => {
     expect(created.runsOn).toBe(NAME);
   });
 
-  test("two organizations get the same name and two records, each found by its organization and GitHub's own id", async () => {
-    const s = await withScaleSet();
+  for (const offer of ["all", "one_at_a_time"] as const) test(`two organizations get the same name and two records, each found by its organization and GitHub's own id (SCALE_SET_OFFER=${offer})`, async () => {
+    const s = await withScaleSet({ env: { SCALE_SET_OFFER: offer } });
     // A second organization, served through its own App installation and runner group.
     const boltApp = s.h.credentials.addApp("45", "running-man-bolt", (await import("../support")).TEST_PRIVATE_KEY, { public: false, owner: "bolt" });
     const permissions = { administration: "write", actions: "read", metadata: "read", actions_variables: "write", organization_self_hosted_runners: "write" };
@@ -330,10 +330,11 @@ describe("the name (SIMULATED)", () => {
     const bolt = targetOf(s.h, "bolt");
     // One standing runner for it too, so that a slot stays free.
     expect((await s.h.operator("PUT", `/api/targets/${bolt.id}`, { max: 1 })).status).toBe(200);
-    // Its standing runner is due a slot that is on offer to acme's scale set at GitHub: the lower number goes out
-    // first, and the runner is started on the pass after (slice B2).
+    // Its standing runner is due a slot that is on offer to acme's scale set at GitHub. By default (`all`) no place
+    // is held for a number: the runner is started at once, and the lower number follows. Under `one_at_a_time` the
+    // lower number goes out first, and the runner is started on the pass after (slice B2).
     await turn(s);
-    expect(standing(s.h)).toEqual({ acme: 1, octo: 1 });
+    expect(standing(s.h)).toEqual(offer === "one_at_a_time" ? { acme: 1, octo: 1 } : { acme: 1, bolt: 1, octo: 1 });
     for (let i = 0; i < 2; i++) {
       s.h.clock.advance(5_000);
       await turn(s);

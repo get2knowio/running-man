@@ -15,6 +15,11 @@ export interface SharingOptions extends Options {
   organizations: number;
   /** Slots left free once every target has its one standing runner. */
   free: number;
+  /**
+   * The rule of offering. Left out: `one_at_a_time`, the stricter option (not the default since 2026-12-31), which
+   * is what the suites written for the promise are about. The suites of the default name `all`.
+   */
+  offer?: "all" | "one_at_a_time";
 }
 
 export interface Org {
@@ -31,7 +36,7 @@ export interface Org {
  */
 export async function sharing(options: SharingOptions) {
   const standing = options.organizations + 1;
-  const s = await withScaleSet({ ...options, maximum: standing + options.free });
+  const s = await withScaleSet({ ...options, maximum: standing + options.free, env: { SCALE_SET_OFFER: options.offer ?? "one_at_a_time", ...options.env } });
   const orgs: Org[] = [{ account: "acme", repository: "acme/api", targetId: s.acme.id, installationId: s.acme.installationId, set: () => listScaleSets(s.h.db).find((set) => set.targetId === s.acme.id)! }];
   for (const [index, account] of OTHERS.slice(0, options.organizations - 1).entries()) {
     const installationId = 50 + index * 10;

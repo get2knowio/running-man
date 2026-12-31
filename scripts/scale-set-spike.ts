@@ -1387,6 +1387,8 @@ export function fileSideFile(privateDir: string): SideFile {
 export interface MainOverrides {
   /** In place of the real `fetch`: a test sends everything to a stand-in. */
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+  /** Only for a run against a local stand-in (tests/spike-against-stand-in.ts): replaces the check of the addresses GitHub answers with. No argument or variable of the script reaches it. */
+  serviceAddressRefusal?: (address: string) => string | null;
   /** What the report says it was made against. */
   target?: string;
   input?: NodeJS.ReadableStream;
@@ -1449,7 +1451,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
     db = opened.db;
     const version = (JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as { version: string }).version;
     const observations: Observation[] = [];
-    const shared = { credentials: opened.credentials, version, fetch: fetchImpl, subsystem: "spike", observe: (observation: Observation) => void observations.push(observation) };
+    const shared = { credentials: opened.credentials, version, fetch: fetchImpl, ...(overrides.serviceAddressRefusal ? { serviceAddressRefusal: overrides.serviceAddressRefusal } : {}), subsystem: "spike", observe: (observation: Observation) => void observations.push(observation) };
     const port = createScaleSetPort(shared);
     const plainPort = createScaleSetPort({ ...shared, style: "plain" });
     const rest = createOctokitGitHub(opened.credentials, { fetch: fetchImpl as typeof fetch });

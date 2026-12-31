@@ -2,13 +2,14 @@
 import type { ScaleSetView } from "../../shared/snapshot";
 import { githubPage } from "../../shared/github-url";
 import { getRunner } from "../db/runners";
-import { ACCOUNT_MAX_LIMIT, accountLiveRunners, accountMaximum, appendScaleSetEvent, getScaleSet, jobCounts, setAccountMaximum, jobIdsOf, listScaleSetJobs, listScaleSets, type ScaleSet, type ScaleSetJobState } from "../db/scale-sets";
+import { liveRunners, takenBackSince, ACCOUNT_MAX_LIMIT, accountLiveRunners, accountMaximum, appendScaleSetEvent, getScaleSet, jobCounts, setAccountMaximum, jobIdsOf, listScaleSetJobs, listScaleSets, type ScaleSet, type ScaleSetJobState } from "../db/scale-sets";
 import { getTarget } from "../db/targets";
 import { AppError, type Core } from "./context";
+import { assignedNow } from "./scale-set-runners";
 import { noHostBecause, portOf, scaleSetStatus } from "./scale-sets";
 
 const RECREATABLE = ["name_in_use", "scale_set_gone", "scale_set_changed"];
-const CLEARABLE = ["group_identity", "outside_job", "not_understood", "removal_refused"];
+const CLEARABLE = ["group_identity", "outside_job", "not_understood", "removal_refused", "address_refused"];
 
 /**
  * What is said of jobs that sit assigned with no runner. Counted from the job records; where the server has none
@@ -64,6 +65,45 @@ export function offerOf(core: Core, set: ScaleSet): ScaleSetView["offer"] {
   return { state, sharedWith, line, givingWay };
 }
 
+const SHARING_NOTE: Record<ScaleSetView["sharing"]["rule"], string> = {
+  all: "Free places of this kind are offered to every organization at once. When the places are full, two organizations can each be given a job for the same place: one runs, the other waits here as assigned and is started first when a place frees. If none frees for about 5 minutes, GitHub takes that job back and queues it again.",
+  one_at_a_time: "SCALE_SET_OFFER=one_at_a_time: a free place is promised to one organization at a time, in turns, so a job can wait for its organization's turn. Stricter and slower than the default, with known gaps: see docs/scale-sets.md.",
+  turns: "SCALE_SET_OFFER=turns: free places go round the organizations in turns. An alternative that is tested and not the default.",
+  all_then_turns: "SCALE_SET_OFFER=all_then_turns: free places are offered to every organization, then in turns once they are contested. An alternative that is tested and not the default.",
+};
+
+const waitedText = (ms: number): string => (ms >= 60_000 ? `${Math.floor(ms / 60_000)} min` : `${Math.max(0, Math.round(ms / 1000))} s`);
+
+/** Jobs given to the scale set that wait for a place, and those GitHub took back while they waited. */
+export function placeOf(core: Core, set: ScaleSet, counts = jobCounts(core.db, set.id)): ScaleSetView["place"] {
+  const assigned = assignedNow(core, set.id);
+  const waiting = assigned === null ? 0 : Math.max(0, assigned - liveRunners(core.db, set.id));
+  const since = waiting > 0 ? set.owedSince : null;
+  const line = waiting === 0 ? null : `${waiting === 1 ? "1 job" : `${waiting} jobs`} assigned and waiting for a place${since === null ? "" : ` · oldest ${waitedText(core.clock.now() - since)}`}`;
+  // Given again since: counted on the job. Not given again yet: the row says `taken_back` (a run cancelled while
+  // its job waited looks the same until then, and is closed as gone after a while).
+  const takenBack = counts.takenBack + takenBackSince(core.db, set.id, 0);
+  const takenBackLine = takenBack === 0 ? null : `Waited for a place; GitHub took it back ${takenBack === 1 ? "once" : `${takenBack} times`}. GitHub queues such a job and gives it again, three times in all as reported from a live run. (A run cancelled while its job waited looks the same until the job is given again.)`;
+  return { waiting, since, line, takenBack, takenBackLine };
+}
+
+/** A removal that has not ended in ten minutes, with what is known to hold it. */
+export function removalOf(core: Core, set: ScaleSet): ScaleSetView["removal"] {
+  const since = set.removeRequestedAt;
+  if (since === null || set.removedAt !== null || core.clock.now() - since < REMOVAL_LATE_MS) return null;
+  const live = liveRunners(core.db, set.id);
+  const why =
+    live > 0
+      ? `${live === 1 ? "a runner of it has" : `${live} runners of it have`} not ended`
+      : set.lastErrorCode !== null
+        ? `GitHub has not let it be removed (${set.lastErrorCode.replace(/_/g, " ")})`
+        : "GitHub has not confirmed that it is gone";
+  return { since, line: `Being removed for ${waitedText(core.clock.now() - since)}: ${why}. It is asked again by itself; nothing of its organization's runner group is deleted before it is gone.` };
+}
+
+/** After this long a removal that has not ended needs a look. */
+export const REMOVAL_LATE_MS = 600_000;
+
 export function scaleSetView(core: Core, set: ScaleSet): ScaleSetView {
   const target = getTarget(core.db, set.targetId);
   const status = scaleSetStatus(core, set);
@@ -98,6 +138,9 @@ export function scaleSetView(core: Core, set: ScaleSet): ScaleSetView {
     },
     capacity: { reported: set.capacityReported, offered: core.scaleSets.offered.get(set.id) ?? 0 },
     offer: status.serving ? offerOf(core, set) : { state: null, sharedWith: 0, line: null, givingWay: false },
+    sharing: { rule: core.config.scaleSets.offer, note: core.config.scaleSets.offer !== "all" || (core.scaleSets.sharedWith.get(set.id) ?? 0) > 0 ? SHARING_NOTE[core.config.scaleSets.offer] : null },
+    place: status.serving || status.state === "no_host" || status.state === "paused" ? placeOf(core, set, counts) : { waiting: 0, since: null, line: null, takenBack: 0, takenBackLine: null },
+    removal: removalOf(core, set),
     accountLimit: { id: target?.installationId ?? 0, max: target ? accountMaximum(core.db, target.installationId) : null, live: target ? accountLiveRunners(core.db, target.installationId) : 0 },
     runners: { starting: of("requested", "verifying", "starting"), idle: of("waiting"), busy: of("busy") },
     canRecreate: set.removeRequestedAt === null && set.holdCode !== null && RECREATABLE.includes(set.holdCode),

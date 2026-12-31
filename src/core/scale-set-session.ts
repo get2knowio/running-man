@@ -38,6 +38,7 @@ import type { ScaleSetRefusal } from "../github/scale-sets";
 import type { Core, ScaleSetHeld } from "./context";
 import { errorMessage } from "./log";
 import { guardsPass } from "./scale-set-guards";
+import { freeNow } from "./scale-set-room";
 import { holdScaleSet, placeOfScaleSet, scaleSetStatus, sessionOwner, settleRemoval } from "./scale-sets";
 
 /** How long before a session answered `conflict` is asked for again. */
@@ -48,6 +49,16 @@ export const BACKOFF_FIRST_MS = 1_000;
 export const BACKOFF_MAX_MS = 60_000;
 /** A capacity is not sent more often than this by ending a poll. */
 export const RENEW_AT_MOST_EVERY_MS = 1_000;
+/**
+ * The floor between polls. GitHub holds a poll that has nothing to say for about 50 seconds; an empty answer that
+ * comes sooner than this is followed by a wait, so that a service (or a proxy in front of it) that answers at once
+ * is asked a bounded number of times and this process does nothing else but ask. The wait doubles while empty
+ * answers keep coming quickly, up to the longest, and starts again at the floor once a message has come.
+ */
+export const POLL_FLOOR_MS = 1_000;
+export const POLL_QUICK_MAX_MS = 30_000;
+export const quickPollWaitMs = (quick: number): number => Math.min(POLL_QUICK_MAX_MS, POLL_FLOOR_MS * 2 ** Math.max(0, Math.min(quick - 1, 10)));
+
 /** GitHub ends a job that has waited this long; a row taken back or announced that long ago waits for nothing. */
 export const JOB_WAIT_LIMIT_MS = 24 * 60 * 60_000;
 
@@ -82,6 +93,19 @@ export function capacityToReport(core: Core, set: ScaleSet): number {
 }
 
 /**
+ * The number that goes out with a poll: what the plan gave, looked at again at the moment it is sent. The plan is a
+ * few seconds old by then, and a place it counted may have been taken since — by a standing runner, by another
+ * scale set's start, or because its host was drained, held or is being updated. So no more is said to be free than
+ * is free at this instant (`roomNow`, read from the database with nothing awaited), and never less than what lives.
+ */
+export function capacityToSend(core: Core, set: ScaleSet): number {
+  const live = liveRunners(core.db, set.id);
+  const planned = capacityToReport(core, set);
+  if (planned <= live) return planned;
+  return live + Math.min(planned - live, freeNow(core, set.offering, { fresh: false }));
+}
+
+/**
  * Ends the poll a scale set is holding when the capacity to report is no longer the one that poll carries, so that
  * the new number reaches GitHub at once. What the ended poll would have brought is delivered again.
  */
@@ -90,8 +114,8 @@ export function renewPoll(core: Core, setId: string): boolean {
   const held = core.scaleSets.held.get(setId);
   const set = getScaleSet(core.db, setId);
   if (!held || !set || held.poll === null || held.pollCapacity === null) return false;
-  const now = core.clock.now();
-  if (capacityToReport(core, set) === held.pollCapacity || now - held.renewedAt < RENEW_AT_MOST_EVERY_MS) return false;
+  const now = core.monotonic();
+  if (capacityToSend(core, set) === held.pollCapacity || now - held.renewedAt < RENEW_AT_MOST_EVERY_MS) return false;
   held.renewing = true;
   held.renewedAt = now;
   held.poll.abort(new Error("capacity changed"));
@@ -260,6 +284,8 @@ function fail(core: Core, set: ScaleSet, held: ScaleSetHeld, refusal: ScaleSetRe
   core.log.warn("scale_set_call_failed", { scaleSetId: set.id, call, failure: refusal.failure, failures: held.failures });
   // An answer this release cannot read holds this scale set, and no other (FR-041).
   if (refusal.failure === "unexpected") holdScaleSet(core, set, "not_understood", `An answer to ${call} could not be read.`);
+  // An address that is not GitHub's (S6): said on the row, with the reason; the token went nowhere.
+  if (refusal.failure === "address_refused") holdScaleSet(core, set, "address_refused", "detail" in refusal && refusal.detail ? refusal.detail : null);
   if (held.session !== null && (held.failures >= FAILURES_BEFORE_REOPEN || refusal.failure === "gone" || refusal.failure === "not_permitted")) dropSession(core, set, held, refusal.failure);
   return "failed";
 }
@@ -347,6 +373,7 @@ async function open(core: Core, set: ScaleSet, held: ScaleSetHeld): Promise<Step
   held.since = now;
   held.failures = 0;
   held.lastMessageId = 0;
+  held.heardAt = core.monotonic();
   // A time with nobody listening is written down: what GitHub does with jobs queued meanwhile has not been measured.
   const gap = before.sessionLostAt === null ? null : now - before.sessionLostAt;
   updateScaleSet(core.db, set.id, {
@@ -418,14 +445,14 @@ async function turn(core: Core, set: ScaleSet, held: ScaleSetHeld): Promise<Step
 
   const session = held.session!;
   const current = getScaleSet(core.db, set.id)!;
-  const capacity = capacityToReport(core, current);
+  const capacity = capacityToSend(core, current);
   if (current.capacityReported !== capacity) {
     const lowered = current.capacityReported !== null && capacity < current.capacityReported;
     // A lower number: what it replaces counts as standing a moment longer (`standingCapacity`), and the pool is
     // planned again, because a slot this scale set no longer has on offer may now be another's.
     if (lowered) {
-      held.loweredFrom = Math.max(current.capacityReported!, held.loweredFrom != null && held.loweredAt !== undefined && core.clock.now() - held.loweredAt < OFFER_HANDOVER_MS ? held.loweredFrom : 0);
-      held.loweredAt = core.clock.now();
+      held.loweredFrom = Math.max(current.capacityReported!, held.loweredFrom != null && held.loweredAt !== undefined && core.monotonic() - held.loweredAt < OFFER_HANDOVER_MS ? held.loweredFrom : 0);
+      held.loweredAt = core.monotonic();
     }
     updateScaleSet(core.db, set.id, { capacityReported: capacity, capacityReportedAt: core.clock.now() });
     core.bus.publish();
@@ -450,6 +477,7 @@ async function turn(core: Core, set: ScaleSet, held: ScaleSetHeld): Promise<Step
   }
   if (!answer.ok) return fail(core, current, held, answer, "next message");
   held.failures = 0;
+  held.heardAt = core.monotonic();
   updateScaleSet(core.db, set.id, { lastHeardAt: core.clock.now(), ...(current.failures !== 0 || current.lastErrorCode !== null ? { failures: 0, lastErrorCode: null, nextAttemptAt: null } : {}) });
   const message = answer.value;
   let outcome: StepOutcome = "polled";
@@ -511,14 +539,29 @@ export function createScaleSetService(core: Core, deps: ScaleSetServiceDeps = {}
   let timer: ReturnType<typeof setInterval> | null = null;
 
   async function loop(setId: string, signal: AbortSignal): Promise<void> {
+    /** Empty answers in a row that came sooner than the floor. */
+    let quick = 0;
     while (!signal.aborted) {
+      const began = core.monotonic();
       const outcome = await stepScaleSet(core, setId);
       if (outcome === "stopped") return;
       if (outcome === "waiting" || outcome === "failed") {
         const until = core.scaleSets.held.get(setId)?.nextAttemptAt ?? 0;
         // Jitter, so that several loops that failed together do not ask together.
         await sleep(Math.max(250, until - core.clock.now()) * (1 + random() * 0.2), signal);
+        continue;
       }
+      if (outcome === "message") quick = 0;
+      const took = core.monotonic() - began;
+      // Nothing came, and sooner than a held poll could: wait before asking again, longer each time it repeats.
+      // A turn that brought a message, or ended its poll to send another number, never waits longer than the floor.
+      if (took >= POLL_FLOOR_MS) {
+        if (outcome === "polled") quick = 0;
+        continue;
+      }
+      if (outcome === "polled") quick++;
+      const wait = outcome === "polled" ? quickPollWaitMs(quick) * (1 + random() * 0.2) : POLL_FLOOR_MS - took;
+      await sleep(wait, signal);
     }
   }
 

@@ -141,6 +141,14 @@ describe("offers", () => {
     expect(idle.offeredTo).toEqual({ a: 1, b: 1 });
   });
 
+  test('"all": the number for a set never passes its account\'s maximum, however many slots are free', () => {
+    // Account 1 may hold 2 and holds 1 (a's own runner); three slots are free and every set is told of all of them.
+    const sets = [set("a", 1, { order: 1, assigned: 1, live: 1 }), set("b", 2, { order: 2 })];
+    const plan = planScaleSets(input({ hosts: [host("h1", 3, 1)], sets, accounts: [account(1, 1, 2), account(2)], offer: "all" }));
+    expect(plan.offeredTo).toEqual({ a: 3, b: 3 });
+    expect(plan.capacity).toEqual({ a: 2, b: 3 });
+  });
+
   test("a set owed a runner it cannot get is offered nothing, and is started for before anything is offered", () => {
     const sets = [set("a", 1, { order: 1, assigned: 2, live: 1, owedSince: 5 }), set("b", 2, { order: 2 })];
     const none = planScaleSets(input({ hosts: [host("h1", 0, 1)], sets, accounts: [account(1, 1), account(2)], offer: "all" }));

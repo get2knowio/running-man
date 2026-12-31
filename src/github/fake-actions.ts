@@ -64,6 +64,8 @@ export interface FakeSession {
   queueToken: string;
   /** When a poll or refresh last used it. */
   seenAt: number;
+  /** The last message acknowledged in this session (`redeliverAcknowledged`). */
+  acknowledged?: { id: number; jobs: Array<Record<string, unknown>> };
 }
 
 /** `waiting`: routed to a scale set that has not been told of it (the direct flow, before it is assigned). */
@@ -258,8 +260,56 @@ export class FakeActionsService {
   requireGoShapes = false;
   /** Headers added to every Actions service answer. */
   serviceHeaders: Record<string, string> = { ActivityId: "fake-activity", "X-GitHub-Request-Id": "FAKE:REQ" };
-  /** Answers given instead of the real one, first match first, each used once. `hang`: never answer. */
-  inject: Array<{ when: (request: Request, url: URL) => boolean; respond: Response | "hang" | (() => Response) }> = [];
+  /**
+   * Whether closing a session leaves the capacity last reported standing (STRICTER than before, ASSUMED, the
+   * default): nothing is assigned while nobody listens, and the number counts again from the moment a session is
+   * opened until a poll of it says another. False: closing clears it, and a new session has none until its first poll.
+   * NOT MEASURED either way.
+   */
+  capacityOutlivesSession = true;
+  /**
+   * When a number lower than the one standing begins to count (STRICTER than before, ASSUMED, the default
+   * `answered`): only when the poll that carried it is answered — so not while that poll is held, and never if it
+   * was ended first or did not arrive. A higher number counts on arrival (REPORTED: "assigned at once with capacity
+   * 1"). `arrival`: a lower number counts on arrival too. NOT MEASURED.
+   */
+  lowerCapacityCounts: "answered" | "arrival" = "answered";
+  /**
+   * Whether a message that was acknowledged is sent again to a listener whose poll does not name it as the last one
+   * read (STRICTER than before, the default): `README.md:105-112` gives the first message after `lastMessageId`, and
+   * says nothing of an acknowledgement making that unnecessary. A new session is not sent what an earlier one acknowledged.
+   */
+  redeliverAcknowledged = true;
+  /** How often a message was delivered after it had been acknowledged in the same session. A correct listener: 0. */
+  redelivered = 0;
+  /**
+   * Answers given instead of the real one, first match first. Each is used once, or `times` times (Infinity: until
+   * taken out). `hang`: never answer.
+   */
+  inject: Array<{ when: (request: Request, url: URL) => boolean; respond: Response | "hang" | (() => Response); times?: number }> = [];
+
+  /** GitHub limits requests that match, `times` times (for ever unless said), each answered 429 with `Retry-After`. Returns how to end it. */
+  rateLimit(when: (request: Request, url: URL) => boolean, retryAfterSeconds: number | null, times = Infinity): () => void {
+    const entry = { when, respond: () => new Response("{}", { status: 429, headers: retryAfterSeconds === null ? {} : { "Retry-After": String(retryAfterSeconds) } }), times };
+    this.inject.push(entry);
+    return () => void (this.inject = this.inject.filter((other) => other !== entry));
+  }
+
+  /**
+   * Empty polls are held open, as GitHub holds them, until `release()` (the hold running out), a message, or the
+   * listener ending them: a test decides when, and no time passes by itself. `held()`: how many are open now.
+   */
+  holdPolls(): { release: () => void; held: () => number; restore: () => void } {
+    const before = this.wait;
+    const gates = new Set<() => void>();
+    this.wait = (_ms, signal) =>
+      new Promise<void>((resolve) => {
+        const open = () => (gates.delete(open), resolve());
+        gates.add(open);
+        signal?.addEventListener("abort", open, { once: true });
+      });
+    return { release: () => void [...gates].forEach((open) => open()), held: () => this.waiters.size, restore: () => void (this.wait = before) };
+  }
 
   // ── State ───────────────────────────────────────────────────────────────────
   scaleSets = new Map<number, FakeScaleSet>();
@@ -607,7 +657,10 @@ export class FakeActionsService {
   private async answer(request: Request, url: URL, actions: boolean): Promise<Response> {
     const injected = this.inject.findIndex((entry) => entry.when(request, url));
     if (injected >= 0) {
-      const { respond } = this.inject.splice(injected, 1)[0]!;
+      const entry = this.inject[injected]!;
+      entry.times = (entry.times ?? 1) - 1;
+      if (entry.times <= 0) this.inject.splice(injected, 1);
+      const { respond } = entry;
       if (respond === "hang") return new Promise<Response>((_, reject) => request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true }));
       return typeof respond === "function" ? respond() : respond;
     }
@@ -933,8 +986,8 @@ export class FakeActionsService {
       }
       if (request.method === "DELETE") {
         this.sessions.delete(session.id);
-        // Nobody listens: no capacity is on offer until a poll reports one again.
-        set.capacity = null;
+        // Nobody listens, so nothing is assigned. Whether the number last reported is forgotten is `capacityOutlivesSession`.
+        if (!this.capacityOutlivesSession) set.capacity = null;
         return new Response(null, { status: 204 });
       }
     }
@@ -995,6 +1048,9 @@ export class FakeActionsService {
     if (messageId !== undefined) {
       if (request.method !== "DELETE") this.violation("a message is acknowledged with DELETE");
       if (request.headers.get("Content-Type") !== "application/json") this.violation("an acknowledgement carries Content-Type application/json");
+      // The last message this session acknowledged is remembered: a poll that does not name it as read is sent it again.
+      const acknowledged = set.queue.find((message) => message.id === Number(messageId));
+      if (acknowledged) session.acknowledged = acknowledged;
       set.queue = set.queue.filter((message) => message.id !== Number(messageId));
       return new Response(null, { status: 204 });
     }
@@ -1005,26 +1061,33 @@ export class FakeActionsService {
     const last = url.searchParams.get("lastMessageId");
     if (last !== null && !/^[1-9]\d*$/.test(last)) this.violation("lastMessageId is sent only above 0");
     const reported = Number(capacity);
-    if (this.capacityRaiseDelayMs > 0 && reported > (set.capacity ?? 0)) {
-      set.capacityBefore = this.effectiveCapacity(set);
-      set.capacityActsAt = this.now() + this.capacityRaiseDelayMs;
-    }
-    set.capacity = reported;
-    if (this.capacityLoweredUnderAssigned === "taken_back") {
-      // The other play of what nobody has measured: a number below the jobs assigned takes the newest of them back at once.
-      const mine = [...this.jobs.values()].filter((job) => job.scaleSetId === set.id);
-      let over = mine.filter((job) => job.state === "assigned" || job.state === "running").length - reported;
-      for (const job of mine.filter((candidate) => candidate.state === "assigned" && candidate.direct).reverse()) {
-        if (over <= 0) break;
-        this.takeBack(set, job);
-        over--;
+    // A lower number counts only once this poll is answered (`lowerCapacityCounts`); until then the higher one stands.
+    const later = this.lowerCapacityCounts === "answered" && reported < (set.capacity ?? 0);
+    const apply = () => {
+      if (this.capacityRaiseDelayMs > 0 && reported > (set.capacity ?? 0)) {
+        set.capacityBefore = this.effectiveCapacity(set);
+        set.capacityActsAt = this.now() + this.capacityRaiseDelayMs;
       }
-    }
+      set.capacity = reported;
+      if (this.capacityLoweredUnderAssigned === "taken_back") {
+        // The other play of what nobody has measured: a number below the jobs assigned takes the newest of them back at once.
+        const mine = [...this.jobs.values()].filter((job) => job.scaleSetId === set.id);
+        let over = mine.filter((job) => job.state === "assigned" || job.state === "running").length - reported;
+        for (const job of mine.filter((candidate) => candidate.state === "assigned" && candidate.direct).reverse()) {
+          if (over <= 0) break;
+          this.takeBack(set, job);
+          over--;
+        }
+      }
+    };
+    if (!later) apply();
 
     const next = () => {
       this.tick(set);
       // `README.md:105-112`: without a last id the first message not yet acknowledged; with one, the first after it.
-      return set.queue.find((message) => last === null || message.id > Number(last));
+      // Stricter (`redeliverAcknowledged`): an acknowledgement alone does not move a listener on.
+      const again = this.redeliverAcknowledged && session.acknowledged && (last === null || Number(last) < session.acknowledged.id) ? session.acknowledged : undefined;
+      return again ?? set.queue.find((message) => last === null || message.id > Number(last));
     };
     let message = next();
     if (!message) {
@@ -1032,7 +1095,10 @@ export class FakeActionsService {
       session.seenAt = this.now();
       message = next();
     }
+    // Answered: from here the lower number is the one that counts.
+    if (later) apply();
     if (!message) return new Response(null, { status: 202 });
+    if (message === session.acknowledged) this.redelivered++;
     return this.text(200, { messageId: message.id, messageType: "RunnerScaleSetJobMessages", body: JSON.stringify(message.jobs), statistics: this.statistics(set.id) });
   }
 

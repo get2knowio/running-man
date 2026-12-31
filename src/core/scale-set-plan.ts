@@ -7,23 +7,23 @@
  * already answers for. The count is read again at the claim. Nothing here asks GitHub anything except to remove
  * the registration of a runner no job is left for.
  */
-import { planScaleSets, type PlanHost, type PlanSet } from "../../shared/scale-plan";
-import { getActiveHost, type Host } from "../db/hosts";
-import { getRunner, listSlotRunners, type Runner } from "../db/runners";
+import { planScaleSets, type PlanSet } from "../../shared/scale-plan";
+import { getActiveHost } from "../db/hosts";
+import { getRunner, type Runner } from "../db/runners";
 import { accountLiveRunners, accountMaximum, appendScaleSetEvent, getScaleSet, LAST_ASSIGNMENT, lastTakenBackAt, listScaleSets, liveRunners, noticeNoRunner, updateScaleSet, type ScaleSet } from "../db/scale-sets";
 import { getTarget } from "../db/targets";
 import { retire } from "./capacity";
 import type { Core } from "./context";
-import { isLaunchable, makesRoomForTest, offeringState } from "./offerings";
-import { launchGate } from "./reconcile";
+import { offeringState } from "./offerings";
+import { mayStartNow, roomNow } from "./scale-set-room";
 import { assignedNow } from "./scale-set-runners";
 import { standingCapacity } from "./scale-set-promise";
 import { renewPoll } from "./scale-set-session";
 import { scaleSetStatus } from "./scale-sets";
 import { launchRunner } from "./start";
 
-/** What a capacity step found is used for this long; an older finding says nothing. */
-export const ROOM_FRESH_MS = 30_000;
+export { mayStartNow, ROOM_FRESH_MS } from "./scale-set-room";
+
 /** A host whose launch for a scale set was not claimed is passed over for this long, while another host has room. */
 export const AVOID_HOST_MS = 10 * 60_000;
 /** A launch for a scale set that ended without a registration delays the next one: 5 s, 10 s … 5 min. */
@@ -72,39 +72,6 @@ function unclaimedHosts(core: Core, kind: string, now: number): Set<string> {
 }
 
 /**
- * Whether a runner of the kind may be started on the host at this instant, by everything the capacity step itself
- * holds a start to: the operator's desired state, a hold on the offering, a macOS host making room for a test
- * guest, and the launch gate — which closes for an update of the host's worker (009 increment B: draining, and
- * while it restarts) and for a kind held by its own measurements (013, 005).
- */
-export function mayStartNow(core: Core, host: Host, kind: string): boolean {
-  const state = offeringState(core.db, host.id, kind);
-  if (!state || !isLaunchable(state) || makesRoomForTest(state)) return false;
-  const { capacity } = state;
-  if (!capacity.enabled || capacity.drainRequestedAt !== null || capacity.holdKind !== null) return false;
-  return launchGate(core, host, kind) === null;
-}
-
-/** The free slots of one host offering now: what its capacity step found, less what has been taken since. */
-function roomNow(core: Core, kind: string, now: number): PlanHost[] {
-  const hosts: PlanHost[] = [];
-  let order = 0;
-  for (const room of core.scaleSets.room.values()) {
-    if (room.offering !== kind) continue;
-    order++;
-    const host = getActiveHost(core.db, room.hostId);
-    if (!host || !room.available || now - room.at > ROOM_FRESH_MS) continue;
-    // What the capacity step found may be a few seconds old, and a place is promised to GitHub on it. Read again
-    // here, from the database and with nothing awaited: a host that has since been drained for an update of its
-    // worker, or drained, stopped or held by anybody, offers no place from this moment, not from its next step.
-    if (!mayStartNow(core, host, kind)) continue;
-    const taken = Math.max(0, listSlotRunners(core.db, room.hostId, kind).length - room.occupied);
-    hosts.push({ hostId: room.hostId, order, free: Math.max(0, room.free - taken), busy: room.busy });
-  }
-  return hosts;
-}
-
-/**
  * A job that sits assigned with no runner started is not a normal state: GitHub takes it back after about 300
  * seconds, assigns it again, and after the third assignment leaves it — while its run shows "queued" at GitHub
  * (reported 2026-12-30). Each assignment that has waited longer than the setting is written down once, and logged.
@@ -133,7 +100,7 @@ export async function runScaleSetStep(core: Core): Promise<void> {
 
   for (const [kind, ofKind] of byKind) {
     // Everything below, up to the launches, reads the database and awaits nothing.
-    const hosts = roomNow(core, kind, now);
+    const hosts = roomNow(core, kind);
     const avoid = unclaimedHosts(core, kind, now);
     const elsewhere = hosts.filter((host) => !avoid.has(host.hostId) && host.free > 0);
     const usable = elsewhere.length > 0 ? hosts.filter((host) => !avoid.has(host.hostId)) : hosts;
@@ -224,11 +191,16 @@ export async function runScaleSetStep(core: Core): Promise<void> {
  * ones beyond that count are withdrawn through the scale-set interface. 0 switches this off.
  */
 async function withdrawUnneeded(core: Core, setId: string): Promise<void> {
-  const after = core.config.scaleSets.idleWithdrawMs;
   const since = excessSince.get(core.scaleSets) ?? new Map<string, number>();
   excessSince.set(core.scaleSets, since);
   const set = getScaleSet(core.db, setId);
-  const assigned = assignedNow(core, setId);
+  // A scale set that does not listen any more (being removed, its organization back on registration only) gets no
+  // job from GitHub: nothing is assigned to it as far as an idle runner is concerned, whatever was last counted and
+  // even with no session to count by (review finding S4). Its idle runners are withdrawn, so that a removal can
+  // end. That is not the operator's choice of how long a spare runner may stand: it is not switched off by 0.
+  const silent = set !== null && !scaleSetStatus(core, set).listens;
+  const after = silent ? core.config.scaleSets.idleWithdrawMs || SILENT_WITHDRAW_MS : core.config.scaleSets.idleWithdrawMs;
+  const assigned = silent ? 0 : assignedNow(core, setId);
   if (!set || after <= 0 || assigned === null) {
     since.delete(setId);
     return;
@@ -244,6 +216,10 @@ async function withdrawUnneeded(core: Core, setId: string): Promise<void> {
   since.set(setId, from);
   if (now - from < after) return;
   // Only one that is online and idle, and has been for the whole time: never one a job may be on its way to.
+  // `retire` asks GitHub through the scale-set interface, and a runner GitHub says is running a job is left to it.
   const idle = live.filter((runner) => runner.state === "waiting" && runner.retireRequestedAt === null && runner.stopRequestedAt === null && now - runner.stateChangedAt >= after);
   for (const runner of idle.slice(-excess)) await retire(core, runner.id, "no_job_assigned");
 }
+
+/** How long an idle runner of a scale set that no longer listens stands when `SCALE_SET_IDLE_WITHDRAW` is 0. */
+export const SILENT_WITHDRAW_MS = 60_000;

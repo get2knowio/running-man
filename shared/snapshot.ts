@@ -548,6 +548,23 @@ export interface ScaleSetView {
    * words to show. `givingWay`: its assigned job is waiting through another organization's turn (`SCALE_SET_YIELD=in_turn`).
    */
   offer: { state: "on_offer" | "waiting_turn" | "owed" | "no_free_slot" | "account_max" | null; sharedWith: number; line: string | null; givingWay: boolean };
+  /**
+   * How the free places of its kind are shared among organizations (`SCALE_SET_OFFER`). `all`, the default: every
+   * organization is told of them at once, so on a full pool two can each be given a job for one place. `note`: what
+   * that means in a sentence, shown where other organizations share the places; with `one_at_a_time`, that it is the
+   * stricter option and has known gaps. Null where there is nothing to say.
+   */
+  sharing: { rule: "all" | "one_at_a_time" | "turns" | "all_then_turns"; note: string | null };
+  /**
+   * Jobs GitHub has given to this scale set that have no runner because no place of their kind is free: they are
+   * started first when one frees, the longest waiting first across organizations. `waiting`: how many, from
+   * GitHub's totals and the runners that live, so it is known again after a restart. `since`: since when.
+   * `takenBack`: how often GitHub took a job back that waited here and has not run yet. `line` and `takenBackLine`:
+   * the sentences to show, null with nothing to say.
+   */
+  place: { waiting: number; since: number | null; line: string | null; takenBack: number; takenBackLine: string | null };
+  /** Being removed for longer than ten minutes: since when, and what holds it. Null otherwise. */
+  removal: { since: number; line: string } | null;
   /** The account the maximum is set on (its App installation), the maximum (1 to 64, null: none) and its live runners of every kind and way. */
   accountLimit: { id: number; max: number | null; live: number };
   runners: { starting: number; idle: number; busy: number };

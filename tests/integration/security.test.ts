@@ -408,6 +408,7 @@ describe("scale set credentials (011, FR-053)", () => {
       clock: { now: fake.now },
       sleep: async () => {},
       fetch: fake.fetch,
+      serviceAddressRefusal: (address) => github.serviceAddressRefusal(address),
       credentials: { installationToken: async (id) => ({ token: fake.issueInstallationToken(id!), expiresAt: fake.now() + 3_600_000, permissions: {} }) },
       log: (entry) => logger.debug("github_scale_set_request", { ...entry }),
     });

@@ -44,8 +44,8 @@ const view = async (s: Shared, org: Org) => (await snapshotOf(s.h)).scaleSets!.f
  * Two organizations with a scale set each on one host that has one slot free, and that host's worker as one
  * that takes an update from the dashboard: it says how it is installed at every contact, as such a worker does.
  */
-async function world() {
-  const s = await sharing({ organizations: 2, free: 1, env: { RELEASE_MANIFEST: manifest() } });
+async function world(offer: "one_at_a_time" | "all" = "one_at_a_time") {
+  const s = await sharing({ organizations: 2, free: 1, offer, env: { RELEASE_MANIFEST: manifest() } });
   const host = s.f.hosts()[0]!;
   const told: Told[] = [];
   let version = BEHIND;
@@ -83,7 +83,8 @@ async function world() {
   let known = new Set(scaleSetRunners(s).map((runner) => runner.id));
   function check(where: string) {
     const open = promised(s);
-    if (open.filter((n) => n > 0).length > 1 || open.reduce((sum, n) => sum + n, 0) > 1) throw new Error(`${where}: promised ${JSON.stringify(open)} at ${s.h.clock.now()}`);
+    // The promise is the stricter option's; by default every organization is told of the free places.
+    if (offer === "one_at_a_time") if (open.filter((n) => n > 0).length > 1 || open.reduce((sum, n) => sum + n, 0) > 1) throw new Error(`${where}: promised ${JSON.stringify(open)} at ${s.h.clock.now()}`);
     for (const runner of scaleSetRunners(s)) {
       if (known.has(runner.id)) continue;
       known.add(runner.id);
@@ -314,6 +315,52 @@ describe("a host drained for an update of its worker, with scale sets on its slo
     for (let i = 0; i < 8; i++) await w.pass();
     expect(invariant(s)).toBeNull();
     expect(promised(s).reduce((sum, n) => sum + n, 0)).toBe(1);
+    expect(s.h.github.actions.violations).toEqual([]);
+  }, 120_000);
+});
+
+describe("the default rule (SCALE_SET_OFFER=all) across a drain for an update (SIMULATED)", () => {
+  test("both organizations are given a job for the one place just before the drain: nothing is started on the drained host, nothing is offered meanwhile, and afterwards both jobs run before a standing runner that left with the drain comes back", async () => {
+    const w = await world("all");
+    const { s } = w;
+    const updateId = await w.staged(false);
+    await w.pass();
+    expect(s.orgs.map((org) => atGitHub(s, org).capacity)).toEqual([1, 1]);
+    s.h.github.actions.jobRunsMs = null;
+    const jobs = s.orgs.map((org) => queue(s, org));
+    const kick = s.h.core.kick;
+    s.h.core.kick = () => {};
+    await s.service.stepAll();
+    s.h.core.kick = kick;
+    // Two jobs given for one place: what the default accepts.
+    expect(jobs.map((job) => job.state)).toEqual(["assigned", "assigned"]);
+    const rows = scaleSetRunners(s).length;
+    await w.drainNow();
+    await runScaleSetStep(s.h.core);
+    expect(scaleSetRunners(s).length).toBe(rows);
+
+    let apply: Told | null = null;
+    for (let i = 0; i < 8 && !apply; i++) {
+      apply = await w.pass();
+      // While the host is drained no number above its own runners goes to GitHub for either.
+      for (const org of s.orgs) expect(atGitHub(s, org).capacity).toBe(liveOf(s, org));
+    }
+    expect(scaleSetRunners(s).length).toBe(rows);
+    expect(w.startedWhileHeld).toEqual([]);
+    for (const org of s.orgs) expect((await view(s, org)).place).toMatchObject({ waiting: 1 });
+    expect(apply).toMatchObject({ command: "update", action: "apply", updateId });
+
+    await w.switched(updateId);
+    // The standing runners left with the drain: three of them are due again, and there are four places.
+    // The two jobs come first: both run before the last standing runner is back.
+    let standingWhenBothRan: number | null = null;
+    for (let i = 0; i < 12 && standingWhenBothRan === null; i++) {
+      await w.pass();
+      if (jobs.every((job) => (job.state as string) === "running")) standingWhenBothRan = Object.values(standing(s.h)).reduce((sum, n) => sum + n, 0);
+    }
+    expect(jobs.map((job) => job.state as string)).toEqual(["running", "running"]);
+    expect(standingWhenBothRan).toBeLessThanOrEqual(2);
+    expect(jobs.map((job) => job.requeues)).toEqual([0, 0]);
     expect(s.h.github.actions.violations).toEqual([]);
   }, 120_000);
 });

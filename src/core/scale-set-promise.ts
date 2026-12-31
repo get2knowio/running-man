@@ -2,6 +2,15 @@
  * What GitHub has been promised (011, slice B2): for each scale set, the capacity last sent to it that it may
  * still act on, and how much of it no runner of the scale set stands for yet. A slot promised this way is not
  * given to anybody else — another scale set or a standing runner — before the lower number has gone out.
+ *
+ * ONLY FOR `SCALE_SET_OFFER=one_at_a_time`, which is not the default (the owner relaxed the rule on 2026-12-31:
+ * research.md R28). Under the default, `all`, nothing here is read: no place is held for a number.
+ *
+ * KNOWN GAPS of this option, found in review and deliberately left open (docs/scale-sets.md, "The stricter
+ * option"): the three bounds below give a number up on a timer, while GitHub may still hold it — after a poll
+ * that carried the lower number failed (`OFFER_HANDOVER_MS`), after a session was lost (`OFFER_STALE_MS`), and
+ * after two minutes without an answer (`OFFER_UNHEARD_MS`); and a remembered session that is closed at a restart
+ * gives its number up before the new session's first totals say whether a job was given on it meanwhile.
  */
 import { listScaleSets, liveRunners, type ScaleSet } from "../db/scale-sets";
 import type { Core } from "./context";
@@ -34,9 +43,11 @@ export function standingCapacity(core: Core, set: ScaleSet, now: number): number
     return since !== null && now - Math.max(since, core.startedAt) < OFFER_STALE_MS ? set.capacityReported : null;
   }
   // A loop that has not been answered for two polls' time is in trouble and says so on its line; its number is not
-  // let stand in the way of everybody else for ever.
-  if (set.lastHeardAt !== null && now - set.lastHeardAt >= OFFER_UNHEARD_MS) return null;
-  const before = held.loweredFrom != null && held.loweredAt !== undefined && now - held.loweredAt < OFFER_HANDOVER_MS ? held.loweredFrom : 0;
+  // let stand in the way of everybody else for ever. Both times are this process's own and are measured by a clock
+  // that only goes forward: a step of the wall clock, or a machine that slept, ends no promise.
+  const mono = core.monotonic();
+  if (held.heardAt !== undefined && mono - held.heardAt >= OFFER_UNHEARD_MS) return null;
+  const before = held.loweredFrom != null && held.loweredAt !== undefined && mono - held.loweredAt < OFFER_HANDOVER_MS ? held.loweredFrom : 0;
   return Math.max(set.capacityReported, before);
 }
 

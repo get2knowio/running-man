@@ -115,6 +115,10 @@ const HOLD_SENTENCES: Record<string, { sentence: string; action: string }> = {
   group_identity: { sentence: "The organization's runner group is not the one this scale set was created in.", action: "Check the runner group at GitHub, then Clear." },
   outside_job: { sentence: "A job from outside the served repositories reached this scale set. No runner is started for it.", action: "Check the runner group's repositories at GitHub, then Clear." },
   not_understood: { sentence: "GitHub answered in a way this release does not understand. This scale set is held; no other is affected.", action: "Set the organization back to registration, or Clear to try again." },
+  address_refused: {
+    sentence: "GitHub's answer named an address for its Actions service that is not https on a host of GitHub's. Nothing was sent to it, and no token left the server.",
+    action: "Check what stands between this server and GitHub (a proxy, a changed DNS answer), then Clear to try again.",
+  },
   removal_refused: { sentence: "GitHub did not remove an unused registration of this scale set when asked.", action: "Remove the runner at GitHub, then Clear." },
 };
 
@@ -212,6 +216,7 @@ export function refusedBy(result: ScaleSetRefusal, what: string): AppError {
     return new AppError(409, "not_permitted", `GitHub refused to ${what}: the App needs the organization permission "Self-hosted runners" (read and write).`);
   }
   if (result.failure === "rate_limited") return new AppError(429, "rate_limited", `GitHub is limiting requests; it did not ${what}. Try again in a minute.`);
+  if (result.failure === "address_refused") return new AppError(502, "address_refused", `GitHub's answer named an address that is not GitHub's, so nothing was sent to it and it did not ${what}. ${result.detail ?? ""}`.trim());
   if (result.failure === "unexpected") return new AppError(502, "not_understood", `GitHub answered in a way this release does not understand when asked to ${what}.`);
   return new AppError(502, "github_unavailable", `GitHub could not be reached or refused to ${what}.`);
 }
@@ -401,7 +406,7 @@ export async function recreateScaleSet(core: Core, id: string, by: string): Prom
 }
 
 /** Hold causes only a person can end, once they have looked. */
-const CLEARABLE = new Set(["group_identity", "outside_job", "not_understood", "removal_refused"]);
+const CLEARABLE = new Set(["group_identity", "outside_job", "not_understood", "removal_refused", "address_refused"]);
 
 export function clearScaleSetHold(core: Core, id: string, by: string): ScaleSet {
   portOf(core);

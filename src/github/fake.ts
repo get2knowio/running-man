@@ -872,6 +872,8 @@ export class FakeGitHub implements GitHubPort, ScaleSetPort {
     const match = runnerName === null ? undefined : this.jobs.get(runnerName);
     if (runnerName !== null && match) this.jobs.set(runnerName, { ...match, conclusion });
   }
+  /** What the port is given in place of the reviewed list of GitHub's hosts: by default, only the stand-in's own address. */
+  serviceAddressRefusal: (address: string) => string | null = (address) => (address.startsWith(`${this.actions.origin}/`) ? null : "it is not the stand-in's");
   private scaleSetPort: ScaleSetPort | null = null;
   private scaleSets(): ScaleSetPort {
     return (this.scaleSetPort ??= createScaleSetPort({
@@ -880,6 +882,8 @@ export class FakeGitHub implements GitHubPort, ScaleSetPort {
       // Waiting between attempts takes no time here.
       sleep: async () => {},
       random: () => 0,
+      // The stand-in is not at an address of GitHub's. A test of the check itself puts the real one here.
+      serviceAddressRefusal: (address) => this.serviceAddressRefusal(address),
       fetch: async (url, init) => {
         if (this.unreachable) throw new TypeError("fetch failed");
         return this.actions.fetch(url, init);

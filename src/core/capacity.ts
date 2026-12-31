@@ -46,6 +46,7 @@ import { waitingFor } from "./demand";
 import { isPrimaryTarget, isSingle, targetStatus, UNREACHABLE_AFTER_MS } from "./targets";
 import { ofScaleSet, removeScaleSetRegistration } from "./scale-set-runners";
 import { promisedOfKind } from "./scale-set-promise";
+import { freeNow, owedOfKind } from "./scale-set-room";
 /** How long a host's own cleanup report may take before the server asks for it. */
 export const CLEANUP_OVERDUE_MS = 60_000;
 /** The least time between two attempts at a withdrawal that GitHub, having revoked access, may go on refusing. */
@@ -501,6 +502,7 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
     let shared: Allocation | null = null;
     let mayMove = false;
     let withheld = 0;
+    let withheldForJobs = 0;
     if (single) {
       for (let i = 0; i < plan.launch; i++) {
         launchRunner(core, current, state.known!, startCause(listHostRunners(core.db, host.id, key), capacity));
@@ -547,14 +549,22 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
         recentMoves,
         now,
       });
-      // A slot GitHub has been promised for a scale set is not taken for a standing runner before the lower number
-      // has gone out (011, slice B2): the runner waits one pass, and the room below already counts the slot as its.
+      // An assigned job comes before a standing runner (011, the owner's rule of 2026-12-31): while a job that GitHub
+      // has given to a scale set of this kind has no runner, and a runner would be started for it, no standing runner
+      // takes a place it needs. Read here, at the launch, with nothing awaited in between. The place is left in the
+      // room below, and the plan for scale sets, which runs after every host's step, starts the job's runner on it.
+      // Under `one_at_a_time` only: a place GitHub has been told is free for a scale set is not taken either, before
+      // the lower number has gone out; that place is counted out of the room, so that the offer ends.
       if (core.scaleSetPort && shared.add.length > 0) {
-        const promised = promisedOfKind(core, key, now);
-        if (promised > 0) {
-          let elsewhere = 0;
-          for (const room of core.scaleSets.room.values()) if (room.offering === key && room.hostId !== host.id && room.available) elsewhere += room.free;
-          withheld = Math.min(shared.add.length, Math.max(0, promised - elsewhere - (plan.launch - shared.add.length)));
+        const owed = owedOfKind(core, key, now);
+        const promised = core.config.scaleSets.offer === "one_at_a_time" ? promisedOfKind(core, key, now) : 0;
+        if (owed > 0 || promised > 0) {
+          const elsewhere = freeNow(core, key, { except: host.id });
+          const due = shared.add.length;
+          const spare = plan.launch - due;
+          const kept = (places: number) => Math.min(due, Math.max(0, places - elsewhere - spare));
+          withheldForJobs = kept(owed);
+          withheld = Math.max(withheldForJobs, kept(Math.max(owed, promised)));
         }
       }
       for (const targetId of shared.add.slice(0, shared.add.length - withheld)) {
@@ -582,12 +592,13 @@ export async function runCapacityStep(core: Core, hostId: string, listing: Listi
       core.scaleSets.room.set(`${host.id}/${key}`, {
         hostId: host.id,
         offering: key,
-        free: single || plan.retire.length ? 0 : Math.max(0, plan.launch - (shared?.add.length ?? 0)),
+        // A place kept from a standing runner for an assigned job is free, for that job.
+        free: single || plan.retire.length ? 0 : Math.max(0, plan.launch - (shared?.add.length ?? 0)) + withheldForJobs,
         busy: slots.filter((runner) => runner.state === "busy").length,
         occupied: slots.length,
         available: why === null,
         why,
-        at: core.clock.now(),
+        at: core.monotonic(),
       });
     }
 

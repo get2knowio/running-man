@@ -82,6 +82,7 @@ export function world(): World {
       random: () => 0,
       // Looked up at each call, so that a test can put something in the way.
       fetch: (url, init) => fake.fetch(url, init),
+      serviceAddressRefusal: (address) => github.serviceAddressRefusal(address),
       style,
       credentials: { installationToken: async (id) => ({ token: fake.issueInstallationToken(id!), expiresAt: fake.now() + 3_600_000, permissions: {} }) },
       observe: (observation) => void observations.push(observation),

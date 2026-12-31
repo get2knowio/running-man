@@ -197,7 +197,7 @@ describe('scale sets on the page (011)', () => {
     session: { since: NOW - 3_600_000, lostAt: null, lastMessageAt: NOW - 60_000, failures: 0, lastError: null },
     totals: { assigned: 1, running: 0, at: NOW - 60_000 },
     jobs: { waiting: 1, running: 0, oldestWaitingAt: NOW - 700_000, takenBack: 2, waitingBecause: 'no_free_slot', noRunner: { count: 0, since: null, lastOffer: 0, line: null }, ...jobs },
-    capacity: { reported: 0, offered: 0 }, offer: { state: 'owed', sharedWith: 1, line: 'job assigned, waiting for a slot', givingWay: false }, accountLimit: { id: 7002, max: null, live: 0 },
+    capacity: { reported: 0, offered: 0 }, offer: { state: 'owed', sharedWith: 1, line: 'job assigned, waiting for a slot', givingWay: false }, sharing: { rule: 'all', note: null }, place: { waiting: 0, since: null, line: null, takenBack: 0, takenBackLine: null }, removal: null, accountLimit: { id: 7002, max: null, live: 0 },
     runners: { starting: 0, idle: 0, busy: 0 }, canRecreate: false, canClear: false,
   })
 

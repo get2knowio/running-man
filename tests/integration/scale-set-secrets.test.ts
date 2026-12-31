@@ -17,6 +17,21 @@ function everythingStored(s: Pick<S, "h">): string {
 describe("no secret of a scale set is kept or shown anywhere (SIMULATED)", () => {
   test("through a job, a failure of every call, a hold, a restart and a removal: logs, every table, every operator answer and every command to a host", async () => {
     let s = await withScaleSet();
+    // What the code hands to the logger, before the logger scrubs anything: a secret must not get that far.
+    const handed: string[] = [];
+    const tap = (h: S["h"]) => {
+      for (const level of ["debug", "info", "warn", "error"] as const) {
+        const through = h.core.log[level].bind(h.core.log);
+        h.core.log[level] = (event: string, fields?: Record<string, unknown>) => (handed.push(JSON.stringify([event, fields ?? {}])), through(event, fields as never));
+      }
+    };
+    tap(s.h);
+    /** After every step: no secret issued so far is in any table at this moment, nor was handed to the logger. */
+    const nothingKept = (step: string) => {
+      const stored = everythingStored(s);
+      const logged = handed.join("\n");
+      for (const secret of new Set(s.h.github.actions.secrets)) expect([step, stored.includes(secret), logged.includes(secret)]).toEqual([step, false, false]);
+    };
     const answers: string[] = [];
     const ask = async (method: string, path: string, body?: unknown) => {
       const response = await s.h.operator(method, path, body);
@@ -42,10 +57,13 @@ describe("no secret of a scale set is kept or shown anywhere (SIMULATED)", () =>
     const claimed = await claim(s.h, host.token, command.runner);
     expect(claimed.status).toBe(200);
     const claimText = await claimed.text();
+    nothingKept("claim");
     await report(s.h, host.token, command.runner.id, { type: "container_started", containerId: `c-${command.runner.id}` });
     s.f.running.get(host.hostId)!.push(command.runner);
+    nothingKept("container started");
     s.h.github.goOnline(command.runner.name);
     await turn(s, 2);
+    nothingKept("online");
     await lookAround();
 
     // Every kind of call fails once, with a body that itself carries a token-like text.
@@ -57,6 +75,7 @@ describe("no secret of a scale set is kept or shown anywhere (SIMULATED)", () =>
     for (let i = 0; i < 8; i++) {
       s.h.clock.advance(45_000);
       await turn(s);
+      nothingKept("failing calls");
     }
     await lookAround();
     await ask("POST", `/api/scale-sets/${theSet(s.h).id}/recreate`, { confirm: true });
@@ -65,7 +84,9 @@ describe("no secret of a scale set is kept or shown anywhere (SIMULATED)", () =>
 
     // A restart, the job's end, and the removal.
     s = restart(s);
+    tap(s.h);
     await turn(s, 2);
+    nothingKept("restart");
     await finish(s, job.requestId);
     for (let i = 0; i < 6; i++) {
       s.h.clock.advance(30_000);
@@ -85,8 +106,10 @@ describe("no secret of a scale set is kept or shown anywhere (SIMULATED)", () =>
     // ...and was not in the command that told it to start.
     expect(JSON.stringify(command)).not.toContain(configurations[0]!);
 
+    nothingKept("removal");
     const places: Record<string, string> = {
       logs: s.h.logs.join("\n"),
+      handed: handed.join("\n"),
       stored: everythingStored(s),
       answers: answers.join("\n"),
       command: JSON.stringify(command),

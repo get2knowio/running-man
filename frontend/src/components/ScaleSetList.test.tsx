@@ -32,6 +32,9 @@ function scaleSet(overrides: Partial<ScaleSetView> = {}): ScaleSetView {
     jobs: { waiting: 1, running: 1, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 29), takenBack: 0, waitingBecause: 'no_free_slot', noRunner: { count: 0, since: null, lastOffer: 0, line: null } },
     capacity: { reported: 1, offered: 0 },
     offer: { state: null, sharedWith: 0, line: null, givingWay: false },
+    sharing: { rule: 'all', note: null },
+    place: { waiting: 0, since: null, line: null, takenBack: 0, takenBackLine: null },
+    removal: null,
     accountLimit: { id: 7002, max: null, live: 2 },
     runners: { starting: 0, idle: 0, busy: 1 },
     canRecreate: false, canClear: false,
@@ -223,12 +226,44 @@ describe('ScaleSetList', () => {
     })
 
     it('says that it waits its turn and how many other organizations share the slots', () => {
-      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ offer: { state: 'waiting_turn', sharedWith: 2, line: 'waiting its turn · 2 other organizations', givingWay: false } })] }))
+      const note = 'SCALE_SET_OFFER=one_at_a_time: a free place is promised to one organization at a time, in turns, so a job can wait for its organization\u2019s turn. Stricter and slower than the default, with known gaps: see docs/scale-sets.md.'
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ sharing: { rule: 'one_at_a_time', note }, offer: { state: 'waiting_turn', sharedWith: 2, line: 'waiting its turn · 2 other organizations', givingWay: false } })] }))
       const row = screen.getByLabelText(`Scale set ${NAME} of acme, listening`)
       expect(row.querySelector('.status')!.textContent).toBe('waiting its turn · 2 other organizations')
       const body = row.parentElement!.textContent!
       expect(body).toContain('A slot is free and is another organization’s for now')
-      expect(body).toContain('A free slot is promised to one organization at a time: 2 other organizations share the slots of this kind.')
+      expect(body).toContain('2 other organizations share the slots of this kind.')
+      // The stricter option says on the row what it is, in the server's words.
+      expect(body).toContain(note)
+    })
+
+    it('by default says that two organizations can be given a job for one place, where others share the slots', () => {
+      const note = 'Free places of this kind are offered to every organization at once. When the places are full, two organizations can each be given a job for the same place: one runs, the other waits here as assigned and is started first when a place frees.'
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ sharing: { rule: 'all', note }, offer: { state: 'on_offer', sharedWith: 1, line: 'on offer', givingWay: false } })] }))
+      const body = screen.getByLabelText(`Scale set ${NAME} of acme, listening`).parentElement!.textContent!
+      expect(body).toContain(note)
+      expect(body).not.toContain('promised to one organization')
+    })
+
+    it('says how many jobs are assigned and waiting for a place, and that they start first', () => {
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ place: { waiting: 2, since: 1_000_000, line: '2 jobs assigned and waiting for a place · oldest 1 min', takenBack: 0, takenBackLine: null } })] }))
+      const row = screen.getByLabelText(`Scale set ${NAME} of acme, listening`)
+      expect(row.querySelector('.host-attention')!.textContent).toBe('2 waiting for a place')
+      expect(row.parentElement!.textContent).toContain('2 jobs assigned and waiting for a place · oldest 1 min. It is started first when a place of this kind frees, before any standing runner.')
+    })
+
+    it('needs a look when GitHub took a waiting job back, with how often', () => {
+      const takenBackLine = 'Waited for a place; GitHub took it back 2 times. GitHub queues such a job and gives it again, three times in all as reported from a live run.'
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ place: { waiting: 0, since: null, line: null, takenBack: 2, takenBackLine } })] }))
+      const row = screen.getByLabelText(`Scale set ${NAME} of acme, listening`)
+      expect(row.querySelector('.host-attention')!.textContent).toBe('needs a look')
+      expect(within(row.parentElement!).getAllByRole('alert').map((alert) => alert.textContent)).toContain(takenBackLine)
+    })
+
+    it('says that a removal has not ended, and what holds it', () => {
+      const line = 'Being removed for 12 min: GitHub has not confirmed that it is gone. It is asked again by itself; nothing of its organization\u2019s runner group is deleted before it is gone.'
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ state: 'removing', sentence: 'Being removed: no new jobs; a job that is running finishes first.', removal: { since: 1_000_000, line } })] }))
+      expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toContain(line)
     })
 
     it('says that a job is assigned and waits for a slot, as a warning', () => {

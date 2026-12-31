@@ -28,6 +28,52 @@ export const WORK_FOLDER = "_work";
 
 export class WireError extends Error {}
 
+/**
+ * Where a token of the Actions service may be sent. The address of the service is not fixed: the credential
+ * exchange returns it, and a session returns the address of its message queue. Both are answers, and an answer is
+ * not a reason to send a credential anywhere. An address is used only when it is `https:` and its host is one of:
+ *
+ *   - the host of the GitHub API this server is configured for. On GitHub Enterprise Server the Actions service
+ *     is served from the instance's own host, so nothing else is needed there;
+ *   - a name under one of the suffixes below.
+ *
+ * REVIEWED LIST. A suffix is added only with the reason and the source, never from a failed request:
+ */
+export const ACTIONS_SERVICE_HOST_SUFFIXES: ReadonlyArray<{ suffix: string; why: string }> = [
+  {
+    suffix: ".actions.githubusercontent.com",
+    why:
+      "The Actions service of github.com. GitHub's documentation of what a self-hosted runner must be able to reach names `*.actions.githubusercontent.com` " +
+      "(with `pipelines.` and `broker.` under it) for job assignment, and the domain is GitHub's own. The runs reported on 2026-12-29 and 2026-12-30 " +
+      "(specs/011-scale-sets/evidence) recorded no host names, so this rests on that documentation and not on a measurement of ours.",
+  },
+];
+
+/**
+ * Why an address the Actions service gave may not be used, or null when it may. Never the address itself in the
+ * reason beyond its host: a queue address carries nothing secret in its host, and its path and query are left out.
+ */
+export function serviceAddressRefusal(address: string, apiBase: string = GITHUB_API): string | null {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return "it is not an address";
+  }
+  if (url.protocol !== "https:") return `it is not https (${url.protocol.replace(/[^a-z]/g, "").slice(0, 12) || "none"})`;
+  if (url.username || url.password) return "it carries a user name or password";
+  const host = url.hostname.toLowerCase();
+  let own = "";
+  try {
+    own = new URL(apiBase).hostname.toLowerCase();
+  } catch {
+    own = "";
+  }
+  if (host === own) return null;
+  if (ACTIONS_SERVICE_HOST_SUFFIXES.some(({ suffix }) => host.endsWith(suffix) && host.length > suffix.length)) return null;
+  return `its host (${host.replace(/[^a-z0-9.-]/g, "?").slice(0, 80)}) is not GitHub's`;
+}
+
 /** Where a scale set lives. The same shape as the server's `Place`; repeated here so that this module imports nothing of the server. */
 export type WirePlace = { kind: "repository"; repoFullName: string } | { kind: "organization"; org: string };
 

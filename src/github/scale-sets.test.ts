@@ -37,6 +37,8 @@ async function setup(options: Partial<ScaleSetDeps> = {}) {
     sleep: async (ms) => void sleeps.push(ms),
     random: () => 0,
     fetch: (url, init) => (fetched.push({ url, init }), fetch(url, init)),
+    // The stand-in listens on a local socket, in plain http: only its own address is taken, in place of GitHub's hosts.
+    serviceAddressRefusal: (address) => (address.startsWith(`${server.origin}/`) ? null : "it is not the stand-in's"),
     credentials: { installationToken: async (id) => ({ token: fake.issueInstallationToken(id!), expiresAt: now + 3_600_000, permissions: {} }) },
     log: (entry) => logs.push(entry),
     observe: (observation) => seen.push(observation),

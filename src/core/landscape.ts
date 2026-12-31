@@ -10,6 +10,7 @@
 import { UNSERVED_AFTER_MS } from "../../shared/cloud";
 import type { CloudSummary, NotLookedAt } from "../../shared/cloud-view";
 import type { ScaleSetView } from "../../shared/snapshot";
+import { LEFT_AT_GITHUB_ACTION } from "./scale-set-off";
 import type { AttentionEntry, HostView, LandscapeRepository, LandscapeSender, LandscapeView, RevocationView, RunnerView, TargetView } from "../../shared/snapshot";
 import { ownRunnerQuarters, queuedJobs } from "../db/jobs";
 import { getSettings } from "../db/settings";
@@ -29,6 +30,8 @@ export interface LandscapeFacts {
   wanted: number;
   /** Runner scale sets (011), only while `SCALE_SETS` is on. */
   scaleSets?: ScaleSetView[];
+  /** With `SCALE_SETS` off: the scale sets recorded as still at GitHub. Empty on a server that never had one. */
+  scaleSetsLeft?: Array<{ id: string; account: string; name: string }>;
 }
 
 const minutesOf = (ms: number) => Math.max(1, Math.round(ms / 60_000));
@@ -190,6 +193,11 @@ function attention(facts: LandscapeFacts, senders: LandscapeSender[], now: numbe
   // A job that sits given to a scale set with no runner: GitHub shows it as queued, so nothing else on the page says it.
   for (const set of facts.scaleSets ?? []) {
     const late = set.jobs.noRunner;
+    if (set.removal) entries.push({ kind: "scale_set", ref: set.id, name: `${set.account} · ${set.runsOn}`, line: set.removal.line.charAt(0).toLowerCase() + set.removal.line.slice(1) });
+    // Taken back while it waited for a place: said until the job runs, whether or not one waits long right now.
+    if (set.place.takenBack > 0 && (late.count === 0 || late.since === null)) {
+      entries.push({ kind: "scale_set", ref: set.id, name: `${set.account} · ${set.runsOn}`, line: `a job waited for a place; GitHub took it back ${set.place.takenBack === 1 ? "once" : `${set.place.takenBack} times`}` });
+    }
     if (late.count === 0 || late.since === null) continue;
     const waited = `${minutesOf(now - late.since)} min`;
     entries.push({
@@ -198,6 +206,10 @@ function attention(facts: LandscapeFacts, senders: LandscapeSender[], now: numbe
       name: `${set.account} · ${set.runsOn}`,
       line: late.lastOffer > 0 ? `${count(late.lastOffer, "job")} on the third assignment with no runner: GitHub will not offer ${late.lastOffer === 1 ? "it" : "them"} again; free a slot or cancel the run` : `${count(late.count, "job")} given to it ${waited} ago with no runner started`,
     });
+  }
+  // Switched off with scale sets still at GitHub: nothing else on the page shows them, and a job that names one waits.
+  for (const left of facts.scaleSetsLeft ?? []) {
+    entries.push({ kind: "account", ref: left.id, name: `${left.account} · ${left.name}`, line: `this scale set is still at GitHub and scale sets are switched off: a job that names it waits there with nobody to take it. ${LEFT_AT_GITHUB_ACTION}` });
   }
   if (facts.lastRevocation?.outstanding.length) {
     entries.push({

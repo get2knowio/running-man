@@ -389,7 +389,7 @@ For a scale-set account the cloud switch and the routing variable use the scale 
 
 ## Assumptions
 
-- Release 0.8.1 is on `main`, stored-data change 9; this feature's increment B is stored-data change 10.
+- Release 0.8.1 is on `main`, stored-data change 9, when increment A is written. Increment B was planned as stored-data change 10; `main` took 10 and 11 for other features meanwhile, and increment B is stored-data change 12 (data-model.md).
 - The owner has an organization with Running Man's App installed, the organization permission "Self-hosted runners: Read and write" granted, and a runner group created by 0.7.0 or later.
 - GitHub's scale set interface behaves as its published client's source says (research.md); where the source is silent the design names a fallback.
 - GitHub's hosted service, not GitHub Enterprise Server.

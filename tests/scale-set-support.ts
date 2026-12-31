@@ -128,7 +128,8 @@ export const viewOf = async (h: Harness): Promise<ScaleSetView> => (await snapsh
  * is left — no session, no plan, no room — and the same hosts go on.
  */
 export function restart<T extends Pick<S, "h" | "f" | "service">>(s: T, env: Record<string, string> = {}): T {
-  const h = createHarness({ db: s.h.db, clock: s.h.clock, github: s.h.github, connected: false, env: { ...ON, ...env } });
+  // The rule of offering is a setting of the installation: the same after a restart unless the test changes it.
+  const h = createHarness({ db: s.h.db, clock: s.h.clock, github: s.h.github, connected: false, env: { ...ON, SCALE_SET_OFFER: s.h.config.scaleSets.offer, ...env } });
   s.f.onto(h);
   return { ...s, h, service: createScaleSetService(h.core) };
 }

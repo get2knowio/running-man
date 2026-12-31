@@ -11,7 +11,9 @@ import { loadConfig, type Env } from "./config";
 import { createCore, type CoreDeps } from "./core/context";
 import { createLogger } from "./core/log";
 import { createReconciler } from "./core/reconciler";
+import { LEFT_AT_GITHUB_ACTION, leftAtGitHubView } from "./core/scale-set-off";
 import { createScaleSetService } from "./core/scale-set-session";
+import { anyScaleSet } from "./db/scale-sets";
 import { createScaleSetPort } from "./github/scale-sets";
 import { DatabaseNewerError, databasePath, openDatabase } from "./db/schema";
 import { createOctokitGitHub } from "./github/client";
@@ -92,11 +94,15 @@ export function start(env: Env = process.env, write?: (line: string) => void) {
     config,
     db,
     clock: systemClock,
+    // What is timed in memory is timed by a clock that only goes forward.
+    monotonic: () => performance.now(),
     credentials,
     github: createOctokitGitHub(credentials, { clock: systemClock }),
     log,
-    // Asked of GitHub directly from here, with the App's own credentials. Not built at all while the switch is off.
-    scaleSetPort: config.scaleSets.enabled
+    // Asked of GitHub directly from here, with the App's own credentials. Not built at all while the switch is off,
+    // unless scale sets are recorded from when it was on: then it is there to take away what they left held
+    // (`scale-set-off.ts`), and for nothing else.
+    scaleSetPort: config.scaleSets.enabled || anyScaleSet(db)
       ? createScaleSetPort({
           credentials,
           version: VERSION,
@@ -108,6 +114,13 @@ export function start(env: Env = process.env, write?: (line: string) => void) {
   });
 
   reconciler.start();
+  // A setting of scale sets that was ignored, and what the stricter rule of offering means: said once, at the start.
+  for (const note of config.scaleSets.warnings) log.warn("scale_set_setting", { note });
+  if (!config.scaleSets.enabled) {
+    const left = leftAtGitHubView({ db });
+    // Off leaves the scale sets themselves at GitHub: a workflow that names one waits there. Said, with what to do.
+    if (left.length > 0) log.warn("scale_sets_left_at_github", { count: left.length, scaleSetIds: left.map((set) => set.id).join(" "), action: LEFT_AT_GITHUB_ACTION });
+  }
   if (config.scaleSets.enabled) {
     scaleSets.start();
     log.warn("scale_sets_enabled", { note: "experimental: not validated live" });

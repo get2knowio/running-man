@@ -57,17 +57,28 @@ describe("scale set credentials", () => {
     expect(masked).not.toContain(jwt);
   });
 
-  test("of a token that stands alone, the payload is masked; its header and a short signature are not, and neither is a credential", () => {
-    expect(scrubText(jwt)).toBe(`${jwt.split(".")[0]}.[redacted].${jwt.split(".")[2]}`);
+  test("a token that stands alone is masked whole: header, payload and signature", () => {
+    expect(scrubText(jwt)).toBe("[redacted]");
+    expect(scrubText(`token=${jwt};`)).toBe("token=[redacted];");
     // After "Bearer" all of it goes.
     expect(scrubText(`Bearer ${jwt}`)).toBe("[redacted]");
+    // A short signature too, as a test key gives.
+    const short = `${jwt.split(".")[0]}.${jwt.split(".")[1]}.${"c".repeat(12)}`;
+    expect(scrubText(short)).toBe("[redacted]");
   });
 
-  test("a registration token cannot be told from other text by its shape, so it is kept out by construction, not by masking", () => {
-    // 29 letters and digits, as GitHub issues them: too short and too plain to recognise.
+  test("a registration token cannot be told from other text by its shape alone; under the scheme it travels with, it is masked", () => {
+    // 29 letters and digits, as GitHub issues them: too short and too plain to recognise standing alone, so it is
+    // kept out of logs and records by construction.
     const registrationToken = "AQBCDEFGHIJKLMNOPQRSTUVWXYZ23";
     expect(holdsSecret(registrationToken)).toBe(false);
-    // In the one place it travels, the RemoteAuth header, nothing here would mask it either.
-    expect(holdsSecret(`Authorization: RemoteAuth ${registrationToken}`)).toBe(false);
+    // In the one place it travels, the RemoteAuth header, it is masked whatever follows the word.
+    for (const text of [`Authorization: RemoteAuth ${registrationToken}`, `{"Authorization":"RemoteAuth ${registrationToken}"}`, `RemoteAuth  ${registrationToken}`, "RemoteAuth abcd1234"]) {
+      expect(holdsSecret(text)).toBe(true);
+      expect(scrubText(text)).not.toContain(registrationToken);
+      expect(scrubText(text)).toContain("[redacted]");
+    }
+    // The word in a sentence is left alone.
+    expect(scrubText("the RemoteAuth scheme is used")).toBe("the RemoteAuth scheme is used");
   });
 });

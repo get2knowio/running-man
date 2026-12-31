@@ -28,7 +28,8 @@ const refusals = new WeakMap<ScaleSetPort, Map<string, number>>();
 
 /** Removes a scale-set runner's registration: the only place that does. */
 export async function removeScaleSetRegistration(core: Core, runner: Runner): Promise<Removal> {
-  const port = core.scaleSetPort;
+  // With the switch off, what is left of a scale set is still taken away through this interface (`scale-set-off.ts`).
+  const port = core.scaleSetPort ?? core.scaleSetWindDown;
   const set = runner.scaleSetId === null ? null : getScaleSet(core.db, runner.scaleSetId);
   const found = set ? placeOfScaleSet(core, set) : null;
   // Never claimed: nothing was ever asked of GitHub for it.
@@ -61,7 +62,7 @@ export async function removeScaleSetRegistration(core: Core, runner: Runner): Pr
 
 /** Whether GitHub still has the registration, asked through the scale-set interface. null: not answered. */
 export async function scaleSetRunnerExists(core: Core, runner: Runner): Promise<boolean | null> {
-  const port = core.scaleSetPort;
+  const port = core.scaleSetPort ?? core.scaleSetWindDown;
   const set = runner.scaleSetId === null ? null : getScaleSet(core.db, runner.scaleSetId);
   const found = set ? placeOfScaleSet(core, set) : null;
   if (!port || !found || runner.githubRunnerId === null) return null;
@@ -97,9 +98,20 @@ export function assignedNow(core: Core, setId: string): number | null {
 }
 
 /** The set's runners that hold or are about to hold a registration, other than this one. */
+/**
+ * The set's other runners that a job is already spoken for: registered, or claimed before this one (the same
+ * moment: the one recorded first). Not one that claimed after this one and is not registered yet: two claims that
+ * arrive together would otherwise each count the other and both be refused, for a job that is there for one of
+ * them. The order is the same from both sides, so exactly as many pass as there are jobs.
+ */
 const claimedOthers = (core: Core, setId: string, runnerId: string): number =>
   core.db
-    .query<{ n: number }, [string, string]>("SELECT COUNT(*) AS n FROM runners WHERE scale_set_id = ? AND id <> ? AND state NOT IN ('finished', 'failed') AND launch_claimed_at IS NOT NULL")
+    .query<{ n: number }, [string, string]>(
+      `SELECT COUNT(*) AS n FROM runners o LEFT JOIN runners me ON me.id = ?2
+       WHERE o.scale_set_id = ?1 AND o.id <> ?2 AND o.state NOT IN ('finished', 'failed') AND o.launch_claimed_at IS NOT NULL
+         AND (o.github_runner_id IS NOT NULL OR me.launch_claimed_at IS NULL OR o.launch_claimed_at < me.launch_claimed_at
+              OR (o.launch_claimed_at = me.launch_claimed_at AND o.rowid < me.rowid))`
+    )
     .get(setId, runnerId)!.n;
 
 /** With `SCALE_SET_CLAIM_AFTER_TAKE_BACK=register`: how long after a take-back a runner may still register for the job's return. */
