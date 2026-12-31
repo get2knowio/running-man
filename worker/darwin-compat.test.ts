@@ -37,7 +37,20 @@ const ADDED_OUTPUT = [
   // `check` say of them. The "Per runner" line beside each is word for word what it was.
   /^  running-man-worker resources --cpu-hints on\|off$/,
   /^out\| (INFO  )?CPU hints: on \(\d+\)$/,
-  /^out\| CPU hints: on \(\d+\)\. Each runner's environment is given PYTEST_XDIST_AUTO_NUM_WORKERS=\d+; a job's own `env:` wins\. Turn them off with `running-man-worker resources --cpu-hints off`\.$/,
+  /^out\| CPU hints: on \(\d+\)\. Each runner's environment is given PYTEST_XDIST_AUTO_NUM_WORKERS=\d+ PYTHON_CPU_COUNT=\d+; a job's own `env:` wins\. Turn them off with `running-man-worker resources --cpu-hints off`\.$/,
+  // `check`, first line: which image it looked at and where the name came from (the server's, `--image`, or the built-in default).
+  /^out\| Image: (the server's image: \S+|\S+ \(given with --image\)|this worker's built-in default: \S+ \((this host is not paired|the server did not answer|the server does not say which image it uses \(it is older than this worker\)); the server may start runners from another\))$/,
+  // `check`, `status` and `resources`: runners with no CPU or no memory limit, as a note with one runner at a time and
+  // a warning with more. The "Per runner" line beside it is word for word what it was.
+  /^out\| (NOTE  Per-runner limits|Note): Runners have (no CPU limit and no memory limit|no CPU limit|no memory limit)\. With one runner at a time no other job is starved; set it with `running-man-worker resources( --cpus <n>)?( --memory <size>)?` before the maximum is raised\.$/,
+  /^out\| (WARN  Per-runner limits|Warning): Runners have (no CPU limit and no memory limit|no CPU limit|no memory limit): with up to [2-8] at once, one job can take (the CPUs and the memory|the CPUs|the memory) the others and the machine need\.( CPU hints do nothing without a CPU limit\.)? Set it with `running-man-worker resources( --cpus <n>)?( --memory <size>)?`\.$/,
+  // `resources` with nothing to set: one table of what every kind of runner reserves, against what the Mac has.
+  /^out\| $/,
+  /^out\| Kind +Maximum +CPUs each +Memory each +Memory together$/,
+  /^out\| container runners +\d +(\d+|not set) +(\d+(\.\d)? (GiB|MiB)|not set) +(\d+(\.\d)? (GiB|MiB)|no bound)$/,
+  /^out\| Total +(\d+ in all +)?(\d+(\.\d)? (GiB|MiB)|none bounded)$/,
+  /^out\| Host: (\d+|\?) CPUs, (\d+(\.\d)? GiB|memory not measured)$/,
+  /^out\| Not in the total: container runners, which no memory limit bounds\.$/,
 ];
 /**
  * Lines 0.8.0 says differently on purpose (009 FR-023): the usage text no longer shows the pairing

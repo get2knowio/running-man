@@ -81,7 +81,7 @@ export function createWorkerClient(options: ClientOptions) {
   return {
     pair: (request: PairRequest) => post<PairResponse>("/pair", request),
     /** An authenticated request with no effect: is this pairing still accepted, and which version is the server's (009). */
-    hello: () => send<HelloResponse>("GET", "/hello", undefined),
+    hello: (signal?: AbortSignal) => send<HelloResponse>("GET", "/hello", undefined, signal),
     /** This host asking to be drained, for its own removal: how many runners it still holds. */
     leaveDrain: () => post<LeaveDrainResponse>("/leave", { action: "drain" }),
     /** This host asking to be unpaired. The credential is revoked by the answer. */

@@ -23,6 +23,11 @@ export interface OwnerKind {
   run(io: Io, platform: Platform, positionals: string[], values: Record<string, unknown>): Promise<number | null>;
   /** One or more lines for `status`, where it is turned on; none where it is not. */
   status(io: Io): Promise<string[]>;
+  /**
+   * What each of its runners is given, where the owner turned it on; null where they did not, or its record cannot
+   * be read. A size it cannot read is null inside. Left out by a kind that reserves nothing it can name.
+   */
+  reserves?(io: Io): Promise<{ cpus: number | null; memoryBytes: number | null } | null>;
   /** Said after its own maximum was changed with `limit --offering`. */
   afterLimit(io: Io, max: number | null): Promise<string[]>;
 }

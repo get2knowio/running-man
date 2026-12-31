@@ -140,6 +140,67 @@ describe('what each runner is given', () => {
   })
 })
 
+describe('runners with no CPU or no memory limit', () => {
+  const GIB = 1024 ** 3
+  const base = { pidsLimit: 4096, hardened: true }
+  const warning = (name = 'Build Mac') => within(card(name)).queryByRole('note', { name: 'No CPU or memory limit' })
+
+  it.each([
+    [{ ...base, cpus: null, memoryBytes: null }, 'Runners have no CPU limit and no memory limit: with up to 2 at once', 'running-man-worker resources --cpus <n> --memory <size>'],
+    [{ ...base, cpus: null, memoryBytes: 8 * GIB }, 'Runners have no CPU limit: with up to 2 at once', 'running-man-worker resources --cpus <n>'],
+    [{ ...base, cpus: 4, memoryBytes: null }, 'Runners have no memory limit: with up to 2 at once', 'running-man-worker resources --memory <size>'],
+  ])('warns on the card of a host that allows more than one runner, with the command that sets what is missing', (perRunner, text, command) => {
+    show(snapshot({ hosts: [hostView({ perRunner, maxRunners: 2 })] }))
+    expect(warning()).toHaveTextContent(text)
+    expect([...warning()!.querySelectorAll('code')].map((code) => code.textContent)).toEqual([command])
+    expect(warning()).toHaveTextContent('It is set on the Mac; it cannot be changed here.')
+  })
+
+  it('says nothing more than the values with one runner at a time, with both limits set, or where the worker did not report', () => {
+    show(snapshot({ hosts: [hostView({ perRunner: { ...base, cpus: null, memoryBytes: null }, maxRunners: 1 })] }))
+    expect(warning()).toBeNull()
+    cleanup()
+    show(snapshot({ hosts: [hostView({ perRunner: { ...base, cpus: 4, memoryBytes: 8 * GIB }, maxRunners: 4 })] }))
+    expect(warning()).toBeNull()
+    cleanup()
+    show(snapshot({ hosts: [hostView({ perRunner: null, maxRunners: 4 })] }))
+    expect(warning()).toBeNull()
+  })
+
+  it('is not counted as a host that needs a look', () => {
+    show(snapshot({ hosts: [hostView({ perRunner: { ...base, cpus: null, memoryBytes: null }, maxRunners: 2 })] }))
+    expect(card('Build Mac').querySelector('.host-attention')).toHaveTextContent('')
+  })
+})
+
+describe('what every kind of runner reserves together', () => {
+  const GIB = 1024 ** 3
+  const containers = { method: 'docker-container', max: 2, cpus: 2, memoryBytes: 8 * GIB, totalMemoryBytes: 16 * GIB }
+  const guests = { method: 'tart-vm', max: 2, cpus: 4, memoryBytes: 8 * GIB, totalMemoryBytes: 16 * GIB }
+  const warning = () => within(card('Build Mac')).queryByRole('note', { name: 'Reserved memory' })
+  const row = () => within(card('Build Mac')).getByText('Per runner').nextElementSibling!
+
+  it('shows the sum where a host has more than one kind, and warns when it passes three quarters of the host’s memory', () => {
+    show(snapshot({ hosts: [hostView({ reserved: { kinds: [containers, guests], hostCpus: 12, hostMemoryBytes: 64 * GIB } })] }))
+    expect(row()).toHaveTextContent('Reserved by every kind together, at their maximums: 32 GiB of the host\'s 64 GiB.')
+    expect(warning()).toBeNull()
+    cleanup()
+    show(snapshot({ hosts: [hostView({ reserved: { kinds: [containers, guests], hostCpus: 12, hostMemoryBytes: 36 * GIB } })] }))
+    expect(warning()).toHaveTextContent('reserve 32 GiB of memory together (container runners 16 GiB, macOS guests 16 GiB), more than three quarters of the host\'s 36 GiB')
+    expect(card('Build Mac').querySelector('.host-attention')).toHaveTextContent('')
+  })
+
+  it('says nothing for one kind within the host, or for a worker that does not report it', () => {
+    show(snapshot({ hosts: [hostView({ reserved: { kinds: [containers], hostCpus: 12, hostMemoryBytes: 64 * GIB } })] }))
+    expect(row()).not.toHaveTextContent('Reserved by every kind')
+    expect(warning()).toBeNull()
+    cleanup()
+    show(snapshot({ hosts: [hostView({ reserved: null })] }))
+    expect(row()).not.toHaveTextContent('Reserved by every kind')
+    expect(warning()).toBeNull()
+  })
+})
+
 describe('HostCard', () => {
   it('shows the measured host, its label and whether it is in contact', () => {
     show(snapshot())
