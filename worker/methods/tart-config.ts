@@ -176,6 +176,11 @@ export const ledgerPath = (home: string) => join(directory(home), "vms.json");
  * It is written by more than one process — the worker's service, and `macos status --probe` typed by the owner —
  * so every change is made under a lock file beside it, taken exclusively: read, changed and written as one step
  * that no other process's step can fall into.
+ *
+ * The owner's commands that change what guests are made FROM, or whether any is (`macos image <name>`,
+ * `macos disable`), decide and write under that same lock (`exclusively`): while one of them looks at the record
+ * and writes, no process records a guest; and a process that records one just after looks again at what
+ * `macos enable` recorded before it makes anything (tart-vm.ts), so no guest is made from what was just replaced.
  */
 export interface Ledger {
   read(): Promise<LedgerEntry[] | null>;
@@ -186,6 +191,13 @@ export interface Ledger {
   add(entry: LedgerEntry, unless?: (entries: LedgerEntry[]) => boolean): Promise<boolean>;
   started(vmName: string, at: number): Promise<void>;
   remove(vmName: string): Promise<void>;
+  /**
+   * Runs `step` while this process holds the lock, with what is recorded at that moment (null: unreadable). No
+   * process records or forgets a guest until it has ended. For a short step that changes the worker's OWN files
+   * only: it must not call this ledger again (it would wait for itself), nor anything slow — a lock that is held
+   * longer than its bound is taken for one a dead process left.
+   */
+  exclusively<T>(step: (entries: LedgerEntry[] | null) => Promise<T>): Promise<T>;
 }
 
 function parseLedger(value: unknown): LedgerEntry[] | null {
@@ -269,5 +281,13 @@ export function createLedger(home: string): Ledger {
     add: (entry, unless) => change((entries) => (unless?.(entries) ? null : [...entries.filter((other) => other.vmName !== entry.vmName), entry])),
     started: (vmName, at) => change((entries) => entries.map((entry) => (entry.vmName === vmName ? { ...entry, startedAt: at } : entry))).then(() => {}),
     remove: (vmName) => change((entries) => entries.filter((entry) => entry.vmName !== vmName)).then(() => {}),
+    exclusively<T>(step: (entries: LedgerEntry[] | null) => Promise<T>): Promise<T> {
+      const next = last.then(async () => {
+        await mkdir(directory(home), { recursive: true, mode: 0o700 });
+        return locked(`${path}.lock`, async () => step(await read()));
+      });
+      last = next.catch(() => {});
+      return next;
+    },
   };
 }

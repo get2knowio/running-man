@@ -5,6 +5,7 @@
  */
 import {
   bucketOf,
+  LOW_SPACE_BYTES,
   MIN_ACTIVITY_WORKER,
   SAMPLE_EVERY_MS,
   TIERS,
@@ -12,6 +13,7 @@ import {
   type ActivityHostView,
   type ActivityView,
   type ActivityWindow,
+  type HostSpace,
   type ParsedActivity,
   type Series,
 } from "../../shared/activity";
@@ -72,6 +74,28 @@ export function recordActivityReport(core: Core, hostId: string, report: ParsedA
     }
     storeHostFacts(core.db, hostId, report, last, now);
   })();
+  noteSpace(core, hostId, report, now);
+}
+
+/** Keeps what the newest sample that measured a volume said of its free space. A report that measured none leaves what is held. */
+function noteSpace(core: Core, hostId: string, report: ParsedActivity, now: number): void {
+  const newest = <T,>(pick: (sample: ParsedActivity["samples"][number]) => T | null | undefined): T | null => {
+    for (let index = report.samples.length - 1; index >= 0; index--) {
+      const value = pick(report.samples[index]!);
+      if (value) return value;
+    }
+    return null;
+  };
+  const disk = newest((sample) => sample.disk);
+  const engine = disk && { freeBytes: Math.round((1 - disk.used) * disk.totalBytes), totalBytes: disk.totalBytes };
+  const machine = newest((sample) => sample.machineDisk);
+  if (!engine && !machine) return;
+  core.activity.space.set(hostId, { engine, machine, low: [engine, machine].some((volume) => volume !== null && volume.freeBytes < LOW_SPACE_BYTES), at: now });
+}
+
+/** Free space as an active host last reported it; undefined when it has not since the server started, or the report is from before it was last out of contact. */
+export function hostSpace(core: Core, hostId: string): HostSpace | undefined {
+  return core.activity.space.get(hostId);
 }
 
 /** Jobs waiting for own runners, and whether more may be waiting than were counted. */
@@ -251,6 +275,7 @@ export function buildActivity(core: Core, window: ActivityWindow, after: number 
         diskTotalBytes: facts.diskTotalBytes,
         engine: facts.engine,
         sources: facts.sources,
+        ...(core.activity.space.has(host.id) ? { space: core.activity.space.get(host.id)! } : {}),
       },
       series,
     };

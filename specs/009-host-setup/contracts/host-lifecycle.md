@@ -206,6 +206,7 @@ protocol/host-lifecycle/
 ├── reasons.json      # code → sentence template and its placeholders
 ├── constants.json    # timings (guard starts, minutes), paths per platform, the proposal's figures
 ├── glossary.json     # every word a scenario's `given`, `after` and `command` is written in, and what it means
+├── macos.json        # the macOS-guest offering (specs/005): its key, its ceiling, the measured keys, every hold with its sentence
 └── vectors/
     ├── setup.<scenario>.json            # fresh (Linux, macOS), as root, second run, adoption
     ├── setup.refused.<scenario>.json    # those of §2 that a stand-in machine can be put into
@@ -216,7 +217,8 @@ protocol/host-lifecycle/
     ├── remove.refused.<scenario>.json
     ├── assets.json                      # measured machine → the worker it takes, or the refusal (§9)
     ├── code-as-argument.json            # command lines refused before any step (§2.1), and what is true afterwards
-    └── proposal.json                    # machine sizes → proposed maximum and limits
+    ├── proposal.json                    # machine sizes → proposed maximum and limits
+    └── macos-offering.json              # the macOS-guest offering: facts → the hold and the verdict, a case for each decline
 ```
 
 A scenario is: the machine as found and what is true of it afterwards, each as a list of words defined in `glossary.json`; the command line; whether a pairing token arrives on standard input; and the expected exit code and list of steps with their results and reason codes (§1). The words are deliberately not the answers of particular commands: how a harness brings a machine into the state a word names is the implementation's own.

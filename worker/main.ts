@@ -561,7 +561,7 @@ async function run(io: Io, platform: Platform): Promise<number> {
       fetch: io.fetch,
     });
     // What the machine is doing, sampled beside the loop and sent with each poll (012). Nothing is started or held back for it.
-    const sampler = io.activityReaders ? createActivitySampler({ readers: io.activityReaders(platform.name), now: Date.now }) : undefined;
+    const sampler = io.activityReaders ? createActivitySampler({ readers: io.activityReaders(platform.name), now: Date.now, ...(platform.name === "darwin" ? { machinePath: homedir() } : {}) }) : undefined;
     const takeSample = () => void sampler?.sample().catch(() => {});
     sampling = sampler ? setInterval(takeSample, SAMPLE_EVERY_MS) : undefined;
     takeSample();
@@ -1110,6 +1110,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         "acknowledge-own-use": { type: "boolean" },
         "own-session": { type: "string" },
         probe: { type: "boolean" },
+        "macos-image": { type: "string" },
       },
     });
   } catch (error) {
@@ -1145,6 +1146,15 @@ export async function main(argv: string[], io: Io): Promise<number> {
           return EXIT.refused;
         }
       }
+    }
+    // An option of `check` that belongs to a kind its owner turns on: that kind's own check, and nothing of the worker's.
+    if (command === "check" && values["macos-image"] !== undefined) {
+      if (positionals.length === 1) for (const kind of kindsOf(io)) {
+        const code = (await kind.check?.(io, await measured(), values)) ?? null;
+        if (code !== null) return code;
+      }
+      io.err(`\`check --macos-image\` is for macOS guests, which this build of the worker does not have.\n${usageOf(io)}`);
+      return EXIT.refused;
     }
     switch (command) {
       case "pair": {
